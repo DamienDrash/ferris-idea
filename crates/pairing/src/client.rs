@@ -326,5 +326,47 @@ pub fn connect_known_on<P: Pipe>(
     });
     finished.store(true, std::sync::atomic::Ordering::SeqCst);
     let done = done?;
-    Ok(open_channel(address, stream, done.transport, Limits::default())?.into_transport())
+    let mut transport =
+        open_channel(address, stream, done.transport, Limits::default())?.into_transport();
+    transport.reader = Box::new(FirstWord {
+        reader: transport.reader,
+        address: address.to_owned(),
+        heard: false,
+    });
+    Ok(transport)
+}
+
+/// Reads from the host and says what an end before its first byte means: it refuses a revoked or
+/// unknown key after the handshake, without a reason (`SPEC-0321` v14 behaviour 19).
+struct FirstWord {
+    reader: Box<dyn io::Read + Send>,
+    address: String,
+    heard: bool,
+}
+
+impl io::Read for FirstWord {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        use io::ErrorKind::{BrokenPipe, ConnectionAborted, ConnectionReset, UnexpectedEof};
+        let read = self.reader.read(buf);
+        let ended = match &read {
+            Ok(n) => *n == 0 && !buf.is_empty(),
+            Err(e) => matches!(
+                e.kind(),
+                BrokenPipe | ConnectionAborted | ConnectionReset | UnexpectedEof
+            ),
+        };
+        if self.heard || !ended {
+            self.heard |= matches!(read, Ok(n) if n > 0);
+            return read;
+        }
+        Err(io::Error::new(
+            ConnectionAborted,
+            format!(
+                "{}: the host ended the connection without an answer. It has probably revoked this \
+                 device, or never paired it; a host that is just closing looks the same. Try \
+                 again; if it stays so, forget this host and pair again.",
+                self.address
+            ),
+        ))
+    }
 }

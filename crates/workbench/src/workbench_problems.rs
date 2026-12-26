@@ -96,7 +96,7 @@ impl WorkbenchView {
         self.diff_file = None;
         self.diff_sides = None;
         self.diff_asked = None;
-        window.focus(&view.read(cx).focus());
+        window.focus(&view.read(cx).focus(), cx);
         self.diff = Some(view);
         cx.notify();
     }
@@ -109,7 +109,7 @@ impl WorkbenchView {
         self.copyright_dialog = false;
         let choices = crate::problems_model::InspectScope::choices(self.active_path().as_deref());
         self.inspect_dialog = Some((choices, 0));
-        window.focus(&self.inspect_dialog_focus);
+        window.focus(&self.inspect_dialog_focus, cx);
         cx.notify();
     }
 
@@ -215,85 +215,93 @@ impl WorkbenchView {
                 .flex()
                 .justify_center()
                 .child(
-                    div()
-                        .id("inspect-dialog")
-                        .track_focus(&self.inspect_dialog_focus)
-                        .on_key_down(cx.listener(Self::on_inspect_dialog_key))
-                        .occlude()
-                        .w(px(460.))
-                        .p_3()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .bg(c(p.island))
-                        .border_1()
-                        .border_color(c(p.separator))
-                        .rounded(px(8.))
-                        .shadow_lg()
-                        .text_color(c(p.ui_text))
-                        .child(div().font_weight(gpui::FontWeight::SEMIBOLD).pb_1().child(
-                            match self.inspect_only {
-                                _ if self.copyright_dialog => "Update Copyright: scope".to_owned(),
-                                Some(id) => format!(
-                                    "Run '{}' on: scope",
-                                    ferris_idea_languages::inspections::name_of(id)
-                                ),
-                                None => "Inspect Code: scope".to_owned(),
-                            },
-                        ))
-                        .children(rows)
-                        .when(!self.copyright_dialog, |d| {
-                            d.child(
+                    self.dialog(
+                        super::dialog_keys::Dialog::Inspect,
+                        div()
+                            .id("inspect-dialog")
+                            .track_focus(&self.inspect_dialog_focus)
+                            .on_key_down(cx.listener(Self::on_inspect_dialog_key))
+                            .occlude()
+                            .w(px(460.))
+                            .p_3()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .bg(c(p.island))
+                            .border_1()
+                            .border_color(c(p.separator))
+                            .rounded(px(8.))
+                            .shadow_lg()
+                            .text_color(c(p.ui_text))
+                            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).pb_1().child(
+                                match self.inspect_only {
+                                    _ if self.copyright_dialog => {
+                                        "Update Copyright: scope".to_owned()
+                                    }
+                                    Some(id) => format!(
+                                        "Run '{}' on: scope",
+                                        ferris_idea_languages::inspections::name_of(id)
+                                    ),
+                                    None => "Inspect Code: scope".to_owned(),
+                                },
+                            ))
+                            .children(rows)
+                            .when(!self.copyright_dialog, |d| {
+                                d.child(
+                                    div()
+                                        .pt_2()
+                                        .flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .child(div().text_color(c(p.ui_muted)).child("Profile:"))
+                                        .child("Project Default")
+                                        .child(
+                                            div()
+                                                .id("inspect-dialog-profile")
+                                                .text_color(c(p.link))
+                                                .cursor_pointer()
+                                                .child("Configure…")
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.inspect_dialog = None;
+                                                    this.open_inspection_settings(None, window, cx);
+                                                })),
+                                        ),
+                                )
+                            })
+                            .child(
                                 div()
                                     .pt_2()
                                     .flex()
+                                    .justify_end()
                                     .gap_2()
-                                    .items_center()
-                                    .child(div().text_color(c(p.ui_muted)).child("Profile:"))
-                                    .child("Project Default")
                                     .child(
-                                        div()
-                                            .id("inspect-dialog-profile")
-                                            .text_color(c(p.link))
-                                            .cursor_pointer()
-                                            .child("Configure…")
-                                            .on_click(cx.listener(|this, _, window, cx| {
+                                        button("inspect-dialog-cancel", "Cancel", false).on_click(
+                                            cx.listener(|this, _, window, cx| {
                                                 this.inspect_dialog = None;
-                                                this.open_inspection_settings(None, window, cx);
-                                            })),
-                                    ),
-                            )
-                        })
-                        .child(
-                            div()
-                                .pt_2()
-                                .flex()
-                                .justify_end()
-                                .gap_2()
-                                .child(button("inspect-dialog-cancel", "Cancel", false).on_click(
-                                    cx.listener(|this, _, window, cx| {
-                                        this.inspect_dialog = None;
-                                        this.focus_active(window, cx);
-                                        cx.notify();
-                                    }),
-                                ))
-                                .child(
-                                    button(
-                                        "inspect-dialog-analyze",
-                                        if self.copyright_dialog {
-                                            "Run"
-                                        } else {
-                                            "Analyze"
-                                        },
-                                        true,
+                                                this.focus_active(window, cx);
+                                                cx.notify();
+                                            }),
+                                        ),
                                     )
-                                    .on_click(cx.listener(
-                                        |this, _, window, cx| {
-                                            this.confirm_inspect_dialog(window, cx)
-                                        },
-                                    )),
-                                ),
-                        ),
+                                    .child(
+                                        button(
+                                            "inspect-dialog-analyze",
+                                            if self.copyright_dialog {
+                                                "Run"
+                                            } else {
+                                                "Analyze"
+                                            },
+                                            true,
+                                        )
+                                        .on_click(
+                                            cx.listener(|this, _, window, cx| {
+                                                this.confirm_inspect_dialog(window, cx)
+                                            }),
+                                        ),
+                                    ),
+                            ),
+                        cx,
+                    ),
                 ),
         )
     }
@@ -311,7 +319,7 @@ impl WorkbenchView {
         self.problems_selected = None;
         self.inspection_folded.clear();
         self.inspect_scope = scope.clone();
-        window.focus(&self.problems_focus);
+        window.focus(&self.problems_focus, cx);
         if self.inspecting {
             cx.notify();
             return;
@@ -580,7 +588,7 @@ impl WorkbenchView {
         } else {
             self.show_problems = true;
             self.problems_selected = None;
-            window.focus(&self.problems_focus);
+            window.focus(&self.problems_focus, cx);
         }
         cx.notify();
     }
@@ -982,7 +990,7 @@ impl WorkbenchView {
                             .child(icon(severity_icon(q.severity)))
                             .child(
                                 div()
-                                    .flex_shrink()
+                                    .flex_shrink_1()
                                     .min_w_0()
                                     .text_ellipsis()
                                     .child(q.message.clone()),
@@ -1319,7 +1327,7 @@ impl WorkbenchView {
                     TreeRow::Finding(q) => base
                         .child(
                             div()
-                                .flex_shrink()
+                                .flex_shrink_1()
                                 .min_w_0()
                                 .text_ellipsis()
                                 .child(q.message),

@@ -27,7 +27,8 @@ pub const CALL_LIMIT: Duration = Duration::from_secs(30);
 /// Notification prefixes of the families bound on the host (`SPEC-0318`) and of the workspace set
 /// (`workspace.changed`, `SPEC-0364` v2 behaviour 24); the window drains them from
 /// [`ClientSession::host_events`].
-pub const HOST_FAMILIES: [&str; 9] = [
+pub const HOST_FAMILIES: [&str; 10] = [
+    "container.",
     "lsp.",
     "git.",
     "term.",
@@ -121,6 +122,9 @@ pub struct RemoteDoc {
     pub disk_changed: bool,
     /// A save asked for while disconnected, carried out after the resume.
     pub save_requested: bool,
+    /// The host refused an edit for lack of rights (`SPEC-0323` behaviour 116): the typed text
+    /// stays here, unsent, until a new session asks again.
+    pub refused: bool,
 }
 
 /// The window's text no longer matches the backend's at a revision.
@@ -144,6 +148,7 @@ impl RemoteDoc {
             local_version: None,
             disk_changed: false,
             save_requested: false,
+            refused: false,
         }
     }
 
@@ -191,7 +196,8 @@ impl RemoteDoc {
 
     /// The `doc.edit` parameters of the edit to send now, if any; numbers it from `next_cseq`.
     pub fn take_send(&mut self, next_cseq: &mut u64) -> Option<Value> {
-        let o = self.outstanding.as_mut().filter(|o| !o.sent)?;
+        let held = self.refused;
+        let o = self.outstanding.as_mut().filter(|o| !o.sent && !held)?;
         if o.cseq == 0 {
             *next_cseq += 1;
             o.cseq = *next_cseq;
@@ -416,7 +422,6 @@ fn run_job(job: Job) -> std::io::Result<()> {
         } => {
             copy.text = text.to_string();
             let bytes = serde_json::to_vec_pretty(&copy).map_err(std::io::Error::other)?;
-            // Off Unix both refuse (`SPEC-0321` v6 behaviour 8a).
             crate::reattach::private_dir(&dir).map_err(|e| std::io::Error::other(e.to_string()))?;
             crate::reattach::write_private(&file, &bytes)
         }
@@ -954,6 +959,11 @@ impl ClientSession {
         }
     }
 
+    /// Edits that wait for an answer: those the host refused wait for none.
+    fn unanswered(&self) -> bool {
+        self.docs.values().any(|d| !d.refused && d.pending() > 0)
+    }
+
     fn diverged(&mut self, doc: &str, why: &str) {
         self.log.push(format!("{why}; reading the backend's text"));
         let snap = self.call("doc.snapshot", json!({ "doc": doc }));
@@ -1089,7 +1099,18 @@ impl ClientSession {
                     }
                     Err(e) => {
                         let why = format!("edit of {doc} refused: {}", err_text(&e));
-                        self.diverged(&doc, &why);
+                        // Asking again would be refused again, and taking the backend's text
+                        // would hide what was typed.
+                        if e.code == ErrorCode::NotGranted
+                            && let Some(d) = self.docs.get_mut(&doc)
+                        {
+                            d.refused = true;
+                            d.unsend();
+                            self.log.push(why);
+                            self.write_recovery(&doc);
+                        } else {
+                            self.diverged(&doc, &why);
+                        }
                     }
                 }
             }
@@ -1142,14 +1163,14 @@ impl ClientSession {
     /// Pumps until every edit is acknowledged or `limit` passes; returns whether it settled.
     pub fn settle(&mut self, limit: Duration) -> bool {
         let deadline = Instant::now() + limit;
-        while self.pending_edits() > 0 && self.connected() {
+        while self.unanswered() && self.connected() {
             if Instant::now() >= deadline {
                 return false;
             }
             self.pump(Duration::from_millis(20));
         }
         self.pump(Duration::ZERO);
-        self.pending_edits() == 0
+        !self.unanswered()
     }
 
     /// Saves `doc` on the host after its edits are acknowledged. While disconnected the save is
@@ -1182,6 +1203,12 @@ impl ClientSession {
         }
         // Waiting may have brought a move of the document, the save another one.
         let doc = &self.current(doc);
+        if self.docs.get(doc).is_some_and(|d| d.refused) {
+            return Err(RpcError::new(
+                ErrorCode::NotGranted,
+                format!("{doc}: not saved, the host does not accept your edits"),
+            ));
+        }
         let rev = self.docs.get(doc).ok_or_else(gone)?.server_rev;
         let saved = self.call(
             "doc.save",
@@ -1216,6 +1243,16 @@ impl ClientSession {
         self.call("doc.close", json!({ "doc": doc }))?;
         self.docs.remove(&self.current(&doc));
         Ok(())
+    }
+
+    /// Forgets `doc` and its recovery copy: the person chose not to save it (`SPEC-0317` v30
+    /// detail 37). An answer of the backend still on its way finds no document to keep a copy of.
+    pub fn discard_doc(&mut self, doc: &str) {
+        let doc = self.current(doc);
+        self.docs.remove(&doc);
+        if let Some(r) = &self.recovery {
+            r.remove(&doc);
+        }
     }
 
     /// Ends the session (`session.bye`); returns the documents unsaved on the backend.
@@ -1369,6 +1406,8 @@ impl ClientSession {
         for d in old {
             let unsaved = d.modified || d.pending() > 0 || d.local_version.is_some();
             let mine = d.text();
+            // What the host knew when it refused: the base of a three-way merge.
+            let known = d.server_text.to_string();
             let opened = fresh.open_doc(&d.doc).map(|n| n.text());
             let host = match opened {
                 Ok(t) => t,
@@ -1380,7 +1419,13 @@ impl ClientSession {
             if !unsaved {
                 continue;
             }
-            if crate::ot::str_hash(&host) == d.saved_hash {
+            if d.refused {
+                // Others may have typed meanwhile: only what was typed here goes over, once.
+                let (_, op) =
+                    TextOp::transform(&TextOp::diff(&known, &host), &TextOp::diff(&known, &mine))?;
+                fresh.edit(&d.doc, &op.to_ops())?;
+                followed.push(d.doc.clone());
+            } else if crate::ot::str_hash(&host) == d.saved_hash {
                 let op = TextOp::diff(&host, &mine);
                 fresh.edit(&d.doc, &op.to_ops())?;
                 if let Some(n) = fresh.docs.get_mut(&d.doc) {

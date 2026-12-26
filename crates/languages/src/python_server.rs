@@ -35,7 +35,7 @@ pub fn interpreter(root: &Path) -> Option<(PathBuf, String)> {
 /// section without one.
 pub fn settings_for(python_path: Option<&Path>) -> Value {
     match python_path {
-        Some(p) => json!({"python": {"pythonPath": p.to_string_lossy()}}),
+        Some(p) => json!({"python": {"pythonPath": ferris_idea_core::verbatim::shown(p)}}),
         None => json!({"python": {}}),
     }
 }

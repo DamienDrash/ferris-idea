@@ -145,7 +145,8 @@ pub use session::{
 };
 pub use sql_colours::{SqlColour, dialect_colours};
 pub use sql_files::{
-    CONSOLES_DIR, SQL_FILES, bind_file, bound_connection, create_console, next_console,
+    CONSOLES_DIR, SQL_FILES, bind_file, bound_connection, bound_id, create_console,
+    create_console_file, next_console,
 };
 pub use sqlite::SqliteSession;
 pub use sqlserver::SqlServerSession;

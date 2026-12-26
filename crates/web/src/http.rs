@@ -163,6 +163,19 @@ pub fn response_with(
     body: &[u8],
     strict: bool,
 ) -> Vec<u8> {
+    response_for(status, content_type, extra, body, strict, None)
+}
+
+/// [`response_with`] for a page whose forms may be sent to `forms`, a source of the policy; `None` is
+/// nowhere.
+pub fn response_for(
+    status: &str,
+    content_type: &str,
+    extra: &[(&str, &str)],
+    body: &[u8],
+    strict: bool,
+    forms: Option<&str>,
+) -> Vec<u8> {
     let mut out = format!(
         "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n",
         body.len()
@@ -170,7 +183,7 @@ pub fn response_with(
     for (name, value) in extra {
         out.push_str(&format!("{name}: {value}\r\n"));
     }
-    push_security(&mut out, strict);
+    push_security(&mut out, strict, forms);
     out.push_str("\r\n");
     let mut bytes = out.into_bytes();
     bytes.extend_from_slice(body);
@@ -182,16 +195,21 @@ pub fn switching(accept: &str, protocol: &str, strict: bool) -> Vec<u8> {
     let mut out = format!(
         "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\nSec-WebSocket-Protocol: {protocol}\r\n"
     );
-    push_security(&mut out, strict);
+    push_security(&mut out, strict, None);
     out.push_str("\r\n");
     out.into_bytes()
 }
 
-fn push_security(out: &mut String, strict: bool) {
+fn push_security(out: &mut String, strict: bool, forms: Option<&str>) {
     for (name, value) in SECURITY_HEADERS {
         out.push_str(name);
         out.push_str(": ");
-        out.push_str(value);
+        match forms {
+            Some(to) => {
+                out.push_str(&value.replace("form-action 'none'", &format!("form-action {to}")))
+            }
+            None => out.push_str(value),
+        }
         out.push_str("\r\n");
     }
     if strict {

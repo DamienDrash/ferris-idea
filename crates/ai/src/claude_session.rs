@@ -148,7 +148,24 @@ pub struct Start {
     pub model: Option<String>,
     /// The effort, when chosen.
     pub effort: Option<String>,
+    /// The window found nothing outside this start that could allow an edit without a question
+    /// (`--ask-edits`, v2.10 behaviour 19a). False keeps the edit tools off without the edit right.
+    pub ask_edits: bool,
 }
+
+/// How a session changes files with Claude Code's own tools (v2.10 behaviour 19a).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Edits {
+    /// The person granted agents the edit right.
+    Granted,
+    /// Without the right: the person is asked about every single change.
+    Asked,
+    /// Not at all: a change could happen without a question, or the session has no such tools.
+    Off,
+}
+
+/// Why Edits without asking is refused without the edit right (behaviour 19a).
+pub const NO_UNASKED_EDITS: &str = "Claude can't edit without asking here, because agents don't have the right to change files in this project. It goes on asking you before each change.";
 
 /// Whether a model or effort name is acceptable: letters, digits, `.`, `-`, `_`, `[`, `]`, at most
 /// 64 characters (behaviour 15).
@@ -161,16 +178,31 @@ pub fn plain_name(value: &str) -> bool {
 }
 
 impl Start {
+    /// How this session changes files (behaviour 19a): asked only where no permission rule, hook
+    /// or mode can answer in the person's place.
+    pub fn edits(&self) -> Edits {
+        if self.tools != ToolSet::ClaudeAndFerris || self.safe_mode {
+            Edits::Off
+        } else if self.rights.edit {
+            Edits::Granted
+        } else if self.ask_edits && self.config == ConfigUse::Nothing {
+            Edits::Asked
+        } else {
+            Edits::Off
+        }
+    }
+
     /// The tools the session gets, then the built-in tools it does not (behaviour 19).
     pub fn tools(&self) -> (Vec<&'static str>, Vec<&'static str>) {
         let mut allowed: Vec<&'static str> = Vec::new();
         if self.tools == ToolSet::ClaudeAndFerris && !self.safe_mode {
             allowed.extend(["Read", "Glob", "Grep"]);
-            if self.rights.edit {
+            if self.edits() != Edits::Off {
                 allowed.extend(["Edit", "Write", "NotebookEdit"]);
-            }
-            if self.rights.run {
-                allowed.push("Bash");
+                // A command can change files too, and a rule could allow it (behaviour 19a).
+                if self.rights.run {
+                    allowed.push("Bash");
+                }
             }
             if self.rights.network {
                 allowed.extend(["WebFetch", "WebSearch"]);
@@ -191,6 +223,9 @@ impl Start {
     /// Never `--bare`, a mode without questions, `--allowedTools`, `--add-dir`, `--plugin-dir`,
     /// `--settings` or a prompt.
     pub fn arguments(&self) -> Result<Vec<String>, String> {
+        if self.mode == Mode::AcceptEdits && !self.rights.edit {
+            return Err(NO_UNASKED_EDITS.into());
+        }
         let mut a: Vec<String> = [
             "-p",
             "--input-format",
@@ -315,24 +350,25 @@ pub struct Init {
     pub claude_code_version: String,
 }
 
-/// Tokens of a turn or a model.
+/// Tokens of a turn or a model; `None` for a count that was not reported.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct Tokens {
     /// Input tokens.
     #[serde(default, alias = "inputTokens")]
-    pub input_tokens: u64,
+    pub input_tokens: Option<u64>,
     /// Output tokens.
     #[serde(default, alias = "outputTokens")]
-    pub output_tokens: u64,
+    pub output_tokens: Option<u64>,
     /// Tokens written to the cache.
     #[serde(default, alias = "cacheCreationInputTokens")]
-    pub cache_creation_input_tokens: u64,
+    pub cache_creation_input_tokens: Option<u64>,
     /// Tokens read from the cache.
     #[serde(default, alias = "cacheReadInputTokens")]
-    pub cache_read_input_tokens: u64,
+    pub cache_read_input_tokens: Option<u64>,
 }
 
-/// One model's use in a turn (`result.modelUsage`).
+/// One model's use as `result.modelUsage` counts it: since Claude Code's process started, until
+/// [`TurnResult::keep_own_use`] leaves the turn's own.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct ModelUse {
     /// Its tokens.
@@ -340,7 +376,47 @@ pub struct ModelUse {
     pub tokens: Tokens,
     /// The API-price estimate.
     #[serde(default, rename = "costUSD")]
-    pub cost_usd: f64,
+    pub cost_usd: Option<f64>,
+}
+
+impl ModelUse {
+    /// What was used since `before`, the last count of the same process; `None` when nothing was.
+    /// A figure unknown in either count stays unknown, and one that fell is a new count.
+    fn since(&self, before: &ModelUse) -> Option<ModelUse> {
+        if self == before {
+            return None;
+        }
+        let (now, old) = (&self.tokens, &before.tokens);
+        let tokens = [
+            (now.input_tokens, old.input_tokens),
+            (now.output_tokens, old.output_tokens),
+            (
+                now.cache_creation_input_tokens,
+                old.cache_creation_input_tokens,
+            ),
+            (now.cache_read_input_tokens, old.cache_read_input_tokens),
+        ];
+        let fell = tokens
+            .iter()
+            .any(|(n, o)| n.zip(*o).is_some_and(|(n, o)| n < o))
+            || self
+                .cost_usd
+                .zip(before.cost_usd)
+                .is_some_and(|(n, o)| n < o);
+        if fell {
+            return Some(self.clone());
+        }
+        let [input, output, written, read] = tokens.map(|(n, o)| n.zip(o).map(|(n, o)| n - o));
+        Some(ModelUse {
+            tokens: Tokens {
+                input_tokens: input,
+                output_tokens: output,
+                cache_creation_input_tokens: written,
+                cache_read_input_tokens: read,
+            },
+            cost_usd: self.cost_usd.zip(before.cost_usd).map(|(n, o)| n - o),
+        })
+    }
 }
 
 /// How a turn ended (behaviour 26's table).
@@ -376,7 +452,7 @@ pub struct TurnResult {
     pub num_turns: u64,
     /// The API-price estimate.
     #[serde(default)]
-    pub total_cost_usd: f64,
+    pub total_cost_usd: Option<f64>,
     /// The turn's tokens.
     #[serde(default)]
     pub usage: Tokens,
@@ -385,7 +461,41 @@ pub struct TurnResult {
     pub model_usage: std::collections::BTreeMap<String, ModelUse>,
 }
 
+impl Tokens {
+    /// All input tokens, with the cache's; `None` when none was reported.
+    pub fn input(&self) -> Option<u64> {
+        let parts = [
+            self.input_tokens,
+            self.cache_creation_input_tokens,
+            self.cache_read_input_tokens,
+        ];
+        parts.into_iter().flatten().reduce(u64::saturating_add)
+    }
+}
+
 impl TurnResult {
+    /// Leaves in `modelUsage` only what this turn used (v2.14 behaviour 29): Claude Code's counts
+    /// add up over its process. `counted` holds the process's last counts; a model the turn did
+    /// not use goes.
+    pub fn keep_own_use(&mut self, counted: &mut std::collections::BTreeMap<String, ModelUse>) {
+        if self.model_usage.is_empty() {
+            return;
+        }
+        let now = std::mem::take(&mut self.model_usage);
+        for (model, total) in &now {
+            let own = match counted.get(model) {
+                Some(before) => total.since(before),
+                None => Some(total.clone()),
+            };
+            self.model_usage.extend(own.map(|u| (model.clone(), u)));
+        }
+        if self.model_usage.is_empty() {
+            // The turn ended before a model answered: the process's total is not its price.
+            self.total_cost_usd = None;
+        }
+        *counted = now;
+    }
+
     /// The outcome (behaviour 26).
     pub fn outcome(&self) -> Outcome {
         match (
@@ -464,6 +574,19 @@ pub fn limit_state(status: &str) -> String {
 }
 
 impl Limit {
+    /// This report, with the windows only the report `before` it named (behaviour 29: the latest
+    /// per window counts).
+    pub fn after(mut self, before: Option<Limit>) -> Limit {
+        if let Some(b) = before {
+            for (kind, window) in b.windows.into_iter().chain([(b.kind, b.window)]) {
+                if kind != self.kind {
+                    self.windows.entry(kind).or_insert(window);
+                }
+            }
+        }
+        self
+    }
+
     /// "close to the limit — 73 % of the weekly limit used", with the reset time given by the
     /// caller's clock format (behaviour 29).
     pub fn summary(&self, reset: impl Fn(u64) -> String) -> String {
@@ -805,6 +928,15 @@ pub struct Expected {
     pub mode: Mode,
     /// The person chose Continue for this session under `not_a_plan`.
     pub not_a_plan_allowed: bool,
+    /// The person granted agents the edit right: a mode that edits without asking may run.
+    pub edits_granted: bool,
+}
+
+/// Whether Claude Code may run in the mode it reports (v2.10 behaviour 27): never one without
+/// questions, and one that edits without asking only with the edit right.
+pub fn mode_may_run(reported: &str, edits_granted: bool) -> bool {
+    !MODES_WITHOUT_QUESTIONS.contains(&reported)
+        && (edits_granted || Mode::from_reported(reported) != Some(Mode::AcceptEdits))
 }
 
 /// What a passed `init` asks of the session.
@@ -839,6 +971,9 @@ pub fn check_init(init: &Init, expected: &Expected) -> Result<InitCheck, Reason>
     }
     if MODES_WITHOUT_QUESTIONS.contains(&init.permission_mode.as_str()) {
         return Err(Reason::ProtocolMismatch(version));
+    }
+    if !mode_may_run(&init.permission_mode, expected.edits_granted) {
+        return Err(Reason::UnaskedChange);
     }
     Ok(match Mode::from_reported(&init.permission_mode) {
         Some(m) if m == expected.mode => InitCheck::Passed,
@@ -935,6 +1070,7 @@ mod tests {
             project_mcp: Some("/p/.mcp.json".into()),
             model: None,
             effort: None,
+            ask_edits: false,
         }
     }
 
@@ -1050,6 +1186,86 @@ mod tests {
         assert!(s.arguments().is_ok());
     }
 
+    /// v2.10 AK-36: without the edit right the edit tools are there only when the window said
+    /// nothing outside can allow an edit and no configuration is loaded; `Bash` goes with them;
+    /// Edits without asking never starts; the reported modes follow the right.
+    #[test]
+    fn without_the_edit_right_edits_are_asked_or_off() {
+        let mut s = start();
+        s.rights = Rights {
+            edit: false,
+            run: true,
+            network: false,
+        };
+        s.ask_edits = true;
+        assert_eq!(s.edits(), Edits::Asked);
+        assert_eq!(
+            s.tools().0,
+            [
+                "Read",
+                "Glob",
+                "Grep",
+                "Edit",
+                "Write",
+                "NotebookEdit",
+                "Bash"
+            ]
+        );
+        assert!(s.arguments().unwrap().contains(&"--restricted".to_owned()));
+        let off = |s: &Start, why: &str| {
+            assert_eq!(s.edits(), Edits::Off, "{why}");
+            let (on, not) = s.tools();
+            for t in ["Edit", "Write", "NotebookEdit", "Bash"] {
+                assert!(!on.contains(&t) && not.contains(&t), "{t}, {why}");
+            }
+        };
+        for config in [ConfigUse::Mine, ConfigUse::MineAndProject] {
+            let mut c = s.clone();
+            c.config = config;
+            off(&c, "a configuration's rules could allow it");
+            c.rights.edit = true;
+            assert_eq!(c.edits(), Edits::Granted);
+        }
+        let mut c = s.clone();
+        c.ask_edits = false;
+        off(&c, "the window did not say so");
+        let mut c = s.clone();
+        c.safe_mode = true;
+        off(&c, "safe mode");
+        let mut c = s.clone();
+        c.tools = ToolSet::FerrisOnly;
+        off(&c, "a chat");
+        s.mode = Mode::AcceptEdits;
+        assert_eq!(s.arguments().unwrap_err(), NO_UNASKED_EDITS);
+        s.rights.edit = true;
+        assert!(s.arguments().is_ok());
+
+        for (mode, granted, may) in [
+            ("default", false, true),
+            ("plan", false, true),
+            ("acceptEdits", false, false),
+            ("acceptEdits", true, true),
+            ("bypassPermissions", true, false),
+            ("dontAsk", true, false),
+            ("auto", true, false),
+        ] {
+            assert_eq!(mode_may_run(mode, granted), may, "{mode} {granted}");
+        }
+        let expected = Expected {
+            tools: vec!["Edit"],
+            mode: Mode::Manual,
+            not_a_plan_allowed: false,
+            edits_granted: false,
+        };
+        assert_eq!(
+            check_init(
+                &init(&["Edit"], "acceptEdits", "none", "connected"),
+                &expected
+            ),
+            Err(Reason::UnaskedChange)
+        );
+    }
+
     #[test]
     fn prompts_and_control_requests_are_single_lines() {
         let p = prompt_line("hi\nthere", &["src/a.rs:\n```\nfn a() {}\n```".into()]);
@@ -1089,6 +1305,7 @@ mod tests {
             tools: vec![],
             mode: Mode::Manual,
             not_a_plan_allowed: false,
+            edits_granted: true,
         };
         let ok = init(
             &["mcp__ferris-idea__read_file"],
@@ -1214,7 +1431,7 @@ mod tests {
         };
         assert_eq!(r.outcome(), Outcome::Done);
         assert_eq!(r.models(), ["claude-haiku-5-5", "claude-sonnet-5-5"]);
-        assert_eq!(r.usage.cache_read_input_tokens, 3);
+        assert_eq!(r.usage.cache_read_input_tokens, Some(3));
         assert!(
             !format!("{r:?}").contains("1799999999"),
             "credential_expires_at is not kept"
@@ -1245,7 +1462,7 @@ mod tests {
             terminal_reason: why.into(),
             duration_ms: 0,
             num_turns: 0,
-            total_cost_usd: 0.0,
+            total_cost_usd: None,
             usage: Tokens::default(),
             model_usage: Default::default(),
         };

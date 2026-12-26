@@ -1,12 +1,13 @@
 //! The annotation helper of the semantic tree (`SPEC-0319` behaviour 1) and, on GPUI 0.2.2, its
 //! **bridge producer** (ADR-0027 section 6): an element describes itself once with
 //! `.semantics(Semantics::new(Role::Button).name("Commit").test_id("commit-button")…)`; while a
-//! consumer is active (the self-test, an external driver call) an invisible canvas records the
-//! element's semantics and painted bounds, and the window's frame ends with the finished tree.
-//! Without a consumer nothing is recorded and no canvas is added (behaviour 7).
+//! consumer is active (the self-test, an external driver call) the element's semantics and painted
+//! bounds are recorded, and the window's frame ends with the finished tree. Without a consumer
+//! nothing is recorded (behaviour 7). A window keeps what its last frame said: elements that say
+//! the same and stand where they stood cost a comparison, not a new node (behaviour 41).
 //!
-//! The same calls map to GPUI's own accessibility API after the toolkit switch (phase 3); call
-//! sites do not change.
+//! A screen reader is the third consumer: while one is connected, the finished tree of each frame
+//! goes to the toolkit as it is ([`crate::screen_reader`], behaviour 45); call sites do not change.
 //!
 //! Also here: the marking shown while an external client drives the window (behaviour 36) and
 //! the hooks the window's driver host sets (emergency stop, the user's own input).
@@ -18,17 +19,31 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 pub use ferris_idea_uidriver::{
-    AxAction, Effect, Rect, Reserved, Role, Semantics, StopSource, TextClass, Tree, TreeBuilder,
+    AxAction, Effect, KeyDoes, KeysAt, LastFrame, Rect, Reserved, Role, Said, Semantics,
+    StopSource, TextClass, Tree, TreeBuilder,
 };
 use gpui::{
     App, InteractiveElement, IntoElement, MouseDownEvent, MouseMoveEvent, ParentElement,
-    ScrollWheelEvent, StatefulInteractiveElement, Styled, Window, div, px,
+    ScrollEvent, StatefulInteractiveElement, Styled, Window, div, px,
 };
 
 /// The self-test wants the tree.
 static SELFTEST: AtomicBool = AtomicBool::new(false);
 /// The driver host has calls waiting for frames.
 static DRIVER: AtomicBool = AtomicBool::new(false);
+
+/// Keys that only edit the text of a field or move in it.
+pub const EDITING: &[&str] = &[
+    "left",
+    "right",
+    "up",
+    "down",
+    "home",
+    "end",
+    "backspace",
+    "delete",
+    "shift-enter",
+];
 
 /// Who needs the tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,8 +62,14 @@ pub fn set_consumer(consumer: Consumer, on: bool) {
     }
 }
 
-/// Whether anyone needs the tree now.
+/// Whether anyone needs the tree now: the self-test or the driver that of every window, a screen
+/// reader that of the window being drawn, if it is one it reads.
 pub fn active() -> bool {
+    driven() || READ.get()
+}
+
+/// Whether the self-test or the driver needs it, not only a screen reader.
+fn driven() -> bool {
     SELFTEST.load(Ordering::Relaxed) || DRIVER.load(Ordering::Relaxed)
 }
 
@@ -56,18 +77,41 @@ pub fn active() -> bool {
 struct WindowFrame {
     frame: u64,
     building: TreeBuilder,
+    /// The element of the toolkit each described one is, by its place in `building`.
+    elements: Vec<(usize, usize)>,
+    /// What the elements say, kept from frame to frame.
+    said: Said,
+    last: LastFrame,
     complete: Option<Rc<Tree>>,
+    shown: crate::screen_reader::Shown,
+}
+
+/// The frame of each window; a program has few windows.
+#[derive(Default)]
+struct Frames(Vec<(u64, WindowFrame)>);
+
+impl Frames {
+    fn of(&mut self, window: u64) -> &mut WindowFrame {
+        let at = self.0.iter().position(|(id, _)| *id == window);
+        let at = at.unwrap_or_else(|| {
+            self.0.push((window, WindowFrame::default()));
+            self.0.len() - 1
+        });
+        &mut self.0[at].1
+    }
 }
 
 type FrameHook = Rc<dyn Fn(&mut Window, &mut App)>;
 type StopHook = Rc<dyn Fn(StopSource, &mut Window, &mut App)>;
 type InputHook = Rc<dyn Fn(&mut App)>;
+type PressHook = Rc<dyn Fn(f32, f32, &mut Window, &mut App)>;
 
 #[derive(Default)]
 struct Hooks {
     on_frame: Option<FrameHook>,
     on_stop: Option<StopHook>,
     on_user_input: Option<InputHook>,
+    on_press: Option<PressHook>,
 }
 
 /// What the marking shows in one window.
@@ -84,10 +128,17 @@ pub struct Marking {
 }
 
 thread_local! {
-    static FRAMES: RefCell<HashMap<u64, WindowFrame>> = RefCell::new(HashMap::new());
+    static FRAMES: RefCell<Frames> = RefCell::new(Frames::default());
+    /// The window whose frame with a tree is being drawn.
+    static DRAWN: Cell<Option<u64>> = const { Cell::new(None) };
     static HOOKS: RefCell<Hooks> = RefCell::new(Hooks::default());
     static MARKINGS: RefCell<HashMap<u64, Marking>> = RefCell::new(HashMap::new());
+    /// Whether a screen reader (or another program using the system's accessibility) reads the
+    /// window being drawn.
+    static READ: Cell<bool> = const { Cell::new(false) };
     static SYNTHESIZING: Cell<bool> = const { Cell::new(false) };
+    /// A screen reader's press is being dispatched.
+    static PRESSING: Cell<bool> = const { Cell::new(false) };
 }
 
 /// The id of `window` as the driver names windows.
@@ -95,38 +146,45 @@ pub fn window_id(window: &Window) -> u64 {
     window.window_handle().window_id().as_u64()
 }
 
-/// Starts the tree of a new frame of `window` (called by the workbench's render).
+/// Starts the tree of a new frame of `window` (called by the render of the project window and of
+/// the Welcome window).
 pub fn begin_frame(window: &Window) {
+    READ.set(window.is_a11y_active());
+    let id = window_id(window);
+    DRAWN.set(active().then_some(id));
     if !active() {
         return;
     }
     FRAMES.with(|f| {
         let mut f = f.borrow_mut();
-        let w = f.entry(window_id(window)).or_default();
+        let w = f.of(id);
         w.frame += 1;
-        w.building = TreeBuilder::new();
+        w.building = TreeBuilder::after(&mut w.last);
+        w.elements.clear();
+        w.said.begin();
     });
 }
 
 /// Records one element of the frame being drawn.
 fn record(window: u64, semantics: Semantics, bounds: Rect, visible: Option<Rect>) {
     FRAMES.with(|f| {
-        f.borrow_mut()
-            .entry(window)
-            .or_default()
-            .building
-            .push(semantics, bounds, visible);
+        let mut f = f.borrow_mut();
+        f.of(window).building.push(semantics, bounds, visible);
     });
 }
 
 /// The tree of the last frame `window` presented, if one was built.
 pub fn tree(window: u64) -> Option<Rc<Tree>> {
-    FRAMES.with(|f| f.borrow().get(&window).and_then(|w| w.complete.clone()))
+    FRAMES.with(|f| {
+        let f = f.borrow();
+        let (_, w) = f.0.iter().find(|(id, _)| *id == window)?;
+        w.complete.clone()
+    })
 }
 
 /// Forgets the tree of a closed window.
 pub fn forget(window: u64) {
-    FRAMES.with(|f| f.borrow_mut().remove(&window));
+    FRAMES.with(|f| f.borrow_mut().0.retain(|(id, _)| *id != window));
     MARKINGS.with(|m| m.borrow_mut().remove(&window));
 }
 
@@ -139,29 +197,6 @@ fn rect(b: gpui::Bounds<gpui::Pixels>) -> Rect {
     )
 }
 
-/// An invisible element filling its (relatively positioned) parent that records the parent's
-/// `semantics` with its painted bounds, clipped by the scroll areas and windows around it;
-/// nothing unless a consumer is active.
-pub fn node(semantics: Semantics) -> Option<impl IntoElement> {
-    if !active() {
-        return None;
-    }
-    Some(
-        gpui::canvas(
-            move |b, window, _| {
-                let bounds = rect(b);
-                let visible = bounds.intersect(&rect(window.content_mask().bounds));
-                record(window_id(window), semantics, bounds, visible);
-            },
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full(),
-    )
-}
-
 /// Records the bounds of a `hit_targets::mark` site as a node with that test id (migration
 /// step 1, `SPEC-0319` behaviour 42): role, name and effects come with its annotation.
 pub(crate) fn record_mark(window: &Window, name: &str, bounds: Rect, visible: Option<Rect>) {
@@ -170,9 +205,34 @@ pub(crate) fn record_mark(window: &Window, name: &str, bounds: Rect, visible: Op
 
 /// The annotation of an element (behaviour 1).
 pub trait Annotated: ParentElement + Sized {
-    /// Describes this element in the semantic tree.
-    fn semantics(self, semantics: Semantics) -> Self {
-        self.children(node(semantics))
+    /// Describes this element in the semantic tree: its bounds are those a child filling it would
+    /// be painted at, clipped by the scroll areas and windows around it; nothing unless a consumer
+    /// is active.
+    fn semantics(mut self, semantics: Semantics) -> Self {
+        if !active() {
+            return self;
+        }
+        let said = match DRAWN.get() {
+            Some(id) => FRAMES.with(|f| f.borrow_mut().of(id).said.keep(semantics)),
+            None => Said::default().keep(semantics),
+        };
+        self.note(said, |said, b, element, window, _| {
+            let Ok(said) = said.downcast::<Semantics>() else {
+                return;
+            };
+            let bounds = rect(b);
+            let visible = bounds.intersect(&rect(window.content_mask().bounds));
+            let id = window_id(window);
+            FRAMES.with(|f| {
+                let mut f = f.borrow_mut();
+                let w = f.of(id);
+                if let Some(element) = element {
+                    w.elements.push((element, w.building.len()));
+                }
+                w.building.push_kept(said, bounds, visible);
+            });
+        });
+        self
     }
 }
 
@@ -180,23 +240,49 @@ impl<E: ParentElement + Sized> Annotated for E {}
 
 /// The last element of a window's frame: when it paints, every element of the frame has been
 /// prepainted, so the tree is complete; the driver host's frame hook runs then.
-pub fn frame_end() -> Option<impl IntoElement> {
+/// `editor`: the focus is in the editor of an open file, whose keys do what the keymap says
+/// (`SPEC-0319` v15 behaviour 56g).
+pub fn frame_end(editor: bool) -> Option<impl IntoElement> {
     if !active() {
         return None;
     }
     Some(
         gpui::canvas(
             |_, _, _| {},
-            |_, _, window, cx| {
+            move |_, _, window, cx| {
                 let id = window_id(window);
+                DRAWN.set(None);
+                READ.set(false);
                 record_drawn_prompt(window, cx);
-                FRAMES.with(|f| {
+                let focus = window.focused_path();
+                let tree = FRAMES.with(|f| {
                     let mut f = f.borrow_mut();
-                    let w = f.entry(id).or_default();
+                    let w = f.of(id);
                     let frame = w.frame;
-                    let built = std::mem::take(&mut w.building);
-                    w.complete = Some(Rc::new(built.finish(frame)));
+                    let mut built = std::mem::take(&mut w.building);
+                    built.keys_at(match editor {
+                        true => KeysAt::Editor,
+                        false => KeysAt::Elsewhere,
+                    });
+                    if let Some(index) = focus.iter().rev().find_map(|on| {
+                        let at = w.elements.iter().rev().find(|(element, _)| element == on);
+                        at.map(|(_, index)| *index)
+                    }) {
+                        built.focus_in(index);
+                    }
+                    let tree = Rc::new(built.finish_after(&mut w.last, frame));
+                    w.complete = Some(tree.clone());
+                    tree
                 });
+                if window.is_a11y_active() {
+                    let mut shown =
+                        FRAMES.with(|f| std::mem::take(&mut f.borrow_mut().of(id).shown));
+                    crate::screen_reader::show(&tree, &mut shown, window);
+                    FRAMES.with(|f| f.borrow_mut().of(id).shown = shown);
+                }
+                if !driven() {
+                    return;
+                }
                 let hook = HOOKS.with(|h| h.borrow().on_frame.clone());
                 if let Some(hook) = hook {
                     hook(window, cx);
@@ -208,7 +294,7 @@ pub fn frame_end() -> Option<impl IntoElement> {
     )
 }
 
-/// The test id of the question the toolkit draws where the platform has no alert.
+/// The test id of the question drawn where the platform has no alert.
 pub const DRAWN_PROMPT: &str = "native-prompt";
 
 /// The test id of answer `ix` of that question (from 0, in the order of its answers).
@@ -216,14 +302,14 @@ pub fn drawn_prompt_answer(ix: usize) -> String {
     format!("{DRAWN_PROMPT}-answer-{ix}")
 }
 
-/// Records the question the toolkit draws over the window where the platform has no alert —
-/// Linux — as the last nodes of the frame (`SPEC-0281` v4 behaviour 9.6): a cover over the window,
+/// Records the question drawn over the window where the platform has no alert (Linux and
+/// Windows, [`crate::drawn_prompt`]) as the last nodes of the frame (`SPEC-0281` v6 behaviour 9.6): a cover over the window,
 /// a modal `alertdialog` named by the message with the detail as its description, and its answers
-/// as buttons, the focused one marked, the default with `Enter`, the cancel answer with `Escape`.
+/// as buttons, the focused one marked and with `Enter`, the cancel answer with `Escape`.
 /// All of it is reserved for the user (`SPEC-0319` v6 behaviour 35). Painted after the workbench,
 /// the question's prepaint has recorded its bounds when this runs.
 fn record_drawn_prompt(window: &Window, cx: &App) {
-    let Some(prompt) = window.fallback_prompt() else {
+    let Some(prompt) = crate::drawn_prompt::shown(window) else {
         return;
     };
     let prompt = prompt.read(cx);
@@ -261,7 +347,7 @@ fn record_drawn_prompt(window: &Window, cx: &App) {
             continue;
         };
         let keys: Vec<&str> = [
-            (prompt.default_answer() == Some(ix)).then_some("Enter"),
+            (prompt.focused_answer() == Some(ix)).then_some("Enter"),
             (prompt.cancel_answer() == Some(ix)).then_some("Escape"),
         ]
         .into_iter()
@@ -296,6 +382,21 @@ pub fn on_user_input(hook: impl Fn(&mut App) + 'static) {
     HOOKS.with(|h| h.borrow_mut().on_user_input = Some(Rc::new(hook)));
 }
 
+/// Sets how a screen reader's press at a point of a window is delivered. The app hands it to the
+/// window's input handler; nothing in this crate calls that handler (UISEC-9).
+pub fn on_press(hook: impl Fn(f32, f32, &mut Window, &mut App) + 'static) {
+    HOOKS.with(|h| h.borrow_mut().on_press = Some(Rc::new(hook)));
+}
+
+/// Presses at `x`, `y` of `window` for a screen reader (behaviour 45).
+pub(crate) fn press_at(x: f32, y: f32, window: &mut Window, cx: &mut App) {
+    if let Some(hook) = HOOKS.with(|h| h.borrow().on_press.clone()) {
+        PRESSING.set(true);
+        hook(x, y, window, cx);
+        PRESSING.set(false);
+    }
+}
+
 /// The emergency stop from the window: Esc, the Stop button, the menu item (behaviour 37).
 pub fn emergency_stop(source: StopSource, window: &mut Window, cx: &mut App) {
     let hook = HOOKS.with(|h| h.borrow().on_stop.clone());
@@ -318,6 +419,12 @@ pub fn is_synthesized() -> bool {
     SYNTHESIZING.with(Cell::get)
 }
 
+/// Whether the input being dispatched was made in this program, by the driver or for a screen
+/// reader, so the system has not seen it.
+pub fn is_made_here() -> bool {
+    is_synthesized() || PRESSING.get()
+}
+
 /// Sets or clears the marking of `window`.
 pub fn set_marking(window: u64, marking: Option<Marking>) {
     MARKINGS.with(|m| {
@@ -331,6 +438,23 @@ pub fn set_marking(window: u64, marking: Option<Marking>) {
             }
         }
     });
+}
+
+/// Whether the key being handled comes from the UI driver or another program, not from the person
+/// at the keyboard: a control that decides something for the person takes no such key
+/// (`SPEC-0319` v13 behaviour 56e).
+pub fn key_of_a_program() -> bool {
+    is_synthesized() || gpui::key_origin() == gpui::KeyOrigin::Program
+}
+
+/// A question or dialog that only the person answers, for the reason `why`: reserved and modal, so
+/// no external client acts in the window while it is open (`SPEC-0319` behaviour 35).
+pub fn for_the_person(id: &str, name: impl Into<String>, why: Reserved) -> Semantics {
+    Semantics::new(Role::AlertDialog)
+        .name(name)
+        .test_id(id)
+        .modal()
+        .reserved(why)
 }
 
 /// The marking of `window`, if a client drives it.
@@ -364,12 +488,14 @@ pub fn automation_overlay(window: &Window) -> Option<gpui::AnyElement> {
     let accent = c(p.accent);
     let accent_text = c(p.accent_text);
     let now = Instant::now();
+    // What stands in the overlay is placed from the inner edge of its frame.
+    const FRAME: f32 = 2.;
     let mut overlay = div()
         .absolute()
         .top_0()
         .left_0()
         .size_full()
-        .border_2()
+        .border(px(FRAME))
         .border_color(accent)
         .child(
             gpui::canvas(
@@ -377,7 +503,7 @@ pub fn automation_overlay(window: &Window) -> Option<gpui::AnyElement> {
                 |_, _, window, _| {
                     window.on_mouse_event(|_: &MouseDownEvent, _, _, cx| user_input(cx));
                     window.on_mouse_event(|_: &MouseMoveEvent, _, _, cx| user_input(cx));
-                    window.on_mouse_event(|_: &ScrollWheelEvent, _, _, cx| user_input(cx));
+                    window.on_mouse_event(|_: &ScrollEvent, _, _, cx| user_input(cx));
                 },
             )
             .absolute()
@@ -388,9 +514,10 @@ pub fn automation_overlay(window: &Window) -> Option<gpui::AnyElement> {
     {
         overlay = overlay.child(
             div()
+                .debug_selector(|| "ui-automation-highlight".into())
                 .absolute()
-                .left(px(r.x - 2.))
-                .top(px(r.y - 2.))
+                .left(px(r.x - 2. - FRAME))
+                .top(px(r.y - 2. - FRAME))
                 .w(px(r.w + 4.))
                 .h(px(r.h + 4.))
                 .border_2()
@@ -403,9 +530,10 @@ pub fn automation_overlay(window: &Window) -> Option<gpui::AnyElement> {
     {
         overlay = overlay.child(
             div()
+                .debug_selector(|| "ui-automation-pointer".into())
                 .absolute()
-                .left(px(x - 6.))
-                .top(px(y - 6.))
+                .left(px(x - 6. - FRAME))
+                .top(px(y - 6. - FRAME))
                 .size(px(12.))
                 .rounded_full()
                 .border_2()
@@ -426,15 +554,31 @@ pub fn automation_overlay(window: &Window) -> Option<gpui::AnyElement> {
         .text_color(accent_text)
         .text_size(px(12.))
         .child(format!("Automated by {}", marking.clients.join(", ")))
+        // Read by the driver and, after the toolkit switch, by screen readers (UISEC-12).
+        .semantics(
+            Semantics::new(Role::Status)
+                .name(format!("Automated by {}", marking.clients.join(", ")))
+                .test_id("ui-automation")
+                .overlay(true),
+        )
         .child(
             div()
                 .id("ui-automation-stop")
+                .relative()
                 .px_2()
                 .rounded(px(3.))
                 .border_1()
                 .border_color(accent_text)
                 .cursor_pointer()
                 .child("Stop")
+                // Any client may stop the driving, as with `ui_driver_stop`.
+                .semantics(
+                    Semantics::new(Role::Button)
+                        .name("Stop")
+                        .test_id("ui-automation-stop")
+                        .action(AxAction::Click)
+                        .effects(&[Effect::None]),
+                )
                 .on_click(|_, window, cx| emergency_stop(StopSource::StopButton, window, cx)),
         );
     Some(overlay.child(chip).into_any_element())

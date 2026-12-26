@@ -1,6 +1,7 @@
 ---
 # translation-of: docs/site/src/content/docs/start/install.mdx blob: b2327226d12ddbd7bdb622658c6d1ae160cfa585 review: needed
 title: Installare Ferris IDEA
+seoTitle: "Installare Ferris IDEA su macOS o Linux"
 description: Installa l'app macOS firmata, i pacchetti Linux o il server MCP headless come container, e verifica ciò che hai scaricato.
 sidebar:
   order: 1
@@ -16,9 +17,11 @@ scelta vale per ogni comando di questo sito. Le parole di stato restano in ingle
 | Piattaforma | Cosa ottieni | Stato |
 |---|---|---|
 | macOS su Apple Silicon | la finestra e il comando `ferris-idea`, firmati e notarizzati | <Status is="works" /> |
+| iPhone, iOS 17+ | l'app mobile come IPA non firmata, da firmare da sé, o compilata dai sorgenti, dalla v1.16.0; provata solo nel simulatore | <Status is="experimental" /> |
 | Linux x86_64 e aarch64 | AppImage, pacchetto Debian o archivio portabile; la finestra è verificata solo su macOS | <Status is="works" /> |
 | Container (Linux x86_64 e aarch64) | il server MCP headless per una cartella montata, senza finestra | <Status is="works" /> |
-| Windows | non esiste ancora una build per Windows da pacchettizzare | <Status is="planned" /> |
+| Android 9 o successivo, arm64 | l'app mobile come APK, dalla v1.16.0; eseguita solo su un emulatore | <Status is="experimental" /> |
+| Windows 11 x64 | un'anteprima non firmata in ZIP, dalla v1.16.0; provata solo in macchine virtuali; senza programma di installazione | <Status is="experimental" /> |
 
 ## Installazione
 
@@ -63,6 +66,24 @@ provenance che GitHub registra per il workflow di release e i checksum della rel
 />
 
 La risposta indica la versione e lo stadio, per esempio `ferris-idea 1.6.0 (stable)`.
+
+## iPhone
+
+L'app per iPhone richiede iOS 17 o successivo e non è sull'App Store. Dalla v1.16.0 la release la contiene come `ferris-idea-<version>-ios-unsigned.ipa` con un file `.sha256`. **Un iPhone non installa questo file così com'è:** non è firmato e va prima firmato con il proprio account Apple. L'installazione di questo file su un iPhone non è stata provata.
+
+**Compilare e installare con Xcode** (la via di Apple per un account gratuito), su un Mac con Xcode, XcodeGen, Rust e Python 3:
+
+```sh
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+scripts/build-mobile.sh ios
+(cd mobile/ios && xcodegen)
+```
+
+Apri `mobile/ios/FerrisIDEA.xcodeproj`, nel target `FerrisIDEAMobile`, sotto **Signing & Capabilities**, scegli la firma automatica, il tuo team e un identificativo del bundle tuo (quello del progetto è occupato), scegli il tuo iPhone e premi **Run**. Se Xcode segnala un'identità di firma in conflitto, imposta **Code Signing Identity** in **Build Settings** su `Apple Development`. Sull'iPhone attiva la [modalità sviluppatore](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device).
+
+**Limiti di un account gratuito** ([secondo Apple](https://developer.apple.com/support/compare-memberships/), letto il 2026-12-26): la firma scade dopo 7 giorni; al massimo 3 app, 3 dispositivi e 10 identificativi di app, che scadono dopo 7 giorni.
+
+**Firmare da sé il file della release:** i membri dell'Apple Developer Program possono farlo con `codesign` e un proprio profilo. Gli strumenti di terzi chiedono l'accesso Apple e ottengono così l'accesso all'account. Il progetto non ne raccomanda nessuno e non è affiliato a nessuno.
 
 ## Build dai sorgenti
 

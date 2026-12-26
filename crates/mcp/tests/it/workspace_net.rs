@@ -1,11 +1,11 @@
-//! SPEC-0387 AK-13: `workspace_network_check`, `preview_host` and `plugin_allowlist` answer as the
+//! SPEC-0387 AK-13: `workspace_network_check`, `preview_host`, `server_previews` and `plugin_allowlist` answer as the
 //! gateway, the preview domain and the plugin policy decide, and change nothing.
 
 use std::path::Path;
 
 use serde_json::json;
 
-use super::protocol::{connect_exact, json_text};
+use super::protocol::{connect_exact, error_message, json_text};
 
 #[tokio::test]
 async fn workspace_network_check_decides_as_the_gateway() {
@@ -109,6 +109,49 @@ fn tree(dir: &Path) -> Vec<(std::path::PathBuf, Vec<u8>)> {
     }
     out.sort();
     out
+}
+
+/// A server's control socket answers one line; the tool asks for the previews and for nothing else,
+/// and only with the `ssh` right.
+#[cfg(unix)]
+#[tokio::test]
+async fn server_previews_reads_them_from_the_control_socket() {
+    use std::io::{BufRead, BufReader, Write};
+    let dir = std::env::temp_dir().join(format!("fi-previews-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let run = json!({"run_folder": dir});
+    let (mut client, _) = connect_exact(&[], |s, _| s).await;
+    let refused = client.call("server_previews", run.clone()).await;
+    assert!(error_message(&refused).contains("`ssh` right"), "{refused}");
+
+    let (mut client, _) = connect_exact(&[ferris_idea_core::Grant::Ssh], |s, _| s).await;
+    let none = client.call("server_previews", run.clone()).await;
+    assert!(error_message(&none).contains("no running"), "{none}");
+
+    let path = ferris_idea_session::control::socket_path(&dir, 8443);
+    let listener = std::os::unix::net::UnixListener::bind(path).unwrap();
+    let port = json!({"project": "shop", "port": 3000, "by": "Ada", "visibility": "private",
+        "host": "p3000-k3x9q2m7ab.ferris-preview.net"});
+    let shown = json!({"ok": true, "on": true, "previews": [port.clone()]});
+    let server = std::thread::spawn(move || {
+        let answers = [shown, json!({"ok": false, "error": "unknown command"})];
+        answers.map(|answer| {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut line = String::new();
+            BufReader::new(&stream).read_line(&mut line).unwrap();
+            writeln!(stream, "{answer}").unwrap();
+            line
+        })
+    });
+    let got = json_text(&client.call("server_previews", run.clone()).await);
+    assert_eq!(got, json!({"on": true, "previews": [port]}));
+    let old = client.call("server_previews", run).await;
+    assert!(error_message(&old).contains("does not show"), "{old}");
+    for line in server.join().unwrap() {
+        assert_eq!(line, "{\"previews\":true}\n");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test]

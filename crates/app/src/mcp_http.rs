@@ -396,6 +396,11 @@ impl ferris_idea_host::McpBridge for DeviceBridge {
         Some(v)
     }
 
+    /// [`DeviceWindow::call_as`](ferris_idea_mcp::device_window::DeviceWindow::call_as) does.
+    fn refuses_history(&self) -> bool {
+        true
+    }
+
     fn contract(&self, name: &str) -> Option<serde_json::Value> {
         ferris_idea_mcp::device_window::contract_of(name)
     }
@@ -555,16 +560,11 @@ fn serve_requests(bridge: Arc<Bridge>, cx: &mut App) {
                 };
                 let Some(request) = next else { break };
                 let asking = asking.clone();
-                let handled = cx.update(|cx| handle(request, asking, cx));
-                if handled.is_err() {
-                    return;
-                }
+                cx.update(|cx| handle(request, asking, cx));
             }
             // UI driver calls of a window that draws no frames of its own (minimized, covered)
             // advance here (SPEC-0319 v7 behaviour 55a).
-            if cx.update(crate::ui_driver::pump_stalled).is_err() {
-                return;
-            }
+            cx.update(crate::ui_driver::pump_stalled);
         }
     })
     .detach();
@@ -618,7 +618,7 @@ fn handle(request: Request, asking: Arc<std::sync::atomic::AtomicBool>, cx: &mut
                     cx.background_executor()
                         .timer(std::time::Duration::from_millis(300))
                         .await;
-                    let _ = cx.update(WorkbenchView::quit_decided);
+                    cx.update(WorkbenchView::quit_decided);
                 })
                 .detach();
             }
@@ -655,7 +655,7 @@ fn handle(request: Request, asking: Arc<std::sync::atomic::AtomicBool>, cx: &mut
                     cx.background_executor()
                         .timer(std::time::Duration::from_millis(300))
                         .await;
-                    let _ = cx.update(|cx| WorkbenchView::close_now(&projects, cx));
+                    cx.update(|cx| WorkbenchView::close_now(&projects, cx));
                 })
                 .detach();
             }
@@ -802,7 +802,7 @@ pub(crate) fn ask(
                 let _ = reply.send(answer);
             }
             None => {
-                let _ = target.update(cx, |_, window, _| window.withdraw_prompt());
+                let _ = target.update(cx, |_, window, cx| window.withdraw_prompt(cx));
             }
         }
         asking.store(false, std::sync::atomic::Ordering::SeqCst);

@@ -92,7 +92,9 @@ consent C1. Until then, only the already installed `x86_64-pc-windows-gnu` targe
    trailing dots or spaces are refused.
 6. **Processes live in Job Objects** with kill-on-close, so nothing outlives Ferris IDEA.
 7. **Remote paths unchanged (ADR-0025).** The Windows OpenSSH client must offer a post-quantum key
-   exchange of ADR-0025 §1a or is refused; `--allow-network` explains the firewall prompt first.
+   exchange of ADR-0025 §1a or is refused (the vault's SSH way therefore looks for Win32-OpenSSH in
+   the program folder before the one of Windows, SPEC-0353 v13 behaviour 12h); `--allow-network`
+   explains the firewall prompt first.
 8. **Secrets in Credential Manager.** Deviation: Credential Manager has no per-program access list
    (macOS's keychain asks before another program reads; Linux's Secret Service does not). The
    Project Owner decides whether to accept this as on Linux (D1); the file stores stay

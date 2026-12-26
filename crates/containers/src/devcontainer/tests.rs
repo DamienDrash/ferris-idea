@@ -421,3 +421,33 @@ fn features_need_a_digest_and_the_allow_list() {
     );
     assert!(!allowed.can_start());
 }
+
+/// SPEC-0386 behaviour 73: the plan carries the hash of the bytes it was read from, whatever the file says
+/// later; a pipe in its place is refused and not waited for.
+#[test]
+#[cfg(unix)]
+fn the_hash_is_of_the_bytes_that_were_read() {
+    let p = project("hash");
+    let f = p.join(".devcontainer/devcontainer.json");
+    std::fs::write(&f, r#"{"image": "alpine:3"}"#).unwrap();
+    let first = plan(&p, &f).unwrap();
+    assert_eq!(first.config_sha256, session::hash(&f).ok());
+    std::fs::write(&f, r#"{"image": "alpine:3" }"#).unwrap();
+    let second = plan(&p, &f).unwrap();
+    assert_ne!(first.config_sha256, second.config_sha256);
+    // Nor is it a part of what a start compares or shows.
+    let text = |p: &Plan| serde_json::to_string(p).unwrap();
+    assert_eq!(text(&first), text(&second));
+    assert_eq!(plan_of_image(&p, "alpine:3").unwrap().config_sha256, None);
+
+    std::fs::remove_file(&f).unwrap();
+    let made = std::process::Command::new("mkfifo")
+        .arg(&f)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || tx.send(plan(&p, &f).map(drop).map_err(|e| e.to_string())));
+    let e = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+    assert!(e.unwrap_err().contains("not a regular file"));
+}

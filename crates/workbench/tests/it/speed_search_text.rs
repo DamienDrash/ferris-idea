@@ -21,6 +21,7 @@ fn key_a_then_commit<V: EntityInputHandler + Render>(
             key_char: Some("a".into()),
         },
         is_held: false,
+        prefer_character_input: false,
     });
     view.update_in(cx, |v, window, cx| {
         v.replace_text_in_range(None, committed, window, cx)
@@ -46,7 +47,7 @@ fn committed_text_opens_and_extends_the_database_search(cx: &mut TestAppContext)
     let view = window.root(cx).unwrap();
     let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
     cx.simulate_resize(gpui::size(px(400.), px(600.)));
-    view.update_in(cx, |v, window, _| window.focus(&v.focus()));
+    view.update_in(cx, |v, window, cx| window.focus(&v.focus(), cx));
     cx.run_until_parked();
     let search =
         |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.speed_search().map(str::to_owned));
@@ -76,7 +77,7 @@ fn committed_text_filters_the_spring_window(cx: &mut TestAppContext) {
     let view = window.root(cx).unwrap();
     let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
     cx.simulate_resize(gpui::size(px(400.), px(600.)));
-    view.update_in(cx, |v, window, _| window.focus(&v.focus()));
+    view.update_in(cx, |v, window, cx| window.focus(&v.focus(), cx));
     cx.run_until_parked();
     let text = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.filter().text.clone());
     for ch in ["S", "h", "o", "p"] {

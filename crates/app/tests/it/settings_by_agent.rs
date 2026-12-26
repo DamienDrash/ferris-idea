@@ -69,7 +69,7 @@ fn a_change_made_with_the_agents_tool_stays(cx: &mut TestAppContext) {
     let view = bench.read_with(cx, |b, _| b.settings_dialog()).unwrap();
     view.update_in(cx, |v, window, cx| {
         v.select_row(0, cx);
-        window.focus(&v.focus());
+        window.focus(&v.focus(), cx);
     });
     cx.simulate_keystrokes("space");
     cx.run_until_parked();

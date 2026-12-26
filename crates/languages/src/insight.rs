@@ -398,26 +398,7 @@ pub(crate) fn kind_name(table: &[&str], v: Option<&Value>) -> Option<String> {
 /// `file://` URI → path, percent-decoded; repeated separators and `.` components are dropped, so
 /// one file is one path (ruby-lsp names indexed files `root//file.rb`, hand test 110).
 pub fn uri_to_path(uri: &str) -> Option<PathBuf> {
-    let rest = uri.strip_prefix("file://")?;
-    let bytes = rest.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%'
-            && let Some(b) = rest
-                .get(i + 1..i + 3)
-                .and_then(|h| u8::from_str_radix(h, 16).ok())
-        {
-            out.push(b);
-            i += 3;
-            continue;
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8(out)
-        .ok()
-        .map(|p| PathBuf::from(p).components().collect())
+    crate::file_uris::path_of(uri, cfg!(windows))
 }
 
 /// Converts server positions of `uri` into characters.

@@ -196,7 +196,7 @@ impl SettingsView {
                     .w_full()
                     .min_w_0()
                     .text_xs()
-                    .text_color(c(p.ui_dim))
+                    .text_color(c(p.ui_muted))
                     .relative()
                     .semantics(
                         Semantics::new(Role::Label)
@@ -277,7 +277,7 @@ impl SettingsView {
                         d.child(
                             div()
                                 .text_xs()
-                                .text_color(c(p.ui_dim))
+                                .text_color(c(p.ui_muted))
                                 .relative()
                                 .semantics(
                                     Semantics::new(Role::Status)

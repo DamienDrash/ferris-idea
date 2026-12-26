@@ -409,27 +409,37 @@ impl Render for IntentionsView {
                         let enabled = a.disabled.is_none();
                         // Menu item metrics of Jewel (SPEC-0154 behaviour 3); disabled
                         // actions get no selection.
-                        crate::metrics::menu_item(("intention", i), i == selected && enabled)
-                            .gap_2()
-                            .h(px(crate::metrics::MENU_ITEM_HEIGHT))
-                            .overflow_hidden()
-                            .when(!enabled, |d| d.text_color(c(p.ui_dim)))
-                            .child(icon(row_icon(a)))
-                            .when(Some(i) == first_other, |d| {
-                                d.border_t_1().border_color(c(p.separator))
-                            })
-                            .child(div().flex_1().overflow_hidden().child(a.title.clone()))
-                            .when_some(a.disabled.clone(), |d, why| {
-                                d.child(div().text_color(c(p.ui_dim)).child(why))
-                            })
-                            .when(with_options[i], |d| {
-                                d.child(div().text_color(c(p.ui_dim)).child("›"))
-                            })
-                            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                                this.selected = i;
-                                this.follow_preview(cx);
-                                this.choose(cx);
-                            }))
+                        let row =
+                            crate::metrics::menu_item(("intention", i), i == selected && enabled)
+                                .debug_selector(move || format!("intention-row-{i}"))
+                                .gap_2()
+                                .h(px(crate::metrics::MENU_ITEM_HEIGHT))
+                                .overflow_hidden()
+                                .when(!enabled, |d| d.text_color(c(p.ui_dim)))
+                                .child(icon(row_icon(a)))
+                                .when(Some(i) == first_other, |d| {
+                                    d.border_t_1().border_color(c(p.separator))
+                                })
+                                .child(div().flex_1().overflow_hidden().child(a.title.clone()))
+                                .when_some(a.disabled.clone(), |d, why| {
+                                    d.child(div().text_color(c(p.ui_dim)).child(why))
+                                })
+                                .when(with_options[i], |d| {
+                                    d.child(
+                                        div()
+                                            .debug_selector(move || format!("intention-arrow-{i}"))
+                                            .text_color(c(p.ui_dim))
+                                            .child("›"),
+                                    )
+                                })
+                                .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                                    this.selected = i;
+                                    this.follow_preview(cx);
+                                    this.choose(cx);
+                                }));
+                        // A list sizes a row to its content; the column around it stretches the
+                        // row to the menu's width, less its margins (SPEC-0154 behaviour 3).
+                        div().w_full().flex().flex_col().child(row)
                     })
                     .collect::<Vec<_>>()
             }),
@@ -484,6 +494,7 @@ impl Render for IntentionsView {
         let frame = crate::metrics::menu_frame()
             .bg(c(p.island))
             .id("intentions-popup")
+            .debug_selector(|| "intentions-popup".into())
             .track_focus(&self.focus)
             .occlude()
             // Typed text from the text input (`SPEC-0004` v8 behaviour 17b).

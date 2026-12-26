@@ -1,6 +1,6 @@
 # SPEC-0312: Redis console, completion, value views and editing
 
-- **Version:** 1 · **Date:** 2026-11-05
+- **Version:** 3 · **Date:** 2026-12-24 (v3: exactly the chosen element of a list is removed, behaviour 4, AK-8; v2: an edit is written only while the key is what was read)
 - **Sources:** GEN (Redis tools offer a command console and show a key's value by its type), STD
   (RESP2/RESP3; `redis-cli` argument quoting), DOC (Redis command reference: data types, `SCAN`,
   `TYPE`, `TTL`, `OBJECT`, `INFO keyspace`, `HGETALL`, `LRANGE`, `SMEMBERS`, `ZRANGE … WITHSCORES`,
@@ -28,9 +28,29 @@ that fits its type, edits keys and values with a preview of the commands, and ex
 4. **Editing** builds commands and shows them before they run: set a string (`SET key value KEEPTTL`),
    set/remove TTL (`EXPIRE`/`PERSIST`), rename (`RENAME` refused when the new name exists — `RENAMENX`
    semantics), delete (`UNLINK`), hash field set/remove (`HSET`/`HDEL`), list element set/append/remove
-   (`LSET`/`RPUSH`/`LREM key 1 value`), set member add/remove (`SADD`/`SREM`), sorted set member
+   (`LSET`/`RPUSH`, removing: v3 below), set member add/remove (`SADD`/`SREM`), sorted set member
    add/score/remove (`ZADD`/`ZREM`), new key of any of these types. Values are written as binary-safe
    arguments, never interpolated into a command line. [GEN]
+   **v2 – Only while the key is what was read.** `SET` replaces a key of any type, and a command on a
+   key that expired creates it again. An edit therefore names the state it was made on. The key is
+   watched, compared, and the command runs in a transaction that the server drops when the key was
+   touched in between (`WATCH`/`MULTI`/`EXEC`); then nothing is written and the message says that the
+   key changed since it was read. Compared are:
+   - for every edit the type; a new key only where there is none;
+   - setting a string or a list element, removing a list element, renaming, deleting: the value as
+     far as it was read, and the number of elements;
+   - a hash field, a set member to remove, a score: that field, member or score (others may change);
+   - adding to a list or a set: only the type, since nothing is overwritten;
+   - the TTL: the value, and the moment the key expires (before Redis 7 only whether it has a TTL).
+
+   A string longer than what was read cannot be set. [DOC: transactions, IMP-0291]
+
+   **v3 – Removing a list element.** `LREM key 1 value` removes the first element with that value,
+   which may stand elsewhere than the chosen one, and Redis has no command that removes by position.
+   The chosen element is therefore overwritten with a mark (`LSET key index mark`) and the mark is
+   removed (`LREM key 1 mark`), both in the one transaction, so nobody sees the mark. The mark is a
+   text that none of the elements before the chosen one has. Only an element that was read can be
+   removed. The preview shows both commands. [DOC, IMP-0291]
 5. **Classification for rights and read-only** (SPEC-0012) by a command table: read-data (e.g.
    `GET MGET HGET HGETALL HSCAN LRANGE LLEN SMEMBERS SSCAN SCARD ZRANGE ZSCORE ZCARD XRANGE XLEN TYPE
    TTL PTTL EXISTS STRLEN SCAN DBSIZE PING ECHO INFO TIME OBJECT MEMORY SELECT`), modify-data (`SET
@@ -60,6 +80,15 @@ that fits its type, edits keys and values with a preview of the commands, and ex
 - **AK-6** Live (Redis container with password): every type of behaviour 3 is written and read back
   with counts, TTL set and removed, rename refused on clash, a binary value shown as hex, `SCAN`
   pages, read-only refusal, `FLUSHDB` needs confirmation (`crates/nosql/tests/live.rs`).
+- **AK-7 (v2, behaviour 4)** Live: keys whose value, type, TTL, field, member or score somebody else
+  changed, that expired, or that appeared where a new key was to be written keep what they hold;
+  untouched ones are written (`redis_edit_never_overwrites_somebody_elses_change`). Beside a second
+  connection that counts the same key up, no increment is lost
+  (`redis_edit_loses_a_race_without_writing`).
+- **AK-8 (v3, behaviour 4)** `edit::tests::a_list_element_is_marked_before_it_is_removed`; live: in a
+  list with three equal elements and one that looks like the mark, each element is removed by its
+  position, the others and the lifetime stay, and a list that changed meanwhile is not touched
+  (`redis_edit_never_overwrites_somebody_elses_change`).
 
 ## Out of scope
 Pub/Sub, `MONITOR`, Lua script editing, Redis modules' own types (JSON, search, time series) beyond

@@ -150,7 +150,7 @@ impl WorkbenchView {
         self.todo.file_stale = true;
         self.scan_todos(cx);
         self.scan_todo_file(cx);
-        window.focus(&tool.read(cx).focus());
+        window.focus(&tool.read(cx).focus(), cx);
         cx.notify();
     }
 
@@ -349,7 +349,7 @@ impl WorkbenchView {
             editor.update(cx, |e, cx| e.go_to(line, column, cx));
         }
         match self.todo.tool.as_ref().filter(|_| keep_focus) {
-            Some(tool) => window.focus(&tool.read(cx).focus()),
+            Some(tool) => window.focus(&tool.read(cx).focus(), cx),
             None => self.focus_active(window, cx),
         }
         cx.notify();

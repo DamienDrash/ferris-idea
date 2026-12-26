@@ -51,8 +51,12 @@ fn hook(dir: &Path, name: &str, script: &str) {
     let path = dir.join(".git/hooks").join(name);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, format!("#!/bin/sh\n{script}")).unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // Windows has no such bit: Git gives a hook to the shell it brings along.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
 }
 
 fn head(dir: &Path) -> String {
@@ -163,15 +167,19 @@ fn commit_msg_rewrites_and_post_commit_reports() {
 fn hooks_path_and_non_executable_hooks() {
     let dir = repo("path");
     let r = Repo::discover(&dir).unwrap();
-    // Not executable: ignored.
+    // Not executable: ignored. On Windows every file of the name is a hook, as for Git there.
     std::fs::write(dir.join(".git/hooks/pre-commit"), "#!/bin/sh\nexit 1\n").unwrap();
-    assert!(r.commit_hooks(true).is_empty());
+    assert_eq!(r.commit_hooks(true).is_empty(), cfg!(unix));
     git(&dir, &["config", "core.hooksPath", "ci-hooks"]);
     std::fs::create_dir_all(dir.join("ci-hooks")).unwrap();
     let path = dir.join("ci-hooks/pre-commit");
     std::fs::write(&path, "#!/bin/sh\necho from hooksPath\nexit 1\n").unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // Windows has no such bit: Git gives a hook to the shell it brings along.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
     assert_eq!(r.commit_hooks(true), vec!["pre-commit".to_owned()]);
     assert!(r.commit_hooks(false).is_empty());
     write(&dir, "readme.txt", "two\n");
@@ -180,4 +188,23 @@ fn hooks_path_and_non_executable_hooks() {
         matches!(&blocked, Err(GitError::HookFailed { output, .. }) if output == "from hooksPath"),
         "{blocked:?}"
     );
+}
+
+/// SPEC-0389 AK-20: `/dev/null` is `C:\dev\null` on Windows, a folder any user of the computer can
+/// make, and Git would run a hook from it. The place without hooks is named by one rule.
+#[test]
+fn git_is_never_pointed_at_a_hooks_folder_somebody_can_make() {
+    let mut found = Vec::new();
+    let mut folders = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if std::fs::read_to_string(&path).is_ok_and(|t| t.contains("hooksPath=/dev")) {
+                found.push(path);
+            }
+        }
+    }
+    assert!(found.is_empty(), "{found:?}");
 }

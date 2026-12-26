@@ -3,6 +3,10 @@
 # one (M17.4). Local only: the script never signs in, never uploads and changes no account.
 #   scripts/release-ios.sh            build the core (scripts/build-mobile.sh ios), then archive
 #   scripts/release-ios.sh --no-core  archive with the core already in mobile/ios/Generated
+#   scripts/release-ios.sh --unsigned-ipa [--no-core]
+#       the file for the GitHub release, ferris-idea-X.Y.Z-ios-unsigned.ipa and its .sha256, for
+#       people who sign it themselves. The keychain and the profiles are not used to build it;
+#       scripts/check-ios-unsigned-ipa.sh then reads them only to refuse their names.
 # The version is the workspace's (Cargo.toml): MARKETING_VERSION is X.Y.Z, the build number
 # X*1000000 + Y*1000 + Z, the same number as the Android versionCode.
 # Signing: an "Apple Distribution" identity from the login keychain and an installed App Store
@@ -14,6 +18,7 @@
 # Output: mobile/ios/build/release (ignored by Git).
 set -euo pipefail
 cd "$(dirname "$0")/.."
+. scripts/release-paths.sh
 
 bundle_id=dev.ferrisidea.mobile
 out=mobile/ios/build/release
@@ -21,6 +26,14 @@ archive="$out/FerrisIDEA.xcarchive"
 log="$out/xcodebuild.log"
 
 die() { echo "release-ios: $*" >&2; exit 1; }
+unsigned="" core=yes
+for arg; do
+  case "$arg" in
+    --unsigned-ipa) unsigned=yes ;;
+    --no-core) core="" ;;
+    *) die "unknown argument: $arg" ;;
+  esac
+done
 for tool in xcodebuild xcodegen security plutil perl; do
   command -v "$tool" >/dev/null || die "$tool is missing"
 done
@@ -33,7 +46,8 @@ build=$((10#$major * 1000000 + minor * 1000 + patch))
 
 # The signing identity: its SHA-1, name and team, read from the keychain into variables only.
 identity_hash="" identity_name="" team=""
-line="$(grep -m1 '"Apple Distribution: ' < <(security find-identity -v -p codesigning) || true)"
+line=""
+[ -n "$unsigned" ] || line="$(grep -m1 '"Apple Distribution: ' < <(security find-identity -v -p codesigning) || true)"
 if [ -n "$line" ]; then
   identity_hash="$(awk '{print $2}' <<<"$line")"
   identity_name="${line#*\"}" identity_name="${identity_name%\"}"
@@ -83,15 +97,20 @@ check_app() {
   value() { plutil -extract "$1" raw -o - "$plist" 2>/dev/null || true; }
   [ "$(value CFBundleShortVersionString)" = "$version" ] || die "version is not $version"
   [ "$(value CFBundleVersion)" = "$build" ] || die "build number is not $build"
-  [ "$(value ITSAppUsesNonExemptEncryption)" = true ] || die "the encryption statement is missing"
+  [ -z "$(value ITSAppUsesNonExemptEncryption)" ] || die "the app answers the encryption question; that is the owner's to answer in App Store Connect"
+  [ "$(value 'UISupportedInterfaceOrientations~ipad')" = 4 ] || die "the iPad orientations are missing"
   [ "$(value CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName)" = AppIcon ] || die "the app icon is missing"
   [ -f "$app/Assets.car" ] || die "the asset catalogue is missing"
   plutil -lint -s "$app/PrivacyInfo.xcprivacy" || die "the privacy manifest is missing or broken"
   [ "$(lipo -archs "$app/FerrisIDEA")" = arm64 ] || die "the binary is not arm64 only"
-  echo "checked: $app (version $version, build $build, icon, privacy manifest, encryption statement, arm64)"
+  # Neither a folder of the build machine nor the debug build's self-test belongs into a release.
+  check_build_paths "$app" || die "the app did not pass the check for build paths (reason above)"
+  ! grep -rqa SELFTEST "$app" || die "the app holds the debug build's self-test"
+  echo "checked: $app (version $version, build $build, icon, privacy manifest, no encryption answer," \
+    "orientations, arm64, no local paths, no self-test)"
 }
 
-if [ "${1:-}" != --no-core ]; then
+if [ -n "$core" ]; then
   scripts/build-mobile.sh ios
 fi
 [ -d mobile/ios/Generated/FerrisIDEACore.xcframework ] || die "no core: run without --no-core"
@@ -111,6 +130,18 @@ if ! xcodebuild archive -project mobile/ios/FerrisIDEA.xcodeproj -scheme FerrisI
 fi
 app="$archive/Products/Applications/FerrisIDEA.app"
 check_app "$app"
+
+if [ -n "$unsigned" ]; then
+  name="ferris-idea-$version-ios-unsigned.ipa"
+  mkdir -p "$out/unsigned/Payload"
+  cp -R "$app" "$out/unsigned/Payload/"
+  # -X: no owner or group ids of this machine in the zip. -y: a link stays a link, for the check.
+  (cd "$out/unsigned" && zip -qryX "../$name" Payload)
+  (cd "$out" && shasum -a 256 "$name" >"$name.sha256")
+  scripts/check-ios-unsigned-ipa.sh "$out/$name" "$version"
+  echo "built UNSIGNED: $out/$name and $name.sha256"
+  exit 0
+fi
 
 if [ -z "$identity_hash" ]; then
   echo "release-ios: no \"Apple Distribution\" identity in the keychain. The owner needs one (Xcode >" \

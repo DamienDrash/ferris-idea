@@ -4,6 +4,9 @@
   format of our own for database definitions; check whether project files and other file types that
   belong to Ferris IDEA should have their own formats"). Extension names may still change before the
   first public release (GO-4).
+- **Amendment 2026-12-26 ([ADR-0042](0042-localised-user-interface-fluent.md), SPEC-0369 v2):** an own
+  interface language is a Fluent file (`.ftl`), a format of another project, with its head in comments;
+  it is no exchange file, has no document type and is imported only in Settings.
 - **Context:** Ferris IDEA writes about 25 kinds of files of its own. They grew one spec at a time. The
   result is uneven:
   - **Syntax:** most are TOML (`run.toml`, `connections.toml`, `sql-files.toml`,

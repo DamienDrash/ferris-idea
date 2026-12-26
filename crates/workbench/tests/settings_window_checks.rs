@@ -344,7 +344,7 @@ fn search_revert_defaults_font_and_advanced(cx: &mut TestAppContext) {
 /// Draws the window once more, so the semantic tree shows what the wheel or a drag did.
 fn draw(cx: &mut VisualTestContext) {
     cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
 }
 
 /// The node `id`: its bounds unclipped (x, y, width, height), whether it is wholly in view, and
@@ -372,11 +372,12 @@ fn in_view(id: &str, cx: &mut VisualTestContext) -> bool {
 fn wheel(id: &str, dy: f32, cx: &mut VisualTestContext) {
     let (at, _) = node(id, cx).unwrap_or_else(|| panic!("no control {id} in view"));
     cx.simulate_mouse_move(at, None, Modifiers::none());
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: at,
         delta: gpui::ScrollDelta::Pixels(point(px(0.), px(dy))),
         modifiers: Modifiers::none(),
         touch_phase: gpui::TouchPhase::Moved,
+        source: Default::default(),
     });
     draw(cx);
 }

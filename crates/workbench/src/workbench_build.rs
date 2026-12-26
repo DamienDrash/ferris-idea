@@ -465,7 +465,7 @@ impl WorkbenchView {
             }
             SHORTCUT_TASK => {
                 view.update(cx, |v, cx| v.start_recording(cx));
-                window.focus(&view.read(cx).focus());
+                window.focus(&view.read(cx).focus(), cx);
             }
             _ => {}
         }

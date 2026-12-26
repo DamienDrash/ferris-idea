@@ -232,10 +232,11 @@ fn assert_private_socket(marker: &str) {
 #[test]
 fn js_debug_on_a_private_unix_socket() {
     let Some(_) = ferris_idea_debugger::js_debug_server() else {
-        eprintln!("js-debug not installed; skipped");
+        eprintln!("skipped: js-debug is not installed");
         return;
     };
     if Command::new("node").arg("-v").output().is_err() {
+        eprintln!("skipped: node is not installed");
         return;
     }
     let dir = scratch("js");

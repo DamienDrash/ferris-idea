@@ -12,6 +12,7 @@ use crate::EditorView;
 use crate::goto_model::{RecentFiles, parse_line_column};
 use crate::icon_images::icon;
 use crate::palette::Palette;
+use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
 use crate::workbench_view::c;
 
 /// What the popup asks the workbench to do.
@@ -310,6 +311,34 @@ impl GotoView {
         });
     }
 
+    /// In Rename mode: the current name and another one typed but not applied (`SPEC-0074` v3
+    /// behaviour 7).
+    pub fn typed_name(&self, cx: &gpui::App) -> Option<(String, String)> {
+        let Mode::Rename(old, _) = &self.mode else {
+            return None;
+        };
+        let typed = self.field_text(cx).trim().to_owned();
+        (!typed.is_empty() && typed != *old).then(|| (old.clone(), typed))
+    }
+
+    /// Starts with `name` selected instead of the current name (`SPEC-0074` v3 behaviour 7).
+    pub fn set_typed_name(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.field.update(cx, |f, cx| f.set_text_selected(name, cx));
+    }
+
+    /// Whether Enter does something with the field's text: in Rename mode only a name does.
+    fn accepts(&self, cx: &gpui::App) -> bool {
+        if !matches!(self.mode, Mode::Rename(..)) || self.planner_checks_name {
+            return !matches!(self.mode, Mode::Rename(..))
+                || !self.field_text(cx).trim().is_empty();
+        }
+        let text = self.field_text(cx);
+        let name = text.trim();
+        !name.is_empty()
+            && name.chars().all(|c| c.is_alphanumeric() || c == '_')
+            && !name.starts_with(|c: char| c.is_ascii_digit())
+    }
+
     /// Files shown in Recent Files.
     pub fn shown(&self) -> &[PathBuf] {
         &self.shown
@@ -406,13 +435,9 @@ impl GotoView {
             Mode::Rename(old, options) => {
                 let options = *options;
                 let name = self.field.read(cx).state.buffer.text().trim().to_owned();
-                let valid = !name.is_empty()
-                    && (self.planner_checks_name
-                        || name.chars().all(|c| c.is_alphanumeric() || c == '_')
-                            && !name.starts_with(|c: char| c.is_ascii_digit()));
                 if name == *old {
                     cx.emit(GotoEvent::Close);
-                } else if valid {
+                } else if self.accepts(cx) {
                     cx.emit(GotoEvent::Rename(name, options));
                 }
             }
@@ -432,6 +457,17 @@ impl GotoView {
                     cx.emit(GotoEvent::Signature(list));
                 }
             }
+        }
+    }
+
+    /// What Enter does, for the UI driver (`SPEC-0319` v15 behaviour 56f).
+    pub fn enter_effect(&self) -> Effect {
+        match self.mode {
+            Mode::Commands(..) => Effect::Run,
+            Mode::Rename(..) | Mode::Move(..) | Mode::Signature(..) => Effect::Write,
+            // A tool window of the left column can start a program (the Terminal).
+            Mode::Recent(..) if self.in_tools => Effect::Run,
+            Mode::Line(_) | Mode::Recent(..) | Mode::Locations(_) => Effect::None,
         }
     }
 
@@ -754,6 +790,14 @@ impl Render for GotoView {
             (Vec::new(), places)
         };
         let footer = self.footer();
+        // The popups that change files are applied and left with the mouse too (`SPEC-0074` v3
+        // behaviour 6).
+        let apply = match self.mode {
+            Mode::Rename(..) => Some(("Rename", self.accepts(cx))),
+            Mode::Move(..) => Some(("Move", true)),
+            Mode::Signature(..) => Some(("Change", true)),
+            _ => None,
+        };
         div()
             .id("goto-popup")
             .occlude()
@@ -830,18 +874,83 @@ impl Render for GotoView {
                         .px_3()
                         .pb_2()
                         .flex()
-                        .gap_4()
+                        .flex_col()
+                        .items_start()
+                        .gap_1()
                         .text_sm()
-                        .child(check(
-                            o.comments_and_strings,
-                            "Search in comments and strings",
-                            keys("⌥C"),
-                        ))
-                        .child(check(
-                            o.text_files,
-                            "Search for text occurrences",
-                            keys("⌥T"),
-                        )),
+                        .children(
+                            [
+                                (
+                                    "rename-in-comments",
+                                    o.comments_and_strings,
+                                    "Search in comments and strings",
+                                    "⌥C",
+                                ),
+                                (
+                                    "rename-in-text-files",
+                                    o.text_files,
+                                    "Search for text occurrences",
+                                    "⌥T",
+                                ),
+                            ]
+                            .map(|(id, on, label, key)| {
+                                check(on, label, keys(key))
+                                    .id(id)
+                                    .debug_selector(move || id.into())
+                                    .relative()
+                                    .semantics(
+                                        Semantics::new(Role::CheckBox)
+                                            .name(label)
+                                            .checked(on)
+                                            .test_id(id)
+                                            .action(AxAction::Click)
+                                            .effects(&[Effect::None]),
+                                    )
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if let Mode::Rename(_, o) = &mut this.mode {
+                                            let on = if id == "rename-in-comments" {
+                                                &mut o.comments_and_strings
+                                            } else {
+                                                &mut o.text_files
+                                            };
+                                            *on = !*on;
+                                            cx.notify();
+                                        }
+                                    }))
+                            }),
+                        ),
+                )
+            })
+            .when_some(apply, |d, (label, enabled)| {
+                let button = |id: &'static str, label: &'static str, primary, effect| {
+                    crate::metrics::button(id, label, primary)
+                        .debug_selector(move || id.into())
+                        .relative()
+                        .semantics(
+                            Semantics::new(Role::Button)
+                                .name(label)
+                                .test_id(id)
+                                .enabled(!primary || enabled)
+                                .action(AxAction::Click)
+                                .effects(&[effect]),
+                        )
+                };
+                d.child(
+                    div()
+                        .px_3()
+                        .pb_3()
+                        .flex()
+                        .justify_end()
+                        .gap_2()
+                        .child(
+                            button("goto-cancel", "Cancel", false, Effect::None)
+                                .on_click(cx.listener(|_, _, _, cx| cx.emit(GotoEvent::Close))),
+                        )
+                        .child(
+                            button("goto-apply", label, true, Effect::Write)
+                                .when(!enabled, |d| d.opacity(0.5))
+                                .on_click(cx.listener(|this, _, _, cx| this.choose(cx))),
+                        ),
                 )
             })
             .when(recent_mode, |d| {

@@ -1,0 +1,162 @@
+Subject: Change 16: a view describes itself to screen readers in one place
+
+Ferris IDEA describes its views once, for the UI driver, and knows the whole tree of a frame, with
+bounds, when the frame ends (SPEC-0319 behaviour 45). gpui 0.3.0 takes nodes only from elements
+with an id and a role, one by one, and the focus only from an element that tracks it. A window now
+takes a subtree while it paints: nested nodes with ids of the caller, and the focused one. Elements,
+layout, hit testing and key dispatch are not touched. Where a description belongs in the dispatch
+tree, and the path to the focus there, can be asked, so that the focus is announced on the described
+element around it. The debug dump names the author's id and the
+disabled state, and a test can ask for an action as a screen reader does.
+
+Modifies files of gpui 0.3.0 (Apache-2.0, Zed Industries); this header and the comments
+"Ferris IDEA change" in the code are the notice of section 4(b) of the licence.
+
+diff --git a/gpui/src/app/test_context.rs b/gpui/src/app/test_context.rs
+--- a/gpui/src/app/test_context.rs
++++ b/gpui/src/app/test_context.rs
+@@ -1111,6 +1111,27 @@ impl VisualTestContext {
+         self.background_executor.run_until_parked();
+     }
+ 
++    /// Simulates a screen reader asking for `action` on the node `node_id`.
++    // Ferris IDEA change 16.
++    pub fn simulate_accessibility_action(
++        &mut self,
++        node_id: accesskit::NodeId,
++        action: accesskit::Action,
++    ) {
++        self.update(|window, cx| {
++            window.handle_a11y_action(
++                accesskit::ActionRequest {
++                    action,
++                    target_tree: accesskit::TreeId::ROOT,
++                    target_node: node_id,
++                    data: None,
++                },
++                cx,
++            )
++        });
++        self.background_executor.run_until_parked();
++    }
++
+     /// Draw an element to the window. Useful for simulating events or actions
+     pub fn draw<E>(
+         &mut self,
+diff --git a/gpui/src/key_dispatch.rs b/gpui/src/key_dispatch.rs
+--- a/gpui/src/key_dispatch.rs
++++ b/gpui/src/key_dispatch.rs
+@@ -616,6 +616,21 @@ impl DispatchTree {
+     pub fn active_node_id(&self) -> Option<DispatchNodeId> {
+         self.node_stack.last().copied()
+     }
++
++    /// The parent of the active node, as a plain number.
++    // Ferris IDEA change 16.
++    pub fn enclosing_node(&self) -> Option<usize> {
++        let active = self.active_node_id()?;
++        self.node(active).parent.map(|parent| parent.0)
++    }
++
++    /// The nodes from the root to the one that tracks `focus_id`, as plain numbers.
++    // Ferris IDEA change 16.
++    pub fn node_path(&self, focus_id: FocusId) -> Vec<usize> {
++        self.focusable_node_id(focus_id)
++            .map(|node| self.dispatch_path(node).iter().map(|n| n.0).collect())
++            .unwrap_or_default()
++    }
+ }
+ 
+ #[cfg(test)]
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -8243,6 +8243,39 @@ impl Window {
+         self.a11y.debug_tree_json()
+     }
+ 
++    /// Adds the nodes of `build` under the window's own node, for a view that describes itself in
++    /// one place instead of element by element. Called while the frame is painted, when every
++    /// element has its bounds; [`Self::on_a11y_action`] takes the ids given there. Does nothing
++    /// unless accessibility is active in this frame.
++    // Ferris IDEA change 16.
++    pub fn a11y_subtree(&mut self, build: impl FnOnce(&mut A11ySubtreeBuilder)) {
++        self.invalidator.debug_assert_paint();
++        if self.a11y.is_active() {
++            build(&mut A11ySubtreeBuilder::new(
++                a11y::ROOT_NODE_ID,
++                &mut self.a11y.nodes,
++            ));
++        }
++    }
++
++    /// The number, in this frame's dispatch tree, of the element around the one being prepainted:
++    /// where a description put into an element belongs. Compare it with [`Self::focused_path`].
++    // Ferris IDEA change 16.
++    pub fn enclosing_element(&self) -> Option<usize> {
++        self.invalidator.debug_assert_prepaint();
++        self.next_frame.dispatch_tree.enclosing_node()
++    }
++
++    /// The elements from the window's own down to the focused one, with the numbers of
++    /// [`Self::enclosing_element`]. Called while the same frame is painted; empty without a focus.
++    // Ferris IDEA change 16.
++    pub fn focused_path(&self) -> Vec<usize> {
++        self.invalidator.debug_assert_paint();
++        self.focus
++            .map(|id| self.next_frame.dispatch_tree.node_path(id))
++            .unwrap_or_default()
++    }
++
+     /// Register a listener for an accessibility action on a specific node.
+     /// The listener will be called when a screen reader requests the given
+     /// action on the node identified by `node_id`.
+diff --git a/gpui/src/window/a11y.rs b/gpui/src/window/a11y.rs
+--- a/gpui/src/window/a11y.rs
++++ b/gpui/src/window/a11y.rs
+@@ -341,6 +341,28 @@ impl<'a> A11ySubtreeBuilder<'a> {
+         NodeId(hasher.finish())
+     }
+ 
++    /// Begins a node with children: the nodes up to the matching [`Self::end_child`] are its own.
++    /// Returns `false`, and begins nothing, if a node with this id is already in the tree.
++    // Ferris IDEA change 16.
++    pub fn begin_child(&mut self, id: NodeId, node: accesskit::Node) -> bool {
++        self.nodes.push(id, node)
++    }
++
++    /// Ends the node of the last [`Self::begin_child`] that returned `true`.
++    // Ferris IDEA change 16.
++    pub fn end_child(&mut self) {
++        self.nodes.pop();
++    }
++
++    /// Reports the node `id`, already in the tree, as the focused one. A focus an element
++    /// reported itself stays.
++    // Ferris IDEA change 16.
++    pub fn report_focus(&mut self, id: NodeId) {
++        if self.nodes.focus.is_none() && self.nodes.has_node(id) {
++            self.nodes.set_focus(id);
++        }
++    }
++
+     /// Append a synthetic leaf node as a child of this element's node.
+     ///
+     /// Returns `false` if a node with this id is already present in the tree,
+diff --git a/gpui/src/window/a11y/debug.rs b/gpui/src/window/a11y/debug.rs
+--- a/gpui/src/window/a11y/debug.rs
++++ b/gpui/src/window/a11y/debug.rs
+@@ -238,6 +238,13 @@ fn node_to_json(
+     if let Some(v) = node.label() {
+         aria.insert("label".into(), json!(v));
+     }
++    // Ferris IDEA change 16.
++    if let Some(v) = node.author_id() {
++        aria.insert("author_id".into(), json!(v));
++    }
++    if node.is_disabled() {
++        aria.insert("disabled".into(), json!(true));
++    }
+     if let Some(v) = node.description() {
+         aria.insert("description".into(), json!(v));
+     }

@@ -1,6 +1,6 @@
 # SPEC-0321: Every host
 
-- **Version:** 13 · **Date:** 2026-12-22 (v13: one change of the device list at a time across processes, and a revocation that needs no lock, behaviour 19, AK-34 to AK-36); 2026-12-22 (v12: the audit line of a revocation is written before the device's sessions end, and a log that hangs keeps no device connected, behaviour 19, AK-33); 2026-12-21 (v11, hardening: a device list that cannot be read ends every device session, behaviour 19, AK-31; the rate table of the pairing listener is bounded and forgets idle addresses, behaviour 21, AK-32); 2026-12-14 (v10: the pairing window is claimed only by a message 1 that can pair, behaviour 17, AK-30); 2026-12-03 (v9: the single-file path on Windows hosts, behaviour 7a; a backend without a reattach socket ends with its connection, behaviour 8; UTF-16 output of host programs, behaviour 11a; the host's MCP family on Windows, behaviour 2; AK-26 to AK-29, after the Windows VM run of 2026-12-03); 2026-12-03 (v8: the upload to a Windows host as Base64 lines through PowerShell's `$input`, behaviour 5b, after the Windows VM run of 2026-12-03); 2026-11-26 (v7: window check of the macOS part attempted, section "Window check of 2026-11-26 (v7)"); 2026-11-18 (v6: `--help` and `-h` for every command, behaviour 1a, AK-23; off Unix nothing runs with less protection than on Unix, behaviour 8a, AK-24); 2026-11-11 (v5: a used pairing code closes the pairing window however the confirmation ends, and each side still reads the other's `no` when its own answer can no longer be sent, behaviour 17, AK-13; v4, Project Owner's decisions of 2026-11-09 evening: the host confirms storing a paired device before the window pins it, behaviour 17, AK-21; the Secret Service on Linux, debug builds on Linux keep keys in files too, behaviour 20, AK-22; v3: debug builds on macOS keep keys in the file store; v2: a backend older than the window is refused when connecting, behaviour 5a)
+- **Version:** 16 · **Date:** 2026-12-26 (v16: on Windows private folders and files are made with an owner-only access control list instead of being refused, behaviour 8a; what a project of this computer needs on Windows, behaviour 8b; AK-40, AK-41, after the window run on Windows of 2026-12-26, where no project could be opened); 2026-12-23 (v15: every change of a device's rights is in the log once, with the rights before and after and who made it; behaviour 19, AK-39); 2026-12-23 (v14: every revocation is in the log once, with who made it, also of a device without a connection; the first call after it says what happened; behaviour 19, AK-37, AK-38); 2026-12-22 (v13: one change of the device list at a time across processes, and a revocation that needs no lock, behaviour 19, AK-34 to AK-36); 2026-12-22 (v12: the audit line of a revocation is written before the device's sessions end, and a log that hangs keeps no device connected, behaviour 19, AK-33); 2026-12-21 (v11, hardening: a device list that cannot be read ends every device session, behaviour 19, AK-31; the rate table of the pairing listener is bounded and forgets idle addresses, behaviour 21, AK-32); 2026-12-14 (v10: the pairing window is claimed only by a message 1 that can pair, behaviour 17, AK-30); 2026-12-03 (v9: the single-file path on Windows hosts, behaviour 7a; a backend without a reattach socket ends with its connection, behaviour 8; UTF-16 output of host programs, behaviour 11a; the host's MCP family on Windows, behaviour 2; AK-26 to AK-29, after the Windows VM run of 2026-12-03); 2026-12-03 (v8: the upload to a Windows host as Base64 lines through PowerShell's `$input`, behaviour 5b, after the Windows VM run of 2026-12-03); 2026-11-26 (v7: window check of the macOS part attempted, section "Window check of 2026-11-26 (v7)"); 2026-11-18 (v6: `--help` and `-h` for every command, behaviour 1a, AK-23; off Unix nothing runs with less protection than on Unix, behaviour 8a, AK-24); 2026-11-11 (v5: a used pairing code closes the pairing window however the confirmation ends, and each side still reads the other's `no` when its own answer can no longer be sent, behaviour 17, AK-13; v4, Project Owner's decisions of 2026-11-09 evening: the host confirms storing a paired device before the window pins it, behaviour 17, AK-21; the Secret Service on Linux, debug builds on Linux keep keys in files too, behaviour 20, AK-22; v3: debug builds on macOS keep keys in the file store; v2: a backend older than the window is refused when connecting, behaviour 5a)
 - **Sources:** [`ADR-0025`](../adr/0025-network-security-for-remote-connections.md) (`GEN`, `STD`: Noise rev. 34, FIPS 203),
   [`ADR-0026`](../adr/0026-session-protocol-window-and-serve.md) (`GEN`),
   [`REMOTE_AND_MOBILE.md`](../architecture/REMOTE_AND_MOBILE.md) section M6.14 (`GEN`),
@@ -103,14 +103,42 @@ without SSH, by starting `ferris-idea serve --pair` there and pairing it with th
    it is not supported on this platform yet; it never runs with less protection. This covers: the
    TLS key check of the WebSocket endpoint (SPEC-0325: a key whose readers cannot be checked is
    refused), Chrome's debug profile folder (SPEC-0133), the reattach folder, its log and every
-   private file written through it (SPEC-0262), remote replicas and the stand-in folder of a remote
-   window (SPEC-0317), the recent remote projects list (SPEC-0317), the private helper files of the
-   SSH transport (`set_mode`), the MCP discovery file with its bearer token and its folder
+   private file written through it (SPEC-0262; on Windows until v16), remote replicas and the
+   stand-in folder of a remote window (SPEC-0317; the same), the recent remote projects list
+   (SPEC-0317; the same), the private helper files of the SSH transport (`set_mode`), the MCP discovery file with its bearer token and its folder
    (SPEC-0221; a client off Unix trusts no discovery file but its own process's), and the debug
    adapters that would listen on a loopback port instead of a private Unix socket (SPEC-0322 v6).
    Unix builds behave exactly as before. A Windows mechanism (owner-only access control lists,
    named pipes) replaces a refusal only once it is at least as strong (the Windows port inventory,
    `docs/architecture/WINDOWS_PORT.md`, proposed with ADR-0036). [GEN, rule 12]
+   **(v16) Private folders and files on Windows.** Everything written through the private folder and
+   file functions of the session crate works there, with the access control list of ADR-0036
+   decision 3.1: protected (nothing inherited), one entry, the current user.
+   - *Folder:* missing folders are made with that list. An existing one is looked at and changed
+     through one handle: a link, a junction and a file are refused, and so is a folder whose owner
+     is neither the current user nor the owner Windows gives what this process creates (for an
+     elevated administrator the group of administrators). An own folder with a wider list is
+     narrowed and read again; if it is not owner-only then (a file system without lists), it is
+     refused. A refused folder is not changed.
+   - *File:* it has the list from its creation, the temporary file of a replacement too, which then
+     takes the place of the old file by a rename. A file that is there already gets the list before
+     it is opened.
+   - *Lock:* the same exclusive lock on a private file, until it is closed.
+   - The reattach socket still does not exist there (behaviour 8). A system with neither modes nor
+     lists still refuses everything named here. [GEN, STD, ADR-0036, rule 12]
+8b. **(v16) A project of this computer on Windows.** Opening a folder, its files, a terminal and
+   quitting work as on the other systems (SPEC-0317 v17 detail 16), with these differences:
+   - A terminal of the window starts the shell of SPEC-0318 behaviour 17a (the one of Settings, else
+     PowerShell 7, Windows PowerShell, `cmd.exe`): there is neither `$SHELL` nor `/bin/sh`. It
+     starts in the folder without the prefix `\\?\` where the path means the same (SPEC-0207
+     behaviour 3b).
+   - A shell gets the variables Ferris IDEA was started with, `PATH` included; variables only the
+     registry has are added, none is replaced from there.
+   - Titles, the project tree, the recent projects and copied paths show folders without that prefix.
+     The name of a folder of a Windows path is its last part between `\` or `/`, and such a folder
+     stays in the list of recent remote projects.
+   - The stand-in folder of a remote window is named `project` where the folder's own name would
+     lead out of its place on Windows (`C:`, a `\`) or Windows would not keep it. [GEN, ADR-0036]
 
 ### Transports
 
@@ -257,6 +285,50 @@ without SSH, by starting `ferris-idea serve --pair` there and pairing it with th
     - The key of a first start is made under a lock of its own (`<key>.lock`), so two processes
       starting at once have the same identity. The times in `last-seen.toml` only inform and are
       written without a lock. [GEN, CLAUDE.md rule 12]
+
+    **(v14)** *Every revocation is in the log once.* Whoever revokes writes the line, not the
+    listener, which knew only devices with a connection:
+
+    - The line stands in the `audit.jsonl` beside the device list: `device.revoked`, the fingerprint
+      as `path`, and as `peer` who revoked it: `window`, `command line` or `mcp:<client>`. The log of
+      one device (`device_log`, `--device-log-of`) shows it, too.
+    - It is written before the revocation counts, so before a session ends (v12). A log that hangs
+      delays the revocation by 0.25 seconds at most. If the line cannot be written, the device is
+      revoked all the same, and the person is told that the log does not say so. If the revocation
+      itself fails, the line `device.revoke_failed` follows.
+    - Looking for the line and writing it happen under a lock of the log, so two programs revoking the
+      same device write one. A listener that cuts off a device whose line is missing (revoked by an
+      older version) writes it with `unknown` as `peer`.
+    - A server with a sealed log (SPEC-0385 behaviour 52) has the line there as well, also for a device
+      without a connection, when its listener sees the revocation.
+
+    **(v15)** *Every change of a device's rights is in the log once.* It is recorded like a
+    revocation, by whoever makes it: the window's device list, `serve --rights` and the MCP tool
+    `device_restrict`. Before v15 only a narrowing that ended a live session left a line.
+
+    - The line stands in the same `audit.jsonl`: `device.rights`, the fingerprint as `path`, who made
+      the change as `peer` (the names of v14), the time, and the rights as the lists `before` and
+      `after`. The log of one device shows it, too. The same rights again, in any order, leave no line.
+      The end of a session that a narrowing causes keeps its own line (`rights-reduced`).
+    - It is written before the list is saved, under the lock of the list, so the lines stand in the
+      order of the changes, also of several programs, and each `before` is the `after` of the last one.
+    - **When the log cannot be written,** taking a right away happens all the same, after 0.25 seconds
+      at most, and the person is told that the log does not say so. Giving a right does not happen:
+      it is refused after 2 seconds at most. Of a change that does both, only the taking away happens,
+      and the person is told. If a line was written and the change then did not happen as it says, the
+      line `device.rights_failed` with the rights that hold follows. Only a program that ends between
+      the two, or a log and a list that fail together, can leave a line without its change; no right
+      is ever given without a line.
+    - A server with a sealed log already records `serve --rights` there (SPEC-0385 behaviour 52) and gets
+      no second line. A `--rights` that only takes rights away now also runs when that log cannot be
+      written; before v15 it was refused.
+
+    *The first call after it says what happened.* The host refuses a revoked key only after the last
+    message of the handshake, when the caller already counts itself as connected. When the
+    connection ends before the host has sent anything, the caller says that the host probably
+    revoked this device or never paired it, that a host that is just closing looks the same, and what
+    to do. The host sends no reason: it treats a revoked key and one it never knew alike, so no
+    caller learns from it whether a key was ever paired. [GEN, CLAUDE.md rule 12]
 20. **Keys** (ADR-0025 §3, §3a): in a debug build on macOS or Linux, however it is started, they
     stay in the file store, so development and the test suites (which start real backends and
     windows) never prompt for, read or write the login keychain or the Secret Service of the person
@@ -443,6 +515,27 @@ without SSH, by starting `ferris-idea serve --pair` there and pairing it with th
   before `--revoke` returns and its session ends within one second; remote access can be switched
   off; new rights and a new device are refused and the list stays as it is. When the process is gone
   the next change writes the revocation and the switch into the list.
+- **AK-37** (v14, behaviour 19) A device without a connection is revoked, with and without a running
+  listener, and one with a connection, twice and by two programs at once: the log has one line each,
+  with who revoked it. With the lock of the log held by a program that hangs, the session still ends
+  within a second. A sealed log has the line of a device without a connection.
+- **AK-38** (v14, behaviour 19) The first call of a revoked device and the first call of a device that
+  was never paired fail with the same words, which name the revocation and what to do.
+- **AK-39** (v15, behaviour 19) Rights are given and taken in the window, with `serve --rights` and with
+  `device_restrict`: one line each with the device, the rights before and after, who and when; the
+  same rights again leave none. Two processes change the same device at once: as many lines as
+  changes, each starting from the rights the last one left. With a log that cannot be written and
+  with one that hangs, a right is taken away and none is given, also when one change does both.
+- **AK-40** (v16, behaviour 8a) On Unix and on Windows: a folder with wider rights is narrowed, a
+  missing one and its parents are private; a written file, a replaced one, a log and a lock file
+  are private, the replaced file has the new content and no temporary file stays; a second lock
+  waits until the first is released; a file in place of the folder is refused. On Windows also: a
+  junction and the Windows folder, which belongs to the system, are refused and unchanged.
+- **AK-41** (v16, behaviour 8b) Unit tests on every system for the shell of a window's terminal, the
+  names of Windows folders, the recent list and the name of the stand-in. Window check on Windows:
+  a folder chosen in the Welcome window opens, a file is edited and saved, the terminal shows a
+  shell in the project folder with the `PATH` of the start, and the project is there again after a
+  restart.
 - **AK-36** (v13, behaviour 19) An older list written back whole brings no revoked device back; a
   record of revocations that cannot be read gives no device access.
 - **AK-28** (v9, behaviour 11a) `console::tests`: `wsl.exe`'s message in UTF-16LE, with and

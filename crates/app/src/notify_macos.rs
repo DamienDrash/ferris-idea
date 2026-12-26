@@ -29,8 +29,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use block2::RcBlock;
 use ferris_idea_core::ai_notify::{Availability, Notification, Notifier, install_system};
-use objc2::rc::autoreleasepool;
+use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::Bool;
+use objc2::{ClassType, msg_send};
 use objc2_foundation::{NSArray, NSBundle, NSError, NSString};
 use objc2_user_notifications::{
     UNAuthorizationOptions, UNAuthorizationStatus, UNErrorCode, UNMutableNotificationContent,
@@ -375,7 +376,16 @@ fn identifier(session: &str) -> String {
 /// `Ok` when the process runs from an app bundle with an identifier, as UserNotifications needs.
 fn app_bundle() -> Result<(), String> {
     autoreleasepool(|_| {
-        let bundle = NSBundle::mainBundle();
+        // `NSBundle::mainBundle()` panics on nil, and macOS answers nil in the agent's sandbox,
+        // where the program may not read the folder it lies in (hand test 2026-12-23: every Claude
+        // Agent ended with exit code 101 before its first message).
+        // SAFETY: `+[NSBundle mainBundle]` takes nothing and returns an autoreleased object or nil,
+        // which `Option<Retained<_>>` stands for.
+        let bundle: Option<Retained<NSBundle>> =
+            unsafe { msg_send![NSBundle::class(), mainBundle] };
+        let Some(bundle) = bundle else {
+            return Err(NO_BUNDLE.to_owned());
+        };
         let identified = bundle
             .bundleIdentifier()
             .is_some_and(|id| !id.to_string().trim().is_empty());

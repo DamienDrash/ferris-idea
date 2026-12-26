@@ -1,6 +1,6 @@
 //! The systemd credential provider (`SPEC-0385` behaviour 40) for Linux servers without a session
 //! bus: KEKs are read from `$CREDENTIALS_DIRECTORY/ferris-idea-identity-kek-<n>`, files of
-//! exactly 32 bytes owned by the service user with mode 0400 or 0600, in a folder nobody else may
+//! exactly 32 bytes that nobody but the service user and root may read, in a folder nobody else may
 //! write. The provider cannot create or delete keys: the administrator supplies version n+1 and
 //! removes version n. Its other items (counters, the audit anchor) go to `state`.
 
@@ -37,6 +37,94 @@ fn holds_a_key(dir: &Path) -> bool {
 
 fn refuse(what: String) -> IdentityError {
     IdentityError::KeyStore(format!("systemd credential: {what}"))
+}
+
+/// Whether a key with this owner (user, group) and mode has a form in which systemd gives it to the
+/// service user `me`. Where the file system keeps access lists, systemd leaves the file to root and
+/// names the service user in its list, which shows as the group's `r`; elsewhere it gives the file away.
+/// The mode does not say whom else a list names; [`others`] does (`SPEC-0385` v16 behaviour 40).
+fn guarded(owner: (u32, u32), mode: u32, me: u32) -> Result<(), &'static str> {
+    match (owner, mode) {
+        ((0, 0), 0o400 | 0o440) => Ok(()),
+        ((user, _), 0o400 | 0o600) if user == me => Ok(()),
+        ((user, _), _) if user == me => Err("must have mode 0400 or 0600"),
+        ((0, 0), _) => Err("must have mode 0440 or 0400 when it is root's"),
+        _ => Err("is not owned by the service user or root"),
+    }
+}
+
+/// The access list of the open `file`, as the kernel keeps it; `None` without one, also where the file system
+/// has none.
+#[cfg(target_os = "linux")]
+fn access_list(file: &fs::File) -> std::io::Result<Option<Vec<u8>>> {
+    use rustix::io::Errno;
+    // The kernel's own limit of one attribute, so a list never comes cut off.
+    let mut list = vec![0; 1 << 16];
+    match rustix::fs::fgetxattr(file, "system.posix_acl_access", &mut list) {
+        Ok(len) => {
+            list.truncate(len);
+            Ok(Some(list))
+        }
+        Err(Errno::NODATA | Errno::OPNOTSUPP) => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// systemd, and so its credentials, exist on Linux only.
+#[cfg(not(target_os = "linux"))]
+fn access_list(_: &fs::File) -> std::io::Result<Option<Vec<u8>>> {
+    Ok(None)
+}
+
+/// Whom an access list lets read or write besides its owner, root and the service user `me`, each as `setfacl`
+/// names them. An error when the list is not in the form of version 2, the only one there is (acl(5)).
+fn others(list: &[u8], me: u32) -> Result<Vec<String>, &'static str> {
+    const UNKNOWN: &str = "has an access list in a form that is not known";
+    let entries = list.strip_prefix(&2u32.to_le_bytes()).ok_or(UNKNOWN)?;
+    let (entries, []) = entries.as_chunks::<8>() else {
+        return Err(UNKNOWN);
+    };
+    let entries = entries.iter().map(|e| {
+        let short = |at: usize| u16::from_le_bytes([e[at], e[at + 1]]);
+        let id = u32::from_le_bytes([e[4], e[5], e[6], e[7]]);
+        (short(0), short(2), id)
+    });
+    // The mask limits everybody but the owner and the rest of the world.
+    let mask = entries.clone().find(|(tag, ..)| *tag == 0x10);
+    let mask = mask.map_or(0o7, |(_, rights, _)| rights);
+    let mut named = Vec::new();
+    for (tag, rights, id) in entries {
+        let (rights, who) = match tag {
+            0x01 | 0x10 => continue,
+            0x02 if id == 0 || id == me => continue,
+            0x02 => (rights & mask, format!("u:{id}")),
+            0x04 => (rights & mask, "g:".to_owned()),
+            0x08 => (rights & mask, format!("g:{id}")),
+            0x20 => (rights, "o:".to_owned()),
+            _ => return Err(UNKNOWN),
+        };
+        if rights & 0o6 != 0 {
+            named.push(who);
+        }
+    }
+    Ok(named)
+}
+
+/// Refuses the open key `file` at `name` when its access list lets somebody else at it.
+fn read_by_nobody_else(file: &fs::File, name: &str, me: u32) -> Result<(), IdentityError> {
+    let list = access_list(file).map_err(|e| refuse(format!("{name}: its access list: {e}")))?;
+    let Some(list) = list else { return Ok(()) };
+    let named = others(&list, me).map_err(|why| refuse(format!("{name} {why}")))?;
+    if named.is_empty() {
+        return Ok(());
+    }
+    Err(refuse(format!(
+        "{name} can be read or changed by others: its access list names {} (`getfacl` shows who that is). \
+         systemd writes this list new at each start of the unit, so restart the unit; when they are \
+         named again, something on this system adds them after systemd, and that has to end. Whoever \
+         was named may have read the key: replace it",
+        named.join(", ")
+    )))
 }
 
 /// KEKs from systemd credentials, other items in `state`.
@@ -111,26 +199,30 @@ impl CredentialProvider {
 
     fn read_kek(&self, version: &str) -> Result<Option<Zeroizing<Vec<u8>>>, IdentityError> {
         let path = self.dir.join(format!("{PREFIX}{version}"));
-        let meta = match fs::symlink_metadata(&path) {
-            Ok(m) => m,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(refuse(e.to_string())),
-        };
         let name = path.display();
+        // Opened once and then checked, so that what is checked is what is read. A pipe is not waited for.
+        let opened = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK)
+            .open(&path);
+        let mut file = match opened {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) if e.raw_os_error() == Some(nix::libc::ELOOP) => {
+                return Err(refuse(format!("{name} is not a plain file")));
+            }
+            Err(e) => return Err(refuse(format!("{name}: {e}"))),
+        };
+        let meta = file
+            .metadata()
+            .map_err(|e| refuse(format!("{name}: {e}")))?;
         if !meta.is_file() {
             return Err(refuse(format!("{name} is not a plain file")));
         }
-        if meta.uid() != nix::unistd::geteuid().as_raw() {
-            return Err(refuse(format!("{name} is not owned by the service user")));
-        }
-        if !matches!(meta.mode() & 0o7777, 0o400 | 0o600) {
-            return Err(refuse(format!("{name} must have mode 0400 or 0600")));
-        }
-        let mut file = fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(nix::libc::O_NOFOLLOW)
-            .open(&path)
-            .map_err(|e| refuse(format!("{name}: {e}")))?;
+        let me = nix::unistd::geteuid().as_raw();
+        guarded((meta.uid(), meta.gid()), meta.mode() & 0o7777, me)
+            .map_err(|why| refuse(format!("{name} {why}")))?;
+        read_by_nobody_else(&file, &name.to_string(), me)?;
         let mut key = Zeroizing::new(Vec::with_capacity(33));
         file.by_ref()
             .take(33)
@@ -232,6 +324,115 @@ mod tests {
         assert_eq!(p.get("counter-people").unwrap().unwrap().as_slice(), b"7");
     }
 
+    /// AK-22: systemd's two forms of a credential are taken, and nothing a third could read or change.
+    #[test]
+    fn a_key_is_readable_for_the_service_user_and_root_only() {
+        for (owner, mode) in [
+            ((997, 988), 0o400),
+            ((997, 988), 0o600),
+            ((0, 0), 0o440),
+            ((0, 0), 0o400),
+        ] {
+            assert_eq!(guarded(owner, mode, 997), Ok(()), "{owner:?} {mode:o}");
+        }
+        for (owner, mode) in [
+            ((997, 988), 0o440),
+            ((997, 988), 0o404),
+            ((0, 0), 0o444),
+            ((0, 0), 0o460),
+            ((0, 0), 0o640),
+            ((0, 0), 0o4440),
+            ((0, 988), 0o440),
+            ((998, 988), 0o400),
+        ] {
+            assert!(guarded(owner, mode, 997).is_err(), "{owner:?} {mode:o}");
+        }
+    }
+
+    /// An access list as the kernel gives it: each entry a tag, rights and an id.
+    fn list_of(entries: &[(u16, u16, u32)]) -> Vec<u8> {
+        let mut list = 2u32.to_le_bytes().to_vec();
+        for (tag, rights, id) in entries {
+            list.extend(tag.to_le_bytes());
+            list.extend(rights.to_le_bytes());
+            list.extend(id.to_le_bytes());
+        }
+        list
+    }
+
+    const NOBODY: u32 = u32::MAX;
+    /// What systemd writes for the service user 997.
+    const SYSTEMD: [(u16, u16, u32); 5] = [
+        (0x01, 4, NOBODY),
+        (0x02, 4, 997),
+        (0x04, 0, NOBODY),
+        (0x10, 4, NOBODY),
+        (0x20, 0, NOBODY),
+    ];
+
+    /// AK-22 (v16): whoever an access list lets at the key besides the service user and root is named.
+    #[test]
+    fn an_access_list_names_who_else_gets_at_the_key() {
+        let who = |list: &[(u16, u16, u32)]| others(&list_of(list), 997).unwrap();
+        assert_eq!(who(&SYSTEMD), Vec::<String>::new());
+        assert_eq!(others(&list_of(&SYSTEMD), 998).unwrap(), ["u:997"]);
+        let with = |at: usize, entry| {
+            let mut list = SYSTEMD.to_vec();
+            list.insert(at, entry);
+            who(&list)
+        };
+        assert_eq!(with(2, (0x02, 4, 1000)), ["u:1000"]);
+        assert_eq!(with(3, (0x08, 4, 27)), ["g:27"]);
+        // The mask leaves no more than reading.
+        assert_eq!(with(2, (0x02, 2, 1000)), Vec::<String>::new());
+        assert_eq!(with(2, (0x02, 7, 0)), Vec::<String>::new());
+        let mut list = SYSTEMD;
+        list[2].1 = 4;
+        assert_eq!(who(&list), ["g:"]);
+        list[3].1 = 0;
+        assert_eq!(who(&list), Vec::<String>::new());
+        list[4].1 = 4;
+        assert_eq!(who(&list), ["o:"]);
+        // Writing alone counts, also without a mask.
+        assert_eq!(who(&[(0x01, 6, NOBODY), (0x08, 2, 27)]), ["g:27"]);
+
+        let whole = list_of(&SYSTEMD);
+        let mut other = whole.clone();
+        other[0] = 3;
+        for list in [&whole[..whole.len() - 1], &whole[..2], &other] {
+            assert!(others(list, 997).is_err(), "{list:?}");
+        }
+        assert!(others(&list_of(&[(0x40, 4, 1000)]), 997).is_err());
+    }
+
+    /// AK-22 (v16): the list is read from the open file, and a file system without lists has none.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_access_list_of_the_open_file_is_read() {
+        use rustix::io::Errno;
+        let d = dir_with(&[(1, 32, 0o600)]);
+        let file = fs::File::open(d.path().join(format!("{PREFIX}1"))).unwrap();
+        assert!(access_list(&file).unwrap().is_none());
+        assert!(read_by_nobody_else(&file, "the key", 997).is_ok());
+
+        let mut list = SYSTEMD.to_vec();
+        list.insert(2, (0x02, 4, 54321));
+        let name = "system.posix_acl_access";
+        let flags = rustix::fs::XattrFlags::empty();
+        match rustix::fs::fsetxattr(&file, name, &list_of(&list), flags) {
+            Err(Errno::OPNOTSUPP) => {
+                assert!(access_list(&file).unwrap().is_none());
+                eprintln!("this file system keeps no access lists");
+                return;
+            }
+            set => set.unwrap(),
+        }
+        let e = read_by_nobody_else(&file, "the key", 997).unwrap_err();
+        assert!(e.to_string().contains("names u:54321 ("), "{e}");
+        let file = fs::File::open("/proc/self/status").unwrap();
+        assert!(access_list(&file).unwrap().is_none());
+    }
+
     /// AK-22: what is missing or unsafe is refused and named.
     #[test]
     fn unsafe_or_missing_credentials_are_refused() {
@@ -271,7 +472,14 @@ mod tests {
         )
         .unwrap();
         let p = CredentialProvider::open(d.path(), state()).unwrap();
-        let err = KeyRing::new(Arc::new(p)).kek(2).unwrap_err();
+        let keys = KeyRing::new(Arc::new(p));
+        let err = keys.kek(2).unwrap_err();
+        assert!(err.to_string().contains("not a plain file"), "{err}");
+        // A pipe that nobody writes to is refused, not waited for.
+        let pipe = d.path().join(format!("{PREFIX}3"));
+        let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+        assert!(made.unwrap().success());
+        let err = keys.kek(3).unwrap_err();
         assert!(err.to_string().contains("not a plain file"), "{err}");
     }
 

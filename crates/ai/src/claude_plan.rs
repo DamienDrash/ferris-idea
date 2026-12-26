@@ -154,6 +154,8 @@ pub enum Reason {
     NoFirstAnswer,
     /// The process ended during a turn, with its exit code.
     ProgramExited(Option<i32>),
+    /// It changed a file, or went to a mode that changes files, without asking (v2.10).
+    UnaskedChange,
     /// Stopped by the person.
     Cancelled,
 }
@@ -176,6 +178,7 @@ impl Reason {
             Reason::ProtocolMismatch(_) => "protocol_mismatch",
             Reason::NoAnswer | Reason::NoFirstAnswer => "no_answer",
             Reason::ProgramExited(_) => "program_exited",
+            Reason::UnaskedChange => "unasked_change",
             Reason::Cancelled => "cancelled",
         }
     }
@@ -217,6 +220,7 @@ impl Reason {
                 code.map(|c| c.to_string())
                     .unwrap_or_else(|| "signal".into())
             ),
+            Reason::UnaskedChange => "Claude Code may have changed files without asking you, so the session was stopped. Review the changes, then start a new session.".into(),
             Reason::Cancelled => "Stopped.".into(),
         }
     }
@@ -235,6 +239,7 @@ impl Reason {
             Reason::BridgeFailed | Reason::ProgramExited(_) | Reason::NoFirstAnswer => "Retry",
             Reason::ProtocolMismatch(_) => "Show log",
             Reason::NoAnswer => "Stop",
+            Reason::UnaskedChange => "Review changes",
             Reason::Cancelled => "",
         }
     }
@@ -806,6 +811,12 @@ fn iso_seconds(text: &str) -> Option<u64> {
     }
     let days = days_from_civil(y as i64, m, d);
     u64::try_from(days * 86_400 + (hh * 3600 + mm * 60 + ss) as i64).ok()
+}
+
+/// Unix seconds as `YYYY-MM-DD HH:MM UTC`: the adapter's sandbox has no local time zone.
+pub(crate) fn utc_time(secs: u64) -> String {
+    let (h, m) = (secs / 3600 % 24, secs / 60 % 60);
+    format!("{} {h:02}:{m:02} UTC", date_of(secs))
 }
 
 /// Unix seconds as `YYYY-MM-DD` (UTC).

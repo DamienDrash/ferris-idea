@@ -57,6 +57,23 @@ fn seatbelt_confines_writes_reads_and_connections() {
     assert!(r[&actions[0]].starts_with("denied"), "{r:?}");
 }
 
+/// SPEC-0347 v3.12 behaviour 5: the system's time zone data is readable and stays unwritable.
+/// Claude Code ended at its first date without it (hand test 2026-12-23).
+#[test]
+fn time_zone_data_is_readable() {
+    let work = tempfile::tempdir().unwrap();
+    let work_dir = std::fs::canonicalize(work.path()).unwrap();
+    let zone = std::fs::canonicalize("/usr/share/zoneinfo/UTC").unwrap();
+    assert!(zone.starts_with("/private/var/db/timezone"), "{zone:?}");
+    let actions = vec![
+        "read:/usr/share/zoneinfo/UTC".to_owned(),
+        format!("write:{}", zone.with_file_name("ferris").display()),
+    ];
+    let r = run(policy(std::slice::from_ref(&work_dir), &[]), &actions).unwrap();
+    assert_eq!(r[&actions[0]], "ok", "{r:?}");
+    assert!(r[&actions[1]].starts_with("denied"), "{r:?}");
+}
+
 /// SPEC-0347 v3.4 AK-13: with `listen_loopback` the process listens on `127.0.0.1:0` and `[::1]:0`
 /// and connects to its own listener; without it binding fails. A connection to an address that is
 /// not this machine's, a connection outward and UDP stay denied. Binding `0.0.0.0` is allowed too:

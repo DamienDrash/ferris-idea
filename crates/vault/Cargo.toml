@@ -18,6 +18,9 @@ chacha20poly1305 = { version = "0.11", default-features = false, features = ["al
 # its successors are pre-releases.
 curve25519-dalek = { version = "5.1", default-features = false, features = ["zeroize"] }
 data-encoding = "2"
+# One Ed25519 signature for Git over SSH on Windows (SPEC-0353 behaviour 12h): its `ssh-agent` is a
+# service that keeps keys on disk, so the vault signs itself. RustCrypto, already in the tree.
+ed25519-dalek = { version = "3.0", default-features = false, features = ["zeroize"] }
 getrandom = "0.4"
 hkdf = "0.13"
 hmac = "0.13"

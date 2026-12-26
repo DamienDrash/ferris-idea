@@ -39,7 +39,7 @@ fn this_repository_as_cargo_workspace() {
         Some(env!("CARGO_PKG_VERSION")),
         "inherited from [workspace.package]"
     );
-    assert_eq!(core.toolchain.as_deref(), Some("rust 1.89"));
+    assert_eq!(core.toolchain.as_deref(), Some("rust 1.100"));
     let serde = core
         .dependencies
         .iter()

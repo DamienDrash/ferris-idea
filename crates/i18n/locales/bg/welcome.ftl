@@ -24,6 +24,7 @@ welcome-recent-no-match = Няма съвпадащи проекти.
 welcome-recent-missing = липсва
 welcome-remove = Премахване
 welcome-remove-from-list = Премахване от списъка
+welcome-keys-hint = Tab преминава между елементите, ↑ и ↓ избират проект, Enter го отваря. { $open } отваря папка.
 
 welcome-note-cannot-open = { $path } не може да бъде отворен: { $error }
 welcome-note-removed = { $name } е премахнат от списъка; папката не е променена.

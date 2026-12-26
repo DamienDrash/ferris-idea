@@ -478,3 +478,87 @@ fn no_passkey_is_stored_without_its_audit_entry() {
     assert_eq!(*outcomes.borrow(), ["ok", "failed"]);
     assert_eq!(on_disk(), 1);
 }
+
+/// The answer of `a` to `options`, as the page sends it.
+fn answer(a: &mut Authenticator, options: &Value) -> Value {
+    let (cd, ad, sig) = a.get(options);
+    let b = |x: &[u8]| BASE64URL_NOPAD.encode(x);
+    json!({"id": b(&a.id), "clientDataJSON": b(&cd), "authenticatorData": b(&ad),
+           "signature": b(&sig)})
+}
+
+/// `SPEC-0323` AK-80: only a new answer of the person's own passkey, asked for by this sign-in and
+/// for this room, releases it.
+#[test]
+fn a_release_needs_a_new_answer_for_this_sign_in_and_room() {
+    let (_dir, desk, ada, link, sessions) = desk();
+    let (_, options) = desk
+        .registration_options(Registrant::Enrolment(&link), NOW)
+        .unwrap();
+    let mut a = Authenticator::new(1);
+    register(&desk, &a, &options, "Ada").unwrap();
+    let carol = stored(&desk).add("Carol", false, NOW).unwrap();
+    let code = stored(&desk).create_enrolment(&carol, NOW).unwrap();
+    let (_, options) = desk
+        .registration_options(Registrant::Enrolment(&code), NOW)
+        .unwrap();
+    let mut b = Authenticator::new(2);
+    register(&desk, &b, &options, "Carol").unwrap();
+
+    let (_, cookie) = sign_in(&desk, &mut a).unwrap();
+    let laptop = SessionRef::of(&cookie);
+    let (_, phone_cookie) = sign_in(&desk, &mut a).unwrap();
+    let phone = SessionRef::of(&phone_cookie);
+    let ask = |s: &SessionRef, room: &str| desk.release_options(s, room, NOW).unwrap();
+    let check = |s: &SessionRef, room: &str, v: &Value, now: u64| {
+        desk.release_json(s, room, v, now)
+            .map_err(|e| e.to_string())
+    };
+    let why = |r: Result<(Who, String), String>, what: &str| {
+        let e = r.unwrap_err();
+        assert!(e.contains(what), "{e}");
+    };
+
+    let good = answer(&mut a, &ask(&laptop, "r1"));
+    let (who, label) = check(&laptop, "r1", &good, NOW).unwrap();
+    assert_eq!((who.id, label), (ada.clone(), credential_label(&a.id)));
+    why(check(&laptop, "r1", &good, NOW), "unknown or was used");
+
+    // Of another sign-in of hers, for another room; both are used up by the attempt.
+    let other = "another ceremony";
+    let v = answer(&mut a, &ask(&phone, "r1"));
+    why(check(&laptop, "r1", &v, NOW), other);
+    why(check(&phone, "r1", &v, NOW), "unknown or was used");
+    let v = answer(&mut a, &ask(&laptop, "r2"));
+    why(check(&laptop, "r1", &v, NOW), other);
+    // The sign-in ceremony releases nothing, and a release signs nobody in.
+    let v = answer(&mut a, &desk.sign_in_options("192.0.2.9", NOW).unwrap());
+    why(check(&laptop, "r1", &v, NOW), other);
+    let v = answer(&mut a, &ask(&laptop, "r1"));
+    let e = desk.sign_in_json(&v, NOW).unwrap_err().to_string();
+    assert!(e.contains(other), "{e}");
+    // Too late, and another person's passkey.
+    let v = answer(&mut a, &ask(&laptop, "r1"));
+    why(check(&laptop, "r1", &v, NOW + 300), "the challenge expired");
+    let v = answer(&mut b, &ask(&laptop, "r1"));
+    why(check(&laptop, "r1", &v, NOW), "belongs to another person");
+
+    // A sign-in without a passkey, and one that ended while the browser asked.
+    let weak = sessions
+        .create(&ada, Method::Oidc("corp".into()), NOW)
+        .unwrap();
+    assert!(
+        desk.release_options(&SessionRef::of(&weak), "r1", NOW)
+            .is_err()
+    );
+    let v = answer(&mut a, &ask(&phone, "r1"));
+    assert!(sessions.end(&phone_cookie));
+    why(check(&phone, "r1", &v, NOW), "the sign-in is over");
+    assert!(desk.release_options(&phone, "r1", NOW).is_err());
+
+    // Asking without end is refused; the other challenges of the server are safe from it.
+    let asked = (0..20)
+        .filter(|_| desk.release_options(&laptop, "r1", NOW).is_ok())
+        .count();
+    assert!(asked < 10, "{asked}");
+}

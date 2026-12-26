@@ -119,7 +119,7 @@ fn until(
 /// Where the control `id` is drawn now, if it is.
 fn drawn(cx: &mut VisualTestContext, id: &str) -> Option<gpui::Point<gpui::Pixels>> {
     cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
     cx.update(|window, _| {
         let tree = semantics::tree(semantics::window_id(window))?;
         let r = tree
@@ -289,7 +289,7 @@ fn result_grid_value_filter_views_and_the_editable_value(cx: &mut TestAppContext
     );
 
     // The side panel's value is edited with keys and submitted.
-    cx.update(|window, cx| window.focus(&view.read(cx).focus()));
+    cx.update(|window, cx| window.focus(&view.read(cx).focus(), cx));
     view.update_in(cx, |v, window, cx| {
         v.select_cell(1, 2, cx);
         v.show_side(Some(SideView::Value), cx);
@@ -618,7 +618,7 @@ fn tunnel_to_the_reference_postgres(bench: &Bench, cx: &mut VisualTestContext, r
     });
     let db = bench.read_with(cx, |b, _| b.database_view()).unwrap();
     db.update(cx, |v, cx| assert!(v.select_label("via ssh", cx)));
-    cx.update(|window, cx| window.focus(&db.read(cx).focus()));
+    cx.update(|window, cx| window.focus(&db.read(cx).focus(), cx));
     cx.simulate_keystrokes("right");
     until(cx, "the tables are read through the tunnel", |cx| {
         db.update(cx, |v, cx| {

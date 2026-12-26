@@ -201,7 +201,7 @@ fn lists_go_to_their_first_and_last_row(cx: &mut TestAppContext) {
         .expect("the Find tool window");
     bench.update_in(cx, |_, window, cx| {
         let focus = view.read(cx).focus();
-        window.focus(&focus);
+        window.focus(&focus, cx);
     });
     cx.run_until_parked();
     let place =
@@ -460,7 +460,7 @@ fn send_eof_lets_the_program_of_the_run_tab_go_on(cx: &mut TestAppContext) {
     // In the Run tool window it is the end of input.
     bench.update_in(cx, |_, window, cx| {
         let focus = run.read(cx).focus();
-        window.focus(&focus);
+        window.focus(&focus, cx);
     });
     cx.run_until_parked();
     press("cmd-d", cx);

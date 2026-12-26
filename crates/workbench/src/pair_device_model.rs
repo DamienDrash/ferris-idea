@@ -11,8 +11,10 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use ferris_idea_i18n::t;
 use ferris_idea_remote::accept::Console;
 use ferris_idea_session::Right;
+use ferris_idea_session::room::access::Role;
 
 /// Shown before anything listens when the network is ticked (behaviour 3).
 pub const NETWORK_WARNING: &str =
@@ -31,13 +33,52 @@ pub fn right_line(r: Right) -> &'static str {
         Right::VcsWrite => "Commit, branch and change the repository",
         Right::Push => "Push to and pull from remotes",
         Right::Ports => "Forward ports",
-        Right::Agents => {
-            "Use the project's agent tools, within the other rights (SPEC-0324 behaviour 9)"
-        }
+        Right::Agents => "Use the project's agent tools, within the other rights",
         Right::Ui => {
-            "Operate this window: menus, buttons, typing. What an action changes needs its own right above (SPEC-0324 behaviour 8b)"
+            "Operate this window: menus, buttons, typing. What an action changes needs its own right above"
         }
     }
+}
+
+/// The roles a guest can be let in with, the first one ticked (`SPEC-0323` v29 behaviour 108).
+pub const GUEST_ROLES: [Role; 3] = [Role::Viewer, Role::Editor, Role::Runner];
+
+/// A guest's role as the window names it.
+pub fn role_label(role: Role) -> String {
+    match role {
+        Role::Runner | Role::Admin => t!("share-role-runner"),
+        Role::Editor => t!("share-role-editor"),
+        Role::Viewer | Role::Commenter => t!("share-role-viewer"),
+    }
+}
+
+/// One line per role: what it allows.
+pub fn role_line(role: Role) -> String {
+    match role {
+        Role::Runner | Role::Admin => t!("share-role-runner-allows"),
+        Role::Editor => t!("share-role-editor-allows"),
+        Role::Viewer | Role::Commenter => t!("share-role-viewer-allows"),
+    }
+}
+
+/// The name a paired device gave itself as the window shows it: plain text on one line, without
+/// invisible or direction-changing characters, at most 40 characters (behaviour 9b).
+pub fn shown_device(name: &str) -> String {
+    let hidden = |c: char| {
+        matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}'
+            | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}'
+            | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}')
+    };
+    let clean: String = name
+        .chars()
+        .filter(|c| !hidden(*c))
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let clean: String = clean.trim().chars().take(40).collect();
+    if clean.is_empty() {
+        return "paired device".to_owned();
+    }
+    clean
 }
 
 /// The address the window offers when the network is ticked: the one this machine reaches the
@@ -107,10 +148,25 @@ impl PairBridge {
         (t.code.clone(), t.link.clone(), t.last.clone())
     }
 
+    /// Whether somebody waits for the person's answer and no dialog has taken the question yet.
+    pub fn waiting(&self) -> bool {
+        self.told().question.is_some()
+    }
+
+    /// Forgets the code, the link and the last line, before a new code is made or an answer given.
+    pub fn clear(&self) {
+        let mut t = self.told();
+        (t.code, t.link, t.last) = (None, None, None);
+    }
+
     fn ask<T>(&self, make: impl FnOnce(Sender<T>) -> Question, otherwise: T) -> T {
         let (tx, rx): (Sender<T>, Receiver<T>) = mpsc::channel();
         self.told().question = Some(make(tx));
-        rx.recv_timeout(ANSWER_LIMIT).unwrap_or(otherwise)
+        rx.recv_timeout(ANSWER_LIMIT).unwrap_or_else(|_| {
+            // Nobody listens to an answer any more.
+            self.told().question = None;
+            otherwise
+        })
     }
 }
 
@@ -205,6 +261,11 @@ pub enum Step {
         /// The name the device gave.
         device: String,
     },
+    /// The role of a guest (`SPEC-0323` v29 behaviour 108).
+    Role {
+        /// The name the guest's device gave, as shown.
+        device: String,
+    },
     /// Over: what happened, with *Start again*.
     Ended(String),
 }
@@ -221,6 +282,12 @@ pub struct PairModel {
     pub listening: Option<SocketAddr>,
     /// Where the dialog is.
     pub step: Step,
+    /// Shares the project with guests instead of pairing a device of the person's own.
+    pub guest: bool,
+    /// The role picked for the guest.
+    pub role: Role,
+    /// A guest was let in with this name; the listener has not said yet how it went.
+    letting_in: Option<String>,
     /// The ticked rights; `view` always.
     rights: BTreeSet<&'static str>,
     digits_reply: Option<Sender<bool>>,
@@ -235,6 +302,9 @@ impl Default for PairModel {
             qr: false,
             listening: None,
             step: Step::Setup,
+            guest: false,
+            role: GUEST_ROLES[0],
+            letting_in: None,
             rights: BTreeSet::from([Right::View.name()]),
             digits_reply: None,
             rights_reply: None,
@@ -243,6 +313,14 @@ impl Default for PairModel {
 }
 
 impl PairModel {
+    /// The dialog that shares the project with guests.
+    pub fn for_guests() -> Self {
+        Self {
+            guest: true,
+            ..Self::default()
+        }
+    }
+
     /// The address to bind: loopback, or the network address with a free port (behaviour 3).
     pub fn bind_addr(&self) -> Option<SocketAddr> {
         if self.network {
@@ -286,9 +364,16 @@ impl PairModel {
             } => {
                 self.digits_reply = Some(reply);
                 self.step = Step::Digits {
-                    device,
+                    device: shown_device(&device),
                     fingerprint,
                     digits,
+                };
+            }
+            Question::Rights { device, reply } if self.guest => {
+                self.role = GUEST_ROLES[0];
+                self.rights_reply = Some(reply);
+                self.step = Step::Role {
+                    device: shown_device(&device),
                 };
             }
             Question::Rights { device, reply } => {
@@ -307,7 +392,11 @@ impl PairModel {
         self.step = if matched {
             Step::Waiting
         } else {
-            Step::Ended("Declined: nothing was stored.".into())
+            Step::Ended(if self.guest {
+                t!("share-declined")
+            } else {
+                "Declined: nothing was stored.".into()
+            })
         };
     }
 
@@ -330,6 +419,44 @@ impl PairModel {
         });
     }
 
+    /// Picks the guest's role; nobody is let in by it.
+    pub fn pick_role(&mut self, role: Role) {
+        if matches!(self.step, Step::Role { .. }) && GUEST_ROLES.contains(&role) {
+            self.role = role;
+        }
+    }
+
+    /// *Let In* (`true`) with the picked role, or *Cancel*. How it went is what the listener says next
+    /// ([`Self::heard`]).
+    pub fn answer_role(&mut self, let_in: bool) {
+        let Step::Role { device } = &self.step else {
+            return;
+        };
+        let device = device.clone();
+        if let Some(reply) = self.rights_reply.take() {
+            let _ = reply.send(let_in.then(|| self.role.rights()));
+        }
+        self.step = Step::Ended(if let_in {
+            t!("share-letting-in", name = device.as_str())
+        } else {
+            t!("share-not-let-in", name = device.as_str())
+        });
+        self.letting_in = let_in.then_some(device);
+    }
+
+    /// The listener's last line after *Let In*: the guest is on its list, or why not.
+    pub fn heard(&mut self, line: &str) {
+        let Some(name) = self.letting_in.take() else {
+            return;
+        };
+        self.step = Step::Ended(if line.starts_with("paired ") {
+            let role = role_label(self.role);
+            t!("share-let-in", name = name.as_str(), role = role.as_str())
+        } else {
+            line.to_owned()
+        });
+    }
+
     /// Closing the dialog declines a question still open, so the listener does not wait.
     pub fn abandon(&mut self) {
         if let Some(reply) = self.digits_reply.take() {
@@ -344,6 +471,18 @@ impl PairModel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SPEC-0376 AK-12: a device's name is text on one line.
+    #[test]
+    fn a_devices_name_is_shown_as_plain_text() {
+        assert_eq!(shown_device("tablet"), "tablet");
+        assert_eq!(shown_device("<b>*x*</b>"), "<b>*x*</b>");
+        assert_eq!(shown_device("a\u{202e}b\u{200b}c\nd"), "abc d");
+        assert_eq!(shown_device(&"x".repeat(99)).len(), 40);
+        for empty in ["", "  ", "\u{2066}\u{200f}"] {
+            assert_eq!(shown_device(empty), "paired device");
+        }
+    }
 
     #[test]
     fn the_code_is_read_from_the_listeners_line_and_other_lines_are_kept() {
@@ -390,6 +529,56 @@ mod tests {
         m.toggle(Right::Ui);
         assert_eq!(m.rights(), [Right::View, Right::Ui]);
         assert!(right_line(Right::Ui).contains("its own right"));
+    }
+
+    /// SPEC-0323 v29 behaviour 108: a guest is a viewer unless the person picks more, *Cancel* lets
+    /// nobody in, and the dialog says they are in only once the listener has said so.
+    #[test]
+    fn a_guest_gets_exactly_the_role_the_person_picks() {
+        let asked = |m: &mut PairModel| {
+            let (reply, answer) = mpsc::channel();
+            m.ask(Question::Rights {
+                device: "e\u{202e}ve".into(),
+                reply,
+            });
+            answer
+        };
+        let mut m = PairModel::for_guests();
+        let answer = asked(&mut m);
+        assert_eq!(
+            m.step,
+            Step::Role {
+                device: "eve".into()
+            }
+        );
+        m.answer_role(true);
+        assert_eq!(answer.recv().unwrap(), Some(vec![Right::View]));
+        assert_eq!(m.step, Step::Ended("Letting “eve” in…".into()));
+        m.heard("eve was not let in: the room is full");
+        assert_eq!(
+            m.step,
+            Step::Ended("eve was not let in: the room is full".into())
+        );
+
+        for role in GUEST_ROLES {
+            let answer = asked(&mut m);
+            assert_eq!(m.role, Role::Viewer, "the last guest's role is not kept");
+            m.pick_role(Role::Admin);
+            assert_eq!(m.role, Role::Viewer);
+            m.pick_role(role);
+            m.answer_role(true);
+            assert_eq!(answer.recv().unwrap(), Some(role.rights()));
+            m.heard("paired eve (ab12) with rights: view");
+            assert!(matches!(&m.step, Step::Ended(t) if t.contains(&role_label(role))));
+        }
+        let answer = asked(&mut m);
+        m.answer_role(false);
+        assert_eq!(answer.recv().unwrap(), None);
+        m.heard("pairing cancelled");
+        assert_eq!(
+            m.step,
+            Step::Ended("Cancelled. “eve” was not let in.".into())
+        );
     }
 
     #[test]

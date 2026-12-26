@@ -1,10 +1,11 @@
 //! The room's part of the Debug tool window (`SPEC-0323` v21 and v22, behaviours 95 and 96): who may watch
 //! or steer the session shown, and the sessions others share.
 
-use gpui::{Context, div, prelude::*, px};
+use gpui::{Context, KeyDownEvent, Window, div, prelude::*, px};
 
 use super::{DebugState, DebugView, DebugViewEvent};
 use crate::debug_model::{Command, Controller};
+use crate::dialog_keys::{Control, DialogKey, DialogKeys};
 use crate::palette::Palette;
 use crate::room_debug::SharedDebug;
 use crate::semantics::{Annotated, AxAction, Role, Semantics};
@@ -21,6 +22,23 @@ pub(super) struct RoomPart {
     pub(super) own: Option<(String, &'static str)>,
     /// The session shown is another member's.
     pub(super) watching: bool,
+    /// The keyboard in the strip (`SPEC-0323` v28 behaviour 106).
+    keys: DialogKeys,
+}
+
+impl RoomPart {
+    /// The strip's controls as they are seen.
+    fn controls(&self) -> Vec<Control> {
+        if !self.in_room {
+            return Vec::new();
+        }
+        let own = MODES.iter().filter(|_| self.own.is_some());
+        let others = (0..self.others.len()).map(|i| format!("debug-watch-shared-{i}"));
+        own.map(|(_, id, _)| (*id).to_owned())
+            .chain(others)
+            .map(Control::button)
+            .collect()
+    }
 }
 
 /// The choices of the owner: mode, control, text.
@@ -99,6 +117,55 @@ impl DebugView {
         self.room.others.iter().map(SharedDebug::label).collect()
     }
 
+    /// The strip follows the focus; when the control that had it goes, the tool window keeps it.
+    pub(super) fn sync_room_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let controls = self.room.controls();
+        if self.room.keys.follow(&controls, window, cx) {
+            window.focus(&self.focus, cx);
+        }
+    }
+
+    /// Tab from the tool window into the strip and through it; Space and Enter press.
+    pub(super) fn on_room_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.sync_room_keys(window, cx);
+        let controls = self.room.controls();
+        let inside = self.room.keys.focused().is_some();
+        if controls.is_empty() || !(inside || self.focus.is_focused(window)) {
+            return;
+        }
+        if !inside && event.keystroke.key != "tab" {
+            return;
+        }
+        match self.room.keys.key(event, &controls, window, cx) {
+            // Escape leaves the tool window, as everywhere in it.
+            DialogKey::Pass | DialogKey::Close => return,
+            DialogKey::Taken | DialogKey::Refused => {}
+            DialogKey::Press(id) => self.press_room(&id, cx),
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    /// What a click on the strip's control `id` and a key do.
+    fn press_room(&mut self, id: &str, cx: &mut Context<Self>) {
+        let mode = MODES.iter().find(|(_, m, _)| *m == id);
+        if let (Some((mode, ..)), Some((session, _))) = (mode, &self.room.own) {
+            cx.emit(DebugViewEvent::Share(session.clone(), mode));
+        }
+        let row = id.strip_prefix("debug-watch-shared-");
+        if let Some(shared) = row
+            .and_then(|i| i.parse::<usize>().ok())
+            .and_then(|i| self.room.others.get(i))
+        {
+            cx.emit(DebugViewEvent::WatchShared(shared.clone()));
+        }
+    }
+
     /// The strip above the tabs; nothing outside a room.
     pub(super) fn room_strip(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         if !self.room.in_room {
@@ -116,50 +183,42 @@ impl DebugView {
                 .border_b_1()
                 .border_color(c(p.separator))
         };
+        let button = |id: &str, text: &str, name: &str, on: bool| {
+            let pressed = id.to_owned();
+            let element = gpui::SharedString::from(id.to_owned());
+            let control = crate::metrics::button(element, text.to_owned(), on)
+                .relative()
+                .semantics(
+                    Semantics::new(Role::Button)
+                        .name(name)
+                        .test_id(id)
+                        .focused(self.room.keys.focused() == Some(id))
+                        .action(AxAction::Click),
+                )
+                .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                    this.press_room(&pressed, cx);
+                }));
+            self.room.keys.framed(id, control)
+        };
         let mut out = Vec::new();
-        if let Some((session, mode)) = &self.room.own {
+        if let Some((_, mode)) = &self.room.own {
             let mut choices = row().child(
                 div()
                     .text_color(c(p.ui_muted))
                     .child("Others in the room may"),
             );
             for (m, id, text) in MODES {
-                let session = session.clone();
-                choices = choices.child(
-                    crate::metrics::button(id, text, m == *mode)
-                        .relative()
-                        .semantics(
-                            Semantics::new(Role::Button)
-                                .name(text)
-                                .test_id(id)
-                                .action(AxAction::Click),
-                        )
-                        .on_click(cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
-                            cx.emit(DebugViewEvent::Share(session.clone(), m));
-                        })),
-                );
+                choices = choices.child(button(id, text, text, m == *mode));
             }
             out.push(choices.into_any_element());
         }
         for (i, s) in self.room.others.iter().enumerate() {
-            let shared = s.clone();
             let name = format!("Open the debug session of {}", s.by);
+            let id = format!("debug-watch-shared-{i}");
             out.push(
                 row()
                     .child(div().flex_1().min_w_0().text_ellipsis().child(s.label()))
-                    .child(
-                        crate::metrics::button(("debug-watch-shared", i), "Open", false)
-                            .relative()
-                            .semantics(
-                                Semantics::new(Role::Button)
-                                    .name(name)
-                                    .test_id(format!("debug-watch-shared-{i}"))
-                                    .action(AxAction::Click),
-                            )
-                            .on_click(cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
-                                cx.emit(DebugViewEvent::WatchShared(shared.clone()));
-                            })),
-                    )
+                    .child(button(&id, "Open", &name, false))
                     .into_any_element(),
             );
         }

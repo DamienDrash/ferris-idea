@@ -142,8 +142,7 @@ pub(crate) fn store(dir: &Path, run: &mut ProfileRun) -> Result<(), String> {
 
 /// Whether `program` is found on the `PATH`.
 pub(crate) fn on_path(program: &str) -> bool {
-    std::env::var_os("PATH")
-        .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(program).is_file()))
+    ferris_idea_core::program_path::find(program).is_some()
 }
 
 /// Whether the first `perf` on `path` runs: `perf --version` answers. The Ubuntu launcher of
@@ -432,9 +431,8 @@ fn started(plan: &ProfilePlan, target: &ProfileTarget, log: &Path) -> Result<Chi
     let command = &plan.command;
     let out = fs::File::create(log).map_err(|e| e.to_string())?;
     let err = out.try_clone().map_err(|e| e.to_string())?;
-    Command::new(&command[0])
+    ferris_idea_core::program_path::command(&command[0], &target.cwd)
         .args(&command[1..])
-        .current_dir(&target.cwd)
         .envs(&target.env)
         .envs(&plan.env)
         .stdin(Stdio::null())

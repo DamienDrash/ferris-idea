@@ -130,7 +130,7 @@ fn the_plan_is_read_by_keyboard(cx: &mut TestAppContext) {
     let services = bench.read_with(cx, |b, _| b.services_view()).unwrap();
     assert_eq!(services.read_with(cx, |v, _| v.selected_tab()), "Plan");
     assert!(!services.read_with(cx, |v, _| v.plan_raw()), "Tree first");
-    cx.update(|window, cx| window.focus(&services.read(cx).focus()));
+    cx.update(|window, cx| window.focus(&services.read(cx).focus(), cx));
     cx.simulate_keystrokes("down");
     assert_eq!(services.read_with(cx, |v, _| v.plan_step()), Some(0));
     // ⌥R goes Tree → Diagram → Flame → Raw (SPEC-0110 v13 behaviour 19).
@@ -217,7 +217,7 @@ fn the_comparison_swaps_and_answers_to_the_keyboard(cx: &mut TestAppContext) {
         .expect("dropping `extra` is destructive");
     assert!(!first.selected[destructive]);
 
-    cx.update(|window, cx| window.focus(&services.read(cx).focus()));
+    cx.update(|window, cx| window.focus(&services.read(cx).focus(), cx));
     for _ in 0..=destructive {
         cx.simulate_keystrokes("down");
     }

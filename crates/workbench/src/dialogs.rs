@@ -65,9 +65,19 @@ impl DrawnQuestion {
     /// The question before closing a remote project with `unsaved` files (`SPEC-0317` behaviour
     /// 11, `SPEC-0281` v2 behaviour 6): Save All (default), Don't Save, Cancel.
     pub fn remote_close(unsaved: &[String]) -> Self {
+        Self::close("remote file", unsaved)
+    }
+
+    /// [`Self::remote_close`] for a project whose files are on this computer (`SPEC-0317` v15
+    /// detail 2).
+    pub fn local_close(unsaved: &[String]) -> Self {
+        Self::close("file", unsaved)
+    }
+
+    fn close(what: &str, unsaved: &[String]) -> Self {
         Self {
             message: format!(
-                "{} remote file{} unsaved",
+                "{} {what}{} unsaved",
                 unsaved.len(),
                 if unsaved.len() == 1 { " is" } else { "s are" }
             ),
@@ -151,6 +161,12 @@ mod tests {
         assert_eq!(
             DrawnQuestion::remote_close(&["a.rs".into()]).message,
             "1 remote file is unsaved"
+        );
+        let local = DrawnQuestion::local_close(&["/w/a.rs".into()]);
+        assert_eq!(local.message, "1 file is unsaved");
+        assert_eq!(
+            (local.detail.as_str(), &local.buttons),
+            ("/w/a.rs", &d.buttons)
         );
     }
 }

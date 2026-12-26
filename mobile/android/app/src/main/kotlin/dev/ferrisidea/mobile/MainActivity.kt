@@ -2,6 +2,10 @@ package dev.ferrisidea.mobile
 
 import android.content.pm.ApplicationInfo
 import android.os.Bundle
+import android.view.KeyEvent
+import android.view.KeyboardShortcutGroup
+import android.view.KeyboardShortcutInfo
+import android.view.Menu
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
@@ -44,6 +48,20 @@ class MainActivity : ComponentActivity() {
                 if (selfTest != null) SelfTest.run(model, selfTest, this@MainActivity)
             }
         }
+    }
+
+    /** The system's list of shortcuts (Meta+/) says how Tab and Escape work in the code. */
+    override fun onProvideKeyboardShortcuts(data: MutableList<KeyboardShortcutGroup>, menu: Menu?, deviceId: Int) {
+        super.onProvideKeyboardShortcuts(data, menu, deviceId)
+        data +=
+            KeyboardShortcutGroup(
+                "In the code",
+                listOf(
+                    KeyboardShortcutInfo("Indent", KeyEvent.KEYCODE_TAB, 0),
+                    KeyboardShortcutInfo("Unindent", KeyEvent.KEYCODE_TAB, KeyEvent.META_SHIFT_ON),
+                    KeyboardShortcutInfo("Leave the code; Tab then goes on", KeyEvent.KEYCODE_ESCAPE, 0),
+                ),
+            )
     }
 
     /** Off the screen the app may be suspended: the host gets what was typed before that. */

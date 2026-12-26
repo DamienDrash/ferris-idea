@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
 use ferris_idea_session::{
@@ -15,6 +15,7 @@ use ferris_idea_session::{
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use serde_json::{Value, json};
 
+use crate::device_runs::{COMPUTER, Device};
 use crate::ring::Output;
 use crate::{HostOptions, Whose, add, internal, invalid, text};
 
@@ -23,6 +24,10 @@ const INPUT_QUEUE: usize = 256;
 
 struct Term {
     owner: String,
+    /// The paired device that opened it, in the window's backend.
+    device: Option<Device>,
+    /// The window ended a device's terminal.
+    ended_at_computer: AtomicBool,
     cwd: String,
     master: Mutex<Box<dyn MasterPty + Send>>,
     input: mpsc::SyncSender<Vec<u8>>,
@@ -31,9 +36,44 @@ struct Term {
     size: Mutex<(u16, u16)>,
     exit: Mutex<Option<i32>>,
     pid: Option<u32>,
+    /// [`HostOptions::end_jobs`].
+    #[cfg_attr(not(target_os = "linux"), expect(dead_code, reason = "needs /proc"))]
+    end_jobs: bool,
     /// How the owner shares it with the room: `off`, `read` or `write`. Whatever another member
     /// gets or types depends on it, so both happen under this lock (`SPEC-0323` v18 behaviour 71).
     mode: Mutex<&'static str>,
+}
+
+/// Ends every process of the terminal's session `sid`: a job the shell put in the background has
+/// a process group of its own. A program that left the session on purpose (`setsid`) is not found.
+#[cfg(target_os = "linux")]
+fn end_session(sid: i32) {
+    // A process may start another one while it is looked for.
+    for _ in 0..10 {
+        let mut found = false;
+        for entry in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
+            let pid = entry.file_name().to_str().and_then(|n| n.parse().ok());
+            let stat = std::fs::read_to_string(entry.path().join("stat")).unwrap_or_default();
+            // After the name in brackets: state, parent, process group, session.
+            let mut fields = stat.rsplit(')').next().unwrap_or("").split_whitespace();
+            let state = fields.next();
+            let session = fields.nth(2).and_then(|s| s.parse::<i32>().ok());
+            if let Some(pid) = pid
+                && session == Some(sid)
+                && state != Some("Z")
+            {
+                found = true;
+                let _ = nix::sys::signal::kill(
+                    nix::unistd::Pid::from_raw(pid),
+                    nix::sys::signal::Signal::SIGKILL,
+                );
+            }
+        }
+        if !found {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
 }
 
 impl Term {
@@ -51,10 +91,31 @@ impl Term {
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
             let _ = nix::sys::signal::killpg(group, nix::sys::signal::Signal::SIGKILL);
+            #[cfg(target_os = "linux")]
+            if self.end_jobs {
+                end_session(pid);
+            }
         }
         if let Ok(mut c) = self.child.lock() {
             let _ = c.kill();
         }
+    }
+
+    /// Whether a program has the terminal, not the shell waiting for a command.
+    fn runs_program(&self) -> bool {
+        #[cfg(unix)]
+        {
+            let front = self
+                .master
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .process_group_leader();
+            let shell = self.pid.and_then(|p| i32::try_from(p).ok());
+            self.exit.lock().is_ok_and(|e| e.is_none())
+                && front.is_some_and(|g| g > 0 && Some(g) != shell)
+        }
+        #[cfg(not(unix))]
+        false
     }
 
     fn describe(&self, id: &str) -> Value {
@@ -63,6 +124,7 @@ impl Term {
         json!({
             "term": id, "cwd": self.cwd, "cols": cols, "rows": rows,
             "running": exit.is_none(), "exit_code": exit,
+            "program": self.runs_program(),
         })
     }
 }
@@ -157,15 +219,23 @@ fn missing(id: &str) -> RpcError {
     RpcError::new(ErrorCode::NotFound, format!("no terminal {id}"))
 }
 
+fn not_own(id: &str) -> RpcError {
+    RpcError::new(
+        ErrorCode::NotGranted,
+        format!("terminal {id} is another person's"),
+    )
+}
+
 impl Terms {
     /// The caller's own terminal of the call.
     fn get(&self, call: &Call) -> Result<(String, Arc<Term>), RpcError> {
         match self.get_any(call)? {
             (id, t, Whose::Own) => Ok((id, t)),
-            (id, ..) => Err(RpcError::new(
+            (id, _, Whose::Device(_)) => Err(RpcError::new(
                 ErrorCode::NotGranted,
-                format!("terminal {id} is another person's"),
+                format!("terminal {id} is a paired device's; the computer only watches or ends it"),
             )),
+            (id, ..) => Err(not_own(&id)),
         }
     }
 
@@ -179,7 +249,7 @@ impl Terms {
             .get(&id)
             .cloned()
             .ok_or_else(|| missing(&id))?;
-        let whose = crate::whose(call, &t.owner, "terminal", &id)?;
+        let whose = crate::device_runs::whose(call, &t.owner, t.device.as_ref(), "terminal", &id)?;
         if matches!(whose, Whose::Member(_)) && t.mode() == "off" {
             return Err(missing(&id));
         }
@@ -235,6 +305,18 @@ fn attach(
     Ok((id, start))
 }
 
+/// Joins a read-only stream of a device's terminal for the window (`SPEC-0376` behaviour 9b):
+/// nothing it sends has a way to the shell.
+fn watch_device(call: &Call, term: &Term, from: Option<u64>) -> Result<(u32, u64), RpcError> {
+    let out = call.session.open_stream().ok_or_else(|| {
+        RpcError::new(ErrorCode::Unavailable, "the session has no connection now")
+    })?;
+    let stream = out.id();
+    let start = term.output.start_for(from);
+    term.output.watch(out, start);
+    Ok((stream, start))
+}
+
 /// Joins a read-only stream of another member's shared terminal; what that member types reaches
 /// the shell only while the owner allows typing and the member holds `run`, checked at every
 /// chunk (`SPEC-0323` v11 behaviour 71).
@@ -271,10 +353,30 @@ fn watch(
     Ok((stream, start))
 }
 
+/// Tells the other members how the terminal `id` of `owner` is shared now.
+fn tell_room(owner: &SessionHandle, id: &str, mode: &str) {
+    if let Some(b) = owner.backend_now()
+        && let Some(seat) = b.room_seat(owner.id()).filter(|s| !s.guest)
+    {
+        b.notify_room_members(
+            "room.term",
+            json!({ "term": id, "by": seat.name, "client": seat.client, "mode": mode }),
+            owner.id(),
+        );
+    }
+}
+
 /// Binds `term.*`.
 pub fn bind(backend: &Backend, options: &HostOptions) {
     let terms = Arc::new(Terms::default());
+    // Another sharing begins with nothing shared (`SPEC-0323` behaviour 112).
+    let t = Arc::clone(&terms);
+    backend.on_room_end(Box::new(move || {
+        let map = t.map.lock().unwrap_or_else(|e| e.into_inner());
+        map.values().for_each(|t| t.set_mode("off"));
+    }));
     let shell = options.shell.clone();
+    let end_jobs = options.end_jobs;
     let t = Arc::clone(&terms);
     add(
         backend,
@@ -318,9 +420,14 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
                 })
                 .map_err(internal)?;
             let mut cmd = CommandBuilder::new(&program);
+            // This process's variables, not the registry's (`SPEC-0321` v16 behaviour 8b).
+            #[cfg(windows)]
+            for (k, v) in std::env::vars_os() {
+                cmd.env(k, v);
+            }
             cmd.args(&args);
             // `cmd.exe` refuses a folder with the `\\?\` prefix (`SPEC-0207` v2 behaviour 3b).
-            cmd.cwd(ferris_idea_core::verbatim::simplified(&dir));
+            cmd.cwd(ferris_idea_core::program_path::Rules::here().working_folder(&dir));
             cmd.env("TERM", "xterm-256color");
             for (k, v) in env {
                 cmd.env(k, v);
@@ -345,6 +452,8 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
             let id = format!("t{}", t.next.fetch_add(1, Ordering::SeqCst) + 1);
             let term = Arc::new(Term {
                 owner: call.session.id().to_owned(),
+                device: Device::of(call),
+                ended_at_computer: AtomicBool::new(false),
                 cwd: cwd.clone(),
                 master: Mutex::new(pair.master),
                 input: tx,
@@ -353,12 +462,17 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
                 size: Mutex::new((cols, rows)),
                 exit: Mutex::new(None),
                 pid,
+                end_jobs,
                 mode: Mutex::new("off"),
             });
             t.map
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .insert(id.clone(), Arc::clone(&term));
+            let window = term.device.clone().zip(call.session.backend_now());
+            if let Some((d, b)) = &window {
+                d.tell_window(b, "term.device", json!({ "term": id, "state": "running" }));
+            }
             {
                 let (term, session, id) = (Arc::clone(&term), call.session.clone(), id.clone());
                 std::thread::spawn(move || {
@@ -377,7 +491,24 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
                         .map(|s| s.exit_code() as i32);
                     *term.exit.lock().unwrap_or_else(|e| e.into_inner()) = Some(code.unwrap_or(-1));
                     term.output.end("exited");
-                    session.notify("term.exited", json!({ "term": id, "code": code }));
+                    // Nothing is left to open: it goes from the others' lists (`SPEC-0323`
+                    // behaviour 114).
+                    if term.mode() != "off" {
+                        tell_room(&session, &id, "off");
+                    }
+                    let mut v = json!({ "term": id, "code": code });
+                    if term.ended_at_computer.load(Ordering::SeqCst) {
+                        v["closed_by"] = json!(COMPUTER);
+                        session.post_notice(
+                            "terminal",
+                            "A terminal was ended at the computer",
+                            None,
+                        );
+                    }
+                    session.notify("term.exited", v);
+                    if let Some((d, b)) = window {
+                        d.tell_window(&b, "term.device", json!({ "term": id, "state": "ended" }));
+                    }
                 });
             }
             {
@@ -413,6 +544,7 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
                 }
                 Whose::Own => attach(&call.session, &term, from)?,
                 Whose::Member(_) => watch(call, &id, &term, from)?,
+                Whose::Device(_) => watch_device(call, &term, from)?,
             };
             Ok(json!({ "term": id, "stream": stream, "from": start, "mode": term.mode() }))
         },
@@ -433,15 +565,7 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
                 _ => return Err(invalid("`mode` must be off, read or write")),
             };
             term.set_mode(mode);
-            if let Some(b) = call.session.backend_now()
-                && let Some(seat) = b.room_seat(call.session.id()).filter(|s| !s.guest)
-            {
-                b.notify_room_members(
-                    "room.term",
-                    json!({ "term": id, "by": seat.name, "client": seat.client, "mode": mode }),
-                    call.session.id(),
-                );
-            }
+            tell_room(&call.session, &id, mode);
             Ok(json!({ "term": id, "mode": mode }))
         },
     );
@@ -477,7 +601,19 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
         Right::Run,
         true,
         move |call| {
-            let (id, term) = t.get(call)?;
+            let (id, term, whose) = t.get_any(call)?;
+            match whose {
+                Whose::Own => {}
+                // The device still finds it in `term.list` with its exit code.
+                Whose::Device(_) => {
+                    if term.exit.lock().is_ok_and(|e| e.is_none()) {
+                        term.ended_at_computer.store(true, Ordering::SeqCst);
+                        term.kill();
+                    }
+                    return Ok(json!({ "term": id, "closed": true }));
+                }
+                Whose::Member(_) => return Err(not_own(&id)),
+            }
             term.kill();
             t.map.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
             Ok(json!({ "term": id, "closed": true }))
@@ -495,9 +631,22 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
             let mut list: Vec<Value> = map
                 .iter()
                 .filter_map(|(id, x)| {
-                    let whose = crate::whose(call, &x.owner, "terminal", id).ok()?;
+                    let whose = crate::device_runs::whose(
+                        call,
+                        &x.owner,
+                        x.device.as_ref(),
+                        "terminal",
+                        id,
+                    )
+                    .ok()?;
                     let mut v = x.describe(id);
                     v["mode"] = json!(x.mode());
+                    // As `term.close`: closing stays the owner's, whatever a member may type.
+                    v["stop"] = json!(
+                        v["running"] == true
+                            && !matches!(whose, Whose::Member(_))
+                            && crate::holds(call, Right::Run)
+                    );
                     match whose {
                         Whose::Own => v["own"] = json!(true),
                         Whose::Member(_) if x.mode() == "off" => return None,
@@ -505,6 +654,10 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
                             v["own"] = json!(false);
                             v["by"] = json!(seat.name);
                             v["client"] = json!(seat.client);
+                        }
+                        Whose::Device(device) => {
+                            v["own"] = json!(false);
+                            device.describe(&mut v);
                         }
                     }
                     Some(v)

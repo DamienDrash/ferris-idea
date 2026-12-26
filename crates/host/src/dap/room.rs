@@ -388,6 +388,13 @@ fn session_of(call: &Call, channels: &Channels) -> Result<(String, Arc<Channel>,
 
 /// Binds `dap.share`, `dap.list`, `dap.watch` and `dap.request`.
 pub(super) fn bind(backend: &Backend, channels: &Arc<Channels>) {
+    // Another sharing begins with nothing shared (`SPEC-0323` behaviour 112).
+    let c = Arc::clone(channels);
+    backend.on_room_end(Box::new(move || {
+        let map = c.map.lock().unwrap_or_else(|e| e.into_inner());
+        map.values()
+            .for_each(|c| c.shared.set_mode(&c.output, Mode::Off));
+    }));
     let c = Arc::clone(channels);
     add(
         backend,
@@ -431,10 +438,15 @@ pub(super) fn bind(backend: &Backend, channels: &Arc<Channels>) {
                 .filter_map(|(id, x)| {
                     let whose = crate::whose(call, &x.owner, "debug session", id).ok()?;
                     let mode = x.shared.mode();
-                    let mut v = json!({ "session": id, "adapter": x.adapter, "mode": mode.name() });
+                    let mut v = json!({ "session": id, "adapter": x.adapter, "mode": mode.name(),
+                        "child": x.child, "seconds": x.started.elapsed().as_secs(),
+                        // As `dap.stop`: only the owner's.
+                        "stop": matches!(whose, Whose::Own) && crate::holds(call, Right::Debug) });
                     match whose {
                         Whose::Own => v["own"] = json!(true),
                         Whose::Member(_) if mode == Mode::Off => return None,
+                        // `crate::whose` never says so; debug sessions are not shown this way.
+                        Whose::Device(_) => return None,
                         Whose::Member(seat) => {
                             v["own"] = json!(false);
                             v["by"] = json!(seat.name);

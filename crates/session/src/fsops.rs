@@ -11,6 +11,10 @@ use crate::rpc::{ErrorCode, RpcError};
 /// Files up to this size are sent inline in answers; larger ones go through a stream.
 pub const INLINE_LIMIT: usize = 512 << 10;
 
+/// The largest file `fs.read` answers with, as for a document: the answer is held in memory until it is
+/// sent, and a file of any size takes no room on the disk (`SPEC-0317` behaviour 18b).
+pub const MAX_READ: u64 = crate::docs::MAX_DOCUMENT;
+
 fn mtime(meta: &Meta) -> u64 {
     meta.modified
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
@@ -65,7 +69,7 @@ pub fn stat(root: &Path, params: &Value) -> Result<Value, RpcError> {
 pub fn read(root: &Path, params: &Value) -> Result<(Value, Option<Vec<u8>>), RpcError> {
     let path = str_param(params, "path")?;
     let entry = Entry::find(root, path)?;
-    let (_, bytes) = entry.read().map_err(|e| io_error(path, &e))?;
+    let (_, bytes) = entry.read(MAX_READ).map_err(|e| io_error(path, &e))?;
     if bytes.len() <= INLINE_LIMIT
         && let Ok(text) = std::str::from_utf8(&bytes)
     {

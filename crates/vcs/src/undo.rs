@@ -12,7 +12,9 @@ use std::path::{Path, PathBuf};
 
 use gix::refs::Target;
 use gix::refs::transaction::{Change, LogChange, PreviousValue, RefEdit, RefLog};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+
+use ferris_idea_core::agent_worktree::NO_HOOKS;
 
 use crate::git::{GitError, Repo, git};
 use crate::journal::{
@@ -41,7 +43,7 @@ pub enum UndoStep {
 }
 
 /// What an undo or redo moves, or would move.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UndoReport {
     /// The entry that is undone or made again.
     pub entry: JournalEntry,
@@ -70,7 +72,7 @@ pub struct UndoReport {
 }
 
 /// Whether an entry can be undone or made again now.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JournalRow {
     /// The entry.
     pub entry: JournalEntry,
@@ -656,6 +658,29 @@ impl Repo {
         newer.map(|e| format!("entry {} is newer on the same reference", e.id))
     }
 
+    /// Why replacing HEAD's commit by an amend needs the right to rewrite history: the commit is
+    /// pushed, or not one this actor made in the journal; `None` when changing is enough.
+    pub fn amend_needs_history(&self) -> Result<Option<String>, GitError> {
+        let Some(id) = self.head_state()?.id else {
+            return Ok(None);
+        };
+        if let Some(name) = self.pushed_in(std::slice::from_ref(&id))? {
+            return Ok(Some(format!("{name} already contains the commit")));
+        }
+        let made = |e: &&JournalEntry| {
+            let commits = [JournalAction::Commit, JournalAction::Amend];
+            commits.contains(&e.action)
+                && e.state == EntryState::Done
+                && e.after.id.as_ref() == Some(&id)
+        };
+        let own = self
+            .journal()?
+            .iter()
+            .rfind(made)
+            .is_some_and(|e| e.who.same(&self.actor));
+        Ok((!own).then(|| "the commit was made by someone else".to_owned()))
+    }
+
     fn perform(
         &self,
         plan: &Plan,
@@ -793,9 +818,9 @@ impl Repo {
             "{what}: entry {} of the Ferris IDEA journal",
             plan.target.id
         );
-        let no_hooks = "core.hooksPath=/dev/null";
+        let no_hooks = format!("core.hooksPath={NO_HOOKS}");
         self.plumbing(
-            &["-c", no_hooks, "update-ref", "-m", &message, "--stdin"],
+            &["-c", &no_hooks, "update-ref", "-m", &message, "--stdin"],
             &[],
             input.as_bytes(),
         )

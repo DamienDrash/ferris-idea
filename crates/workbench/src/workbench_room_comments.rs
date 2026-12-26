@@ -39,9 +39,6 @@ pub(crate) struct CommentsState {
     comments: Comments,
     docs: HashMap<String, DocLook>,
     generation: Option<u64>,
-    /// The window's own role in the room.
-    role: Option<String>,
-    asking_role: bool,
     popup: Option<Entity<RoomCommentPopup>>,
     _popup_events: Option<Subscription>,
 }
@@ -68,23 +65,16 @@ impl WorkbenchView {
     }
 
     /// Whether this window may comment: `None` without a room, else whether its role allows it
-    /// (behaviour 54).
+    /// (behaviour 54). The role is the one the window knows from the room (v24.1 behaviour 60).
     pub fn room_can_comment(&self) -> Option<bool> {
         let r = self.remote_project.as_ref()?;
-        r.room.view.as_ref()?;
-        Some(
-            r.room
-                .comments
-                .role
-                .as_deref()
-                .is_some_and(model::can_comment),
-        )
+        let view = r.room.view.as_ref()?;
+        Some(view.own_role().is_some_and(model::can_comment))
     }
 
     /// One look at the comments, with the window's look at its room.
     pub(super) fn room_comments_tick(&mut self, cx: &mut Context<Self>) {
         let in_room = self.room_view().is_some();
-        let own = self.room_view().map(|v| v.own().to_owned());
         let editors: Vec<(String, Entity<crate::EditorView>)> = self
             .editors
             .iter()
@@ -108,41 +98,9 @@ impl WorkbenchView {
         if state.generation != Some(generation) {
             // Connected again (or for the first time): everything is asked for afresh.
             state.generation = Some(generation);
-            state.role = None;
-            state.asking_role = false;
             for look in state.docs.values_mut() {
                 look.fetched = false;
             }
-        }
-        if state.role.is_none() && !state.asking_role {
-            state.asking_role = true;
-            let live = r.live.clone();
-            let task = cx
-                .background_executor()
-                .spawn(async move { live.host_call("room.status", json!({}), LIMIT) });
-            cx.spawn(async move |this, cx| {
-                let status = task.await;
-                let _ = this.update(cx, |this, cx| {
-                    let Some(r) = this.remote_project.as_mut() else {
-                        return;
-                    };
-                    let state = &mut r.room.comments;
-                    state.asking_role = false;
-                    let role = status.ok().and_then(|s| {
-                        s["participants"]
-                            .as_array()?
-                            .iter()
-                            .find(|p| own.is_some() && p["client"].as_str() == own.as_deref())?
-                            ["role"]
-                            .as_str()
-                            .map(str::to_owned)
-                    });
-                    // Without an answer the next look asks again.
-                    state.role = role;
-                    cx.notify();
-                });
-            })
-            .detach();
         }
         // The documents shown: their texts move the marks at once, and the room is asked once
         // the text stands still (behaviour 59).
@@ -353,7 +311,7 @@ impl WorkbenchView {
         let events = cx.subscribe_in(&view, window, |this, popup, event, window, cx| {
             this.room_comment_popup_event(popup, event, window, cx)
         });
-        window.focus(&view.read(cx).focus(cx));
+        window.focus(&view.read(cx).focus(cx), cx);
         if let Some(r) = self.remote_project.as_mut() {
             r.room.comments.popup = Some(view);
             r.room.comments._popup_events = Some(events);
@@ -437,6 +395,7 @@ impl WorkbenchView {
                     Some(gpui::point(e.painted_bounds().origin.x, below.y))
                 })
         };
+        let popup = self.dialog(super::dialog_keys::Dialog::RoomComment, popup, cx);
         Some(match spot {
             Some(at) => div()
                 .absolute()

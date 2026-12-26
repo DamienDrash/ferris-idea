@@ -4,7 +4,7 @@
 //! by the session switcher and the + menu, the card's header, output, status line and task field
 //! by the one conversation component of the window (`SPEC-0363` behaviours 1, 13, 22, 40).
 
-use gpui::{Context, Div, div, prelude::*};
+use gpui::{App, Div, Stateful, div, prelude::*};
 
 use super::{AgentsView, button, button_node, claude_acp_label, is_claude_acp, masked, text_block};
 use crate::palette::Palette;
@@ -12,23 +12,32 @@ use crate::semantics::{Annotated, Effect};
 use crate::workbench_view::c;
 
 impl AgentsView {
+    /// Add of each program found and not configured: its place in the list, id and button.
+    pub(crate) fn find_adds(&self) -> Vec<(usize, String, Stateful<Div>)> {
+        let new = self.found.iter().enumerate().filter(|(_, f)| !f.configured);
+        new.map(|(i, f)| {
+            let id = format!("ai-find-add-{}", f.id);
+            let name = format!("Add {}", f.name);
+            let add = button(gpui::SharedString::from(id.clone()), "Add")
+                .relative()
+                // Configuring a program is the person's decision (behaviour 3).
+                .semantics(button_node(&name, id.clone(), Effect::Trust));
+            (i, id, add)
+        })
+        .collect()
+    }
+
     /// The ACP programs found on this computer and not configured, each with Add, for the Find
     /// agents dialog (`SPEC-0357` behaviour 3, moved by `SPEC-0363` behaviour 3).
-    pub fn find_rows(&self, cx: &mut Context<Self>) -> Div {
+    /// `adds` are the buttons of [`Self::find_adds`], which the window makes pressable.
+    pub(crate) fn find_rows(&self, adds: Vec<(usize, Stateful<Div>)>, cx: &App) -> Div {
         let pal = Palette::current();
         let plan = crate::appearance::ide_settings(cx).ai.claude_plan_mode;
-        let found: Vec<usize> = self
-            .found
-            .iter()
-            .enumerate()
-            .filter(|(_, f)| !f.configured)
-            .map(|(i, _)| i)
-            .collect();
         div()
             .flex()
             .flex_col()
             .gap_1()
-            .when(found.is_empty(), |d| {
+            .when(adds.is_empty(), |d| {
                 d.child(
                     div()
                         .text_xs()
@@ -36,9 +45,8 @@ impl AgentsView {
                         .child("No other ACP program was found on this computer."),
                 )
             })
-            .children(found.into_iter().map(|i| {
+            .children(adds.into_iter().map(|(i, add)| {
                 let f = &self.found[i];
-                let test_id = format!("ai-find-add-{}", f.id);
                 div()
                     .flex()
                     .items_center()
@@ -58,19 +66,7 @@ impl AgentsView {
                         ))
                         .flex_1(),
                     )
-                    .child(
-                        button(gpui::SharedString::from(test_id.clone()), "Add")
-                            .relative()
-                            // Configuring a program is the person's decision (behaviour 3).
-                            .semantics(button_node(
-                                &format!("Add {}", f.name),
-                                test_id,
-                                Effect::Trust,
-                            ))
-                            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                                this.add(i, cx)
-                            })),
-                    )
+                    .child(add)
             }))
             .when_some(self.note.clone(), |d, n| {
                 d.child(text_block(masked(&n)).text_xs().text_color(c(pal.ui_muted)))

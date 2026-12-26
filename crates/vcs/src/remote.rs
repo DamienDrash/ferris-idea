@@ -162,10 +162,9 @@ pub struct PushPreview {
 }
 
 pub(crate) fn git_cmd(workdir: GitDir<'_>) -> Command {
-    let mut cmd = Command::new("git");
-    cmd.current_dir(&*workdir)
-        // Never ask for anything: no terminal prompt, no askpass program, SSH in batch mode.
-        .env("GIT_TERMINAL_PROMPT", "0")
+    let mut cmd = ferris_idea_core::program_path::command("git", &workdir);
+    // Never ask for anything: no terminal prompt, no askpass program, SSH in batch mode.
+    cmd.env("GIT_TERMINAL_PROMPT", "0")
         .env("GCM_INTERACTIVE", "never")
         .env_remove("GIT_ASKPASS")
         .env_remove("SSH_ASKPASS")
@@ -201,6 +200,42 @@ pub struct NetworkAuth {
     pub env_remove: Vec<String>,
     /// `-o` options added to the shared `ssh` command of Git (`SPEC-0353` v7 behaviour 12f).
     pub ssh_options: Vec<String>,
+    /// The OpenSSH client that takes them, and no other, without a configuration file; `None` for the
+    /// shared one (`SPEC-0353` v13 behaviour 12h step 3: on Windows the vault names it).
+    pub ssh_program: Option<String>,
+    /// Told the process id of the Git command as soon as it runs (`SPEC-0353` v12 behaviour 12h).
+    pub started: Option<Started>,
+}
+
+/// What [`Started`] holds.
+pub type StartedFn = std::sync::Arc<dyn Fn(u32) -> std::io::Result<()> + Send + Sync>;
+
+/// Who is told of a started Git command.
+#[derive(Clone)]
+pub struct Started(pub StartedFn);
+
+impl std::fmt::Debug for Started {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Started")
+    }
+}
+
+/// Names the just started `child` to the credential session of `auth`; a command the session cannot
+/// take in is ended, not left without its credential.
+pub(crate) fn tell_started(
+    child: &mut std::process::Child,
+    auth: Option<&NetworkAuth>,
+) -> Result<(), GitError> {
+    let Some(Started(tell)) = auth.and_then(|a| a.started.as_ref()) else {
+        return Ok(());
+    };
+    tell(child.id()).map_err(|e| {
+        let _ = child.kill();
+        let _ = child.wait();
+        GitError::Git(format!(
+            "git was ended, the vault cannot tell it apart: {e}"
+        ))
+    })
 }
 
 /// Runs git with a time limit; returns (status ok, stdout, stderr, timed out).
@@ -237,7 +272,10 @@ pub(crate) fn apply_auth(cmd: &mut Command, auth: Option<&NetworkAuth>) {
             cmd.env(
                 "GIT_SSH_COMMAND",
                 with_options(
-                    ferris_idea_remote::SshCommand::git_ssh_command(),
+                    match &auth.ssh_program {
+                        None => ferris_idea_remote::SshCommand::git_ssh_command(),
+                        Some(p) => ferris_idea_remote::SshCommand::git_ssh_command_of(p),
+                    },
                     &auth.ssh_options,
                 ),
             );
@@ -270,6 +308,7 @@ pub(crate) fn run_git_auth(
     let mut child = cmd
         .spawn()
         .map_err(|e| GitError::Git(format!("cannot start git: {e}")))?;
+    tell_started(&mut child, auth)?;
     let read = |pipe: Option<Box<dyn Read + Send>>| {
         std::thread::spawn(move || {
             let mut text = Vec::new();
@@ -1062,7 +1101,7 @@ mod tests {
             config: vec!["-c".into(), "credential.helper=".into()],
             env: vec![("FERRIS_IDEA_T".into(), "1".into())],
             env_remove: vec!["GIT_TRACE_CURL".into()],
-            ssh_options: Vec::new(),
+            ..NetworkAuth::default()
         };
         let cmd = git_cmd_auth(
             GitDir::new_folder(Path::new(".")),
@@ -1153,5 +1192,62 @@ mod tests {
         assert!(env.iter().any(|(k, v)| *k == "GIT_SSH" && v.is_none()));
         let args: Vec<_> = cmd.get_args().filter_map(|a| a.to_str()).collect();
         assert!(args.windows(2).any(|w| w == ["-c", "ssh.variant=ssh"]));
+    }
+
+    /// SPEC-0353 v13 AK-17 (behaviour 12h step 3): a client the vault names is the one Git starts, asked
+    /// for its key exchanges itself (all allowed ones, never a classical one, when it cannot be), and
+    /// it reads no configuration file. The shell gets its path as one word.
+    #[test]
+    fn a_vault_key_goes_to_the_client_the_vault_names() {
+        let auth = NetworkAuth {
+            ssh_options: vec!["IdentitiesOnly=yes".into()],
+            ssh_program: Some("C:/Program Files/OpenSSH/ssh.exe".into()),
+            ..NetworkAuth::default()
+        };
+        let cmd = git_cmd_auth(
+            GitDir::new_folder(Path::new(".")),
+            &["fetch", "origin"],
+            Some(&auth),
+        );
+        let ssh = cmd
+            .get_envs()
+            .find(|(k, _)| *k == "GIT_SSH_COMMAND")
+            .and_then(|(_, v)| v)
+            .and_then(|v| v.to_str())
+            .unwrap();
+        assert!(
+            ssh.starts_with("'C:/Program Files/OpenSSH/ssh.exe' -o BatchMode=yes "),
+            "{ssh}"
+        );
+        assert!(
+            ssh.contains(" -o KexAlgorithms=mlkem768x25519-sha256,sntrup761x25519-sha512"),
+            "{ssh}"
+        );
+        assert!(!ssh.contains("=curve25519") && !ssh.contains(",curve25519"));
+        assert!(ssh.ends_with(" -F none -o 'IdentitiesOnly=yes'"), "{ssh}");
+    }
+
+    /// What the vault's session asks for: it is told of the Git command once it runs, and a
+    /// command it cannot take in is ended.
+    #[test]
+    fn a_started_command_is_named_to_the_session_or_ended() {
+        let sleep = || Command::new("sleep").arg("30").spawn().unwrap();
+        let seen = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let at = seen.clone();
+        let auth = |f: super::StartedFn| NetworkAuth {
+            started: Some(super::Started(f)),
+            ..NetworkAuth::default()
+        };
+        let mut child = sleep();
+        let told = auth(std::sync::Arc::new(move |id| {
+            at.store(id, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        }));
+        super::tell_started(&mut child, Some(&told)).unwrap();
+        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), child.id());
+        assert!(child.try_wait().unwrap().is_none());
+        let refusing = auth(std::sync::Arc::new(|_| Err(std::io::Error::other("no"))));
+        assert!(super::tell_started(&mut child, Some(&refusing)).is_err());
+        assert!(child.try_wait().unwrap().is_some());
     }
 }

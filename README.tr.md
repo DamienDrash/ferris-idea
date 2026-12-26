@@ -59,6 +59,7 @@
   <a href="docs/COMPARISON.md">Karşılaştırma (İngilizce)</a> ·
   <a href="#the-story">Hikâye</a> ·
   <a href="#build-from-source">Derleme</a> ·
+  <a href="https://damiendrash.github.io/ferris-idea/">Web sitesi</a> ·
   <a href="docs/README.md">Belgeler (İngilizce)</a> ·
   <a href="#support-ferris-idea"><b>Sponsor ol</b></a>
 </p>
@@ -687,8 +688,8 @@ göstermez. Daha fazlası: [Questions You Will Ask](README.md#questions-you-will
 
 **Rust hakkında:**
 
-- Edition 2024, kararlı (stable) araç zinciri, Rust 1.89 veya daha yeni; 34 çalışma alanı crate'i.
-- Pencere GPUI 0.2.2 kullanır. Dil zekâsı LSP, hata ayıklama DAP, ajanlar MCP üzerinden gelir.
+- Edition 2024, kararlı (stable) araç zinciri, Rust 1.100 veya daha yeni; 34 çalışma alanı crate'i.
+- Pencere GPUI 0.3.0 kullanır. Dil zekâsı LSP, hata ayıklama DAP, ajanlar MCP üzerinden gelir.
 - `unsafe`, 34 crate'in 31'inde bir çalışma alanı lint'iyle yasaktır. İstisnalar şunlardır:
   `crates/mobile` (üretilmiş UniFFI bağlamaları); çalışma alanı lint'lerini uygulamayan ve süreç
   başlatma ile macOS AppKit çağrıları için `unsafe` kullanan ikili crate `crates/app`; ve onu Windows
@@ -872,7 +873,7 @@ bölümde giriş yolları tablosunun altındaki nota bak.
 ## Kaynaktan derleme
 
 Gereksinimler: `git` ve [rustup](https://rustup.rs) ile kurulmuş, `rustfmt` ve `clippy` içeren
-kararlı Rust araç zinciri, Rust 1.89 veya daha yeni. Depodaki `rust-toolchain.toml` dosyası bu araç
+kararlı Rust araç zinciri, Rust 1.100 veya daha yeni. Depodaki `rust-toolchain.toml` dosyası bu araç
 zincirini belirtir; depo içinde `rustup toolchain install` onu kurar veya günceller. macOS'ta Xcode
 komut satırı araçları (`xcode-select --install`). Linux'ta (Debian ve Ubuntu paket adları): SQLite ve
 DuckDB pakete dahil kaynaklarından derlendiği için bir C ve C++ derleyicisi ile `pkg-config`; OpenSSL

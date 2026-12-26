@@ -1,6 +1,7 @@
 # SPEC-0364: Several workspaces per process — one listener, isolated workspaces, rights per workspace
 
-- **Version:** 2 · **Date:** 2026-12-07 (v2: `--stdio` and `--wss` with several folders,
+- **Version:** 2.1 · **Date:** 2026-12-23 (v2.1: the control socket also shows the published ports of a
+  self-hosted server, behaviour 23a, AK-13); 2026-12-07 (v2: `--stdio` and `--wss` with several folders,
   workspaces added and removed while the process runs through an owner-only control socket,
   `workspace.changed` — behaviours 1, 16–25, AK-9–AK-13; ROADMAP M10.3); 2026-12-04 (v1: ROADMAP
   M10.4 and the M16.4 gap "several projects behind one listener")
@@ -126,7 +127,7 @@ workspace, not per process.
     `serve-<port>.sock` (the port it listens on) in its run folder (`--run-dir`, SPEC-0317): the
     folder is the owner's only (0700, refused otherwise), the socket 0600, and a connection whose
     peer is another user id is closed without an answer and audited as `control_refused`. Only
-    the commands of behaviours 20 and 21 are understood, one JSON line each, answered by one JSON
+    the commands of behaviours 20, 21 and 23a are understood, one JSON line each, answered by one JSON
     line; nothing of the session protocol is reachable through it. A host without Unix domain
     sockets has no control socket, and the commands say that the set changes by a restart there.
     `--stdio` opens none: its one connection has already chosen its workspace. [ADR-0025 §4,
@@ -152,6 +153,10 @@ workspace, not per process.
     No session — of a device, a browser owner, a guest or the `--stdio` owner — can add or
     remove a workspace, and no MCP tool does it: the change widens what a network listener
     serves, so it stays a step of the user at the console (AGENTS.md rule 12). [ADR-0025 §4]
+23a. **(v2.1) Published ports.** The third command of the socket, `{"previews": true}`, changes nothing. It
+    answers `on` (whether the server has previews, SPEC-0387 behaviour 41) and every published port with
+    its project, host, visibility and publisher's name; no ticket and no person's id. The asking side
+    checks that the process behind the socket belongs to the same user. [ADR-0008, rule 12]
 
 ### Events per workspace (v2)
 24. Every workspace keeps its own event stream (ADR-0026 §4): documents, files, notices,
@@ -214,7 +219,8 @@ workspace, not per process.
 - **AK-13** Given a control socket, then its folder is 0700 and it is 0600, a peer of another user
   id is refused, a line that is not a known command is answered with an error and changes
   nothing; with two sockets in the run folder the command without `--listen` names both ports and
-  changes nothing; no session method adds or removes a workspace. (behaviours 19, 20, 23)
+  changes nothing; no session method adds or removes a workspace. (behaviours 19, 20, 23) (v2.1) A
+  listener without previews answers `on: false` and none. (behaviour 23a)
 
 ## Out of scope
 - Changing the set of a `--stdio` process while it runs (behaviour 19).

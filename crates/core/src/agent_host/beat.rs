@@ -1058,10 +1058,7 @@ mod tests {
         let text = text.replace("fake-acp-agent-resume.sh", "fake-acp-agent.sh");
         std::fs::write(&file, format!("max_agents = 8\n{text}")).unwrap();
         let s = host.snapshot("fake-1").unwrap();
-        lock(&host.find("fake-1").unwrap().child)
-            .child()
-            .kill()
-            .unwrap();
+        host.find("fake-1").unwrap().kill();
         host.wait("fake-1", Duration::from_secs(10), |s| s.exited)
             .unwrap();
         assert_ne!(s.pid, 0);

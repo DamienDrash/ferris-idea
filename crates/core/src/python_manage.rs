@@ -9,7 +9,6 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 
@@ -133,7 +132,9 @@ pub fn python_command(
     }
     let python = workspace_python(root, path_var)?;
     let mut out = command.to_vec();
-    out[0] = python.to_string_lossy().into_owned();
+    out[0] = crate::verbatim::for_program(&python)
+        .to_string_lossy()
+        .into_owned();
     Ok(Some(out))
 }
 
@@ -439,9 +440,9 @@ pub fn run_tool(command: &[String], cwd: &Path) -> ToolRun {
             output: "empty command".into(),
         };
     };
-    match Command::new(program)
-        .args(args)
-        .current_dir(cwd)
+    // Folders of the project are arguments too (`python -m venv …`).
+    match crate::program_path::command(program, cwd)
+        .args(args.iter().map(|a| crate::verbatim::word_for_program(a)))
         .env("PIP_NO_INPUT", "1")
         .output()
     {

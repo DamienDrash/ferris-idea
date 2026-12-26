@@ -10,6 +10,8 @@
 //! Ignore rules and Git's index are read from the files; no `git` process is started.
 
 use std::collections::HashSet;
+use std::ffi::OsStr;
+use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
 
 use ignore::Match;
@@ -17,6 +19,7 @@ use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use serde::Serialize;
 
 use crate::EXCLUDED_DIRS;
+use crate::beneath::{Folder, Kind};
 
 /// Why a file is not one of the project's own sources.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -322,17 +325,38 @@ pub struct OwnSources {
     fold: bool,
 }
 
+/// The largest ignore file read, and the largest `.git` file that only names a folder.
+const MAX_RULES: u64 = 4 << 20;
+/// The largest index of Git read.
+const MAX_INDEX: u64 = 256 << 20;
+
 /// The rules of the ignore file `file`, whose patterns are relative to `base`; with `fold` they
-/// match whatever the case.
+/// match whatever the case. As for Git, one that is a link does not count.
 fn rules(base: &Path, file: &Path, fold: bool) -> Option<Gitignore> {
-    if !file.is_file() {
-        return None;
-    }
+    let (opened, _) = open_regular(file).ok()?;
+    let mut text = Vec::new();
+    opened.take(MAX_RULES).read_to_end(&mut text).ok()?;
+    rules_of(base, file, &text, fold)
+}
+
+/// As [`rules`] for the ignore file's `text`.
+fn rules_of(base: &Path, file: &Path, text: &[u8], fold: bool) -> Option<Gitignore> {
     let mut builder = GitignoreBuilder::new(base);
     let _ = builder.case_insensitive(fold);
-    // A line that cannot be parsed is skipped; the others still count.
-    let _ = builder.add(file);
+    let text = String::from_utf8_lossy(text);
+    for line in text.trim_start_matches('\u{feff}').lines() {
+        // A line that cannot be parsed is skipped; the others still count.
+        let _ = builder.add_line(Some(file.to_path_buf()), line);
+    }
     builder.build().ok().filter(|g| !g.is_empty())
+}
+
+/// The folder a `.git` file names (a linked work tree, a submodule); `None` for anything else.
+fn named_by(dot_git: &Path) -> Option<PathBuf> {
+    let text = crate::beneath::read_regular(dot_git, MAX_RULES).ok()?;
+    let text = String::from_utf8(text).ok()?;
+    let dir = text.lines().next()?.strip_prefix("gitdir:")?.trim();
+    Some(dot_git.parent()?.join(dir))
 }
 
 /// The folder that holds a repository's shared data (`info/exclude`), from its `.git` entry: the
@@ -341,12 +365,11 @@ fn git_common_dir(dot_git: &Path) -> Option<PathBuf> {
     if dot_git.is_dir() {
         return Some(dot_git.to_path_buf());
     }
-    let text = std::fs::read_to_string(dot_git).ok()?;
-    let dir = text.lines().next()?.strip_prefix("gitdir:")?.trim();
-    let dir = dot_git.parent()?.join(dir);
-    match std::fs::read_to_string(dir.join("commondir")) {
-        Ok(common) => Some(dir.join(common.trim())),
-        Err(_) => Some(dir),
+    let dir = named_by(dot_git)?;
+    let common = crate::beneath::read_regular(&dir.join("commondir"), MAX_RULES);
+    match common.ok().and_then(|c| String::from_utf8(c).ok()) {
+        Some(common) => Some(dir.join(common.trim())),
+        None => Some(dir),
     }
 }
 
@@ -356,9 +379,7 @@ fn git_dir(dot_git: &Path) -> Option<PathBuf> {
     if dot_git.is_dir() {
         return Some(dot_git.to_path_buf());
     }
-    let text = std::fs::read_to_string(dot_git).ok()?;
-    let dir = text.lines().next()?.strip_prefix("gitdir:")?.trim();
-    Some(dot_git.parent()?.join(dir))
+    named_by(dot_git)
 }
 
 /// The files Git tracks in the work tree at `top`, below `root`, relative to `root`: read from the
@@ -366,6 +387,7 @@ fn git_dir(dot_git: &Path) -> Option<PathBuf> {
 /// SHA-1, a damaged file); then nothing counts as tracked.
 fn tracked_files(top: &Path, root: &Path) -> Option<HashSet<PathBuf>> {
     let index = git_dir(&top.join(".git"))?.join("index");
+    let bytes = crate::beneath::read_regular(&index, MAX_INDEX).ok()?;
     let prefix = root.strip_prefix(top).ok()?.to_path_buf();
     let options = gix_index::decode::Options {
         // A damaged or hostile index must not take the memory.
@@ -373,9 +395,11 @@ fn tracked_files(top: &Path, root: &Path) -> Option<HashSet<PathBuf>> {
         ..Default::default()
     };
     let read = std::panic::catch_unwind(|| {
-        gix_index::File::at(&index, gix_index::hash::Kind::Sha1, true, options)
+        // Only the paths are read here, so when the file was written does not matter.
+        let written = std::time::SystemTime::UNIX_EPOCH.into();
+        gix_index::State::from_bytes(&bytes, written, gix_index::hash::Kind::Sha1, options)
     });
-    let file = read.ok()?.ok()?;
+    let (file, _) = read.ok()?.ok()?;
     let mut out = HashSet::new();
     for entry in file.entries() {
         // Only files and links; not a submodule, not a folder of a sparse index, not an entry a
@@ -700,60 +724,62 @@ impl OwnSources {
     pub fn listing(&self, below: Option<&Path>) -> Listing {
         let mut out = Listing::default();
         let mut stack = self.above.clone();
-        self.walk(
-            &self.root,
-            Path::new(""),
-            below,
-            &mut stack,
-            false,
-            &mut out,
-        );
+        if let Ok(root) = Folder::root(&self.root) {
+            self.walk(&root, Path::new(""), below, &mut stack, false, &mut out);
+        }
         out.files.sort();
         out.left_out.sort_by(|a, b| a.path.cmp(&b.path));
         out
     }
 
+    /// The folder `relative`, held open as `dir`: whatever replaces it or a folder above meanwhile, the
+    /// listing stays in the project (`SPEC-0386` behaviour 48).
     fn walk(
         &self,
-        dir: &Path,
+        dir: &Folder,
         relative: &Path,
         only: Option<&Path>,
         stack: &mut Vec<Gitignore>,
         in_ignored: bool,
         out: &mut Listing,
     ) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
+        let Ok(entries) = dir.entries() else {
             return;
         };
         let depth = stack.len();
-        stack.extend(self.rules(dir, &dir.join(".gitignore")));
-        for entry in entries.flatten() {
-            let Ok(file_type) = entry.file_type() else {
-                continue;
-            };
-            let path = entry.path();
-            let below = relative.join(entry.file_name());
+        let place = self.root.join(relative);
+        if let Ok(text) = dir.read(OsStr::new(".gitignore"), MAX_RULES) {
+            stack.extend(rules_of(
+                &place,
+                &place.join(".gitignore"),
+                &text,
+                self.fold,
+            ));
+        }
+        for (name, kind) in entries {
+            let path = place.join(&name);
+            let below = relative.join(&name);
             // With a place asked for: what lies in it, and the folders on the way to it.
             let inside = only.is_none_or(|o| below.starts_with(o));
             if !inside && !only.is_some_and(|o| o.starts_with(&below)) {
                 continue;
             }
-            let why = if file_type.is_dir() {
+            let why = if kind == Kind::Folder {
                 let tracked = self.is_tracked(&below, true);
                 match self.folder_class(&below, &path) {
                     Some(why) => why,
                     // A folder an ignore rule matches is entered for the tracked files in it.
                     None if tracked && (in_ignored || ignored(stack, &path, true)) => {
-                        self.walk(&path, &below, only, stack, true, out);
+                        self.enter(dir, &below, only, stack, true, out);
                         continue;
                     }
                     None if in_ignored || ignored(stack, &path, true) => NotOwn::Ignored,
                     None => {
-                        self.walk(&path, &below, only, stack, false, out);
+                        self.enter(dir, &below, only, stack, false, out);
                         continue;
                     }
                 }
-            } else if file_type.is_file() && inside {
+            } else if kind == Kind::File && inside {
                 if !self.is_tracked(&below, false) && (in_ignored || ignored(stack, &path, false)) {
                     NotOwn::Ignored
                 } else {
@@ -763,15 +789,31 @@ impl OwnSources {
             } else {
                 continue;
             };
-            if inside && !never_listed(&entry.file_name()) {
+            if inside && !never_listed(&name) {
                 out.left_out.push(LeftOut {
                     path: below,
-                    folder: file_type.is_dir(),
+                    folder: kind == Kind::Folder,
                     why,
                 });
             }
         }
         stack.truncate(depth);
+    }
+
+    /// [`Self::walk`] in the folder `below`, which lies in `dir`.
+    fn enter(
+        &self,
+        dir: &Folder,
+        below: &Path,
+        only: Option<&Path>,
+        stack: &mut Vec<Gitignore>,
+        in_ignored: bool,
+        out: &mut Listing,
+    ) {
+        let name = Path::new(below.file_name().unwrap_or_default());
+        if let Ok(next) = dir.below(name) {
+            self.walk(&next, below, only, stack, in_ignored, out);
+        }
     }
 
     /// The project's own files and the files that are left out of them only because an ignore
@@ -782,27 +824,33 @@ impl OwnSources {
     /// followed.
     pub fn sources_and_ignored(&self) -> Vec<PathBuf> {
         let mut out = Vec::new();
-        let mut pending = vec![PathBuf::new()];
+        self.below(Path::new(""), &mut out, &|_, below| {
+            self.folder_class(below, &self.root.join(below)).is_none()
+        });
+        out.sort();
+        out
+    }
+
+    /// Adds every file below the folder `start` to `out`, entering the folders for which `enter` says so
+    /// by their name and place. Reached as in [`Self::walk`].
+    fn below(&self, start: &Path, out: &mut Vec<PathBuf>, enter: &dyn Fn(&OsStr, &Path) -> bool) {
+        let Ok(root) = Folder::root(&self.root) else {
+            return;
+        };
+        let mut pending = vec![start.to_path_buf()];
         while let Some(relative) = pending.pop() {
-            let Ok(entries) = std::fs::read_dir(self.root.join(&relative)) else {
+            let Ok(entries) = root.below(&relative).and_then(|dir| dir.entries()) else {
                 continue;
             };
-            for entry in entries.flatten() {
-                let Ok(file_type) = entry.file_type() else {
-                    continue;
-                };
-                let below = relative.join(entry.file_name());
-                if file_type.is_dir() {
-                    if self.folder_class(&below, &entry.path()).is_none() {
-                        pending.push(below);
-                    }
-                } else if file_type.is_file() {
-                    out.push(below);
+            for (name, kind) in entries {
+                let below = relative.join(&name);
+                match kind {
+                    Kind::Folder if enter(&name, &below) => pending.push(below),
+                    Kind::File => out.push(below),
+                    _ => {}
                 }
             }
         }
-        out.sort();
-        out
     }
 
     /// `path` (absolute, or relative to the project folder) relative to the project folder and with
@@ -875,25 +923,7 @@ impl OwnSources {
         match std::fs::symlink_metadata(self.root.join(start)) {
             Ok(meta) if meta.is_file() => out.push(start.to_path_buf()),
             Ok(meta) if meta.is_dir() => {
-                let mut pending = vec![start.to_path_buf()];
-                while let Some(relative) = pending.pop() {
-                    let Ok(entries) = std::fs::read_dir(self.root.join(&relative)) else {
-                        continue;
-                    };
-                    for entry in entries.flatten() {
-                        let Ok(file_type) = entry.file_type() else {
-                            continue;
-                        };
-                        let below = relative.join(entry.file_name());
-                        if file_type.is_dir() {
-                            if !never_listed(&entry.file_name()) {
-                                pending.push(below);
-                            }
-                        } else if file_type.is_file() {
-                            out.push(below);
-                        }
-                    }
-                }
+                self.below(start, &mut out, &|name, _| !never_listed(name));
             }
             _ => {}
         }

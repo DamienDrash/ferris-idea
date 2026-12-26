@@ -17,17 +17,26 @@ pub const EXPORT_USAGE: &str = "usage: ferris-idea-serve export --config <file> 
 
 /// What the file may set but this process does not apply yet (behaviour 10a): named at every start,
 /// so the summary never reads as a protection that is not there. `ai = "off"` is enforced on the
-/// agent hosts (behaviour 13a); the other AI modes are not yet.
-fn not_enforced(org: &Organisation) -> String {
-    let ai = if org.ai == AiMode::Off {
-        ""
-    } else {
-        "organisation.ai, "
-    };
+/// agent hosts (behaviour 13a); the other AI modes only by the relay of a server that starts
+/// workspaces, which then says which agents there are (behaviour 75).
+fn said_at_start(config: &selfhost::SelfHostConfig, workspaces: bool) -> String {
+    let off = config.organisation.ai == AiMode::Off;
+    if workspaces {
+        if off {
+            return "no AI agent starts in a workspace: organisation.ai is off".into();
+        }
+        if config.agents.is_empty() {
+            return "no AI agent starts in a workspace: the file defines none with [[agents]]"
+                .into();
+        }
+        let agents: Vec<&str> = config.agents.iter().map(|a| a.id.as_str()).collect();
+        return format!("AI agents of the workspaces: {}", agents.join(", "));
+    }
+    let ai = if off { "" } else { "organisation.ai, " };
     format!(
-        "checked but not enforced yet: workspaces.isolation, workspaces.egress_allow, \
-         workspaces.idle_minutes, workspaces.max_hours, {ai}organisation.ai_providers and the \
-         organisation's budgets; sessions are view-only until then"
+        "checked but not enforced yet: {ai}organisation.ai_providers; organisation.max_role lets \
+         nobody start a workspace, so no program runs for a project, and the workspaces and budget \
+         settings have no effect"
     )
 }
 
@@ -200,12 +209,25 @@ pub fn selfhost_cli(args: &[String]) -> ExitCode {
         Ok(c) => c,
         Err(code) => return code,
     };
+    serve(
+        config,
+        #[cfg(unix)]
+        None,
+    )
+}
+
+/// Serves `config` until the process ends: all of `selfhost` after its file was checked. The
+/// workspaces get `program` as their backend, this process's own one unless said otherwise.
+pub fn serve(
+    config: selfhost::SelfHostConfig,
+    #[cfg(unix)] program: Option<crate::workspaces::Program>,
+) -> ExitCode {
     for line in config.summary() {
         eprintln!("ferris-idea-serve selfhost: {line}");
     }
     eprintln!(
         "ferris-idea-serve selfhost: {}",
-        not_enforced(&config.organisation)
+        said_at_start(&config, runs(&config))
     );
     let audit = config.data_dir.join("audit");
     let folders = match private(&config.data_dir.join("secrets"))
@@ -227,12 +249,45 @@ pub fn selfhost_cli(args: &[String]) -> ExitCode {
         eprintln!("error: the policy is not recorded in the audit log: {e}");
         return ExitCode::from(2);
     }
+    #[cfg(unix)]
+    let previews = match crate::previews::open(&config, signed_in(&identity)) {
+        Ok(previews) => previews,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    #[cfg(unix)]
+    let relay = match crate::workspaces::relay(&config) {
+        Ok(relay) => relay.map(|make| (make, signed_in(&identity))),
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    // Its key too, before anything listens (SPEC-0387 behaviours 24 and 26).
+    #[cfg(unix)]
+    let tokens = match crate::workspaces::tokens(&config, crate::identity::now()) {
+        Ok(tokens) => tokens,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    #[cfg(unix)]
+    let documents = tokens.clone().map(|t| -> ferris_idea_web::Documents {
+        Arc::new(move |path| t.document(path, crate::identity::now()))
+    });
+    #[cfg(not(unix))]
+    let documents = None;
     let run_dir = ferris_idea_session::reattach::default_run_dir();
+    let records = Arc::clone(&identity);
     let backend = crate::BackendConfig {
         build: ferris_idea_core::release::version_line(),
         folder: folders.first().cloned(),
         // The session audit log lies in `audit/`, which the export carries (behaviour 32).
         state_dir: Some(audit),
+        rooms: Some(Arc::new(crate::rooms::Sealed(identity.rooms()))),
         audit: Some(Arc::new(crate::identity::IdentitySink(identity))),
         run_dir: run_dir.clone(),
         peer: crate::peer(),
@@ -241,7 +296,24 @@ pub fn selfhost_cli(args: &[String]) -> ExitCode {
     };
     ferris_idea_core::trust::enforce();
     let _hosts = agent_hosts(&config.organisation, &folders);
-    let set = match crate::reading_set(&folders, &backend) {
+    #[cfg(unix)]
+    let rights = crate::workspaces::rights(config.max_role);
+    #[cfg(not(unix))]
+    let rights = vec![ferris_idea_session::Right::View];
+    let set = match serve_projects(
+        &config,
+        records,
+        &folders,
+        &backend,
+        #[cfg(unix)]
+        Offers {
+            desk: previews.as_ref().map(|(desk, _)| Arc::clone(desk)),
+            relay,
+            tokens,
+        },
+        #[cfg(unix)]
+        program,
+    ) {
         Ok(set) => set,
         Err(code) => return code,
     };
@@ -253,15 +325,110 @@ pub fn selfhost_cli(args: &[String]) -> ExitCode {
             cert: Some(config.tls_cert.clone()),
             key: Some(config.tls_key.clone()),
             origins: config.origin.iter().cloned().collect(),
-            // Fixed, not left to a default: more rights wait for isolation and budgets (10a).
-            rights: Some(vec![ferris_idea_session::Right::View]),
+            // Never left to a default: `viewer` unless the file says more (behaviour 50).
+            rights: Some(rights),
             secret_file: Some(config.owner_secret_file()),
             has_folder: true,
             run_dir,
             identity: crate::identity::opened(),
             providers: config.providers.clone(),
+            documents,
+            #[cfg(unix)]
+            previews,
         },
     )
+}
+
+/// Whether the server starts workspaces for `config`.
+fn runs(config: &selfhost::SelfHostConfig) -> bool {
+    config.starts_workspaces()
+}
+
+/// Who may use their previews: a person with a live session on this server that may run something, and
+/// the owner, whose credential ends with the process as every ticket does.
+#[cfg(unix)]
+fn signed_in(identity: &Arc<Identity>) -> crate::previews::May {
+    let identity = Arc::clone(identity);
+    Arc::new(move |who: &str| match who.strip_prefix("person:") {
+        Some(id) => {
+            identity.review_sessions();
+            let sessions = identity.sessions();
+            sessions.may(id, "run", crate::identity::now())
+        }
+        None => who == "web:owner",
+    })
+}
+
+/// What the workspaces of a server get beside their containers, each only when the file asks for it.
+#[cfg(unix)]
+struct Offers {
+    desk: Option<Arc<crate::previews::Desk>>,
+    relay: Option<(crate::workspaces::MakeRelay, crate::previews::May)>,
+    tokens: Option<Arc<crate::workspaces::Tokens>>,
+}
+
+/// The projects as `selfhost` serves them: read in this process while nobody may run anything
+/// (behaviour 10b), else with their programs in a workspace each and never here (behaviour 46).
+fn serve_projects(
+    config: &selfhost::SelfHostConfig,
+    records: Arc<Identity>,
+    folders: &[PathBuf],
+    backend: &crate::BackendConfig,
+    #[cfg(unix)] offers: Offers,
+    #[cfg(unix)] program: Option<crate::workspaces::Program>,
+) -> Result<ferris_idea_session::WorkspaceSet, ExitCode> {
+    #[cfg(not(unix))]
+    {
+        let _ = (config, records);
+        crate::reading_set(folders, backend)
+    }
+    #[cfg(unix)]
+    {
+        let audit = move |peer: &str, action: &str, target: &str, outcome: &str| {
+            crate::identity::record(&records, peer, action, target, outcome)
+        };
+        if !runs(config) {
+            // Switched off, the workspaces of the server before this one go first (behaviour 71).
+            let clock = Box::new(crate::identity::now);
+            let left = crate::workspaces::Server::open_without_starts;
+            return match left(config.clone(), Arc::new(audit), clock) {
+                Ok(None) => crate::reading_set(folders, backend),
+                Ok(Some(server)) => server.read(folders, backend).map_err(|e| {
+                    eprintln!("error: {e}");
+                    ExitCode::from(2)
+                }),
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    Err(ExitCode::from(2))
+                }
+            };
+        }
+        program
+            .map_or_else(crate::workspaces::Program::own, Ok)
+            .map_err(|e| format!("this program cannot be read: {e}"))
+            .and_then(|program| {
+                let clock = Box::new(crate::identity::now);
+                crate::workspaces::Server::open(config.clone(), &program, Arc::new(audit), clock)
+            })
+            .and_then(|server| {
+                // Before anything is served, so that no workspace outlives a server told to end.
+                server.end_on_signal(|all| std::process::exit(i32::from(!all)))?;
+                if let Some(desk) = offers.desk {
+                    server.previews(desk);
+                }
+                if let Some((make, may)) = offers.relay {
+                    server.relay(may, make)?;
+                }
+                if let Some(tokens) = offers.tokens {
+                    server.tokens(tokens);
+                }
+                server.serve(folders, backend)
+            })
+            .map_err(|e| {
+                eprintln!("error: {e}");
+                ExitCode::from(2)
+            })
+    }
 }
 
 /// `ferris-idea-serve export --config <file> --out <archive>` (behaviours 30–34).
@@ -299,6 +466,7 @@ pub fn export_cli(args: &[String]) -> ExitCode {
         ferris_idea_core::release::VERSION,
         now,
         &out,
+        &crate::rooms::Exported(identity.rooms()),
     );
     let outcome = if done.is_ok() { "ok" } else { "failed" };
     crate::identity::record(&identity, &peer, "export", &target, outcome);
@@ -375,8 +543,8 @@ mod tests {
         let (a, b) = (dir.path().join("a"), dir.path().join("b"));
         std::fs::create_dir_all(&a).unwrap();
         std::fs::create_dir_all(&b).unwrap();
-        let off = selfhost::parse(FILE).unwrap().organisation;
-        let hosts = agent_hosts(&off, std::slice::from_ref(&a));
+        let off = selfhost::parse(FILE).unwrap();
+        let hosts = agent_hosts(&off.organisation, std::slice::from_ref(&a));
         let line = "ai_off: AI is switched off for organisation acme";
         assert_eq!(hosts[0].organisation_ai_off().as_deref(), Some(line));
         // A later user of the project's host gets the same one while it is held.
@@ -386,11 +554,32 @@ mod tests {
             "id = \"acme\"",
             "id = \"acme\"\nai = \"own_key\"\nai_providers = [\"anthropic\"]",
         );
-        let own = selfhost::parse(&own).unwrap().organisation;
-        let hosts = agent_hosts(&own, &[b]);
+        let some = format!(
+            "{own}\n[[agents]]\nid = \"imitated\"\nimage = \"ghcr.io/acme/agent@sha256:{}\"\n\
+             command = [\"/usr/bin/agent\"]\nprovider = \"anthropic\"\n",
+            "c".repeat(64)
+        );
+        let (own, some) = (selfhost::parse(&own), selfhost::parse(&some));
+        let (own, some) = (own.unwrap(), some.unwrap());
+        let hosts = agent_hosts(&own.organisation, &[b]);
         assert_eq!(hosts[0].organisation_ai_off(), None);
         // The start names the AI mode as not enforced unless it is `off` (behaviour 10a).
-        assert!(!not_enforced(&off).contains("organisation.ai,"));
-        assert!(not_enforced(&own).contains("organisation.ai,"));
+        assert!(!said_at_start(&off, false).contains("organisation.ai,"));
+        assert!(said_at_start(&own, false).contains("organisation.ai,"));
+        assert!(said_at_start(&off, false).contains("nobody start a workspace"));
+        // Said only when true (behaviour 75): a server that starts workspaces enforces their rules, and
+        // names its agents or why there are none.
+        for (config, what) in [
+            (
+                &off,
+                "no AI agent starts in a workspace: organisation.ai is off",
+            ),
+            (&own, "the file defines none"),
+            (&some, "AI agents of the workspaces: imitated"),
+        ] {
+            let said = said_at_start(config, true);
+            assert!(said.contains(what), "{said}");
+            assert!(!said.contains("not enforced") && !said.contains("no effect"));
+        }
     }
 }

@@ -131,7 +131,7 @@ fn diagram_flame_and_properties(cx: &mut TestAppContext) {
     });
     let services = bench.read_with(cx, |b, _| b.services_view()).unwrap();
     assert_eq!(services.read_with(cx, |v, _| v.plan_mode()), PlanMode::Tree);
-    cx.update(|window, cx| window.focus(&services.read(cx).focus()));
+    cx.update(|window, cx| window.focus(&services.read(cx).focus(), cx));
     cx.simulate_keystrokes("down");
     assert_eq!(services.read_with(cx, |v, _| v.plan_step()), Some(0));
     let props = services.read_with(cx, |v, _| v.plan_step_properties());
@@ -208,7 +208,7 @@ fn diagram_flame_and_properties(cx: &mut TestAppContext) {
 fn draw(cx: &mut VisualTestContext) {
     for _ in 0..2 {
         cx.run_until_parked();
-        cx.update(|window, cx| window.draw(cx).clear());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
     }
 }
 
@@ -283,7 +283,7 @@ fn the_head_stays_and_the_diagram_fits(cx: &mut TestAppContext) {
     );
 
     // ⌥H shows every hint on its own line; a click on the first line folds them again.
-    cx.update(|window, cx| window.focus(&services.read(cx).focus()));
+    cx.update(|window, cx| window.focus(&services.read(cx).focus(), cx));
     cx.simulate_keystrokes("alt-h");
     assert!(services.read_with(cx, |v, _| v.plan_hints_open()));
     draw(cx);
@@ -297,7 +297,7 @@ fn the_head_stays_and_the_diagram_fits(cx: &mut TestAppContext) {
     assert!(node(cx, "plan-hint-1").is_none(), "folded again");
 
     // The diagram is fitted into the area below the head: below 100 %, every box whole in view.
-    cx.update(|window, cx| window.focus(&services.read(cx).focus()));
+    cx.update(|window, cx| window.focus(&services.read(cx).focus(), cx));
     cx.simulate_keystrokes("alt-r");
     assert_eq!(
         services.read_with(cx, |v, _| v.plan_mode()),
@@ -366,11 +366,12 @@ fn the_head_stays_and_the_diagram_fits(cx: &mut TestAppContext) {
     let hint_line = node(cx, "plan-hints").unwrap().1;
     let top_box = node(cx, "plan-box-0").unwrap().1;
     let at = spot(cx, "plan-box-0");
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: at,
         delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-120.))),
         modifiers: Modifiers::none(),
         touch_phase: gpui::TouchPhase::Moved,
+        source: Default::default(),
     });
     draw(cx);
     let moved = node(cx, "plan-box-0").unwrap().1;

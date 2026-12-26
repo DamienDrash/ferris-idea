@@ -357,7 +357,7 @@ impl WorkbenchView {
         self.diff_file = None;
         self.diff_sides = None;
         self.diff_asked = None;
-        window.focus(&view.read(cx).focus());
+        window.focus(&view.read(cx).focus(), cx);
         self.diff = Some(view.clone());
         cx.notify();
         (view, vec![decided, events])

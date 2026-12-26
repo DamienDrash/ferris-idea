@@ -8,6 +8,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::beneath::{self, Folder, Kind};
 use crate::config::{ConfigError, Layer, LayeredConfig};
 
 /// Directory names that are never listed as project content.
@@ -122,38 +123,46 @@ impl Workspace {
         excluded_dirs: &[&str],
         skip: &dyn Fn(&Path) -> bool,
     ) -> Result<Vec<PathBuf>, WorkspaceError> {
+        let failed = |relative: &Path| {
+            let path = self.root.join(relative);
+            move |source| WorkspaceError::Io { path, source }
+        };
+        // Each folder is reached from the opened project folder and never through a link that a
+        // program put in its place meanwhile (`SPEC-0386` behaviour 48).
+        let root = Folder::root(&self.root).map_err(failed(Path::new("")))?;
         let mut out = Vec::new();
-        let mut pending = vec![self.root.clone()];
-        while let Some(dir) = pending.pop() {
-            let entries = fs::read_dir(&dir).map_err(|source| WorkspaceError::Io {
-                path: dir.clone(),
-                source,
-            })?;
-            for entry in entries {
-                let entry = entry.map_err(|source| WorkspaceError::Io {
-                    path: dir.clone(),
-                    source,
-                })?;
-                let file_type = entry.file_type().map_err(|source| WorkspaceError::Io {
-                    path: entry.path(),
-                    source,
-                })?;
-                let path = entry.path();
-                if file_type.is_dir() {
-                    let excluded = excluded_dirs.iter().any(|d| entry.file_name() == *d)
-                        || path.strip_prefix(&self.root).is_ok_and(skip);
-                    if !excluded {
-                        pending.push(path);
-                    }
-                } else if file_type.is_file()
-                    && let Ok(relative) = path.strip_prefix(&self.root)
+        let mut pending = vec![PathBuf::new()];
+        while let Some(relative) = pending.pop() {
+            let entries = match root.below(&relative).and_then(|dir| dir.entries()) {
+                Ok(entries) => entries,
+                // It went, or something else has its name now.
+                Err(e)
+                    if !relative.as_os_str().is_empty()
+                        && (beneath::is_gone(&e) || !self.is_folder(&relative)) =>
                 {
-                    out.push(relative.to_path_buf());
+                    continue;
+                }
+                Err(e) => return Err(failed(&relative)(e)),
+            };
+            for (name, kind) in entries {
+                let path = relative.join(&name);
+                match kind {
+                    Kind::Folder => {
+                        if !excluded_dirs.iter().any(|d| name == *d) && !skip(&path) {
+                            pending.push(path);
+                        }
+                    }
+                    Kind::File => out.push(path),
+                    Kind::Other => {}
                 }
             }
         }
         out.sort();
         Ok(out)
+    }
+
+    fn is_folder(&self, relative: &Path) -> bool {
+        fs::symlink_metadata(self.root.join(relative)).is_ok_and(|m| m.is_dir())
     }
 }
 

@@ -130,6 +130,10 @@ fn the_window_offers_the_one_fitting_entry_and_records_every_answer() {
     // An SSH address of the scope's host is offered too (v7 behaviour 12f), port 22.
     let ssh = window.offer(&root, "git@127.0.0.1:repo.git").unwrap();
     assert_eq!(ssh.destination, "127.0.0.1:22");
+    // Outside Windows no client of its own is needed; there a missing one is a reason, not a question.
+    assert_eq!(ssh.refused.is_none(), ssh.ask);
+    #[cfg(unix)]
+    assert!(ssh.ask);
 
     let denied = window
         .take(&root, &offer, CredentialAnswer::Deny, "Fetch")

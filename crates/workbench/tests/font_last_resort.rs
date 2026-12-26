@@ -10,7 +10,7 @@
 use std::process::Command;
 
 use ferris_idea_workbench::fonts;
-use gpui::{Application, font};
+use gpui::font;
 
 /// Set in the child process that runs the check.
 const CHILD: &str = "FERRIS_IDEA_FONT_LAST_RESORT_CHILD";
@@ -68,7 +68,7 @@ fn bundled_font_is_the_last_resort_without_system_fonts() {
 /// Without system fonts nothing resolves; once the bundled fonts are registered the system UI font
 /// (plain and bold) resolves to JetBrains Mono, with no panic. Ends the process.
 fn check_in_child() {
-    Application::headless().run(|cx| {
+    gpui_platform::headless().run(|cx| {
         let text = cx.text_system().clone();
         let names = text.all_font_names();
         // The text system may read the system font folders itself, past `FONTCONFIG_FILE`. On a

@@ -9,7 +9,39 @@ mod operations_cli;
 mod people_cli;
 mod relay_serve;
 mod room_stdio;
+#[cfg(unix)]
+mod rooms_sealed;
 mod selfhost_programs;
+#[cfg(unix)]
+mod workspace_agent_relay;
+#[cfg(unix)]
+mod workspace_agents;
+#[cfg(unix)]
+mod workspace_ai;
+#[cfg(unix)]
+mod workspace_documents;
+#[cfg(unix)]
+mod workspace_ending;
+#[cfg(unix)]
+mod workspace_inner;
+#[cfg(unix)]
+mod workspace_limits;
+#[cfg(unix)]
+mod workspace_network;
+#[cfg(unix)]
+mod workspace_previews;
+#[cfg(unix)]
+mod workspace_process;
+#[cfg(unix)]
+mod workspace_real;
+#[cfg(unix)]
+mod workspace_served;
+#[cfg(unix)]
+mod workspace_start;
+#[cfg(unix)]
+mod workspace_tokens;
+#[cfg(unix)]
+mod workspace_told;
 mod workspaces_cli;
 mod wss_serve;
 

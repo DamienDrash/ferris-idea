@@ -205,6 +205,85 @@ pub fn read(level: Level, root: &Path) -> Found {
     Found { entries, hash }
 }
 
+/// Whether an administrator's Claude Code settings may apply (v2.10 behaviour 19a). Claude Code
+/// loads them whatever its arguments say, and their rules or hooks could allow an edit without a
+/// question. Their presence decides, except for `remote-settings.json` ([`allows_nothing`]); run
+/// outside the sandbox.
+pub fn managed_settings() -> bool {
+    let system: &[&str] = if cfg!(target_os = "macos") {
+        &[
+            "/Library/Application Support/ClaudeCode",
+            "/Library/Managed Preferences/com.anthropic.claudecode.plist",
+        ]
+    } else if cfg!(unix) {
+        &["/etc/claude-code"]
+    } else {
+        // No place known to look at: they count as present.
+        return true;
+    };
+    let mut files = Vec::new();
+    for place in system.iter().map(PathBuf::from) {
+        if place.extension().is_some() {
+            files.push(place);
+        } else {
+            files.push(place.join("managed-settings.json"));
+            files.push(place.join("managed-settings.d"));
+        }
+    }
+    if let (true, Some((_, user))) = (
+        cfg!(target_os = "macos"),
+        ferris_idea_core::shell_env::own_account(),
+    ) {
+        files.push(
+            Path::new("/Library/Managed Preferences")
+                .join(user)
+                .join("com.anthropic.claudecode.plist"),
+        );
+    }
+    any_present(&files)
+        || config_folder().is_some_and(|f| remote_settings(&f.join("remote-settings.json")))
+}
+
+/// Whether the settings Claude Code keeps from its service in `file` may hold a rule: it writes an
+/// empty object for accounts without managed rules, which counts as absent.
+fn remote_settings(file: &Path) -> bool {
+    let person = ferris_idea_core::shell_env::own_account().map(|(uid, _)| uid);
+    any_present(&[file.to_owned()]) && !person.is_some_and(|uid| allows_nothing(file, uid))
+}
+
+/// Whether `file` is a regular file of the user `owner`, not a link, whose whole text is an empty
+/// JSON object. Anything else, also what cannot be read, is not.
+#[cfg(unix)]
+fn allows_nothing(file: &Path, owner: u32) -> bool {
+    use std::io::Read;
+    use std::os::unix::fs::MetadataExt;
+    const MOST: u64 = 4096;
+    let Ok((open, meta)) = ferris_idea_core::open_regular(file) else {
+        return false;
+    };
+    let mut text = Vec::new();
+    meta.uid() == owner
+        && open.take(MOST + 1).read_to_end(&mut text).is_ok()
+        && text.len() as u64 <= MOST
+        && serde_json::from_slice::<Value>(&text)
+            .is_ok_and(|v| v.as_object().is_some_and(|o| o.is_empty()))
+}
+
+/// The owner cannot be told here.
+#[cfg(not(unix))]
+fn allows_nothing(_: &Path, _: u32) -> bool {
+    false
+}
+
+/// Whether one of `files` exists, or it cannot be told.
+fn any_present(files: &[PathBuf]) -> bool {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    files.iter().any(|f| match std::fs::symlink_metadata(f) {
+        Ok(_) => true,
+        Err(e) => !matches!(e.kind(), NotFound | NotADirectory),
+    })
+}
+
 /// The remembered answers, in the person's settings folder.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Answers {
@@ -313,6 +392,79 @@ pub fn decide(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// v2.10 AK-36: an administrator's settings are noticed by their presence alone, and a place
+    /// that cannot be looked at counts as present.
+    #[cfg(unix)]
+    #[test]
+    fn settings_of_an_administrator_are_noticed() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("ferris-idea-managed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("closed")).unwrap();
+        let file = dir.join("managed-settings.json");
+        assert!(!any_present(&[file.clone(), dir.join("no/such/folder")]));
+        std::fs::write(&file, "not even JSON").unwrap();
+        assert!(any_present(&[dir.join("none"), file.clone()]));
+        assert!(!any_present(&[file.join("below a file")]));
+        let mode = |m| std::fs::set_permissions(dir.join("closed"), PermissionsExt::from_mode(m));
+        mode(0o000).unwrap();
+        let hidden = dir.join("closed/managed-settings.json");
+        let root = std::fs::read_dir(dir.join("closed")).is_ok();
+        assert!(
+            any_present(&[hidden]) || root,
+            "cannot tell counts as present"
+        );
+        mode(0o755).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// v2.10 AK-36: only an empty object of the person's own in `remote-settings.json` counts as
+    /// absent; a system place counts by being there.
+    #[cfg(unix)]
+    #[test]
+    fn only_empty_remote_settings_count_as_absent() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let dir = std::env::temp_dir().join(format!("ferris-idea-remote-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("remote-settings.json");
+        assert!(!remote_settings(&file), "none");
+        for empty in ["{}", " {\n}\n"] {
+            std::fs::write(&file, empty).unwrap();
+            assert!(!remote_settings(&file), "{empty:?}");
+        }
+        assert!(any_present(std::slice::from_ref(&file)), "a system place");
+        let me = std::fs::metadata(&file).unwrap().uid();
+        assert!(allows_nothing(&file, me));
+        assert!(!allows_nothing(&file, me + 1), "another owner");
+
+        let link = dir.join("link.json");
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        assert!(remote_settings(&link), "a link to an empty object");
+        assert!(remote_settings(&dir), "a folder");
+        std::fs::set_permissions(&file, PermissionsExt::from_mode(0o000)).unwrap();
+        // Only root reads it nevertheless.
+        assert!(remote_settings(&file) || std::fs::read(&file).is_ok());
+        std::fs::set_permissions(&file, PermissionsExt::from_mode(0o600)).unwrap();
+
+        let long = format!("{{{}}}", " ".repeat(5000));
+        for other in [
+            r#"{"permissions":{"allow":["Edit"]}}"#,
+            r#"{"permissions":{}}"#,
+            r#"{"unknown":null}"#,
+            "",
+            "{",
+            "{} {}",
+            "[]",
+            "null",
+            &long,
+        ] {
+            std::fs::write(&file, other).unwrap();
+            assert!(remote_settings(&file), "{other:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// AK-13: a project with a hook and an MCP server is listed; answers are remembered per hash;
     /// a changed file asks again; safe mode uses nothing; `.credentials.json` and `~/.claude.json`

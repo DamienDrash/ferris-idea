@@ -70,6 +70,31 @@ pub const META: &[(&str, &[&str])] = &[
     ),
 ];
 
+/// Groups that cannot run without another one: what they work on comes from its steps.
+pub const NEEDS: &[(&str, &str, &str)] = &[(
+    "sql-console",
+    "database",
+    "the tables of the connection `shop`",
+)];
+
+/// In a run with [`ONLY`], a group ends after this many failed steps. Many groups build on what
+/// earlier ones left; without it each of their steps waits to its deadline, and the run looks as
+/// if it hung.
+pub const FAILED_STEPS: usize = 5;
+
+/// Whether the group `name` is given up, with the check that then fails in its place: the run is
+/// `limited` to some groups and `failed` of its steps have failed.
+pub fn gives_up(name: &str, limited: bool, failed: usize) -> Option<String> {
+    (limited && failed >= FAILED_STEPS).then(|| {
+        format!("{name}: given up after {failed} failed steps, it may need the groups before it")
+    })
+}
+
+/// Whether the environment limits the run to some groups.
+pub fn limited() -> bool {
+    ferris_idea_core::product_var(ONLY).is_ok_and(|v| !v.trim().is_empty())
+}
+
 /// The groups a comma-separated list names, meta groups replaced by their members. Blanks around
 /// a name and empty entries are ignored; a name that is neither a group nor a meta group is an
 /// error that lists what exists.
@@ -126,6 +151,20 @@ pub fn select(
         None => Vec::new(),
     };
     let wanted = |n: &&'static str| only.as_ref().is_none_or(|o| o.contains(n));
+    if only.is_some() {
+        for (group, needed, what) in NEEDS {
+            let runs = |n: &str| {
+                names
+                    .iter()
+                    .any(|x| *x == n && wanted(x) && !skip.contains(x))
+            };
+            if runs(group) && !runs(needed) {
+                return Err(format!(
+                    "{ONLY}: {group} cannot run without {needed}, which makes {what}"
+                ));
+            }
+        }
+    }
     Ok(Selection {
         run: names
             .iter()
@@ -251,6 +290,26 @@ mod tests {
         );
         assert_eq!(only("java-smart"), ["java-smart"]);
         assert_eq!(only("mouse"), ["mouse"]);
+    }
+
+    #[test]
+    fn a_group_that_needs_another_says_so() {
+        let names = ["database", "sql-console", "mouse"];
+        let e = select(&names, Some("mouse,sql-console"), None).unwrap_err();
+        assert!(e.contains("sql-console cannot run without database"), "{e}");
+        let e = select(&names, Some("sql-console,database"), Some("database")).unwrap_err();
+        assert!(e.contains("cannot run without"), "{e}");
+        assert!(select(&names, Some("sql-console,database"), None).is_ok());
+        assert!(select(&names, Some("mouse"), None).is_ok());
+        assert!(select(&names, None, None).is_ok());
+    }
+
+    #[test]
+    fn only_a_limited_run_gives_a_group_up() {
+        assert_eq!(gives_up("tabs", true, FAILED_STEPS - 1), None);
+        assert_eq!(gives_up("tabs", false, 100), None);
+        let said = gives_up("tabs", true, FAILED_STEPS).unwrap();
+        assert!(said.starts_with("tabs: given up after 5 failed steps"));
     }
 
     #[test]

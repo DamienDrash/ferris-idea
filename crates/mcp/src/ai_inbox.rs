@@ -115,6 +115,7 @@ impl IdeServer {
         let root = self.canonical_root()?;
         let grant = self.permissions.file.clone();
         let names = self.agent_host_names().unwrap_or_default();
+        let server = self.clone();
         tokio::task::spawn_blocking(move || {
             let registry = sessions::shared(&root);
             registry.set_names(names);
@@ -126,7 +127,7 @@ impl IdeServer {
             inbox::collect(
                 &root,
                 grant.as_deref(),
-                &registry.sessions(),
+                &server.sessions_shown(&registry),
                 &[],
                 &inbox::person(),
                 &say,

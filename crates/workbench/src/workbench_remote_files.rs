@@ -63,7 +63,7 @@ impl WorkbenchView {
                 }
                 crate::RemoteEvent::FocusField => {
                     if let Some(v) = &this.remote_view {
-                        window.focus(&v.read(cx).field_focus(cx));
+                        window.focus(&v.read(cx).field_focus(cx), cx);
                     }
                 }
                 crate::RemoteEvent::Symbols(query) => this.remote_symbols(query.clone(), cx),
@@ -262,7 +262,7 @@ impl WorkbenchView {
         }
         let view = self.ensure_remote(window, cx);
         self.show_remote = true;
-        window.focus(&view.read(cx).field_focus(cx));
+        window.focus(&view.read(cx).field_focus(cx), cx);
         cx.notify();
     }
 

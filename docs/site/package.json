@@ -12,6 +12,7 @@
     "dev": "ASTRO_TELEMETRY_DISABLED=1 astro dev",
     "build": "ASTRO_TELEMETRY_DISABLED=1 astro build",
     "check:links": "node scripts/check-links.mjs dist",
+    "check:seo": "node scripts/check-seo.mjs dist",
     "check": "sh scripts/check.sh"
   },
   "dependencies": {

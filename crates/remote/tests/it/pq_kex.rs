@@ -399,9 +399,10 @@ fn ssh_starts_only_at_the_one_start_point() {
     }
 }
 
-/// A stand-in for the system `ssh`: `-G` prints `hostname $FAKE_RESOLVED` (what `~/.ssh/config`
+/// A stand-in for the system `ssh`, a shell script and so only for Unix: `-G` prints `hostname $FAKE_RESOLVED` (what `~/.ssh/config`
 /// would resolve), any other call writes its arguments to `$FAKE_ARGS`, puts a negotiated method
 /// and an error into the `-E` log and exits 7.
+#[cfg(unix)]
 fn fake_ssh(dir: &Path) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let p = dir.join("fake-ssh");
@@ -424,6 +425,7 @@ fn fake_ssh(dir: &Path) -> PathBuf {
 /// when the host name *resolved* by `ssh -G` is an Azure DevOps host — an alias resolving to Azure
 /// gets them, a host argument that merely reads like Azure but resolves elsewhere does not — and
 /// it reports the negotiated method and replays `ssh`'s own messages.
+#[cfg(unix)]
 #[test]
 fn azure_exception_follows_the_resolved_host_name() {
     let dir = scratch("azure-shim");

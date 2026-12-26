@@ -224,8 +224,8 @@ fn links(markdown: &str) -> Vec<Link> {
 /// `jdt://contents/java.base/java.lang/String.java?=proj/%5C/path%5C/lib%5C/jrt-fs.jar%60java.base=…`
 /// or `file:///…/Foo.java#3`.
 fn parse_link(uri: &str) -> Option<Link> {
-    if let Some(path) = uri.strip_prefix("file://") {
-        let path = PathBuf::from(percent_decode(path.split('#').next()?));
+    if uri.starts_with("file://") {
+        let path = crate::insight::uri_to_path(uri.split('#').next()?)?;
         return Some(Link {
             class: path.file_stem()?.to_str()?.to_owned(),
             container: path,

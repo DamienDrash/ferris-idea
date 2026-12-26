@@ -865,7 +865,7 @@ impl FindUsagesView {
                             .child(lead)
                             .child(
                                 div()
-                                    .flex_shrink()
+                                    .flex_shrink_1()
                                     .min_w_0()
                                     .overflow_hidden()
                                     .whitespace_nowrap()
@@ -895,7 +895,7 @@ impl FindUsagesView {
                     .collect::<Vec<_>>()
             }),
         )
-        .track_scroll(self.scroll.clone())
+        .track_scroll(&self.scroll)
         .px_1()
         .flex_1();
         div()

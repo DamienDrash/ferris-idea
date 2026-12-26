@@ -116,9 +116,17 @@ impl WorkbenchView {
             }
             Some(q) => {
                 let choices = q.answers.iter().map(|(_, c)| *c).collect();
+                let me = Some((cx.entity_id(), &*self));
+                let asked = Self::read_benches(me, cx, |b, cx| {
+                    let closes = plan.projects.contains(&b.root);
+                    closes.then(|| b.remote_unsaved_paths(cx))
+                })
+                .into_iter()
+                .flat_map(|(paths, _)| paths.unwrap_or_default())
+                .collect();
                 self.drawn_question = Some((
                     crate::dialogs::DrawnQuestion::quit(&q),
-                    DrawnFor::Close(plan.projects, choices),
+                    DrawnFor::Close(plan.projects, choices, asked),
                 ));
                 cx.notify();
             }
@@ -138,6 +146,7 @@ impl WorkbenchView {
         &mut self,
         projects: Vec<PathBuf>,
         choice: Option<QuitChoice>,
+        asked: Vec<PathBuf>,
         cx: &mut Context<Self>,
     ) {
         let Some(choice) = choice else {
@@ -147,7 +156,10 @@ impl WorkbenchView {
         // The save step updates the workbenches that close, this one too, so it runs after this
         // update.
         cx.defer(move |cx| match Self::prepare_close(&projects, choice, cx) {
-            Ok(()) => Self::close_now(&projects, cx),
+            Ok(()) => {
+                Self::discard_asked(choice, &asked, cx);
+                Self::close_now(&projects, cx);
+            }
             Err(why) => me.update(cx, |b, cx| {
                 b.drawn_question = Some((
                     crate::dialogs::DrawnQuestion::notice("Nothing was closed", why),
@@ -156,6 +168,18 @@ impl WorkbenchView {
                 cx.notify();
             }),
         });
+    }
+
+    /// Removes the recovery copies of the documents `asked` after a person answered not to save them
+    /// (`SPEC-0317` v30 detail 37); nothing for another answer. Agents and the command line do not
+    /// come here: what they discard stays on offer.
+    pub(super) fn discard_asked(choice: QuitChoice, asked: &[PathBuf], cx: &mut App) {
+        if choice != QuitChoice::Discard || asked.is_empty() {
+            return;
+        }
+        for bench in crate::project_windows::workbenches(cx) {
+            bench.update(cx, |b, _| b.remote_discard_asked(asked));
+        }
     }
 
     /// The step before the `projects` close, as [`Self::prepare_quit`] for quitting: `Ok` closes
@@ -218,22 +242,16 @@ impl WorkbenchView {
     /// window is left the app shows its Welcome window (behaviour 9, `SPEC-0355`).
     pub fn close_now(projects: &[PathBuf], cx: &mut App) {
         let benches = Self::open_benches(cx);
+        let mut windows = Vec::new();
         for root in projects {
             if let Some((_, bench)) = benches.iter().find(|(r, _)| r == root) {
                 bench.update(cx, |b, cx| b.stop_everything(cx));
             }
-            let Some(window) = crate::project_windows::unregister_window(root, cx) else {
-                continue;
-            };
-            let _ = window.update(cx, |_, window, _| window.remove_window());
+            windows.extend(crate::project_windows::unregister_window(root, cx));
         }
-        if crate::project_windows::opened_windows(cx).is_empty()
-            && let Some(hook) = cx
-                .try_global::<crate::project_windows::OnLastProjectClosed>()
-                .map(|h| h.0.clone())
-        {
-            // After the windows are gone, so the chooser is the only thing on screen.
-            cx.defer(move |cx| hook(cx));
+        crate::project_windows::welcome_before_the_last_goes(&windows, cx);
+        for window in windows {
+            let _ = window.update(cx, |_, window, _| window.remove_window());
         }
     }
 

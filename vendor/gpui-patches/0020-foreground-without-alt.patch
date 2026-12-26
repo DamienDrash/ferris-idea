@@ -1,0 +1,75 @@
+Subject: Change 20: a window comes to the front without a press of Alt
+
+SPEC-0061 v22 behaviour 71. `activate()` on Windows sent a press and a release of Alt before every
+SetForegroundWindow, because Windows refuses the foreground to a program that did not get the last
+input. The events reached the window itself, or the program in front, as a tap of Alt, which opens
+the menu there. Now the window asks first and sends an input only after a refusal, with the
+unassigned key code 0xE8, then asks again.
+
+Modifies files of gpui 0.3.0 (Apache-2.0, Zed Industries); this header and the comments
+"Ferris IDEA change" in the code are the notice of section 4(b) of the licence.
+
+diff --git a/gpui_platform_windows/src/window.rs b/gpui_platform_windows/src/window.rs
+--- a/gpui_platform_windows/src/window.rs
++++ b/gpui_platform_windows/src/window.rs
+@@ -858,38 +858,31 @@
+                     SetFocus(Some(hwnd)).ok();
+                 }
+ 
+-                // premium ragebait by windows, this is needed because the window
+-                // must have received an input event to be able to set itself to foreground
+-                // so let's just simulate user input as that seems to be the most reliable way
+-                // some more info: https://gist.github.com/Aetopia/1581b40f00cc0cadc93a0e8ccb65dc8c
+-                // bonus: this bug also doesn't manifest if you have vs attached to the process
+-                let inputs = [
+-                    INPUT {
+-                        r#type: INPUT_KEYBOARD,
+-                        Anonymous: INPUT_0 {
+-                            ki: KEYBDINPUT {
+-                                wVk: VK_MENU,
+-                                dwFlags: KEYBD_EVENT_FLAGS(0),
+-                                ..Default::default()
+-                            },
+-                        },
+-                    },
+-                    INPUT {
+-                        r#type: INPUT_KEYBOARD,
+-                        Anonymous: INPUT_0 {
+-                            ki: KEYBDINPUT {
+-                                wVk: VK_MENU,
+-                                dwFlags: KEYEVENTF_KEYUP,
+-                                ..Default::default()
+-                            },
++                // Ferris IDEA change 20: ask for the foreground first. Windows refuses it to a program
++                // that did not get the last input; only then send an input, with a key code no
++                // keyboard has and no program knows. It was Alt, which a window that opens its menu
++                // with a tap of Alt took for one.
++                let to_front = || unsafe {
++                    // crate `windows 0.56` reports true as Err
++                    SetForegroundWindow(hwnd).as_bool() && GetForegroundWindow() == hwnd
++                };
++                if to_front() {
++                    return;
++                }
++                const UNASSIGNED: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
++                let input = |dwFlags| INPUT {
++                    r#type: INPUT_KEYBOARD,
++                    Anonymous: INPUT_0 {
++                        ki: KEYBDINPUT {
++                            wVk: UNASSIGNED,
++                            dwFlags,
++                            ..Default::default()
+                         },
+                     },
+-                ];
++                };
++                let inputs = [input(KEYBD_EVENT_FLAGS(0)), input(KEYEVENTF_KEYUP)];
+                 unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
+-
+-                // todo(windows)
+-                // crate `windows 0.56` reports true as Err
+-                unsafe { SetForegroundWindow(hwnd).as_bool() };
++                to_front();
+             })
+             .detach();
+     }

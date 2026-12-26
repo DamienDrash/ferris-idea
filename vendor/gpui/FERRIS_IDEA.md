@@ -148,12 +148,28 @@ What differs from the published crate, and nothing else:
    origin stays `Unknown` there, as on the test platform. Nothing is dispatched differently;
    Ferris IDEA reads it where a key may approve an agent's request
    (`crates/workbench/src/ai_chat_view/keyboard_approval.rs`).
+13. **The focus functions take `cx`** (`Window::focus`, `blur`, `disable_focus`, `focus_next`,
+   `focus_prev`, `FocusHandle::focus` in `src/window.rs`), as in gpui 0.3.0, and gpui's own calls of
+   them pass it on (`src/app.rs`, `src/app/async_context.rs`, `src/app/context.rs`,
+   `src/app/test_context.rs`, `src/elements/div.rs`, `src/interactive.rs`, `src/key_dispatch.rs`,
+   `src/window/prompts.rs`). The argument is not used; nothing behaves differently. Ferris IDEA's
+   calls so have the form of 0.3.0 before the switch
+   (`docs/architecture/GPUI_UPSTREAM_MIGRATION.md`).
+14. **Names and forms of gpui 0.3.0** (each place marked "Ferris IDEA change"): `Anchor` for `Corner`
+   (`src/geometry.rs`), `ScrollEvent` for `ScrollWheelEvent` (`src/interactive.rs`), `on_scroll`
+   for `on_scroll_wheel` (`src/elements/div.rs`), `flex_shrink_1` and `flex_grow_1`
+   (`src/styled.rs`), `UniformList::track_scroll` with the handle by reference
+   (`src/elements/uniform_list.rs`) and `ArenaClearNeeded::clear` with `cx`, which it does not use
+   (`src/window.rs`, called in `src/app.rs`). Nothing behaves differently; Ferris IDEA's calls so
+   have the form of 0.3.0 before the switch, as with change 13.
 10. **Notices of change (Apache-2.0 §4(b)):** every changed file (`Cargo.toml`, `src/window.rs`,
    `src/text_system.rs`, `src/window/prompts.rs`, `src/platform.rs`, `src/platform/mac/window.rs`,
    `src/platform/mac/metal_renderer.rs`,
    `src/platform/windows/window.rs`, `src/platform/test/platform.rs`,
    `src/platform/test/window.rs`, `src/app/test_context.rs`, `src/interactive.rs`,
-   `src/platform/mac/events.rs`, `src/platform/linux/x11/client.rs`)
+   `src/platform/mac/events.rs`, `src/platform/linux/x11/client.rs`, `src/app.rs`,
+   `src/app/async_context.rs`, `src/app/context.rs`, `src/elements/div.rs`, `src/key_dispatch.rs`,
+   `src/geometry.rs`, `src/styled.rs`, `src/elements/uniform_list.rs`)
    starts with a comment "Modified by Ferris IDEA" that names the change and points here.
 
 The files are otherwise byte for byte as published; `cargo fmt` and the workspace lints do not run

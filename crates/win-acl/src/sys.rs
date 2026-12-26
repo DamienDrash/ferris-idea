@@ -1,4 +1,4 @@
-//! The Win32 security calls. With `job.rs`, every `unsafe` block of the workspace's own code is
+//! The Win32 security calls. With `job.rs`, `pipe.rs`, `family.rs` and `program.rs`, every `unsafe` block of the workspace's own code is
 //! in this crate.
 
 use std::fs::File;
@@ -13,7 +13,7 @@ use windows_sys::Win32::Foundation::{
     ERROR_SUCCESS, GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE, LocalFree,
 };
 use windows_sys::Win32::Security::Authorization::{
-    GetSecurityInfo, SE_FILE_OBJECT, SetSecurityInfo,
+    GetSecurityInfo, SE_FILE_OBJECT, SE_KERNEL_OBJECT, SE_OBJECT_TYPE, SetSecurityInfo,
 };
 use windows_sys::Win32::Security::{
     ACCESS_ALLOWED_ACE, ACE_FLAGS, ACE_HEADER, ACL, ACL_REVISION, AddAccessAllowedAceEx,
@@ -22,7 +22,8 @@ use windows_sys::Win32::Security::{
     IsValidSid, OBJECT_INHERIT_ACE, OWNER_SECURITY_INFORMATION,
     PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SE_DACL_PROTECTED,
     SECURITY_ATTRIBUTES, SECURITY_DESCRIPTOR, SetSecurityDescriptorControl,
-    SetSecurityDescriptorDacl, SetSecurityDescriptorOwner, TOKEN_QUERY, TOKEN_USER, TokenUser,
+    SetSecurityDescriptorDacl, SetSecurityDescriptorOwner, TOKEN_INFORMATION_CLASS, TOKEN_QUERY,
+    TokenOwner, TokenUser,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     CREATE_NEW, CreateDirectoryW, CreateFileW, FILE_ALL_ACCESS, FILE_ATTRIBUTE_NORMAL,
@@ -98,6 +99,59 @@ pub fn restrict_to_owner(path: &Path) -> io::Result<()> {
     } else {
         0
     };
+    set_owner_only(&file, inherit)
+}
+
+/// Makes the existing folder `path` owner-only, as [`restrict_to_owner`], but only when it is this
+/// user's: a link, a file and a folder of somebody else are refused and stay as they are, as the
+/// owner check of the Unix side does. Looked at and changed through one handle, so nothing can be
+/// put in its place in between; the list is read again afterwards.
+pub fn claim_private_dir(path: &Path) -> io::Result<()> {
+    let file = open_for_security(path, READ_CONTROL | WRITE_DAC | WRITE_OWNER)?;
+    let meta = file.metadata()?;
+    if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 || !meta.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotADirectory,
+            "a link or a file, not a folder; refusing to use it",
+        ));
+    }
+    let handle = file.as_raw_handle() as HANDLE;
+    let is_own = {
+        // SAFETY: the handle is open with READ_CONTROL while `file` lives.
+        let (_descriptor, owner, _) = unsafe { security_of(handle, SE_FILE_OBJECT)? };
+        // SAFETY: `owner` is null or a valid SID inside `_descriptor`, which lives until the end
+        // of this block; the other SIDs are copies of this crate.
+        !owner.is_null()
+            && unsafe {
+                EqualSid(owner, current_user()?.as_psid()) != 0
+                    || EqualSid(owner, default_owner()?.as_psid()) != 0
+            }
+    };
+    if !is_own {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "belongs to another user; refusing to use it",
+        ));
+    }
+    // SAFETY: the handle is open with READ_CONTROL while `file` lives.
+    if unsafe { handle_is_owner_only(handle, SE_FILE_OBJECT)? } {
+        return Ok(());
+    }
+    set_owner_only(&file, OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE)?;
+    // SAFETY: as before.
+    if unsafe { handle_is_owner_only(handle, SE_FILE_OBJECT)? } {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "cannot be made private to this user here; refusing to use it",
+        ))
+    }
+}
+
+/// Gives `file`, open with WRITE_DAC and WRITE_OWNER, the owner-only list and the current user as
+/// owner.
+fn set_owner_only(file: &File, inherit: ACE_FLAGS) -> io::Result<()> {
     let user = current_user()?;
     let acl = OwnerOnlyAcl::new(&user, inherit)?;
     // SAFETY: the handle is open while `file` lives, with the rights the call needs; `user` and
@@ -129,15 +183,57 @@ pub fn is_owner_only(path: &Path) -> io::Result<bool> {
     if file.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
         return Ok(false);
     }
+    // SAFETY: the handle is open with READ_CONTROL while `file` lives.
+    unsafe { handle_is_owner_only(file.as_raw_handle() as HANDLE, SE_FILE_OBJECT) }
+}
+
+/// [`is_owner_only`] for an open pipe.
+#[cfg(test)]
+pub(crate) fn pipe_is_owner_only(pipe: HANDLE) -> io::Result<bool> {
+    // SAFETY: the callers in `pipe.rs` pass the handle of a pipe they own.
+    unsafe { handle_is_owner_only(pipe, SE_KERNEL_OBJECT) }
+}
+
+/// Whether the open pipe `pipe` belongs to `user`.
+pub(crate) fn pipe_owner_is(pipe: HANDLE, user: &Sid) -> io::Result<bool> {
+    // SAFETY: the callers in `pipe.rs` pass the handle of a pipe they own.
+    let (_descriptor, owner, _) = unsafe { security_of(pipe, SE_KERNEL_OBJECT)? };
+    // SAFETY: `owner` is null or a valid SID inside `_descriptor`, which lives until the end.
+    Ok(!owner.is_null() && unsafe { EqualSid(owner, user.as_psid()) } != 0)
+}
+
+/// The checks of [`is_owner_only`] on an open handle.
+///
+/// # Safety
+///
+/// `handle` is open with READ_CONTROL during the call and of the kind `object`.
+unsafe fn handle_is_owner_only(handle: HANDLE, object: SE_OBJECT_TYPE) -> io::Result<bool> {
+    // SAFETY: as the caller guarantees.
+    let (descriptor, owner, dacl) = unsafe { security_of(handle, object)? };
+    let user = current_user()?;
+    // SAFETY: `owner` and `dacl` point into `descriptor`, which is freed only when it drops at the
+    // end of this function.
+    unsafe { owner_only(descriptor.0, owner, dacl, &user) }
+}
+
+/// The security descriptor of `handle`, and the owner and access list inside it.
+///
+/// # Safety
+///
+/// As for [`handle_is_owner_only`]. The pointers are valid while the descriptor lives.
+pub(crate) unsafe fn security_of(
+    handle: HANDLE,
+    object: SE_OBJECT_TYPE,
+) -> io::Result<(LocalDescriptor, PSID, *mut ACL)> {
     let mut owner: PSID = null_mut();
     let mut dacl: *mut ACL = null_mut();
     let mut descriptor: PSECURITY_DESCRIPTOR = null_mut();
-    // SAFETY: the handle is open with READ_CONTROL while `file` lives; the out pointers are valid
-    // locals; group and SACL are not asked for, so their pointers may be null.
+    // SAFETY: the caller guarantees the handle; the out pointers are valid locals; group and SACL
+    // are not asked for, so their pointers may be null.
     let code = unsafe {
         GetSecurityInfo(
-            file.as_raw_handle() as HANDLE,
-            SE_FILE_OBJECT,
+            handle,
+            object,
             OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
             &mut owner,
             null_mut(),
@@ -149,11 +245,7 @@ pub fn is_owner_only(path: &Path) -> io::Result<bool> {
     if code != ERROR_SUCCESS {
         return Err(io::Error::from_raw_os_error(code as i32));
     }
-    let descriptor = LocalDescriptor(descriptor);
-    let user = current_user()?;
-    // SAFETY: `owner` and `dacl` point into `descriptor`, which `GetSecurityInfo` allocated and
-    // which is freed only when `descriptor` drops at the end of this function.
-    unsafe { owner_only(descriptor.0, owner, dacl, &user) }
+    Ok((LocalDescriptor(descriptor), owner, dacl))
 }
 
 /// The checks of [`is_owner_only`] on a security descriptor.
@@ -210,7 +302,7 @@ unsafe fn owner_only(
 }
 
 /// Opens `path` itself (a link is not followed; a folder can be opened) with `access` only.
-fn open_for_security(path: &Path, access: u32) -> io::Result<File> {
+pub(crate) fn open_for_security(path: &Path, access: u32) -> io::Result<File> {
     std::fs::OpenOptions::new()
         .access_mode(access)
         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
@@ -219,7 +311,7 @@ fn open_for_security(path: &Path, access: u32) -> io::Result<File> {
 }
 
 /// `path` as a NUL-terminated wide string; a NUL inside it is refused.
-fn wide(path: &Path) -> io::Result<Vec<u16>> {
+pub(crate) fn wide(path: &Path) -> io::Result<Vec<u16>> {
     let mut name: Vec<u16> = path.as_os_str().encode_wide().collect();
     if name.contains(&0) {
         return Err(io::Error::new(
@@ -232,12 +324,25 @@ fn wide(path: &Path) -> io::Result<Vec<u16>> {
 }
 
 /// A copy of a SID, in a buffer aligned for it.
-struct Sid {
+pub(crate) struct Sid {
     bytes: Vec<u32>,
     len: u32,
 }
 
 impl Sid {
+    /// Whether both name the same user.
+    pub(crate) fn is(&self, other: &Sid) -> bool {
+        // SAFETY: both are valid SIDs this crate copied.
+        unsafe { EqualSid(self.as_psid(), other.as_psid()) != 0 }
+    }
+
+    /// Its text form, `S-1-…`.
+    pub(crate) fn text(&self) -> io::Result<String> {
+        let bytes: Vec<u8> = self.bytes.iter().flat_map(|w| w.to_ne_bytes()).collect();
+        crate::admin_rights::sid_text(&bytes[..self.len as usize])
+            .ok_or_else(|| io::Error::other("the system returned an invalid SID"))
+    }
+
     /// The SID for calls that take a `PSID`; none of the calls used here writes through it.
     fn as_psid(&self) -> PSID {
         self.bytes.as_ptr().cast_mut().cast()
@@ -248,7 +353,7 @@ impl Sid {
     /// # Safety
     ///
     /// `sid` points to a SID that stays valid during the call (it is checked for validity).
-    unsafe fn copy(sid: PSID) -> io::Result<Sid> {
+    pub(crate) unsafe fn copy(sid: PSID) -> io::Result<Sid> {
         // SAFETY: the caller guarantees `sid` points to readable SID memory.
         if unsafe { IsValidSid(sid) } == 0 {
             return Err(io::Error::other("the system returned an invalid SID"));
@@ -265,11 +370,29 @@ impl Sid {
 }
 
 /// The SID of the user this process runs as.
-fn current_user() -> io::Result<Sid> {
+pub(crate) fn current_user() -> io::Result<Sid> {
+    // SAFETY: returns a pseudo handle that needs no closing.
+    user_of_process(unsafe { GetCurrentProcess() })
+}
+
+/// The owner Windows gives what this process creates without naming one: the user, or for an
+/// elevated administrator the group of administrators.
+fn default_owner() -> io::Result<Sid> {
+    // SAFETY: returns a pseudo handle that needs no closing.
+    sid_of_token(unsafe { GetCurrentProcess() }, TokenOwner)
+}
+
+/// The SID of the user the process `process` runs as (an open handle with the right to query it).
+pub(crate) fn user_of_process(process: HANDLE) -> io::Result<Sid> {
+    sid_of_token(process, TokenUser)
+}
+
+/// The SID the token of `process` names as `class`, which is `TokenUser` or `TokenOwner`: the
+/// answers to both start with the pointer to it.
+fn sid_of_token(process: HANDLE, class: TOKEN_INFORMATION_CLASS) -> io::Result<Sid> {
     let mut token: HANDLE = null_mut();
-    // SAFETY: `GetCurrentProcess` returns a pseudo handle that needs no closing; `token` is a
-    // valid out pointer.
-    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
+    // SAFETY: the callers in this crate pass an open process handle; `token` is a valid out pointer.
+    if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) } == 0 {
         return Err(io::Error::last_os_error());
     }
     // SAFETY: `token` is the valid handle just opened, owned by nothing else; dropping it closes it.
@@ -280,22 +403,22 @@ fn current_user() -> io::Result<Sid> {
     unsafe {
         GetTokenInformation(
             token.as_raw_handle() as HANDLE,
-            TokenUser,
+            class,
             null_mut(),
             0,
             &mut len,
         )
     };
-    if (len as usize) < size_of::<TOKEN_USER>() {
+    if (len as usize) < size_of::<PSID>() {
         return Err(io::Error::last_os_error());
     }
-    // u64 elements: aligned for TOKEN_USER, which starts with a pointer.
+    // u64 elements: aligned for TOKEN_USER and TOKEN_OWNER, which start with a pointer.
     let mut buffer = vec![0u64; (len as usize).div_ceil(8)];
-    // SAFETY: `buffer` holds at least `len` bytes, aligned for TOKEN_USER; the handle is open.
+    // SAFETY: `buffer` holds at least `len` bytes, aligned for the answer; the handle is open.
     if unsafe {
         GetTokenInformation(
             token.as_raw_handle() as HANDLE,
-            TokenUser,
+            class,
             buffer.as_mut_ptr().cast(),
             len,
             &mut len,
@@ -304,16 +427,16 @@ fn current_user() -> io::Result<Sid> {
     {
         return Err(io::Error::last_os_error());
     }
-    // SAFETY: on success `buffer` starts with a TOKEN_USER, whose SID points into `buffer`, which
-    // lives until the copy is made.
-    unsafe { Sid::copy((*buffer.as_ptr().cast::<TOKEN_USER>()).User.Sid) }
+    // SAFETY: on success `buffer` starts with a TOKEN_USER or TOKEN_OWNER, whose first field is a
+    // SID pointer into `buffer`, which lives until the copy is made.
+    unsafe { Sid::copy(*buffer.as_ptr().cast::<PSID>()) }
 }
 
 /// An access control list with one entry: full control for one SID.
-struct OwnerOnlyAcl(Vec<u32>);
+pub(crate) struct OwnerOnlyAcl(Vec<u32>);
 
 impl OwnerOnlyAcl {
-    fn new(user: &Sid, inherit: ACE_FLAGS) -> io::Result<Self> {
+    pub(crate) fn new(user: &Sid, inherit: ACE_FLAGS) -> io::Result<Self> {
         let size = size_of::<ACL>() + size_of::<ACCESS_ALLOWED_ACE>() - size_of::<u32>()
             + user.len as usize;
         let mut buffer = vec![0u32; size.div_ceil(4)];
@@ -346,7 +469,7 @@ impl OwnerOnlyAcl {
 
 /// Fills `descriptor` with `user` as owner and `acl` as protected list, and returns attributes
 /// that point to it. `descriptor`, `user` and `acl` must outlive every use of the result.
-fn attributes(
+pub(crate) fn attributes(
     descriptor: &mut SECURITY_DESCRIPTOR,
     user: &Sid,
     acl: &OwnerOnlyAcl,
@@ -376,7 +499,7 @@ fn attributes(
 }
 
 /// A security descriptor allocated by the system, freed with `LocalFree`.
-struct LocalDescriptor(PSECURITY_DESCRIPTOR);
+pub(crate) struct LocalDescriptor(PSECURITY_DESCRIPTOR);
 
 impl Drop for LocalDescriptor {
     fn drop(&mut self) {
@@ -459,5 +582,40 @@ mod tests {
         // Again on an existing folder: no error, still private.
         crate::create_private_dir_all(&deep).unwrap();
         assert!(is_owner_only(&deep).unwrap());
+    }
+
+    /// SPEC-0321 v16 AK-40: an own folder with wider rights is narrowed; a junction, a file and a
+    /// folder of somebody else are refused.
+    #[test]
+    fn only_an_own_folder_is_claimed() {
+        let dir = tempfile::tempdir().unwrap();
+        let own = dir.path().join("own");
+        std::fs::create_dir(&own).unwrap();
+        assert!(!is_owner_only(&own).unwrap());
+        claim_private_dir(&own).unwrap();
+        assert!(is_owner_only(&own).unwrap());
+
+        let target = dir.path().join("target");
+        std::fs::create_dir(&target).unwrap();
+        let link = dir.path().join("link");
+        // A junction needs no special right, a symbolic link does.
+        let made = std::process::Command::new("cmd.exe")
+            .args(["/D", "/C", "mklink", "/J"])
+            .args([&link, &target])
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+        assert!(claim_private_dir(&link).is_err());
+        assert!(crate::create_private_dir_all(&link).is_err());
+        assert!(!is_owner_only(&target).unwrap(), "the target is untouched");
+
+        let file = dir.path().join("file");
+        std::fs::write(&file, "x").unwrap();
+        assert!(claim_private_dir(&file).is_err());
+
+        // The Windows folder belongs to TrustedInstaller, for administrators too.
+        let windows = std::env::var_os("SystemRoot").unwrap();
+        assert!(claim_private_dir(Path::new(&windows)).is_err());
+        assert!(!is_owner_only(Path::new(&windows)).unwrap());
     }
 }

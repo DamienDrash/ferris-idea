@@ -13,11 +13,16 @@
 #    scripts/mcpb/build.py, attests their build provenance and adds them, with the provenance as
 #    ferris-idea-<v>.intoto.jsonl, to the draft release of the tag (created when there is none).
 #    A release of the tag that is already published is refused.
+#    The unsigned Windows preview is built beside it (scripts/release-windows.ps1) and joins the draft
+#    with a provenance file of its own, ferris-idea-<v>-windows.intoto.jsonl. Nothing waits for it:
+#    when it fails, the draft is complete without it. "Re-run failed jobs" tries only it again; to
+#    release without Windows, cancel the run if it still builds, then finalize.
 # 2. The maintainer's Mac adds the signed and notarized DMG and its .sha256 file to the draft
 #    (scripts/release-macos.sh --upload, docs/RELEASE_MACOS.md; the Developer ID never leaves that
-#    Mac).
+#    Mac). When the release has the Android app, its APK and .sha256 file are added the same way: it is
+#    signed on that Mac too, and its key never comes here.
 # 3. finalize (started by hand): checks that the draft has exactly the expected files, their
-#    .sha256 files and the provenance of the files built here, writes SHA256SUMS over every file
+#    .sha256 files, the APK's certificate and the provenance of the files built here, writes SHA256SUMS over every file
 #    (the DMG included) and attests it (SHA256SUMS.intoto.jsonl), and with `publish` publishes the
 #    release, which is where it becomes immutable. Without `publish` it does all of that and leaves
 #    the draft a draft. Then it starts the workflows that follow a release (MCP Registry,
@@ -31,12 +36,11 @@
 #              login: the run's token may not create a release for a missing tag
 #   finalize   step 3 for the draft of `tag`; `publish` only for a pushed tag vX.Y.Z
 #
-# Not built here: Windows (no Windows backend of the window yet, docs/architecture/WINDOWS_PORT.md).
-# The Linux files carry -unsigned in their names: the project's minisign key is not in CI
+# The Linux and Windows files carry -unsigned in their names: the project's minisign key is not in CI
 # (SPEC-0354 behaviour 3). The provenance attestations are what this workflow vouches for:
 # `gh attestation verify <file> --repo DamienDrash/ferris-idea`. The DMG has no attestation of its
 # own (it was not built here); Apple's notarization and its line in the attested SHA256SUMS stand
-# for it.
+# for it. Nor has the APK: its certificate, named in SECURITY.md, and its line there stand for it.
 name: Release
 
 on:
@@ -143,6 +147,65 @@ jobs:
             dist/*.AppImage.zsync
             dist/*.deb
             dist/*.sha256
+
+  # The unsigned Windows preview (docs/PACKAGING.md; ADR-0036 rule 3.9): the ZIP with its checksum
+  # list, the start of its window, and the tests only Windows can answer (owner-only access lists, job
+  # objects, named pipes, and the vault over them). It has a read-only token and no secret, and no
+  # build cache: what is released comes from the tag's files alone. No other job but draft-windows
+  # needs it, so a failure or its long build holds nothing up.
+  windows:
+    name: Windows x86_64
+    needs: version
+    runs-on: windows-latest
+    # Generous: the ZIP took 46 minutes on six emulated cores; a hosted runner has four.
+    timeout-minutes: 345
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      # The files as they are in the repository: no CRLF, and paths longer than 260 characters.
+      - name: Git settings
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The flags of scripts/release-windows.ps1, so that the tests build nothing again.
+      - name: The runner
+        run: |
+          $cargoHome = Join-Path $env:USERPROFILE '.cargo'
+          $flags = @(
+            '-Ctarget-feature=+crt-static',
+            "--remap-path-prefix=$((Get-Location).Path)=/build/ferris-idea",
+            "--remap-path-prefix=$cargoHome=/build/cargo"
+          ) -join [char]0x1f
+          (Get-Command clang-cl).Source
+          "CARGO_HOME=$cargoHome", "CARGO_ENCODED_RUSTFLAGS=$flags", 'CC_x86_64_pc_windows_msvc=clang-cl' | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          Get-PSDrive -PSProvider FileSystem | Format-Table Name, Free, Used
+          "cores $env:NUMBER_OF_PROCESSORS"
+          rustup toolchain install
+          rustc -Vv
+      - name: Build the ZIP, unpack it, start its window
+        timeout-minutes: 270
+        run: scripts/release-windows.ps1 -Out "$env:RUNNER_TEMP\out"
+      - name: Tests of the access lists, pipes and the vault
+        timeout-minutes: 60
+        run: cargo test --release --locked -p ferris-idea-win-acl -p ferris-idea-vault --no-fail-fast --target x86_64-pc-windows-msvc
+      # The picture of the window for a person to look at; it stays with the run, also after a failure.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: window-of-windows
+          path: ${{ runner.temp }}/out/windows-start.png
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-x86_64
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/out/*.zip
+            ${{ runner.temp }}/out/*.sha256
 
   # The MCP Bundle ferris-idea-mcp-<v>.mcpb: a launcher for the installed Ferris IDEA, manifest,
   # icon, licence (no copy of the IDE). The zip is reproducible, so the MCP bundle and registry
@@ -255,9 +318,15 @@ jobs:
         with:
           persist-credentials: false
           path: src
+      # By name: the Windows job may already have files of its own in this run (draft-windows).
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          pattern: linux-*
           path: downloaded
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mcpb
+          path: downloaded/mcpb
       - name: Collect the files, refusing two with the same name
         run: |
           mkdir assets
@@ -317,6 +386,54 @@ jobs:
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets \
             --jq '"draft: \(.isDraft)", (.assets[] | "  \(.name)  \(.size)")'
 
+  # The Windows files join the draft when their job succeeded; without it this job is skipped and the
+  # draft stays as the job above left it. Runs nothing that was built.
+  draft-windows:
+    name: Provenance, Windows files to the draft release
+    needs: [version, draft, windows]
+    if: github.event_name == 'push' || inputs.action == 'draft'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-x86_64
+          path: assets
+      - name: The ZIP and its checksum, nothing else
+        run: |
+          set -euo pipefail
+          base="ferris-idea-$VERSION-windows-x86_64-unsigned"
+          [ "$(ls -1 assets | LC_ALL=C sort | tr '\n' ' ')" = "$base.sha256 $base.zip " ] ||
+            { ls -l assets; echo "::error::unexpected files from the Windows job"; exit 1; }
+          cd assets && sha256sum -c "$base.sha256"
+      - name: The release is still a draft
+        run: |
+          set -euo pipefail
+          [ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true ] || {
+            echo "::error::release $TAG is not a draft any more; published releases are immutable"
+            exit 1
+          }
+      - id: attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: assets/*
+      # One upload for the three files; finalize refuses a draft that has only a part of them.
+      - name: Add to the draft release
+        env:
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          cp "$BUNDLE" "assets/ferris-idea-$VERSION-windows.intoto.jsonl"
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber assets/*
+
   # Checks the draft, writes SHA256SUMS over every file and, with `publish`, publishes it.
   finalize:
     name: Check the draft, SHA256SUMS, publish
@@ -364,17 +481,32 @@ jobs:
           set -euo pipefail
           export LC_ALL=C
           v=$VERSION
-          printf '%s\n' \
-            "FerrisIDEA-$v-macos-arm64.dmg" "FerrisIDEA-$v-macos-arm64.dmg.sha256" \
-            "ferris-idea-$v-linux-x86_64-unsigned.tar.gz" "ferris-idea-$v-linux-aarch64-unsigned.tar.gz" \
-            "ferris-idea-serve-$v-linux-x86_64-unsigned.tar.gz" "ferris-idea-serve-$v-linux-aarch64-unsigned.tar.gz" \
-            "ferris-idea-$v-x86_64-unsigned.AppImage" "ferris-idea-$v-aarch64-unsigned.AppImage" \
-            "ferris-idea-$v-x86_64-unsigned.AppImage.zsync" "ferris-idea-$v-aarch64-unsigned.AppImage.zsync" \
-            "ferris-idea_${v}_amd64-unsigned.deb" "ferris-idea_${v}_arm64-unsigned.deb" \
-            "ferris-idea-$v-linux-x86_64-unsigned.sha256" "ferris-idea-$v-linux-aarch64-unsigned.sha256" \
-            "ferris-idea-mcp-$v.mcpb" "ferris-idea-mcp-$v.mcpb.sha256" \
-            "ferris-idea-$v.intoto.jsonl" | sort > expected
           (cd assets && ls -1) | sort > present
+          # The Android app is not part of every release. When one of its two files is there, both must
+          # be; an unsigned APK has another name and is refused as not expected.
+          apk="ferris-idea-$v-android-arm64.apk"
+          # The same for the iPhone app, which has no signature (its users sign it).
+          ipa="ferris-idea-$v-ios-unsigned.ipa"
+          # Nor is the Windows preview: its three files are there together or not at all.
+          win="ferris-idea-$v-windows-x86_64-unsigned"
+          win_provenance="ferris-idea-$v-windows.intoto.jsonl"
+          {
+            if grep -qxF -e "$win.zip" -e "$win.sha256" -e "$win_provenance" present; then
+              printf '%s\n' "$win.zip" "$win.sha256" "$win_provenance"
+            fi
+            if grep -qxF -e "$apk" -e "$apk.sha256" present; then printf '%s\n' "$apk" "$apk.sha256"; fi
+            if grep -qxF -e "$ipa" -e "$ipa.sha256" present; then printf '%s\n' "$ipa" "$ipa.sha256"; fi
+            printf '%s\n' \
+              "FerrisIDEA-$v-macos-arm64.dmg" "FerrisIDEA-$v-macos-arm64.dmg.sha256" \
+              "ferris-idea-$v-linux-x86_64-unsigned.tar.gz" "ferris-idea-$v-linux-aarch64-unsigned.tar.gz" \
+              "ferris-idea-serve-$v-linux-x86_64-unsigned.tar.gz" "ferris-idea-serve-$v-linux-aarch64-unsigned.tar.gz" \
+              "ferris-idea-$v-x86_64-unsigned.AppImage" "ferris-idea-$v-aarch64-unsigned.AppImage" \
+              "ferris-idea-$v-x86_64-unsigned.AppImage.zsync" "ferris-idea-$v-aarch64-unsigned.AppImage.zsync" \
+              "ferris-idea_${v}_amd64-unsigned.deb" "ferris-idea_${v}_arm64-unsigned.deb" \
+              "ferris-idea-$v-linux-x86_64-unsigned.sha256" "ferris-idea-$v-linux-aarch64-unsigned.sha256" \
+              "ferris-idea-mcp-$v.mcpb" "ferris-idea-mcp-$v.mcpb.sha256" \
+              "ferris-idea-$v.intoto.jsonl"
+          } | sort > expected
           missing=$(comm -23 expected present)
           extra=$(comm -13 expected present)
           [ -z "$missing" ] || echo "::error::missing on the draft: $(echo $missing)"
@@ -385,15 +517,62 @@ jobs:
           set -euo pipefail
           cd assets
           for f in *.sha256; do sha256sum -c "$f"; done
+      - name: The APK is signed with the project's key
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          set -euo pipefail
+          apk="assets/ferris-idea-$VERSION-android-arm64.apk"
+          [ -e "$apk" ] || { echo "no Android app in this release"; exit 0; }
+          # The checksum file must be the APK's: sha256sum -c above accepts one that lists another file.
+          [ "$(awk '{print $2}' "$apk.sha256")" = "$(basename "$apk")" ] ||
+            { echo "::error::$(basename "$apk").sha256 does not name exactly the APK"; exit 1; }
+          # The certificate users are told to compare: the one line of 64 hex digits in SECURITY.md of
+          # the commit this workflow runs from.
+          gh api "repos/$GITHUB_REPOSITORY/contents/SECURITY.md?ref=$GITHUB_SHA" \
+            -H "Accept: application/vnd.github.raw+json" > SECURITY.md
+          want=$(grep -xE '[0-9a-f]{64}' SECURITY.md || true)
+          [[ "$want" =~ ^[0-9a-f]{64}$ ]] ||
+            { echo "::error::SECURITY.md does not name exactly one certificate SHA-256"; exit 1; }
+          apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
+          [ -n "$apksigner" ] || { echo "::error::no apksigner on this runner"; exit 1; }
+          "$apksigner" verify --print-certs "$apk" > certs ||
+            { echo "::error::the APK's signature does not verify"; exit 1; }
+          got=$(sed -n 's/.*certificate SHA-256 digest: *//p' certs | sort -u)
+          [ "$got" = "$want" ] ||
+            { echo "::error::the APK's certificate is not the one in SECURITY.md: $(echo $got)"; exit 1; }
+          echo "signed with the certificate of SECURITY.md: $(basename "$apk")"
+      - name: The iPhone app carries no profile and no signature
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          set -euo pipefail
+          ipa="assets/ferris-idea-$VERSION-ios-unsigned.ipa"
+          [ -e "$ipa" ] || { echo "no iPhone app in this release"; exit 0; }
+          [ "$(awk '{print $2}' "$ipa.sha256")" = "$(basename "$ipa")" ] ||
+            { echo "::error::$(basename "$ipa").sha256 does not name exactly the IPA"; exit 1; }
+          unzip -Z1 "$ipa" > entries
+          if grep -E 'mobileprovision|_CodeSignature|\.dylib$' entries; then
+            echo "::error::the IPA carries a profile, a signature or a debug library"; exit 1
+          fi
+          echo "unsigned, no profile: $(basename "$ipa")"
       - name: Provenance of the files built by this workflow
         env:
           VERSION: ${{ steps.v.outputs.version }}
         run: |
           set -euo pipefail
           cd assets
+          win="ferris-idea-$VERSION-windows-x86_64-unsigned"
+          # sha256sum -c above accepts a checksum file that lists another file.
+          [ ! -e "$win.zip" ] || [ "$(awk '{print $2}' "$win.sha256")" = "$win.zip" ] ||
+            { echo "::error::$win.sha256 does not name exactly the ZIP"; exit 1; }
           for f in *; do
-            case "$f" in FerrisIDEA-*-macos-* | *.intoto.jsonl) continue ;; esac
-            gh attestation verify "$f" --repo "$GITHUB_REPOSITORY" --bundle "ferris-idea-$VERSION.intoto.jsonl" \
+            case "$f" in
+              FerrisIDEA-*-macos-* | ferris-idea-*-android-* | *.intoto.jsonl) continue ;;
+              ferris-idea-*-windows-*) bundle="ferris-idea-$VERSION-windows.intoto.jsonl" ;;
+              *) bundle="ferris-idea-$VERSION.intoto.jsonl" ;;
+            esac
+            gh attestation verify "$f" --repo "$GITHUB_REPOSITORY" --bundle "$bundle" \
               --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" >/dev/null
             echo "provenance verified: $f"
           done

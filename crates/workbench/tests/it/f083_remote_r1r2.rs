@@ -35,7 +35,7 @@ fn show_folder(
     let field = bench.read_with(cx, |b, cx| {
         b.remote_view().map(|v| v.read(cx).field_focus(cx)).unwrap()
     });
-    cx.update(|window, _| window.focus(&field));
+    cx.update(|window, cx| window.focus(&field, cx));
     keys(cx, "cmd-a");
     cx.simulate_input(&folder.display().to_string());
     keys(cx, "enter");

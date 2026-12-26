@@ -53,7 +53,7 @@ fn wait_for(
 /// tree, if it is in view.
 fn spot(id: &str, cx: &mut VisualTestContext) -> Option<gpui::Point<gpui::Pixels>> {
     cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
     cx.update(|window, _| {
         let tree = semantics::tree(semantics::window_id(window))?;
         tree.iter()

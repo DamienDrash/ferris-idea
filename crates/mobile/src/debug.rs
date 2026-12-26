@@ -203,7 +203,8 @@ impl RemoteProject {
                  debug this one from the desktop for now"
             ))
         })?;
-        let mut params = json!({ "adapter": adapter, "mode": "launch" });
+        // The name lets the host look for the adapter beside the configuration's interpreter.
+        let mut params = json!({ "adapter": adapter, "mode": "launch", "name": name });
         if let Some(p) = plan["prepare"].as_str().filter(|p| !p.trim().is_empty()) {
             params["prepare"] = json!(p);
         }
@@ -301,6 +302,11 @@ impl RemoteDebug {
         };
         self.request(&mut d, "pause", json!({ "threadId": thread }))?;
         Ok(())
+    }
+
+    /// The host's name for it, as [`crate::RunningWork::id`].
+    pub fn id(&self) -> String {
+        self.session.clone()
     }
 
     /// Ends the program and the adapter on the host.

@@ -27,14 +27,17 @@ mod index_swap;
 mod journal;
 mod journaled;
 mod log_actions;
+mod log_order;
 mod merge3;
 mod ops;
+mod places;
 mod reading;
 mod remote;
 mod resolve;
 mod stage;
 mod undo;
 mod undo_files;
+mod workspace;
 
 pub use authors::{
     AUTHOR_CHARS, CodeAuthor, DeclarationLines, author_label, changed_within, declaration_authors,
@@ -73,12 +76,14 @@ pub use ops::{
     BranchState, LOCAL_TIMEOUT, OpOutcome, Operation, SmartOutcome, SmartStash, Stash, StashFile,
     TodoAction, TodoEntry,
 };
+pub use places::own_places;
 pub use remote::{
     NetworkAuth, Outgoing, PullOutcome, PushOptions, PushPreview, REMOTE_TIMEOUT, RefUpdate,
-    Remote, RemoteOutcome, Tracking, valid_branch_name,
+    Remote, RemoteOutcome, Started, StartedFn, Tracking, valid_branch_name,
 };
 pub use resolve::{
     ConflictRegion, Outcome, Side, merge_model, merge_open, merge_outcome, merge_result,
 };
 pub use stage::{ChangedLine, FileLines, LineRef, LineSide, StagedState};
 pub use undo::{JournalRow, UndoReport, UndoStep};
+pub use workspace::{WORKTREE_FILES, WorkspaceRefs, WorktreeState};

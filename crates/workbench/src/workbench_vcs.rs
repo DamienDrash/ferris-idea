@@ -267,7 +267,7 @@ impl WorkbenchView {
                         v.refresh();
                         v.check_only(&[path.as_str()], cx);
                     });
-                    window.focus(&view.read(cx).focus(cx));
+                    window.focus(&view.read(cx).focus(cx), cx);
                 }
             }
             // Every changed file, the current one checked, then a confirmation naming the number
@@ -327,6 +327,7 @@ impl WorkbenchView {
             crate::ChoiceView::new("Rollback: check the files".into(), items, cx)
                 .with_checks(checked, headings)
                 .with_none_allowed()
+                .with_effects(&[crate::semantics::Effect::VcsWrite])
         });
         self.jvm_popup_place = super::JvmPopupPlace::Top;
         self._jvm_popup_events = Some(cx.subscribe_in(
@@ -348,7 +349,7 @@ impl WorkbenchView {
             },
         ));
         let focus = view.read(cx).focus();
-        window.focus(&focus);
+        window.focus(&focus, cx);
         self.close_on_focus_out(super::popups::Popup::RunMarker, &view, &focus, window, cx);
         self.jvm_popup = Some(view);
         cx.notify();
@@ -452,7 +453,7 @@ impl WorkbenchView {
                 cx.notify();
             },
         ));
-        window.focus(&view.read(cx).focus(cx));
+        window.focus(&view.read(cx).focus(cx), cx);
         self.git_ui.stash_dialog = Some(view);
         cx.notify();
     }
@@ -487,7 +488,7 @@ impl WorkbenchView {
         }
         if let Some(dialog) = self.git_ui.stash_dialog.clone() {
             let field = dialog.read(cx).field();
-            window.focus(&field.read(cx).focus());
+            window.focus(&field.read(cx).focus(), cx);
             field.update(cx, |f, cx| {
                 f.run_action(id, cx);
                 cx.notify();

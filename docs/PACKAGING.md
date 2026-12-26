@@ -7,17 +7,20 @@ how their manifests are made and tested.
 ## The files of a release
 
 Every release `vX.Y.Z` of [DamienDrash/ferris-idea](https://github.com/DamienDrash/ferris-idea/releases)
-has these files. `<v>` is the version without the `v`.
+has these files, the Android APK, the iPhone app and the Windows preview only when that release includes them. `<v>` is the version without the `v`.
 
 | File | Platform | Built by | Signature |
 |---|---|---|---|
 | `FerrisIDEA-<v>-macos-arm64.dmg` and its `.sha256` | macOS on Apple silicon | the maintainer's Mac: `scripts/release-macos.sh` ([RELEASE_MACOS.md](RELEASE_MACOS.md)) | Developer ID, notarized and stapled |
+| `ferris-idea-<v>-android-arm64.apk` and its `.sha256` | Android 9 or later, arm64 | the maintainer's Mac: `scripts/release-android.sh` | the project's own key; its certificate's SHA-256 is in [SECURITY.md](../SECURITY.md) |
+| `ferris-idea-<v>-ios-unsigned.ipa` and its `.sha256` | iOS 17 or later, iPhone and iPad, arm64 | the maintainer's Mac: `scripts/release-ios.sh --unsigned-ipa` | none: see [iPhone app](#iphone-app) |
 | `ferris-idea-<v>-linux-x86_64-unsigned.tar.gz`, `…-aarch64-unsigned.tar.gz` | Linux, glibc 2.39 or later | the Release workflow: `scripts/release-linux.sh --unsigned` | none (see below) |
 | `ferris-idea-serve-<v>-linux-x86_64-unsigned.tar.gz`, `…-aarch64-unsigned.tar.gz` | Linux server for self-hosting, glibc 2.39 or later, no window libraries (SPEC-0354 behaviour 10a) | the same | none |
 | `ferris-idea-<v>-x86_64-unsigned.AppImage`, `…-aarch64-unsigned.AppImage` | the same | the same | none |
 | `ferris-idea-<v>-x86_64-unsigned.AppImage.zsync`, `…-aarch64-unsigned.AppImage.zsync` | update tools for the AppImage (see below) | the same | none |
 | `ferris-idea_<v>_amd64-unsigned.deb`, `…_arm64-unsigned.deb` | Debian 13, Ubuntu 24.04 or later | the same | none |
 | `ferris-idea-<v>-linux-<arch>-unsigned.sha256` | — | the same, one list per architecture | none |
+| `ferris-idea-<v>-windows-x86_64-unsigned.zip`, `ferris-idea-<v>-windows-x86_64-unsigned.sha256` and `ferris-idea-<v>-windows.intoto.jsonl` | Windows 11 on x64, a preview (since v1.16.0) | the Release workflow: `scripts/release-windows.ps1` | none; the third file is the provenance attestation of the other two |
 | `ferris-idea-mcp-<v>.mcpb` and its `.sha256` | MCP clients (launches the installed Ferris IDEA) | the Release workflow: `scripts/mcpb/build.py` | none (see below) |
 | `ferris-idea-<v>.intoto.jsonl` | — | the Release workflow (since v1.5.1) | the provenance attestation of the Linux files and (after v1.5.1) the MCP Bundle, as a Sigstore bundle |
 | `SHA256SUMS` | — | the Release workflow's finalize step, over **every** file of the release (after v1.5.1 the DMG included) | `SHA256SUMS.intoto.jsonl` (after v1.5.1), its provenance attestation |
@@ -54,19 +57,92 @@ SHA-1 in the `.zsync` file. Ferris IDEA itself never looks for updates
 embedded signature yet (open point: it needs the maintainer's key, which never enters CI); check
 the new file with `SHA256SUMS` and its attestation as above.
 
-**Not in a release yet:**
+## Windows preview
+
+Since v1.16.0 a release can hold a Windows build as a **preview**: one ZIP for Windows 11 on x64 that
+runs unpacked from any folder.
+
+1. Download `ferris-idea-<v>-windows-x86_64-unsigned.zip` and its `.sha256` file, and compare the
+   checksum in PowerShell; both lines must show the same value:
+
+   ```powershell
+   (Get-FileHash -Algorithm SHA256 .\ferris-idea-<v>-windows-x86_64-unsigned.zip).Hash.ToLower()
+   Get-Content .\ferris-idea-<v>-windows-x86_64-unsigned.sha256
+   ```
+
+2. Unpack it and start `ferris-idea.exe`. The program is **not signed**, so Windows may show a warning at the
+   first start. Go on only when the checksum was right.
+
+With the GitHub CLI, `gh attestation verify <file> --repo DamienDrash/ferris-idea` shows that the
+release workflow built the ZIP from the tagged commit.
+
+What to expect: before each build is offered, its window is opened once by the build itself. By hand
+the preview was tried only in virtual machines (Windows Server on x64, and Windows 11 on an Arm Mac,
+which translates x64 programs), not on a Windows 11 PC. Not there yet: a signature, an installer,
+updates, a build for Arm.
+
+The first start takes some seconds (2 to 3 on one machine, 12 to 15 in a slow virtual machine), and
+nothing is shown until the window appears.
+
+**Not on Windows yet:**
+
+- The link to Claude Code (**Send to Claude Code**, its proposed changes as a diff) does not start.
+- Agent sessions that Ferris IDEA hosts in AI Chat do not start, and the check runs of the merge
+  queue are refused: there is no sandbox for them on Windows yet, and they never run without one. An
+  agent that you run yourself can still use Ferris IDEA's MCP tools.
+- Debugging JavaScript and TypeScript, Go, Java and pages in a browser, and debug adapters that are
+  reached over a network port. Debugging Python works; debugging Rust and C++ has not been shown to work.
+- Profiling native programs. Profiling Java and Python programs has not been tried.
+- A local Docker engine such as Docker Desktop is not found, and there is no shell in a container.
+- Response scripts of HTTP requests that need your approval cannot be approved, so they do not run.
+- Recording a trace of UI automation.
+- Hosting a self-hosted server, adding a workspace to a running `ferris-idea serve` and importing an
+  exported server need Linux or macOS.
+
+**What needs more than Windows brings:**
+
+- Remote Host and projects over SSH: the OpenSSH 9.5 that comes with Windows 11 is refused, because
+  it offers no post-quantum key exchange. With the `ssh.exe` of Git for Windows first on the `PATH`
+  of the process that starts Ferris IDEA, connecting, editing and saving worked on a Windows Server
+  runner. Make sure its folder comes before `C:\Windows\System32\OpenSSH` on the `PATH`.
+- Logins of Git with entries of the vault, KeePassXC among its sources, work on Windows. An Ed25519
+  key of the vault for Git over SSH needs Win32-OpenSSH installed as an administrator in
+  `%ProgramFiles%\OpenSSH`. That `ssh` then reads no configuration file, so your `~/.ssh/config` does
+  not apply to the connection.
+
+More on the port: [WINDOWS_PORT.md](architecture/WINDOWS_PORT.md).
+
+## iPhone app
+
+`scripts/release-ios.sh --unsigned-ipa` builds the app for devices in the Release configuration
+without any signature and packs it as `Payload/FerrisIDEA.app`.
+`scripts/check-ios-unsigned-ipa.sh <file.ipa>` runs at the end and refuses a provisioning profile, a
+signature of an identity, entitlements, a debug library, a wrong version or build number, names and
+folders of the building Mac and its Apple team, and secrets.
+
+**Not offered in France.** The iPhone app contains encryption, and the declaration that French rules can
+require for supplying it has not been filed. The app is therefore not offered for use in France, and
+you may not install it there from TestFlight or from the release file. TestFlight cannot exclude a
+country from a public link, so the project cannot block an installation technically. Whoever installs
+the app in France anyway does so on their own responsibility; as far as the law allows, the project
+accepts no liability for it.
+
+An iPhone does not install an unsigned app. Whoever wants it either builds from source with Xcode or
+signs the file with an Apple account of their own: steps and limits are on the website's
+[install page](site/src/content/docs/start/install.mdx#iphone). The app asks Apple for no
+entitlement (no push, app groups, associated domains or background modes) and stores its keys in the
+default Keychain group of whoever signs it, so nothing in it is tied to the project's Apple team.
+The bundle identifier `dev.ferrisidea.mobile` belongs to that team: others choose their own.
+
+## Not in a release yet
 
 - **macOS on Intel (x86_64 or universal DMG): Planned.** `scripts/release-macos.sh` builds for the
   architecture of the Mac it runs on.
-- **Windows: Planned.** Every crate, the window included, compiles for Windows, but no Ferris IDEA
-  window has been opened there yet ([WINDOWS_PORT.md](architecture/WINDOWS_PORT.md)). The Release
-  workflow has no Windows job so far; its files will follow
-  [ADR-0036](adr/0036-windows-support.md) section 6 (a per-user MSI and a standalone ZIP from one
-  build). The maintainer decided on 2026-12-01 to publish them unsigned until a
-  code-signing certificate exists; ADR-0036 rule 3.9 follows that. `scripts/release-windows.ps1`
-  builds the ZIP and `scripts/windows-start-test.ps1` opens its window; **neither has ever run**. No
-  Windows build is published until the ZIP has started once on a real Windows and the owner-only
-  access lists have been tested there. `generate.py` already expects these names:
+- **Windows beyond the preview: Planned.** A signature (the maintainer decided on 2026-12-01 to publish
+  unsigned until a code-signing certificate exists), the per-user MSI of
+  [ADR-0036](adr/0036-windows-support.md) section 6, and a build for Arm. The build is refused
+  when its window does not open or the tests of the owner-only access lists fail (rule 3.9).
+  `generate.py` expects these names:
   - `ferris-idea-<v>-windows-x86_64[-unsigned].zip` (and `aarch64`), holding one folder
     `ferris-idea-<v>-windows-<arch>\` with `ferris-idea.exe` in it;
   - `ferris-idea-<v>-windows-x86_64[-unsigned].msi`, installing per user.
@@ -80,7 +156,8 @@ the release can change.
 2. The tag starts the **Release** workflow (`.github/workflows/release.yml`). It checks that the tag
    matches the version in `Cargo.toml`, builds the Linux files on GitHub's x86_64 and arm64 runners
    and the MCP Bundle, attests their provenance (`ferris-idea-X.Y.Z.intoto.jsonl`) and adds them to
-   the tag's **draft** release, which it creates with the version's section of `CHANGELOG.md` as
+   the tag's **draft** release (the Windows preview in a job of its own, which may fail or be
+   cancelled without touching the other files), which it creates with the version's section of `CHANGELOG.md` as
    notes when there is none. A release of the tag that is already published is refused. Only the
    jobs that write to the release have write permission.
 3. The maintainer builds the macOS DMG on a clean checkout of the tagged commit and adds it with
@@ -93,6 +170,9 @@ the release can change.
 
    It refuses a published release: that one can no longer take a file, and the fix is a new
    version.
+   A release with the Android app also gets the signed APK and its `.sha256` file on the draft
+   (`gh release upload`). The key never comes to GitHub.
+   The iPhone app is added the same way: the unsigned IPA and its `.sha256` file.
 4. The maintainer starts the **finalize** step, first without publishing:
 
    ```sh
@@ -102,7 +182,10 @@ the release can change.
 
    It checks that the draft holds exactly the expected files (the DMG and its `.sha256`, the eight
    Linux files and their two `.sha256` lists, the MCP Bundle and its `.sha256`, the provenance
-   file), checks every `.sha256` file and the provenance of every file the workflow built, writes
+   file; the APK and its `.sha256` may be there, but only both together, and so may the IPA and its
+   `.sha256` and the three Windows files), checks every `.sha256` file,
+   that the APK is signed with the certificate SECURITY.md names and the IPA holds no profile or
+   signature, and the provenance of every file the workflow built, writes
    `SHA256SUMS` over all of them and attests it (`SHA256SUMS.intoto.jsonl`). Without `publish` the
    release stays a draft, which is the dry run; with `publish` it publishes the release, and only
    the draft of a pushed tag `vX.Y.Z`. Publishing is the step that needs the project owner's
@@ -133,9 +216,9 @@ the release lacks is skipped with a note, and its manifest of an earlier release
 | Homebrew cask | the app for macOS (notarized DMG) and the `ferris-idea` command | `homebrew/Casks/ferris-idea.rb` | tap `DamienDrash/homebrew-tap` | Published; follows each release on its own |
 | AUR | `ferris-idea-bin`, from the portable archives (x86_64, aarch64) | `aur/PKGBUILD`, `aur/.SRCINFO` | aur.archlinux.org | Planned |
 | Flatpak | `io.github.DamienDrash.FerrisIDEA`, from the portable archives | `flatpak/` (manifest, desktop entry, metainfo) | Flathub | Planned |
-| Scoop | Windows ZIP | `scoop/ferris-idea.json` | bucket `DamienDrash/scoop-bucket` | Planned, needs a Windows build |
-| Chocolatey | Windows ZIP | `chocolatey/` (nuspec, `tools/chocolateyinstall.ps1`) | community.chocolatey.org | Planned, needs a Windows build |
-| winget | Windows MSI, else the ZIP as a portable package | `winget/<version>/` (four manifests, `DamienDrash.FerrisIDEA`) | pull request to `microsoft/winget-pkgs` | Planned, needs a Windows build |
+| Scoop | Windows ZIP | `scoop/ferris-idea.json` | bucket `DamienDrash/scoop-bucket` | Planned; the preview is not submitted |
+| Chocolatey | Windows ZIP | `chocolatey/` (nuspec, `tools/chocolateyinstall.ps1`) | community.chocolatey.org | Planned; the preview is not submitted |
+| winget | Windows MSI, else the ZIP as a portable package | `winget/<version>/` (four manifests, `DamienDrash.FerrisIDEA`) | pull request to `microsoft/winget-pkgs` | Planned; the preview is not submitted |
 
 There is **no Homebrew formula**: no release file holds the command line alone, and the cask links
 the `ferris-idea` command into Homebrew's `bin`. Debian and Ubuntu users install the `.deb` of the

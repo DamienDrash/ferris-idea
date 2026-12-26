@@ -1,3 +1,4 @@
+// Modified by Ferris IDEA: the focus functions take `cx`, as in gpui 0.3.0 (see ../../FERRIS_IDEA.md).
 //! Div is the central, reusable element that most GPUI trees will be built from.
 //! It functions as a container for other elements, and provides a number of
 //! useful features for laying out and styling its children as well as binding
@@ -833,6 +834,15 @@ pub trait InteractiveElement: Sized {
     ) -> Self {
         self.interactivity().on_scroll_wheel(listener);
         self
+    }
+
+    /// Ferris IDEA change (FERRIS_IDEA.md, change 14): the name of
+    /// [`InteractiveElement::on_scroll_wheel`] in gpui 0.3.0.
+    fn on_scroll(
+        self,
+        listener: impl Fn(&ScrollWheelEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_scroll_wheel(listener)
     }
 
     /// Capture the given action, before normal action dispatch can fire
@@ -2024,12 +2034,12 @@ impl Interactivity {
         // This behavior can be suppressed by using `cx.prevent_default()`.
         if let Some(focus_handle) = self.tracked_focus_handle.clone() {
             let hitbox = hitbox.clone();
-            window.on_mouse_event(move |_: &MouseDownEvent, phase, window, _| {
+            window.on_mouse_event(move |_: &MouseDownEvent, phase, window, cx| {
                 if phase == DispatchPhase::Bubble
                     && hitbox.is_hovered(window)
                     && !window.default_prevented()
                 {
-                    window.focus(&focus_handle);
+                    window.focus(&focus_handle, cx);
                     // If there is a parent that is also focusable, prevent it
                     // from transferring focus because we already did so.
                     window.prevent_default();

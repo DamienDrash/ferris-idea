@@ -4,7 +4,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use ferris_idea_vcs::{JournalAction, OpOutcome, Operation, Repo, ResetMode};
+use ferris_idea_vcs::{CommitOptions, JournalAction, OpOutcome, Operation, Repo, ResetMode};
 
 use crate::scratch::{commit_all, git, isolated, write};
 use crate::undo::{agent, commit, last, refused, repo, state, there_and_back};
@@ -275,5 +275,37 @@ fn commits_leave_a_branch_only_with_the_right_to_rewrite_history() {
         write(dir, "local.txt", "2\n");
         fine(claude.stash_push(None, true).unwrap());
         assert!(claude.undo_granted(last(dir), false, false).unwrap().done);
+    });
+}
+
+#[test]
+fn an_amend_of_a_pushed_or_foreign_commit_needs_the_right() {
+    let name = "an_amend_of_a_pushed_or_foreign_commit_needs_the_right";
+    isolated(module_path!(), name, |dir| {
+        let claude = agent(dir, "Claude Code", Some("s1"));
+        assert_eq!(claude.amend_needs_history().unwrap(), None);
+        two_lines(dir);
+        // Made in a terminal, then by the person, then by another session.
+        assert!(claude.amend_needs_history().unwrap().is_some());
+        commit(dir, "b.txt", "1\n");
+        assert!(claude.amend_needs_history().unwrap().is_some());
+        assert_eq!(repo(dir).amend_needs_history().unwrap(), None);
+        write(dir, "b.txt", "2\n");
+        let paths = ["b.txt".to_owned()];
+        claude.commit("mine", &paths, false).unwrap();
+        assert_eq!(claude.amend_needs_history().unwrap(), None);
+        let other = agent(dir, "Claude Code", Some("s2"));
+        assert!(other.amend_needs_history().unwrap().is_some());
+        let amend = CommitOptions {
+            amend: true,
+            ..Default::default()
+        };
+        claude.commit_opts("better", &[], false, &amend).unwrap();
+        assert_eq!(claude.amend_needs_history().unwrap(), None);
+        origin(dir);
+        git(dir, &["push", "-q", "origin", "main:other"]);
+        let why = claude.amend_needs_history().unwrap().unwrap();
+        assert!(why.contains("origin/other"), "{why}");
+        assert!(repo(dir).amend_needs_history().unwrap().is_some());
     });
 }

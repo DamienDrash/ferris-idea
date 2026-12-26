@@ -82,7 +82,9 @@ warning.
 
 What it checks before it ends: `codesign --verify --deep --strict`, `spctl --assess` and
 `stapler validate` for the app, the DMG and the app inside the mounted DMG, and that this app
-starts and reports the release version.
+starts and reports the release version. Before the first notarization it also checks that no file of
+the app names a folder of the build machine (`scripts/release-paths.sh`, which also maps the source
+paths for the compilers).
 
 If notarization is not accepted, the script prints the submission ID; Apple's report is shown by
 `xcrun notarytool log <submission-id> --keychain-profile <profile>`.

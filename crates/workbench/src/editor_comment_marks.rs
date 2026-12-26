@@ -161,7 +161,7 @@ pub(super) fn paint(
         window.paint_quad(fill(*b, color(*rgb)).corner_radii(px(3.0)));
         if let Some(label) = label {
             let at = point(b.origin.x + (b.size.width - label.width) / 2.0, b.origin.y);
-            let _ = label.paint(at, b.size.height, window, cx);
+            let _ = label.paint(at, b.size.height, gpui::TextAlign::Left, None, window, cx);
         }
     }
 }

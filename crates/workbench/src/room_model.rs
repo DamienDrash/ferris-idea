@@ -7,6 +7,8 @@
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
+use ferris_idea_session::room::access::Role;
+
 use serde_json::{Value, json};
 
 /// How long a name label stands fully after a caret moved (behaviour 32), in milliseconds.
@@ -282,6 +284,31 @@ impl FollowError {
             FollowError::Yourself => "a window cannot follow itself".to_owned(),
         }
     }
+}
+
+/// What a person who may not change files is told, with the reason when it is the connection's
+/// rights (`SPEC-0323` behaviour 116); `None` for a role that edits.
+pub fn read_only_sentence(role: &str, held: &[String]) -> Option<String> {
+    if !matches!(role, "viewer" | "commenter") {
+        return None;
+    }
+    let missing: Vec<&str> = Role::Editor
+        .rights()
+        .into_iter()
+        .map(|r| r.name())
+        .filter(|n| !held.iter().any(|h| h == n))
+        .collect();
+    let why = if missing.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " (editor needs {}, which this connection lacks)",
+            missing.join(", ")
+        )
+    };
+    Some(format!(
+        "Your role in this room is {role}{why}: files are read-only and nothing you type is shared"
+    ))
 }
 
 /// The room of one window.

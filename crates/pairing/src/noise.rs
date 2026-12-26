@@ -35,7 +35,8 @@ pub fn prologue(initiator: &str, responder: &str) -> String {
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum HandshakeError {
     /// The peer closed the connection during the handshake, without a reason (a refusal sends
-    /// no byte).
+    /// no byte). A reset is the same: a peer that closes before it has read what was sent to it
+    /// resets the connection.
     #[error("the other side closed the connection during the handshake")]
     Closed,
     /// The connection ended or stalled.
@@ -207,15 +208,17 @@ fn encaps_rand(_fixed: &Fixed) -> Result<[u8; 32], HandshakeError> {
     random()
 }
 
+/// What a failed read or write says about the peer: it closed the connection, or something else.
+fn failed(e: std::io::Error) -> HandshakeError {
+    use std::io::ErrorKind::{BrokenPipe, ConnectionAborted, ConnectionReset, UnexpectedEof};
+    match e.kind() {
+        UnexpectedEof | ConnectionReset | ConnectionAborted | BrokenPipe => HandshakeError::Closed,
+        _ => HandshakeError::Io(e.to_string()),
+    }
+}
+
 /// Reads one length-prefixed message of at most `MAX_MESSAGE` bytes.
 pub(crate) fn read_frame(r: &mut impl Read) -> Result<Vec<u8>, HandshakeError> {
-    let failed = |e: std::io::Error| {
-        if e.kind() == std::io::ErrorKind::UnexpectedEof {
-            HandshakeError::Closed
-        } else {
-            HandshakeError::Io(e.to_string())
-        }
-    };
     let mut len = [0u8; 2];
     r.read_exact(&mut len).map_err(failed)?;
     let mut buf = vec![0u8; usize::from(u16::from_be_bytes(len))];
@@ -229,9 +232,7 @@ pub(crate) fn write_frame(w: &mut impl Write, data: &[u8]) -> Result<(), Handsha
     let mut out = Vec::with_capacity(data.len() + 2);
     out.extend_from_slice(&len.to_be_bytes());
     out.extend_from_slice(data);
-    w.write_all(&out)
-        .and_then(|()| w.flush())
-        .map_err(|e| HandshakeError::Io(e.to_string()))
+    w.write_all(&out).and_then(|()| w.flush()).map_err(failed)
 }
 
 /// What a finished handshake gives.
@@ -325,7 +326,11 @@ pub(crate) fn initiate_with<S: Read + Write>(
     let n = hs
         .write_message(hello.as_bytes(), &mut buf)
         .map_err(HandshakeError::noise)?;
-    write_frame(stream, &buf[..n])?;
+    write_frame(stream, &buf[..n]).map_err(|e| match e {
+        // Message 2 has proved the host's key: a close now is no refusal of a key.
+        HandshakeError::Closed => HandshakeError::Io(e.to_string()),
+        e => e,
+    })?;
     finish(hs, device.to_owned())
 }
 

@@ -19,6 +19,18 @@ profile="${MOBILE_PROFILE:-release}"
 flag=()
 [ "$profile" = release ] && flag=(--release)
 
+. scripts/release-paths.sh
+# A release core names no folder of the build machine. $1: target triple, the rest: its other rustc flags.
+target_flags() {
+  local triple="$1"
+  shift
+  if [ "$profile" = release ]; then
+    remap_build_paths "$triple" "$target_dir" "$@"
+  elif [ $# -gt 0 ]; then
+    export "CARGO_TARGET_$(tr 'a-z-' 'A-Z_' <<<"$triple")_RUSTFLAGS=$*"
+  fi
+}
+
 bindgen() {
   # $1 language, $2 output folder. The metadata comes from a host build of the library.
   cargo build -p ferris-idea-mobile
@@ -42,6 +54,7 @@ ios() {
   mkdir -p "$out/headers"
   fonts "$out/Fonts" "$out/Fonts"
   for t in aarch64-apple-ios aarch64-apple-ios-sim; do
+    target_flags "$t"
     cargo build -p ferris-idea-mobile ${flag[@]+"${flag[@]}"} --target "$t"
   done
   bindgen swift "$out"
@@ -68,6 +81,8 @@ android_env() {
   export CC_aarch64_linux_android="$bin/aarch64-linux-android26-clang"
   export AR_aarch64_linux_android="$bin/llvm-ar"
   export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$bin/aarch64-linux-android26-clang"
+  # Segments aligned to 16 KB pages, which Play asks of native code and NDK 27 does not do by itself.
+  target_flags aarch64-linux-android -C link-arg=-Wl,-z,max-page-size=16384
 }
 
 android_test() {

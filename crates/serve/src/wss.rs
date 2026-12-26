@@ -13,7 +13,7 @@ use ferris_idea_operations::selfhost::ProviderSettings;
 use ferris_idea_session::{Right, WorkspaceSet};
 use ferris_idea_web::passkey::{Audit, Passkeys};
 use ferris_idea_web::signed_in::SignedIn;
-use ferris_idea_web::{Limits, WebConfig, listen, load_server_config, normalize_origin};
+use ferris_idea_web::{Limits, WebConfig, listen_beside, load_server_config, normalize_origin};
 
 /// What `--wss` was given.
 pub struct WssOptions {
@@ -39,6 +39,14 @@ pub struct WssOptions {
     pub identity: Option<Arc<Identity>>,
     /// The identity providers people may sign in through; none by default.
     pub providers: Vec<ProviderSettings>,
+    /// The documents of the OIDC issuer (`SPEC-0387` behaviour 24); none by default.
+    pub documents: Option<ferris_idea_web::Documents>,
+    /// The preview hosts served beside the IDE (`SPEC-0387` behaviour 42); none by default.
+    #[cfg(unix)]
+    pub previews: Option<(
+        Arc<crate::previews::Desk>,
+        ferris_idea_web::previews::Previews,
+    )>,
 }
 
 /// The address `--wss` binds without `--listen`.
@@ -145,7 +153,16 @@ pub fn run(backend: WorkspaceSet, o: WssOptions) -> ExitCode {
         limits: Limits::default(),
     };
     let control_set = backend.clone();
-    let running = match listen(config, backend) {
+    #[cfg(unix)]
+    let (desk, previews) = o.previews.unzip();
+    let listening = listen_beside(
+        config,
+        backend,
+        #[cfg(unix)]
+        previews,
+        o.documents,
+    );
+    let running = match listening {
         Ok(r) => r,
         Err(e) => return refuse(&e.to_string()),
     };
@@ -186,7 +203,12 @@ pub fn run(backend: WorkspaceSet, o: WssOptions) -> ExitCode {
             Err(message) => return refuse(&message),
         }
     }
-    let _control = crate::control_socket(o.run_dir.as_deref(), addr.port(), control_set);
+    #[cfg(unix)]
+    let published =
+        desk.map(|desk| Box::new(move || desk.published()) as crate::control::Published);
+    #[cfg(not(unix))]
+    let published = None;
+    let _control = crate::control_socket(o.run_dir.as_deref(), addr.port(), control_set, published);
     while !running.stopped() {
         std::thread::sleep(std::time::Duration::from_millis(200));
     }

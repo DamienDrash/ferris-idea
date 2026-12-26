@@ -22,13 +22,13 @@ toml.workspace = true
 view = ["dep:gpui"]
 
 [target.'cfg(target_os = "macos")'.dependencies]
-gpui = { version = "0.2.2", default-features = false, features = ["font-kit", "runtime_shaders"], optional = true }
+gpui = { version = "=0.3.0", default-features = false, features = ["font-kit"], optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-gpui = { version = "0.2.2", default-features = false, features = ["font-kit"], optional = true }
+gpui = { version = "=0.3.0", default-features = false, features = ["font-kit"], optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-gpui = { version = "0.2.2", default-features = false, features = ["font-kit", "x11", "wayland"], optional = true }
+gpui = { version = "=0.3.0", default-features = false, features = ["font-kit", "x11", "wayland"], optional = true }
 
 [lints]
 workspace = true

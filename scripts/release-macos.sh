@@ -30,6 +30,7 @@ for former in $(env | sed -n 's/^IDECRAFT_\([A-Za-z0-9_]*\)=.*/\1/p'); do # rebr
 done
 export FERRIS_IDEA_NO_TAKEOVER=1 # the programs this script starts never move the user's settings folder (SPEC-0356)
 cd "$(dirname "$0")/.."
+. scripts/release-paths.sh
 
 check_only=0
 upload=0
@@ -161,9 +162,12 @@ rm -rf "$work"
 mkdir -p "$work"
 
 # 5. Release build, bundle, sign (behaviour 10): scripts/bundle-macos.sh with the identity.
+#    The program names no folder of the build machine; checked before anything is notarized.
 step "build and sign FerrisIDEA.app"
+remap_build_paths "$(rustc -vV | sed -n 's/^host: //p')" "$target" || fail "cannot map the build paths"
 FERRIS_IDEA_SIGN_IDENTITY="$identity" scripts/bundle-macos.sh --out "$work"
 app="$work/FerrisIDEA.app"
+check_build_paths "$app" || fail "the app did not pass the check for build paths (reason above)"
 case "$(lipo -archs "$app/Contents/MacOS/ferris-idea")" in
   arm64) arch=arm64 ;;
   x86_64) arch=x86_64 ;;

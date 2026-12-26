@@ -404,6 +404,9 @@ pub struct ScrollWheelEvent {
     pub touch_phase: TouchPhase,
 }
 
+/// Ferris IDEA change (FERRIS_IDEA.md, change 14): the name of [`ScrollWheelEvent`] in gpui 0.3.0.
+pub type ScrollEvent = ScrollWheelEvent;
+
 impl Sealed for ScrollWheelEvent {}
 impl InputEvent for ScrollWheelEvent {
     fn to_platform_input(self) -> PlatformInput {
@@ -681,8 +684,8 @@ mod test {
         });
 
         window
-            .update(cx, |test_view, window, _cx| {
-                window.focus(&test_view.focus_handle)
+            .update(cx, |test_view, window, cx| {
+                window.focus(&test_view.focus_handle, cx)
             })
             .unwrap();
 

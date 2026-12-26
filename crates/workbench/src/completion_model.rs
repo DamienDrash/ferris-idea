@@ -504,6 +504,22 @@ pub fn sql_auto_trigger(before: &str) -> bool {
     matches!(word.as_str(), "from" | "join" | "into" | "update") && !head[..start].ends_with('.')
 }
 
+/// Rows of the list that are visible at once.
+pub const VISIBLE_ROWS: usize = 10;
+
+/// The first visible row after the selection moved to `selected`: `first` while that shows it,
+/// so a row does not move away under the pointer (SPEC-0072 v25 behaviour 60).
+pub fn first_row(first: usize, selected: usize) -> usize {
+    first.clamp((selected + 1).saturating_sub(VISIBLE_ROWS), selected)
+}
+
+/// The first visible row after the wheel moved the list by `rows` (down is positive).
+pub fn scrolled(first: usize, rows: isize, count: usize) -> usize {
+    first
+        .saturating_add_signed(rows)
+        .min(count.saturating_sub(VISIBLE_ROWS))
+}
+
 /// `text` as one line for a row of the list: line breaks and runs of whitespace become single
 /// spaces, ends trimmed (`SPEC-0072` v4 behaviour 9).
 pub fn one_line(text: &str) -> String {
@@ -1495,6 +1511,20 @@ mod tests {
         assert_eq!(snippet_text("fmt.Println($1)"), "fmt.Println()");
         assert_eq!(snippet_text("cost \\$5"), "cost $5");
         assert_eq!(snippet_text("${1:outer ${2:inner}}"), "outer inner");
+    }
+
+    #[test]
+    fn the_visible_rows_follow_the_selection_and_the_wheel() {
+        // A row that is visible is selected where it is.
+        assert_eq!(first_row(5, 5), 5);
+        assert_eq!(first_row(5, 14), 5);
+        assert_eq!(first_row(5, 15), 6);
+        assert_eq!(first_row(5, 4), 4);
+        assert_eq!(first_row(5, 0), 0);
+        assert_eq!(scrolled(0, 3, 40), 3);
+        assert_eq!(scrolled(2, -3, 40), 0);
+        assert_eq!(scrolled(29, 3, 40), 30);
+        assert_eq!(scrolled(0, 3, 4), 0);
     }
 
     #[test]

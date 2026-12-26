@@ -211,7 +211,11 @@ fn members_watch_a_shared_debug_session_and_only_runners_act() {
     let listed = |s: &ClientSession| call(s, "dap.list", json!({})).unwrap()["sessions"].clone();
 
     // Off: nobody else sees it; only the owner shares.
-    assert_eq!(listed(&own)[0]["own"], true);
+    let mine = listed(&own);
+    assert_eq!(
+        (&mine[0]["own"], &mine[0]["stop"], &mine[0]["child"]),
+        (&json!(true), &json!(true), &json!(false))
+    );
     assert_eq!(listed(&viewer), json!([]));
     assert_eq!(
         refused(&runner, "dap.watch", session.clone()),
@@ -236,6 +240,12 @@ fn members_watch_a_shared_debug_session_and_only_runners_act() {
     assert_eq!(
         (seen[0]["mode"].as_str(), seen[0]["own"].as_bool()),
         (Some("read"), Some(false))
+    );
+    // SPEC-0382 AK-8: ending it stays the owner's, also for one who may debug.
+    assert_eq!(listed(&runner)[0]["stop"], false);
+    assert_eq!(
+        refused(&runner, "dap.stop", session.clone()),
+        ErrorCode::NotFound
     );
     assert!(
         seen[0]["by"].as_str().is_some_and(|n| !n.is_empty()),

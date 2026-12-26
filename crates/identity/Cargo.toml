@@ -37,6 +37,8 @@ ferris-idea-win-acl.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 futures-lite.workspace = true
 oo7.workspace = true
+# The access list of a systemd credential file (behaviour 40), read from the open file.
+rustix = { version = "1", default-features = false, features = ["fs", "std"] }
 
 # The owner check of systemd credential files (SPEC-0385 behaviour 40).
 [target."cfg(unix)".dependencies]

@@ -30,7 +30,10 @@ pub(crate) fn initialise(path: &std::path::Path) -> Result<(), String> {
         .map_or(0, |d| d.subsec_nanos());
     let fresh = folder.join(format!(".{name}.{}-{nanos}.new", std::process::id()));
     if fresh.symlink_metadata().is_ok() {
-        return Err(format!("{} exists", fresh.display()));
+        return Err(format!(
+            "{} exists",
+            ferris_idea_core::verbatim::shown(&fresh)
+        ));
     }
     let made = (|| {
         // The file is made owner-only below; where that cannot be done, it is not made at all.
@@ -46,7 +49,10 @@ pub(crate) fn initialise(path: &std::path::Path) -> Result<(), String> {
         ferris_idea_core::private_fs::restrict(&fresh).map_err(|e| e.to_string())?;
         let placeholder = path.symlink_metadata().map_err(|e| e.to_string())?;
         if !placeholder.file_type().is_file() || placeholder.len() != 0 {
-            return Err(format!("{} changed while it was made", path.display()));
+            return Err(format!(
+                "{} changed while it was made",
+                ferris_idea_core::verbatim::shown(path)
+            ));
         }
         std::fs::rename(&fresh, path).map_err(|e| e.to_string())
     })();

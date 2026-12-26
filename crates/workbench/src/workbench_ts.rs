@@ -435,8 +435,11 @@ impl WorkbenchView {
         let items: Vec<String> = rows.iter().map(|m| m.label.clone()).collect();
         let checked = vec![check_all; rows.len()];
         let headings = vec![false; rows.len()];
-        let view =
-            cx.new(|cx| crate::ChoiceView::new(title, items, cx).with_checks(checked, headings));
+        let view = cx.new(|cx| {
+            crate::ChoiceView::new(title, items, cx)
+                .with_checks(checked, headings)
+                .with_effects(&[crate::semantics::Effect::Write])
+        });
         self.jvm_popup_place = super::JvmPopupPlace::Top;
         self._jvm_popup_events = Some(cx.subscribe_in(
             &view,
@@ -455,7 +458,7 @@ impl WorkbenchView {
             },
         ));
         let focus = view.read(cx).focus();
-        window.focus(&focus);
+        window.focus(&focus, cx);
         self.close_on_focus_out(super::popups::Popup::RunMarker, &view, &focus, window, cx);
         self.jvm_popup = Some(view);
         cx.notify();

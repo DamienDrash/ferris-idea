@@ -56,6 +56,8 @@ struct Shared {
     later: Mutex<HashSet<u64>>,
     next_id: AtomicU64,
     alive: AtomicBool,
+    /// Why the connection ended, set before `alive` is taken back.
+    ended: Mutex<Option<String>>,
     streams: Mutex<HashMap<u32, StreamBuf>>,
     stream_cv: Condvar,
     sending: Credits,
@@ -138,6 +140,7 @@ impl Connection {
             later: Mutex::default(),
             next_id: AtomicU64::new(1),
             alive: AtomicBool::new(true),
+            ended: Mutex::default(),
             streams: Mutex::default(),
             stream_cv: Condvar::new(),
             sending: Credits::default(),
@@ -215,6 +218,10 @@ impl Connection {
                     }
                 }
             };
+            // First the reason: a call that finds the connection ended says it.
+            if let Ok(mut ended) = me.ended.lock() {
+                *ended = Some(reason.clone());
+            }
             me.alive.store(false, Ordering::SeqCst);
             me.sending.close();
             if let Ok(mut w) = me.waiting.lock() {
@@ -243,9 +250,16 @@ impl Connection {
         self.0.alive.load(Ordering::SeqCst) && !self.0.out.is_closed()
     }
 
+    /// The error of a call on an ended connection: why it ended, also when that was before the
+    /// call (`SPEC-0321` behaviour 19: the first call of a revoked device).
+    fn ended(&self) -> RpcError {
+        let why = self.0.ended.lock().ok().and_then(|e| e.clone());
+        unavailable(why.as_deref().unwrap_or("not connected"))
+    }
+
     fn push(&self, msg: &Message) -> Result<(), RpcError> {
         if !self.alive() {
-            return Err(unavailable("not connected"));
+            return Err(self.ended());
         }
         let bytes = Frame::message(msg.to_text())
             .encode()
@@ -253,7 +267,7 @@ impl Connection {
         if self.0.out.push(bytes, Priority::Interactive) {
             Ok(())
         } else {
-            Err(unavailable("the connection is closed"))
+            Err(self.ended())
         }
     }
 

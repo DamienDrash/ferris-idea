@@ -92,10 +92,12 @@ impl WorkbenchView {
                             // writes into it from a host (`SPEC-0319` v8 behaviour 16c).
                             .map(|d| {
                                 let path = this.tree.path(id).to_path_buf();
-                                let rel = path
-                                    .strip_prefix(&this.root)
-                                    .map(|r| r.to_string_lossy().into_owned())
-                                    .unwrap_or_default();
+                                // Scratches and libraries lie outside the project: an id of
+                                // their own, or they would take the project folder's.
+                                let test_id = match path.strip_prefix(&this.root) {
+                                    Ok(rel) => format!("project-row-{}", rel.display()),
+                                    Err(_) => format!("project-extra-{}", row.name),
+                                };
                                 let ghost = row.name.clone();
                                 let d = d
                                     .on_drag(
@@ -110,7 +112,7 @@ impl WorkbenchView {
                                             crate::semantics::Role::TreeItem,
                                         )
                                         .name(row.name.clone())
-                                        .test_id(format!("project-row-{rel}"))
+                                        .test_id(test_id)
                                         .effects(&[crate::semantics::Effect::None])
                                         .drops(
                                             if row.dir {
@@ -151,7 +153,7 @@ impl WorkbenchView {
                                         for c in crate::tree_nav::on_click(&rows, i, true, 1) {
                                             this.tree.apply(c);
                                         }
-                                        window.focus(&this.tree_focus);
+                                        window.focus(&this.tree_focus, cx);
                                         cx.notify();
                                     })),
                             )
@@ -203,7 +205,7 @@ impl WorkbenchView {
                                 )
                             })
                             .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
-                                window.focus(&this.tree_focus);
+                                window.focus(&this.tree_focus, cx);
                                 // ⇧-click and ⌘-click select several rows (SPEC-0275 v3
                                 // behaviour 24).
                                 let m = e.modifiers();
@@ -226,11 +228,16 @@ impl WorkbenchView {
                                         this.open_tree_path(&path, window, cx);
                                     }
                                 }
+                                if clicks == 1 {
+                                    this.preview_from_tree(window, cx);
+                                }
                                 cx.notify();
                             }))
                             .map(|d| {
-                                crate::mouse::on_secondary_click(
+                                crate::mouse::on_row_menu(
                                     d,
+                                    id == this.tree.selected,
+                                    &this.tree_focus,
                                     cx.listener(
                                         move |this, e: &gpui::MouseDownEvent, window, cx| {
                                             this.tree_secondary(id, e, window, cx)
@@ -242,7 +249,7 @@ impl WorkbenchView {
                     .collect::<Vec<_>>()
             }),
         )
-        .track_scroll(self.tree_scroll.clone())
+        .track_scroll(&self.tree_scroll)
         // The theme's tree border: 12 px left and right of the rows, 4 above the first row
         // (OBS-0020); the list adds its top padding twice, so half of it is given.
         .px(px(p.metrics.tree_margin[0]))
@@ -273,15 +280,20 @@ impl WorkbenchView {
     }
 
     /// Main toolbar: project widget and branch widget (SPEC-0061 behaviour 2).
-    pub(super) fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn toolbar(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let p = Palette::current();
         let name = self
             .root
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        // Room for the macOS window buttons.
-        let lead = if cfg!(target_os = "macos") { 83.0 } else { 8.0 };
+        // Room for the macOS window buttons; a window with its own menu has none there.
+        let system_buttons = cfg!(target_os = "macos") && self.window_menu.is_none();
+        let lead = if system_buttons { 83.0 } else { 8.0 };
         // Widget padding, corners and widest size of the theme (SPEC-0061 v4 behaviour 14).
         let widget = |id: &'static str| toolbar_widget(id);
         // The project's colour tints the toolbar from the left, fading out (SPEC-0061 v6
@@ -303,7 +315,10 @@ impl WorkbenchView {
                     let mut gone = window;
                     gone.a = 0.;
                     // Highest at the middle of the project avatar.
-                    let centre = lead + 10.0;
+                    let menu = self.window_menu.as_ref().map_or(0., |_| {
+                        p.metrics.toolbar.button + crate::window_menu::BUTTON_GAP
+                    });
+                    let centre = lead + menu + 10.0;
                     let ramp = |from: Hsla, to: Hsla| {
                         gpui::linear_gradient(
                             90.,
@@ -369,6 +384,7 @@ impl WorkbenchView {
             .gap_2()
             .pl(px(lead))
             .child(project_tint)
+            .children(self.window_menu.clone())
             .child(
                 widget("project-widget")
                     .tip(declared!(MAIN_TOOLBAR, "project-widget"))
@@ -405,7 +421,8 @@ impl WorkbenchView {
                         ),
                 )
             })
-            .child(div().flex_1())
+            // The free part moves the window where no title bar does (SPEC-0061 v21).
+            .child(crate::window_buttons::drag_area(div().flex_1(), window, cx))
             // The other people in the project room, before the run widget (`SPEC-0323` v5
             // behaviour 31).
             .children(self.share_button(cx))
@@ -627,7 +644,7 @@ impl WorkbenchView {
             );
             gpui::deferred(
                 gpui::anchored()
-                    .anchor(gpui::Corner::TopRight)
+                    .anchor(gpui::Anchor::TopRight)
                     .offset(gpui::point(px(0.), px(m.button)))
                     .snap_to_window()
                     .child(
@@ -691,7 +708,7 @@ impl WorkbenchView {
             );
             gpui::deferred(
                 gpui::anchored()
-                    .anchor(gpui::Corner::TopRight)
+                    .anchor(gpui::Anchor::TopRight)
                     .offset(gpui::point(px(0.), px(m.button)))
                     .snap_to_window()
                     .child(
@@ -826,6 +843,15 @@ impl WorkbenchView {
                         gpui::SharedString::from(format!("more-tool-window-{}", w.id())),
                         false,
                     )
+                    .relative()
+                    .semantics(
+                        crate::semantics::Semantics::new(crate::semantics::Role::MenuItem)
+                            .name(w.title())
+                            .test_id(format!("more-tool-window-{}", w.id()))
+                            .checked(shown)
+                            .action(crate::semantics::AxAction::Click)
+                            .effects(&ferris_idea_uidriver::command::tool_window_effects(w.id())),
+                    )
                     .flex()
                     .items_center()
                     // Fixed columns: tick, icon, title, then the note with a gap (each in a box
@@ -871,7 +897,7 @@ impl WorkbenchView {
                 .collect();
             gpui::deferred(
                 gpui::anchored()
-                    .anchor(gpui::Corner::TopLeft)
+                    .anchor(gpui::Anchor::TopLeft)
                     .offset(gpui::point(px(s.width() - 4.), px(0.)))
                     .snap_to_window()
                     .child(
@@ -941,8 +967,8 @@ impl WorkbenchView {
         let s = &p.metrics.stripe;
         let menu = (self.stripe_menu == Some(w)).then(|| {
             let (corner, dx) = match stripe {
-                Side::Right => (gpui::Corner::TopRight, -4.),
-                _ => (gpui::Corner::TopLeft, s.width() - 4.),
+                Side::Right => (gpui::Anchor::TopRight, -4.),
+                _ => (gpui::Anchor::TopLeft, s.width() - 4.),
             };
             self.tool_window_menu(w, "stripe", corner, gpui::point(px(dx), px(0.)), cx)
         });

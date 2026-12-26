@@ -56,6 +56,20 @@ mod tests {
         assert_eq!(first_selection(0), 0);
         assert_eq!(first_selection(3), 2);
     }
+
+    /// The message field has room for its line: at height 0 its text was cut off and a click did not
+    /// reach it.
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn the_message_field_has_room_for_its_line(cx: &mut gpui::TestAppContext) {
+        let window = cx.add_window(|_, cx| super::StashDialog::new("main".into(), Vec::new(), cx));
+        let dialog = window.root(cx).unwrap();
+        let cx = gpui::VisualTestContext::from_window(window.into(), cx).into_mut();
+        cx.simulate_resize(gpui::size(gpui::px(600.), gpui::px(400.)));
+        cx.run_until_parked();
+        let (_, height) = dialog.read_with(cx, |d, cx| d.field().read(cx).painted_size());
+        assert!(height >= 18., "{height} px");
+    }
 }
 
 impl StashView {
@@ -327,13 +341,18 @@ impl Render for StashDialog {
                     div()
                         .relative()
                         .flex_1()
+                        // The field needs a height of its own, or its text is cut off.
+                        .h(px(18.))
                         .child(self.message.clone())
                         .when(empty, |d| {
                             d.child(
                                 div()
                                     .absolute()
                                     .top_0()
-                                    .left(px(2.))
+                                    .left(px(8.))
+                                    .h_full()
+                                    .flex()
+                                    .items_center()
                                     .text_color(c(p.ui_dim))
                                     .child("Message (↑/↓ earlier messages)"),
                             )

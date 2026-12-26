@@ -5,19 +5,26 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use ferris_idea_core::{RunConfig, RunConfigs, RunEvent, add_detected, load_run_configs};
 use ferris_idea_session::{Backend, Call, ErrorCode, Right, RpcError, SessionHandle};
 use serde_json::{Value, json};
 
+use crate::device_runs::{COMPUTER, Device};
 use crate::ring::Output;
 use crate::{HostOptions, Whose, add, internal, invalid};
 
 struct Run {
     owner: String,
+    /// The paired device that started it, in the window's backend.
+    device: Option<Device>,
+    /// The window asked to stop a device's run.
+    stopped_at_computer: AtomicBool,
     name: String,
+    started: Instant,
     stdout: Output,
     stderr: Output,
     stop: Mutex<Option<Box<dyn Fn() + Send>>>,
@@ -42,21 +49,31 @@ impl Runs {
             .get(&id)
             .cloned()
             .ok_or_else(|| RpcError::new(ErrorCode::NotFound, format!("no run {id}")))?;
-        let whose = crate::whose(call, &r.owner, "run", &id)?;
+        let whose = crate::device_runs::whose(call, &r.owner, r.device.as_ref(), "run", &id)?;
         Ok((id, r, whose))
     }
 }
 
 /// How `run.list` shows a run to the caller: its own, or another room member's with `by`.
 fn listed(call: &Call, id: &str, run: &Run) -> Option<Value> {
-    let whose = crate::whose(call, &run.owner, "run", id).ok()?;
+    let whose = crate::device_runs::whose(call, &run.owner, run.device.as_ref(), "run", id).ok()?;
     let mut v = run.state.lock().map(|s| s.clone()).unwrap_or_default();
     v["run"] = json!(id);
     v["name"] = json!(run.name);
     v["own"] = json!(matches!(whose, Whose::Own));
-    if let Whose::Member(seat) = whose {
-        v["by"] = json!(seat.name);
-        v["client"] = json!(seat.client);
+    if v["state"] == "running" {
+        // How long, not since when: the clocks of host and device differ.
+        v["seconds"] = json!(run.started.elapsed().as_secs());
+        // What `run.stop` asks of the caller, whoever's run it is.
+        v["stop"] = json!(crate::holds(call, Right::Run));
+    }
+    match whose {
+        Whose::Own => {}
+        Whose::Member(seat) => {
+            v["by"] = json!(seat.name);
+            v["client"] = json!(seat.client);
+        }
+        Whose::Device(device) => device.describe(&mut v),
     }
     Some(v)
 }
@@ -165,6 +182,9 @@ fn watch(
 pub(crate) fn requested_config(call: &Call) -> Result<(RunConfigs, String), RpcError> {
     let root = call.root.clone();
     match (&call.params["name"], &call.params["context"]) {
+        (Value::String(n), _) if !call.params["configs"].is_null() => {
+            Ok((planned(call)?, n.clone()))
+        }
         (Value::String(n), _) => Ok((configurations(&root), n.clone())),
         (_, ctx @ Value::Object(_)) => {
             let b = crate::backend_of(call)?;
@@ -191,6 +211,32 @@ pub(crate) fn requested_config(call: &Call) -> Result<(RunConfigs, String), RpcE
         }
         _ => Err(invalid("`name` or `context` is missing")),
     }
+}
+
+/// The configurations the window of this process planned itself (`SPEC-0323` v31 behaviour 111): of
+/// nobody else, since what they start need not stand in the project.
+fn planned(call: &Call) -> Result<RunConfigs, RpcError> {
+    if !plans_itself(call)? {
+        return Err(RpcError::new(
+            ErrorCode::NotGranted,
+            "only the window itself starts a run that is not one of the project's",
+        ));
+    }
+    let mut configs: Vec<RunConfig> = serde_json::from_value(call.params["configs"].clone())
+        .map_err(|e| invalid(format!("`configs`: {e}")))?;
+    let verbatim = call.params["verbatim"].as_array();
+    for c in &mut configs {
+        c.verbatim = verbatim.is_some_and(|names| names.iter().any(|n| *n == c.name));
+    }
+    Ok(RunConfigs {
+        configs,
+        problems: Vec::new(),
+    })
+}
+
+/// Whether the call comes from the window in whose process this backend runs.
+fn plans_itself(call: &Call) -> Result<bool, RpcError> {
+    Ok(!call.device && crate::backend_of(call)?.serves_window_ui())
 }
 
 /// Binds `run.*`.
@@ -228,7 +274,13 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
             return Err(trust_refusal(&root));
         }
         let (configs, name) = requested_config(call)?;
-        let handle = ferris_idea_core::start_host_run(&root, &configs, &name).map_err(|e| {
+        // What the window planned opens its pages where the person is: here.
+        let start = if call.params["configs"].is_null() {
+            ferris_idea_core::start_host_run
+        } else {
+            ferris_idea_core::start_window_run
+        };
+        let handle = start(&root, &configs, &name).map_err(|e| {
             if e.contains("Safe mode") {
                 trust_refusal(&root)
             } else {
@@ -239,7 +291,10 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
         let flag = handle.stopper();
         let run = Arc::new(Run {
             owner: call.session.id().to_owned(),
+            device: Device::of(call),
+            stopped_at_computer: AtomicBool::new(false),
             name: name.to_owned(),
+            started: Instant::now(),
             stdout: Output::default(),
             stderr: Output::default(),
             stop: Mutex::new(Some(Box::new(move || {
@@ -251,6 +306,10 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(id.clone(), Arc::clone(&run));
+        // Before anything of the run is reported, and also when the device's connection is gone.
+        if let (Some(d), Some(b)) = (&run.device, call.session.backend_now()) {
+            d.tell_window(&b, "run.device", json!({ "run": id, "name": name }));
+        }
         {
             let (run, session, id) = (Arc::clone(&run), call.session.clone(), id.clone());
             std::thread::spawn(move || follow(handle, &run, &session, &id));
@@ -270,7 +329,10 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
     let r = Arc::clone(&runs);
     add(backend, "run", "run.stop", Right::Run, true, move |call| {
         // Another member's run needs the `run` right too, which this method already asks.
-        let (id, run, _) = r.get(call)?;
+        let (id, run, whose) = r.get(call)?;
+        if matches!(whose, Whose::Device(_)) {
+            run.stopped_at_computer.store(true, Ordering::SeqCst);
+        }
         if let Some(stop) = run.stop.lock().ok().and_then(|mut s| s.take()) {
             stop();
         }
@@ -297,7 +359,7 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
                     ));
                 }
                 Whose::Own => attach(&call.session, &run, from)?,
-                Whose::Member(_) => watch(&call.session, &run, from)?,
+                Whose::Member(_) | Whose::Device(_) => watch(&call.session, &run, from)?,
             };
             Ok(json!({
                 "run": id, "stdout": stdout, "stderr": stderr,
@@ -350,7 +412,7 @@ fn follow(handle: ferris_idea_core::RunHandle, run: &Run, session: &SessionHandl
                         json!({ "run": id, "kind": "tests", "name": outcome.name, "report": report }),
                     );
                 }
-                let v = json!({
+                let mut v = json!({
                     "run": id, "kind": "finished", "name": outcome.name,
                     "exit_code": outcome.exit_code, "timed_out": outcome.timed_out,
                     "stopped": outcome.stopped, "start_error": outcome.start_error,
@@ -358,15 +420,23 @@ fn follow(handle: ferris_idea_core::RunHandle, run: &Run, session: &SessionHandl
                 });
                 if let Ok(mut s) = run.state.lock() {
                     *s = json!({ "state": "finished", "exit_code": outcome.exit_code,
-                        "success": outcome.success() });
+                        "success": outcome.success(), "stopped": outcome.stopped });
+                }
+                let at_computer = outcome.stopped && run.stopped_at_computer.load(Ordering::SeqCst);
+                if at_computer {
+                    v["stopped_by"] = json!(COMPUTER);
                 }
                 // The notice first: a window that hears `finished` finds it in `notice.list`
                 // (`SPEC-0324` v3 behaviour 13).
-                let title = notice_title(
-                    &outcome.name,
-                    outcome.success(),
-                    outcome.report.as_ref().map(|r| &r.totals),
-                );
+                let title = if at_computer {
+                    format!("{} was stopped at the computer", outcome.name)
+                } else {
+                    notice_title(
+                        &outcome.name,
+                        outcome.success(),
+                        outcome.report.as_ref().map(|r| &r.totals),
+                    )
+                };
                 session.post_notice("run", &title, None);
                 session.notify("run.event", v);
                 tell_room(

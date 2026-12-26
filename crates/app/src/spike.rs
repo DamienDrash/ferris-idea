@@ -5,8 +5,8 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, Application, Bounds, Context, ScrollStrategy, UniformListScrollHandle, Window,
-    WindowBounds, WindowOptions, div, prelude::*, px, rgb, size, uniform_list,
+    App, Bounds, Context, ScrollStrategy, UniformListScrollHandle, Window, WindowBounds,
+    WindowOptions, div, prelude::*, px, rgb, size, uniform_list,
 };
 
 /// Frames measured after a short warm-up.
@@ -66,7 +66,7 @@ impl Render for ScrollView {
                             .collect::<Vec<_>>()
                     }),
                 )
-                .track_scroll(self.scroll.clone())
+                .track_scroll(&self.scroll)
                 .h_full(),
             );
         self.renders.push(start.elapsed());
@@ -124,12 +124,12 @@ pub fn scroll(file: Option<&std::path::Path>) -> Result<(), Box<dyn std::error::
     if lines.len() < 200 {
         return Err("the spike needs a file with at least 200 lines".into());
     }
-    Application::new().run(move |cx: &mut App| {
+    crate::no_window::run(gpui_platform::application(), move |cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(1200.0), px(900.0)), cx);
-        let opened = cx.open_window(
+        let opened = cx.open_window_sync(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                ..Default::default()
+                ..ferris_idea_ui::window_defaults()
             },
             |window, cx| {
                 ferris_idea_workbench::x11_wake::until_first_frame(window);
@@ -147,6 +147,5 @@ pub fn scroll(file: Option<&std::path::Path>) -> Result<(), Box<dyn std::error::
             crate::no_window::failed(e, cx);
         }
         cx.activate(true);
-    });
-    crate::no_window::outcome()
+    })
 }

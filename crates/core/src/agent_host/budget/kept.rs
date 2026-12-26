@@ -4,7 +4,6 @@
 //! cap reached.
 
 use std::collections::BTreeMap;
-use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -16,6 +15,7 @@ use super::super::HOST_FILE;
 pub const SUMS_FILE: &str = "agent-budget.json";
 /// The newest hosted agents whose caller is kept per workspace.
 pub const AGENTS_KEPT: usize = 500;
+use crate::file_lock::Held;
 /// The longest wait for the lock of the sums file (v10 behaviour 68).
 pub use crate::file_lock::LOCK_WAIT;
 
@@ -36,6 +36,18 @@ pub struct Sums {
     /// The share of its conductor's budget each delegate holds while it runs (v2 behaviour 11).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub shares: BTreeMap<String, Share>,
+    /// Turns that reported their use without a price in USD (`SPEC-0348` v10.7 behaviour 69); the
+    /// sums above do not contain them.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub unpriced_turns: u64,
+    /// Those of them that ended while a cap was set, by caller (empty: the person's own agents).
+    /// While there are any, the caps they count toward count as reached.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub unjudged: BTreeMap<String, u64>,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 /// What one agent session used (`SPEC-0367` v2 behaviour 10).
@@ -115,6 +127,16 @@ impl Sums {
         self.sessions.drain(..over);
     }
 
+    /// Counts a turn of hosted agent `id` without a price; `capped`: while a cap was set.
+    pub fn unpriced(&mut self, id: &str, capped: bool) {
+        self.unpriced_turns = self.unpriced_turns.saturating_add(1);
+        if capped {
+            let caller = self.caller_of(id).unwrap_or_default();
+            let n = self.unjudged.entry(caller).or_default();
+            *n = n.saturating_add(1);
+        }
+    }
+
     /// Adds `cost` of hosted agent `id` to the total and its caller's sum.
     pub fn add(&mut self, id: &str, cost: u64) {
         if let Some(s) = self.shares.get_mut(id) {
@@ -187,7 +209,7 @@ pub fn next_file(path: &Path) -> PathBuf {
 
 /// Takes the lock beside `path` ([`crate::file_lock::take`]); who waits goes before the process
 /// that just changed the sums (v10.4).
-pub(super) fn locked(path: &Path) -> Result<File, String> {
+pub(super) fn locked(path: &Path) -> Result<Held, String> {
     crate::file_lock::take(&lock_file(path), &next_file(path))
 }
 
@@ -202,6 +224,14 @@ pub fn update(path: &Path, root: &Path, change: impl FnOnce(&mut Sums)) -> Resul
             .or_default(),
     );
     write_file(path, &file)
+}
+
+/// The person's file sets no cap: turns without a price no longer hold one (v10.7 behaviour 69).
+pub fn accept_unpriced(path: &Path, root: &Path) {
+    if read(path, root).is_ok_and(|s| !s.unjudged.is_empty()) {
+        // One that cannot be written stays: the cap then still counts as reached.
+        let _ = update(path, root, |s| s.unjudged.clear());
+    }
 }
 
 /// Makes an empty sums file where none is, as the person's file sets no cap (behaviour 66).

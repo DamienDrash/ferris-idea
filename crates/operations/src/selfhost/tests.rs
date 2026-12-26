@@ -462,7 +462,7 @@ fn the_gateway_image_is_pinned_by_digest() {
     let set =
         format!("{MINIMAL}\n[workspaces]\ngateway_image = \"ghcr.io/acme/ide@sha256:{digest}\"\n");
     let set = parse(&set).unwrap();
-    assert!(line(&set).contains("not used yet"), "{}", line(&set));
+    assert!(line(&set).contains("not used:"), "{}", line(&set));
     let moved = format!("{MINIMAL}\n[workspaces]\ngateway_image = \"ghcr.io/acme/ide:1\"\n");
     assert!(
         parse(&moved)
@@ -470,6 +470,115 @@ fn the_gateway_image_is_pinned_by_digest() {
             .iter()
             .any(|p| p.to_string().contains("gateway_image"))
     );
+}
+
+/// SPEC-0387 behaviour 41: the builder's image is pinned like the gateway's; without one the summary
+/// says what is not started.
+#[test]
+fn the_builder_image_is_pinned_by_digest() {
+    let none = parse(MINIMAL).unwrap();
+    assert_eq!(none.builder_image, None);
+    let line = summary_line(&none, "workspaces.builder_image");
+    assert!(line.ends_with("is not started (default)"), "{line}");
+    let image = format!("ghcr.io/acme/kaniko@sha256:{}", "a".repeat(64));
+    let set = parse(&with(&format!("builder_image = \"{image}\""), "")).unwrap();
+    assert_eq!(set.builder_image.as_deref(), Some(image.as_str()));
+    let e = parse(&with("builder_image = \"ghcr.io/acme/kaniko:1\"", "")).unwrap_err();
+    assert_eq!(keys(&e), ["workspaces.builder_image"]);
+}
+
+/// SPEC-0387 behaviour 41: previews are off, or have a domain, a certificate and a key of their own.
+#[test]
+fn previews_are_off_or_whole() {
+    let none = parse(MINIMAL).unwrap();
+    assert_eq!(none.previews, None);
+    let line = summary_line(&none, "previews.domain");
+    assert_eq!(
+        line,
+        "previews.domain = none: no port of a workspace is reachable (default)"
+    );
+    let file = |section: &str| {
+        let origin = "origin = \"https://ide.example.org\"\n[organisation]";
+        let server = MINIMAL.replacen("[organisation]", origin, 1);
+        parse(&format!("{server}\n[previews]\n{section}"))
+    };
+    let whole = "domain = \"preview.example.net\"\ntls_cert = \"/p/c\"\ntls_key = \"/p/k\"\n";
+    let set = file(whole).unwrap();
+    let p = set.previews.as_ref().unwrap();
+    assert_eq!(
+        (p.domain.as_str(), &p.tls_key),
+        ("preview.example.net", &PathBuf::from("/p/k"))
+    );
+    assert!(summary_line(&set, "previews.domain").ends_with("(set)"));
+    for (section, key) in [
+        (whole.replace("domain", "# "), "previews.domain"),
+        (whole.replace("tls_cert", "# "), "previews.tls_cert"),
+        (whole.replace("tls_key", "# "), "previews.tls_key"),
+        (whole.replace("/p/k", "k"), "previews.tls_key"),
+        (
+            whole.replace(".net", ".net\\nserver.listen"),
+            "previews.domain",
+        ),
+        (format!("{whole}public = true\n"), "previews.public"),
+    ] {
+        assert_eq!(keys(&file(&section).unwrap_err()), [key], "{section}");
+    }
+    let e = parse(&format!("{MINIMAL}\n[previews]\n{whole}")).unwrap_err();
+    assert_eq!(keys(&e), ["previews.domain"], "without server.origin");
+}
+
+/// SPEC-0387 AK-21 (behaviour 24): each audience by the file its token gets, and nothing half right.
+#[test]
+fn oidc_audiences_name_a_file_each_and_need_an_origin() {
+    let none = parse(MINIMAL).unwrap();
+    assert!(none.oidc_audiences.is_empty());
+    let line = summary_line(&none, "workspaces.oidc_audiences");
+    assert!(line.contains("no workspace gets an OIDC token"), "{line}");
+    let file = |entries: &str| {
+        let origin = "origin = \"https://ide.example.org\"\n[organisation]";
+        let server = MINIMAL.replacen("[organisation]", origin, 1);
+        parse(&format!(
+            "{server}\n[workspaces.oidc_audiences]\n{entries}\n"
+        ))
+    };
+    let gcp =
+        "//iam.googleapis.com/projects/1/locations/global/workloadIdentityPools/p/providers/f";
+    let set = file(&format!("gcp = \"{gcp}\"\naws = \"sts.amazonaws.com\"")).unwrap();
+    let all = set.oidc_audiences.iter();
+    let all: Vec<_> = all
+        .map(|a| (a.file.as_str(), a.audience.as_str()))
+        .collect();
+    assert_eq!(all, [("aws", "sts.amazonaws.com"), ("gcp", gcp)]);
+    let line = summary_line(&set, "workspaces.oidc_audiences");
+    assert!(
+        line.contains("aws for sts.amazonaws.com, gcp for //iam"),
+        "{line}"
+    );
+    assert!(line.ends_with("(set)"), "{line}");
+
+    let key = "workspaces.oidc_audiences";
+    let many: String = (0..9).map(|i| format!("a{i} = \"x\"\n")).collect();
+    let long = format!("aws = \"{}\"", "x".repeat(256));
+    let at = format!("{key}.aws");
+    for (entries, says) in [
+        ("\"../aws\" = \"x\"", key),
+        ("\"..\" = \"x\"", key),
+        ("\"\" = \"x\"", key),
+        (many.as_str(), key),
+        ("aws = \"\"", &at),
+        ("aws = \"a b\"", &at),
+        ("aws = \"a\\nb\"", &at),
+        ("aws = 1", &at),
+        (&long, &at),
+    ] {
+        assert_eq!(keys(&file(entries).unwrap_err()), [says], "{entries}");
+    }
+    let e = parse(&format!(
+        "{MINIMAL}\n[workspaces.oidc_audiences]\naws = \"x\"\n"
+    ));
+    assert_eq!(keys(&e.unwrap_err()), [key], "without server.origin");
+    let e = parse(&with("oidc_audiences = \"x\"", "")).unwrap_err();
+    assert_eq!(keys(&e), [key], "no section");
 }
 
 /// The minimal file with lines added to `[workspaces]` and `[organisation]`.
@@ -488,7 +597,7 @@ fn summary_line(c: &SelfHostConfig, key: &str) -> String {
 /// SPEC-0386 AK-18: the defaults of behaviours 49 and 50, each said to be unused.
 #[cfg(unix)]
 #[test]
-fn workspaces_have_secure_defaults_that_say_they_are_unused() {
+fn workspaces_have_secure_defaults_that_say_nobody_starts_one() {
     let c = parse(MINIMAL).unwrap();
     let own = format!("/run/user/{}/docker.sock", nix::unistd::geteuid());
     assert_eq!(c.engine, Path::new(&own));
@@ -497,7 +606,7 @@ fn workspaces_have_secure_defaults_that_say_they_are_unused() {
         (c.default_image.as_deref(), c.max_role),
         (None, Role::Viewer)
     );
-    let unused = ", not used yet: this version starts no workspace (default)";
+    let unused = ", not used: organisation.max_role lets nobody start a workspace (default)";
     for (key, value) in [
         ("workspaces.engine", own.as_str()),
         ("workspaces.vcpus", "2"),
@@ -522,7 +631,7 @@ fn workspace_sizes_are_limited() {
         for good in [min, max] {
             let c = parse(&with(&format!("{key} = {good}"), "")).unwrap();
             let line = summary_line(&c, &format!("workspaces.{key}"));
-            assert!(line.contains(&format!("= {good}, not used yet")) && line.ends_with("(set)"));
+            assert!(line.contains(&format!("= {good}, not used:")) && line.ends_with("(set)"));
         }
         for bad in [
             (min - 1).to_string(),
@@ -580,25 +689,30 @@ fn the_default_image_is_pinned_by_digest() {
         (c.default_image.as_ref(), c.gateway_image.as_ref()),
         (Some(&pinned), None)
     );
-    assert!(summary_line(&c, "workspaces.default_image").contains("not used yet"));
+    assert!(summary_line(&c, "workspaces.default_image").contains("not used:"));
 }
 
-/// SPEC-0386 AK-18, behaviour 75: a role above `viewer` is a problem of this build, and marked as
-/// loosened once workspaces are enforced.
+/// SPEC-0386 AK-18, behaviours 50 and 75: nobody runs anything unless the file says so. Each role
+/// above `viewer` is marked as loosened, and only one that runs programs puts the workspaces to use.
 #[test]
-fn a_higher_role_needs_enforced_workspaces() {
-    let role = |v: &str| with("", &format!("max_role = \"{v}\""));
-    let viewer = parse(&role("viewer")).unwrap();
+fn a_higher_role_is_a_loosening() {
+    let role = |v: &str| parse(&with("", &format!("max_role = \"{v}\"")));
+    let unused = |c: &SelfHostConfig| summary_line(c, "workspaces.engine").contains("not used:");
+    let viewer = role("viewer").unwrap();
     assert!(summary_line(&viewer, "organisation.max_role").ends_with("viewer (set)"));
-    for higher in [Role::Editor, Role::Runner, Role::Admin] {
-        let e = parse(&role(higher.name())).unwrap_err();
-        assert_eq!(keys(&e), ["organisation.max_role"]);
-        let c = parse_for(&role(higher.name()), true).unwrap();
+    assert!(unused(&viewer) && !viewer.starts_workspaces());
+    for (higher, starts) in [
+        (Role::Editor, false),
+        (Role::Runner, true),
+        (Role::Admin, true),
+    ] {
+        let c = role(higher.name()).unwrap();
         assert_eq!(c.max_role, higher);
         assert!(summary_line(&c, "organisation.max_role").ends_with("(loosened)"));
+        assert_eq!((c.starts_workspaces(), unused(&c)), (starts, !starts));
     }
     for unknown in ["owner", "commenter", "Viewer", ""] {
-        let e = parse_for(&role(unknown), true).unwrap_err();
+        let e = role(unknown).unwrap_err();
         assert_eq!(keys(&e), ["organisation.max_role"], "{unknown}");
     }
 }

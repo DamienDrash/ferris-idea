@@ -9471,6 +9471,9 @@ jdk.ExecutionSample {\n  startTime = 10:00:01.000\n  sampledThread = \"main\" (j
     assert!(plain["timeline"].is_null());
 }
 
+// The installed tools are lent to the workspace by a symbolic link, which a Windows account may not
+// make without a right of its own.
+#[cfg(unix)]
 #[tokio::test]
 async fn eslint_and_prettier_tools() {
     let Some(env) = ferris_idea_core::product_var_os("FERRIS_IDEA_TEST_JSLINT")
@@ -18566,8 +18569,12 @@ async fn git_hooks_smart_checkout_and_stopping_merge_tools() {
     // Commit hooks: a failing pre-commit blocks, no_verify skips it.
     let hook = root.join(".git/hooks/pre-commit");
     std::fs::write(&hook, "#!/bin/sh\necho lint failed\nexit 1\n").unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // Windows has no such bit: Git gives a hook to the shell it brings along.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
     std::fs::write(root.join("c.txt"), "new\n").unwrap();
     let dry = json_text(
         &client
@@ -20955,7 +20962,8 @@ async fn spring_beans_and_reference_index_read_the_projects_own_sources() {
 /// SPEC-0063 v5 AK-6: `git_commit` with `amend` and `author`; `git_rollback` dry run and real run.
 #[tokio::test]
 async fn git_amend_and_rollback_tools() {
-    let (mut client, root) = connect().await;
+    // The amended commit was made in a terminal (SPEC-0053 v17).
+    let (mut client, root) = connect_with(&[ferris_idea_core::Grant::VcsHistory]).await;
     if !git_in(&root, &["init", "-q", "-b", "main"]) {
         return skip("git");
     }

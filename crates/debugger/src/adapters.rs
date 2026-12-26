@@ -19,10 +19,7 @@ pub struct Adapter {
 }
 
 fn on_path(program: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .map(|dir| dir.join(program))
-        .find(|p| p.is_file())
+    ferris_idea_core::program_path::find(program)
 }
 
 fn succeeds(program: &str, args: &[&str]) -> bool {
@@ -33,6 +30,16 @@ fn succeeds(program: &str, args: &[&str]) -> bool {
         .stderr(Stdio::null())
         .status()
         .is_ok_and(|s| s.success())
+}
+
+/// The `debugpy` adapter installed for `python`, a program name or path. Runs that interpreter to
+/// find out, so for one that belongs to a project the caller asks for trust first.
+pub fn debugpy_of(python: &str) -> Option<Vec<String>> {
+    succeeds(python, &["-c", "import debugpy"]).then(|| {
+        [python, "-m", "debugpy.adapter"]
+            .map(str::to_owned)
+            .to_vec()
+    })
 }
 
 /// Command for `lldb-dap`: on the PATH (also as versioned `lldb-dap-NN` or in an LLVM
@@ -170,7 +177,7 @@ pub fn node_launch(
         "cwd": cwd,
         "env": env,
         "console": "internalConsole",
-        "resolveSourceMapLocations": [format!("{}/**", cwd.display()), "!**/node_modules/**"],
+        "resolveSourceMapLocations": [format!("{}/**", ferris_idea_core::verbatim::shown(cwd)), "!**/node_modules/**"],
     });
     match runner {
         Some(runner) => {
@@ -364,11 +371,7 @@ pub fn known_adapters() -> Vec<Adapter> {
             name: "debugpy",
             adapter_id: "debugpy",
             languages: &["python"],
-            command: succeeds("python3", &["-c", "import debugpy"]).then(|| {
-                ["python3", "-m", "debugpy.adapter"]
-                    .map(str::to_owned)
-                    .to_vec()
-            }),
+            command: debugpy_of("python3"),
         },
     ]
 }

@@ -394,7 +394,7 @@ fn rustup_problem(
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
     if let Some(root) = root.filter(|r| r.is_dir()) {
-        which.current_dir(root);
+        which.current_dir(ferris_idea_core::program_path::Rules::here().working_folder(root));
     }
     // A rustup still open for writing ("Text file busy") runs a moment later.
     let said = match ferris_idea_core::spawn::output(&mut which) {
@@ -447,8 +447,8 @@ pub fn find_in(path_var: &OsStr, program: &str) -> Availability {
 /// without letting it install a toolchain, and its answer names the toolchain (v16 behaviour 23).
 pub fn find_for(path_var: &OsStr, program: &str, root: Option<&Path>) -> Availability {
     let mut unusable = None;
-    for dir in std::env::split_paths(path_var) {
-        let path = dir.join(program);
+    let rules = ferris_idea_core::program_path::Rules::here();
+    for path in rules.places(std::env::split_paths(path_var), program) {
         if !path.exists() {
             continue;
         }

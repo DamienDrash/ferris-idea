@@ -47,6 +47,12 @@ while IFS= read -r line; do
         printf '{"jsonrpc":"2.0","method":"_ferris-idea/model","params":{"sessionId":"s9","modelChosen":"x","modelUsed":"y","header":"other","warning":false}}\n'
         printf '{"jsonrpc":"2.0","method":"_ferris-idea/model","params":{"sessionId":"s1","modelChosen":"large","modelUsed":"large-2","header":"\\u001b[31mlarge-2 · chosen: large","warning":true}}\n'
       fi
+      if [ "$text" = "my-usage" ]; then
+        # The usage notice of the Claude Agent's adapter (SPEC-0368 behaviour 29): another
+        # session's after this session's own.
+        printf '{"jsonrpc":"2.0","method":"_ferris-idea/usage","params":{"sessionId":"s1","models":[{"model":"large-2","input_tokens":12345,"output_tokens":512,"cost_micros":12300,"billed":false}],"limits":[{"window":"seven_day","status":"allowed_warning","used_percent":73,"resets_at":1766930400}],"extra_usage":false}}\n'
+        printf '{"jsonrpc":"2.0","method":"_ferris-idea/usage","params":{"sessionId":"s9","models":[{"model":"other"}],"limits":[{"window":"other","status":"rejected"}]}}\n'
+      fi
       say "echo: $text"
       printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
       ;;

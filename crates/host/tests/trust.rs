@@ -133,6 +133,8 @@ fn git_processes_stay_off_for_an_untrusted_project() {
         ("git.push", json!({})),
         ("git.outgoing", json!({})),
         ("git.reset_upstream", json!({})),
+        // SPEC-0389 behaviour 60.
+        ("git.undo", json!({ "entry": 1, "dry_run": true })),
         ("git.stashes", json!({})),
         ("git.stash_push", json!({})),
         (
@@ -176,8 +178,25 @@ fn git_processes_stay_off_for_an_untrusted_project() {
 fn an_untrusted_project_refuses_a_debug_launch_not_an_attach() {
     let dir = std::env::temp_dir().join(format!("idc-host-dap-trust-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(dir.join("p")).unwrap();
+    std::fs::create_dir_all(dir.join("p/.venv/bin")).unwrap();
+    std::fs::create_dir_all(dir.join("p/.ferris-idea")).unwrap();
     let dir = std::fs::canonicalize(dir).unwrap();
+    std::fs::write(dir.join("p/.venv/pyvenv.cfg"), "home = /usr/bin\n").unwrap();
+    std::fs::write(
+        dir.join("p/.ferris-idea/run.toml"),
+        "[[run]]\nname = \"py\"\ncommand = [\"python3\", \"main.py\"]\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let ran = dir.join("p/python-ran").display().to_string();
+        for name in ["python", "python3"] {
+            let python = dir.join("p/.venv/bin").join(name);
+            std::fs::write(&python, format!("#!/bin/sh\ntouch '{ran}'\n")).unwrap();
+            std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
     ferris_idea_core::trust::enforce();
     let backend = Backend::new(BackendConfig {
         state_dir: Some(dir.join("state")),
@@ -206,6 +225,15 @@ fn an_untrusted_project_refuses_a_debug_launch_not_an_attach() {
         Duration::from_secs(30),
     );
     assert_eq!(launch.unwrap_err().code, ErrorCode::Denied);
+    // Nor is the project's interpreter asked whether it has a debug adapter (AK-28).
+    let python = s.call_within(
+        "dap.start",
+        json!({ "adapter": "debugpy", "mode": "launch", "name": "py" }),
+        Duration::from_secs(30),
+    );
+    assert_eq!(python.unwrap_err().code, ErrorCode::Denied);
+    let _ = s.call_within("dap.plan", json!({ "name": "py" }), Duration::from_secs(30));
+    assert!(!dir.join("p/python-ran").exists());
     let prepare = s.call_within(
         "dap.start",
         json!({ "adapter": "cat-adapter", "mode": "attach", "prepare": "true",

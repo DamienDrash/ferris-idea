@@ -77,6 +77,47 @@ fn workspace_grants_are_changed_and_shown_on_the_command_line() {
     assert_eq!(out.status.code(), Some(2), "{out:?}");
 }
 
+/// `SPEC-0321` AK-39 on the real process: `--rights` leaves one line that names the command line,
+/// the same rights again none; with a sealed log that cannot be written it still takes away.
+#[test]
+fn a_change_of_rights_on_the_command_line_is_logged_once() {
+    let t = tempfile::tempdir().unwrap();
+    let private = |p: &std::path::Path, mode| {
+        std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    private(t.path(), 0o700);
+    let state = t.path().canonicalize().unwrap().join("state");
+    std::fs::create_dir(&state).unwrap();
+    private(&state, 0o700);
+    let store = Store::open_file(Side::Serve, &state.join("remote")).unwrap();
+    store.identity().unwrap();
+    store
+        .add_device(&[7u8; 32], "phone", &["view".into(), "edit".into()])
+        .unwrap();
+    let fp = store.devices().unwrap()[0].fingerprint.clone();
+    let state_s = state.display().to_string();
+    let rights = |list: &str| {
+        let out = serve(&["--rights", &fp, list, "--state-dir", &state_s, "--key-file"]);
+        out.status.code()
+    };
+    let changes = || -> Vec<String> {
+        ferris_idea_pairing::audit::read_log(&state, Some(&fp), 100)
+            .iter()
+            .map(|l| format!("{} {} {}", l["peer"], l["before"], l["after"]))
+            .collect()
+    };
+    let first = r#""command line" ["view","edit"] ["view","edit","run"]"#;
+    assert_eq!(rights("edit,run"), Some(0));
+    assert_eq!(rights("run,edit"), Some(0));
+    assert_eq!(changes(), [first]);
+
+    private(&state.join("identity-keys"), 0o755);
+    assert_eq!(rights("edit,run,push"), Some(78));
+    assert_eq!(rights("run"), Some(0));
+    let second = r#""command line" ["view","edit","run"] ["view","run"]"#;
+    assert_eq!(changes(), [first, second]);
+}
+
 /// `SPEC-0364` v2 AK-9 on the real process: `serve A B --stdio` opens the folder the hello names,
 /// and refuses one outside the set; a nested folder list is refused before anything is served.
 #[test]
@@ -204,6 +245,13 @@ fn a_running_listener_gets_and_loses_workspaces_through_its_control_socket() {
     assert_eq!(mode(&socket), 0o600);
     let run_s = run.display().to_string();
     let change = |args: &[&str]| serve(&[args, &["--run-dir", run_s.as_str()][..]].concat());
+
+    // Behaviour 23a: a listener without previews says so.
+    let shown = ferris_idea_session::control::send(&run, None, r#"{"previews":true}"#).unwrap();
+    assert_eq!(
+        shown,
+        serde_json::json!({"ok": true, "on": false, "previews": []})
+    );
 
     let beta = root.join("beta").display().to_string();
     let out = change(&["--add-workspace", &beta]);

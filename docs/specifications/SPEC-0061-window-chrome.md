@@ -1,6 +1,9 @@
 # SPEC-0061: Window chrome in the Islands layout
 
-- **Version:** 20 · **Date:** 2026-11-26 (v20: Zoom IDE — the zoom actions of the keymap zoom
+- **Version:** 23 · **Date:** 2026-12-26 (v23: a window in front on Windows gets back a lost
+  keyboard focus, behaviour 72, AK-42 and AK-43); 2026-12-26 (v22: a window comes to the front without a press of Alt on
+  Windows, behaviour 71, AK-41); 2026-12-26 (v21: the window draws Minimize, Maximize and Close and is
+  moved by its top bar where nobody draws a title bar, behaviour 70, AK-39 and AK-40); 2026-11-26 (v20: Zoom IDE — the zoom actions of the keymap zoom
   every window as a whole in steps, kept in the settings, behaviour 69, AK-38; thirteenth package of
   docs/research/KEYMAP_COVERAGE.md); 2026-11-17 (v19: the selected editor tab in the active colours only
   while the keyboard focus is in its editor, else in the theme's inactive colours with their border,
@@ -620,6 +623,34 @@ window background, a main toolbar in the title bar, a tool window stripe and a s
     sets the zoom with the same actions through the UI driver's `press` (effect `none`); no tool
     of its own. [OSS: ids and keys of the ported keymaps; GEN: IDEs and browsers zoom
     their whole window in steps around 100 %; the steps and the menu labels are Ferris IDEA's]
+70. **v21 – The window's buttons (Windows, Linux without decorations):** our toolbar takes the place of the
+    title bar. macOS lays its buttons over it; Windows draws none there, so until v20 the project window
+    could not be minimised, maximised, closed or moved with the mouse. Now the right end of the toolbar
+    holds Minimize, Maximize (Restore while maximised) and Close, in this order, each 46 px wide and as
+    high as the bar, in the theme's colours; Close is red under the pointer. The free part of the bar
+    moves the window, maximises it on a double click and opens the window's menu on a right click. On
+    Windows all this is the system's own doing: the window names the areas, so dragging to an edge and
+    the snap layouts of Windows 11 work. Nothing of the toolbar and none of the menu names of SPEC-0124
+    reaches under the buttons; they stay usable beside an open dialog. Close goes the way of Alt+F4: the
+    same questions about unsaved text and running work, and the Welcome window after the last project.
+    The Welcome window and Float or Window tool windows keep the title bar of Windows. On Linux the
+    desktop is asked for its decorations; where it draws none (GNOME on Wayland) the project window gets
+    the same buttons and the other two a title bar 32 px high with their title. Full screen shows no
+    buttons. The names Minimize, Maximize, Restore and Close are there for screen readers and the UI
+    driver. macOS is unchanged. [GEN: the habits of these systems; STD: xdg-decoration]
+71. **v22 – To the front (Windows):** a window that comes to the front (a question, a project opened
+    from outside) asks Windows for the foreground. Windows refuses that to a program that did not get the
+    last input; only then the window sends an input and asks again. The input is a key code no keyboard
+    has (0xE8). Until v21 it was Alt, sent every time, and opened the main menu over the question.
+    [GEN: Windows' rule for the foreground]
+
+72. **v23 – The lost focus (Windows):** Windows can leave a window in front and active without the
+    keyboard focus, for example after Win+D twice; typing then goes nowhere. The window takes the focus
+    back when the mouse is pressed in it (its content or its title bar), when it becomes active and
+    when it is restored or resized. It does so only while it is the foreground window, is not
+    minimized, is not disabled by a dialog of its own, and neither it nor a child has the focus: it never
+    takes the focus from another program or from a dialog. It sends no key for this. [GEN: Windows'
+    rules for focus and activation; release rehearsal on Windows]
 
 ## Acceptance criteria
 - **AK-1** Project initials, branch from `HEAD` and from a worktree's `.git` file, detached head and no
@@ -821,8 +852,24 @@ window background, a main toolbar in the title bar, a tool window stripe and a s
   effects (`security::tests::thirteenth_package_actions_declare_their_effects`); the changes of
   gpui dispatch no input (`crates/uidriver/tests/it/scans.rs`). The actions on screen, with the
   pointer and the input method in a zoomed window: by hand (open).
+- **AK-39 (v21, behaviour 70)** Window tests: the three buttons fill the right end of the bar at 1372 and
+  480 px, the run controls and menu names end before them; Close asks about unsaved text and the window
+  stays, and closes beside an open Settings dialog; macOS draws none. By hand on Windows: moving, double
+  click, snap layouts, the red of Close.
+- **AK-40 (v21, behaviour 70)** Window test: the Welcome window has the title bar without decorations and
+  not on Windows; its Close closes it. By hand on GNOME: moving and the buttons.
+- **AK-41 (v22, behaviour 71)** By hand on Windows: a project opened from outside comes to the front with
+  its trust question, no menu is open, and Tab, Tab, Enter answer the question. The compile check for
+  Windows holds the change of the toolkit (patch 0020).
+- **AK-42 (v23, behaviour 72)** Unit test of the rule over all sixteen states of foreground, minimized,
+  enabled and focus: exactly one takes the focus.
+- **AK-43 (v23, behaviour 72)** On Windows: after Win+D twice typing reaches the editor, at the latest
+  after one click into the text or on the title bar; with a file dialog open, a click on the window behind
+  it leaves the focus in the dialog. (Check on Windows; the compile check holds the change.)
 
 ## Out of scope
+(v21) Resizing by the edge of the window on a desktop without decorations (there the desktop's own way,
+Super and the pointer, or its keys).
 The AI stripe button (no such tool
 window), inlay hints in the editor, the horizontal scrollbar, the contents of libraries (classes inside
 jars), the "Extensions" folder under Scratches and Consoles, the tab list button of a header whose tabs

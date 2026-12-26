@@ -819,7 +819,7 @@ impl IdeServer {
         // SPEC-0353 v5 behaviour 12d: an address that takes no vault credential is refused before
         // the vault is asked, in a dry run too.
         if args.vault.is_some() {
-            ferris_idea_vault::git_auth::GitRemote::from_url(&source.url)
+            crate::window_vault::vault_remote(&source.url)
                 .map_err(|e| McpError::invalid_params(e.to_string(), None))?;
         }
         let name = args
@@ -1453,6 +1453,8 @@ pub(crate) fn network_auth(
             .map(|v| (*v).to_owned())
             .collect(),
         ssh_options: session.identity_options(),
+        ssh_program: session.ssh_program(),
+        started: session.git_started().map(ferris_idea_vcs::Started),
     }
 }
 

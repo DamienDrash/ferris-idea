@@ -53,6 +53,18 @@ pub enum StoreLoad {
     Failed(String),
 }
 
+/// The next page of a level of keys (`SPEC-0310` v5 behaviour 9).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum MoreLoad {
+    /// Not asked for: the "more…" row waits.
+    #[default]
+    Waiting,
+    /// Being read in the background.
+    Loading,
+    /// Why it could not be read; the row tries again.
+    Failed(String),
+}
+
 /// A non-relational store (`.ferris-idea/stores.toml`) with the levels read so far.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoreConn {
@@ -60,6 +72,30 @@ pub struct StoreConn {
     pub profile: ferris_idea_nosql::StoreProfile,
     /// Children by tree path (`[]` is the store itself).
     pub levels: HashMap<Vec<String>, StoreLoad>,
+    /// The levels with keys left: what their next page is joined with, and its state.
+    pub pages: HashMap<Vec<String>, (ferris_idea_nosql::BrowseLevel, MoreLoad)>,
+}
+
+impl StoreConn {
+    /// `profile` with nothing read yet.
+    pub fn new(profile: ferris_idea_nosql::StoreProfile) -> Self {
+        Self {
+            profile,
+            levels: HashMap::new(),
+            pages: HashMap::new(),
+        }
+    }
+
+    /// Shows `level` at `path` and keeps it while keys are left.
+    pub fn show(&mut self, path: Vec<String>, level: ferris_idea_nosql::BrowseLevel) {
+        self.levels
+            .insert(path.clone(), StoreLoad::Loaded(level.items.clone()));
+        if level.cursor == 0 {
+            self.pages.remove(&path);
+        } else {
+            self.pages.insert(path, (level, MoreLoad::Waiting));
+        }
+    }
 }
 
 /// Which section of a table a row belongs to.
@@ -108,6 +144,8 @@ pub enum Node {
     SchemaRetry(usize, String),
     /// A level of a non-relational store: store index, tree path (`SPEC-0310`).
     Store(usize, Vec<String>),
+    /// The "more…" row of a level of a store (`SPEC-0310` v5 behaviour 9).
+    StoreMore(usize, Vec<String>),
 }
 
 impl Node {
@@ -130,7 +168,7 @@ impl Node {
             | Node::SchemaTable(i, ..)
             | Node::SchemaRetry(i, _) => *i,
             // Not an SQL connection.
-            Node::Store(..) => usize::MAX,
+            Node::Store(..) | Node::StoreMore(..) => usize::MAX,
         }
     }
 }
@@ -155,6 +193,7 @@ impl Node {
             Node::SchemaTable(_, n, t) => Node::SchemaTable(to, n, t),
             Node::SchemaRetry(_, n) => Node::SchemaRetry(to, n),
             Node::Store(_, p) => Node::Store(to, p),
+            Node::StoreMore(_, p) => Node::StoreMore(to, p),
         }
     }
 }
@@ -170,7 +209,7 @@ pub fn carried_over(
     new_stores: &[String],
 ) -> Option<Node> {
     let (index, old, new) = match node {
-        Node::Store(i, _) => (*i, old_stores, new_stores),
+        Node::Store(i, _) | Node::StoreMore(i, _) => (*i, old_stores, new_stores),
         n => (n.conn(), old_conns, new_conns),
     };
     let id = old.get(index)?;
@@ -539,7 +578,21 @@ fn level_rows(
                     _ => "nodes/dataColumn",
                 };
                 if item.kind == "more" {
-                    out.push(message(depth, format!("{} ({})", item.label, item.detail)));
+                    let state = store.pages.get(path).map(|(_, load)| load);
+                    out.push(Row {
+                        node: Some(Node::StoreMore(si, path.to_vec())),
+                        ..message(
+                            depth,
+                            match state {
+                                Some(MoreLoad::Loading) => "Loading more…".into(),
+                                Some(MoreLoad::Failed(e)) => format!(
+                                    "Could not read more, click or Enter tries again: {}",
+                                    short_error(e)
+                                ),
+                                _ => format!("{} ({})", item.label, item.detail),
+                            },
+                        )
+                    });
                     continue;
                 }
                 let node = Node::Store(si, item.path.clone());
@@ -844,10 +897,7 @@ mod store_tests {
         let mut stores: Vec<StoreConn> = ferris_idea_nosql::load_stores(&dir)
             .unwrap()
             .into_iter()
-            .map(|profile| StoreConn {
-                profile,
-                levels: HashMap::new(),
-            })
+            .map(StoreConn::new)
             .collect();
         let _ = std::fs::remove_dir_all(&dir);
         let mut open = HashSet::new();
@@ -882,10 +932,7 @@ mod store_tests {
         // SPEC-0310 AK-9 (model).
         let profile =
             ferris_idea_nosql::StoreProfile::from_url("Cache", "redis://localhost:6380/2").unwrap();
-        let mut store = StoreConn {
-            profile,
-            levels: HashMap::new(),
-        };
+        let mut store = StoreConn::new(profile);
         let mut open = HashSet::new();
         let r = store_rows(std::slice::from_ref(&store), &open);
         assert_eq!(
@@ -931,6 +978,52 @@ mod store_tests {
         let r = store_rows(std::slice::from_ref(&store), &open);
         assert!(r[2].label.starts_with("Could not read it"));
         assert_eq!(r[2].node, Some(Node::Store(0, vec!["2".into()])));
+    }
+
+    /// SPEC-0310 v5 AK-11.
+    #[test]
+    fn the_more_row_says_what_it_does() {
+        let profile =
+            ferris_idea_nosql::StoreProfile::from_url("Cache", "redis://localhost").unwrap();
+        let mut store = StoreConn::new(profile);
+        let path = vec!["0".to_owned()];
+        let item = ferris_idea_nosql::BrowseItem {
+            label: "more…".into(),
+            detail: "cursor 7".into(),
+            path: path.clone(),
+            expandable: false,
+            kind: "more",
+        };
+        let level = |cursor| ferris_idea_nosql::BrowseLevel {
+            items: if cursor == 0 {
+                Vec::new()
+            } else {
+                vec![item.clone()]
+            },
+            cursor,
+            keys: Default::default(),
+        };
+        store.show(path.clone(), level(7));
+        let more = |store: &StoreConn| {
+            let mut out = Vec::new();
+            level_rows(0, store, &path, 2, &HashSet::new(), &mut out);
+            out.pop().unwrap()
+        };
+        let row = more(&store);
+        assert_eq!(row.label, "more… (cursor 7)");
+        assert_eq!(row.node, Some(Node::StoreMore(0, path.clone())));
+        store.pages.get_mut(&path).unwrap().1 = MoreLoad::Loading;
+        assert_eq!(more(&store).label, "Loading more…");
+        store.pages.get_mut(&path).unwrap().1 = MoreLoad::Failed("timed out".into());
+        let row = more(&store);
+        assert_eq!(
+            row.label,
+            "Could not read more, click or Enter tries again: Timed out"
+        );
+        assert_eq!(row.node, Some(Node::StoreMore(0, path.clone())));
+        store.show(path.clone(), level(0));
+        assert!(store.pages.is_empty());
+        assert_eq!(more(&store).label, "Empty");
     }
 }
 

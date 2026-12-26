@@ -23,7 +23,10 @@ use ferris_idea_core::agent_host::{
     self as host, AgentHost, AgentSnapshot, AgentState, Choice, LoadedHostConfig, OutputEntry,
 };
 use ferris_idea_core::terminal_agents::{self as terms, Mode, Registry};
-use gpui::{Context, Div, Entity, EventEmitter, Stateful, Window, div, prelude::*, px};
+use gpui::{
+    App, Context, Div, Entity, EventEmitter, FocusHandle, KeyDownEvent, Stateful, Window, div,
+    prelude::*, px,
+};
 
 use crate::editor_view::EditorView;
 use crate::palette::Palette;
@@ -190,6 +193,9 @@ pub struct AgentsView {
     selected: Option<String>,
     /// A note for the person: why something was refused, or what was done.
     note: Option<String>,
+    /// The note that refused one more plan session: it has **Show** beside it while it stands
+    /// (`SPEC-0368` behaviour 32).
+    plan_limit: Option<String>,
     /// What was drawn last, to redraw only when the agents changed.
     seen: Vec<(String, u64, u64, AgentState)>,
     /// Attachments for the next prompt: label and text (behaviour 37).
@@ -202,8 +208,20 @@ pub struct AgentsView {
     /// (`SPEC-0363` behaviours 36–38).
     picker: Option<pickers::Picker>,
     confirm_mode: Option<String>,
+    /// Why the mode without questions just chosen cannot be switched to (`SPEC-0368` v2.11
+    /// behaviour 19a), shown in the list in place of the confirmation.
+    refused_mode: Option<String>,
+    mode_keys: pickers::PickerKeys,
+    model_keys: pickers::PickerKeys,
+    /// The stops of the start card's Mode and Start (`SPEC-0363` v1.14 behaviour 57).
+    card_keys: [FocusHandle; 2],
+    /// The Claude Agent sessions started without the edit right, and whether they ask about each
+    /// edit or have no tool to change files (`SPEC-0368` behaviour 19a).
+    without_edit_right: std::collections::HashMap<String, bool>,
     /// A plan session waiting for the configuration question.
     claude_question: Option<ClaudeQuestion>,
+    /// The plan sessions started with Ferris IDEA's tools only, by id: a restart keeps that.
+    plan_chats: std::collections::HashSet<String>,
     /// The card that assigns the Claude Agent's sign-in token (`SPEC-0368` v2.4 behaviour 39a).
     token_card: Option<claude_token_card::TokenCard>,
     /// The sheet opened a private terminal tab for the token (`SPEC-0368` behaviour 12a).
@@ -239,7 +257,19 @@ struct ClaudeQuestion {
     /// The assigned vault entry's handle and value for this start (`SPEC-0368` v2.4 behaviour
     /// 39a); wiped when the question is dropped.
     token: Option<(String, crate::claude_token::Secret)>,
+    /// Agents have no right to change files here, so only Run without it lets Claude change them,
+    /// asking each time (`SPEC-0368` v2.10 behaviour 19a).
+    asks_edits: bool,
+    /// The answers' focus handles by choice, in Tab order; empty until the card is first drawn.
+    keys: Vec<(usize, gpui::FocusHandle)>,
 }
+
+/// What the configuration question adds without the edit right (`SPEC-0368` v2.10 behaviour 23).
+const ASKS_WITHOUT_CONFIG: &str = "Choose Run without it to let Claude change files: it asks you before each change. With a configuration it can't change files, because its rules could allow changes without asking.";
+/// The session's note when a configuration keeps the edit tools off (behaviour 19a).
+const NO_EDITS_WITH_CONFIG: &str = "Claude can't change files in this session, because your own Claude configuration could allow changes without asking. Start a new session and choose Run without it.";
+/// The same for an administrator's settings.
+const NO_EDITS_WHEN_MANAGED: &str = "Claude can't change files in this session, because your organisation's Claude settings could allow changes without asking. Start Claude in a terminal from the + menu instead.";
 
 /// The agent id of plan sessions in the host (`SPEC-0368`; `ai_sessions` kind `claude_plan`).
 pub const CLAUDE_PLAN_AGENT: &str = "claude-plan";
@@ -270,7 +300,7 @@ pub(crate) fn masked(text: &str) -> String {
 
 /// A block of text that wraps within the width it is given and never draws outside its own box
 /// (v4.1 behaviour 34).
-fn text_block(text: impl Into<gpui::SharedString>) -> Div {
+pub(crate) fn text_block(text: impl Into<gpui::SharedString>) -> Div {
     div()
         .flex_none()
         .w_full()
@@ -352,13 +382,20 @@ impl AgentsView {
             folders: None,
             selected: None,
             note: None,
+            plan_limit: None,
             seen: Vec::new(),
             context: Vec::new(),
             mode_checked: HashSet::new(),
             model_help: false,
             picker: None,
             confirm_mode: None,
+            refused_mode: None,
+            mode_keys: pickers::PickerKeys::new(cx),
+            model_keys: pickers::PickerKeys::new(cx),
+            card_keys: [cx.focus_handle(), cx.focus_handle()],
+            without_edit_right: Default::default(),
             claude_question: None,
+            plan_chats: Default::default(),
             token_card: None,
             token_tab_open: false,
             token_sheet_over_settings: false,
@@ -544,6 +581,16 @@ impl AgentsView {
             .and_then(|id| self.host.snapshot(id).ok())
     }
 
+    /// Starts the agent of session `id` again (`SPEC-0363` behaviour 33). The Claude Agent is no
+    /// entry of `agent-host.toml`: it starts as from the + menu, with the tools it had.
+    pub fn restart(&mut self, id: &str, agent: &str, cx: &mut Context<Self>) {
+        if agent == CLAUDE_PLAN_AGENT {
+            self.start_claude_plan(self.plan_chats.contains(id), cx);
+        } else {
+            self.start(agent, cx);
+        }
+    }
+
     /// Starts configured agent `agent` (behaviour 2).
     pub fn start(&mut self, agent: &str, cx: &mut Context<Self>) {
         self.reload();
@@ -659,6 +706,7 @@ impl AgentsView {
                 ferris_idea_ai::claude_plan::Reason::SessionLimit(running.len()).sentence(),
                 running.join(", ")
             ));
+            self.plan_limit = self.note.clone();
             cx.notify();
             return;
         }
@@ -722,6 +770,10 @@ impl AgentsView {
                     mine,
                     project,
                     token,
+                    asks_edits: !chat
+                        && !safe
+                        && !this.agents_may().allows(ferris_idea_core::Grant::Write),
+                    keys: Vec::new(),
                 };
                 match ferris_idea_ai::claude_config::decide(
                     &question.mine,
@@ -730,8 +782,15 @@ impl AgentsView {
                     &this.root,
                     safe,
                 ) {
-                    Some(use_) => this.launch_claude_plan(&question, use_, cx),
-                    None => {
+                    // A remembered answer that keeps Claude from changing files is asked again:
+                    // nothing else leads back to it (v2.10 behaviour 23).
+                    Some(use_)
+                        if use_ == ferris_idea_ai::claude_session::ConfigUse::Nothing
+                            || !question.asks_edits =>
+                    {
+                        this.launch_claude_plan(&question, use_, cx)
+                    }
+                    _ => {
                         this.note = None;
                         this.claude_question = Some(question);
                         cx.notify();
@@ -782,6 +841,13 @@ impl AgentsView {
             .map(|q| (q.mine.entries.clone(), q.project.entries.clone()))
     }
 
+    /// The rights the person granted agents in this project.
+    fn agents_may(&self) -> ferris_idea_core::AgentPermissions {
+        self.settings_file(ferris_idea_core::GRANT_FILE)
+            .map(|f| ferris_idea_core::load_agent_permissions(&f, &self.root))
+            .unwrap_or_default()
+    }
+
     fn launch_claude_plan(
         &mut self,
         q: &ClaudeQuestion,
@@ -790,10 +856,8 @@ impl AgentsView {
     ) {
         use ferris_idea_ai::claude_session::ConfigUse;
         use ferris_idea_core::Grant;
-        let grants = self
-            .settings_file(ferris_idea_core::GRANT_FILE)
-            .map(|f| ferris_idea_core::load_agent_permissions(&f, &self.root));
-        let has = |g: Grant| grants.as_ref().is_some_and(|p| p.allows(g));
+        let grants = self.agents_may();
+        let has = |g: Grant| grants.allows(g);
         let mut rights = Vec::new();
         if has(Grant::Write) {
             rights.push("edit");
@@ -804,6 +868,16 @@ impl AgentsView {
         if has(Grant::Http) {
             rights.push("network");
         }
+        // Without the edit right every change is asked, where nothing else can allow one (v2.10
+        // behaviour 19a); looked at here, outside the sandbox.
+        let asks = !q.chat && !q.safe && !has(Grant::Write);
+        let no_edits = match (asks, use_) {
+            (false, _) => None,
+            (true, ConfigUse::Nothing) => {
+                ferris_idea_ai::claude_config::managed_settings().then_some(NO_EDITS_WHEN_MANAGED)
+            }
+            (true, _) => Some(NO_EDITS_WITH_CONFIG),
+        };
         let me = std::env::current_exe().unwrap_or_default();
         let folder = ferris_idea_ai::claude_plan::session_folder();
         let mut args = vec![
@@ -828,6 +902,9 @@ impl AgentsView {
         ];
         if q.safe {
             args.push("--safe".into());
+        }
+        if asks && no_edits.is_none() {
+            args.push("--ask-edits".into());
         }
         #[cfg(debug_assertions)]
         let (me, args) = match CLAUDE_ACP_PROGRAM.get() {
@@ -883,8 +960,15 @@ impl AgentsView {
                 self.note = if q.safe {
                     Some("Claude Agent runs with Ferris IDEA's tools only: the project is not trusted".into())
                 } else {
-                    None
+                    no_edits.map(str::to_owned)
                 };
+                if q.chat {
+                    self.plan_chats.insert(id.clone());
+                }
+                if !has(Grant::Write) {
+                    self.without_edit_right
+                        .insert(id.clone(), asks && no_edits.is_none());
+                }
                 self.select(&id, cx);
                 cx.emit(AgentsEvent::Started(id));
             }
@@ -894,8 +978,21 @@ impl AgentsView {
     }
 
     /// The configuration question as a card (`SPEC-0368` behaviour 23).
-    pub fn claude_question_card(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let q = self.claude_question.as_ref()?;
+    pub fn claude_question_card(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let q = self.claude_question.as_mut()?;
+        if q.keys.is_empty() {
+            let (mine, project) = (q.mine.entries.is_empty(), q.project.entries.is_empty());
+            q.keys = (0..4)
+                .filter(|n| !(*n == 1 && mine || *n == 2 && project))
+                .map(|n| (n, cx.focus_handle().tab_stop(true)))
+                .collect();
+            // The person started this: the keys go to the default answer (behaviour 23).
+            window.focus(&q.keys[0].1, cx);
+        }
         let pal = Palette::current();
         let mut card = div()
             .mx_3()
@@ -932,19 +1029,28 @@ impl AgentsView {
             }
         }
         card = card.child(list);
+        if q.asks_edits {
+            card = card.child(
+                text_block(ASKS_WITHOUT_CONFIG).relative().semantics(
+                    Semantics::new(Role::Label)
+                        .name(ASKS_WITHOUT_CONFIG)
+                        .test_id("agents-claude-config-edits"),
+                ),
+            );
+        }
         let mut buttons = div().flex().flex_wrap().gap_2();
-        let mut choices = vec![(0usize, "Run without it")];
-        if !q.mine.entries.is_empty() {
-            choices.push((1, "Use mine"));
-        }
-        if !q.project.entries.is_empty() {
-            choices.push((2, "Use mine and the project's"));
-        }
-        choices.push((3, "Cancel"));
-        for (n, label) in choices {
+        for (n, handle) in q.keys.clone() {
+            let label = [
+                "Run without it",
+                "Use mine",
+                "Use mine and the project's",
+                "Cancel",
+            ][n];
             let id = format!("agents-claude-config-{n}");
             buttons = buttons.child(
                 crate::metrics::button(gpui::SharedString::from(id.clone()), label, n == 0)
+                    .track_focus(&handle)
+                    .focus(|s| s.border_color(c(pal.ui_text)))
                     .relative()
                     .semantics(
                         Semantics::new(Role::Button)
@@ -957,12 +1063,59 @@ impl AgentsView {
                                 Effect::None
                             }]),
                     )
-                    .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                        this.answer_claude_question(n, cx)
+                    .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
+                        // Keys are judged when they go down (`claude_question_key`).
+                        if !matches!(e, gpui::ClickEvent::Keyboard(_)) {
+                            this.answer_claude_question(n, cx)
+                        }
                     })),
             );
         }
         Some(card.child(buttons))
+    }
+
+    /// A key on the configuration question (`SPEC-0368` behaviour 23): Tab, ⇧Tab, ← and → move
+    /// between the answers, Return and Space give the focused one, Escape cancels. A configuration
+    /// is never allowed by a key a program sent. Whether the key was taken, and whether it answered.
+    pub fn claude_question_key(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (bool, bool) {
+        let Some(q) = &self.claude_question else {
+            return (false, false);
+        };
+        let Some(at) = q.keys.iter().position(|(_, h)| h.is_focused(window)) else {
+            return (false, false);
+        };
+        let k = &event.keystroke;
+        if k.modifiers.alt || k.modifiers.control || k.modifiers.platform {
+            return (false, false);
+        }
+        let last = q.keys.len() - 1;
+        let step = match k.key.as_str() {
+            "tab" if k.modifiers.shift => last,
+            "left" => last,
+            "tab" | "right" => 1,
+            "escape" => {
+                self.answer_claude_question(3, cx);
+                return (true, true);
+            }
+            "enter" | "space" => {
+                let choice = q.keys[at].0;
+                let program = crate::semantics::key_of_a_program();
+                let refused = event.is_held || (program && matches!(choice, 1 | 2));
+                if !refused {
+                    self.answer_claude_question(choice, cx);
+                }
+                return (true, !refused);
+            }
+            _ => return (false, false),
+        };
+        window.focus(&q.keys[(at + step) % q.keys.len()].1, cx);
+        cx.notify();
+        (true, false)
     }
 
     /// Adds a found program to `agent-host.toml` (behaviour 3).
@@ -1115,6 +1268,9 @@ impl AgentsView {
 
     /// The name of the agent `s` was started from, as configured (v4.1 behaviour 32).
     fn agent_name(&self, s: &AgentSnapshot) -> String {
+        if s.agent == CLAUDE_PLAN_AGENT {
+            return host::claude_adapter::PLAN_NAME.to_owned();
+        }
         self.config
             .config
             .agent
@@ -1141,6 +1297,10 @@ impl AgentsView {
 
     /// Selects hosted agent `id`.
     pub fn select(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.selected.as_deref() != Some(id) {
+            // An open list, its confirmation or its refusal was about the other session.
+            self.close_picker();
+        }
         self.selected = Some(id.to_owned());
         cx.notify();
     }
@@ -1252,6 +1412,27 @@ impl AgentsView {
         self.note.clone()
     }
 
+    /// The refusal of one more plan session while it stands (`SPEC-0368` behaviour 32): the AI
+    /// Chat window draws it with **Show**, whatever it shows.
+    pub(crate) fn plan_limit(&self) -> Option<&str> {
+        let refusal = self.plan_limit.as_deref()?;
+        (self.note.as_deref() == Some(refusal)).then_some(refusal)
+    }
+
+    /// The person went to the running sessions: the refusal goes.
+    pub(crate) fn close_plan_limit(&mut self, cx: &mut Context<Self>) {
+        if self.plan_limit().is_some() {
+            self.note = None;
+        }
+        self.plan_limit = None;
+        cx.notify();
+    }
+
+    /// The note this view draws itself.
+    fn own_note(&self) -> Option<String> {
+        self.note.clone().filter(|_| self.plan_limit().is_none())
+    }
+
     fn entries(&self) -> Vec<OutputEntry> {
         self.selected
             .as_deref()
@@ -1285,6 +1466,37 @@ impl AgentsView {
             .unwrap_or_default()
     }
 
+    /// The stops of Tab on the Claude Code start card: Mode, Model, Start.
+    pub(crate) fn card_stops(&self, cx: &App) -> Vec<FocusHandle> {
+        let [mode, start] = &self.card_keys;
+        vec![mode.clone(), self.model.read(cx).focus(), start.clone()]
+    }
+
+    /// Return or Space on the start card's Mode or Start (`SPEC-0363` v1.14 behaviour 57). Start is
+    /// the person's: no key a program sent and no held key presses it. Whether the key was taken.
+    pub(crate) fn card_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let k = &event.keystroke;
+        let at = self.card_keys.iter().position(|h| h.is_focused(window));
+        if k.modifiers.modified() || !matches!(k.key.as_str(), "enter" | "space") {
+            return false;
+        }
+        let program =
+            crate::semantics::is_synthesized() || gpui::key_origin() == gpui::KeyOrigin::Program;
+        match at {
+            None => return false,
+            Some(_) if event.is_held => {}
+            Some(0) => self.next_mode(cx),
+            Some(_) if program => {}
+            Some(_) => self.start_claude_code(cx),
+        }
+        true
+    }
+
     /// Mode, Model and Start in terminal of the Claude Code start card (`SPEC-0363` behaviour
     /// 57, `SPEC-0357` v2 behaviours 13, 14).
     pub fn claude_code_row(&self, cx: &mut Context<Self>) -> Div {
@@ -1313,6 +1525,8 @@ impl AgentsView {
                     .when(warn, |b| {
                         b.text_color(c(pal.status_text(crate::palette::Status::Warning)))
                     })
+                    .track_focus(&self.card_keys[0])
+                    .focus(|b| b.border_color(c(pal.ui_text)))
                     .relative()
                     .semantics(
                         Semantics::new(Role::Button)
@@ -1358,6 +1572,8 @@ impl AgentsView {
             .child(
                 div().flex().child(
                     crate::metrics::button("agents-start-claude-code", "Start in terminal", true)
+                        .track_focus(&self.card_keys[1])
+                        .focus(|b| b.border_color(c(pal.ui_text)))
                         .relative()
                         // Claude Code runs there outside the sandbox: only the person starts it
                         // (ADR-0013 rule 4).
@@ -1374,7 +1590,7 @@ impl AgentsView {
                         })),
                 ),
             )
-            .when_some(self.note.clone(), |d, n| {
+            .when_some(self.own_note(), |d, n| {
                 d.child(text_block(masked(&n)).text_xs().text_color(c(pal.ui_muted)))
             })
     }
@@ -1389,7 +1605,7 @@ impl Render for AgentsView {
         if !self.token_sheet_over_settings
             && let Some(focus) = self.take_claude_token_focus()
         {
-            window.focus(&focus);
+            window.focus(&focus, cx);
         }
         let pal = Palette::current();
         let snapshot = self.selected_snapshot();
@@ -1404,11 +1620,13 @@ impl Render for AgentsView {
             .flex()
             .flex_col()
             .gap_1()
-            .when_some(self.claude_question_card(cx), |d, card| d.child(card))
+            .when_some(self.claude_question_card(window, cx), |d, card| {
+                d.child(card)
+            })
             .when(!self.token_sheet_over_settings, |d| {
                 d.when_some(self.claude_token_card(cx), |d, card| d.child(card))
             })
-            .when_some(self.note.clone(), |d, n| {
+            .when_some(self.own_note(), |d, n| {
                 // Agent words in a note are summarised like all agent text (v4.1 behaviour 34).
                 let n = readable(&masked(&n)).summary;
                 d.child(

@@ -136,6 +136,10 @@ impl IdeServer {
             registry.set_names(names);
         }
         let id = args.session.as_str();
+        // Another peer's queue is neither shown nor changed (`SPEC-0349` v4 behaviour 6d).
+        if self.withheld(id) {
+            self.require_conductor(id)?;
+        }
         let me = Origin::Client(self.caller());
         let item = || args.item.ok_or_else(|| invalid("give the `item`"));
         let text = || {

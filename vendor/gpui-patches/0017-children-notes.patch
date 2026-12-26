@@ -1,0 +1,242 @@
+Subject: Change 17: an element can be told where a child filling it would be, without the child
+
+Ferris IDEA describes its elements for the UI driver and for screen readers with the bounds they are
+painted at (SPEC-0319 behaviour 1), and got them from an invisible child of each. With thousands of
+described elements laying these children out took longer than the whole description may take
+(behaviour 41). An element now takes a note, a function it calls while its children are prepainted,
+at the place among them where the note was added. A div keeps notes beside its children, so they take
+no part in the layout; every other element adds the invisible child as before.
+
+Modifies files of gpui 0.3.0 (Apache-2.0, Zed Industries); this header and the comments
+"Ferris IDEA change" in the code are the notice of section 4(b) of the licence.
+
+diff --git a/gpui/src/element.rs b/gpui/src/element.rs
+--- a/gpui/src/element.rs
++++ b/gpui/src/element.rs
+@@ -43,6 +43,7 @@
+     any::Any,
+     fmt::{self, Debug, Display},
+     mem, panic,
++    rc::Rc,
+     sync::Arc,
+ };
+ 
+@@ -216,7 +217,26 @@
+         self.extend(children.into_iter().map(|child| child.into_any_element()));
+         self
+     }
++
++    /// Calls `tell` with `note` when the children added so far have been prepainted, with the
++    /// bounds an invisible child filling this element would have and the number
++    /// [`Window::enclosing_element`] gives such a child. An element that has no better way adds
++    /// that child; a [`Div`](crate::Div) needs none, so a note takes no part in its layout.
++    // Ferris IDEA change 17.
++    fn note(&mut self, note: Rc<dyn Any>, tell: TellNote) {
++        use crate::Styled;
++        let child = crate::canvas(
++            move |bounds, window, cx| tell(note, bounds, window.enclosing_element(), window, cx),
++            |_, _, _, _| {},
++        );
++        let child = child.absolute().top_0().left_0().size_full();
++        self.extend(std::iter::once(child.into_any_element()));
++    }
+ }
++
++/// What [`ParentElement::note`] calls; no closure, as there may be thousands in a frame.
++// Ferris IDEA change 17.
++pub type TellNote = fn(Rc<dyn Any>, Bounds<Pixels>, Option<usize>, &mut Window, &mut App);
+ 
+ /// A globally unique identifier for an element, used to track state across frames.
+ ///
+diff --git a/gpui/src/elements/div.rs b/gpui/src/elements/div.rs
+--- a/gpui/src/elements/div.rs
++++ b/gpui/src/elements/div.rs
+@@ -1953,6 +1953,8 @@
+ /// bounds of the children after the layout phase is complete.
+ pub struct DivFrameState {
+     child_layout_ids: SmallVec<[LayoutId; 2]>,
++    // Ferris IDEA change 17.
++    layout_id: LayoutId,
+ }
+ 
+ /// Interactivity state displayed an manipulated in the inspector.
+@@ -1989,6 +1991,12 @@
+         #[cfg(not(feature = "stacker"))]
+         self.children.extend(elements);
+     }
++
++    // Ferris IDEA change 17.
++    fn note(&mut self, note: Rc<dyn Any>, tell: crate::TellNote) {
++        let before = self.children.len();
++        self.interactivity.notes.push((before, note, tell));
++    }
+ }
+ 
+ impl Element for Div {
+@@ -2058,7 +2066,13 @@
+             )
+         });
+ 
+-        (layout_id, DivFrameState { child_layout_ids })
++        (
++            layout_id,
++            DivFrameState {
++                child_layout_ids,
++                layout_id,
++            },
++        )
+     }
+ 
+     #[cfg_attr(feature = "stacker", stacksafe::stacksafe)]
+@@ -2113,6 +2127,7 @@
+             (child_max - child_min).into()
+         };
+ 
++        let notes = std::mem::take(&mut self.interactivity.notes);
+         self.interactivity.prepaint(
+             global_id,
+             inspector_id,
+@@ -2128,6 +2143,22 @@
+ 
+                 window.with_image_cache(image_cache, |window| {
+                     window.with_element_offset(scroll_offset, |window| {
++                        // Ferris IDEA change 17: the notes are told between the children.
++                        let place = (!notes.is_empty()).then(|| {
++                            let filled = style.border_widths == crate::Edges::default()
++                                && style.scrollbar_width == crate::AbsoluteLength::default()
++                                && scroll_offset == Point::default();
++                            window.note_place(filled.then_some(bounds), request_layout.layout_id)
++                        });
++                        let mut notes = notes.into_iter().peekable();
++                        let mut tell_up_to = |at: usize, window: &mut Window, cx: &mut App| {
++                            while let Some((bounds, element)) = place
++                                && let Some((_, note, tell)) =
++                                    notes.next_if(|(before, ..)| *before <= at)
++                            {
++                                tell(note, bounds, element, window, cx);
++                            }
++                        };
+                         if let Some(order_fn) = &self.prepaint_order_fn {
+                             let order = order_fn(window, cx);
+                             for idx in order {
+@@ -2136,10 +2167,12 @@
+                                 }
+                             }
+                         } else {
+-                            for child in &mut self.children {
++                            for (at, child) in self.children.iter_mut().enumerate() {
++                                tell_up_to(at, window, cx);
+                                 child.prepaint(window, cx);
+                             }
+                         }
++                        tell_up_to(usize::MAX, window, cx);
+                     });
+ 
+                     if let Some(listener) = self.prepaint_listener.as_ref() {
+@@ -2227,6 +2260,9 @@
+     /// Whether the element was hovered. This will only be present after paint if an hitbox
+     /// was created for the interactive element.
+     pub hovered: Option<bool>,
++    /// What [`ParentElement::note`] was given, with the number of children before each.
++    // Ferris IDEA change 17.
++    pub(crate) notes: SmallVec<[(usize, Rc<dyn Any>, crate::TellNote); 1]>,
+     pub(crate) tooltip_id: Option<TooltipId>,
+     pub(crate) content_size: Size<Pixels>,
+     pub(crate) key_context: Option<KeyContext>,
+@@ -4314,6 +4350,11 @@
+ {
+     fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+         self.element.extend(elements)
++    }
++
++    // Ferris IDEA change 17.
++    fn note(&mut self, note: Rc<dyn Any>, tell: crate::TellNote) {
++        self.element.note(note, tell)
+     }
+ }
+ 
+diff --git a/gpui/src/key_dispatch.rs b/gpui/src/key_dispatch.rs
+--- a/gpui/src/key_dispatch.rs
++++ b/gpui/src/key_dispatch.rs
+@@ -617,6 +617,12 @@
+         self.node_stack.last().copied()
+     }
+ 
++    /// The active node, as a plain number.
++    // Ferris IDEA change 17.
++    pub fn active_number(&self) -> Option<usize> {
++        self.active_node_id().map(|active| active.0)
++    }
++
+     /// The parent of the active node, as a plain number.
+     // Ferris IDEA change 16.
+     pub fn enclosing_node(&self) -> Option<usize> {
+diff --git a/gpui/src/taffy.rs b/gpui/src/taffy.rs
+--- a/gpui/src/taffy.rs
++++ b/gpui/src/taffy.rs
+@@ -671,6 +671,36 @@
+         self.absolute_layout_bounds.insert(id, bounds);
+         bounds
+     }
++
++    /// The bounds [`Self::layout_bounds`] would give a child that fills the element: those inside
++    /// its border and scroll bars.
++    // Ferris IDEA change 17.
++    pub fn layout_inner_bounds(&mut self, id: LayoutId, scale_factor: f32) -> Bounds<Pixels> {
++        let outer = self.layout_bounds(id, scale_factor);
++        let layout = self.taffy.layout(id.into()).expect(EXPECT_MESSAGE);
++        let (border, bars) = (layout.border, layout.scrollbar_size);
++        if border == taffy::Rect::ZERO && bars == taffy::Size::ZERO {
++            return outer;
++        }
++        let Some(origin) = self.absolute_outer_origins.get(&id).copied() else {
++            return outer;
++        };
++        let size = taffy::Size {
++            width: (layout.size.width - border.left - border.right - bars.width).max(0.),
++            height: (layout.size.height - border.top - border.bottom - bars.height).max(0.),
++        };
++        let near = origin
++            + Point {
++                x: border.left,
++                y: border.top,
++            };
++        let far = near + Point::from(Size::from(size));
++        let snapped = Bounds::from_corners(
++            near.map(round_half_toward_zero),
++            far.map(round_half_toward_zero),
++        );
++        (snapped / scale_factor).map(Pixels)
++    }
+ }
+ 
+ impl LayoutCache {
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -6444,6 +6444,25 @@
+         bounds
+     }
+ 
++    /// What an invisible child filling the element being prepainted would get: its bounds, as
++    /// from [`Self::layout_bounds`], and the number from [`Self::enclosing_element`]. `bounds` are
++    /// those of the element itself when nothing stands between them and the child's.
++    // Ferris IDEA change 17.
++    pub(crate) fn note_place(
++        &mut self,
++        bounds: Option<Bounds<Pixels>>,
++        layout_id: LayoutId,
++    ) -> (Bounds<Pixels>, Option<usize>) {
++        let bounds = bounds.unwrap_or_else(|| {
++            let scale_factor = self.scale_factor();
++            let layout = self.layout_engine.as_mut().unwrap();
++            let mut bounds = layout.layout_inner_bounds(layout_id, scale_factor);
++            bounds.origin += self.pixel_snap_point(self.element_offset());
++            bounds
++        });
++        (bounds, self.next_frame.dispatch_tree.active_number())
++    }
++
+     /// This method should be called during `prepaint`. You can use
+     /// the returned [Hitbox] during `paint` or in an event handler
+     /// to determine whether the inserted hitbox was the topmost.

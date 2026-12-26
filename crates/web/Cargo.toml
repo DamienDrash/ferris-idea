@@ -14,8 +14,8 @@ httparse = "1"
 ferris-idea-session.workspace = true
 # Sign-in with OIDC and passkeys (SPEC-0385).
 ferris-idea-identity.workspace = true
-# Pre-release, so pinned exactly (ADR-0025 section 10).
-libcrux-ml-kem = { version = "=0.0.13", default-features = false, features = ["mlkem768"] }
+# The hybrid key exchange of SPEC-0325 behaviour 4.
+ferris-idea-hybrid-kx.workspace = true
 ring = "0.17"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 # The certificates the system trusts, for the HTTPS requests to an identity provider.
@@ -29,7 +29,6 @@ zeroize = "1"
 
 [dev-dependencies]
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
-ml-kem = { version = "0.3", features = ["getrandom"] }
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
 # Only so that the test can offer TLS 1.2 and see it refused.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

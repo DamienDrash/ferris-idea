@@ -6,6 +6,7 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use ferris_idea_i18n::t;
 use ferris_idea_remote::ConnState;
 use ferris_idea_session::room::access::runner_warning;
 use ferris_idea_session::{ErrorCode, RpcError};
@@ -15,25 +16,24 @@ use gpui::{
 use serde_json::{Value, json};
 
 use super::{WorkbenchView, c, status_widget};
+use crate::ai_chat_view::NOT_FROM_KEYBOARD;
+use crate::dialog_keys::{Control, DialogKey, DialogKeys};
 use crate::palette::Palette;
 use crate::room_share_model::{
     Connection, Lifetime, PERSON_ROLES, ShareModel, ShareRole, Widget, remaining,
 };
-use crate::semantics::{Annotated, AxAction, Role, Semantics};
+use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
 use crate::tips::Tipped;
 
 /// How long one call of the dialog may take.
 const SHARE_LIMIT: Duration = Duration::from_secs(10);
-
-/// What the status bar says for Share Project… on a local project (behaviour 37).
-pub const SHARE_NEEDS_REMOTE: &str =
-    "Sharing needs a project opened from a host (File › Remote Development…)";
 
 /// The open Share dialog.
 pub(crate) struct ShareDialog {
     /// What it shows; the link made last lives only here.
     pub model: ShareModel,
     focus: FocusHandle,
+    keys: DialogKeys,
     /// A call is under way; buttons wait.
     busy: bool,
     /// What a link carries of the host, once worked out (`SPEC-0323` v7 behaviour 44).
@@ -60,29 +60,81 @@ fn reason(e: &RpcError) -> String {
     e.message.clone()
 }
 
-/// What the driver and the window tests see of a dialog button (`SPEC-0319` behaviour 44).
-fn button_semantics(id: &str, label: &str) -> Semantics {
-    Semantics::new(Role::Button)
-        .name(label)
-        .test_id(id)
-        .action(AxAction::Click)
+fn role_id(role: ShareRole) -> &'static str {
+    match role {
+        ShareRole::Viewer => "room-share-role-viewer",
+        ShareRole::Editor => "room-share-role-editor",
+    }
 }
 
-/// A button of the dialog, annotated with its test id.
-fn button(id: &'static str, label: impl Into<String>, primary: bool) -> gpui::Stateful<gpui::Div> {
-    let label = label.into();
-    let semantics = button_semantics(id, &label);
-    crate::metrics::button(id, label, primary)
-        .relative()
-        .semantics(semantics)
+fn life_id(life: Lifetime) -> &'static str {
+    match life {
+        Lifetime::Hour => "room-share-life-hour",
+        Lifetime::Day => "room-share-life-day",
+        Lifetime::Week => "room-share-life-week",
+        Lifetime::Month => "room-share-life-month",
+    }
 }
 
-/// A button whose test id carries a key (a row's id).
-fn row_button(name: String, label: &'static str, primary: bool) -> gpui::Stateful<gpui::Div> {
-    let semantics = button_semantics(&name, label);
-    crate::metrics::button(gpui::SharedString::from(name), label, primary)
-        .relative()
-        .semantics(semantics)
+/// The controls as they are seen, for the keyboard (`SPEC-0323` v28 behaviour 105).
+fn controls(m: &ShareModel) -> Vec<Control> {
+    let mut ids: Vec<String> = Vec::new();
+    let mut raises = std::collections::BTreeSet::new();
+    let room = m.room_name().is_some();
+    match m.local.as_ref().map(|l| l.at.is_some()) {
+        // A project of this computer (v29 behaviour 107).
+        Some(true) => ids.extend(["room-share-invite", "room-share-stop"].map(str::to_owned)),
+        Some(false) => ids.push("room-share-project".into()),
+        None if m.known() && !room => ids.push("room-share-start".into()),
+        None => {}
+    }
+    if m.offers_links() {
+        ids.extend(ShareRole::ALL.map(|r| role_id(r).to_owned()));
+        ids.extend(Lifetime::ALL.map(|l| life_id(l).to_owned()));
+        ids.push("room-share-create".into());
+        ids.extend(m.fresh().map(|_| "room-share-copy".to_owned()));
+        let links = m.links().iter();
+        ids.extend(links.map(|l| format!("room-share-revoke-{}", l.id)));
+    }
+    for person in m.people().iter().filter(|_| room) {
+        let Some(id) = person.id.as_deref() else {
+            continue;
+        };
+        let key = m.row_key(id);
+        if person.role_changes() {
+            for (role, _) in PERSON_ROLES {
+                let press = format!("room-share-person-{role}-{key}");
+                if m.raises(id, role) {
+                    raises.insert(press.clone());
+                }
+                ids.push(press);
+            }
+        }
+        if person.removable && m.confirming() == Some(id) {
+            ids.push(format!("room-share-remove-yes-{key}"));
+            ids.push(format!("room-share-remove-keep-{key}"));
+        } else if person.removable {
+            ids.push(format!("room-share-remove-{key}"));
+        }
+        if person.role_changes() && m.asking_runner() == Some(id) {
+            raises.insert(format!("room-share-runner-yes-{key}"));
+            ids.push(format!("room-share-runner-yes-{key}"));
+            ids.push(format!("room-share-runner-no-{key}"));
+        }
+    }
+    if room {
+        ids.push("room-share-history".into());
+    }
+    ids.push("room-share-close".into());
+    // On this computer more rights are the person's to give (v29 behaviour 111); agents have the calls
+    // of a host's room.
+    let reserved = |id: &String| m.local.is_some() && raises.contains(id);
+    ids.into_iter()
+        .map(|id| {
+            let decides = reserved(&id);
+            Control::button(id).decides(decides)
+        })
+        .collect()
 }
 
 impl WorkbenchView {
@@ -93,8 +145,14 @@ impl WorkbenchView {
 
     /// File › Share Project…, the Share button and the room widget (behaviour 37).
     pub fn open_share_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A guest is being let in: that dialog stays, or its question would be declined.
+        if self.guest_dialog_open() {
+            return;
+        }
+        let local = self.local_share();
         let Some(r) = self.remote_project.as_mut() else {
-            self.status = Some(SHARE_NEEDS_REMOTE.into());
+            // A window without a backend, so without a project to share (behaviour 37).
+            self.status = Some(t!("share-needs-project"));
             cx.notify();
             return;
         };
@@ -104,18 +162,23 @@ impl WorkbenchView {
             .unwrap_or_default();
         let opened = r.room.share.is_none();
         if opened {
+            let mut model = ShareModel::new(&own);
+            model.local = local.clone();
             r.room.share = Some(ShareDialog {
-                model: ShareModel::new(&own),
+                model,
                 focus: cx.focus_handle(),
+                keys: DialogKeys::default(),
                 busy: false,
                 origin: None,
             });
         }
-        if let Some(d) = &r.room.share {
-            window.focus(&d.focus);
-        }
         if opened {
-            self.share_find_origin(cx);
+            if let Some(d) = &r.room.share {
+                window.focus(&d.focus, cx);
+            }
+            if local.is_none() {
+                self.share_find_origin(cx);
+            }
         }
         self.share_refresh(cx);
         cx.notify();
@@ -132,6 +195,13 @@ impl WorkbenchView {
 
     fn share_mut(&mut self) -> Option<&mut ShareDialog> {
         self.remote_project.as_mut()?.room.share.as_mut()
+    }
+
+    /// Shows why the last change failed; `None` after one that worked.
+    pub(super) fn share_failed(&mut self, why: Option<String>) {
+        if let Some(d) = self.share_mut() {
+            d.model.error = why;
+        }
     }
 
     /// Calls `method` on the backend in the background, then `then` with the answer while the
@@ -176,6 +246,13 @@ impl WorkbenchView {
             return;
         }
         let live = r.live.clone();
+        // The window's own backend has a room only while it is shared.
+        if self.local_share().is_some_and(|l| l.at.is_none()) {
+            if let Some(d) = self.share_mut() {
+                d.model.set_no_room();
+            }
+            return;
+        }
         let task = cx.background_executor().spawn(async move {
             let own = live.try_with(|l| l.session_ref().info.client.clone());
             let status = live.host_call("room.status", json!({}), SHARE_LIMIT);
@@ -353,6 +430,9 @@ impl WorkbenchView {
         let Some(person) = self.share_mut().and_then(|d| d.model.confirm_remove(id)) else {
             return;
         };
+        if self.shares_locally() {
+            return self.share_local_remove(&person, cx);
+        }
         self.share_call(
             "room.remove",
             json!({ "person": person }),
@@ -392,6 +472,9 @@ impl WorkbenchView {
 
     /// Asks the host, which decides; the dialog then shows the role the host says.
     fn share_set_role(&mut self, person: &str, role: &'static str, cx: &mut Context<Self>) {
+        if self.shares_locally() {
+            return self.share_local_role(person, role, cx);
+        }
         self.share_call(
             "room.set_role",
             json!({ "person": person, "role": role }),
@@ -406,9 +489,101 @@ impl WorkbenchView {
     }
 
     fn share_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if event.keystroke.key == "escape" {
-            self.close_share_dialog(window, cx);
-            cx.stop_propagation();
+        self.sync_share_keys(window, cx);
+        let Some(d) = self.share_mut() else {
+            return;
+        };
+        let controls = controls(&d.model);
+        match d.keys.key(event, &controls, window, cx) {
+            DialogKey::Pass => return,
+            DialogKey::Taken => {}
+            DialogKey::Refused => self.status = Some(NOT_FROM_KEYBOARD.into()),
+            DialogKey::Close => self.close_share_dialog(window, cx),
+            DialogKey::Press(id) => self.share_press(&id, window, cx),
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    /// Follows the dialog with the keyboard focus (v28 behaviour 105): the refusing answer when a
+    /// question opens, back to the control that asked when it is refused, else *Close*.
+    pub(super) fn sync_share_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.share_model().is_none() {
+            return;
+        }
+        let local = self.local_share();
+        let Some(d) = self.share_mut() else {
+            return;
+        };
+        d.model.local = local;
+        let m = &d.model;
+        let all = controls(m);
+        let back = d.keys.focused().and_then(|f| {
+            let removal = f.strip_prefix("room-share-remove-keep-");
+            let runner = f.strip_prefix("room-share-runner-no-");
+            removal
+                .map(|k| format!("room-share-remove-{k}"))
+                .or(runner.map(|k| format!("room-share-person-runner-{k}")))
+        });
+        let (stage, first) = match (
+            m.confirming().map(|i| m.row_key(i)),
+            m.asking_runner().map(|i| m.row_key(i)),
+        ) {
+            (Some(k), _) => (format!("remove {k}"), format!("room-share-remove-keep-{k}")),
+            (None, Some(k)) => (format!("runner {k}"), format!("room-share-runner-no-{k}")),
+            (None, None) => (String::new(), back.unwrap_or_default()),
+        };
+        let asks = !stage.is_empty();
+        let first = match all.iter().any(|x| x.id == first) {
+            true => first,
+            false => "room-share-close".to_owned(),
+        };
+        d.keys.sync(&stage, asks, &all, &first, window, cx);
+    }
+
+    /// Presses the control `id`: what a click on it and a key do.
+    fn share_press(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(rest) = id.strip_prefix("room-share-") else {
+            return;
+        };
+        match rest {
+            "start" => return self.share_start_room(cx),
+            "project" => {
+                self.close_share_dialog(window, cx);
+                return self.open_guest_dialog(window, cx);
+            }
+            "invite" => return self.share_invite(window, cx),
+            "stop" => return self.share_stop(cx),
+            "create" => return self.share_create_link(cx),
+            "copy" => return self.share_copy(cx),
+            "history" => return self.open_room_history(window, cx),
+            "close" => return self.close_share_dialog(window, cx),
+            _ => {}
+        }
+        if let Some(role) = ShareRole::ALL.into_iter().find(|r| role_id(*r) == id) {
+            return self.share_choose_role(role, cx);
+        }
+        if let Some(life) = Lifetime::ALL.into_iter().find(|l| life_id(*l) == id) {
+            return self.share_choose_lifetime(life, cx);
+        }
+        if let Some(link) = rest.strip_prefix("revoke-") {
+            return self.share_revoke(link.to_owned(), cx);
+        }
+        if rest.starts_with("remove-keep-") || rest.starts_with("runner-no-") {
+            return self.share_keep(cx);
+        }
+        let person = |key: &str| self.share_model()?.person_at(key);
+        if let Some(who) = rest.strip_prefix("remove-yes-").and_then(person) {
+            self.share_confirm_remove(&who, cx);
+        } else if let Some(who) = rest.strip_prefix("remove-").and_then(person) {
+            self.share_ask_remove(&who, cx);
+        } else if let Some(who) = rest.strip_prefix("runner-yes-").and_then(person) {
+            self.share_confirm_runner(&who, cx);
+        } else if let Some((role, who)) = PERSON_ROLES.into_iter().find_map(|(role, _)| {
+            let key = rest.strip_prefix("person-")?.strip_prefix(role)?;
+            Some((role, person(key.strip_prefix('-')?)?))
+        }) {
+            self.share_choose_person_role(&who, role, cx);
         }
     }
 
@@ -484,6 +659,36 @@ impl WorkbenchView {
         let p = Palette::current();
         let now = unix_ms();
         let host = r.live.host();
+        let title = match m.local {
+            Some(_) => t!("share-of", project = r.live.folder().as_str()),
+            None => format!("Share {} on {host}", r.live.folder()),
+        };
+        let decide: Vec<String> = (controls(m).into_iter())
+            .filter(|x| x.decides)
+            .map(|x| x.id)
+            .collect();
+        // Drawn with its frame of the focus; a click and a key press the same.
+        let button = |id: &str, label: &str, primary: bool| {
+            let pressed = id.to_owned();
+            let element = gpui::SharedString::from(id.to_owned());
+            let control = crate::metrics::button(element, label.to_owned(), primary)
+                .relative()
+                .semantics(
+                    Semantics::new(Role::Button)
+                        .name(label)
+                        .test_id(id)
+                        .focused(d.keys.focused() == Some(id))
+                        .effects(&[match decide.iter().any(|x| x == id) {
+                            true => Effect::Trust,
+                            false => Effect::None,
+                        }])
+                        .action(AxAction::Click),
+                )
+                .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                    this.share_press(&pressed, window, cx)
+                }));
+            d.keys.framed(id, control)
+        };
         let mut body = div()
             .id("room-share-dialog")
             .track_focus(&d.focus)
@@ -499,14 +704,16 @@ impl WorkbenchView {
             .border_color(c(p.separator))
             .rounded(px(8.))
             .shadow_lg()
-            .child(
-                div()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(format!("Share {} on {host}", r.live.folder())),
-            )
+            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(title))
             .child(
                 div()
                     .id("room-share-summary")
+                    .relative()
+                    .semantics(
+                        Semantics::new(Role::Label)
+                            .name(m.summary())
+                            .test_id("room-share-summary"),
+                    )
                     .text_color(c(p.ui_muted))
                     .child(m.summary()),
             )
@@ -518,29 +725,59 @@ impl WorkbenchView {
                         .child(e),
                 )
             });
-        if m.known() && m.room_name().is_none() {
+        if let Some(local) = &m.local {
+            let line = |id: &'static str, text: String, color| {
+                div()
+                    .id(id)
+                    .relative()
+                    .semantics(Semantics::new(Role::Label).name(text.clone()).test_id(id))
+                    .text_color(c(color))
+                    .child(text)
+            };
+            body = body
+                .child(line(
+                    "room-share-guest-can",
+                    t!("share-guest-can"),
+                    p.ui_text,
+                ))
+                .child(line("room-share-saves", t!("share-saves"), p.ui_muted));
+            let mut row = div().flex().gap_2();
+            if local.at.is_none() {
+                row = row.child(button(
+                    "room-share-project",
+                    &t!("share-this-project"),
+                    true,
+                ));
+            } else {
+                let invite = match local.waiting {
+                    true => t!("share-compare"),
+                    false => t!("share-invite"),
+                };
+                row = row
+                    .child(button("room-share-invite", &invite, true))
+                    .child(button("room-share-stop", &t!("share-stop"), false));
+            }
+            if local.waiting {
+                let text = t!("share-waiting");
+                body = body.child(line("room-share-waiting", text, p.ui_text));
+            }
+            body = body.child(row);
+        } else if m.known() && m.room_name().is_none() {
             body = body.child(
-                div().flex().child(
-                    button("room-share-start", "Start Room", true)
-                        .on_click(cx.listener(|this, _, _, cx| this.share_start_room(cx))),
-                ),
+                div()
+                    .flex()
+                    .child(button("room-share-start", "Start Room", true)),
             );
         }
-        if m.is_admin() {
+        if m.offers_links() {
             let mut roles = div()
                 .flex()
                 .items_center()
                 .gap_1()
                 .child(div().w(px(70.)).text_color(c(p.ui_muted)).child("Role"));
             for role in ShareRole::ALL {
-                let id = match role {
-                    ShareRole::Viewer => "room-share-role-viewer",
-                    ShareRole::Editor => "room-share-role-editor",
-                };
-                roles =
-                    roles.child(button(id, role.label(), m.choice_role == role).on_click(
-                        cx.listener(move |this, _, _, cx| this.share_choose_role(role, cx)),
-                    ));
+                let on = m.choice_role == role;
+                roles = roles.child(button(role_id(role), role.label(), on));
             }
             let mut lives = div().flex().items_center().gap_1().child(
                 div()
@@ -549,15 +786,8 @@ impl WorkbenchView {
                     .child("Works for"),
             );
             for life in Lifetime::ALL {
-                let id = match life {
-                    Lifetime::Hour => "room-share-life-hour",
-                    Lifetime::Day => "room-share-life-day",
-                    Lifetime::Week => "room-share-life-week",
-                    Lifetime::Month => "room-share-life-month",
-                };
-                lives = lives.child(button(id, life.label(), m.choice_life == life).on_click(
-                    cx.listener(move |this, _, _, cx| this.share_choose_lifetime(life, cx)),
-                ));
+                let on = m.choice_life == life;
+                lives = lives.child(button(life_id(life), life.label(), on));
             }
             body = body
                 .child(
@@ -568,12 +798,11 @@ impl WorkbenchView {
                 )
                 .child(roles)
                 .child(lives)
-                .child(
-                    div().flex().child(
-                        button("room-share-create", "Create Link", m.fresh().is_none())
-                            .on_click(cx.listener(|this, _, _, cx| this.share_create_link(cx))),
-                    ),
-                );
+                .child(div().flex().child(button(
+                    "room-share-create",
+                    "Create Link",
+                    m.fresh().is_none(),
+                )));
             if let Some(f) = m.fresh() {
                 body = body
                     .child(
@@ -592,10 +821,7 @@ impl WorkbenchView {
                                     .text_xs()
                                     .child(f.link.clone()),
                             )
-                            .child(
-                                button("room-share-copy", "Copy", true)
-                                    .on_click(cx.listener(|this, _, _, cx| this.share_copy(cx))),
-                            ),
+                            .child(button("room-share-copy", "Copy", true)),
                     )
                     .child(div().text_xs().text_color(c(p.ui_muted)).child(format!(
                         "{} link, {}. Shown only now. Whoever gets it also needs an account on {host} or a paired device of it.",
@@ -622,7 +848,6 @@ impl WorkbenchView {
                 body = body.child(div().text_color(c(p.ui_dim)).child("No link works now"));
             }
             for l in m.links() {
-                let id = l.id.clone();
                 body = body.child(
                     div()
                         .flex()
@@ -633,12 +858,11 @@ impl WorkbenchView {
                             l.role,
                             remaining(l.expires, now)
                         )))
-                        .child(
-                            row_button(format!("room-share-revoke-{}", l.id), "Revoke", false)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.share_revoke(id.clone(), cx)
-                                })),
-                        ),
+                        .child(button(
+                            &format!("room-share-revoke-{}", l.id),
+                            "Revoke",
+                            false,
+                        )),
                 );
             }
         }
@@ -649,6 +873,9 @@ impl WorkbenchView {
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child("People"),
             );
+            if m.local.is_some() && m.people().iter().all(|x| x.you) {
+                body = body.child(div().text_color(c(p.ui_dim)).child(t!("share-empty")));
+            }
             for person in m.people() {
                 let mut row = div().flex().items_center().gap_2().h(px(26.)).child(
                     div()
@@ -667,58 +894,48 @@ impl WorkbenchView {
                         .flex()
                         .items_center(),
                 );
-                if let (true, Some(id)) = (person.role_changes(), &person.id) {
-                    let key = crate::room_share_model::key_of(id);
+                let key = person.id.as_deref().map(|i| m.row_key(i));
+                let key = key.unwrap_or_default();
+                if person.role_changes() {
                     for (role, label) in PERSON_ROLES {
-                        let id = id.clone();
-                        row = row.child(
-                            row_button(
-                                format!("room-share-person-{role}-{key}"),
-                                label,
-                                person.role == role,
-                            )
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| this.share_choose_person_role(&id, role, cx),
-                            )),
-                        );
+                        let id = format!("room-share-person-{role}-{key}");
+                        row = row.child(button(&id, label, person.role == role));
                     }
                 }
-                let asks = person
-                    .id
-                    .clone()
-                    .filter(|i| person.role_changes() && m.asking_runner() == Some(i.as_str()));
-                if let (true, Some(id)) = (person.removable, person.id.clone()) {
-                    let key = crate::room_share_model::key_of(&id);
-                    if m.confirming() == Some(id.as_str()) {
-                        let confirm = id.clone();
-                        row = row
+                let asked = |id: Option<&str>| id.is_some() && id == person.id.as_deref();
+                let asks_remove = person.removable && asked(m.confirming());
+                if person.removable && !asks_remove {
+                    let id = format!("room-share-remove-{key}");
+                    row = row.child(button(&id, "Remove", false));
+                }
+                body = body.child(row);
+                // The question has a line of its own, as Runner's: the name stays in view.
+                if asks_remove {
+                    body = body.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
                             .child(
                                 div()
+                                    .flex_1()
+                                    .min_w_0()
                                     .text_color(c(p.error_text))
                                     .child(format!("Remove {}?", person.name)),
                             )
-                            .child(
-                                row_button(format!("room-share-remove-yes-{key}"), "Remove", true)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.share_confirm_remove(&confirm, cx)
-                                    })),
-                            )
-                            .child(
-                                row_button(format!("room-share-remove-keep-{key}"), "Keep", false)
-                                    .on_click(cx.listener(|this, _, _, cx| this.share_keep(cx))),
-                            );
-                    } else {
-                        row = row.child(
-                            row_button(format!("room-share-remove-{key}"), "Remove", false)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.share_ask_remove(&id, cx)
-                                })),
-                        );
-                    }
+                            .child(button(
+                                &format!("room-share-remove-yes-{key}"),
+                                "Remove",
+                                false,
+                            ))
+                            .child(button(
+                                &format!("room-share-remove-keep-{key}"),
+                                "Keep",
+                                true,
+                            )),
+                    );
                 }
-                body = body.child(row);
-                if let Some(id) = asks {
-                    let key = crate::room_share_model::key_of(&id);
+                if person.role_changes() && asked(m.asking_runner()) {
                     body = body.child(
                         div()
                             .flex()
@@ -730,37 +947,38 @@ impl WorkbenchView {
                                     .flex_1()
                                     .min_w_0()
                                     .text_color(c(p.error_text))
-                                    .child(runner_warning(&person.name, &host)),
+                                    .child(match m.local {
+                                        Some(_) => {
+                                            t!("share-runner-warning", name = person.name.as_str())
+                                        }
+                                        None => runner_warning(&person.name, &host),
+                                    }),
                             )
-                            .child(
-                                row_button(
-                                    format!("room-share-runner-yes-{key}"),
-                                    "Make Runner",
-                                    false,
-                                )
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| this.share_confirm_runner(&id, cx),
-                                )),
-                            )
-                            .child(
-                                row_button(format!("room-share-runner-no-{key}"), "Cancel", true)
-                                    .on_click(cx.listener(|this, _, _, cx| this.share_keep(cx))),
-                            ),
+                            .child(button(
+                                &format!("room-share-runner-yes-{key}"),
+                                "Make Runner",
+                                false,
+                            ))
+                            .child(button(
+                                &format!("room-share-runner-no-{key}"),
+                                "Cancel",
+                                true,
+                            )),
                     );
                 }
             }
         }
         // The room's history, reachable from the room widget's dialog (v9 behaviour 61).
-        let history = m.room_name().is_some().then(|| {
-            button("room-share-history", "History", false)
-                .on_click(cx.listener(|this, _, window, cx| this.open_room_history(window, cx)))
-        });
-        body =
-            body.child(div().flex().children(history).child(div().flex_1()).child(
-                button("room-share-close", "Close", false).on_click(
-                    cx.listener(|this, _, window, cx| this.close_share_dialog(window, cx)),
-                ),
-            ));
+        let history = m.room_name().is_some();
+        let history = history.then(|| button("room-share-history", "History", false));
+        let close = button("room-share-close", "Close", false);
+        body = body.child(
+            div()
+                .flex()
+                .children(history)
+                .child(div().flex_1())
+                .child(close),
+        );
         Some(body.into_any_element())
     }
 }

@@ -26,6 +26,12 @@ struct Script {
     mark: Mutex<String>,
     /// How long a prompt takes, in milliseconds.
     slow: AtomicU64,
+    /// The agents the host lists instead of its two.
+    hosted: Mutex<Option<Value>>,
+    /// The agent's last message now.
+    message: Mutex<Option<String>>,
+    /// How often an agent was read.
+    reads: AtomicU64,
 }
 
 impl Script {
@@ -41,7 +47,15 @@ impl McpBridge for Bridge {
         Ok(json!([]))
     }
     fn call(&self, _: &Path, tool: &str, a: Value) -> Result<Value, String> {
+        if tool == "agent_host_read" {
+            self.0.reads.fetch_add(1, Ordering::SeqCst);
+            if let Some(text) = &*self.0.message.lock().unwrap() {
+                return Ok(json!({"entries": [{"seq": 4, "kind": "message", "text": text}]}));
+            }
+        }
+        let hosted = self.0.hosted.lock().unwrap().clone();
         Ok(match tool {
+            "agent_host_list" if hosted.is_some() => json!({"agents": [], "hosted": hosted}),
             "agent_host_list" => json!({
                 "agents": [{"id": "claude", "name": "Claude Code"}],
                 "hosted": [
@@ -247,4 +261,49 @@ fn ak67_changes_come_per_file_without_edit_and_a_started_agent_gets_its_task() {
     let started = p.project.start_agent("claude".into(), "fix it".into());
     assert_eq!(started.unwrap(), OrderOutcome::Done { agent: "a3".into() });
     assert_eq!(p.script.ran(), ["start", r#"prompt "a3" "fix it""#]);
+}
+
+#[test]
+fn ak69_an_agent_started_elsewhere_is_listed_without_its_words() {
+    let p = opened(&[View, Agents]);
+    *p.script.hosted.lock().unwrap() = Some(json!([
+        {"id": "a1", "agent": "claude", "status": "Needs approval", "turns": 2, "output_seq": 4,
+         "steerable": false, "detail": "Started elsewhere", "status_sentence": null,
+         "title": null, "pending_approvals": 1},
+        {"id": "a2", "agent": "claude", "status": "Ready", "turns": 2, "output_seq": 4,
+         "steerable": false, "detail": "Started elsewhere", "pending_approvals": 0},
+    ]));
+    let o = p.project.agents().unwrap();
+    let states: Vec<_> = o.agents.iter().map(|a| a.state).collect();
+    assert_eq!(states, [AgentState::Working, AgentState::Ready]);
+    for a in &o.agents {
+        assert_eq!((a.last_message.as_deref(), a.waiting_requests), (None, 0));
+        assert_eq!(a.sentence, "Started elsewhere");
+    }
+    assert_eq!(p.script.reads.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn ak69_the_last_message_of_a_working_agent_is_read_again() {
+    let p = opened(&[View, Agents]);
+    let list = |status: &str| {
+        *p.script.hosted.lock().unwrap() = Some(json!([
+            {"id": "a1", "agent": "claude", "status": status, "turns": 1, "output_seq": 4,
+             "steerable": true, "pending_approvals": 0},
+        ]));
+    };
+    let say = |text: &str| *p.script.message.lock().unwrap() = Some(text.to_owned());
+    let last = || p.project.agents().unwrap().agents[0].last_message.clone();
+    list("Working");
+    say("I will");
+    assert_eq!(last().as_deref(), Some("I will"));
+    // The message goes on under the same number.
+    say("I will fix the");
+    assert_eq!(last().as_deref(), Some("I will fix the"));
+    list("Ready");
+    say("I will fix the test.");
+    assert_eq!(last().as_deref(), Some("I will fix the test."));
+    let reads = p.script.reads.load(Ordering::SeqCst);
+    assert_eq!(last().as_deref(), Some("I will fix the test."));
+    assert_eq!(p.script.reads.load(Ordering::SeqCst), reads, "read once");
 }

@@ -72,7 +72,7 @@ fn active(
 }
 
 fn click(name: &str, cx: &mut VisualTestContext) {
-    cx.update(|window, cx| window.draw(cx).clear());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
     let r =
         ferris_idea_workbench::hit_targets::get(name).unwrap_or_else(|| panic!("{name} is drawn"));
     let at = gpui::point(px(r.x + r.w / 2.), px(r.y + r.h / 2.));

@@ -626,7 +626,7 @@ impl WorkbenchView {
         // Drawn above the editor, not clipped by the bar (anchored under it).
         gpui::deferred(
             gpui::anchored()
-                .anchor(gpui::Corner::TopLeft)
+                .anchor(gpui::Anchor::TopLeft)
                 .offset(gpui::point(left, px(HEADER_HEIGHT)))
                 .snap_to_window()
                 .child(
@@ -766,7 +766,7 @@ impl WorkbenchView {
                     return;
                 };
                 let target = if in_replace { bar.query.clone() } else { field };
-                window.focus(&target.read(cx).focus());
+                window.focus(&target.read(cx).focus(), cx);
             }
             "escape" if plain && self.find.as_ref().is_some_and(|b| b.menu.is_some()) => {
                 if let Some(b) = self.find.as_mut() {

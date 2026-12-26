@@ -1,6 +1,23 @@
 # SPEC-0368: Claude with the person's own plan through their installed Claude Code
 
-- **Version:** 2.8 · **Date:** 2026-12-21 (v2.8: the window's agent host takes the
+- **Version:** 2.14 · **Date:** 2026-12-25 (v2.14, hand test 223: the refusal of one more plan
+  session has its **Show** wherever it appears; a turn's figures are the turn's own, since
+  `modelUsage` adds up over the process; after Don't allow Claude Code is told that the person
+  decided, and the rights tool names no file; open points 5 and 7 closed; behaviours 20, 22, 29, 32,
+  AK-16, AK-39, AK-40) · 2026-12-24 (v2.13, hand test 223: without a chosen model the
+  Model control says "Default"; behaviour 30, AK-22) · 2026-12-24 (v2.12, hand test 223: the session shows the last turn's
+  use, its estimate and the plan's limits above the status line, and says so when nothing was
+  reported; behaviour 29, AK-38) · 2026-12-23 (v2.11: without the edit right the Mode list says at once
+  that Edits without asking is not possible and what holds in this session, instead of asking first
+  and refusing after; behaviour 19a, AK-37) · 2026-12-23 (v2.10, hand test 223: without the edit right an agent
+  session in Asks before changes asks the person about every single change instead of having no way
+  to change a file; where Claude Code could change a file without a question the edit tools stay
+  off and the window says why; behaviours 19, 19a, 20, 22, 23, 27, 30, 33, S7, AK-35–AK-37, D5) ·
+  2026-12-23 (v2.9, hand test 223: Claude Code's temporary files lie
+  in the session folder, behaviour 13; a stored token's entry is named
+  `claude-agent-sign-in-token`, since the vault takes no blanks, behaviour 39a; a failed start says
+  Claude Code's last line, and **Restart session** starts the Claude Agent again, behaviour 33) ·
+  2026-12-21 (v2.8: the window's agent host takes the
   `_ferris-idea/model` notification of its own session and the session's Model control shows the
   model used, in the warning style with its reason when it is not the one chosen; behaviour 30,
   AK-22) · 2026-12-14 (v2.7: Connect… in Settings opens the sheet over
@@ -123,7 +140,8 @@ plan through Claude Code (behaviour 14).
    Claude Code installed on this computer, signed in with your own Claude account. Use counts
    against your plan's limits, which Anthropic sets and may change. Ferris IDEA never sees your
    sign-in." The first switch to the plan shows this sentence once in a confirmation ("Use my
-   Claude plan" / "Keep the API key"); the answer is remembered. [DOC]
+   Claude plan" / "Keep the API key"); the answer is remembered. By keyboard Keep the API key has
+   the keys first, ← and → choose, Enter or Space answers, Escape keeps the API key. [DOC]
    **v2.5: One line per feature, one next step.** The status block has a headline about Claude
    Code, then one line for **Chat** and one for **Claude Agent**, then the sentence above and a
    **Details** disclosure (the program's path, the version, "newer than tested", **Check again**).
@@ -280,6 +298,9 @@ plan through Claude Code (behaviour 14).
       folder selects another configuration and sign-in, and Claude Code creates a configuration
       file there. It is passed on unchanged only when Ferris IDEA itself was started with it (the
       person chose it for their Claude Code); the status block then names it. [OBS-0131 R1]
+    - **v2.9:** `CLAUDE_CODE_TMPDIR` is the session folder. Claude Code's default, one folder for all
+      sessions of the account below `/tmp`, is outside the sandbox, and Claude Code ends when it
+      cannot open it. [hand test 223]
 14. **Transport: Claude Code's `stream-json`, ACP as the second way.** A plan session talks to
     Claude Code directly: `claude -p` with `stream-json` on standard input and output, one long-lived
     process per session. The person's ACP adapter (`claude-agent-acp`, **v2:** in versions up to
@@ -358,9 +379,52 @@ plan through Claude Code (behaviour 14).
       `ToolSearch` — and every one the person's rights leave out, so a tool the list does not name
       stays off even if a later version adds it to a default. Every `init` must list no built-in
       tool outside `--tools` (behaviour 27). [OBS-0131 R3, R10]
+    - **v2.10:** `Edit`, `Write` and `NotebookEdit` are also there without the edit right when
+      behaviour 19a says every change is asked. `Bash` needs the run right and, without the edit
+      right, behaviour 19a too: a permission rule could allow a command that changes files.
     - **v2:** `--restricted` is not a way to Ferris IDEA tools only: with `--tools default` it
       removes only `Bash` and `WebFetch` and keeps the file, search, agent and plan tools; only
       `--tools ""` removes every built-in tool. [OBS-0131 R10]
+19a. **v2.10: Changes without the edit right are asked one by one.** The edit right (SPEC-0053
+    `write`) lets agents change files by themselves; without it the person approves each change. An
+    agent session without the right therefore gets Claude Code's edit tools only when nothing but
+    the person can allow a call: all of these hold, else the edit tools and `Bash` stay off.
+    - The project is trusted and the session has Claude Code's tools (not a chat, not safe mode).
+    - No Claude Code configuration of the person's or the project's is loaded (`--restricted`,
+      behaviour 23): its `permissions.allow` rules, hooks and plugins can allow an edit unasked.
+    - No settings of an administrator are present, which Claude Code loads always: a
+      `managed-settings.json` or `managed-settings.d` in Claude Code's system folder
+      (`/Library/Application Support/ClaudeCode`, `/etc/claude-code`), on macOS a managed
+      preference `com.anthropic.claudecode`, and `remote-settings.json` in its configuration
+      folder. Ferris IDEA looks whether they exist; when it cannot tell, they count as present.
+      One file is opened: Claude Code itself writes `remote-settings.json` as `{}` for accounts
+      without managed rules, and an empty object can allow nothing. It counts as absent when it is
+      a regular file of the person's own, not a link, of at most 4 KiB, whose whole text is an
+      empty JSON object; with any key, known or not, unreadable, damaged or of another form it is
+      present. The system's places are not opened and count by being there: only an administrator
+      puts something there, on purpose, so an ordinary computer has none, and rules can follow at
+      any time beside an empty file (`managed-settings.d`). A rule that arrives after the look is
+      caught by behaviours 22 and 27, as where no file was. The window looks, outside the sandbox, and tells the adapter
+      `--ask-edits`; without that argument the adapter keeps the tools off.
+    - The mode is Asks before changes or Plans only. Edits without asking is refused without the
+      edit right, at the start and in the running session, and the mode stays as it was: "Claude
+      can't edit without asking here, because agents don't have the right to change files in this
+      project. It goes on asking you before each change."
+      **v2.11:** The window knows this from the start of the session, so choosing the mode shows
+      the reason at once in place of the question of SPEC-0363 behaviour 37, and the adapter is not
+      asked; the adapter still refuses a switch that comes another way. Where the edit tools are
+      off the second sentence is "It can't change files in this session at all."; when the person
+      granted the right after the start, the reason is "Claude can't edit without asking in this
+      session, because agents didn't have the right to change files when it started. Start a new
+      session to use that mode."
+
+    What stays off is said in the window in one sentence with what helps: with a configuration
+    "Claude can't change files in this session, because your own Claude configuration could allow
+    changes without asking. Start a new session and choose Run without it."; with an
+    administrator's settings "Claude can't change files in this session, because your
+    organisation's Claude settings could allow changes without asking. Start Claude in a terminal
+    from the + menu instead." No right of the person's is changed by any of this, and the
+    sandbox stays as it is. [hand test 223, rule 12, GEN]
 20. **The session bridge.** Ferris IDEA's tools reach a plan session through one MCP server named
     `ferris-idea` in the session's `--mcp-config`: the running Ferris IDEA binary, by absolute
     path, as a stdio server that connects to the project window over a Unix domain socket in the
@@ -380,6 +444,15 @@ plan through Claude Code (behaviour 14).
       "method not found" (-32601) — never with silence, which would hold the session's start —
       and answers `initialize` 2025-11-25. Client name and version from `initialize` go into the
       session log. [OBS-0131 R11]
+    - **v2.10: A right not granted (D5).** The bridge of a hosted session runs inside the sandbox,
+      where it can neither read the person's rights nor ask. Its refusal therefore names no file
+      to edit; it tells Claude Code what works: for a change of a file, its own Edit or Write tool,
+      which asks the person (or, where behaviour 19a keeps those off, why files cannot be changed);
+      for another right, that the project does not give it and nobody was asked.
+    - **v2.14:** The tool `agent_permissions` answers there the rights that hold for Ferris IDEA's
+      own tools in the session and how files can be changed. It names neither the person's file of
+      rights nor the failed reading: the file is kept out of the sandbox on purpose, and there is
+      nothing to repair. [OBS-0131 R14]
 21. **IDE context.** Through the bridge the session has Ferris IDEA's context tools — the active
     editor's selection, open files, diagnostics, symbols, search, Git, run results
     (`editor_selection`, `open_documents`, `file_diagnostics`, `search_in_files`, …). The composer's
@@ -418,6 +491,17 @@ plan through Claude Code (behaviour 14).
       `config` "allowed by Claude Code without asking" (in the warning style, with the reason type
       when given), `user_reject` "not allowed"; another source is shown by its name. The approval
       tool itself is not listed in `init.tools`. [OBS-0131 R3, R9]
+    - **v2.10: Without the edit right** an edit is asked only with a diff that shows it: the file's
+      text before and after, for `NotebookEdit` the cell's. An edit whose diff cannot be made (the
+      text to replace is not in the file, the file is no text), shows no difference or is longer
+      than a card keeps (64 Ki characters a side) is answered deny with that reason and no card.
+      After Allow once the diff is made again; when the file changed meanwhile the answer is deny.
+      An edit inside the workspace that reports success without the person's Allow once ends the
+      session at once with `unasked_change` (behaviour 33).
+    - **v2.14: Don't allow** without a reason is answered deny with a message that says the person
+      chose it, that it is neither a fault nor a missing right, and that Claude Code should not try
+      another way but ask. "Not allowed in Ferris IDEA" stays for a request nobody answered (Stop,
+      the session's end). [OBS-0131 R14]
 
 ### The project's and the person's Claude Code configuration (trust)
 23. **Asked before it runs.** Claude Code in print mode would run a project's hooks and MCP servers
@@ -460,6 +544,11 @@ plan through Claude Code (behaviour 14).
     says so in one line. (v1 also passed `--setting-sources user`; with `--restricted` it is not
     passed, since that option ignores the user settings files anyway.) [SPEC-0278, OBS-0131 R3,
     R10]
+    **v2.10:** Without the edit right (behaviour 19a) the card adds "Choose Run without it to let
+    Claude change files: it asks you before each change. With a configuration it can't change
+    files, because its rules could allow changes without asking.", and a remembered answer that
+    uses a configuration is asked again at the next start, since nothing else leads back to it. A
+    chat and safe mode are not asked again.
 25. Only the person answers the question of behaviour 23 (`Effect::Trust`); MCP shows its state
     (behaviour 36). [ADR-0031]
 
@@ -524,7 +613,9 @@ plan through Claude Code (behaviour 14).
     example `ANTHROPIC_API_KEY`), unless the person chose Continue for this session under
     `not_a_plan`. A failed check sends the interrupt request at once and ends the process before
     any tool runs; approvals asked before the check passed are denied (behaviour 22). [GEN, rule
-    12, OBS-0131 R1, R3]
+    12, OBS-0131 R1, R3] **v2.10:** Without the edit right an `init` or a `status` that reports
+    `acceptEdits`, and a `status` that reports a mode without questions with any right, ends the
+    process at once with `unasked_change`.
 28. **Prompts.** Each prompt is one line `{"type":"user","message":{"role":"user","content":[…]}}`
     on standard input, chips as text after it; the queue of SPEC-0363 behaviours 49–52 applies.
     **v2:** Right after the start, before the first prompt, Ferris IDEA sends the control request
@@ -561,6 +652,35 @@ plan through Claude Code (behaviour 14).
       of the weekly limit used, resets Mon 14:00"), each window of `unifiedWindows` as a row in
       the details; `isUsingOverage` true as "using extra usage". Only `allowed_warning` and
       `seven_day` were observed; the other values are expected, not seen. [OBS-0131 R5]
+    - **v2.12: Shown in the window.** A plan session hosted as an ACP agent (behaviour 14) sends the
+      ACP extension notification `_ferris-idea/usage` when a turn ends, also a failed or stopped
+      one, before the turn's answer: `sessionId`; `models`, per model `model`, `input_tokens`
+      (with the cache's), `cached_tokens` (read from the cache), `output_tokens`, `cost_micros`
+      (the estimate in millionths of a US dollar) and `billed`; `limits`, per window its name as
+      reported (`window`), `status`, `used_percent` and `resets_at` (Unix seconds); and
+      `extra_usage`. A figure Claude Code did not report is left out, never sent as 0. The host
+      takes the notification of its agent's own session only, at most 8 models and 8 windows,
+      names without control codes and at most 60 characters. Above the status line the session
+      shows, without anything to open: for the last ended turn one line per model ("Turn 3 ·
+      claude-sonnet-5-5 · 12,345 tokens in (10,000 from the cache) · 512 out · about $0.0123 at
+      API prices"), then once "An estimate. Your plan is not billed per token." (left out when
+      the session is billed or nothing was estimated), and one line per limit window ("Weekly
+      limit: close to the limit · 73 % used · resets Mon 28 Dec, 14:00", local time; every state
+      but "within limits" in the warning style), then "Using extra usage" where reported. For
+      a part that did not come the line says so: "tokens not reported", "Turn 3: Claude Agent
+      reported no usage.", "Claude Agent has not reported your plan's limits." Limits stay from
+      the latest report and carry its time once a later turn brought none ("as of 13:05").
+      Before the first turn ends nothing is shown. The estimate no longer appears among the
+      thoughts. `agent_host_list` answers the same as `reported_use`. An error card names a
+      limit's reset time as date and time in UTC, never as a number of seconds. [GEN, hand
+      test 223]
+    - **v2.14: The turn's own use.** `result.modelUsage` adds up over Claude Code's process. The
+      adapter takes the last counts of the same process off, per model and figure, before anything
+      is shown or recorded, so the session's lines, the history (SPEC-0344) and the budget
+      (SPEC-0348) count each use one time. A model whose counts did not change was not used and is
+      left out; a turn in which none changed has no price. A figure unknown in either count stays
+      unknown; a count smaller than before starts anew, as does a new process. A `result` without
+      `modelUsage` is taken as before. [OBS-0131 R14]
 30. **Model and mode.** **v2:** The session header shows the model **actually used** — from the
     latest `assistant.message.model`, and at a turn's end the keys of `result.modelUsage` — not
     `init.model`: in Plans only mode Claude Code 2.1.334 answered with Sonnet although Haiku was
@@ -581,7 +701,8 @@ plan through Claude Code (behaviour 14).
     resolved model name; it applies from the next turn) and `set_permission_mode` (answered with
     the mode, followed by a `status` with it); no restart. A refused request or an error answer
     keeps the old value and says so in the session. Only the modes of behaviour 15 can be chosen.
-    [GEN, OBS-0131 R6, R8]
+    **v2.13:** An agent that reports an empty id as its current model has none chosen: the control
+    reads "Model: Default" until the header above names the model used. [GEN, OBS-0131 R6, R8]
 31. **Name and look.** The session kind is named **Claude Agent**, with the subtitle "your Claude
     plan · Claude Code <version>". The window uses Ferris IDEA's own look and icons (ADR-0009): no
     terminal-style surface, no Anthropic logo or mascot, no Claude Code colours. "Claude Code" is
@@ -597,6 +718,11 @@ plan through Claude Code (behaviour 14).
 32. **Concurrent sessions.** At most `ai.claude_plan_max_sessions` plan sessions run at once
     (default 2, 1–4): a plan is meant for one person's use. Starting one more is refused with
     `session_limit`, naming the running ones with **Show**. [DOC]
+    - **v2.14:** The refusal and **Show** stand above the message field whatever the window shows:
+      the chat, an agent session or the start card. Show opens the session switcher with the first
+      running plan session chosen, and the refusal goes. It is a button for the mouse and the first
+      stop of Tab after the message field, pressed with Return or Space (SPEC-0363 behaviour 69);
+      it starts nothing. [GEN, hand test 223]
 
 ### Failures, each with a named reason
 33. Every failure is the session's error card (SPEC-0363) and the settings' status block with one
@@ -607,6 +733,9 @@ plan through Claude Code (behaviour 14).
     an approval card waits for the person is not Claude Code's silence. An ACP-hosted session sends
     it as the extension notification `_ferris-idea/failure` (`sessionId`, `code`, `sentence`,
     `fix`) and as a thought line.
+    **v2.9:** when Claude Code ends before its first answer, the details add the last line it wrote
+    to standard error, with secrets masked. **Restart session** of a Claude Agent starts it as the
+    + menu does, with the tools it had.
 
     | Code | When | Sentence and fix |
     |---|---|---|
@@ -624,6 +753,7 @@ plan through Claude Code (behaviour 14).
     | `protocol_mismatch` | a line that is not JSON, too long, a missing `init`, a forbidden tool, **v2:** approval arguments of another shape | "Claude Code <version> answered in a form Ferris IDEA does not know." · Show log |
     | `no_answer` | no message for 300 s while a turn runs; **v2:** no answer to `initialize` within 10 s | "Claude Code did not answer for 5 minutes." · Stop / Wait; **v2.2:** after the start "Claude Code did not answer after its start." · Retry |
     | `program_exited` | the process ends during a turn | "Claude Code stopped (exit <code>)": the last five log lines · Retry |
+    | `unasked_change` | **v2.10:** Claude Code changed a file, or went to a mode that changes files, without asking (behaviours 22, 27) | "Claude Code may have changed files without asking you, so the session was stopped." · Review the changes, then start a new session |
     | `cancelled` | Stop; **v2:** a `result` `error_during_execution` / `aborted_streaming` | no card; the turn is marked stopped |
 
     **v2:** An authentication failure arrives without a model call as an `assistant` message
@@ -705,7 +835,8 @@ plan through Claude Code (behaviour 14).
     - **S7** No standing or timed approvals (behaviour 22); agents cannot start, prompt or approve
       plan sessions (behaviour 36). **v2:** Calls Claude Code allows by itself are limited to the
       tools the person's agent rights put in `--tools`, and each is marked in the transcript
-      (behaviours 19, 22).
+      (behaviours 19, 22). **v2.10:** Without the edit right a change needs the person's Allow
+      once, every time; where that cannot be ensured there is no edit tool (behaviour 19a).
     - **S8** Account details from `auth status` are dropped on reading (behaviour 11); **v2:** so
       are `credential_expires_at` of `result` and hook output (behaviour 26); prompts and
       answers are never written to logs.
@@ -762,7 +893,7 @@ plan through Claude Code (behaviour 14).
     whose scope allows `process-env` (SPEC-0353 behaviour 8), never a value, with **Use** for each,
     **No token** and **Close**; it names the entry assigned now. Below the list a single-purpose
     paste field adds a token to the vault, since the window has no vault view (SPEC-0353 D10): a
-    **Name** (proposed "Claude Agent sign-in token"), a **Token** password field that shows a dot
+    **Name** (proposed `claude-agent-sign-in-token`, v2.9), a **Token** password field that shows a dot
     per character, is marked secret in the semantic tree and whose typing is reserved for the
     person (`secret`), and **Save to vault**, reserved for the person (`decision`, `trust`). Save
     stores a new entry of kind `token` for this project with the one use `process-env`, created
@@ -926,7 +1057,8 @@ uses a real account.
 - **AK-15** Each code of behaviour 33 is produced by a stand-in answer and shows its sentence and
   fix; nothing falls back to the endpoint (behaviour 33).
 - **AK-16** A third plan session with the default limit is refused with `session_limit`
-  (behaviour 32).
+  (behaviour 32). **v2.14:** The refusal names both running sessions; beside the chat and beside an
+  agent session its Show opens the list of them, by mouse and by keyboard, and nothing starts.
 - **AK-17** Stop sends the interrupt request; a stand-in that ignores it gets SIGINT, then SIGTERM,
   then SIGKILL in the stated times; the next prompt uses `--resume` (behaviour 28). **v2:** A
   stand-in that answers the interrupt as OBS-0131 R6 records (answer, partial `assistant`,
@@ -1017,8 +1149,34 @@ uses a real account.
 - **AK-34 (v2.5)** The + menu names "Claude Agent" with "in this window · your Claude plan" and
   "Claude Code in Terminal…" with "Anthropic's program in a terminal tab", and has no "Sign-in
   Token" item (window test `ai_window::plus_menu_reasons_open_their_fix`) (behaviour 31).
+- **AK-35 (v2.10)** No edit right, Asks before changes, no configuration, a stand-in Claude Code
+  that edits a file: the dock shows the card with the file's diff; Allow once changes the file;
+  Don't allow leaves it unchanged; both with the mouse alone and with the keyboard alone (behaviours
+  19a, 22; window test with the real adapter in its sandbox).
+- **AK-36 (v2.10)** Without the edit right the edit tools and `Bash` are in `--disallowedTools` with
+  either configuration, in safe mode, in a chat and without `--ask-edits`; the configuration card
+  says so, a remembered answer that uses a configuration is asked again, and Use mine leaves the
+  sentence of behaviour 19a in the window. An empty object in `remote-settings.json` counts as
+  absent; one key, damaged, empty, unreadable, a link, a folder and another owner's count as
+  present, and so does an empty object in a system place. The bridge's refusal names no file (behaviours 19, 19a,
+  20, 23).
+- **AK-37 (v2.10)** Without the edit right Edits without asking is refused with its sentence (v2.11:
+  in the list, with the mouse and with the keyboard, with no question and no Switch before; and by
+  the adapter), never reaches Claude Code and the next edit is still asked; a stand-in that reports `acceptEdits` by
+  itself, or an edit without a question, is ended with `unasked_change`; an edit without a diff, or
+  of a file changed while the card waited, is denied (behaviours 19a, 22, 27, 33).
 - **AK-26 (v2)** A chat from the chat item starts the stand-in with `--permission-mode manual` and
   `--tools ""`, and its bridge lists only tools of effect None (behaviour 18).
+- **AK-38 (v2.12)** After a turn that reports its use the session shows tokens, estimate and each
+  limit window with its reset time; a turn that reports nothing says so, and no line shows a 0 that
+  was not reported; another session's report is not taken; `agent_host_list` answers
+  `reported_use` (behaviour 29).
+- **AK-39 (v2.14)** With a stand-in whose `modelUsage` adds up, the second turn shows and records
+  only its own tokens and price, a turn after a model change only the new model, and a turn stopped
+  before an answer none; a price unknown before stays unknown (behaviour 29).
+- **AK-40 (v2.14)** After Don't allow the tool call's answer says that the person chose it. In the
+  sandboxed session `agent_permissions` answers without the name of the file of rights and without
+  the failed reading (behaviours 20, 22).
 
 ## Out of scope
 Claude Code driven with an API key (the person can set that up in Claude Code itself; Ferris IDEA
@@ -1048,6 +1206,10 @@ servers, slash commands and Remote Control in plan sessions; Codex and Gemini CL
   versions fixed in v2.5 without a reference basis: one status line that was true for the chat and
   false for the Claude Agent; a token card that opened after the start had already gone on; a
   hidden + item; implementation terms in primary text (hand test 223).
+- **D5** **v2.10:** A deviation from behaviour 20's own rule, not from the reference: a call of
+  Ferris IDEA's tools that needs a right not granted is answered with what works instead of being
+  asked in the dock, as long as the bridge runs inside the sandbox of a hosted session. Changes of
+  files are asked through Claude Code's edit tools (behaviour 19a).
 
 ## Open points
 1. **Observation before the implementation** — **closed in v2** by OBS-0131 (Claude Code 2.1.334,
@@ -1063,14 +1225,17 @@ servers, slash commands and Remote Control in plan sessions; Codex and Gemini CL
 4. **Anthropic's terms changed four times in 2026.** If use of the plan through Claude Code's print
    mode is billed differently or blocked, the status block names it from what Claude Code reports;
    the API key keeps working.
-5. **v2: The to-do tool.** `TodoWrite` was not in the tool list of 2.1.334 under `--restricted`
+5. **v2: The to-do tool** — **answered in v2.14** (OBS-0131 R14): 2.1.341 has no `TodoWrite`;
+   `TaskCreate`, `TaskUpdate` and `TaskList` are there when `--tools` names them. Whether to name
+   them and draw a plan list is a new item; until then the last sentence below holds. `TodoWrite` was not in the tool list of 2.1.334 under `--restricted`
    (OBS-0131 R10), and the list without it was not recorded. Before the plan list of behaviour 26
    is built, the hand test of AK-21 records which tool (if any) carries the session's to-do list
    in 2.1.334; until then no to-do tool is put in `--tools` and no plan list is drawn.
 6. **v2: Retry messages.** No retry occurred in OBS-0131, so their type and fields are unknown;
    until a recorded one exists, they are counted as unknown and no retry line is drawn
    (behaviour 26).
-7. **v2: `--restricted` with a named `Bash`.** Claude Code's help says `--restricted` keeps a
+7. **v2: `--restricted` with a named `Bash`** — **closed in v2.14** (OBS-0131 R14): 2.1.341 with
+   `--restricted --tools Bash,Read,Edit` keeps `Bash`, so the fallback below is not needed. Claude Code's help says `--restricted` keeps a
    code-running tool that `--tools` names; OBS-0131 ran `--restricted` only with `--tools default`
    and `""`. AK-21 confirms it; if `Bash` is removed anyway, a session with the run right but
    without an allowed configuration says "Shell commands need Claude Code's configuration; use
@@ -1091,4 +1256,5 @@ servers, slash commands and Remote Control in plan sessions; Codex and Gemini CL
    confirms it after reading the terms again, behaviour 39 stands as decided. **Closed in v2.4:**
    decided by the project owner 2026-12-10: allowed. Still open until the hand test of AK-21: what
    `init.apiKeySource` says when Claude Code signs in with the token (behaviour 27 accepts only
-   `none`).
+   `none`). **v2.14:** still not read off with the token; a session with it was accepted, and
+   `none` was measured only with the keychain's sign-in (OBS-0131 R14).

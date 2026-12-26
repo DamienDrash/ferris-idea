@@ -32,6 +32,28 @@ pub fn provider() -> CryptoProvider {
 /// Reads a PEM certificate chain and key and builds the server's TLS configuration. A key file
 /// that others may read refuses the start (behaviour 5).
 pub fn load_server_config(cert: &Path, key: &Path) -> Result<Arc<ServerConfig>, TlsError> {
+    let (chain, private) = load_pair(cert, key)?;
+    server_config(chain, private)
+}
+
+/// A certificate chain and its key for one more name of the same listener, checked like the server's.
+pub(crate) fn load_certified(
+    cert: &Path,
+    key: &Path,
+) -> Result<Arc<rustls::sign::CertifiedKey>, TlsError> {
+    let (chain, private) = load_pair(cert, key)?;
+    rustls::sign::CertifiedKey::from_der(chain, private, &provider())
+        .map(Arc::new)
+        .map_err(|e| {
+            let cert = cert.display();
+            TlsError(format!("{cert} and its key are not usable together: {e}"))
+        })
+}
+
+fn load_pair(
+    cert: &Path,
+    key: &Path,
+) -> Result<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>), TlsError> {
     check_key_permissions(key)?;
     let chain = CertificateDer::pem_file_iter(cert)
         .map_err(|_| TlsError(format!("cannot read the certificate {}", cert.display())))?
@@ -42,7 +64,7 @@ pub fn load_server_config(cert: &Path, key: &Path) -> Result<Arc<ServerConfig>, 
     }
     let private = PrivateKeyDer::from_pem_file(key)
         .map_err(|_| TlsError(format!("{} is not a PEM private key", key.display())))?;
-    server_config(chain, private)
+    Ok((chain, private))
 }
 
 /// The server's TLS configuration from a chain and key already in memory.

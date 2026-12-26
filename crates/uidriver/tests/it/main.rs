@@ -4,5 +4,6 @@
 mod common;
 
 mod engine;
+mod missing_focus;
 mod scans;
 mod uisec;

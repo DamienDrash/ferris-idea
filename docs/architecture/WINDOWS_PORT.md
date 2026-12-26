@@ -185,6 +185,14 @@ been opened on Windows yet.
   invisible console and ends, so no console window stays open behind the IDE. Ctrl+C, Ctrl+Break, a
   closed console and a shutdown take the normal quit path (SPEC-0262 behaviour 3).
 
+### The window opens (2026-12-25)
+
+In the Windows 11 Arm64 virtual machine, which translates x64: the release build for
+`x86_64-pc-windows-msvc`, the ZIP of `scripts/release-windows.ps1` and the start of its window
+(816 x 689, painted, closed as a user would) succeeded on `main` at `1766b823d`, the build of the
+whole workspace too, and the tests of `win-acl` and `vault` passed. Not run: the other tests of the
+workspace, and anything on an x64 PC. The sections above describe earlier states.
+
 ## Inventory by area
 
 ### 1. Build, toolchain and C dependencies — size M
@@ -196,14 +204,14 @@ been opened on Windows yet.
 | `gpui` release shaders | `vendor/gpui/build.rs` | release builds compile HLSL with `fxc.exe` from the Windows SDK, and only when the **build host** is Windows; debug builds compile the shaders at run time from the source path. A release build therefore needs a Windows build machine (or a pre-built `shaders_bytes.rs`, which would be a fourth vendored change) | the shader blob must come from our build, not from a download |
 | Windows manifest and resources (DPI awareness, long paths, icon) | `vendor/gpui` feature `windows-manifest` (`embed-resource`) | `rc.exe` (Windows SDK) or `llvm-rc`; declare `longPathAware` and per-monitor DPI v2; use `packaging/icons/windows/ferris-idea.ico` | — |
 | `nix` as an unconditional dev-dependency | `crates/remote/Cargo.toml` | move under `[target.'cfg(unix)'.dev-dependencies]` | — |
-| `session::reattach::write_private` missing off Unix | `session` | one private-file module for both systems (area 4) | today the Windows path would write without protection |
+| `session::reattach::write_private` missing off Unix | `session` | one private-file module for both systems (area 4) | today the Windows path would write without protection (done 2026-12-26: `ferris_idea_core::private_fs`, SPEC-0321 v16 behaviour 8a) |
 
 ### 2. Terminal → ConPTY — size M
 
 | What | Where | Windows mechanism | Security note |
 |---|---|---|---|
 | Pseudo terminal | `terminal/src/session.rs`, `host/src/term.rs` (`portable-pty` 0.9) | `portable-pty` already uses ConPTY on Windows 10 1809+; keep it | — |
-| Default shell from `$SHELL`, else `/bin/sh` | `terminal/src/session.rs:126`, `host/src/term.rs:167` | PowerShell 7 (`pwsh.exe`) if found, else Windows PowerShell, else `%ComSpec%`; a setting picks Git Bash, WSL or another shell (done 2026-12-03 for `host/src/term.rs`, SPEC-0318 behaviour 17a; the local terminal follows in W2) | resolve the shell to an absolute path (area 10) |
+| Default shell from `$SHELL`, else `/bin/sh` | `terminal/src/session.rs:126`, `host/src/term.rs:167` | PowerShell 7 (`pwsh.exe`) if found, else Windows PowerShell, else `%ComSpec%`; a setting picks Git Bash, WSL or another shell (done 2026-12-03 for `host/src/term.rs`, SPEC-0318 behaviour 17a; the local terminal 2026-12-26, SPEC-0321 v16 behaviour 8b) | resolve the shell to an absolute path (area 10) |
 | Shell integration scripts for zsh and bash | `terminal/src/integration.rs` | a PowerShell prompt function that writes the same OSC 133 marks | the script is written to a private folder (area 4) |
 | Ending the shell and its children with `killpg` | `terminal/src/session.rs:362`, `host/src/term.rs` | close the pseudo console and end a Job Object that holds the shell (area 5) | — |
 | Raw terminal for `docker exec` (`rustix::termios`) | `containers/src/exec.rs` | Console API `SetConsoleMode` with virtual terminal input/processing | — |

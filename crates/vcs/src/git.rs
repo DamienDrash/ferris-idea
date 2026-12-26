@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::diff::{LineChange, line_changes, unified_hunks};
+use crate::log_order::{Node, READ_AHEAD, children_first};
 
 /// What went wrong reading the repository.
 #[derive(Debug, thiserror::Error)]
@@ -485,6 +486,8 @@ pub struct Repo {
     /// Set for a repository opened for reading only, with the path it was looked for from: no
     /// program starts, nothing is changed, and a submodule's own changes are not looked at.
     pub(crate) reading: Option<std::path::PathBuf>,
+    /// Set for a repository that may lead out of its folder: see [`Repo::open_confined`].
+    pub(crate) confined: bool,
 }
 
 impl Repo {
@@ -509,6 +512,7 @@ impl Repo {
             auth: None,
             actor: crate::Actor::default(),
             reading: None,
+            confined: false,
         })
     }
 
@@ -533,9 +537,16 @@ impl Repo {
         use gix::status::index_worktree::iter::Summary;
         let mut by_path: BTreeMap<String, FileStatus> = BTreeMap::new();
         let mut renames = Vec::new();
+        self.no_waiting_rules()?;
         let submodules = if self.reading.is_some() {
+            // The repository of a submodule may lie anywhere.
+            let ignore = if self.confined {
+                gix::submodule::config::Ignore::All
+            } else {
+                gix::submodule::config::Ignore::Dirty
+            };
             gix::status::Submodule::Given {
-                ignore: gix::submodule::config::Ignore::Dirty,
+                ignore,
                 check_dirty: false,
             }
         } else {
@@ -613,7 +624,9 @@ impl Repo {
     /// Stashes are left out.
     pub fn log_all(&self, limit: usize) -> Result<Vec<CommitInfo>, GitError> {
         let mut tips = Vec::new();
+        let mut seen = std::collections::HashSet::new();
         if let Ok(head) = self.repo.head_commit() {
+            seen.insert(head.id);
             tips.push(head.id);
         }
         let refs = self.repo.references().map_err(git)?;
@@ -633,7 +646,7 @@ impl Repo {
                 let Ok(commit) = self.repo.find_commit(id.detach()) else {
                     continue;
                 };
-                if !tips.contains(&commit.id) {
+                if seen.insert(commit.id) {
                     tips.push(commit.id);
                 }
             }
@@ -716,42 +729,56 @@ impl Repo {
         Ok(out)
     }
 
+    /// The first `limit` commits reachable from `tips`, newest first, a commit's children always
+    /// before it (`SPEC-0086` v13 behaviour 2).
     fn walk_from(
         &self,
         tips: Vec<gix::ObjectId>,
         limit: usize,
     ) -> Result<Vec<CommitInfo>, GitError> {
+        // A single tip stands before everything else: asked for alone it needs no look ahead.
+        let ahead = match (tips.len(), limit) {
+            (_, 0) => return Ok(Vec::new()),
+            (1, 1) => 0,
+            _ => READ_AHEAD,
+        };
         let walk = self
             .repo
-            .rev_walk(tips)
+            .rev_walk(tips.iter().copied())
             .sorting(gix::revision::walk::Sorting::ByCommitTime(
                 Default::default(),
             ))
             .all()
             .map_err(git)?;
-        let mut out = Vec::new();
-        for info in walk.take(limit) {
+        let mut nodes = Vec::new();
+        let mut read = std::collections::HashSet::new();
+        for info in walk.take(limit.saturating_add(ahead)) {
             let info = info.map_err(git)?;
-            let commit = info.object().map_err(git)?;
-            let message = commit.message().map_err(git)?;
-            let author = commit.author().map_err(git)?;
-            let committer = commit.committer().map_err(git)?;
-            let id = info.id.to_string();
-            out.push(CommitInfo {
-                short_id: id[..7].to_owned(),
-                id,
-                summary: message.summary().to_string(),
-                author: author.name.to_string(),
-                email: author.email.to_string(),
-                time: author.time().map_err(git)?.seconds,
-                parents: info.parent_ids.iter().map(|p| p.to_string()).collect(),
-                committer: differing_committer(
-                    (&author.name.to_string(), &author.email.to_string()),
-                    (&committer.name.to_string(), &committer.email.to_string()),
-                ),
+            read.insert(info.id);
+            nodes.push(Node {
+                id: info.id,
+                time: info.commit_time.unwrap_or_default(),
+                parents: info.parent_ids.to_vec(),
             });
         }
-        Ok(out)
+        // A tip older than all this whose parent was read has a wrong clock.
+        for tip in tips.into_iter().filter(|t| !read.contains(t)) {
+            let commit = self.repo.find_commit(tip).map_err(git)?;
+            let parents: Vec<_> = commit.parent_ids().map(|p| p.detach()).collect();
+            if parents.iter().any(|p| read.contains(p)) {
+                let time = commit.time().map_err(git)?.seconds;
+                nodes.push(Node {
+                    id: tip,
+                    time,
+                    parents,
+                });
+            }
+        }
+        children_first(nodes)
+            .into_iter()
+            .take(limit)
+            .map(|n| self.commit_info(n.id))
+            .collect()
     }
 
     fn commit_info(&self, id: gix::ObjectId) -> Result<CommitInfo, GitError> {
@@ -891,11 +918,7 @@ impl Repo {
 
     /// Blame of `path` mapped onto its working-tree content (`SPEC-0033` behaviours 1–3).
     pub fn blame(&self, path: &str) -> Result<Vec<BlameRange>, GitError> {
-        let new = self
-            .workdir()
-            .map(|w| w.join(path))
-            .and_then(|p| std::fs::read(p).ok())
-            .unwrap_or_default();
+        let new = self.text_file(path).unwrap_or_default();
         let new = String::from_utf8_lossy(&new).into_owned();
         let (old, head_lines) = self.head_line_commits(path)?.unwrap_or_default();
         let per_line = crate::diff::map_lines(&old, &new, &head_lines);
@@ -1172,6 +1195,7 @@ impl Repo {
         content: Option<(&str, &[u8])>,
     ) -> Result<CommitOutcome, GitError> {
         self.may_change()?;
+        use gix::index::entry::Mode;
         use gix::object::tree::EntryKind;
         let reject = |m: String| Err(GitError::Rejected(m));
         let verify = options.verify;
@@ -1219,31 +1243,39 @@ impl Repo {
             match std::fs::symlink_metadata(&file) {
                 Ok(meta) if meta.is_dir() => return reject(format!("{path} is a directory")),
                 Ok(meta) => {
-                    let (bytes, kind, mode) = if meta.file_type().is_symlink() {
-                        let target = std::fs::read_link(&file).map_err(git)?;
-                        (
-                            target.to_string_lossy().into_owned().into_bytes(),
-                            EntryKind::Link,
-                            gix::index::entry::Mode::SYMLINK,
-                        )
+                    let link = meta.file_type().is_symlink();
+                    let found = if link {
+                        Mode::SYMLINK
                     } else if is_executable(&meta) {
-                        (
-                            std::fs::read(&file).map_err(git)?,
-                            EntryKind::BlobExecutable,
-                            gix::index::entry::Mode::FILE_EXECUTABLE,
-                        )
+                        Mode::FILE_EXECUTABLE
                     } else {
-                        (
-                            std::fs::read(&file).map_err(git)?,
-                            EntryKind::Blob,
-                            gix::index::entry::Mode::FILE,
-                        )
+                        Mode::FILE
+                    };
+                    let mode = self.recorded_mode(found, self.known_mode(&path)?);
+                    let kind = match mode {
+                        Mode::SYMLINK => EntryKind::Link,
+                        Mode::FILE_EXECUTABLE => EntryKind::BlobExecutable,
+                        _ => EntryKind::Blob,
                     };
                     // Given content stands in for the file; the index then knows no stat of it,
                     // so Git compares the file's content again.
                     let given = content.filter(|(p, _)| *p == path).map(|(_, b)| b.to_vec());
                     let stat_known = given.is_none();
-                    let bytes = given.unwrap_or(bytes);
+                    let raw = match given {
+                        Some(bytes) => bytes,
+                        None if link => std::fs::read_link(&file)
+                            .map_err(git)?
+                            .to_string_lossy()
+                            .into_owned()
+                            .into_bytes(),
+                        None => std::fs::read(&file).map_err(git)?,
+                    };
+                    // A link's target is stored as it is, a file as `git add` stores it.
+                    let bytes = if kind == EntryKind::Link {
+                        raw
+                    } else {
+                        self.as_stored(&path, &raw)?
+                    };
                     let id = gix::objs::compute_hash(
                         self.repo.object_hash(),
                         gix::object::Kind::Blob,
@@ -1423,9 +1455,11 @@ impl Repo {
         }
         let _remove = Remove(&index);
         let git_with_index = |args: &[&str]| -> Result<String, GitError> {
-            let out = std::process::Command::new("git")
-                .current_dir(&*workdir)
-                .env("GIT_INDEX_FILE", &index)
+            let out = ferris_idea_core::program_path::command("git", &workdir)
+                .env(
+                    "GIT_INDEX_FILE",
+                    ferris_idea_core::verbatim::for_program(&index),
+                )
                 .args(args)
                 .stdin(std::process::Stdio::null())
                 .output()
@@ -2192,9 +2226,8 @@ impl Repo {
             return Err(GitError::Rejected(format!("{path} has no merge conflict")));
         }
         std::fs::write(workdir.join(path), text).map_err(git)?;
-        let out = std::process::Command::new("git")
+        let out = ferris_idea_core::program_path::command("git", &workdir)
             .args(["add", "--", path])
-            .current_dir(&*workdir)
             .env("GIT_TERMINAL_PROMPT", "0")
             .output()
             .map_err(git)?;
@@ -2231,11 +2264,7 @@ impl Repo {
     /// (`SPEC-0084`); empty for binary files.
     pub fn side_by_side_file(&self, path: &str) -> Result<Vec<crate::DiffRow>, GitError> {
         let old = self.head_blob(path)?.unwrap_or_default();
-        let new = self
-            .workdir()
-            .map(|w| w.join(path))
-            .and_then(|p| std::fs::read(p).ok())
-            .unwrap_or_default();
+        let new = self.text_file(path).unwrap_or_default();
         if old.contains(&0) || new.contains(&0) {
             return Ok(Vec::new());
         }
@@ -2248,11 +2277,7 @@ impl Repo {
     /// Changes of `path` (relative to the repository root) at HEAD → working tree (behaviour 4).
     pub fn diff_file(&self, path: &str) -> Result<FileDiff, GitError> {
         let old = self.head_blob(path)?.unwrap_or_default();
-        let new = self
-            .workdir()
-            .map(|w| w.join(path))
-            .and_then(|p| std::fs::read(p).ok())
-            .unwrap_or_default();
+        let new = self.text_file(path).unwrap_or_default();
         let binary = old.contains(&0) || new.contains(&0);
         let (changes, hunks) = if binary {
             (Vec::new(), Vec::new())
@@ -2472,6 +2497,7 @@ mod tests {
             auth: None,
             actor: Default::default(),
             reading: None,
+            confined: false,
         };
         assert_eq!(repo.create_branch("feature", None).unwrap().name, "feature");
         assert_eq!(repo.checkout("test", true).unwrap().branch, "test");

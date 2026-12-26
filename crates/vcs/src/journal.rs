@@ -11,6 +11,8 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use gix::index::entry::Mode;
+use gix::object::tree::EntryKind;
 use serde::{Deserialize, Serialize};
 
 use crate::change_set::now_ms;
@@ -460,6 +462,42 @@ impl Repo {
     fn trusts_mode(&self) -> bool {
         let config = self.repo.config_snapshot();
         cfg!(unix) && config.boolean("core.fileMode").unwrap_or(true)
+    }
+
+    /// Whether links are links on disk here. Where not, Git writes a link as a file that holds its
+    /// target, and so does Ferris IDEA off Unix.
+    fn trusts_links(&self) -> bool {
+        let config = self.repo.config_snapshot();
+        cfg!(unix) && config.boolean("core.symlinks").unwrap_or(true)
+    }
+
+    /// The mode Git knows `path` with: the index's, else HEAD's.
+    pub(crate) fn known_mode(&self, path: &str) -> Result<Option<Mode>, GitError> {
+        let index = self.repo.index_or_empty().map_err(git)?;
+        Ok(match index.entry_by_path(path.into()) {
+            Some(entry) => Some(entry.mode),
+            None => self.head_entry(path).and_then(|(_, kind)| match kind {
+                EntryKind::Link => Some(Mode::SYMLINK),
+                EntryKind::BlobExecutable => Some(Mode::FILE_EXECUTABLE),
+                EntryKind::Blob => Some(Mode::FILE),
+                _ => None,
+            }),
+        })
+    }
+
+    /// The mode to store for a file `found` on disk with that mode and `known` to Git with this
+    /// one, as `git add` decides: what the disk cannot say (`core.fileMode`, `core.symlinks`; on
+    /// Windows neither) stays as it was, and a new file is then a plain one.
+    pub(crate) fn recorded_mode(&self, found: Mode, known: Option<Mode>) -> Mode {
+        if found == Mode::SYMLINK {
+            return found;
+        }
+        match known {
+            Some(Mode::SYMLINK) if !self.trusts_links() => Mode::SYMLINK,
+            _ if self.trusts_mode() => found,
+            Some(Mode::FILE_EXECUTABLE) => Mode::FILE_EXECUTABLE,
+            _ => Mode::FILE,
+        }
     }
 
     /// The mode a file written with `mode` is read back with.

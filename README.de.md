@@ -48,6 +48,7 @@
   <a href="#features">Funktionen</a> ·
   <a href="#development-status">Stand</a> ·
   <a href="#the-story">Geschichte</a> ·
+  <a href="https://damiendrash.github.io/ferris-idea/">Website</a> ·
   <a href="docs/README.md">Doku (Englisch)</a> ·
   <a href="#support-ferris-idea"><b>Sponsern</b></a>
 </p>
@@ -95,7 +96,7 @@ Linux-Pakete, das Container-Image und alle anderen Wege: [Installation](#install
 > [!WARNING]
 > **Stufe stable (die 1.0-Stufe, seit v1.0.0) für zwei Workflows:** ein Projekt in einer vorrangigen
 > Sprache und SQL auf PostgreSQL oder MySQL. Das Fenster ist nur auf macOS auf Apple Silicon geprüft;
-> Linux-Pakete gibt es, Windows ist Planned. Der Code wurde seit dem 2026-10-30 fast vollständig von
+> Linux-Pakete und eine unsignierte Windows-Vorschau gibt es. Der Code wurde seit dem 2026-10-30 fast vollständig von
 > KI-Agenten geschrieben, kein Mensch hat ihn ganz gelesen, und es gab kein externes Security-Review.
 > Viele Funktionen, die neuer sind als v1.4, haben nur automatisierte Tests. Alle bekannten Lücken:
 > [Entwicklungsstand](#development-status).
@@ -164,14 +165,14 @@ Arbeit mit Agenten gebaut. Sie haben sich unterschiedlich entschieden:
 | **Tickets und Boards** | Kanban, Scrum, Gantt und mehr (Experimental) | keine gefunden |
 | **Live zusammenarbeiten** | Projekträume mit Rollen und Rückgängig pro Person (In progress) | nichts gefunden |
 | **Agenten im Fenster** | Claude Code und ACP-Agenten, Worktrees, Zeitpläne (Experimental) | Kommandozeilen- und ACP-Agenten, Worktrees, Automatisierungen |
-| **Plattformen** | macOS auf Apple Silicon signiert; Linux-Pakete; Windows Planned | **macOS, Windows und Linux**, x64 und arm64 |
+| **Plattformen** | macOS auf Apple Silicon signiert; Linux-Pakete; Windows x64 als unsignierte Vorschau | **macOS, Windows und Linux**, x64 und arm64 |
 | **Sprachwerkzeuge** | Server und Debugger installierst du | **aus der IDE installiert, über 60 Sprachen** |
 | **Plugins** | WebAssembly-Sandbox, kein Marktplatz | WebAssembly-Sandbox, **mit Plugin-Katalog** |
 | **Außerdem dabei** | | Coverage-Ansicht, Jupyter-Notebooks, Vim-Modus, Perforce, Updates aus der App heraus |
 
 **Nimm Ferris IDEA**, wenn du Datenbankwerkzeuge und Refactorings willst, die mit dem Original verglichen
 sind, einen Agenten, der die ganze IDE unter nachlesbaren Rechten bedient, und die Planung im selben
-Fenster. **Nimm OpenIDEA**, wenn du heute Windows brauchst, Sprachwerkzeuge, die sich selbst installieren,
+Fenster. **Nimm OpenIDEA**, wenn du heute unter Windows mehr als eine Vorschau brauchst, Sprachwerkzeuge, die sich selbst installieren,
 oder einen Plugin-Katalog.
 
 <sub>Gelesen am 2026-12-22 in README, Dokumentation und Quellcode von OpenIDEA bei Commit <a href="https://github.com/l0ng-ai/openidea/tree/b6a312223af44b14614c632310bc2d0ef60f8f22">b6a3122</a> (v0.1.62). „Nicht gefunden“ heißt: Die Dokumentation erwähnt es nicht. Die Zahl der Werkzeuge sagt nichts über die Tiefe. Ferris IDEA wurde nicht im Benchmark von OpenIDEA gemessen, deshalb vergleicht diese Seite kein Tempo. Quellen pro Zeile: <a href="docs/COMPARISON.md#ferris-idea-and-openidea">docs/COMPARISON.md</a> (Englisch). Etwas ist falsch oder veraltet? <a href="https://github.com/DamienDrash/ferris-idea/issues">Eröffne ein Issue</a>.</sub>
@@ -209,7 +210,7 @@ Jede Zeile trägt ein Statuswort; die Wörter sind unter [Funktionen](#features)
 
 - du eine IDE brauchst, die sich über Jahre im Alltag bewährt hat, oder eine Sprache außerhalb der beiden
   stabilen Workflows ohne Ecken und Kanten;
-- du Windows nutzt (Planned, noch kein Build) oder Linux und ein geprüftes Fenster brauchst;
+- du Windows nutzt und mehr als eine unsignierte Vorschau brauchst oder Linux und ein geprüftes Fenster brauchst;
 - du einen Screenreader brauchst;
 - du eine auditierte Sicherheitsgrenze zwischen einem Agenten und deinem Rechner brauchst.
 
@@ -232,8 +233,8 @@ Euro ohne Mehrwertsteuer, wie der Shop sie in Deutschland zeigte, die anderen in
 drei Jahre zum Listenpreis bei jährlicher Abrechnung, ohne die von JetBrains angekündigten Preise ab dem
 1. Februar 2027. Die Spalten kaufen nicht dasselbe: Im Preis von Ferris IDEA fehlt der KI-Anbieter, den du
 selbst bezahlst. Den funktionalen Umfang von IntelliJ IDEA Ultimate nachzubauen ist das Ziel des Projekts,
-keine vollendete Tatsache ([Entwicklungsstand](#development-status)). Ferris IDEA hat keinen
-Windows-Build, ein nur auf macOS geprüftes Fenster, keine Screenreader-Unterstützung, kein
+keine vollendete Tatsache ([Entwicklungsstand](#development-status)). Ferris IDEA hat für Windows nur
+eine Vorschau, ein nur auf macOS geprüftes Fenster, Screenreader-Unterstützung nur für Teile des Fensters, kein
 Plugin-Ökosystem wie die etablierten IDEs, keinen privaten Support und Code, den kein Mensch ganz gelesen
 hat. Jeder Preis mit seiner Quelle, das All Products Pack, JetBrains AI, Eclipse und Fleet:
 **[docs/COMPARISON.md](docs/COMPARISON.md)** (Englisch).
@@ -242,7 +243,7 @@ hat. Jeder Preis mit seiner Quelle, das All Products Pack, JetBrains AI, Eclipse
 <a id="whats-new"></a>
 ## Was ist neu
 
-Das aktuelle Release ist v1.15.3 (2026-12-24), ein Sicherheitsrelease: Aktualisiere darauf, wenn du eine
+Das aktuelle Release ist v1.16.0 (2026-12-26), ein Sicherheitsrelease: Aktualisiere darauf, wenn du eine
 frühere Version nutzt. Was die Versionen seit 1.6 hinzugefügt haben, hat automatisierte Tests und ist noch
 nicht Teil des direkten Vergleichs, deshalb ist jede Zeile **Experimental**. Vollständige Listen:
 [CHANGELOG.md](CHANGELOG.md) (Englisch).
@@ -786,8 +787,8 @@ Nichts davon zeigt Codequalität, Wartbarkeit oder Fehlerfreiheit. Mehr dazu:
 
 **Zu Rust:**
 
-- Edition 2024, Stable-Toolchain, Rust 1.89 oder neuer; 39 Workspace-Crates.
-- Das Fenster nutzt GPUI 0.2.2. Sprachintelligenz kommt über LSP, Debugging über DAP, Agenten über MCP.
+- Edition 2024, Stable-Toolchain, Rust 1.100 oder neuer; 39 Workspace-Crates.
+- Das Fenster nutzt GPUI 0.3.0. Sprachintelligenz kommt über LSP, Debugging über DAP, Agenten über MCP.
 - `unsafe` ist in 36 von 39 Crates per Workspace-Lint verboten. Die Ausnahmen sind `crates/mobile`
   (generierte UniFFI-Bindings), das Binary-Crate `crates/app`, das die Workspace-Lints nicht anwendet und
   `unsafe` für den Prozessstart und Aufrufe von macOS AppKit nutzt, und `crates/win-acl` (Windows-ACLs),
@@ -802,7 +803,7 @@ Nichts davon zeigt Codequalität, Wartbarkeit oder Fehlerfreiheit. Mehr dazu:
 <a id="development-status"></a>
 ## Entwicklungsstand
 
-**Stufe: stable, die 1.0-Stufe, seit v1.0.0 (2026-11-17); aktuelle Version v1.15.3 (2026-12-24). Die
+**Stufe: stable, die 1.0-Stufe, seit v1.0.0 (2026-11-17); aktuelle Version v1.16.0 (2026-12-26). Die
 Stufe gilt für beide vorrangigen Workflows:** ein Projekt in einer vorrangigen Sprache (öffnen,
 bearbeiten, navigieren, ausführen oder debuggen, mit Git committen) und SQL gegen PostgreSQL oder MySQL.
 Jeder Handtest beider Workflows hat in einem Agentenlauf bestanden, der Fenster-Selbsttest ist auf dem
@@ -815,7 +816,7 @@ die KI-native Phase ist; das Repository verzeichnet es als am 2026-11-16 erreich
 
 | | |
 |---|---|
-| Version und Stufe | v1.15.3, `stable` (die 1.0-Stufe, seit v1.0.0) |
+| Version und Stufe | v1.16.0, `stable` (die 1.0-Stufe, seit v1.0.0) |
 | Alter | erster Commit 2026-10-30; 40 getaggte Versionen bis 2026-12-22 |
 | Größe | 39 Crates, etwa 1,005,000 Zeilen Rust in 1,863 Dateien |
 | Für Agenten | 505 MCP-Werkzeuge, 21 Workspace-Rechte, 4 Berechtigungen pro Datenbankverbindung |
@@ -835,10 +836,11 @@ Was fehlt oder schwach ist:
 - **Eine Plattform ist geprüft.** Das Fenster wird auf macOS (Apple Silicon) gebaut und getestet. Auf
   Linux laufen die Headless-Tests, und der Fenster-Selbsttest hat einmal in einer virtuellen Maschine auf
   einem virtuellen X-Display bestanden ([Bericht](docs/quality/QG-1-LINUX-WINDOW.md)); das Fenster auf
-  einem echten Linux-Desktop ist nicht geprüft. Es gibt keinen Windows-Desktop-Build.
+  einem echten Linux-Desktop ist nicht geprüft. Die Windows-Vorschau wurde nur in virtuellen Maschinen ausprobiert, nicht auf einem Windows-11-PC.
 - **Signierter Download nur für macOS.** Das DMG für macOS auf Apple Silicon ist signiert und
   notarisiert. Die Linux-Pakete (seit v1.5.1) sind unsigniert, abgedeckt durch `SHA256SUMS` und Build
-  Provenance; das Fenster ist nur auf macOS geprüft. Es gibt keine Windows-Pakete. Ferris IDEA
+  Provenance; das Fenster ist nur auf macOS geprüft. Auch das Windows-ZIP (seit v1.16.0) ist
+  unsigniert: Windows zeigt eventuell eine Warnung, und es gibt keinen Installer. Ferris IDEA
   sucht nicht selbst nach Updates; Homebrew und AppImageUpdate tun das.
 - **Die Sprachwerkzeuge installierst du.** Language Server und Debug-Adapter werden nicht mitgeliefert.
 - **Vier Zeilen sind noch nicht im direkten Vergleich geprüft:** die kompatible Keymap der Referenz, der
@@ -851,9 +853,10 @@ Was fehlt oder schwach ist:
 - **Umgesetzt ohne Nachweis im Fenster:** Remote-Debugging, weitere Host-Typen, gekoppelte Geräte.
   Projekträume haben Fensterteile, die nicht von Hand getestet sind. Der Web-Client ist neu. Die
   Mobil-Apps laufen nur in einem Simulator und einem Emulator.
-- **Barrierefreiheit.** Die genutzte Version des UI-Toolkits liefert keinen Baum für Screenreader;
-  Systemdialoge wie die Löschfrage erreichen VoiceOver. Der beschlossene Weg ist ein Wechsel zu
-  Upstream-GPUI ([ADR-0019](docs/adr/0019-accessibility-path-for-gpui.md)).
+- **Barrierefreiheit.** Screenreader erhalten nur die Teile des Fensters, die sich selbst
+  beschreiben, etwa die Einstellungen, die Löschfrage und viele Werkzeugfenster; der Text des Editors,
+  das Commit-Fenster und andere Ansichten werden noch nicht beschrieben, und mit VoiceOver selbst ist es nicht erprobt
+  ([ADR-0019](docs/adr/0019-accessibility-path-for-gpui.md)).
 - **Bekannter Fehler, seitdem nicht reproduziert.** Einmal zeigten Go to File und Recent Files direkt
   nach „Trust Project“ in einem neuen Projekt nichts an; spätere Fensterläufe zeigten es nicht wieder,
   die Ursache ist nicht gefunden.
@@ -872,15 +875,15 @@ Was fehlt oder schwach ist:
 
 Das [neueste Release](https://github.com/DamienDrash/ferris-idea/releases/latest) enthält ein
 signiertes und notarisiertes DMG für macOS auf Apple Silicon und seit v1.5.1 unsignierte Linux-Pakete
-für x86_64 und aarch64 (portables Archiv, AppImage, Debian-Paket). Einen Windows-Build gibt es nicht:
-Das Windows-Backend des Fenster-Toolkits ist noch nicht gebaut, und nur das Headless-Backend wird für
-Windows cross-kompiliert ([WINDOWS_PORT.md](docs/architecture/WINDOWS_PORT.md), Englisch).
+für x86_64 und aarch64 (portables Archiv, AppImage, Debian-Paket). Seit v1.16.0 gibt es eine unsignierte Vorschau für
+Windows 11 auf x64, ein ZIP, das entpackt läuft. Was dort fehlt:
+[WINDOWS_PORT.md](docs/architecture/WINDOWS_PORT.md) (Englisch).
 
 | Ziel | Stand |
 |---|---|
 | Desktop-Fenster, macOS auf Apple Silicon | Experimental: gebaut, selbstgetestet, von Hand getestet |
 | Desktop-Fenster, Linux (X11, Wayland) | In progress: Headless-Tests laufen; Fenster-Selbsttest hat einmal auf einem virtuellen X-Display bestanden; auf einem echten Desktop nicht geprüft |
-| Desktop-Fenster, Windows | Planned: kommt, sobald alles bis Meilenstein M20 fertig ist ([ADR-0036](docs/adr/0036-windows-support.md), vorgeschlagen) |
+| Desktop-Fenster, Windows 11 (x64) | Experimental: unsignierte Vorschau seit v1.16.0; nur in virtuellen Maschinen ausprobiert; noch keine Signatur und kein Installer ([ADR-0036](docs/adr/0036-windows-support.md), vorgeschlagen) |
 | Headless-Backend `ferris-idea serve`, macOS, Linux, Windows | In progress: Build-Skript existiert; nicht jedes Ziel ist gelaufen |
 | macOS-App-Bundle | Works: das Release-DMG ist mit einer Developer ID signiert, notarisiert und gestapelt; ein selbst gebautes Bundle ist ad hoc für deinen Rechner signiert |
 | iOS- und Android-Apps | In progress: nur Simulator und Emulator; nicht in einem App Store |
@@ -910,7 +913,10 @@ Installationsbefehl für das, was fehlt.
 | Direkter Download, Linux x86_64 und aarch64 | AppImage, `.deb` oder portables Archiv im [neuesten Release](https://github.com/DamienDrash/ferris-idea/releases/latest); unsigniert, prüfe mit `SHA256SUMS` und `gh attestation verify` | Works (das Fenster ist nur auf macOS geprüft) |
 | Homebrew (Tap `damiendrash/tap`), macOS auf Apple Silicon | `brew install --cask damiendrash/tap/ferris-idea` (die notarisierte App und der Befehl `ferris-idea`) | Works |
 | Container (`ghcr.io/damiendrash/ferris-idea`), Linux x86_64 und aarch64 | `docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea` startet den MCP-Server für den eingebundenen Ordner; nur headless ([Container image](docs/PACKAGING.md#container-image), Englisch) | Works (ab v1.6.0) |
-| winget, Scoop, Chocolatey, Windows | — | vorerst nicht geplant: Es gibt keinen Windows-Build zum Paketieren |
+| Direkter Download, Windows 11 x64 | `ferris-idea-<version>-windows-x86_64-unsigned.zip` im [neuesten Release](https://github.com/DamienDrash/ferris-idea/releases/latest) (seit v1.16.0): entpacken und `ferris-idea.exe` starten; unsigniert, deshalb zuerst prüfen ([wie](docs/PACKAGING.md#windows-preview), Englisch), Windows zeigt eventuell eine Warnung | Experimental: eine Vorschau ohne Installer |
+| Direkter Download, Android 9 oder neuer (arm64) | `ferris-idea-<version>-android-arm64.apk` im [neuesten Release](https://github.com/DamienDrash/ferris-idea/releases/latest) (seit v1.16.0); vergleiche vor der Installation das Zertifikat mit [SECURITY.md](SECURITY.md#verifying-a-download); in keinem App Store | Experimental: nur auf einem Emulator gelaufen |
+| Direkter Download, iPhone (iOS 17 oder neuer) | `ferris-idea-<version>-ios-unsigned.ipa` im [neuesten Release](https://github.com/DamienDrash/ferris-idea/releases/latest) (seit v1.16.0); so installiert ein iPhone die Datei nicht: du signierst sie oder baust aus dem Quellcode mit eigenem Apple-Account ([wie, und die Grenzen](docs/site/src/content/docs/de/start/install.mdx#iphone)) | Experimental: nur im Simulator getestet |
+| winget, Scoop, Chocolatey, Windows | — | Planned: sobald sich die Vorschau bewährt hat |
 | AUR (`ferris-idea-bin`), Arch Linux | — | Planned: Das Paket ist fertig; das AUR nimmt derzeit keine neuen Konten an |
 | Flathub, Linux | — | vorerst nicht möglich: Die Regeln von Flathub schließen Einreichungen aus, die von KI-Werkzeugen eröffnet wurden, und von ihnen geschriebene Manifeste, und die Manifeste dieses Projekts schreiben Agenten |
 
@@ -970,7 +976,7 @@ Hinweis unter der Tabelle der Zugänge im selben Abschnitt.
 <a id="build-from-source"></a>
 ## Aus dem Quellcode bauen
 
-Voraussetzungen: `git` und die Stable-Rust-Toolchain mit `rustfmt` und `clippy`, Rust 1.89 oder neuer,
+Voraussetzungen: `git` und die Stable-Rust-Toolchain mit `rustfmt` und `clippy`, Rust 1.100 oder neuer,
 installiert mit [rustup](https://rustup.rs). Die Datei `rust-toolchain.toml` im Checkout nennt diese
 Toolchain; `rustup toolchain install` im Checkout installiert oder aktualisiert sie. Auf macOS die Xcode
 Command Line Tools (`xcode-select --install`). Auf Linux (Paketnamen für Debian und Ubuntu): ein C- und
@@ -1222,8 +1228,8 @@ veröffentlichte Version und manchmal dazwischen), ohne die Entwicklungshistorie
 
 Ferris IDEA bleibt für alle Open Source und kostenlos, und **Sponsoring schaltet in der IDE nichts frei**:
 keine bezahlten Funktionen, keine frühen Builds, keine Priorität. Sponsoring bezahlt die Code-Signatur
-(das Apple Developer Program für den notarisierten macOS-Download, ein Windows-Zertifikat, sobald es einen
-Windows-Build gibt), Testrechner für macOS, Linux und Windows sowie die KI-Kontingente, mit denen der
+(das Apple Developer Program für den notarisierten macOS-Download, ein Windows-Zertifikat für den
+Windows-Build), Testrechner für macOS, Linux und Windows sowie die KI-Kontingente, mit denen der
 größte Teil des Codes geschrieben und geprüft wird.
 
 Sponsern geht nicht? [Melde einen Fehler](https://github.com/DamienDrash/ferris-idea/issues), schick eine

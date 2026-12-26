@@ -240,7 +240,7 @@ impl KnowledgeToolView {
             .child(label)
             .semantics(sem)
             .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
-                window.focus(&this.focus);
+                window.focus(&this.focus, cx);
                 handler(this, &id, cx);
             }))
             .into_any_element()
@@ -431,7 +431,7 @@ impl Render for KnowledgeToolView {
                     .effects(&[Effect::None]),
             )
             .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
-                window.focus(&this.focus);
+                window.focus(&this.focus, cx);
                 this.message = None;
                 this.refresh(cx);
             }));

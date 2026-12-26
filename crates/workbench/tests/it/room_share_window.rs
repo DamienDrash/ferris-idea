@@ -52,7 +52,7 @@ fn wait_for(
 /// tree, if it is in view.
 fn spot(id: &str, cx: &mut VisualTestContext) -> Option<gpui::Point<gpui::Pixels>> {
     cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
     cx.update(|window, _| {
         let tree = semantics::tree(semantics::window_id(window))?;
         tree.iter()
@@ -104,10 +104,18 @@ fn device_with(backend: &Backend, folder: &str, name: &str, rights: &[Right]) ->
     ClientSession::open(side, folder, "t", "h", None).unwrap()
 }
 
-#[gpui::test]
-fn the_owner_shares_revokes_and_removes_from_the_window(cx: &mut TestAppContext) {
+/// The owner's window on the project below `dir`, opened from `host`, with no room yet.
+fn owner_window<'a>(
+    host: &str,
+    dir: &std::path::Path,
+    cx: &'a mut TestAppContext,
+) -> (
+    LiveProject,
+    Backend,
+    Entity<WorkbenchView>,
+    &'a mut VisualTestContext,
+) {
     semantics::set_consumer(semantics::Consumer::SelfTest, true);
-    let dir = scratch("owner");
     let settings = dir.join("settings");
     std::fs::create_dir_all(&settings).unwrap();
     cx.update(|cx| {
@@ -123,7 +131,7 @@ fn the_owner_shares_revokes_and_removes_from_the_window(cx: &mut TestAppContext)
         *kept.lock().unwrap() = Some(b.clone());
     });
     let project = InProcessProject::open_fixed_with(
-        "room-share-host",
+        host,
         &dir.join("project"),
         &dir.join("state"),
         Duration::from_secs(600),
@@ -145,6 +153,13 @@ fn the_owner_shares_revokes_and_removes_from_the_window(cx: &mut TestAppContext)
         .unwrap()
         .clone()
         .expect("the backend is bound");
+    (live, b, bench, cx)
+}
+
+#[gpui::test]
+fn the_owner_shares_revokes_and_removes_from_the_window(cx: &mut TestAppContext) {
+    let dir = scratch("owner");
+    let (live, b, bench, cx) = owner_window("room-share-host", &dir, cx);
     let folder = dir.join("project").display().to_string();
 
     // No room yet: no widget; the Share button is there and opens the dialog.
@@ -386,7 +401,133 @@ fn share_project_on_a_local_project_says_what_it_needs(cx: &mut TestAppContext) 
     });
     assert_eq!(
         status(&bench, cx),
-        "Sharing needs a project opened from a host (File › Remote Development…)"
+        "This window has no project of this computer to share; open the folder with File › Open."
     );
     assert!(bench.read_with(cx, |b, _| b.share_model().is_none()));
+}
+
+/// The test id of the focused control.
+fn focused(cx: &mut VisualTestContext) -> String {
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.update(|window, _| {
+        let tree = semantics::tree(semantics::window_id(window)).expect("a tree is built");
+        let on = tree.focused().and_then(|n| n.test_id());
+        on.unwrap_or_default().to_owned()
+    })
+}
+
+fn keys(keys: &str, cx: &mut VisualTestContext) {
+    cx.simulate_keystrokes(keys);
+    cx.run_until_parked();
+}
+
+/// Moves the focus with Tab until it is on `id`.
+fn tab_to(id: &str, cx: &mut VisualTestContext) {
+    let mut seen = Vec::new();
+    while focused(cx) != id {
+        seen.push(focused(cx));
+        assert!(seen.len() < 60, "Tab never reaches {id}: {seen:?}");
+        keys("tab", cx);
+    }
+}
+
+/// `SPEC-0323` AK-81 (v28 behaviour 105): everything the dialog does, with keys alone. A question
+/// opens on the answer that changes nothing, and no key meant for the step before answers it.
+#[gpui::test]
+fn the_share_dialog_works_with_keys_alone(cx: &mut TestAppContext) {
+    let dir = scratch("keys");
+    let (live, b, bench, cx) = owner_window("room-share-keys", &dir, cx);
+    let folder = dir.join("project").display().to_string();
+    let settle = || std::thread::sleep(Duration::from_millis(1100));
+    let model = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        bench.read_with(cx, |b, _| b.share_model().cloned())
+    };
+    bench.update_in(cx, |b, window, cx| {
+        b.menu_action("Remote.ShareProject", window, cx)
+    });
+    wait_for(cx, "the dialog knows there is no room", |cx| {
+        model(cx).is_some_and(|m| m.known())
+    });
+    assert_eq!(focused(cx), "room-share-close");
+    keys("tab", cx);
+    assert_eq!(focused(cx), "room-share-start", "around the end");
+    keys("enter", cx);
+    wait_for(cx, "the room exists", |cx| {
+        model(cx).is_some_and(|m| m.is_admin())
+    });
+
+    tab_to("room-share-role-editor", cx);
+    keys("space", cx);
+    tab_to("room-share-life-hour", cx);
+    keys("enter", cx);
+    let before = clipboard(cx);
+    tab_to("room-share-create", cx);
+    keys("enter", cx);
+    wait_for(cx, "the link is in force", |cx| {
+        model(cx).is_some_and(|m| m.fresh().is_some() && m.links().len() == 1)
+    });
+    let link = model(cx).unwrap().fresh().unwrap().link.clone();
+    assert_eq!(model(cx).unwrap().links()[0].role, "editor");
+    assert_eq!(clipboard(cx), before, "nothing copies it by itself");
+    keys("tab", cx);
+    assert_eq!(focused(cx), "room-share-copy");
+    keys("space", cx);
+    assert_eq!(clipboard(cx).as_deref(), Some(link.as_str()));
+
+    let bob = device_with(&b, &folder, "bob", &Right::ALL);
+    bob.call("room.join", json!({ "link": link })).unwrap();
+    let listed = |cx: &mut VisualTestContext| {
+        model(cx).is_some_and(|m| m.people().iter().any(|p| p.name == "bob" && p.here))
+    };
+    wait_for(cx, "Bob is listed", listed);
+
+    // Both questions open on the refusing answer; Enter pressed too soon answers nothing.
+    for (ask, no) in [
+        (
+            "room-share-person-runner-ssh-bob",
+            "room-share-runner-no-ssh-bob",
+        ),
+        (
+            "room-share-remove-ssh-bob",
+            "room-share-remove-keep-ssh-bob",
+        ),
+    ] {
+        tab_to(ask, cx);
+        settle();
+        keys("enter", cx);
+        assert_eq!(focused(cx), no);
+        keys("enter", cx);
+        assert_eq!(focused(cx), no, "too soon");
+        settle();
+        keys("enter", cx);
+        assert_eq!(focused(cx), ask, "back where the question came from");
+        assert!(bob.call("session.ping", json!({})).is_ok());
+    }
+    settle();
+    keys("enter", cx);
+    keys("shift-tab", cx);
+    assert_eq!(focused(cx), "room-share-remove-yes-ssh-bob");
+    settle();
+    keys("enter", cx);
+    wait_for(cx, "Bob is out", |cx| {
+        bob.call("session.ping", json!({})).is_err() && !listed(cx)
+    });
+    settle();
+
+    let id = model(cx).unwrap().links()[0].id.clone();
+    tab_to(&format!("room-share-revoke-{id}"), cx);
+    keys("enter", cx);
+    wait_for(cx, "the link is revoked", |cx| {
+        model(cx).is_some_and(|m| m.links().is_empty())
+    });
+    assert_eq!(
+        live.call("room.links", json!({})).unwrap()["links"][0]["revoked"],
+        true
+    );
+    assert_eq!(focused(cx), "room-share-close", "its button has gone");
+    keys("enter", cx);
+    assert!(model(cx).is_none(), "closed without Escape");
+    let _ = std::fs::remove_dir_all(&dir);
 }

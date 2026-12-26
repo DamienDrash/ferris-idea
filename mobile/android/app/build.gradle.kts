@@ -54,13 +54,13 @@ val releaseSigned = releaseStore != null && releaseAlias != null && releaseStore
 
 android {
     namespace = "dev.ferrisidea.mobile"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "dev.ferrisidea.mobile"
         // 28: Keystore keys that need an unlocked device (KeystoreVault).
         minSdk = 28
-        targetSdk = 35
+        targetSdk = 36
         versionCode = workspaceVersionCode
         versionName = workspaceVersion
         ndk { abiFilters += "arm64-v8a" }

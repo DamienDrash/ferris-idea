@@ -107,7 +107,7 @@ impl WorkbenchView {
         } else {
             (args, String::new())
         };
-        let launch = crate::debug_model::Launch {
+        let mut launch = crate::debug_model::Launch {
             prepare,
             kind,
             adapter,
@@ -125,6 +125,7 @@ impl WorkbenchView {
                 .flatten(),
             remote: None,
         };
+        self.debug_in_room(&mut launch);
         let view = self.ensure_debug_view(window, cx);
         view.update(cx, |v, cx| v.start(&config.name, launch, cx));
         self.show_debug = true;
@@ -204,6 +205,7 @@ impl WorkbenchView {
         }
         launch.breakpoints = self.all_source_breakpoints();
         launch.special = self.special_breakpoints();
+        self.debug_in_room(&mut launch);
         view.update(cx, |v, cx| v.start(&name, launch, cx));
         self.show_debug = true;
         cx.notify();
@@ -253,7 +255,7 @@ impl WorkbenchView {
                 cx.notify();
             },
         ));
-        window.focus(&view.read(cx).focus(cx));
+        window.focus(&view.read(cx).focus(cx), cx);
         self.attach_dialog = Some(view);
         cx.notify();
     }
@@ -298,7 +300,7 @@ impl WorkbenchView {
                 return;
             }
         };
-        let launch = crate::debug_model::Launch {
+        let mut launch = crate::debug_model::Launch {
             kind,
             adapter,
             interpreter: None,
@@ -313,6 +315,7 @@ impl WorkbenchView {
             browser: None,
             remote: None,
         };
+        self.debug_in_room(&mut launch);
         let view = self.ensure_debug_view(window, cx);
         view.update(cx, |v, cx| v.start(label, launch, cx));
         self.show_debug = true;
@@ -771,7 +774,7 @@ impl WorkbenchView {
                 cx.notify();
             },
         ));
-        window.focus(&view.read(cx).focus(cx));
+        window.focus(&view.read(cx).focus(cx), cx);
         self.breakpoint_dialog = Some(view);
         cx.notify();
     }
@@ -843,7 +846,7 @@ impl WorkbenchView {
                 cx.notify();
             },
         ));
-        window.focus(&view.read(cx).focus(cx));
+        window.focus(&view.read(cx).focus(cx), cx);
         self.breakpoint_popup = Some(view);
         cx.notify();
     }

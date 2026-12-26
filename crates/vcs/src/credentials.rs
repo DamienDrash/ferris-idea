@@ -30,8 +30,12 @@ pub struct CredentialOffer {
     pub url: String,
     /// `host:port` of that URL.
     pub destination: String,
-    /// Whether the person must be asked; `false` when it was allowed earlier in this session.
+    /// Whether the person must be asked; `false` when it was allowed earlier in this session, and
+    /// when the use is refused.
     pub ask: bool,
+    /// Why this credential cannot be used here, for the person to read; then nobody is asked and
+    /// [`CredentialSource::take`] refuses (`SPEC-0353` v13 behaviour 12h).
+    pub refused: Option<String>,
 }
 
 /// What the source keeps alive while Git runs (the vault's helper session).

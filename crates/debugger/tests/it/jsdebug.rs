@@ -12,6 +12,13 @@ use serde_json::json;
 
 const WAIT: Duration = Duration::from_secs(30);
 
+/// Whether a missing Node fails the test instead of skipping it: the CI sets
+/// `FERRIS_IDEA_REQUIRE_NODE=1` (or `FERRIS_IDEA_REQUIRE_TOOLS` for every tool).
+fn node_required() -> bool {
+    std::env::var_os("FERRIS_IDEA_REQUIRE_NODE").is_some_and(|v| !v.is_empty() && v != "0")
+        || std::env::var_os("FERRIS_IDEA_REQUIRE_TOOLS").is_some()
+}
+
 #[test]
 fn node_program_stops_at_breakpoint() {
     let Some(command) = known_adapters()
@@ -339,6 +346,7 @@ fn npm_script_stops_at_breakpoint() {
             .map(|d| d.join("npm"))
             .find(|f| f.is_file())
     }) else {
+        assert!(!node_required(), "required tool missing: npm");
         eprintln!("skipped: npm is not installed");
         return;
     };
@@ -369,6 +377,10 @@ fn typescript_file_stops_at_breakpoint() {
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
         .unwrap_or_default();
     if !ferris_idea_debugger::strips_types(&version) {
+        assert!(
+            !node_required(),
+            "required tool missing: a node that runs TypeScript (found {version:?})"
+        );
         eprintln!("skipped: node {version} cannot run TypeScript");
         return;
     }

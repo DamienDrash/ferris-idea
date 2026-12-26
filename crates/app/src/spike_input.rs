@@ -6,9 +6,9 @@ use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, Application, Bounds, Context, ElementInputHandler, EntityInputHandler, FocusHandle,
-    Focusable, KeyDownEvent, Pixels, UTF16Selection, Window, WindowBounds, WindowOptions, canvas,
-    div, prelude::*, px, rgb, size,
+    App, Bounds, Context, ElementInputHandler, EntityInputHandler, FocusHandle, Focusable,
+    KeyDownEvent, Pixels, UTF16Selection, Window, WindowBounds, WindowOptions, canvas, div,
+    prelude::*, px, rgb, size,
 };
 
 struct InputSpike {
@@ -236,12 +236,12 @@ fn percentile(values: &mut [Duration], p: f64) -> f64 {
 
 /// Opens the input field; prints every commit and composition, and on close the latency summary.
 pub fn input() -> Result<(), Box<dyn std::error::Error>> {
-    Application::new().run(|cx: &mut App| {
+    crate::no_window::run(gpui_platform::application(), |cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(900.0), px(260.0)), cx);
-        let opened = cx.open_window(
+        let opened = cx.open_window_sync(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                ..Default::default()
+                ..ferris_idea_ui::window_defaults()
             },
             |window, cx| {
                 ferris_idea_workbench::x11_wake::until_first_frame(window);
@@ -253,9 +253,9 @@ pub fn input() -> Result<(), Box<dyn std::error::Error>> {
                     pending: None,
                     latencies: Vec::new(),
                 });
-                window.focus(&view.read(cx).focus.clone());
+                window.focus(&view.read(cx).focus.clone(), cx);
                 let summary = view.clone();
-                cx.on_window_closed(move |cx| {
+                cx.on_window_closed(move |cx, _| {
                     let spike = summary.read(cx);
                     let mut l = spike.latencies.clone();
                     if l.is_empty() {
@@ -280,6 +280,5 @@ pub fn input() -> Result<(), Box<dyn std::error::Error>> {
             crate::no_window::failed(e, cx);
         }
         cx.activate(true);
-    });
-    crate::no_window::outcome()
+    })
 }

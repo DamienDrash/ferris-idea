@@ -91,6 +91,31 @@ struct State {
 }
 
 impl State {
+    fn new(language: LanguageId, tsx: bool, text: &str) -> Option<Self> {
+        let doc = SyntaxDocument::new(language, tsx, text).ok()?;
+        Some(Self {
+            utf16: utf16_table(text),
+            doc,
+        })
+    }
+
+    /// The coloured runs that touch the chars of `range`, in order.
+    fn runs(&self, range: Range<usize>) -> Vec<HighlightRun> {
+        self.doc
+            .highlight_range(range)
+            .into_iter()
+            .filter_map(|span| {
+                let kind = kind_of(capture_key(&span.kind))?;
+                let from = self.utf16_of(span.start);
+                Some(HighlightRun {
+                    start: from,
+                    length: self.utf16_of(span.end) - from,
+                    kind,
+                })
+            })
+            .collect()
+    }
+
     fn utf16_of(&self, char: usize) -> u32 {
         if self.utf16.is_empty() {
             char as u32
@@ -120,6 +145,12 @@ fn utf16_table(text: &str) -> Vec<u32> {
     }
     table.push(at);
     table
+}
+
+/// The colours of a whole text, for the code of a Markdown preview (`SPEC-0326` behaviour 78).
+pub(crate) fn highlighted(language: LanguageId, tsx: bool, text: &str) -> Vec<HighlightRun> {
+    let state = State::new(language, tsx, text);
+    state.map_or_else(Vec::new, |s| s.runs(0..text.chars().count()))
 }
 
 /// The highlighter of one open file: [`Highlighter::update`] after an edit (re-parsed
@@ -164,12 +195,7 @@ impl Highlighter {
                 return true;
             }
         }
-        *st = SyntaxDocument::new(language, self.tsx, &text)
-            .ok()
-            .map(|doc| State {
-                utf16: utf16_table(&text),
-                doc,
-            });
+        *st = State::new(language, self.tsx, &text);
         st.is_some()
     }
 
@@ -180,20 +206,7 @@ impl Highlighter {
             return Vec::new();
         };
         let range = state.char_of(start)..state.char_of(end);
-        state
-            .doc
-            .highlight_range(range)
-            .into_iter()
-            .filter_map(|span| {
-                let kind = kind_of(capture_key(&span.kind))?;
-                let from = state.utf16_of(span.start);
-                Some(HighlightRun {
-                    start: from,
-                    length: state.utf16_of(span.end) - from,
-                    kind,
-                })
-            })
-            .collect()
+        state.runs(range)
     }
 }
 

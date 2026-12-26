@@ -853,6 +853,10 @@ mod tests {
             text(&format!("UI text on {name}"), p.ui_text.rgb, bg);
             text(&format!("muted text on {name}"), p.ui_muted.rgb, bg);
         }
+        // Settings: help, labels and the outline of the focused control (`SPEC-0388` behaviour 75).
+        let dialog = on(p.dialog, island);
+        text("UI text on dialogs", p.ui_text.rgb, dialog);
+        text("muted text on dialogs", p.ui_muted.rgb, dialog);
         for (name, bg) in [("islands", island), ("popups", popup)] {
             text(&format!("links on {name}"), p.link.rgb, bg);
             for status in [
@@ -932,6 +936,11 @@ mod tests {
         ];
         for (name, fg) in ANSI.iter().zip(p.console_ansi_text) {
             text(&format!("terminal {name}"), fg, p.console_background);
+        }
+        // On a selected list row a line of the dialog's ground lies between outline and fill.
+        for (name, bg) in [("dialogs", dialog), ("islands", island)] {
+            let what = format!("the focus outline on {name}");
+            out.push((what, on(p.focus, bg), bg, MARK_CONTRAST));
         }
         for key in PROBLEM_KEYS {
             let mark = p.problem_mark(key);
@@ -1027,6 +1036,8 @@ mod tests {
                     "syntax `string.escape`: cc7832 on 2b2b2b is 4.25 (< 4.5)",
                     "syntax `property`: 9876aa on 2b2b2b is 3.71 (< 4.5)",
                     "syntax `constant`: 9876aa on 2b2b2b is 3.71 (< 4.5)",
+                    "the focus outline on dialogs: 3d6185 on 3c3f41 is 1.64 (< 3)",
+                    "the focus outline on islands: 3d6185 on 3c3f41 is 1.64 (< 3)",
                 ],
             ),
             (

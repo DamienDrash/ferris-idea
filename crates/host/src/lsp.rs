@@ -10,6 +10,7 @@ use std::time::Duration;
 use ferris_idea_languages::insight::{self, LocationKind, Range};
 use ferris_idea_languages::lsp::LspError;
 use ferris_idea_languages::{LanguageId, actions, occurrences, pool, rename, semantic};
+use ferris_idea_session::backend::{Proposed, SessionHandle};
 use ferris_idea_session::{Backend, Call, ErrorCode, Op, Right, RpcError};
 use serde_json::{Value, json};
 
@@ -79,7 +80,7 @@ fn ctx(call: &Call) -> Result<(Backend, DocCtx), RpcError> {
 pub fn bind(backend: &Backend, options: &HostOptions) {
     if options.language_servers {
         pool::enable();
-        follow(backend);
+        follow(backend, options);
         // Files changed on the host's disk reach its language servers (SPEC-0042 v11
         // behaviour 20), from the backend's own watcher.
         backend.on_disk_changes(Box::new(pool::disk_changes));
@@ -315,8 +316,9 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
             if !apply {
                 return Ok(json!({ "files": planned, "applied": false }));
             }
-            let changed = apply_files(&b, &c.root, &files, "lsp")?;
-            Ok(json!({ "files": planned, "applied": true, "changed": changed }))
+            let mut out = json!({ "files": planned, "applied": true });
+            apply_files(&b, &call.session, &c.root, &files)?.tell(&mut out);
+            Ok(out)
         },
     );
     add(backend, "lsp", "lsp.rename", Right::View, true, |call| {
@@ -346,7 +348,7 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
             "applied": false,
         });
         if apply {
-            out["changed"] = json!(apply_files(&b, &c.root, &plan.files, "lsp")?);
+            apply_files(&b, &call.session, &c.root, &plan.files)?.tell(&mut out);
             out["applied"] = json!(true);
         }
         Ok(out)
@@ -438,15 +440,52 @@ fn ops_of(text: &str, edits: &[rename::Edit]) -> Result<Vec<Op>, RpcError> {
     Ok(ops)
 }
 
-/// Carries out `files`: open documents through an edit of `author`, other files written on the
-/// host through a temporary file (mode kept, local history). Everything is checked first.
+/// What [`apply_files`] did.
+#[derive(Debug)]
+pub(crate) struct Applied {
+    /// The files it changed.
+    changed: Vec<String>,
+    /// The group of the change in a project room, by which its person takes back exactly this one
+    /// (`SPEC-0323` v29 behaviour 115).
+    group: Option<u64>,
+}
+
+impl Applied {
+    /// Adds it to the answer of a call.
+    fn tell(self, out: &mut Value) {
+        out["changed"] = json!(self.changed);
+        if let Some(group) = self.group {
+            out["group"] = json!(group);
+        }
+    }
+}
+
+/// Carries out `files` for `session`; everything is checked first. In a project room they are one
+/// change of its person (`SPEC-0323` v26 behaviour 4). In a workspace the open documents are the
+/// server's: it changes them, in its room as one change of that person, or nothing changes
+/// (`SPEC-0386` behaviour 65). Otherwise open documents take an edit of the server's. Files nobody has
+/// open are then written through a temporary file (mode kept, local history).
 pub(crate) fn apply_files(
     backend: &Backend,
+    session: &SessionHandle,
     root: &Path,
     files: &[rename::FileEdits],
-    author: &str,
-) -> Result<Vec<String>, RpcError> {
+) -> Result<Applied, RpcError> {
     plan_json(root, files)?;
+    let docs: Vec<String> = files
+        .iter()
+        .map(|f| relative(root, &f.path).unwrap_or_default())
+        .collect();
+    let ops = |i: usize, text: &str| ops_of(text, &files[i].edits);
+    // The backend in a workspace has no room of its own: there the server's room is asked below.
+    let done = backend.apply_for_person(session.client(), &docs, ops)?;
+    if done.is_some() {
+        return Ok(Applied {
+            changed: docs,
+            group: done,
+        });
+    }
+    let mut asked = Vec::new();
     enum Step {
         Doc(String, Vec<Op>),
         File(PathBuf, String, String),
@@ -455,6 +494,12 @@ pub(crate) fn apply_files(
     for f in files {
         let doc = relative(root, &f.path).unwrap_or_default();
         match backend.document(&doc) {
+            Some(d) if backend.is_mirrored(&doc) => asked.push(Proposed {
+                ops: ops_of(&d.text, &f.edits)?,
+                base: d.revision,
+                doc,
+                save: false,
+            }),
             Some(d) => steps.push(Step::Doc(doc, ops_of(&d.text, &f.edits)?)),
             None => {
                 let path = crate::resolve(root, &doc)?;
@@ -465,11 +510,14 @@ pub(crate) fn apply_files(
             }
         }
     }
-    let mut changed = Vec::new();
+    if !asked.is_empty() {
+        backend.propose(session, &asked)?;
+    }
+    let mut changed: Vec<String> = asked.into_iter().map(|p| p.doc).collect();
     for s in steps {
         match s {
             Step::Doc(doc, ops) => {
-                backend.host_edit(&doc, author, &ops)?;
+                backend.host_edit(&doc, "lsp", &ops)?;
                 changed.push(doc);
             }
             Step::File(path, doc, text) => {
@@ -481,7 +529,10 @@ pub(crate) fn apply_files(
             }
         }
     }
-    Ok(changed)
+    Ok(Applied {
+        changed,
+        group: None,
+    })
 }
 
 fn write_keeping_mode(path: &Path, text: &str) -> std::io::Result<()> {
@@ -503,39 +554,62 @@ fn write_keeping_mode(path: &Path, text: &str) -> std::io::Result<()> {
 
 /// Keeps the servers' copies of the open documents in step with the registry and sends every
 /// publication of diagnostics to the clients that have the document open (behaviours 7, 8).
-fn follow(backend: &Backend) {
+fn follow(backend: &Backend, options: &HostOptions) {
     let weak = backend.downgrade();
+    // While nothing is open only the first document is waited for.
+    let quiet = if options.rest > 0 {
+        options.poll.max(FOLLOW)
+    } else {
+        FOLLOW
+    };
     std::thread::Builder::new()
         .name("host-lsp-follow".into())
         .spawn(move || {
             // The revision each server has, and whether it was sent for someone who may start one.
-            let mut synced: HashMap<String, (u64, bool)> = HashMap::new();
+            // A document that was closed and opened again begins at revision 1 with another text, so
+            // the opening counts too.
+            let mut synced: HashMap<String, ((u64, u64), bool)> = HashMap::new();
             let mut since = 0;
-            type Text = (String, bool);
-            let (tx, rx) = std::sync::mpsc::channel::<(PathBuf, PathBuf, Option<Text>)>();
+            // The document to send, and whether it may start a server; without one the file is closed.
+            type Open = (String, bool);
+            let (tx, rx) = std::sync::mpsc::channel::<(PathBuf, PathBuf, Option<Open>)>();
+            let alive = weak.clone();
             // Server starts can take seconds; they happen on a thread of their own.
             std::thread::spawn(move || {
-                while let Ok((root, file, text)) = rx.recv() {
+                while let Ok((root, file, open)) = rx.recv() {
+                    // What the ended backend left in the queue starts nothing.
+                    if alive.upgrade().is_none() {
+                        break;
+                    }
                     let _ = block_on(async {
-                        match text {
-                            Some((t, true)) => {
-                                let _ = pool::sync_text(&root, &file, &t).await;
-                            }
-                            Some((t, false)) => {
-                                let sync = pool::sync_text(&root, &file, &t);
-                                let _ = pool::only_running(&root, &file, sync).await;
-                            }
-                            None => pool::close_text(&file).await,
-                        }
+                        let Some((doc, starts)) = open else {
+                            return pool::close_text(&file).await;
+                        };
+                        // Its text when it goes out: this waits for the diagnostics of the one before.
+                        let now = alive.clone();
+                        let text = move || Some(now.upgrade()?.document(&doc)?.text);
+                        let sync = pool::sync_newest(&root, &file, text);
+                        let _ = if starts {
+                            sync.await
+                        } else {
+                            pool::only_running(&root, &file, sync).await
+                        };
                     });
                 }
             });
+            // While the backend lives its project is open: its servers stay, and end with it
+            // (`SPEC-0090` v4 behaviour 8).
+            let mut in_use: Option<(PathBuf, pool::ProjectUse)> = None;
             loop {
-                std::thread::sleep(FOLLOW);
+                std::thread::sleep(if synced.is_empty() { quiet } else { FOLLOW });
                 let Some(b) = weak.upgrade() else { break };
                 let Some(root) = b.root() else { continue };
-                let open: HashSet<String> = b.documents().into_iter().map(|(d, _)| d).collect();
-                for (doc, rev) in b.documents() {
+                if in_use.as_ref().is_none_or(|(r, _)| *r != root) {
+                    in_use = Some((root.clone(), pool::use_project(&root)));
+                }
+                let states = b.open_states();
+                let open: HashSet<String> = states.iter().map(|s| s.doc.clone()).collect();
+                for (doc, rev) in states.into_iter().map(|s| (s.doc, (s.opened, s.revision))) {
                     // A document open only for sessions that may not start programs starts no
                     // server; it follows one that runs (behaviour 48).
                     let starts = b.open_with(&doc, &crate::PROGRAM_RIGHTS);
@@ -553,9 +627,7 @@ fn follow(backend: &Backend) {
                     if !starts && !pool::serves(&root, &file) {
                         continue;
                     }
-                    if let Some(d) = b.document(&doc) {
-                        let _ = tx.send((root.clone(), file, Some((d.text, starts))));
-                    }
+                    let _ = tx.send((root.clone(), file, Some((doc.clone(), starts))));
                     synced.insert(doc, (rev, starts));
                 }
                 let gone: Vec<String> = synced
@@ -586,4 +658,100 @@ fn follow(backend: &Backend) {
             }
         })
         .ok();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ferris_idea_session::room::{self, RoomConfig};
+    use ferris_idea_session::{BackendConfig, ClientSession, Peer, in_process};
+
+    /// SPEC-0323 v26 AK-76: a rename over an open and a closed file is one change of the person who
+    /// asked for it, keeps what somebody typed since, and that person's undo takes back all of it.
+    #[test]
+    fn a_rename_in_a_room_is_one_change_of_its_person() {
+        let dir = std::env::temp_dir().join(format!("idc-lsp-room-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("p")).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let root = dir.join("p");
+        for (name, text) in [("a.rs", "old();\n"), ("b.rs", "use old;\n")] {
+            std::fs::write(root.join(name), text).unwrap();
+        }
+        let b = Backend::new(BackendConfig {
+            folder: Some(root.clone()),
+            state_dir: Some(dir.join("state")),
+            peer: "ssh:owner@10.0.0.9".into(),
+            ..BackendConfig::default()
+        });
+        room::bind(&b, RoomConfig::default());
+        let (tx, asking) = std::sync::mpsc::channel();
+        let me = move |call: &ferris_idea_session::Call| {
+            tx.send(call.session.clone()).unwrap();
+            Ok(Value::Null)
+        };
+        b.register("lsp", "lsp.me", Right::View, std::sync::Arc::new(me));
+        let open = |peer: Option<Peer>| {
+            let (window, server) = in_process();
+            let bb = b.clone();
+            std::thread::spawn(move || match peer {
+                Some(p) => bb.serve_as(server, p),
+                None => bb.serve(server),
+            });
+            ClientSession::open(window, &root.display().to_string(), "t", "h", None).unwrap()
+        };
+        let own = open(None);
+        own.call("room.create", json!({"name": "demo"})).unwrap();
+        let link = own.call("room.share", json!({"role": "editor"})).unwrap()["link"].clone();
+        let rita = open(Some(Peer {
+            name: "device:rita:rita".into(),
+            rights: Right::ALL.to_vec(),
+        }));
+        rita.call("room.join", json!({"link": link})).unwrap();
+        rita.call("lsp.me", json!({})).unwrap();
+        let by = asking.recv().unwrap();
+        rita.call("doc.open", json!({"path": "a.rs"})).unwrap();
+        let edit = |file: &str, at: u64, old: &str| rename::FileEdits {
+            path: root.join(file),
+            edits: vec![rename::Edit {
+                range: insight::Range {
+                    start_line: 0,
+                    start_character: at,
+                    end_line: 0,
+                    end_character: at + 3,
+                },
+                old_text: old.into(),
+                new_text: "new_name".into(),
+            }],
+        };
+        let texts = || ["a.rs", "b.rs"].map(|f| b.open_for_room(f).unwrap().text);
+
+        // One file changed since the plan: nothing changes anywhere.
+        let stale = [edit("a.rs", 0, "old"), edit("b.rs", 4, "odd")];
+        let e = apply_files(&b, &by, &root, &stale).unwrap_err();
+        assert_eq!(e.code, ErrorCode::Conflict, "{e}");
+        assert_eq!(texts(), ["old();\n", "use old;\n"]);
+
+        let plan = [edit("a.rs", 0, "old"), edit("b.rs", 4, "old")];
+        let done = apply_files(&b, &by, &root, &plan).unwrap();
+        assert_eq!(done.changed, ["a.rs", "b.rs"]);
+        assert_eq!(texts(), ["new_name();\n", "use new_name;\n"]);
+        let all = own.call("room.since", json!({"seq": 0})).unwrap();
+        let made: Vec<&Value> = all["entries"].as_array().unwrap().iter().collect();
+        assert_eq!(made.len(), 2, "{all}");
+        assert!(made.iter().all(|e| e["actor"] == "device:rita"), "{all}");
+        assert_eq!(made[0]["group"], made[1]["group"], "one step");
+        // The answer of the call names it (`SPEC-0323/AK-91`).
+        let mut answer = json!({ "applied": true });
+        let group = done.group;
+        done.tell(&mut answer);
+        assert_eq!(answer["group"], made[0]["group"], "{answer}");
+
+        let typed = json!({"changes": [{"kind": "edit", "path": "a.rs",
+            "ops": [{"at": 0, "insert": "// owner\n"}]}]});
+        own.call("room.apply", typed).unwrap();
+        rita.call("room.undo", json!({ "group": group })).unwrap();
+        assert_eq!(texts(), ["// owner\nold();\n", "use old;\n"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

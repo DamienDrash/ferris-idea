@@ -273,6 +273,14 @@ impl IdeServer {
             &args.kinds,
         )
         .map_err(|e| McpError::invalid_params(e, None))?;
+        // A record does not say who started the agent, so no peer reads it (SPEC-0349 v4 behaviour
+        // 6d); the list still says that it is there.
+        if self.conducting().is_peer() && page.session.client.starts_with("hosted agent ") {
+            return Err(McpError::invalid_params(
+                "refused: the record of a hosted agent is read at the machine it ran on only (SPEC-0349 behaviour 6d)",
+                None,
+            ));
+        }
         let mut session = serde_json::to_value(&page.session).unwrap_or_default();
         session["current"] = json!(current.as_deref() == Some(id.as_str()));
         json_result(json!({

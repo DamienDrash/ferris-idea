@@ -6,7 +6,7 @@ use ferris_idea_workbench::doc_model::DocBlock;
 use std::path::{Path, PathBuf};
 
 use ferris_idea_workbench::{DebugState, WorkbenchView};
-use gpui::{App, AppContext, Application, Context, Entity, Keystroke, Window, div, prelude::*};
+use gpui::{App, AppContext, Context, Entity, Keystroke, Window, div, prelude::*};
 
 use crate::native_click::Click;
 
@@ -150,7 +150,11 @@ pub fn launch_with_import(file: &Path) -> Result<(), Box<dyn std::error::Error>>
 /// the app bundle or `ferris-idea launch`, with the setting on), then runs `rest` of the start-up
 /// work once the animation has drawn its first frame; the animation goes once the first window
 /// `rest` opened has drawn its own.
-fn with_startup_animation(wanted: bool, rest: impl FnOnce(&mut App) + 'static, cx: &mut App) {
+pub(crate) fn with_startup_animation(
+    wanted: bool,
+    rest: impl FnOnce(&mut App) + 'static,
+    cx: &mut App,
+) {
     use ferris_idea_workbench::{splash_view, startup_animation};
     let mode = startup_animation::Mode::choose(
         wanted,
@@ -191,9 +195,8 @@ fn serve_opened_files(cx: &mut App) {
             for f in files {
                 let shown = cx.update(|cx| WorkbenchView::show_import_in_front(&f, cx));
                 match shown {
-                    Ok(Ok(_)) => {}
-                    Ok(Err(_)) => waiting.push(f),
-                    Err(_) => return,
+                    Ok(_) => {}
+                    Err(_) => waiting.push(f),
                 }
             }
             ferris_idea_workbench::queue_opened(waiting);
@@ -210,6 +213,35 @@ fn start(
     selftest: bool,
     splash: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    before_the_application(selftest);
+    // A signal asking to end quits the normal way, so quit work runs (SPEC-0262 behaviour 3).
+    if let Err(e) = crate::termination::catch() {
+        eprintln!("warning: signals end Ferris IDEA at once: {e}");
+    }
+    let app = gpui_platform::application();
+    // Exchange files opened from Finder or with `open` arrive as file URLs (SPEC-0303 behaviour
+    // 17); the window shows their preview.
+    app.on_open_urls(|urls| {
+        let files: Vec<PathBuf> = urls
+            .iter()
+            .filter_map(|u| u.strip_prefix("file://"))
+            .map(|p| PathBuf::from(percent_decoded(p)))
+            .filter(|p| ferris_idea_core::format::is_exchange_file(p))
+            .collect();
+        ferris_idea_workbench::queue_opened(files);
+    });
+    crate::no_window::run(app, move |cx: &mut App| {
+        with_startup_animation(
+            splash && !selftest,
+            move |cx| run_started(root, file, selftest, cx),
+            cx,
+        );
+    })
+}
+
+/// What the process needs before the application runs: the trust rule, the language servers' pool
+/// and the host functions of the folders it opens.
+pub(crate) fn before_the_application(selftest: bool) {
     // Untrusted projects open in safe mode (SPEC-0278); the self-test trusts its own folders, so
     // no question waits for an answer (behaviour 10).
     ferris_idea_core::trust::enforce();
@@ -232,38 +264,20 @@ fn start(
             },
         );
     }));
-    // A signal asking to end quits the normal way, so quit work runs (SPEC-0262 behaviour 3).
-    if let Err(e) = crate::termination::catch() {
-        eprintln!("warning: signals end Ferris IDEA at once: {e}");
-    }
-    let app = Application::new();
-    // Exchange files opened from Finder or with `open` arrive as file URLs (SPEC-0303 behaviour
-    // 17); the window shows their preview.
-    app.on_open_urls(|urls| {
-        let files: Vec<PathBuf> = urls
-            .iter()
-            .filter_map(|u| u.strip_prefix("file://"))
-            .map(|p| PathBuf::from(percent_decoded(p)))
-            .filter(|p| ferris_idea_core::format::is_exchange_file(p))
-            .collect();
-        ferris_idea_workbench::queue_opened(files);
-    });
-    app.run(move |cx: &mut App| {
-        with_startup_animation(
-            splash && !selftest,
-            move |cx| run_started(root, file, selftest, cx),
-            cx,
-        );
-    });
-    crate::no_window::outcome()
 }
 
 /// The start-up work inside the running application, up to the first window.
-fn run_started(root: Option<PathBuf>, file: Option<PathBuf>, selftest: bool, cx: &mut App) {
-    // The toolkit draws every question on Windows, as on Linux: its Windows task dialog focuses the
-    // first answer whichever one is named safe, and cannot be withdrawn (SPEC-0281 behaviours 8, 9).
-    #[cfg(windows)]
-    cx.set_prompt_builder(gpui::fallback_prompt_renderer);
+pub(crate) fn run_started(
+    root: Option<PathBuf>,
+    file: Option<PathBuf>,
+    selftest: bool,
+    cx: &mut App,
+) {
+    // Ferris IDEA draws every question on Linux, which has no alert, and on Windows, whose task
+    // dialog focuses the first answer whichever one is named safe and cannot be withdrawn
+    // (SPEC-0281 behaviours 8, 9).
+    #[cfg(not(target_os = "macos"))]
+    cx.set_prompt_builder(ferris_idea_workbench::drawn_prompt::renderer);
     serve_opened_files(cx);
     cx.on_app_quit(|_| async { ferris_idea_languages::pool::shutdown() })
         .detach();
@@ -289,16 +303,19 @@ fn run_started(root: Option<PathBuf>, file: Option<PathBuf>, selftest: bool, cx:
                 .await;
         }
         ferris_idea_core::arm_quit_deadline();
-        let _ = cx.update(|cx| cx.quit());
+        cx.update(|cx| cx.quit());
     })
     .detach();
     // The brand icon in the Dock, also for a bare binary (SPEC-0060 v6 behaviour 12).
     crate::app_icon::install();
-    // The window buttons 20 pt apart (SPEC-0061 v7 behaviour 44).
-    ferris_idea_workbench::traffic_lights::register(crate::traffic_lights::space);
-    // Two quick clicks on a control of the title bar press it twice and never zoom the
-    // window (SPEC-0061 v15 behaviour 61).
-    ferris_idea_workbench::title_bar::register(crate::title_bar::pressed);
+    // Both reach into the window of the system, which the windows of GPUI's test platform lack.
+    if cfg!(not(test)) {
+        // The window buttons 20 pt apart (SPEC-0061 v7 behaviour 44).
+        ferris_idea_workbench::traffic_lights::register(crate::traffic_lights::space);
+        // Two quick clicks on a control of the title bar press it twice and never zoom the
+        // window (SPEC-0061 v15 behaviour 61).
+        ferris_idea_workbench::title_bar::register(crate::title_bar::pressed);
+    }
     if !ferris_idea_workbench::fonts::register(cx) {
         eprintln!("warning: JetBrains Mono could not be registered; using a system font");
     }
@@ -416,7 +433,8 @@ fn run_started(root: Option<PathBuf>, file: Option<PathBuf>, selftest: bool, cx:
         std::rc::Rc::new(ferris_idea_workbench::welcome_view::show),
     ));
     match root {
-        Some(root) => open_first_window(root, file, selftest, cx),
+        Some(root) if selftest => open_selftest_window(root, cx),
+        Some(root) => open_first_window(&root, file.as_deref(), cx),
         None => ferris_idea_workbench::welcome_view::show(cx),
     }
     // In the background the window neither takes the user's focus nor covers the screen
@@ -433,37 +451,50 @@ fn background() -> bool {
     ferris_idea_core::product_var_os("FERRIS_IDEA_UI_BACKGROUND").is_some_and(|v| v == "1")
 }
 
-/// The first window, on `root`, with the self-test's view around the workbench; `file` opens in a
-/// focused editor tab at once (`SPEC-0094` v7 behaviour 19).
-fn open_first_window(root: PathBuf, file: Option<PathBuf>, selftest: bool, cx: &mut App) {
+/// The first window of a start, on `root` with `file` in a focused editor tab (`SPEC-0094` v7
+/// behaviour 19): the in-process window File › Open opens too (`SPEC-0317` v27 detail 31). A
+/// project that does not open is never shown in another kind of window: the Welcome window says
+/// why (detail 32), and without any window the start ends with the error.
+fn open_first_window(root: &Path, file: Option<&Path>, cx: &mut App) {
+    match ferris_idea_workbench::project_windows::open_first_project(root, file, cx) {
+        Ok(window) => {
+            if background() {
+                let _ = window.update(cx, |_, window, _| window.minimize_window());
+            }
+        }
+        Err(e) => {
+            if ferris_idea_workbench::welcome_view::show_not_opened(root, &e, cx) {
+                eprintln!("error: cannot open {}: {e}", root.display());
+            } else {
+                crate::no_window::failed(e, cx);
+            }
+        }
+    }
+}
+
+/// The self-test's window on its fixture, the only window of the program without a backend
+/// (`SPEC-0317` v27 detail 31): the self-test's view has to be the window's root, around the
+/// workbench, to press keys and read the state between frames, and its steps check the editors'
+/// own files. The in-process window has its own steps (the remote-project groups) and window
+/// tests.
+fn open_selftest_window(root: PathBuf, cx: &mut App) {
     let title = format!("Ferris IDEA — {}", root.display());
     let options = ferris_idea_workbench::project_windows::window_options(&title, cx);
     let shown = root.clone();
-    let opened = cx.open_window(options, move |window, cx| {
+    let opened = cx.open_window_sync(options, move |window, cx| {
         ferris_idea_workbench::x11_wake::until_first_frame(window);
         window.set_window_title(&title);
         let bench = cx.new(|cx| WorkbenchView::new(&root, cx));
         ferris_idea_workbench::project_windows::close_button_closes_the_project(&bench, window, cx);
         bench.update(cx, |b, cx| b.watch_window(window, cx));
-        window.focus(&bench.read(cx).start_focus(cx));
+        window.focus(&bench.read(cx).start_focus(cx), cx);
         ferris_idea_workbench::appearance::watch_os_appearance(window);
-        if let Some(file) = &file {
-            bench.update(cx, |b, cx| b.open(file, window, cx));
-        }
-        // An untrusted project asks once its window is there (SPEC-0278 behaviour 1).
-        let asking = bench.clone();
-        window.defer(cx, move |window, cx| {
-            asking.update(cx, |b, cx| b.ask_trust(true, window, cx));
-        });
         let layout = KeyLayout::of(cx);
-        cx.new(|_| SelfTest::new(bench, selftest, layout))
+        cx.new(|_| SelfTest::new(bench, layout))
     });
     match opened {
         Ok(handle) => {
             ferris_idea_workbench::project_windows::register_window(&shown, handle.into(), cx);
-            if background() && !selftest {
-                let _ = handle.update(cx, |_, window, _| window.minimize_window());
-            }
         }
         Err(e) => {
             crate::no_window::failed(e, cx);
@@ -597,6 +628,11 @@ enum Step {
     /// The pointer moves to the centre of a control marked with `hit_targets::mark` and rests
     /// there (SPEC-0294 AK-7); its tooltip appears after the delay: check with `WaitFor`.
     Hover(String),
+    /// A user's action on the element a locator names (role and accessible name, or test id),
+    /// always through the UI driver: it waits until the element is actionable and then sends real
+    /// pointer events (SPEC-0319 behaviours 28 and 42). The effect arrives later: check it with
+    /// `WaitFor`.
+    Ui(&'static str, ferris_idea_uidriver::Action),
     /// Not a step: the steps after it belong to the named group, up to the next mark. [`plan`]
     /// takes the marks out before a run.
     Group(&'static str),
@@ -957,6 +993,24 @@ fn click(target: impl Into<String>, kind: Click) -> Step {
     Step::Click(target.into(), kind)
 }
 
+/// A click on the element `locator` names, through the UI driver.
+fn ui_click(locator: &'static str) -> Step {
+    Step::Ui(locator, click_action(Click::Left(1)))
+}
+
+/// A click of `kind` on the element `locator` names, through the UI driver.
+fn ui(locator: &'static str, kind: Click) -> Step {
+    Step::Ui(locator, click_action(kind))
+}
+
+/// A click with ⌥ (Alt) held on the element `locator` names, through the UI driver.
+fn ui_alt_click(locator: &'static str) -> Step {
+    Step::Ui(
+        locator,
+        click_action(Click::With(1, gpui::Modifiers::alt())),
+    )
+}
+
 /// A tool window's activation shortcut pressed while the editor has the focus (SPEC-0167 v3
 /// behaviour 11): the first press moves the focus into the shown window and keeps it shown; only
 /// the second, with the focus in the window, hides it.
@@ -1014,15 +1068,22 @@ struct SelfTest {
     timings: Vec<crate::selftest_groups::Timing>,
     /// The groups `FERRIS_IDEA_SELFTEST_SKIP` left out.
     skipped: Vec<&'static str>,
+    /// `FERRIS_IDEA_SELFTEST_ONLY` limits the run: a group with many failed steps is given up.
+    limited: bool,
+    /// How many steps had failed when the group of `span_at` began.
+    failed_before: usize,
     next: usize,
     /// A scheduled keystroke has not been dispatched yet; other redraws must not advance.
     waiting: bool,
     /// When the current `WaitFor` step started waiting.
     since: Option<std::time::Instant>,
     failures: Vec<&'static str>,
-    /// The UI driver for `Step::Click` and `Step::Hover` when `FERRIS_IDEA_SELFTEST_DRIVER` is set
-    /// (SPEC-0319 behaviour 42); the old path otherwise.
-    driver: Option<SelfTestDriver>,
+    /// The UI driver of `Step::Ui`, and of `Step::Click` and `Step::Hover` when
+    /// `FERRIS_IDEA_SELFTEST_DRIVER` is set (SPEC-0319 behaviour 42); those take the old path
+    /// otherwise.
+    driver: SelfTestDriver,
+    /// Whether `Step::Click` and `Step::Hover` go through the driver.
+    clicks_driven: bool,
     /// `FERRIS_IDEA_SELFTEST_HOLD_MS` (with `FERRIS_IDEA_SELFTEST_HOLD`, a part of the step names): how
     /// long the window stays as it is after a passing wait, so a window check can look at it.
     hold: Option<(std::time::Duration, Option<String>)>,
@@ -1052,28 +1113,26 @@ struct SelfTestDriver {
 }
 
 impl SelfTestDriver {
-    /// `FERRIS_IDEA_SELFTEST_DRIVER=1` puts the native clicks of SPEC-0275 behind the driver (GPUI
-    /// 0.2.2 takes window-level pointer events only from inside the toolkit, SPEC-0319 v2
-    /// behaviour 20b). Unset: the old path.
-    fn from_env() -> Option<Self> {
-        let level = match ferris_idea_core::product_var("FERRIS_IDEA_SELFTEST_DRIVER")
-            .ok()?
-            .as_str()
-        {
-            "" | "0" | "off" => return None,
-            _ => ferris_idea_uidriver::Level::Native,
-        };
-        Some(Self {
+    /// A driver that delivers the native clicks of SPEC-0275.
+    fn new() -> Self {
+        Self {
             engine: ferris_idea_uidriver::Engine::new(),
-            level,
+            level: ferris_idea_uidriver::Level::Native,
             op: None,
-        })
+        }
+    }
+
+    /// `FERRIS_IDEA_SELFTEST_DRIVER=1` puts `Step::Click` and `Step::Hover` behind the driver.
+    /// Unset: the old path.
+    fn takes_clicks() -> bool {
+        ferris_idea_core::product_var("FERRIS_IDEA_SELFTEST_DRIVER")
+            .is_ok_and(|v| !matches!(v.as_str(), "" | "0" | "off"))
     }
 }
 
 /// The driver action of a click step.
 fn click_action(kind: Click) -> ferris_idea_uidriver::Action {
-    use ferris_idea_uidriver::{Action, Button};
+    use ferris_idea_uidriver::{Action, Button, Modifier};
     match kind {
         Click::Left(n) => Action::Click {
             button: Button::Left,
@@ -1088,6 +1147,21 @@ fn click_action(kind: Click) -> ferris_idea_uidriver::Action {
         Click::ControlLeft => Action::ContextClick {
             position: None,
             control: true,
+        },
+        Click::With(n, m) => Action::Click {
+            button: Button::Left,
+            count: u8::try_from(n).unwrap_or(1),
+            modifiers: [
+                (m.platform, Modifier::Cmd),
+                (m.control, Modifier::Ctrl),
+                (m.alt, Modifier::Alt),
+                (m.shift, Modifier::Shift),
+                (m.function, Modifier::Fn),
+            ]
+            .into_iter()
+            .filter_map(|(held, modifier)| held.then_some(modifier))
+            .collect(),
+            position: None,
         },
     }
 }
@@ -1446,14 +1520,44 @@ impl SelfTest {
                     }),
                 ),
                 Step::Key("escape", None),
-                Step::Key(close, None),
+            ]
+            .into_iter()
+            // Not on macOS: the question is a sheet of the system there, which takes no key the
+            // self-test sends.
+            .chain(if cfg!(target_os = "macos") {
+                vec![]
+            } else {
+                vec![
+                    Step::Key(close, None),
+                    Step::Expect(
+                        "closing a modified tab asks",
+                        Box::new(|b, _| b.tab_count() == 2 && b.close_question_open()),
+                    ),
+                    Step::Key(close, None),
+                    Step::Expect(
+                        "closing it again neither closes it nor answers the question",
+                        Box::new(|b, _| b.tab_count() == 2 && b.close_question_open()),
+                    ),
+                    Step::Key("escape", None),
+                    Step::WaitFor(
+                        "Escape keeps the tab and its text",
+                        Box::new(|b, cx| {
+                            !b.close_question_open()
+                                && b.tab_count() == 2
+                                && b.active_text(cx).as_deref() == Some("fn z() {}\n")
+                        }),
+                    ),
+                ]
+            })
+            .chain([
+                Step::Key(if cfg!(target_os = "macos") { "cmd-z" } else { "ctrl-z" }, None),
                 Step::Expect(
-                    "a modified tab survives the first close",
-                    Box::new(|b, _| b.tab_count() == 2),
+                    "undo takes the replacement back",
+                    Box::new(|b, cx| b.active_text(cx).as_deref() == Some("fn b() {}\n")),
                 ),
                 Step::Key(close, None),
                 Step::Expect(
-                    "the second close closes it",
+                    "an unchanged tab closes at once",
                     Box::new(|b, _| b.tab_count() == 1),
                 ),
                 group("terminal"),
@@ -1463,8 +1567,7 @@ impl SelfTest {
                     "the terminal tool window opens",
                     Box::new(|b, cx| b.terminal_text(cx).is_some()),
                 ),
-            ]
-            .into_iter()
+            ])
             .chain("echo ferris-idea-$((40+2))".chars().map(|ch| {
                 let s: &'static str = Box::leak(ch.to_string().into_boxed_str());
                 let key: &'static str = if ch == ' ' { "space" } else { s };
@@ -3726,21 +3829,19 @@ impl SelfTest {
             Block::new(&["ruby"], ruby_steps),
             Block::new(&["mcp-http"], mcp_http_steps),
             Block::new(&["prompt-keys"], prompt_keys_steps),
+            Block::new(&["key-origin"], key_origin_steps),
             Block::new(&["git-m63"], git_m63_steps),
             Block::new(&["mouse"], mouse_steps),
         ]
     }
 
-    fn new(bench: Entity<WorkbenchView>, enabled: bool, layout: KeyLayout) -> Self {
+    fn new(bench: Entity<WorkbenchView>, layout: KeyLayout) -> Self {
         // The window opens only after `run` has checked the lists of groups.
-        let plan = if enabled {
+        let plan =
             plan(Self::blocks(layout), crate::selftest_groups::from_env).unwrap_or_else(|e| {
                 eprintln!("error: {e}");
                 Plan::default()
-            })
-        } else {
-            Plan::default()
-        };
+            });
         for name in &plan.skipped {
             eprintln!("{}", crate::selftest_groups::skipped_line(name));
         }
@@ -3752,12 +3853,15 @@ impl SelfTest {
             span_since: None,
             timings: Vec::new(),
             skipped: plan.skipped,
+            limited: crate::selftest_groups::limited(),
+            failed_before: 0,
             next: 0,
             waiting: false,
             since: None,
             failures: Vec::new(),
-            driver: enabled.then(SelfTestDriver::from_env).flatten(),
-            hold: enabled.then(hold_from_env).flatten(),
+            driver: SelfTestDriver::new(),
+            clicks_driven: SelfTestDriver::takes_clicks(),
+            hold: hold_from_env(),
             held: None,
         }
     }
@@ -3778,6 +3882,7 @@ impl SelfTest {
         {
             self.timings.push((name, now - since, steps));
             self.span_at += 1;
+            self.failed_before = self.failures.len();
             since = now;
             self.span_since = Some(now);
             if trace && let Some((next, ..)) = self.spans.get(self.span_at) {
@@ -3786,24 +3891,46 @@ impl SelfTest {
         }
     }
 
-    /// Runs a click or hover step through the UI driver (SPEC-0319 behaviour 42): the call is
-    /// submitted once, then every frame feeds the window's tree; returns `false` while it waits.
+    /// In a run of some groups only, leaves the rest of a group with many failed steps out and
+    /// says so as a failed check: the run ends, and never as a green one.
+    fn give_up_group(&mut self) {
+        let Some(&(name, end, _)) = self.spans.get(self.span_at) else {
+            return;
+        };
+        let failed = self.failures.len() - self.failed_before;
+        if let Some(said) = crate::selftest_groups::gives_up(name, self.limited, failed) {
+            eprintln!("self-test failed: {said}");
+            self.failures.push(Box::leak(said.into()));
+            self.next = end;
+            self.since = None;
+            self.clock_groups();
+        }
+    }
+
+    /// Runs a step's action on the element `locator` names through the UI driver (SPEC-0319
+    /// behaviour 42): the call is submitted once, then every frame feeds the window's tree;
+    /// returns `false` while it waits. `target` names the element in messages.
     fn drive(
         &mut self,
         target: &str,
+        locator: ferris_idea_uidriver::Locator,
         action: ferris_idea_uidriver::Action,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         use ferris_idea_uidriver::engine::{Command, Op, Request, Target};
-        let Some(d) = self.driver.as_mut() else {
-            return true;
-        };
-        let id = ferris_idea_workbench::semantics::window_id(window);
+        use ferris_idea_workbench::semantics;
+        let d = &mut self.driver;
+        let id = semantics::window_id(window);
+        if !semantics::active() {
+            // A tree of an earlier step is not this window as it is now.
+            semantics::forget(id);
+            semantics::set_consumer(semantics::Consumer::SelfTest, true);
+        }
         let now = std::time::Instant::now();
         if d.op.is_none() {
             let request = Request::selftest(Op::Act {
-                target: Target::Locator(ferris_idea_uidriver::Locator::id(target)),
+                target: Target::Locator(locator),
                 action,
                 level: Some(d.level),
                 force: false,
@@ -3818,7 +3945,7 @@ impl SelfTest {
                 }
             }
         }
-        let tree = ferris_idea_workbench::semantics::tree(id)
+        let tree = semantics::tree(id)
             .unwrap_or_else(|| std::rc::Rc::new(ferris_idea_uidriver::Tree::empty(0)));
         let out = d
             .engine
@@ -3863,6 +3990,7 @@ impl Render for SelfTest {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.steps.is_empty() && !self.waiting {
             self.clock_groups();
+            self.give_up_group();
             if let Some(step) = self.steps.get(self.next) {
                 // `FERRIS_IDEA_SELFTEST_TRACE=1` names each step on stderr, to find where a run hangs.
                 if self.since.is_none()
@@ -3877,6 +4005,7 @@ impl Render for SelfTest {
                         Step::Setup(_) => "set-up".to_owned(),
                         Step::Click(target, kind) => format!("click {kind:?} {target}"),
                         Step::Hover(target) => format!("hover {target}"),
+                        Step::Ui(locator, action) => format!("ui {} {locator}", action.summary()),
                         Step::Group(name) => format!("group {name}"),
                     };
                     eprintln!("step {}: {what}", self.next);
@@ -3895,51 +4024,38 @@ impl Render for SelfTest {
                             });
                         });
                     }
-                    Step::Click(target, kind) if self.driver.is_some() => {
-                        let (target, action) = (target.clone(), click_action(*kind));
-                        if !self.drive(&target, action, window, cx) {
-                            self.waiting = true;
-                            let me = cx.entity();
-                            window.on_next_frame(move |_, cx| {
-                                me.update(cx, |this, cx| {
-                                    this.waiting = false;
-                                    cx.notify()
-                                })
-                            });
-                            return div().size_full().child(self.bench.clone());
-                        }
-                        let me = cx.entity();
+                    Step::Click(..) | Step::Hover(_) | Step::Ui(..)
+                        if self.clicks_driven || matches!(step, Step::Ui(..)) =>
+                    {
+                        use ferris_idea_uidriver::{Action, Locator};
+                        let (target, locator, action) = match step {
+                            Step::Click(t, kind) => {
+                                (t.clone(), Locator::id(t), click_action(*kind))
+                            }
+                            Step::Hover(t) => {
+                                (t.clone(), Locator::id(t), Action::Hover { position: None })
+                            }
+                            Step::Ui(l, action) => (
+                                (*l).to_owned(),
+                                Locator::parse(l).expect("valid locator"),
+                                action.clone(),
+                            ),
+                            _ => unreachable!("the arm's pattern"),
+                        };
+                        let done = self.drive(&target, locator, action, window, cx);
                         self.waiting = true;
+                        let me = cx.entity();
                         window.on_next_frame(move |_, cx| {
                             me.update(cx, |this, cx| {
                                 this.waiting = false;
                                 cx.notify()
                             })
                         });
-                    }
-                    Step::Hover(target) if self.driver.is_some() => {
-                        let target = target.clone();
-                        let action = ferris_idea_uidriver::Action::Hover { position: None };
-                        if !self.drive(&target, action, window, cx) {
-                            self.waiting = true;
-                            let me = cx.entity();
-                            window.on_next_frame(move |_, cx| {
-                                me.update(cx, |this, cx| {
-                                    this.waiting = false;
-                                    cx.notify()
-                                })
-                            });
+                        if !done {
                             return div().size_full().child(self.bench.clone());
                         }
-                        let me = cx.entity();
-                        self.waiting = true;
-                        window.on_next_frame(move |_, cx| {
-                            me.update(cx, |this, cx| {
-                                this.waiting = false;
-                                cx.notify()
-                            })
-                        });
                     }
+                    Step::Ui(..) => unreachable!("the arm above drives every one"),
                     Step::Click(target, kind) => {
                         let posted =
                             ferris_idea_workbench::hit_targets::get(target).is_some_and(|r| {
@@ -4035,7 +4151,6 @@ impl Render for SelfTest {
                                 < hold
                         {
                             // A window check looks at the window as this wait left it.
-                            std::thread::sleep(std::time::Duration::from_millis(16));
                             let me = cx.entity();
                             self.waiting = true;
                             window.on_next_frame(move |_, cx| {
@@ -4050,7 +4165,7 @@ impl Render for SelfTest {
                             self.held = None;
                             self.since = None;
                         } else if since.elapsed() < limit {
-                            std::thread::sleep(std::time::Duration::from_millis(16));
+                            // The next frame decides, never a timer (SPEC-0319 behaviour 42).
                             let me = cx.entity();
                             self.waiting = true;
                             window.on_next_frame(move |_, cx| {
@@ -4339,7 +4454,7 @@ fn debug_value_steps(goto_line: &'static str) -> Vec<Step> {
         Step::Act(Box::new(|b, window, cx| {
             if let Some(v) = b.debug_view() {
                 v.update(cx, |v, cx| v.select_variable("a", cx));
-                window.focus(&v.read(cx).focus());
+                window.focus(&v.read(cx).focus(), cx);
             }
         })),
         Step::Key("f2", None),
@@ -4908,7 +5023,7 @@ fn java_smart_step_steps() -> Vec<Step> {
                 b.open(&dir.join("Smart.java"), window, cx);
                 if let Some(e) = b.active_editor_entity() {
                     e.update(cx, |e, cx| e.toggle_breakpoint(16, cx));
-                    window.focus(&e.read(cx).focus());
+                    window.focus(&e.read(cx).focus(), cx);
                 }
             }
         })),
@@ -5025,7 +5140,7 @@ fn java_smart_step_steps() -> Vec<Step> {
         Step::Key("escape", None),
         Step::Act(Box::new(|b, window, cx| {
             if let Some(e) = b.active_editor_entity() {
-                window.focus(&e.read(cx).focus());
+                window.focus(&e.read(cx).focus(), cx);
             }
         })),
         // v11 behaviour 18: Smart Step Into offers the three calls; the second one is entered.
@@ -5130,7 +5245,7 @@ fn java_debug_more_steps() -> Vec<Step> {
                 b.open(&dir.join("Swap.java"), window, cx);
                 if let Some(e) = b.active_editor_entity() {
                     e.update(cx, |e, cx| e.toggle_breakpoint(15, cx));
-                    window.focus(&e.read(cx).focus());
+                    window.focus(&e.read(cx).focus(), cx);
                 }
             }
         })),
@@ -5349,7 +5464,7 @@ fn java_debug_more_steps() -> Vec<Step> {
         Step::Act(Box::new(|b, window, cx| {
             if let Some(e) = b.active_editor_entity() {
                 e.update(cx, |e, cx| e.toggle_breakpoint(15, cx));
-                window.focus(&e.read(cx).focus());
+                window.focus(&e.read(cx).focus(), cx);
             }
         })),
         Step::Key(resume, None),
@@ -5414,7 +5529,7 @@ fn java_debug_more_steps() -> Vec<Step> {
                 e.update(cx, |e, cx| {
                     e.set_text(&SWAP.replace("return 1;", "return 2;"), cx)
                 });
-                window.focus(&e.read(cx).focus());
+                window.focus(&e.read(cx).focus(), cx);
             }
         })),
         Step::Key(save, None),
@@ -5662,7 +5777,7 @@ fn python_debug_more_steps() -> Vec<Step> {
                 b.open(&dir.join("loop.py"), window, cx);
                 if let Some(e) = b.active_editor_entity() {
                     e.update(cx, |e, cx| e.toggle_breakpoint(3, cx));
-                    window.focus(&e.read(cx).focus());
+                    window.focus(&e.read(cx).focus(), cx);
                 }
             }
         })),
@@ -5712,7 +5827,7 @@ fn python_debug_more_steps() -> Vec<Step> {
         Step::Act(Box::new(move |b, window, cx| {
             if let Some(e) = b.active_editor_entity() {
                 e.update(cx, |e, cx| e.toggle_breakpoint(3, cx));
-                window.focus(&e.read(cx).focus());
+                window.focus(&e.read(cx).focus(), cx);
             }
         })),
         // The session hears of the removed breakpoint after the frame; stepping in the same step
@@ -5821,7 +5936,7 @@ fn open_plugin_feature_steps() -> Vec<Step> {
         Step::Act(Box::new(move |b, window, cx| {
             if let Some(e) = b.active_editor_entity() {
                 e.update(cx, |e, cx| e.go_to(line, column, cx));
-                window.focus(&e.read(cx).focus());
+                window.focus(&e.read(cx).focus(), cx);
             }
         }))
     };
@@ -6372,7 +6487,7 @@ fn ai_steps() -> Vec<Step> {
         // Set-up: the focus goes back into the chat for the next key.
         Step::Setup(Box::new(|b, window, cx| {
             if let Some(v) = b.ai_chat_view() {
-                window.focus(&v.read(cx).focus(cx));
+                window.focus(&v.read(cx).focus(cx), cx);
             }
         })),
         Step::Key("shift-escape", None),
@@ -6395,7 +6510,7 @@ fn ai_steps() -> Vec<Step> {
                 b.open(&d.join("ai_inline.rs"), window, cx);
                 if let Some(e) = b.active_editor_entity() {
                     e.update(cx, |e, cx| e.go_to(1, 11, cx));
-                    window.focus(&e.read(cx).focus());
+                    window.focus(&e.read(cx).focus(), cx);
                 }
             }
         })),
@@ -7162,7 +7277,7 @@ fn db_search_ddl_steps() -> Vec<Step> {
                 v.update(cx, |v, cx| {
                     v.select_label("shop", cx);
                 });
-                window.focus(&v.read(cx).focus());
+                window.focus(&v.read(cx).focus(), cx);
             }
         })),
         Step::Key("o", Some("o")),
@@ -7221,7 +7336,7 @@ fn db_search_ddl_steps() -> Vec<Step> {
                 v.update(cx, |v, cx| {
                     v.select_label("orders", cx);
                 });
-                window.focus(&v.read(cx).focus());
+                window.focus(&v.read(cx).focus(), cx);
             }
         })),
         Step::Key("f1", None),
@@ -7259,7 +7374,7 @@ fn db_rename_steps() -> Vec<Step> {
                     v.update(cx, |v, cx| {
                         v.select_label(from, cx);
                     });
-                    window.focus(&v.read(cx).focus());
+                    window.focus(&v.read(cx).focus(), cx);
                 }
             })),
             Step::Key("shift-f6", None),
@@ -7456,7 +7571,7 @@ fn sql_editor_refactoring_steps() -> Vec<Step> {
         Step::Act(Box::new(move |b, window, cx| {
             if let Some(e) = b.active_editor_entity() {
                 e.update(cx, |e, cx| e.go_to(line, column, cx));
-                window.focus(&e.read(cx).focus());
+                window.focus(&e.read(cx).focus(), cx);
             }
         }))
     };
@@ -7562,7 +7677,7 @@ fn sql_editor_refactoring_steps() -> Vec<Step> {
         })),
         Step::Act(Box::new(|b, window, cx| {
             if let Some(v) = b.database_view() {
-                window.focus(&v.read(cx).focus());
+                window.focus(&v.read(cx).focus(), cx);
             }
         })),
     ]
@@ -7718,7 +7833,7 @@ fn breakpoint_steps_keys() -> Vec<Step> {
         // An edit above moves the breakpoints and their properties.
         Step::Act(Box::new(|b, window, cx| {
             if let Some(e) = b.active_editor_entity() {
-                window.focus(&e.read(cx).focus());
+                window.focus(&e.read(cx).focus(), cx);
                 e.update(cx, |e, cx| e.select_range(0..0, cx));
             }
         })),
@@ -7771,7 +7886,7 @@ fn breakpoint_steps_keys() -> Vec<Step> {
                     let n = d.list().len();
                     d.select(n, cx);
                 });
-                window.focus(&d.read(cx).focus(cx));
+                window.focus(&d.read(cx).focus(cx), cx);
             }
         })),
         Step::Key("alt-u", None),
@@ -8493,7 +8608,7 @@ fn plugin_inspection_steps() -> Vec<Step> {
         Step::Act(Box::new(|b, window, cx| {
             if let Some(e) = b.active_editor_entity() {
                 e.update(cx, |e, cx| e.go_to(0, 1, cx));
-                window.focus(&e.read(cx).focus());
+                window.focus(&e.read(cx).focus(), cx);
             }
         })),
         Step::Key("alt-enter", None),
@@ -8579,7 +8694,7 @@ fn plugin_extension_steps() -> Vec<Step> {
         Step::Act(Box::new(|b, window, cx| {
             if let Some(e) = b.active_editor_entity() {
                 e.update(cx, |e, cx| e.go_to(1, 0, cx));
-                window.focus(&e.read(cx).focus());
+                window.focus(&e.read(cx).focus(), cx);
             }
         })),
         Step::Key(comment, None),
@@ -8597,14 +8712,14 @@ fn plugin_extension_steps() -> Vec<Step> {
         Step::Act(Box::new(|b, window, cx| {
             if let Some(e) = b.active_editor_entity() {
                 e.update(cx, |e, cx| e.go_to(1, 0, cx));
-                window.focus(&e.read(cx).focus());
+                window.focus(&e.read(cx).focus(), cx);
             }
         })),
         Step::Key(comment, None),
         Step::Act(Box::new(|b, window, cx| {
             if let Some(e) = b.active_editor_entity() {
                 e.update(cx, |e, cx| e.go_to(2, 3, cx));
-                window.focus(&e.read(cx).focus());
+                window.focus(&e.read(cx).focus(), cx);
             }
         })),
         Step::Key("ctrl-space", None),
@@ -8742,7 +8857,7 @@ fn bundle_editor_steps() -> Vec<Step> {
         ),
         Step::Act(Box::new(|b, window, cx| {
             if let Some(v) = b.bundle_editor() {
-                window.focus(&v.read(cx).focus());
+                window.focus(&v.read(cx).focus(), cx);
             }
         })),
         Step::Key("delete", None),
@@ -9876,7 +9991,7 @@ fn push_steps() -> Vec<Step> {
         Step::Act(Box::new(|b, window, cx| {
             if let Some(v) = b.push_dialog() {
                 v.update(cx, |v, cx| v.set_target("review/me", cx));
-                v.read(cx).focus_target(window, cx);
+                v.update(cx, |v, cx| v.focus_target(window, cx));
             }
         })),
         Step::Expect(
@@ -12836,7 +12951,7 @@ fn python_steps() -> Vec<Step> {
                     );
                     e.go_to(0, 2, cx);
                 });
-                window.focus(&e.read(cx).focus());
+                window.focus(&e.read(cx).focus(), cx);
             }
         })),
         Step::Key("alt-enter", None),
@@ -12897,7 +13012,7 @@ fn python_steps() -> Vec<Step> {
             b.toggle_python(window, cx);
             if let Some(e) = b.active_editor_entity() {
                 e.update(cx, |e, cx| e.go_to(0, 10, cx));
-                window.focus(&e.read(cx).focus());
+                window.focus(&e.read(cx).focus(), cx);
             }
         })),
         Step::Expect(
@@ -13044,6 +13159,9 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
     /// Whether the semantic tree was built before the group switched it on.
     static PROMPT_TREE_WAS_ON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// When the group's last question was asked.
+    static PROMPT_ASKED: std::cell::Cell<Option<std::time::Instant>> =
+        const { std::cell::Cell::new(None) };
 }
 
 /// The tree of the prompt-keys window's last frame.
@@ -13051,11 +13169,16 @@ fn prompt_tree() -> Option<std::rc::Rc<ferris_idea_uidriver::Tree>> {
     ferris_idea_workbench::semantics::tree(PROMPT_WINDOW.get())
 }
 
-/// The drawn question is in the last frame's tree and its focused answer is answer `ix`; with
-/// `name`, the answer is named so too.
+/// The drawn question is in the last frame's tree, long enough to take Tab (SPEC-0281 v6 behaviour
+/// 9.4), and its focused answer is answer `ix`; with `name`, the answer is named so too.
 fn prompt_focus_on(ix: usize, name: Option<&'static str>) -> Check {
     use ferris_idea_workbench::semantics::{DRAWN_PROMPT, drawn_prompt_answer};
+    let settle =
+        ferris_idea_workbench::drawn_prompt::SETTLE + std::time::Duration::from_millis(100);
     Box::new(move |_, _| {
+        if PROMPT_ASKED.get().is_none_or(|at| at.elapsed() < settle) {
+            return false;
+        }
         let Some(t) = prompt_tree() else {
             return false;
         };
@@ -13087,6 +13210,7 @@ fn prompt_answered(answer: &'static str) -> Check {
 fn prompt_ask_permission() -> Step {
     Step::Setup(Box::new(|b, _, cx| {
         PROMPT_ANSWER.set(None);
+        PROMPT_ASKED.set(Some(std::time::Instant::now()));
         let request = ferris_idea_mcp::window::PermissionRequest {
             client: "selftest-agent 1.0".into(),
             right: "write".into(),
@@ -13116,6 +13240,7 @@ fn prompt_ask_permission() -> Step {
 fn prompt_ask_trust(opening: bool) -> Step {
     Step::Setup(Box::new(move |b, window, cx| {
         PROMPT_ANSWER.set(None);
+        PROMPT_ASKED.set(Some(std::time::Instant::now()));
         let root = b.project_root().to_path_buf();
         let answers = ferris_idea_workbench::trust_model::answers(&root, opening);
         let buttons = ferris_idea_workbench::trust_model::prompt_buttons(&answers);
@@ -13152,6 +13277,7 @@ fn prompt_ask_delete() -> Step {
             return;
         };
         let _ = std::fs::write(&file, "kept unless Delete is the answer\n");
+        PROMPT_ASKED.set(Some(std::time::Instant::now()));
         b.ask_delete(std::slice::from_ref(&file), window, cx);
     }))
 }
@@ -13169,9 +13295,49 @@ fn prompt_file_after_delete(exists: bool) -> Check {
     })
 }
 
-/// SPEC-0281 v4 behaviour 9, AK-10: the question the toolkit draws where the platform has no alert,
-/// on the platform's own path — on Linux and Windows `window.prompt` finds no system alert and gpui
-/// draws its fallback question over the window. The keys go in as every key of the self-test does
+/// SPEC-0363 behaviour 30: the toolkit tells a key of the keyboard from one a program posted, through
+/// the platform's own event path. Only macOS and X11 say so; the self-test sends no key through the
+/// X server (UISEC-9), so the group has steps on macOS only, and there in debug builds only: no
+/// released build marks a key as the keyboard's.
+#[cfg(not(all(target_os = "macos", debug_assertions)))]
+fn key_origin_steps() -> Vec<Step> {
+    eprintln!("key-origin steps skipped: only a debug build on macOS sends a native key");
+    Vec::new()
+}
+
+#[cfg(all(target_os = "macos", debug_assertions))]
+fn key_origin_steps() -> Vec<Step> {
+    let press = |keyboard: bool| {
+        Step::Setup(Box::new(move |_, _, _| {
+            if !crate::origin_keys::press_f19(keyboard) {
+                eprintln!("error: F19 was not posted");
+            }
+        }))
+    };
+    let origin =
+        |wanted: gpui::KeyOrigin| -> Check { Box::new(move |_, _| gpui::key_origin() == wanted) };
+    vec![
+        press(true),
+        Step::WaitFor(
+            "a key of the keyboard's event source counts as the keyboard's",
+            origin(gpui::KeyOrigin::Keyboard),
+        ),
+        press(false),
+        Step::WaitFor(
+            "a key a program posted counts as a program's",
+            origin(gpui::KeyOrigin::Program),
+        ),
+        press(true),
+        Step::WaitFor(
+            "and the next key of the keyboard as the keyboard's again",
+            origin(gpui::KeyOrigin::Keyboard),
+        ),
+    ]
+}
+
+/// SPEC-0281 v6 behaviour 9, AK-10: the question Ferris IDEA draws where the platform has no alert,
+/// on the platform's own path — on Linux and Windows `window.prompt` asks through
+/// `drawn_prompt::renderer`. The keys go in as every key of the self-test does
 /// (`dispatch_keystroke` inside the app), never through the X server. Each check reads the
 /// question from the window's semantic tree (its focused answer, its place, modal and reserved).
 /// macOS asks in a system alert, which keys sent inside the app do not reach (hand test 219), so
@@ -13268,8 +13434,8 @@ fn prompt_keys_steps() -> Vec<Step> {
         ),
         key("enter"),
         Step::WaitFor(
-            "Return gave the default, Deny, with the focus on Allow Once",
-            prompt_answered("Deny"),
+            "Return gave the answer with the focus ring, Allow Once",
+            prompt_answered("AllowOnce"),
         ),
         prompt_ask_permission(),
         Step::WaitFor(
@@ -13381,7 +13547,18 @@ fn prompt_keys_steps() -> Vec<Step> {
         ),
         key("enter"),
         Step::WaitFor(
-            "Return gave the default, Delete: the file is gone",
+            "Return gave Cancel, the answer with the focus ring: the file is still there",
+            prompt_file_after_delete(true),
+        ),
+        prompt_ask_delete(),
+        Step::WaitFor(
+            "asked a fourth time, the focus ring is on Cancel",
+            prompt_focus_on(1, Some("Cancel")),
+        ),
+        key("tab"),
+        key("enter"),
+        Step::WaitFor(
+            "Tab, then Return gave Delete: the file is gone",
             prompt_file_after_delete(false),
         ),
     ];
@@ -14040,7 +14217,7 @@ fn profiler_steps() -> Vec<Step> {
         ),
         Step::Act(Box::new(|b, window, cx| {
             if let Some(v) = b.profiler_view() {
-                window.focus(&v.read(cx).focus());
+                window.focus(&v.read(cx).focus(), cx);
                 v.update(cx, |v, cx| {
                     v.press("3", cx);
                 });
@@ -16902,7 +17079,7 @@ fn connection_steps() -> Vec<Step> {
                     v.set_field("URL", "postgresql://u:pw1234@h/db", cx);
                     v.apply_url_field(cx);
                 });
-                window.focus(&v.read(cx).focus(cx));
+                window.focus(&v.read(cx).focus(cx), cx);
             }
         })),
         Step::Expect(
@@ -16944,7 +17121,7 @@ fn connection_steps() -> Vec<Step> {
                     v.next_color(cx);
                     v.set_page(ferris_idea_workbench::DialogPage::General, window, cx);
                 });
-                window.focus(&v.read(cx).focus(cx));
+                window.focus(&v.read(cx).focus(cx), cx);
             }
         })),
         Step::Key("enter", None),
@@ -16967,7 +17144,7 @@ fn connection_steps() -> Vec<Step> {
         ),
         Step::Act(Box::new(|b, window, cx| {
             if let Some(v) = b.database_view() {
-                window.focus(&v.read(cx).focus());
+                window.focus(&v.read(cx).focus(), cx);
                 v.update(cx, |v, cx| {
                     let row = v.visible().iter().position(|(_, n, _)| n == "notes");
                     if let Some(row) = row {
@@ -17348,7 +17525,7 @@ fn er_diagram_steps(layout: KeyLayout) -> Vec<Step> {
             b.toggle_database(window, cx);
         }
         if let Some(v) = b.database_view() {
-            window.focus(&v.read(cx).focus());
+            window.focus(&v.read(cx).focus(), cx);
             v.update(cx, |v, cx| {
                 if let Some(row) = v.visible().iter().position(|(_, n, _)| n == name) {
                     v.select(row, cx);
@@ -18043,12 +18220,22 @@ fn tool_window_replace_steps() -> Vec<Step> {
             .collect()
     };
     vec![
-        Step::Act(Box::new(|b, window, cx| {
+        // Where the group starts, whatever ran before it.
+        Step::Setup(Box::new(|b, window, cx| {
+            hide_tool_window(b, ToolWindow::Problems, window, cx);
             if !b.tool_window_shown(ToolWindow::Terminal) {
                 b.toggle_tool_window(ToolWindow::Terminal, window, cx);
             }
-            b.toggle_tool_window(ToolWindow::Problems, window, cx);
         })),
+        Step::WaitFor(
+            "Terminal is shown and Problems is not",
+            Box::new(move |b, _| {
+                b.tool_window_shown(ToolWindow::Terminal)
+                    && !b.tool_window_shown(ToolWindow::Problems)
+                    && bottoms(b).len() == 1
+            }),
+        ),
+        ui_click("id=stripe-problems"),
         Step::WaitFor(
             "Problems replaces Terminal at the bottom: one bottom island",
             Box::new(move |b, _| {
@@ -18057,20 +18244,23 @@ fn tool_window_replace_steps() -> Vec<Step> {
                     && bottoms(b).len() == 1
             }),
         ),
-        Step::Act(Box::new(|b, window, cx| {
-            b.menu_action("ActivateVersionControlToolWindow", window, cx)
-        })),
+        Step::Key(
+            if cfg!(target_os = "macos") {
+                "cmd-9"
+            } else {
+                "alt-9"
+            },
+            None,
+        ),
         Step::WaitFor(
-            "Git through its action replaces Problems",
+            "Git through its shortcut replaces Problems",
             Box::new(move |b, _| {
                 b.tool_window_shown(ToolWindow::Git)
                     && !b.tool_window_shown(ToolWindow::Problems)
                     && bottoms(b).len() == 1
             }),
         ),
-        Step::Act(Box::new(|b, window, cx| {
-            b.alt_click_tool_window(ToolWindow::Terminal, window, cx)
-        })),
+        ui_alt_click("id=stripe-terminal"),
         Step::WaitFor(
             "⌥-click shows Terminal in Bottom Right beside Git, its placement unchanged",
             Box::new(move |b, _| {
@@ -18090,9 +18280,7 @@ fn tool_window_replace_steps() -> Vec<Step> {
                         .contains(&ToolWindow::Terminal)
             }),
         ),
-        Step::Act(Box::new(|b, window, cx| {
-            b.alt_click_tool_window(ToolWindow::Terminal, window, cx)
-        })),
+        ui_alt_click("id=stripe-terminal"),
         Step::WaitFor(
             "⌥-click again hides it and ends the exception",
             Box::new(move |b, _| {
@@ -18123,14 +18311,22 @@ fn tool_window_replace_steps() -> Vec<Step> {
                         .contains(&ToolWindow::Endpoints)
             }),
         ),
-        Step::Act(Box::new(|b, window, cx| {
-            hide_tool_window(b, ToolWindow::Git, window, cx);
-            b.toggle_tool_window(ToolWindow::Plugins, window, cx);
-        })),
-        Step::Expect(
+        ui_click("id=stripe-git"),
+        Step::WaitFor(
+            "a click on its stripe button hides Git",
+            Box::new(move |b, _| !b.tool_window_shown(ToolWindow::Git) && bottoms(b).is_empty()),
+        ),
+        ui_click("id=tool-window-more"),
+        Step::WaitFor(
+            "a click on \"…\" opens the list of tool windows",
+            Box::new(|b, _| b.more_tool_windows_open()),
+        ),
+        ui_click("role=menuitem[name=\"Plugins\"]"),
+        Step::WaitFor(
             "Plugins shown from \"…\" has a button while shown and stays off the sidebar",
             Box::new(|b, _| {
-                b.tool_window_shown(ToolWindow::Plugins)
+                !b.more_tool_windows_open()
+                    && b.tool_window_shown(ToolWindow::Plugins)
                     && b.tool_layout().removed(ToolWindow::Plugins)
                     && b.tool_layout()
                         .stripe_with(Side::Right, &[ToolWindow::Plugins])
@@ -18138,10 +18334,8 @@ fn tool_window_replace_steps() -> Vec<Step> {
                         .contains(&ToolWindow::Plugins)
             }),
         ),
-        Step::Act(Box::new(|b, window, cx| {
-            hide_tool_window(b, ToolWindow::Plugins, window, cx);
-        })),
-        Step::Expect(
+        ui_click("id=stripe-plugins"),
+        Step::WaitFor(
             "hidden again, Plugins is still off the sidebar",
             Box::new(|b, _| {
                 !b.tool_window_shown(ToolWindow::Plugins)
@@ -18443,7 +18637,7 @@ fn sql_editor_steps() -> Vec<Step> {
                     e.set_text(t, cx);
                     e.go_to(line, column, cx);
                 });
-                window.focus(&e.read(cx).focus());
+                window.focus(&e.read(cx).focus(), cx);
             }
             b.inspect_active_sql(cx);
         }))
@@ -18720,7 +18914,7 @@ fn grid_edit_steps() -> Vec<Step> {
         ),
         Step::Act(Box::new(move |b, window, cx| {
             if let Some(v) = services(b) {
-                window.focus(&v.read(cx).focus());
+                window.focus(&v.read(cx).focus(), cx);
                 v.update(cx, |v, cx| {
                     v.select_cell(0, 1, cx);
                     v.start_edit(window, cx);
@@ -18826,7 +19020,7 @@ fn grid_edit_steps() -> Vec<Step> {
         Step::Act(Box::new(|b, window, cx| {
             b.set_console_manual(true, window, cx);
             if let Some(e) = b.active_editor_entity() {
-                window.focus(&e.read(cx).focus());
+                window.focus(&e.read(cx).focus(), cx);
             }
         })),
         Step::Key(submit, None),
@@ -18910,7 +19104,7 @@ fn table_editor_steps() -> Vec<Step> {
                         v.expand_all_tables(cx);
                         v.select_label("customers", cx);
                     });
-                    window.focus(&v.read(cx).focus());
+                    window.focus(&v.read(cx).focus(), cx);
                 }
             })),
         ]
@@ -19011,7 +19205,7 @@ fn table_editor_steps() -> Vec<Step> {
         // Copying two rows and two columns as TSV and Markdown, with the header (IMP-0061).
         Step::Act(Box::new(move |b, window, cx| {
             if let Some(v) = services(b) {
-                window.focus(&v.read(cx).focus());
+                window.focus(&v.read(cx).focus(), cx);
                 v.update(cx, |v, cx| {
                     v.select_cell(0, 0, cx);
                     v.extend_selection(1, 1, cx);
@@ -19908,8 +20102,8 @@ fn attach_steps(goto_line: &'static str) -> Vec<Step> {
     ]
 }
 
-/// The Settings dialog (SPEC-0105): ⌘, (Ctrl+Alt+S) opens it on Appearance; Tab shows the keymap;
-/// typing finds Save All; Enter and a keystroke add a shortcut that the keymap uses at once and the
+/// The Settings dialog (SPEC-0105): ⌘, (Ctrl+Alt+S) opens it on Appearance; Tab and ↓ show the
+/// keymap; typing finds Save All, Enter goes to it; Enter and a keystroke add a shortcut that the keymap uses at once and the
 /// user keymap file keeps; ⇧⌫ on the chosen row and Shift+Delete restore the bundled shortcuts;
 /// Escape closes.
 fn settings_steps() -> Vec<Step> {
@@ -19986,18 +20180,27 @@ fn settings_steps() -> Vec<Step> {
                     .is_some_and(|v| v.read(cx).pages() == Page::ALL)
             }),
         ),
-        // SPEC-0105 v6: Tab goes through the pages of Appearance & Behavior to Keymap.
+        // SPEC-0388 behaviour 67: Tab never changes the page, it goes to the page list; the arrow
+        // keys go through the pages of Appearance & Behavior to Keymap.
         Step::Key("tab", None),
         Step::Expect(
-            "Tab goes from Appearance to System Settings",
+            "Tab goes from the search to the page list and keeps the page",
+            Box::new(|b, cx| {
+                b.settings_dialog()
+                    .is_some_and(|v| v.read(cx).page() == Page::Appearance)
+            }),
+        ),
+        Step::Key("down", None),
+        Step::Expect(
+            "Down goes from Appearance to System Settings",
             Box::new(|b, cx| {
                 b.settings_dialog()
                     .is_some_and(|v| v.read(cx).page() == Page::SystemSettings)
             }),
         ),
-        Step::Key("tab", None),
-        Step::Key("tab", None),
-        Step::Key("tab", None),
+        Step::Key("down", None),
+        Step::Key("down", None),
+        Step::Key("down", None),
         Step::Expect(
             "after the pages of Appearance & Behavior comes Keymap",
             Box::new(|b, cx| {
@@ -20021,6 +20224,12 @@ fn settings_steps() -> Vec<Step> {
                         && v.rows().first().is_some_and(|r| r.action == "SaveAll")
                 })
             }),
+        ),
+        // SPEC-0388 behaviour 27: Enter in the search selects the first hit and changes nothing.
+        Step::Key("enter", None),
+        Step::Expect(
+            "enter in the search goes to the first hit and records nothing",
+            Box::new(|b, cx| b.settings_dialog().is_some_and(|v| !v.read(cx).recording())),
         ),
         Step::Key("enter", None),
         Step::Expect(
@@ -20193,6 +20402,19 @@ fn theme_steps() -> Vec<Step> {
                             "Islands Light",
                             "Dark",
                             "Light",
+                            "Darcula",
+                            "High Contrast",
+                            "Catppuccin Latte",
+                            "Catppuccin Mocha",
+                            "Dracula",
+                            "GitHub Dark",
+                            "GitHub Light",
+                            "Gruvbox Dark",
+                            "Nord",
+                            "One Dark",
+                            "Solarized Dark",
+                            "Solarized Light",
+                            "Tokyo Night",
                         ]
                 }) && Palette::current().background == 0x2e3440
             }),
@@ -21305,7 +21527,7 @@ fn mouse_steps() -> Vec<Step> {
             "mouse: start.txt is open in a tab",
             Box::new(|b, _| ends(b.active_path(), "start.txt") && b.tab_count() >= 1),
         ),
-        click("tab-0", Click::Right),
+        ui("id=tab-0", Click::Right),
         Step::WaitFor(
             "a right click on an editor tab opens its menu",
             Box::new(|b, _| b.tab_menu_open() == Some(0)),
@@ -21319,7 +21541,7 @@ fn mouse_steps() -> Vec<Step> {
         ),
         // A Control-click is a secondary click on macOS only (SPEC-0275 behaviour 2, AK-2); the
         // Linux variant opens the same menu with the secondary button.
-        click("stripe-project", SECONDARY_ALTERNATIVE),
+        ui("id=stripe-project", SECONDARY_ALTERNATIVE),
         Step::WaitFor(
             if cfg!(target_os = "macos") {
                 "a Control-click on a stripe button opens its menu"
@@ -21331,14 +21553,14 @@ fn mouse_steps() -> Vec<Step> {
                     == Some(ferris_idea_workbench::tool_windows::ToolWindow::Project)
             }),
         ),
-        click("editor-text", Click::Left(1)),
+        ui("id=editor-text", Click::Left(1)),
         Step::WaitFor(
             "a click elsewhere closes the stripe button's menu",
             Box::new(|b, _| b.stripe_menu_open().is_none()),
         ),
         // The project tree's menu (behaviour 1) and New › SQL File (behaviours 3 and 4).
         reveal("mouse"),
-        click("tree-mouse", Click::Right),
+        ui("id=tree-mouse", Click::Right),
         Step::WaitFor(
             "a right click on a folder in the project tree opens its menu",
             Box::new(|b, _| {
@@ -21377,7 +21599,7 @@ fn mouse_steps() -> Vec<Step> {
         ),
         // The same name again is refused, the field stays open with the reason.
         reveal("mouse"),
-        click("tree-mouse", SECONDARY_ALTERNATIVE),
+        ui("id=tree-mouse", SECONDARY_ALTERNATIVE),
         Step::WaitFor(
             if cfg!(target_os = "macos") {
                 "a Control-click on a tree row opens the menu too"
@@ -21405,7 +21627,7 @@ fn mouse_steps() -> Vec<Step> {
         ),
         // Rename (behaviour 5) and Delete (behaviour 6) of the new file.
         reveal("mouse/query.sql"),
-        click("tree-query.sql", Click::Right),
+        ui("id=tree-query.sql", Click::Right),
         Step::WaitFor(
             "the menu of a file offers Rename",
             Box::new(|b, _| menu_has(b, MenuPlace::ProjectTree, "Rename…")),
@@ -21424,7 +21646,7 @@ fn mouse_steps() -> Vec<Step> {
             }),
         ),
         reveal("mouse/report.sql"),
-        click("tree-report.sql", Click::Right),
+        ui("id=tree-report.sql", Click::Right),
         Step::WaitFor(
             "the menu of the renamed file opens",
             Box::new(|b, _| menu_has(b, MenuPlace::ProjectTree, "Delete…")),
@@ -21470,30 +21692,30 @@ fn mouse_steps() -> Vec<Step> {
         // Trees (behaviours 8 and 9): one click on the arrow toggles, one click on a row selects,
         // a double click opens a file.
         reveal("mouse"),
-        click("tree-arrow-mouse", Click::Left(1)),
+        ui("id=tree-arrow-mouse", Click::Left(1)),
         Step::WaitFor(
             "one click on a folder's arrow toggles it",
             Box::new(|b, _| !b.tree_is_expanded(&dir().join("mouse"))),
         ),
-        click("tree-arrow-mouse", Click::Left(1)),
+        ui("id=tree-arrow-mouse", Click::Left(1)),
         Step::WaitFor(
             "another click on the arrow toggles it back",
             Box::new(|b, _| b.tree_is_expanded(&dir().join("mouse"))),
         ),
-        click("tree-pick.txt", Click::Left(1)),
+        ui("id=tree-pick.txt", Click::Left(1)),
         Step::WaitFor(
             "one click on a file selects it without opening it",
             Box::new(|b, _| {
                 b.tree_selected_path().ends_with("pick.txt") && !ends(b.active_path(), "pick.txt")
             }),
         ),
-        click("tree-pick.txt", Click::Left(2)),
+        ui("id=tree-pick.txt", Click::Left(2)),
         Step::WaitFor(
             "a double click on a file opens it",
             Box::new(|b, _| ends(b.active_path(), "pick.txt")),
         ),
         // The editor's menu (behaviour 14).
-        click("editor-text", Click::Right),
+        ui("id=editor-text", Click::Right),
         Step::WaitFor(
             "a right click on the editor text opens its menu",
             Box::new(|b, _| {
@@ -21557,7 +21779,7 @@ fn mouse_steps() -> Vec<Step> {
                     .is_some_and(|v| v.read(cx).visible().first().is_some_and(|r| r.1 == "mouse"))
             }),
         ),
-        click("db-arrow-mouse", Click::Left(1)),
+        ui("id=db-arrow-mouse", Click::Left(1)),
         Step::WaitFor(
             "one click on a connection's arrow expands it",
             Box::new(|b, cx| {
@@ -21567,7 +21789,7 @@ fn mouse_steps() -> Vec<Step> {
                 })
             }),
         ),
-        click("db-row-tables", Click::Left(1)),
+        ui("id=db-row-tables", Click::Left(1)),
         Step::WaitFor(
             "one click on a database row selects it without expanding it",
             Box::new(|b, cx| {
@@ -21577,7 +21799,7 @@ fn mouse_steps() -> Vec<Step> {
                 })
             }),
         ),
-        click("db-row-tables", Click::Left(2)),
+        ui("id=db-row-tables", Click::Left(2)),
         Step::WaitFor(
             "a double click on a database folder expands it",
             Box::new(|b, cx| {
@@ -21585,7 +21807,7 @@ fn mouse_steps() -> Vec<Step> {
                     .is_some_and(|v| v.read(cx).is_expanded("tables"))
             }),
         ),
-        click("db-row-mouse", Click::Right),
+        ui("id=db-row-mouse", Click::Right),
         Step::WaitFor(
             "a right click on a connection opens the database menu",
             Box::new(|b, _| {
@@ -21651,6 +21873,25 @@ impl ferris_idea_workbench::claude_token::ClaudeTokenSource for ClaudeToken {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SPEC-0368 behaviour 39a: the vault takes every name the window gives a new sign-in token
+    /// (hand test 2026-12-23: it refused the one with blanks, so no token could be stored).
+    #[test]
+    fn the_vault_takes_the_names_of_the_claude_agents_token() {
+        use ferris_idea_workbench::claude_token::{TokenEntry, new_entry_name};
+        let mut taken = Vec::new();
+        for _ in 0..3 {
+            let name = new_entry_name(&taken);
+            assert!(
+                ferris_idea_mcp::window_vault::is_entry_name(&name),
+                "{name}"
+            );
+            taken.push(TokenEntry {
+                handle: "vlt_a".into(),
+                name,
+            });
+        }
+    }
 
     /// The self-test's ⌘↑ check (SPEC-0206 behaviour 4) finds the previous prompt's command also
     /// when the prompt line wraps at the terminal's width, at a letter or at a blank.

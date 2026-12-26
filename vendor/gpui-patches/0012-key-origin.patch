@@ -1,0 +1,148 @@
+Subject: Change 12: where a key press came from
+
+SPEC-0363 behaviour 30, SPEC-0319 v13 behaviour 56e. `key_origin()` tells the keyboard's
+keys from keys a program posted (macOS: the event source state; X11: the send-event
+flag); Windows, Wayland and the test platform answer `Unknown`.
+
+Modifies files of gpui 0.3.0 (Apache-2.0, Zed Industries); this header and the comments
+"Ferris IDEA change" in the code are the notice of section 4(b) of the licence.
+
+diff --git a/gpui/src/interactive.rs b/gpui/src/interactive.rs
+--- a/gpui/src/interactive.rs
++++ b/gpui/src/interactive.rs
+@@ -1,3 +1,4 @@
++// Modified by Ferris IDEA (what and why: vendor/gpui-0.3/FERRIS_IDEA.md).
+ use crate::{
+     BackGestureEvent, Bounds, Capslock, Context, Empty, IntoElement, Keystroke, LongPressEvent,
+     Modifiers, Pixels, Point, Render, TouchDragEvent, Window, point, seal::Sealed,
+@@ -20,6 +21,36 @@ pub trait MouseEvent: InputEvent {}
+ /// A gesture event from the platform.
+ pub trait GestureEvent: InputEvent {}
+ 
++// Ferris IDEA change (SPEC-0363 behaviour 30, SPEC-0319 v13 behaviour 56e): where the platform
++// says the key event being dispatched came from.
++/// Where the platform says a key event came from.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum KeyOrigin {
++    /// The keyboard (macOS: the hardware event source state; X11: no send-event flag).
++    Keyboard,
++    /// Posted by a program (macOS: another event source state; X11: the send-event flag).
++    Program,
++    /// The platform does not tell (Windows window messages, Wayland, the test platform).
++    Unknown,
++}
++
++thread_local! {
++    static KEY_ORIGIN: std::cell::Cell<KeyOrigin> = const { std::cell::Cell::new(KeyOrigin::Unknown) };
++}
++
++/// Where the key down event being dispatched on this thread came from, as the platform says;
++/// read it while handling the key. Keys dispatched without a platform event keep the origin of
++/// the last platform key event, so callers also check how they dispatch their own keys.
++pub fn key_origin() -> KeyOrigin {
++    KEY_ORIGIN.with(std::cell::Cell::get)
++}
++
++/// Records where the key down event about to be dispatched came from. Only the platform crates
++/// call this; an application that called it would forge the origin.
++pub fn set_key_origin(origin: KeyOrigin) {
++    KEY_ORIGIN.with(|o| o.set(origin));
++}
++
+ /// The key down event equivalent for the platform.
+ #[derive(Clone, Debug, Eq, PartialEq)]
+ pub struct KeyDownEvent {
+diff --git a/gpui_platform_linux/src/linux/x11/client.rs b/gpui_platform_linux/src/linux/x11/client.rs
+--- a/gpui_platform_linux/src/linux/x11/client.rs
++++ b/gpui_platform_linux/src/linux/x11/client.rs
+@@ -1,3 +1,4 @@
++// Modified by Ferris IDEA (what and why: vendor/gpui-0.3/FERRIS_IDEA.md).
+ use anyhow::{Context as _, anyhow};
+ use ashpd::WindowIdentifier;
+ use calloop::{
+@@ -1208,6 +1209,13 @@ impl X11Client {
+                     keystroke
+                 };
+                 drop(state);
++                // Ferris IDEA change (FERRIS_IDEA.md, change 12): the send-event flag marks a key a
++                // program sent (SPEC-0363 behaviour 30).
++                gpui::set_key_origin(if event.response_type & 0x80 != 0 {
++                    gpui::KeyOrigin::Program
++                } else {
++                    gpui::KeyOrigin::Keyboard
++                });
+                 window.handle_input(PlatformInput::KeyDown(gpui::KeyDownEvent {
+                     keystroke,
+                     is_held: false,
+diff --git a/gpui_platform_macos/src/events.rs b/gpui_platform_macos/src/events.rs
+--- a/gpui_platform_macos/src/events.rs
++++ b/gpui_platform_macos/src/events.rs
+@@ -1,3 +1,4 @@
++// Modified by Ferris IDEA (what and why: vendor/gpui-0.3/FERRIS_IDEA.md).
+ use gpui::{
+     Capslock, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton,
+     MouseDownEvent, MouseExitEvent, MouseMoveEvent, MousePressureEvent, MouseUpEvent,
+@@ -29,6 +30,41 @@ use std::{borrow::Cow, ffi::c_void};
+ 
+ pub(crate) const ESCAPE_KEY: u16 = 0x1b;
+ 
++/// Ferris IDEA change: the opaque type behind `CGEventRef`, for the type check of `msg_send!`.
++#[repr(C)]
++struct CGEventOpaque {
++    _private: [u8; 0],
++}
++
++// SAFETY: the Objective-C encoding of `CGEventRef` is `^{__CGEvent=}`.
++unsafe impl objc2::RefEncode for CGEventOpaque {
++    const ENCODING_REF: objc2::Encoding =
++        objc2::Encoding::Pointer(&objc2::Encoding::Struct("__CGEvent", &[]));
++}
++
++/// Ferris IDEA change (FERRIS_IDEA.md, change 12): where `event` came from — the keyboard when its
++/// source state is the hardware's (`kCGEventSourceStateHIDSystemState`), else a program.
++fn key_origin_of(event: &NSEvent) -> gpui::KeyOrigin {
++    unsafe extern "C" {
++        fn CGEventGetIntegerValueField(event: *mut CGEventOpaque, field: u32) -> i64;
++    }
++    /// `kCGEventSourceStateID` and `kCGEventSourceStateHIDSystemState`.
++    const SOURCE_STATE_ID: u32 = 45;
++    const HID_SYSTEM_STATE: i64 = 1;
++    // SAFETY: `CGEvent` returns the event's own Core Graphics event, alive as long as the event.
++    unsafe {
++        let event: *mut CGEventOpaque = msg_send![event, CGEvent];
++        if event.is_null() {
++            return gpui::KeyOrigin::Unknown;
++        }
++        if CGEventGetIntegerValueField(event, SOURCE_STATE_ID) == HID_SYSTEM_STATE {
++            gpui::KeyOrigin::Keyboard
++        } else {
++            gpui::KeyOrigin::Program
++        }
++    }
++}
++
+ const BACKSPACE_KEY: u32 = 0x7f;
+ const SPACE_KEY: u32 = b' ' as u32;
+ const ENTER_KEY: u32 = 0x0d;
+@@ -143,11 +179,16 @@ pub(crate) unsafe fn platform_input_from_native(
+                     },
+                 }))
+             }
+-            NSEventType::KeyDown => Some(PlatformInput::KeyDown(KeyDownEvent {
+-                keystroke: parse_keystroke(native_event),
+-                is_held: native_event.isARepeat(),
+-                prefer_character_input: false,
+-            })),
++            NSEventType::KeyDown => {
++                // Ferris IDEA change (FERRIS_IDEA.md, change 12): the event's source state tells the
++                // keyboard's keys from keys a program posted (SPEC-0363 behaviour 30).
++                gpui::set_key_origin(key_origin_of(native_event));
++                Some(PlatformInput::KeyDown(KeyDownEvent {
++                    keystroke: parse_keystroke(native_event),
++                    is_held: native_event.isARepeat(),
++                    prefer_character_input: false,
++                }))
++            }
+             NSEventType::KeyUp => Some(PlatformInput::KeyUp(KeyUpEvent {
+                 keystroke: parse_keystroke(native_event),
+             })),

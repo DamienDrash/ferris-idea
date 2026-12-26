@@ -1,0 +1,59 @@
+---
+title: An MCP server for coding agents
+seoTitle: MCP server for AI coding agents
+description: "What a coding agent can do through the MCP server of Ferris IDEA: rename symbols, debug, run SQL and use Git as typed tools, each under rights you grant."
+sidebar:
+  order: 1
+---
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import Status from '../../../../components/Status.astro';
+import data from '../../../../generated/mcp-tools.json';
+import { DOMAINS } from '../../../../lib/text.mjs';
+
+Ferris IDEA serves its own operations to AI agents over the Model Context Protocol (MCP). An agent
+that works through a shell sees text and exit codes; through these tools it can ask who calls a
+function, rename a symbol in every file, stop at a line and read the variables, or run a query on a
+connection you allowed. Ferris IDEA brings no agent and no model: you connect the one you use.
+
+MCP over standard input and output: <Status is="works" />. The agent path as a whole:
+<Status is="experimental" />. The project is developed and tested with Claude Code; other MCP clients
+are expected to work and are not tested yet.
+
+## Start it
+
+`ferris-idea mcp <folder>` is the server; no window has to be open. Your client starts it from one
+entry in its configuration. [Connect an AI agent](/start/connect-an-agent/) has that entry for Claude
+Code, Cursor, Claude Desktop, VS Code and other clients, and a container image for a machine
+without Ferris IDEA.
+
+## The tools by area
+
+{data.tools.length > 0 && (
+  <table>
+    <thead><tr><th scope="col">Area</th><th scope="col">Tools</th></tr></thead>
+    <tbody>
+      {Object.entries(DOMAINS)
+        .map(([domain, label]) => [label, data.tools.filter((t) => t.domain === domain).length])
+        .filter(([, count]) => count > 0)
+        .map(([label, count]) => <tr><th scope="row">{label}</th><td>{count}</td></tr>)}
+    </tbody>
+  </table>
+)}
+
+A count says nothing about depth; the [list of all MCP tools](/reference/mcp-tools/) has each tool's
+arguments and rights. To keep the agent's context small, it sees nine core tools at first, and
+`find_tools` finds the others by task.
+
+## What keeps you in control
+
+- Every tool that changes something checks a right you grant per workspace, outside the project.
+- Databases have permissions of their own, per connection.
+- A project you have not trusted is built to run none of its code.
+- Calls that change something leave a line in a local log, refused ones included.
+
+With the `run` right an agent starts programs as you, without a sandbox.
+[How an agent's call is checked](/explanation/agent-calls/) names this and the other limits.
+
+## A first set of tools
+
+<ToolExplorer names={['find_tools', 'search_in_files', 'run_sql', 'git_status']} />

@@ -287,6 +287,7 @@ impl WorkbenchView {
             crate::ChoiceView::new("Choose Fields".into(), items, cx)
                 .with_checks(checked, vec![])
                 .with_filter()
+                .with_effects(&[crate::semantics::Effect::Write])
         });
         self.jvm_popup_place = self.caret_list_place(cx);
         self._jvm_popup_events = Some(cx.subscribe_in(
@@ -306,7 +307,7 @@ impl WorkbenchView {
             },
         ));
         let focus = view.read(cx).focus();
-        window.focus(&focus);
+        window.focus(&focus, cx);
         self.close_on_focus_out(super::popups::Popup::RunMarker, &view, &focus, window, cx);
         self.jvm_popup = Some(view);
         cx.notify();
@@ -537,6 +538,7 @@ impl WorkbenchView {
             crate::ChoiceView::new(title, items, cx)
                 .with_checks(checked, vec![])
                 .with_filter()
+                .with_effects(&[crate::semantics::Effect::Write])
         });
         self.jvm_popup_place = self.caret_list_place(cx);
         self._jvm_popup_events = Some(cx.subscribe_in(
@@ -557,7 +559,7 @@ impl WorkbenchView {
             },
         ));
         let focus = view.read(cx).focus();
-        window.focus(&focus);
+        window.focus(&focus, cx);
         self.close_on_focus_out(super::popups::Popup::RunMarker, &view, &focus, window, cx);
         self.jvm_popup = Some(view);
         cx.notify();
@@ -786,7 +788,7 @@ impl WorkbenchView {
         let pal = crate::palette::Palette::current();
         Some(
             gpui::anchored()
-                .anchor(gpui::Corner::BottomLeft)
+                .anchor(gpui::Anchor::BottomLeft)
                 .position(at)
                 .child(
                     div()
@@ -885,7 +887,7 @@ impl WorkbenchView {
                 }
             },
         ));
-        window.focus(&view.read(cx).focus());
+        window.focus(&view.read(cx).focus(), cx);
         self.hierarchy = Some(view);
         cx.notify();
     }
@@ -1177,6 +1179,7 @@ impl WorkbenchView {
                     crate::ChoiceView::new(title.into(), items, cx)
                         .with_checks(checked, headings)
                         .with_filter()
+                        .with_effects(&[crate::semantics::Effect::Write])
                 });
                 this.jvm_popup_place = this.caret_list_place(cx);
                 this._jvm_popup_events = Some(cx.subscribe_in(
@@ -1197,7 +1200,7 @@ impl WorkbenchView {
                     },
                 ));
                 let focus = view.read(cx).focus();
-                window.focus(&focus);
+                window.focus(&focus, cx);
                 this.close_on_focus_out(super::popups::Popup::RunMarker, &view, &focus, window, cx);
                 this.jvm_popup = Some(view);
                 cx.notify();

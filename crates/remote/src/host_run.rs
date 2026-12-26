@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
-use ferris_idea_core::{RunEvent, RunHandle, RunOutcome, TestReport};
+use ferris_idea_core::{RunConfig, RunEvent, RunHandle, RunOutcome, TestReport};
 use ferris_idea_session::{Connection, ErrorCode, RpcError};
 use serde_json::{Value, json};
 
@@ -29,6 +29,31 @@ pub enum RunTarget {
         /// 0-based line.
         line: usize,
     },
+    /// Configuration `name` of `configs` as the window planned it: only the backend in the window's
+    /// own process takes that, and only from the window (`SPEC-0323` v31 behaviour 111).
+    Planned {
+        /// The configuration to start.
+        name: String,
+        /// It and those it runs first.
+        configs: Vec<RunConfig>,
+    },
+}
+
+impl RunTarget {
+    /// How a request names it (`run.start`, `dap.plan`).
+    pub fn params(&self) -> Value {
+        match self {
+            Self::Name(n) => json!({ "name": n }),
+            Self::Context { doc, line } => json!({ "context": { "doc": doc, "line": line } }),
+            Self::Planned { name, configs } => {
+                // A plugin's command is taken as it is written; a configuration's own text cannot say so.
+                let verbatim: Vec<&str> = (configs.iter().filter(|c| c.verbatim))
+                    .map(|c| c.name.as_str())
+                    .collect();
+                json!({ "name": name, "configs": configs, "verbatim": verbatim })
+            }
+        }
+    }
 }
 
 /// A run started on the host: its id there, its configuration's name and the handle the Run tool
@@ -47,20 +72,17 @@ pub struct HostRun {
 pub fn start_host_run(live: &LiveProject, target: &RunTarget) -> Result<HostRun, RpcError> {
     // Listening first, so that no event of the run is missed.
     let events = live.listen_host("run.event");
-    let params = match target {
-        RunTarget::Name(n) => json!({ "name": n }),
-        RunTarget::Context { doc, line } => json!({ "context": { "doc": doc, "line": line } }),
-    };
-    let started = live.host_call("run.start", params, LIMIT)?;
+    let started = live.host_call("run.start", target.params(), LIMIT)?;
     let id = started["run"].as_str().unwrap_or_default().to_owned();
     let name = started["name"].as_str().unwrap_or_default().to_owned();
     let (tx, rx) = channel();
     Ok(follow(live, id, name, events, &started, (tx, rx), false))
 }
 
-/// Watches another room member's run `id` read-only (`SPEC-0323` v13 behaviour 75): its output
-/// from what the host keeps, its end from the streams and `run.list`. The console's title is
-/// `title`; Stop asks the host, which refuses it without the room role `runner`.
+/// Watches another room member's run `id` read-only (`SPEC-0323` v13 behaviour 75), or in the
+/// window one of its paired device (`SPEC-0376` behaviour 9b): its output from what the host keeps,
+/// its end from the streams and `run.list`. The console's title is `title`; Stop asks the host,
+/// which refuses a room member without the role `runner`.
 pub fn watch_host_run(live: &LiveProject, id: &str, title: &str) -> Result<HostRun, RpcError> {
     let events = live.listen_host("run.event");
     let attached = live.host_call("run.attach", json!({ "run": id }), LIMIT)?;
@@ -108,6 +130,7 @@ fn follow(
             Stream::new(streams[1], true),
         ],
         started,
+        watched: started,
         held: Vec::new(),
         since: Instant::now(),
     };
@@ -177,6 +200,8 @@ struct Worker {
     /// Output waits for the run's `started` (at most [`HOLD`]), so the console shows the command
     /// line first as for a local run.
     started: bool,
+    /// Another's run: its `run.event` goes to its owner, so the end of its streams is its end.
+    watched: bool,
     held: Vec<(bool, String)>,
     since: Instant,
 }
@@ -339,7 +364,8 @@ impl Worker {
                     quiet_since = Some(Instant::now());
                 }
                 let quiet = quiet_since.get_or_insert_with(Instant::now).elapsed();
-                if (finished > 0 && quiet >= Duration::from_millis(300))
+                if (finished == 0 && self.watched)
+                    || (finished > 0 && quiet >= Duration::from_millis(300))
                     || quiet >= Duration::from_secs(5)
                 {
                     self.flush_held();

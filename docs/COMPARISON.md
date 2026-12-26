@@ -97,7 +97,7 @@ licenses.
 | **AI and where it runs** | no AI of its own: any agent you bring drives more than 500 MCP tools; optional chat and inline completion against your own endpoint, local or hosted (Experimental) | JetBrains AI with hosted models, your own keys, or agents over ACP | as IntelliJ IDEA | Copilot (hosted) or other extensions | hosted agents and models | hosted on Pro, or your own keys and external agents | *none named on the home page* |
 | **Database tools** | built in: SQL against PostgreSQL and MySQL Works; 13 connectors tested live, 28 never run against the real system | built in; limited without the Ultimate subscription | the product's purpose | *not checked* | *not checked* | *not checked* | *not checked* |
 | **Remote development** | SSH hosts and remote projects: Experimental; remote debugging In progress | SSH and JetBrains Gateway; the license needed is not stated on the page read | *not checked* | Remote - SSH extension | *not checked* | over SSH | *not checked* |
-| **Platforms** | macOS on Apple Silicon (signed); Linux packages unsigned, window not verified on a real desktop; no Windows build | Windows, macOS, Linux | Windows, macOS, Linux | Windows, macOS, Linux | macOS download shown; others *not checked* | macOS (Apple Silicon), Windows, Linux | *not listed on the home page* |
+| **Platforms** | macOS on Apple Silicon (signed); Linux packages unsigned, window not verified on a real desktop; Windows x64 as an unsigned preview | Windows, macOS, Linux | Windows, macOS, Linux | Windows, macOS, Linux | macOS download shown; others *not checked* | macOS (Apple Silicon), Windows, Linux | *not listed on the home page* |
 
 ### Sources
 
@@ -146,8 +146,8 @@ The table is in the [README](../README.md#ferris-idea-and-openidea); here is whe
 
 **Speed and memory.** OpenIDEA publishes its own benchmark: a Python project of about 770 files on
 Windows 11, ready after 1.1 s with 169 MB, against 13.2 s and 2,011 MB for IntelliJ IDEA 2026.2.3.
-It notes that IntelliJ IDEA analyses Python more deeply. Ferris IDEA has no Windows build and was not
-measured that way, so no speeds are compared here.
+It notes that IntelliJ IDEA analyses Python more deeply. Ferris IDEA was not measured
+that way, so no speeds are compared here.
 
 **Phones.** Both projects have iOS and Android apps that work on a paired computer. Ferris IDEA's run
 in a simulator and an emulator only so far.
@@ -158,10 +158,10 @@ To be fair about the gaps, as of v1.15.1:
 
 | Gap | Who has it |
 |---|---|
-| A Windows build, and a window verified on Linux desktops | IntelliJ IDEA, DataGrip, Visual Studio Code, Zed, OpenIDEA |
+| A signed Windows build with an installer, and a window verified on Linux desktops | IntelliJ IDEA, DataGrip, Visual Studio Code, Zed, OpenIDEA |
 | Years of daily use by many developers, and a person who has read all of the code | the established products; Ferris IDEA's code was written almost entirely by AI agents since 2026-10-30 |
 | Every feature checked side by side with the reference | Ferris IDEA compares 53 of 57 feature rows side by side; many newer features have only automated tests |
-| A screen-reader tree | the established IDEs; Ferris IDEA's UI toolkit provides none yet |
+| A screen-reader tree for the whole window | the established IDEs; Ferris IDEA's covers only parts of the window, not the editor's text yet |
 | An independent security review | *not compared here*; Ferris IDEA has had none |
 | Bundled language servers and debug adapters | IntelliJ IDEA and DataGrip bring their own analysis; in Ferris IDEA you install the language tools |
 | A plugin and extension ecosystem | IntelliJ IDEA, Visual Studio Code, Eclipse, Zed, OpenIDEA |

@@ -1,5 +1,6 @@
 ---
 title: Host projects for your organisation
+seoTitle: Self-hosted IDE server for your organisation
 description: Run ferris-idea-serve selfhost from one configuration file, let people sign in with a passkey or your identity provider, and take their access away again.
 sidebar:
   order: 6
@@ -10,7 +11,10 @@ import Status from '../../../../components/Status.astro';
 `ferris-idea-serve selfhost` serves the projects of one folder to browsers from a single
 configuration file whose defaults are the strict ones. People sign in with a passkey or through your
 organisation's identity provider. Self-hosting is <Status is="in-progress" />: sessions are
-**view-only** for now, and the start line names every setting that is checked but not enforced yet.
+**view-only** unless you raise `organisation.max_role`, and the start line names every setting that is
+checked but not enforced yet. With `editor` people change files; with `runner` they can use a workspace in
+a container from the web page: terminals and the project's run configurations. How to set that up:
+[Self-hosting: workspaces](https://github.com/DamienDrash/ferris-idea/blob/main/docs/SELF_HOSTING.md).
 
 ## Before you start
 

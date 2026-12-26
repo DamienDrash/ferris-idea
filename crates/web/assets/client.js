@@ -13,16 +13,94 @@ const make = (tag, attrs, text) => {
   return node;
 };
 
-// Session frames (ADR-0026 §2): u32 length, u8 type, u32 stream, payload; type 1 is JSON-RPC.
+// Session frames (ADR-0026 §2): u32 length, u8 type, u32 stream, payload; type 1 is JSON-RPC, 2 data of a
+// stream, 3 credit for it, 4 its end.
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
-function frame(message) {
-  const text = encoder.encode(JSON.stringify(message));
-  const bytes = new Uint8Array(9 + text.length);
-  new DataView(bytes.buffer).setUint32(0, 5 + text.length);
-  bytes[4] = 1;
-  bytes.set(text, 9);
+function framed(type, stream, payload) {
+  const bytes = new Uint8Array(9 + payload.length);
+  const head = new DataView(bytes.buffer);
+  head.setUint32(0, 5 + payload.length);
+  bytes[4] = type;
+  head.setUint32(5, stream);
+  bytes.set(payload, 9);
   return bytes;
+}
+const frame = (message) => framed(1, 0, encoder.encode(JSON.stringify(message)));
+
+// What each side may send on a stream before it gets credit, the most the page puts in one frame, and the most
+// input that waits for credit.
+const STREAM_CREDIT = 256 * 1024;
+const STREAM_FRAME = 16 * 1024;
+const STREAM_WAITING = 1024 * 1024;
+
+// Bytes of a program and to it (ADR-0026 §9). Whoever draws the output says with `drawn` how much of it, and only
+// then may the other side send more.
+class Stream {
+  constructor(id, send) {
+    this.id = id;
+    this.send = send;
+    this.early = [];
+    this.undrawn = 0;
+    this.credit = STREAM_CREDIT;
+    this.queue = [];
+    this.queued = 0;
+    this.reason = null;
+  }
+
+  // Output and end may come before the answer that names the stream; they wait for `read`.
+  read(onData, onEnd) {
+    this.onData = onData;
+    this.onEnd = onEnd;
+    for (const bytes of this.early.splice(0)) onData(bytes);
+    if (this.reason !== null) onEnd(this.reason);
+  }
+
+  data(bytes) {
+    if (this.reason !== null) return;
+    this.undrawn += bytes.length;
+    if (this.undrawn > STREAM_CREDIT) {
+      this.send(4, encoder.encode(JSON.stringify({ reason: "too_large" })));
+      this.end("too_large");
+    } else if (this.onData) this.onData(bytes);
+    else this.early.push(bytes);
+  }
+
+  drawn(count) {
+    this.undrawn -= count;
+    if (this.reason !== null || !count) return;
+    const payload = new Uint8Array(4);
+    new DataView(payload.buffer).setUint32(0, count);
+    this.send(3, payload);
+  }
+
+  // Input; `false` when it was not taken, since too much waits already.
+  write(bytes) {
+    if (this.reason !== null || this.queued + bytes.length > STREAM_WAITING) return false;
+    for (let at = 0; at < bytes.length; at += STREAM_FRAME) this.queue.push(bytes.slice(at, at + STREAM_FRAME));
+    this.queued += bytes.length;
+    this.flush();
+    return true;
+  }
+
+  flush() {
+    while (this.queue.length && this.credit > 0) {
+      const part = this.queue[0].subarray(0, this.credit);
+      if (part.length === this.queue[0].length) this.queue.shift();
+      else this.queue[0] = this.queue[0].subarray(part.length);
+      this.credit -= part.length;
+      this.queued -= part.length;
+      this.send(2, part);
+    }
+  }
+
+  end(reason) {
+    if (this.reason !== null) return;
+    this.reason = reason;
+    this.queue.length = 0;
+    if (this.onEnd) this.onEnd(reason);
+    if (this.onEnd) this.onData = null;
+  }
 }
 
 // One connection: requests with answers, notifications to `onNote`, acknowledged by `seq`.
@@ -31,6 +109,7 @@ class Connection {
     this.ws = ws;
     this.next = 1;
     this.waiting = new Map();
+    this.streams = new Map();
     this.buffer = new Uint8Array(0);
     this.acked = 0;
     this.seq = 0;
@@ -39,6 +118,8 @@ class Connection {
       for (const [, w] of this.waiting) w.reject(new Error("connection closed"));
       this.waiting.clear();
       clearInterval(this.ticker);
+      for (const stream of this.streams.values()) stream.end("connection closed");
+      this.streams.clear();
       onEnd(c.reason);
     };
     this.onNote = onNote;
@@ -49,6 +130,16 @@ class Connection {
     const id = this.next++;
     this.ws.send(frame({ jsonrpc: "2.0", id, method, params: params || {} }));
     return new Promise((resolve, reject) => this.waiting.set(id, { resolve, reject }));
+  }
+
+  // The stream an answer named.
+  stream(id) {
+    if (!this.streams.has(id)) {
+      this.streams.set(id, new Stream(id, (type, payload) => {
+        if (this.ws.readyState === WebSocket.OPEN) this.ws.send(framed(type, id, payload));
+      }));
+    }
+    return this.streams.get(id);
   }
 
   ack() {
@@ -66,10 +157,21 @@ class Connection {
     while (joined.length - at >= 4) {
       const length = new DataView(joined.buffer, at).getUint32(0);
       if (joined.length - at < 4 + length) break;
-      if (joined[at + 4] === 1) this.handle(JSON.parse(decoder.decode(joined.subarray(at + 9, at + 4 + length))));
+      const payload = joined.slice(at + 9, at + 4 + length);
+      if (joined[at + 4] === 1) this.handle(JSON.parse(decoder.decode(payload)));
+      else this.streamed(joined[at + 4], new DataView(joined.buffer, at).getUint32(5), payload);
       at += 4 + length;
     }
     this.buffer = joined.slice(at);
+  }
+
+  streamed(type, id, payload) {
+    const stream = this.stream(id);
+    if (type === 2) stream.data(payload);
+    else if (type === 3) {
+      stream.credit += new DataView(payload.buffer).getUint32(0);
+      stream.flush();
+    } else if (type === 4) stream.end(String(JSON.parse(decoder.decode(payload)).reason || ""));
   }
 
   handle(message) {
@@ -80,6 +182,7 @@ class Connection {
       if (message.error) {
         const error = new Error(message.error.message);
         error.code = message.error.data && message.error.data.code;
+        error.hint = message.error.data && message.error.data.hint;
         waiter.reject(error);
       } else {
         waiter.resolve(message.result);
@@ -98,6 +201,17 @@ const docs = new Map();
 let current = null;
 let canEdit = false;
 let inRoom = false;
+// Who this session is (behaviour 11e): its id in the room, the rights of its hello, its role, and whether a
+// person's sign-in or a guest's link opened it.
+let seat = { client: "", rights: [], role: null, commands: false, person: false, guest: false };
+// The number of this connection's last edit. The server takes one it has seen for the same edit
+// sent again, so a document closed and opened again goes on counting.
+let edits = 0;
+// Other people's changes to documents being opened or reloaded, until the answer is here: it may be
+// older than they are.
+const held = new Map();
+// Undo and redo waiting for the typing before them to be sent.
+const unsent = [];
 
 // Sign-in (behaviours 6–9). `admit` answers what `POST /ticket` granted and, for a guest, the room
 // link. A credential lives only in a local variable until the calls that need it.
@@ -112,20 +226,24 @@ async function signIn(admit) {
       ws.onmessage = () => resolve();
       ws.onclose = () => reject(new Error("refused"));
     });
-    conn = new Connection(ws, note, leave);
-    byId("signout").hidden = granted.as !== "person";
-    await enter(granted.as === "guest" ? link : null);
+    seat = { client: "", rights: [], role: null, commands: false, person: granted.as === "person", guest: granted.as === "guest" };
+    conn = new Connection(ws, note, ended);
+    byId("signout").hidden = !seat.person;
+    await enter(seat.guest ? link : null, seat.person);
   } catch (error) {
-    if (conn) {
-      conn.ws.onclose = null;
-      conn.ws.close();
-      clearInterval(conn.ticker);
-      leave(null);
-    }
+    if (conn) drop();
     byId("signin-error").textContent = error.message === "refused"
       ? "Not signed in: the credential or link is wrong, expired or revoked."
       : "Not signed in: " + error.message;
   }
+}
+
+// Ends the connection from here.
+function drop() {
+  conn.ws.onclose = null;
+  conn.ws.close();
+  clearInterval(conn.ticker);
+  leave(null);
 }
 
 // One request to the server. Only the passkey calls let the browser take and send the session
@@ -165,19 +283,54 @@ const own = "same-origin";
 // What the browser's own dialog refuses is said in one sentence, not in its words.
 const cancelled = () => { throw new Error("the passkey was not used."); };
 
-byId("passkey-signin").addEventListener("click", () => signIn(async () => {
-  const options = await ask("/auth/passkey/signin/options", {}, own);
+// What the person's passkey answers to `options`.
+async function proof(options) {
   const key = await navigator.credentials
     .get({ publicKey: { ...options, challenge: bytesOf(options.challenge) } }).catch(cancelled);
-  await ask("/auth/passkey/signin", {
+  return {
     id: textOf(key.rawId),
     clientDataJSON: textOf(key.response.clientDataJSON),
     authenticatorData: textOf(key.response.authenticatorData),
     signature: textOf(key.response.signature),
     userHandle: key.response.userHandle ? textOf(key.response.userHandle) : null,
-  }, own);
+  };
+}
+
+byId("passkey-signin").addEventListener("click", () => signIn(async () => {
+  await ask("/auth/passkey/signin", await proof(await ask("/auth/passkey/signin/options", {}, own)), own);
   return asPerson();
 }));
+
+// An admin allows commands in this sign-in (SPEC-0323 behaviour 104). Only a new session has them,
+// so the page opens one, with the same files.
+byId("allow-commands").addEventListener("click", async () => {
+  const from = conn;
+  byId("commands-error").textContent = "";
+  try {
+    await from.call("room.release", { answer: await proof(await from.call("room.release_challenge")) });
+  } catch (error) {
+    if (conn === from) byId("commands-error").textContent = "Commands stay off: " + error.message;
+    return;
+  }
+  const busy = () => conn === from && [...docs.values()].some((doc) => doc.inflight || doc.pending);
+  for (let i = 0; i < 50 && busy(); i++) await new Promise((r) => setTimeout(r, 100));
+  if (conn !== from) return;
+  if (busy()) {
+    byId("commands-error").textContent = "Commands are allowed. Sign in again to use them: edits are still being sent.";
+    return;
+  }
+  const [paths, last] = [[...docs.keys()], current];
+  from.ws.onclose = null;
+  await from.call("session.bye").catch(() => {});
+  if (conn !== from) return;
+  drop();
+  await signIn(asPerson);
+  if (!conn) return;
+  for (const path of paths) await open(path).catch(() => live("Not opened: " + path));
+  if (docs.has(last)) select(last);
+  (docs.has(last) ? byId("doc") : byId("tree").querySelector("[tabindex='0']") || byId("tree")).focus();
+  live("Commands are on for this device");
+});
 
 // The ticket the browser's session cookie buys, for a person who is signed in already.
 const asPerson = async () => ({ granted: await ask("/ticket", {}, own), link: null });
@@ -239,11 +392,38 @@ byId("enrol").addEventListener("submit", async (event) => {
 });
 
 // Signing out ends the session on the server, which closes this connection within a second.
-byId("signout").addEventListener("click", () => {
-  ask("/auth/signout", {}, own).catch(() => live("Not signed out: the server did not answer"));
+for (const id of ["signout", "join-signout"]) {
+  byId(id).addEventListener("click", () => {
+    ask("/auth/signout", {}, own).catch(() => live("Not signed out: the server did not answer"));
+  });
+}
+
+// A signed-in person without a place in the room names a link (behaviour 9c). `joining` takes it;
+// the end of the connection drops it.
+let joining = null;
+function askForLink() {
+  byId("signin").hidden = true;
+  byId("enrol").hidden = true;
+  byId("join").hidden = false;
+  byId("room-link").focus();
+  return new Promise((resolve) => { joining = resolve; });
+}
+
+byId("join").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const field = byId("room-link");
+  const take = joining;
+  joining = null;
+  if (take) take(field.value.trim());
+  field.value = "";
 });
 
-async function enter(link) {
+// The place a link gives. Every refusal is the one sentence of `signIn`.
+const joinWith = (link) => conn.call("room.join", { link }).catch((error) => {
+  throw error.code ? new Error("refused") : error;
+});
+
+async function enter(link, person) {
   const hello = await conn.call("session.hello", {
     protocol: "idecraft-session", majors: [1], build: "web", client: "web",
     project: byId("workspace").value.trim(), capabilities: ["doc.ops", "fs"],
@@ -258,31 +438,85 @@ async function enter(link) {
     room = await conn.call("room.status");
     if (!role) role = (await conn.call("room.join", {})).role;
   } catch (error) {
-    if (error.code !== "not_found") throw error;
+    if (person && error.code === "not_granted") {
+      role = (await joinWith(await askForLink())).role;
+      room = await conn.call("room.status");
+    } else if (error.code !== "not_found") throw error;
   }
+  Object.assign(seat, { client: hello.client, rights: hello.rights });
   canEdit = hello.rights.includes("edit") && (!role || ["editor", "runner", "admin"].includes(role));
-  inRoom = Boolean(room);
   byId("project").textContent = hello.name || "Project";
-  byId("room").textContent = room ? "Room " + room.name + " · " + role : "";
   byId("signin").hidden = true;
   byId("enrol").hidden = true;
+  byId("join").hidden = true;
   byId("ide").hidden = false;
-  showPeople(room);
+  takePlace(room, role);
+  // Asked only by who may run something: a refused call is in the audit log.
+  byId("commands-area").hidden = !(room && room.release);
+  if (mayRun()) await showPreviews();
+  await openSpace(hello.capabilities || []);
   await expand(byId("tree"), ".", 1);
   const first = byId("tree").querySelector("[role=treeitem]");
-  if (first) first.tabIndex = 0;
+  if (first) {
+    first.tabIndex = 0;
+    first.focus();
+  }
   live(room ? "Joined room " + room.name + " as " + role : "Signed in");
+}
+
+// The room the session is in now, and its role there.
+function takePlace(room, role) {
+  inRoom = Boolean(room);
+  seat.role = role;
+  // The room says whether this sign-in may run something: an admin allows it first (SPEC-0323 behaviour 104).
+  seat.commands = !room || room.commands === true;
+  byId("room").textContent = room ? "Room " + room.name + " · " + role : "";
+  // Before there is a room only the owner's credential could start one.
+  byId("share").hidden = seat.guest || (!room && seat.person);
+  showPeople(room);
+}
+const takeSeat = async (role) => takePlace(await conn.call("room.status"), role);
+
+// A connection that ended although the person is still signed in, as after a changed role: `runner` belongs to
+// that sign-in, so the page goes on with it instead of asking for a new one (behaviour 13a).
+let cameBack = -Infinity;
+function ended(reason) {
+  const { person } = seat;
+  leave(reason);
+  if (!person) return;
+  setTimeout(async () => {
+    if (conn) return;
+    cameBack = Date.now();
+    const { signed_in: signedIn } = await ask("/auth/status", {}, own).catch(() => ({}));
+    if (signedIn && !conn) await signIn(asPerson);
+  }, Math.max(0, cameBack + 10000 - Date.now()));
 }
 
 // The end of the session (behaviour 13): nothing of the project stays on the page.
 function leave(reason) {
   conn = null;
   docs.clear();
-  current = null;
   canEdit = false;
   inRoom = false;
-  for (const id of ["tree", "tabs", "people", "project", "room"]) byId(id).replaceChildren();
-  byId("doc").value = "";
+  edits = 0;
+  held.clear();
+  unsent.length = 0;
+  live("");
+  if (byId("share-dialog").open) byId("share-dialog").close();
+  forgetShare();
+  forgetSpace();
+  byId("share").hidden = true;
+  for (const id of ["tree", "tabs", "people", "project", "room", "previews", "preview-error"]) {
+    byId(id).replaceChildren();
+  }
+  byId("publish-port").value = "";
+  byId("previews-area").hidden = true;
+  byId("commands-area").hidden = true;
+  byId("commands-error").textContent = "";
+  noDocument();
+  joining = null;
+  byId("room-link").value = "";
+  byId("join").hidden = true;
   byId("ide").hidden = true;
   byId("signout").hidden = true;
   byId("signin").hidden = false;
@@ -294,11 +528,15 @@ function leave(reason) {
 let peopleTimer = null;
 function note(method, params) {
   if (method === "doc.changed") changed(params);
+  else if (method === "container.changed") spaceChanged(params);
+  else if (method === "term.exited") termExited(params);
+  else if (method === "run.event") runEvent(params);
   else if (method === "room.joined" || method === "room.left" || method === "room.presence") {
     clearTimeout(peopleTimer);
     peopleTimer = setTimeout(async () => {
       if (method !== "room.presence") live(method === "room.joined" ? "Someone joined" : "Someone left");
       if (conn) showPeople(await conn.call("room.status").catch(() => null));
+      if (conn && method !== "room.presence") await showShare();
     }, 200);
   }
 }
@@ -310,6 +548,63 @@ function showPeople(room) {
     list.append(make("li", {}, p.name + " · " + p.role + (p.away ? " · away" : "")));
   }
 }
+
+// The ports people published from the running workspace (behaviour 11a). Nothing is shown to a person who
+// may not run anything, or while the server has no previews.
+async function showPreviews() {
+  const from = conn;
+  const all = from && await from.call("preview.list").catch(() => null);
+  if (from !== conn) return;
+  const on = Boolean(all && all.on);
+  byId("previews-area").hidden = !on;
+  byId("previews").replaceChildren(...(on ? all.previews : []).map((p) => {
+    const name = "port " + p.port;
+    const button = (text, act) => {
+      const made = make("button", { type: "button", "aria-label": text + " " + name }, text);
+      made.addEventListener("click", () => preview(act));
+      return made;
+    };
+    const item = make("li", {}, "Port " + p.port + (p.mine ? "" : " · " + p.by));
+    if (p.mine) item.append(button("Open", () => openPreview(p.port)));
+    item.append(button("Remove", () => conn.call("preview.remove", { port: p.port })));
+    return item;
+  }));
+}
+
+// Runs one step with a preview, says why it failed, and shows what there is now.
+async function preview(act) {
+  byId("preview-error").textContent = "";
+  try {
+    await act();
+  } catch (error) {
+    if (!conn) return;
+    byId("preview-error").textContent = error.message === "workspace-stopped"
+      ? "The project's workspace is not running." : "Not done: " + error.message;
+  }
+  await showPreviews();
+}
+
+// The ticket goes to the preview's own host in the body of a form, never into an address, and leaves the
+// page with it. The new tab cannot reach this one.
+async function openPreview(port) {
+  const { url, ticket } = await conn.call("preview.open", { port });
+  const form = make("form", { method: "post", action: url, target: "_blank", rel: "noopener", hidden: "" });
+  const field = make("input", { type: "hidden", name: "ticket" });
+  field.value = ticket;
+  form.append(field);
+  document.body.append(form);
+  form.submit();
+  form.remove();
+}
+
+byId("publish").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const port = Number(byId("publish-port").value.trim());
+  return preview(async () => {
+    await conn.call("preview.publish", { port });
+    byId("publish-port").value = "";
+  });
+});
 
 // The project tree (behaviour 14): APG tree pattern, a folder listed when first expanded.
 async function expand(group, path, level) {
@@ -394,8 +689,10 @@ byId("tree").addEventListener("keydown", (event) => {
 // Open documents (behaviour 15).
 async function open(path) {
   if (!docs.has(path)) {
-    const info = await conn.call("doc.open", { path });
-    docs.set(path, { text: info.text, server: info.text, revision: info.revision, cseq: 0, inflight: null, pending: null });
+    if (held.has(path)) return;
+    await fetched(path, conn.call("doc.open", { path }), (info) => {
+      docs.set(path, { text: info.text, server: info.text, revision: info.revision, inflight: null, pending: null });
+    });
     const tab = make("button", { role: "tab", "aria-selected": "false", type: "button" }, path.split("/").pop());
     tab.dataset.path = path;
     tab.title = path;
@@ -405,18 +702,48 @@ async function open(path) {
   select(path);
 }
 
+// The document surface without a document: it takes no text, which would go nowhere.
+function noDocument() {
+  current = null;
+  const surface = byId("doc");
+  surface.value = "";
+  surface.readOnly = true;
+  surface.setAttribute("aria-readonly", "true");
+  surface.setAttribute("aria-label", "Editor");
+}
+
 function select(path) {
   current = path;
   for (const tab of byId("tabs").children) tab.setAttribute("aria-selected", String(tab.dataset.path === path));
   const surface = byId("doc");
   surface.value = docs.get(path).text;
-  surface.readOnly = !canEdit;
-  surface.setAttribute("aria-readonly", String(!canEdit));
+  writable(canEdit && !docs.get(path).fixed);
   surface.setAttribute("aria-label", "Editor, " + path);
+}
+
+function writable(on) {
+  byId("doc").readOnly = !on;
+  byId("doc").setAttribute("aria-readonly", String(!on));
+}
+
+// `take` gets the backend's text of a document, then what arrived before it and is newer.
+async function fetched(path, answer, take) {
+  const early = [];
+  held.set(path, early);
+  try {
+    take(await answer);
+  } finally {
+    if (held.get(path) === early) held.delete(path);
+  }
+  for (const params of early) if (params.revision > docs.get(path).revision) await changed(params);
 }
 
 // Other people's changes (and undo in the room), ranges in Unicode scalars of the previous revision.
 async function changed(params) {
+  if (held.has(params.doc)) {
+    held.get(params.doc).push(params);
+    return;
+  }
   const doc = docs.get(params.doc);
   if (!doc) return;
   if (params.revision !== doc.revision + 1) {
@@ -444,15 +771,24 @@ byId("doc").addEventListener("input", () => {
 
 async function flush(path) {
   const doc = docs.get(path);
-  if (!doc || doc.inflight || !doc.pending || !conn) return;
+  if (!doc || doc.inflight || !doc.pending || !conn || held.has(path)) return;
   doc.inflight = doc.pending;
   doc.pending = null;
-  doc.cseq += 1;
+  edits += 1;
+  const answer = conn.call("doc.edit", { doc: path, base: doc.revision, cseq: edits, ops: ot.toOps(doc.inflight) });
+  if (!typing()) for (const go of unsent.splice(0)) go();
   let done;
   try {
-    done = await conn.call("doc.edit", { doc: path, base: doc.revision, cseq: doc.cseq, ops: ot.toOps(doc.inflight) });
+    done = await answer;
   } catch (error) {
-    if (conn) { live("Edit refused: " + error.message); await resync(path); }
+    if (!conn) return;
+    live("Edit refused: " + error.message);
+    if (error.code === "not_granted") {
+      // Sent again it would be refused again: the server's text comes back and the document only shows.
+      Object.assign(doc, { inflight: null, pending: null, fixed: true });
+      if (path === current) writable(false);
+    }
+    await resync(path);
     return;
   }
   doc.server = ot.apply(doc.server, doc.inflight);
@@ -460,6 +796,13 @@ async function flush(path) {
   doc.inflight = null;
   if (await textHash(doc.server) !== done.hash) await resync(path);
   else flush(path);
+}
+
+// Undo and redo act on what the backend has, so the typing before them goes first (behaviour 18).
+const typing = () => [...docs.values()].some((doc) => doc.pending);
+async function afterTyping(method, refused) {
+  if (typing()) await new Promise((resolve) => unsent.push(resolve));
+  conn.call(method, {}).catch((e) => live(refused + e.message));
 }
 
 // Other people's changes (and undo in the room): sequenced before our unanswered edits.
@@ -483,13 +826,20 @@ const units = (text, scalarAt) => Array.from(text).slice(0, scalarAt).join("").l
 // The backend's text again; the person's unsent typing is moved over what changed meanwhile.
 async function resync(path) {
   const doc = docs.get(path);
-  const snap = await conn.call("doc.snapshot", { doc: path });
-  let mine = doc.inflight && doc.pending ? ot.compose(doc.inflight, doc.pending) : doc.inflight || doc.pending;
-  const theirs = ot.diff(doc.server, snap.text);
-  if (mine) [, mine] = ot.transform(theirs, mine);
-  Object.assign(doc, { server: snap.text, revision: snap.revision, inflight: null, pending: mine });
-  doc.text = mine ? ot.apply(snap.text, mine) : snap.text;
-  if (path === current) byId("doc").value = doc.text;
+  if (!doc || held.has(path)) return;
+  try {
+    await fetched(path, conn.call("doc.snapshot", { doc: path }), (snap) => {
+      let mine = doc.inflight && doc.pending ? ot.compose(doc.inflight, doc.pending) : doc.inflight || doc.pending;
+      const theirs = ot.diff(doc.server, snap.text);
+      if (mine) [, mine] = ot.transform(theirs, mine);
+      Object.assign(doc, { server: snap.text, revision: snap.revision, inflight: null, pending: mine });
+      doc.text = mine ? ot.apply(snap.text, mine) : snap.text;
+      if (path === current) byId("doc").value = doc.text;
+    });
+  } catch (error) {
+    if (conn) live("Not reloaded: " + error.message);
+    return;
+  }
   flush(path);
 }
 
@@ -510,8 +860,8 @@ const tabStep = (by) => {
 };
 const actions = {
   save: () => current && canEdit && save(current),
-  undo: () => conn.call("room.undo", {}).catch((e) => live("Nothing undone: " + e.message)),
-  redo: () => conn.call("room.redo", {}).catch((e) => live("Nothing redone: " + e.message)),
+  undo: () => afterTyping("room.undo", "Nothing undone: "),
+  redo: () => afterTyping("room.redo", "Nothing redone: "),
   goto_file: () => (byId("tree").querySelector("[tabindex='0']") || byId("tree")).focus(),
   project: () => (byId("tree").querySelector("[tabindex='0']") || byId("tree")).focus(),
   editor: () => byId("doc").focus(),
@@ -524,7 +874,7 @@ const actions = {
     tab.remove();
     const next = byId("tabs").firstElementChild;
     if (next) select(next.dataset.path);
-    else { current = null; byId("doc").value = ""; }
+    else noDocument();
   },
   next_editor: () => tabStep(1),
   previous_editor: () => tabStep(-1),
@@ -562,6 +912,10 @@ function chordOf(event) {
 
 window.addEventListener("keydown", (event) => {
   if (event.isComposing || event.keyCode === 229) return;
+  // A terminal has the keys but one, which it takes itself (behaviour 36).
+  if (event.target === byId("term-input")) return;
+  // A dialog has the keys: Escape closes it.
+  if (byId("share-dialog").open) return;
   const modified = event.ctrlKey || event.metaKey || event.altKey;
   if (!modified && !/^F\d+$/.test(event.key) && event.key !== "Escape") return;
   if (!mac && event.ctrlKey && event.altKey) return;

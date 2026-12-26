@@ -3,6 +3,8 @@
 
 mod call_cli;
 mod capabilities_cli;
+#[cfg(target_os = "macos")]
+mod claude_agent_asks;
 mod cli_verbs;
 mod f083_handtests;
 mod f084_handtests;
@@ -13,6 +15,8 @@ mod no_display;
 mod open_file;
 mod remote_backend;
 mod remote_project;
+#[cfg(target_os = "macos")]
+mod sandboxed_start;
 mod settings_by_agent;
 mod shell_env;
 mod start_link;

@@ -1,6 +1,7 @@
 # SPEC-0325: Secure WebSocket endpoint of `ferris-idea serve` (first slice of M18)
 
-- **Version:** 4.2 · **Date:** 2026-12-21 (v4.2: behaviour 15 allows the one text message of
+- **Version:** 4.3 · **Date:** 2026-12-23 (v4.3: the web client's page may send forms to the preview
+  hosts of a server that has them, behaviour 10); 2026-12-21 (v4.2: behaviour 15 allows the one text message of
   SPEC-0385 behaviour 21); 2026-12-16 (v4.1: the check page moves to `/check`, `/` serves the web
   client of SPEC-0383 — behaviour 16); 2026-12-14 (v4: authentication before the upgrade — the credential buys a
   single-use ticket by `POST /ticket`, and an upgrade without a valid ticket is answered 401 and never
@@ -80,7 +81,10 @@ This slice has no web client; it ships a small connection check page (see behavi
     `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp`,
     `Cross-Origin-Resource-Policy: same-origin`, `X-Content-Type-Options: nosniff`,
     `Referrer-Policy: no-referrer` and `Cache-Control: no-store`. On a non-loopback listener also
-    `Strict-Transport-Security: max-age=31536000`. [ADR-0025 T6, STD] **v4:** the policy also carries
+    `Strict-Transport-Security: max-age=31536000`. [ADR-0025 T6, STD] **v4.3:** On a server with
+    previews (SPEC-0387 behaviour 41) the page at `/`, and no other answer, names their hosts in
+    `form-action`, `https://*.<preview domain>`, since a ticket goes there in a form (SPEC-0387
+    behaviour 12). A form still reaches nothing else. **v4:** the policy also carries
     `require-trusted-types-for 'script'`, so no script of a page can write a string into an HTML or
     script sink; it never carries `unsafe-inline`, `unsafe-eval` or a host other than `'self'`.
 

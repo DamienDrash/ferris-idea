@@ -677,8 +677,17 @@ fn module_dir(rel: &str) -> String {
     }
 }
 
+/// The largest file of a project model read.
+const MAX_MODEL_FILE: u64 = 16 << 20;
+
+/// The text of a file of the project model; a pipe with its name is not waited for.
+fn model_text(path: &Path) -> std::io::Result<String> {
+    let bytes = crate::beneath::read_regular(path, MAX_MODEL_FILE)?;
+    String::from_utf8(bytes).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+}
+
 pub(crate) fn read_xml(root: &Path, rel: &str, problems: &mut Vec<String>) -> Option<Element> {
-    let text = match std::fs::read_to_string(root.join(rel)) {
+    let text = match model_text(&root.join(rel)) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
         Err(e) => {
@@ -866,7 +875,7 @@ pub fn read_idea_project(root: &Path) -> Option<IdeaProject> {
         .and_then(|f| f.strip_suffix(".ipr"))
         .map(str::to_owned)
         .or_else(|| {
-            std::fs::read_to_string(idea.join(".name"))
+            model_text(&idea.join(".name"))
                 .ok()
                 .map(|s| s.trim().to_owned())
         })

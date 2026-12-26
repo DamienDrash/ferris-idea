@@ -380,6 +380,7 @@ impl WorkbenchView {
             crate::ChoiceView::new(keymap_actions::reformat_file_title(&name), items, cx)
                 .with_checks(checked, Vec::new())
                 .with_none_allowed()
+                .with_effects(&[crate::semantics::Effect::Write])
                 .with_selected(0)
         });
         self._compare_events = Some(cx.subscribe_in(
@@ -388,7 +389,7 @@ impl WorkbenchView {
             move |this, _, event: &crate::ChoiceEvent, window, cx| {
                 this.compare_targets = None;
                 match &before {
-                    Some(focus) => window.focus(focus),
+                    Some(focus) => window.focus(focus, cx),
                     None => this.focus_active(window, cx),
                 }
                 if let crate::ChoiceEvent::ChosenMany(rows) = event {
@@ -402,7 +403,7 @@ impl WorkbenchView {
             },
         ));
         let focus = view.read(cx).focus();
-        window.focus(&focus);
+        window.focus(&focus, cx);
         self.close_on_focus_out(super::Popup::CompareTargets, &view, &focus, window, cx);
         self.compare_targets = Some(view);
         cx.notify();

@@ -123,7 +123,7 @@ pub(crate) fn select_in_tree(
 ) {
     let db = bench.read_with(cx, |b, _| b.database_view()).unwrap();
     // The connection's tables are read in the background when it is expanded.
-    cx.update(|window, cx| window.focus(&db.read(cx).focus()));
+    cx.update(|window, cx| window.focus(&db.read(cx).focus(), cx));
     cx.simulate_keystrokes("right");
     until(cx, "the tables are read", |cx| {
         db.update(cx, |v, cx| {
@@ -132,7 +132,7 @@ pub(crate) fn select_in_tree(
         })
     });
     db.update(cx, |v, cx| assert!(v.select_label(label, cx)));
-    cx.update(|window, cx| window.focus(&db.read(cx).focus()));
+    cx.update(|window, cx| window.focus(&db.read(cx).focus(), cx));
     cx.run_until_parked();
 }
 

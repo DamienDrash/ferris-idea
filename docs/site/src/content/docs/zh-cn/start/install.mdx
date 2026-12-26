@@ -1,6 +1,7 @@
 ---
 # translation-of: docs/site/src/content/docs/start/install.mdx blob: b2327226d12ddbd7bdb622658c6d1ae160cfa585
 title: 安装 Ferris IDEA
+seoTitle: "在 macOS 或 Linux 上安装 Ferris IDEA"
 description: 安装签名的 macOS 应用、Linux 安装包，或者以容器方式运行无界面的 MCP 服务器，并校验下载的文件。
 sidebar:
   order: 1
@@ -14,9 +15,11 @@ Ferris IDEA 不需要账号、许可证密钥或登录。在下面选择你的�
 | 平台 | 内容 | 状态 |
 |---|---|---|
 | Apple Silicon 版 macOS | 窗口界面和 `ferris-idea` 命令，已签名并经过公证 | <Status is="works" /> |
+| iPhone, iOS 17+ | 移动应用：需自行签名的未签名 IPA，或从源码构建，自 v1.16.0 起；仅在模拟器中测试过 | <Status is="experimental" /> |
 | Linux x86_64 和 aarch64 | AppImage、Debian 包或便携压缩包；窗口界面只在 macOS 上验证过 | <Status is="works" /> |
 | 容器（Linux x86_64 和 aarch64） | 为挂载目录提供的无界面 MCP 服务器，没有窗口 | <Status is="works" /> |
-| Windows | 还没有可打包的 Windows 版本 | <Status is="planned" /> |
+| Android 9 及以上，arm64 | 移动应用的 APK，自 v1.16.0 起；只在模拟器上运行过 | <Status is="experimental" /> |
+| Windows 11 x64 | 未签名的 ZIP 预览版，自 v1.16.0 起；只在虚拟机中试用过；无安装程序 | <Status is="experimental" /> |
 
 ## 安装
 
@@ -55,6 +58,24 @@ GitHub 为发布工作流记录的构建来源证明（build provenance）以及
 />
 
 输出包含版本和阶段，例如 `ferris-idea 1.6.0 (stable)`。
+
+## iPhone
+
+iPhone 应用需要 iOS 17 或更高版本，未在 App Store 上架。自 v1.16.0 起，发布版中包含 `ferris-idea-<version>-ios-unsigned.ipa` 及其 `.sha256` 文件。**iPhone 无法直接安装该文件：**它没有签名，必须先用你自己的 Apple 账户签名。尚未试过把该文件安装到 iPhone 上。
+
+**用 Xcode 构建并安装**（Apple 为免费账户提供的方式），需要装有 Xcode、XcodeGen、Rust 和 Python 3 的 Mac：
+
+```sh
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+scripts/build-mobile.sh ios
+(cd mobile/ios && xcodegen)
+```
+
+打开 `mobile/ios/FerrisIDEA.xcodeproj`，在目标 `FerrisIDEAMobile` 的 **Signing & Capabilities** 中启用自动签名，选择你的团队并填写你自己的 bundle 标识符（项目的标识符已被占用），选择你的 iPhone 后点击 **Run**。如果 Xcode 报告签名身份冲突，请在 **Build Settings** 中把 **Code Signing Identity** 设为 `Apple Development`。在 iPhone 上启用[开发者模式](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)。
+
+**免费账户的限制**（[据 Apple 说明](https://developer.apple.com/support/compare-memberships/)，2026-12-26 读取）：签名 7 天后过期；最多 3 个应用、3 台设备和 10 个应用标识符（7 天后过期）。
+
+**自行签名发布文件：**Apple Developer Program 成员可以用 `codesign` 和自己的描述文件签名。第三方工具会要求你的 Apple 登录信息，从而能访问你的账户。本项目不推荐任何此类工具，也与它们没有关联。
 
 ## 从源码构建
 

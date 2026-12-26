@@ -109,7 +109,7 @@ impl WorkbenchView {
                         MergeEvent::Resolved(_, None) => {}
                     },
                 ));
-                window.focus(&view.read(cx).focus());
+                window.focus(&view.read(cx).focus(), cx);
                 self.merge = Some(view);
                 self.status = Some(format!(
                     "Merging your copy with {label}: Apply uploads the result, closing sends nothing"

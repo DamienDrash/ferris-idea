@@ -351,7 +351,7 @@ impl TicketsToolView {
             f.update(cx, |f, cx| f.set_text(&t, cx));
             f
         });
-        window.focus(&fields[0].read(cx).focus());
+        window.focus(&fields[0].read(cx).focus(), cx);
         self.form = None;
         self.note = None;
         self.iter_form = Some(IterForm {
@@ -409,7 +409,7 @@ impl TicketsToolView {
     pub fn cancel_iteration_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.iter_form = None;
         self.note = None;
-        window.focus(&self.focus);
+        window.focus(&self.focus, cx);
         cx.notify();
     }
 
@@ -500,7 +500,7 @@ impl TicketsToolView {
                 cx.new(|_| crate::remote_view::DragGhost(d.title.clone()))
             })
             .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
-                window.focus(&this.focus);
+                window.focus(&this.focus, cx);
                 this.select_item(&id, cx);
             }))
             .into_any_element()
@@ -926,7 +926,7 @@ impl TicketsToolView {
                             .effects(&[Effect::None]),
                     )
                     .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
-                        window.focus(&this.focus);
+                        window.focus(&this.focus, cx);
                         this.select_item(&id, cx);
                     }))
                     .into_any_element()

@@ -304,7 +304,7 @@ fn grammar_scope_in_settings(cx: &mut TestAppContext) {
     settings.update_in(cx, |v, window, cx| {
         v.select_row(lua, cx);
         v.set_grammar_column(0);
-        window.focus(&v.focus());
+        window.focus(&v.focus(), cx);
     });
     keys(cx, "space");
     let current = cx.update(|_, cx| ferris_idea_workbench::appearance::ide_settings(cx));

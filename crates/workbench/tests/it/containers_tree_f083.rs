@@ -17,6 +17,9 @@ use gpui::{Entity, TestAppContext, VisualTestContext, px};
 type Bench = Entity<WorkbenchView>;
 
 fn window(root: &Path, cx: &mut TestAppContext) -> (Bench, &'static mut VisualTestContext) {
+    // The engine's events and logs come from threads of their own; gpui 0.3.0 asks a test with such
+    // threads to say so, and else records a stack trace at each of their messages.
+    cx.executor().allow_parking();
     let settings = root.join(".test-settings");
     std::fs::create_dir_all(&settings).unwrap();
     cx.update(|cx| {
@@ -59,7 +62,7 @@ fn keys(cx: &mut VisualTestContext, keystrokes: &str) {
 }
 
 fn go(cx: &mut VisualTestContext, view: &Entity<ContainersView>, part: &str) {
-    cx.update(|window, cx| window.focus(&view.read(cx).focus()));
+    cx.update(|window, cx| window.focus(&view.read(cx).focus(), cx));
     cx.run_until_parked();
     if view.read_with(cx, |v, _| v.pane_has_keys()) {
         view.update(cx, |v, cx| v.focus_pane(false, cx));

@@ -307,7 +307,7 @@ impl PushView {
         if self.outgoing.is_err() {
             return;
         }
-        window.focus(&self.target.read(cx).focus());
+        window.focus(&self.target.read(cx).focus(), cx);
         self.target.update(cx, |f, cx| {
             f.run_action(id, cx);
             cx.notify();
@@ -320,8 +320,8 @@ impl PushView {
     }
 
     /// Puts the keyboard focus into the target branch field (as Tab does).
-    pub fn focus_target(&self, window: &mut Window, cx: &gpui::App) {
-        window.focus(&self.target.read(cx).focus());
+    pub fn focus_target(&self, window: &mut Window, cx: &mut gpui::App) {
+        window.focus(&self.target.read(cx).focus(), cx);
     }
 
     /// Switches "Push tags" (⌥T).
@@ -382,13 +382,13 @@ impl PushView {
             "up" if n > 0 => self.selected = (self.selected + n - 1) % n,
             "down" if n > 0 => self.selected = (self.selected + 1) % n,
             "enter" => self.push(cx),
-            "escape" if in_field => window.focus(&self.focus),
+            "escape" if in_field => window.focus(&self.focus, cx),
             "escape" => cx.emit(PushEvent::Close),
             "tab" if !in_field => {
                 let f = self.target.read(cx).focus();
-                window.focus(&f);
+                window.focus(&f, cx);
             }
-            "tab" => window.focus(&self.focus),
+            "tab" => window.focus(&self.focus, cx),
             "t" if k.modifiers.alt => self.toggle_tags(cx),
             "f" if k.modifiers.alt => self.toggle_force(cx),
             _ => return,

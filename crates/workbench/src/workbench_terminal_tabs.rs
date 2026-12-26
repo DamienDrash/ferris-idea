@@ -11,9 +11,13 @@ impl WorkbenchView {
         let focused = self
             .terminal()
             .is_some_and(|t| t.read(cx).focus().is_focused(window));
-        if self.show_terminal && focused {
+        if self.show_terminal && (focused || self.terminals.is_empty()) {
             self.show_terminal = false;
             self.focus_active(window, cx);
+        } else if self.only_watches_terminals() {
+            // A shell of its own would be refused (`SPEC-0323` v29 behaviour 114).
+            self.show_terminal = true;
+            self.focus_term_strip(window, cx);
         } else {
             if self.terminals.is_empty() && !self.restore_terminals(window, cx) {
                 self.add_terminal_tab(None, None, window, cx);
@@ -27,7 +31,7 @@ impl WorkbenchView {
     /// Focuses the shell with focus in the tab shown.
     pub(super) fn focus_terminal(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(t) = self.terminal() {
-            window.focus(&t.read(cx).focus());
+            window.focus(&t.read(cx).focus(), cx);
         }
     }
 
@@ -184,6 +188,11 @@ impl WorkbenchView {
         let Some(current) = self.terminal() else {
             return;
         };
+        if current.read(cx).is_watched() {
+            self.status = Some("Another person's or device's terminal is only shown here".into());
+            cx.notify();
+            return;
+        }
         let cwd = current.read(cx).current_dir();
         // The host shell's folder is not known here: a split starts in the project folder.
         let view = match self.remote_terminal_view(".", cx) {
@@ -327,7 +336,7 @@ impl WorkbenchView {
             f.set_text_selected(&name, cx);
         });
         let focus = field.read(cx).focus();
-        window.focus(&focus);
+        window.focus(&focus, cx);
         // Leaving the field cancels.
         let blur = cx.on_blur(&focus, window, |this, _, cx| {
             this.terminal_rename = None;

@@ -1,6 +1,16 @@
 # SPEC-0326: Mobile core, iOS and Android clients (M17.2, M17.3)
 
-- **Version:** 12 · **Date:** 2026-12-22 (v12: agents from the phone in the core, behaviours 70–75 and
+- **Version:** 15.2 · **Date:** 2026-12-24 (v15.2: the views of behaviour 97 have **Fetch** and forget a
+  token too, behaviour 89 names what the platform's check does not see, AK-93 to AK-95); 2026-12-24 (v15.1:
+  the time limit of the Markdown preview counts processor
+  time, behaviour 78 and AK-71); 2026-12-23 (v15: the M17.3 slice Git over HTTPS of behaviour 48 in the core:
+  clone, status, commit, fetch, pull and push for projects on the phone, behaviours 87–97 and AK-81 to
+  AK-92); 2026-12-22 (v14: what the hand test on an iPhone of 2026-12-22 found: a run is
+  followed on after a break, the host's errors are no lost connection, what is covered is not read out, the
+  caret stays above the keyboard, behaviours 82–86 and AK-76 to AK-80); 2026-12-22 (v13: the M17.3 slice Markdown preview of behaviour 48,
+  behaviours 76–81 and AK-70 to AK-75); 2026-12-22 (v12.1: an agent another device started is listed without
+  its words and waits for nobody here; the last message of a working agent is read each time;
+  behaviour 70, AK-69); 2026-12-22 (v12: agents from the phone in the core, behaviours 70–75 and
   AK-64 to AK-68; the views of both apps follow); 2026-12-16 (v11: the M17.3 slice SQLite and a SQL console of
   behaviour 48, behaviours 66–69 and AK-60 to AK-63; v10 2026-12-16: part of the rest of M17.2, behaviours 62–65 and
   AK-57 to AK-59: the host's notices and the problems of the open file on the phone, in both apps;
@@ -579,7 +589,11 @@ Every action goes to the paired host, which checks the device's rights (SPEC-032
     and this phone has not opened the agent since, counted per open project; after the app starts
     again every ended turn counts as not looked at); **ready**; **failed**; **ended**. An app with
     several projects open asks each. A message is fetched again only when the agent's output
-    moved. A host without the family `agent` answers that it is too old. [GEN]
+    moved, and **(v12.1)** each time while the agent works, because a message that is still written
+    keeps its number. **(v12.1)** An agent this device may not read (another device started it,
+    SPEC-0349 behaviour 6d) is listed with name and state and the host's sentence that it was
+    started elsewhere, without a title or message; it is never "waits for you" or "not looked at"
+    and has no waiting requests here. A host without the family `agent` answers that it is too old. [GEN]
 71. **One agent.** `RemoteProject.agent(id, since)` returns the state, the transcript after `since`
     and every waiting request with title, kind, command, folder, proposed edits, whether it is
     complete, and its mark `seen`; it marks the agent as looked at. [GEN]
@@ -604,6 +618,149 @@ Every action goes to the paired host, which checks the device's rights (SPEC-032
     command or edit the core had to change or cut makes the request incomplete, so it cannot be
     approved on the phone. [SEC-4; GEN]
 
+### Markdown preview in the local mode (v13)
+
+The preview shows a Markdown file (`.md`, `.markdown`) of a local project as a document. It is read in
+the core with the Markdown grammars of the crate the editor highlights with; the desktop has no
+Markdown preview, only the documentation popup's reader for a language server's text (SPEC-0077),
+which knows neither nested lists nor tables. No new dependency.
+
+76. **The document.** `ferris-idea-languages` reads a text into blocks in reading order: headings,
+    paragraphs, code, tables, rules and raw HTML, each with its line in the file, the number of lists
+    and quotes around it, the marker of the list item it begins (`•`, `3.`) and whether a task is done.
+    A text is handed out without its markers, with the ranges that are bold, italic, struck through,
+    code, a link or an image. Escapes, character references, reference links and web addresses
+    without brackets are resolved as in CommonMark and GitHub's tables, task lists and
+    strikethrough. Front matter is a code block. [STD: CommonMark 0.31, GFM]
+77. **Nothing runs, nothing is loaded.** Raw HTML is shown as its source text, never interpreted; only
+    `<br>` breaks a line, and comments are left out. There is no web view. The preview makes no request
+    to the network, not for an image and not to look at a link. [SEC-4; GEN]
+78. **Limits.** A text over 1 MiB has no preview and says so. At most 5000 blocks and table rows and 64
+    columns are shown, and the preview says that it was cut. Lists, quotes and styles nested more
+    than 32 deep are shown as their source, a paragraph over 40,000 bytes with its markers. A text that takes more than 5 s of
+    processor time to read has no preview and says so; waiting for a busy computer does not count, but after 60 s
+    in all the reading ends the same way. Where the system does not tell a thread's processor time, the 5 s are
+    the time that passes. Code is coloured up to 256 KiB per document, the rest is plain. Of one block at most
+    20,000 characters of text, 1000 lines and 100 KB of code, 200 table rows and 4000 cells are shown, with a note
+    that the editor has the rest. [GEN]
+79. **Links.** `LocalProject.markdown(path, text)` resolves every address against the file's folder, or
+    against the project for one that begins with `/`:
+    - **a heading** (`#name`, GitHub's names of headings): the preview goes there;
+    - **a file** of the project, with a heading in it: it opens in the app. The path goes through
+      behaviour 41, so none leads out of the project or through a link of the file system;
+    - **the web** (`http`, `https`) and **mail** (`mailto`): a tap shows the whole address and, for the
+      web, the host on a line of its own, and opens it only after **Open**, in the system's browser or
+      mail app. A host with letters outside ASCII is pointed out, since it can look like another;
+    - **refused**, with the reason: any other scheme (`javascript:`, `file:`, `intent:`, `tel:`, an app's
+      own), a user name before the host, white space, a backslash, control or invisible characters, over
+      2000 bytes, a folder, a file that is not there, a path out of the project. A tap shows the reason and opens nothing. [SEC-4; GEN]
+80. **Images.** An image that is a file of the project is shown as a block of its own with its
+    description. `LocalProject.markdown_image(path)` hands out only PNG, JPEG, GIF and WebP, known by
+    their first bytes, up to 10 MiB and 40 million pixels by their header; the app decodes it no larger
+    than the screen, the first picture of an animated one only. Every other image, also SVG and
+    those from the web, is a link with its description as text. [SEC-4; GEN]
+81. **The view**, the same in both apps: the editor of a Markdown file has **Preview**, which shows the
+    text as it is in the editor, unsaved changes too, in the place of the editor; **Edit** goes
+    back. Colours, sizes and fonts are the apps' tokens (SPEC-0382 behaviours 1 to 3), code has the
+    editor's colours. Tables and code scroll sideways by themselves. Headings are headings for the
+    screen reader, a task says whether it is done, an image has its description. Tasks cannot be
+    ticked in the preview. Only the blocks on screen are drawn. [GEN]
+
+### Found on a real iPhone (v14)
+
+82. **A run outlives a break of the connection.** The host ends a run with its session, which waits for
+    the phone for the reattach period (10 minutes, ADR-0025 §8). `RemoteRun.output` therefore answers a broken
+    connection with `lost` instead of an error, together with what had arrived. The app says that the run goes
+    on and connects again, at first after a second, then less often; the output goes on at the byte where it
+    was, without a gap or a repetition, and **Stop** is offered all the time. When the host no longer
+    keeps the missing part (it keeps 1 MiB), the output says how much is missing. When the host has opened a new session,
+    the run ended with the old one. Both apps. [GEN; SPEC-0318 behaviour 6]
+83. **An answer is no lost connection.** An error the host answers with is shown as its words, whatever
+    its code; "the connection to the host is lost" and **Reconnect** appear only when no answer can come.
+    [GEN]
+84. **A refused device.** The host says nothing to a device whose key it does not know, also not that it was
+    revoked. The app concludes it: when a host that has proved its key ends the connection before its
+    first answer, the app says that the access was probably withdrawn and what to do. A host that
+    does not prove its key, as in the wait after a failed attempt, is reported as a withdrawn access or
+    a changed key. [SEC-4; SPEC-0321]
+85. **What is covered is not there** for the screen reader: a hidden tool window, an editor behind another tab and
+    the editor under a tool window at full height are neither read out nor reached, and keep their
+    state. [GEN]
+86. **The caret is in sight** while typing: after every edit, and when the keyboard or the key bar appears or
+    changes its height, its line is above them. [GEN]
+
+### Git over HTTPS in the local mode (v15)
+
+Everything runs in the core, for a project on the phone (behaviour 41). Only behaviours 92, 95 and 96
+use the network; status and commit work offline.
+
+87. **The repository.** `MobileCore.local_git(project, check)` opens the repository in the project's own
+    `.git` folder. Only a plain one is accepted: a `.git` that is a link or a file, and a repository whose
+    configuration or files lead elsewhere (`core.worktree`, `core.bare`, `commondir`, alternates), that is
+    shallow or that uses an extension or an object format other than SHA-1, is refused with the reason. A project
+    without `.git` says that it has no repository. The configuration of the system and of the user, its
+    includes and Git's environment variables are not read. **Nothing in a repository starts a program:** the core starts
+    no process and has no hooks, no content filters (LFS files stay the short pointer texts they are in Git), no signing, no credential
+    helpers and no file monitor. The functions for files (behaviours 41 to 58) neither list nor touch a `.git`. Files are stored byte for byte; line ends are not changed. [STD; SEC-1; GEN]
+88. **The address** of a remote is `https://host[:port]/path` and nothing else: any other scheme, the short form of
+    SSH, a user name or password in it, a query, a fragment, white space, control characters, a backslash or
+    letters outside ASCII are refused, before anything is connected. An address with a user name or password is not repeated in the
+    message. The address in the repository's configuration (`remote.origin.url`) goes through the same
+    check each time; `pushurl`, `insteadOf`, `http.*` and `credential.*` are not obeyed. [SEC-1; GEN]
+89. **The connection.** TLS 1.3, or 1.2 when the server has nothing newer. The hybrid key exchange `X25519MLKEM768` is offered first
+    and the classical ones after it, since not every Git host has it yet. The core checks that the certificate is for this host and that the
+    server holds its key; the platform decides whether the chain is trusted, through `CertificateCheck`,
+    which the app implements with the system's own check (Security framework, `X509TrustManager`). An answer
+    other than "trusted", also a failure of the check, ends the connection before a request is
+    sent. There is no switch and no question that lets a person go on. TLS 1.2 only with forward secrecy (ECDHE) and authenticated
+    encryption (AES-GCM, ChaCha20-Poly1305); nothing older (v15.2). A certificate that was withdrawn is refused only as far as the system
+    knows of it by itself: the app asks no revocation service. A redirect is followed only for the first
+    request of an operation, only to the same host and port over `https`, at most three times; every other one
+    is refused and names the host it leads to. No proxy is used. [ADR-0025; SEC-1; RFC 9110, 9112; GEN]
+90. **Signing in.** A user name and a token belong to one host and port. The app asks for them when the core
+    answers `GitSignIn`, and `MobileCore.save_git_credential` puts them into the platform's store through
+    `SecretVault`; `has_git_credential` says whether there is one, `forget_git_credential` removes
+    it, and no function returns it. They are read for one operation, wiped from the core's memory after it and sent only to that host and port,
+    only after it asked for them (401) over the checked connection. They are never in the project, its configuration, an
+    address, a log or a message; a text of the server that repeats the token is shown without it. When the host
+    refuses them, the core says so and does not try again. [ADR-0025; SEC-1; RFC 7617]
+91. **Limits.** 20 s to connect, 60 s without a byte, 30 minutes for an operation; 512 MiB received, 100 MiB sent;
+    100 MiB for one object; 100,000 files and 1 GiB in a working folder; 16 MiB and 50,000 names in the server's list of branches.
+    Beyond a limit the operation ends and names it. A `GitTransfer`, which the app makes for each operation, says what is going on and how many bytes arrived, and
+    `cancel` ends it within a second while data flows, otherwise after a second of waiting. [SEC-1; GEN]
+92. **Clone.** `MobileCore.clone_local_project(projects, name, address, check, transfer)` makes a new project
+    (behaviour 54 for its name). All branches come as `origin/…`, and the tags; the branch the server names as its own is
+    checked out. The work is done in a folder that is not listed as a project and gets its name at the
+    end, so a clone that is cut off, refused or cancelled leaves nothing that looks like a project; its remains are
+    removed at once or, when the app was ended, by the next clone. An empty repository gives an empty project. Submodules
+    are not fetched and stay empty folders. [STD; GEN]
+93. **Files from a repository.** Before the first file is written, every path of the new state is checked: a part that is empty,
+    `.` or `..`, that is `.git` or that a file system could take for it (`.GIT`, `git~1`, `.git.`, with invisible characters), a backslash, a control character
+    and a name that is not UTF-8 refuse the whole operation and name the path. A symbolic link of the repository becomes a small text
+    file with its target, never a link, and is committed unchanged as the link it is. No folder on the way to a file may be
+    a link. The permission to execute is kept in the repository and not set on the phone. [SEC-4; STD; GEN]
+94. **Status and commit.** `status()` names the branch, the changed files compared with the last commit and how many commits the
+    branch is ahead of and behind `origin/<branch>` as of the last fetch. There is no staging area on the phone: every change is in
+    `unstaged` (`added`, `modified`, `deleted`); files that `.gitignore` excludes are left out unless they are tracked, and so are links of the phone's file system and repositories inside the project. `commit(message, paths, name, email)`
+    commits exactly the chosen paths, each through behaviour 41, on the current branch. An empty message, name or address, characters in them that would break the commit's
+    format, a path without a change, a detached `HEAD` and a merge or rebase that another program began are refused. The rest of the
+    changes stays. [STD; GEN]
+95. **Fetch and pull.** `fetch` gets what is new of `origin`'s branches into `origin/…` and new tags; a tag that
+    exists is not moved. Received objects are checked (checksum, names, every object a new branch needs is there) before a
+    branch points at them, so a transfer that is cut off changes nothing. `pull` fetches and then moves the
+    current branch forward to `origin/<branch>`, only when that is possible without a merge. When both sides have commits of their own it
+    says how many and changes nothing: merging needs a view of the conflicts, which the phone does not have yet.
+    A file that has changes of its own and would be replaced stops the pull before the first file is written, and the message names it.
+    A pull that was cut off while writing files can be repeated. A branch that is gone on the server keeps its `origin/…`, unless its
+    name is in the way of a new one. [STD; GEN]
+96. **Push.** `push` sends the current branch to the branch of the same name on `origin`, never with force, no tags, no
+    deletion. When `origin` has commits that are not here, it is refused and says to pull first. When the server refuses, its reason is shown as the server's words. When the connection
+    breaks after the commits were sent, the core says that they may have arrived and that a fetch tells. [STD; GEN]
+97. **In the apps.** A local project shows its branch, the changes with a box each, the message and **Commit**, **Fetch** (v15.2), **Pull** and **Push**, the bytes and **Cancel** while something runs;
+    the list of projects has **Clone**. The token is typed into a protected field once per host, which no
+    screenshot shows; **Forget the token of this host** removes it (v15.2). After a pull an open
+    editor follows behaviour 43. The views come after the core, in slices of their own. [GEN]
+
 ## Not in this slice
 
 A Play Store or App Store build and its signing keys (the project owner's accounts, GO-4; M17.4), an
@@ -615,7 +772,9 @@ force push, merge, rebase and stash from the phone, trusting a project from the 
 local mode (M17.3) deleting or renaming a
 local project from the app, restoring a deleted file other than by creating it again and choosing
 a version from its local history, opening a project from the Files app, regular expressions in its search and every part of
-behaviour 48 except the decision on iOS (v7), copying a folder; syntax colours in the phone's editor,
+behaviour 48 except the decision on iOS (v7), SQLite (v11), the Markdown preview (v13) and Git (v15), copying a folder;
+of Git on the phone a merge, making a repository of a local project, switching and creating branches, other remotes than `origin`,
+a proxy, client certificates, LFS files, submodules, signed commits; syntax colours in the phone's editor,
 learning a host's address without typing it or scanning it (no network discovery, ADR-0025 §5),
 keeping a session across an app the system ended (the resume token stays in memory).
 
@@ -756,5 +915,64 @@ keeping a session across an app the system ended (the resume token stays in memo
   is refused; after reconnecting the check says it was carried out, and the host ran it once.
   (`agents::ak66_…`; behaviour 73)
 - **AK-67 (v12)** The changes come per file, also without `edit`. (`agents::ak67_…`; behaviour 74)
+- **AK-69 (v12.1)** An agent started elsewhere that waits for an answer is listed as working, with no
+  message and no requests, and is not read; the last message of a working agent is the newest text,
+  that of a settled one is read once. (`agents::ak69_…`; behaviour 70)
 - **AK-68 (v12)** Escape sequences and reordering marks never reach the app, and a command that held
   one cannot be approved. (`agents::ak68_…`; behaviour 75)
+- **AK-70 (v13)** A text with front matter, headings, nested and task lists, quotes, tables, code, and
+  every inline style gives the blocks, places, texts and styles of behaviour 76; every document of
+  this repository is read. (`markdown_doc::tests`)
+- **AK-71 (v13)** Raw HTML comes as source, comments not at all; the limits of behaviour 78 hold, and texts
+  built to be slow end; time in which the reading thread does not run does not use up the 5 s (v15.1).
+  (`markdown_doc::tests`, `markdown_text::tests`; behaviours 77, 78)
+- **AK-72 (v13)** Addresses are resolved to a heading, a file of the project, the web, mail or refused with the
+  reason; none reaches a file outside the project, also not through a link of the file system.
+  (`crates/mobile/tests/markdown.rs`; behaviour 79)
+- **AK-73 (v13)** Images of the project come as blocks, others as links; SVG, a wrong ending, too many
+  bytes or pixels and a path out of the project are refused. (`crates/mobile/tests/markdown.rs`;
+  behaviour 80)
+- **AK-74 (v13)** The iOS app shows the preview of the unsaved text, a web link opens only after the question
+  with the whole address, and a file link opens the file. (`MarkdownUITests`; behaviour 81)
+- **AK-75 (v13)** The Android app does the same. (behaviour 81)
+- **AK-76 (v14)** Output asked for during two breaks is `lost`, not an error; after each reconnection a
+  counting program's lines are complete and each there once, and Stop ends it. (`work::ak76_…`,
+  `RunFollowTests`, `RunFollowTest`; behaviour 82)
+- **AK-77 (v14)** A missing debug adapter is the host's answer with the interpreter's path, the connection counts
+  as standing and no Reconnect is offered; a broken connection is still named. (`debug::ak77_…`,
+  `ErrorTests`; behaviour 83)
+- **AK-78 (v14)** A revoked device that connects again, or opens the host anew, is told that its access was
+  probably withdrawn.
+  (`paired::ak78_…`; behaviour 84)
+- **AK-79 (v14)** On a simulator, a tool window that is hidden, and the editor under a tool window at full height, have no
+  element in the accessibility tree; shown again, they have. (`CoveredUITests`; behaviour 85)
+- **AK-80 (v14)** On a simulator, the caret at the end of a file longer than the screen is above the key bar after
+  typing and after the keyboard was hidden and shown again. (`CaretUITests`; behaviour 86)
+- **AK-81 (v15)** Addresses other than `https://host[:port]/path` are refused, also in the repository's configuration,
+  and a password in one is not repeated. (`local_git`; behaviour 88)
+- **AK-82 (v15)** Against a local HTTPS server: a chain the platform does not trust, a check that fails and a certificate for another
+  host end the connection, and the server saw no request. (behaviour 89)
+- **AK-83 (v15)** A redirect to another host, to another port or to `http` is refused and the other server gets nothing; one on the same host
+  works. (behaviours 89, 90)
+- **AK-84 (v15)** The token goes only to the host that asked, after it asked; it is in no file of the project, no message and
+  no answer, also when the server repeats it. A refused token is not sent again. (behaviour 90)
+- **AK-85 (v15)** Too much data, a silent server, a cancelled operation and an endless answer end with their reason. (behaviour 91)
+- **AK-86 (v15)** A clone from a real Git server equals the original, `git fsck` and `git status` of a desktop Git are clean; a clone that is cut
+  off at any point leaves no project and can be repeated. (behaviours 92, 95)
+- **AK-87 (v15)** A repository with `..`, `.git` and its variants, or a file below a link, writes nothing at all; a link becomes a text file and is
+  committed as a link again. (behaviour 93)
+- **AK-88 (v15)** Status names added, modified and deleted files without the ignored ones; a commit holds exactly the chosen paths, and a desktop
+  Git reads the same commit. (behaviour 94)
+- **AK-89 (v15)** A fetch that is cut off at any point leaves every branch and the files as they were; an incomplete set of objects is
+  refused. (behaviour 95)
+- **AK-90 (v15)** A pull moves forward; with commits on both sides, or a changed file in the way, nothing changes and the reason names it. (behaviour 95)
+- **AK-91 (v15)** A push arrives, is refused when the server is ahead, and shows the server's reason when it declines. (behaviour 96)
+- **AK-92 (v15)** Hooks, filters, a file monitor, a credential helper, signing and `insteadOf` in a repository's configuration start nothing and lead
+  nowhere; `core.worktree`, alternates and a `.git` that is a link are refused. (behaviours 87, 88)
+- **AK-93 (v15.2)** On an iPhone simulator and an Android emulator that trust a test's authority, against a real Git server over TLS: the
+  system's check passes its certificate and refuses one of an unknown authority, an expired one and one for another host; clone with a
+  sign-in, commit, push, fetch and pull work; a wrong token, a declined push and commits on both sides are named. (behaviours 89 to 97)
+- **AK-94 (v15.2)** The token is in the Keychain or the Keystore's vault and in no other file of the app, no message and no log; forgotten, the
+  host asks again. (behaviours 90, 97)
+- **AK-95 (v15.2)** What the app offers for TLS 1.2 has forward secrecy and authenticated encryption, and a server that
+  has only TLS 1.2 is reached with it. (behaviour 89)

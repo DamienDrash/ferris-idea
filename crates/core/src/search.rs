@@ -383,13 +383,14 @@ pub fn not_replaceable(own: &OwnSources, path: &Path, include_non_project: bool)
 pub const MAX_SEARCH_BYTES: u64 = 10 * 1024 * 1024;
 
 /// Reads a workspace file as searchable text; `None` for binary, oversize or unreadable files.
-pub fn searchable_text(workspace: &Workspace, relative: &std::path::Path) -> Option<String> {
-    let path = workspace.root().join(relative);
-    let meta = std::fs::metadata(&path).ok()?;
-    if meta.len() > MAX_SEARCH_BYTES {
-        return None;
-    }
-    let bytes = std::fs::read(&path).ok()?;
+pub fn searchable_text(workspace: &Workspace, relative: &Path) -> Option<String> {
+    searchable_text_below(workspace.root(), relative)
+}
+
+/// As [`searchable_text`] for the project folder `root`. A link inside the project is followed, one that
+/// leads out of it never, also not one put there a moment ago (`SPEC-0386` behaviour 48).
+pub fn searchable_text_below(root: &Path, relative: &Path) -> Option<String> {
+    let (_, bytes) = crate::beneath::read_file(root, relative, MAX_SEARCH_BYTES).ok()?;
     if bytes[..bytes.len().min(8192)].contains(&0) {
         return None;
     }

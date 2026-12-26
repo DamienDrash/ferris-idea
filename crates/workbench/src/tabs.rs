@@ -59,8 +59,6 @@ pub struct Tabs {
     paths: Vec<PathBuf>,
     /// Indices into `paths`, most recently activated last.
     history: Vec<usize>,
-    /// Tabs the user tried to close once despite unsaved changes.
-    warned: Option<PathBuf>,
     /// Pinned files (behaviour 20); they stand at the left end in pinning order.
     pinned: Vec<PathBuf>,
     /// The provisional tab of the preview setting (behaviour 17).
@@ -494,21 +492,9 @@ impl Tabs {
         closed
     }
 
-    /// `CloseContent` on the active tab: a tab with unsaved changes is closed only on the second try.
-    /// Returns the closed path.
-    pub fn close_active(&mut self, modified: bool) -> Option<PathBuf> {
-        self.close_active_with(modified, ActivateOnClose::Recent)
-    }
-
-    /// [`Self::close_active`] with the setting for the next active tab.
-    pub fn close_active_with(&mut self, modified: bool, then: ActivateOnClose) -> Option<PathBuf> {
-        let index = self.active()?;
-        if modified && self.warned.as_deref() != Some(self.paths[index].as_path()) {
-            self.warned = Some(self.paths[index].clone());
-            return None;
-        }
-        self.warned = None;
-        self.close_with(index, then)
+    /// Closes the active tab; returns its path. Unsaved changes are the caller's to ask about.
+    pub fn close_active(&mut self) -> Option<PathBuf> {
+        self.close(self.active()?)
     }
 
     /// The tabs `scope` closes around tab `index`, split into those closed at once and those to
@@ -1071,10 +1057,9 @@ mod tests {
         }
         t.activate(0);
         t.activate(2);
-        assert_eq!(t.close_active(false), Some(p("/c")));
+        assert_eq!(t.close_active(), Some(p("/c")));
         assert_eq!(t.active(), Some(0), "previously active");
-        assert_eq!(t.close_active(true), None, "modified: first try only warns");
-        assert_eq!(t.close_active(true), Some(p("/a")));
+        assert_eq!(t.close_active(), Some(p("/a")));
         t.open(&p("/d"), |_| false);
         t.step(true);
         assert_eq!(t.paths()[t.active().unwrap()], p("/b"));

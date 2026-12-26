@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ferris_idea_core::{EXCLUDED_DIRS, FileChange, FileState, Snapshot, diff, settle};
 
@@ -30,10 +30,17 @@ pub fn snapshot(root: &Path, extra: &[PathBuf]) -> std::io::Result<Snapshot> {
     })
 }
 
-/// Sends non-empty batches of changes below `root` until the handle is dropped.
+/// How long to wait after a look that took `took`.
+pub fn pause(interval: Duration, took: Duration, rest: u32) -> Duration {
+    interval.max(took.saturating_mul(rest))
+}
+
+/// Sends non-empty batches of changes below `root` until the handle is dropped. Between two looks it
+/// rests `interval`, and at least `rest` times as long as the last look took.
 pub fn watch(
     root: &Path,
     interval: Duration,
+    rest: u32,
     extra: Vec<PathBuf>,
 ) -> std::io::Result<(WatchHandle, mpsc::Receiver<Vec<FileChange>>)> {
     // What the receiver has been told, and the snapshot of the previous tick.
@@ -45,13 +52,17 @@ pub fn watch(
     std::thread::Builder::new()
         .name("ferris-idea-watch".into())
         .spawn(move || {
+            let mut took = Duration::ZERO;
             loop {
-                std::thread::sleep(interval);
+                std::thread::sleep(pause(interval, took, rest));
                 if watched.strong_count() == 0 {
                     break;
                 }
                 // A folder that goes or is swapped during the listing: again at the next tick.
-                let Ok(next) = snapshot(&root, &extra) else {
+                let began = Instant::now();
+                let next = snapshot(&root, &extra);
+                took = began.elapsed();
+                let Ok(next) = next else {
                     continue;
                 };
                 let settled = settle(&reported, &previous, &next);
@@ -64,4 +75,17 @@ pub fn watch(
             }
         })?;
     Ok((WatchHandle(alive), rx))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_slow_look_is_followed_by_a_long_rest() {
+        let ms = Duration::from_millis;
+        assert_eq!(pause(ms(100), ms(900), 0), ms(100));
+        assert_eq!(pause(ms(2000), ms(5), 200), ms(2000));
+        assert_eq!(pause(ms(2000), ms(300), 200), ms(60_000));
+    }
 }

@@ -6,8 +6,9 @@
 #![cfg(target_os = "macos")]
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+use crate::agents_window::until;
 use ferris_idea_workbench::WorkbenchView;
 use ferris_idea_workbench::appearance::{CurrentIdeSettings, IdeSettingsFile, ThemeFile};
 use ferris_idea_workbench::semantics;
@@ -75,25 +76,7 @@ fn window(
 
 fn draw(cx: &mut VisualTestContext) {
     cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear());
-}
-
-fn until(
-    cx: &mut VisualTestContext,
-    secs: u64,
-    what: &str,
-    mut done: impl FnMut(&mut VisualTestContext) -> bool,
-) {
-    let end = Instant::now() + Duration::from_secs(secs);
-    while Instant::now() < end {
-        draw(cx);
-        if done(cx) {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-        cx.executor().advance_clock(Duration::from_millis(300));
-    }
-    panic!("timed out: {what}");
+    cx.update(|window, cx| window.draw(cx).clear(cx));
 }
 
 /// Every drawn node in view: test id, name and visible bounds.
@@ -389,7 +372,7 @@ fn agent_events_never_move_the_focus(cx: &mut TestAppContext) {
     let editor = bench
         .read_with(cx, |b, _| b.active_editor_entity())
         .unwrap();
-    cx.update(|window, cx| window.focus(&editor.read(cx).focus()));
+    cx.update(|window, cx| window.focus(&editor.read(cx).focus(), cx));
     let in_editor = |cx: &mut VisualTestContext| {
         cx.update(|window, cx| editor.read(cx).focus().is_focused(window))
     };
@@ -436,11 +419,12 @@ fn y_of(cx: &mut VisualTestContext, id: &str) -> f32 {
 
 fn wheel(cx: &mut VisualTestContext, dy: f32) {
     let (_, t) = node(cx, "ai-transcript").unwrap();
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: point(px(t.x + t.w / 2.), px(t.y + t.h / 2.)),
         delta: gpui::ScrollDelta::Pixels(point(px(0.), px(dy))),
         modifiers: Modifiers::none(),
         touch_phase: gpui::TouchPhase::Moved,
+        source: Default::default(),
     });
     draw(cx);
 }
@@ -552,10 +536,16 @@ fn effects(cx: &mut VisualTestContext, id: &str) -> Option<Vec<semantics::Effect
     })
 }
 
-/// Waits out the dock's arming (behaviour 28).
-fn armed(cx: &mut VisualTestContext) {
-    std::thread::sleep(Duration::from_millis(800));
+/// Moves the dock's clock on. It stands still otherwise (only a round of `until` that has to wait
+/// moves it too), so a slow machine never uses up a delay the test measures.
+fn pass(cx: &mut VisualTestContext, millis: u64) {
+    cx.executor().advance_clock(Duration::from_millis(millis));
     draw(cx);
+}
+
+/// Passes the dock's arming (behaviour 28).
+fn armed(cx: &mut VisualTestContext) {
+    pass(cx, 800);
 }
 
 fn transcript_has(cx: &mut VisualTestContext, text: &str) -> bool {
@@ -618,7 +608,7 @@ fn several_requests_page_and_hold(cx: &mut TestAppContext) {
     });
     assert!(name_of(cx, "ai-dock-calls-it").ends_with("calls it: First step"));
     let chat = bench.read_with(cx, |b, _| b.ai_chat_view()).unwrap();
-    cx.update(|window, cx| chat.read(cx).focus_dock(window));
+    cx.update(|window, cx| chat.update(cx, |c, cx| c.focus_dock(window, cx)));
     cx.simulate_keystrokes("alt-right");
     draw(cx);
     assert_eq!(name_of(cx, "ai-dock-pager"), "2 of 2");
@@ -776,7 +766,10 @@ fn allow_is_armed_after_the_request_changes(cx: &mut TestAppContext) {
     draw(cx);
     click(cx, "ai-allow-1");
     assert_eq!(pending(&root, &id), [1], "a resize arms again");
-    armed(cx);
+    pass(cx, 699);
+    click(cx, "ai-allow-1");
+    assert_eq!(pending(&root, &id), [1], "699 ms are not enough");
+    pass(cx, 1);
     click(cx, "ai-allow-1");
     until(cx, 10, "the request is allowed", |cx| {
         transcript_has(cx, "answered 902: yes")
@@ -1693,6 +1686,57 @@ fn status_bar_entry_while_hidden(cx: &mut TestAppContext) {
     close_and_clean(cx, &root);
 }
 
+/// `SPEC-0388` behaviour 39 (P2): Settings › AI Sessions › "Notify when a session needs me" takes
+/// effect without a restart: off, a request posts nothing; on, the next one posts one notification.
+#[gpui::test]
+fn the_notice_settings_take_effect(cx: &mut TestAppContext) {
+    use ferris_idea_core::ai_notify::Recording;
+    let (root, settings) = folders("ai-notice-settings", &dock_agent(true));
+    let (bench, cx) = window(&root, &settings, cx);
+    let set = |cx: &mut VisualTestContext, needs_me: bool, turn_end: bool| {
+        cx.update(|_, cx| {
+            let s = &mut cx.global_mut::<CurrentIdeSettings>().0.ai.sessions;
+            (s.notify_needs_me, s.notify_turn_end) = (needs_me, turn_end);
+        });
+    };
+    set(cx, false, false);
+    let id = start(&bench, cx, "dock");
+    let recording = std::sync::Arc::new(Recording::default());
+    let chat = bench.read_with(cx, |b, _| b.ai_chat_view()).unwrap();
+    chat.update(cx, |v, _| {
+        v.set_notifier(recording.clone());
+        v.set_ide_focused(false);
+    });
+    bench.update_in(cx, |b, window, cx| {
+        b.menu_action("FerrisIDEA.AiChat", window, cx)
+    });
+    draw(cx);
+    host(&root).prompt(&id, "command").unwrap();
+    // The entry and the notification come from the same look at the sessions.
+    until(cx, 10, "the status bar entry", |cx| {
+        node(cx, "ai-needs-you-widget").is_some()
+    });
+    assert!(recording.shown().is_empty(), "off: {:?}", recording.shown());
+    click(cx, "ai-needs-you-widget");
+    click(cx, "ai-dont-allow-1");
+    until(cx, 10, "the request is decided", |_| {
+        pending(&root, &id).is_empty()
+    });
+    // The refused turn still runs until the agent ends it; a prompt before that is refused.
+    until(cx, 10, "the refused turn ends", |cx| {
+        status(cx).contains("is ready for your next message")
+    });
+    assert!(recording.shown().is_empty(), "off: {:?}", recording.shown());
+    // The session's next request, with the setting on.
+    set(cx, true, false);
+    host(&root).prompt(&id, "command").unwrap();
+    until(cx, 10, "on: one notification", |_| {
+        recording.shown().len() == 1
+    });
+    assert_eq!(recording.shown()[0].session, id);
+    close_and_clean(cx, &root);
+}
+
 /// `SPEC-0363` AK-31 and AK-32, behaviours 59–61 and 65: "Open inbox (N)" in the switcher opens
 /// the inbox over the editor area; a session's request is in Decide now, cannot be dismissed and
 /// carries no Allow; Enter opens it in the AI Chat window; Escape closes the inbox.
@@ -1731,12 +1775,12 @@ fn inbox_lists_and_opens(cx: &mut TestAppContext) {
     draw(cx);
     assert!(node(cx, &row).is_some(), "Decide now cannot be dismissed");
     // Keys: the first row is the group's heading, the second the request.
-    cx.update(|window, cx| window.focus(&inbox.read(cx).focus()));
+    cx.update(|window, cx| window.focus(&inbox.read(cx).focus(), cx));
     cx.simulate_keystrokes("down enter");
     draw(cx);
     assert_eq!(shown(&bench, cx), id, "Enter shows the session");
     assert!(node(cx, "ai-dont-allow-1").is_some());
-    cx.update(|window, cx| window.focus(&inbox.read(cx).focus()));
+    cx.update(|window, cx| window.focus(&inbox.read(cx).focus(), cx));
     cx.simulate_keystrokes("escape");
     draw(cx);
     assert!(bench.read_with(cx, |b, _| b.inbox_view().is_none()));
@@ -1778,7 +1822,9 @@ fn command_request(
         node(cx, &allow).is_some()
     });
     let chat = bench.read_with(cx, |b, _| b.ai_chat_view()).unwrap();
-    let focused = chat.update_in(cx, |v, window, _| v.focus_trust_control(&allow, window));
+    let focused = chat.update_in(cx, |v, window, cx| {
+        v.focus_trust_control(&allow, window, cx)
+    });
     assert!(focused, "{allow} takes the focus");
     draw(cx);
     (allow, n)
@@ -1804,7 +1850,7 @@ fn keyboard_approval_settings(cx: &mut TestAppContext) {
 
     // Pointer only (the default).
     let (allow, n) = command_request(&bench, &root, &id, cx);
-    std::thread::sleep(Duration::from_millis(1100));
+    pass(cx, 1100);
     for k in ["space", "space", "enter"] {
         press(cx, k);
     }
@@ -1838,6 +1884,7 @@ fn keyboard_approval_settings(cx: &mut TestAppContext) {
         cx.simulate_event(gpui::KeyDownEvent {
             keystroke: gpui::Keystroke::parse("space").unwrap(),
             is_held: true,
+            prefer_character_input: false,
         });
         draw(cx);
     }
@@ -1846,6 +1893,11 @@ fn keyboard_approval_settings(cx: &mut TestAppContext) {
     assert!(name_of(cx, "ai-dock-note").contains("Press Space again"));
     press(cx, "escape");
     assert_eq!(pending(&root, &id), [n], "Escape disarms");
+    press(cx, "space");
+    pass(cx, 2000);
+    press(cx, "space");
+    assert_eq!(pending(&root, &id), [n], "after 2 s Space arms again");
+    press(cx, "escape");
     press(cx, "space");
     press(cx, "space");
     until(cx, 10, "the request is allowed by Space twice", |_| {
@@ -1872,7 +1924,7 @@ fn keyboard_approval_settings(cx: &mut TestAppContext) {
     chat.update(cx, |v, _| v.set_presence_check(port));
     set_keyboard(cx, KeyboardApproval::SystemCheck);
     let (_, n) = command_request(&bench, &root, &id, cx);
-    std::thread::sleep(Duration::from_millis(1100));
+    pass(cx, 1100);
     press(cx, "space");
     until(cx, 10, "the refused check", |cx| {
         name_of(cx, "ai-dock-note").contains("not passed")
@@ -1929,6 +1981,160 @@ fn start_signed_in(bench: &Bench, cx: &mut VisualTestContext, id: &str) -> Strin
         node(cx, "agents-mode").is_some() || node(cx, "agents-model").is_some()
     });
     shown(bench, cx)
+}
+
+/// `SPEC-0363` v1.8 AK-44: with the keyboard alone the Mode control is reached from the composer,
+/// its list opened, moved in and left; a mode without questions shows its confirmation, whose
+/// Switch no key presses; a mode that asks is switched to.
+#[gpui::test]
+fn the_mode_list_by_keyboard(cx: &mut TestAppContext) {
+    let (root, settings) = folders(
+        "ai-mode-keys",
+        &format!(
+            "[[agent]]\nid = \"codex\"\nname = \"Codex\"\ncommand = \"/bin/sh\"\nargs = [\"{FULL_ACCESS}\"]\n"
+        ),
+    );
+    let (bench, cx) = window(&root, &settings, cx);
+    let id = start_signed_in(&bench, cx, "codex");
+    let asks = Some("Asks before changes (Default)");
+    until(cx, 10, "the session starts in the safest mode", |cx| {
+        value_of(cx, "agents-mode").as_deref() == asks
+    });
+    click(cx, "ai-question");
+    press(cx, "tab");
+    press(cx, "enter");
+    assert!(node(cx, "agents-mode-0").is_some(), "Return opens the list");
+    // From the mode in force down to Full Access, which asks first.
+    press(cx, "down");
+    press(cx, "enter");
+    assert!(name_of(cx, "agents-mode-confirm").starts_with("Codex will change files and run"));
+    // Tab goes round the button, the rows and Cancel; Switch is no stop.
+    for _ in 0..5 {
+        press(cx, "tab");
+    }
+    press(cx, "escape");
+    assert!(node(cx, "agents-mode-confirm").is_none(), "one step back");
+    assert!(node(cx, "agents-mode-0").is_some());
+    press(cx, "escape");
+    assert!(node(cx, "agents-mode-0").is_none());
+    press(cx, "space");
+    press(cx, "down");
+    press(cx, "space");
+    assert!(node(cx, "agents-mode-switch").is_some());
+    press(cx, "enter");
+    assert!(
+        node(cx, "agents-mode-switch").is_none(),
+        "Cancel has the focus"
+    );
+    assert_eq!(
+        host(&root).snapshot(&id).unwrap().current_mode.as_deref(),
+        Some("auto"),
+        "no key switched"
+    );
+    // The first row again: Read only.
+    press(cx, "enter");
+    until(cx, 10, "the chosen mode is reported", |cx| {
+        value_of(cx, "agents-mode").as_deref() == Some("Read only")
+    });
+    assert!(node(cx, "agents-mode-0").is_none(), "the list closes");
+    press(cx, "shift-tab");
+    cx.simulate_input("typed");
+    let chat = bench.read_with(cx, |b, _| b.ai_chat_view()).unwrap();
+    assert_eq!(chat.read_with(cx, |v, cx| v.question(cx)), "typed");
+    close_and_clean(cx, &root);
+}
+
+/// `SPEC-0363` AK-46: an agent's message is drawn without its Markdown marks; its web link is no link
+/// and its code block has no button. AK-45: a shortened text opens and closes by keys alone.
+#[gpui::test]
+fn an_agents_markdown_is_drawn(cx: &mut TestAppContext) {
+    let (root, settings) = folders("ai-agent-markdown", &agent("codex", "Codex"));
+    let (bench, cx) = window(&root, &settings, cx);
+    start(&bench, cx, "codex");
+    prompt(cx, "markdown");
+    let shown =
+        "Result\nIt is done, see docs (https://example.com):\n• first\n• second\nfn main() {}";
+    until(cx, 10, "the message is drawn formatted", |cx| {
+        named(cx, "agents-entry-").iter().any(|(_, n)| n == shown)
+    });
+    assert_eq!(named(cx, "ai-agent-code").len(), 1);
+    for id in ["ai-link-", "ai-code-"] {
+        assert_eq!(named(cx, id), [], "nothing to press");
+    }
+
+    prompt(cx, "long");
+    until(cx, 10, "the long answer is shortened", |cx| {
+        !named(cx, "agents-details-").is_empty()
+    });
+    let toggle = named(cx, "agents-details-")[0].0.clone();
+    let entry = toggle.replace("agents-details-", "agents-entry-");
+    until(cx, 10, "the turn ends", |cx| {
+        status(cx).contains("is ready for your next message")
+    });
+    click(cx, "ai-question");
+    press(cx, "shift-tab");
+    press(cx, "enter");
+    assert!(name_of(cx, &entry).ends_with("line 40 of the answer"));
+    press(cx, "enter");
+    assert!(name_of(cx, &entry).ends_with(" …"));
+    close_and_clean(cx, &root);
+}
+
+/// `SPEC-0363` AK-45: how the agent was started is one closed row; it opens and closes by click, and
+/// by keys alone from the message field and back to it.
+#[gpui::test]
+fn start_details_by_mouse_and_by_keyboard(cx: &mut TestAppContext) {
+    let (root, settings) = folders(
+        "ai-start-details",
+        &format!(
+            "[[agent]]\nid = \"codex\"\nname = \"Codex\"\ncommand = \"/bin/sh\"\nargs = [\"{FULL_ACCESS}\"]\n"
+        ),
+    );
+    let (bench, cx) = window(&root, &settings, cx);
+    start_signed_in(&bench, cx, "codex");
+    let rows = named(cx, "ai-start-");
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].1, "▸ Start details");
+    let lines = named(cx, "agents-entry-");
+    assert!(
+        lines
+            .iter()
+            .all(|(_, l)| !l.contains("inside the sandbox") && l != "session open"),
+        "{lines:?}"
+    );
+    let (row, _) = rows[0].clone();
+    let text = row.replace("ai-start-", "ai-start-text-");
+    click(cx, &row);
+    let said = name_of(cx, &text);
+    assert!(
+        said.contains("inside the sandbox") && said.ends_with("session open"),
+        "{said}"
+    );
+    click(cx, &row);
+    assert!(node(cx, &text).is_none(), "closed by click");
+
+    click(cx, "ai-question");
+    // The newest row that opens is the sign-in's error; Home is the first one.
+    press(cx, "shift-tab");
+    press(cx, "home");
+    press(cx, "enter");
+    assert!(node(cx, &text).is_some(), "Return opens the row");
+    press(cx, "space");
+    assert!(node(cx, &text).is_none(), "Space closes it");
+    // ⇧Tab goes on round the header's ⋯, + and switcher, then Model and Mode (AK-48, AK-50).
+    for _ in 0..5 {
+        press(cx, "shift-tab");
+    }
+    press(cx, "enter");
+    assert!(node(cx, "agents-mode-0").is_some(), "Mode is next");
+    press(cx, "escape");
+    press(cx, "shift-tab");
+    press(cx, "shift-tab");
+    press(cx, "tab");
+    cx.simulate_input("typed");
+    let chat = bench.read_with(cx, |b, _| b.ai_chat_view()).unwrap();
+    assert_eq!(chat.read_with(cx, |v, cx| v.question(cx)), "typed");
+    close_and_clean(cx, &root);
 }
 
 /// `SPEC-0363` AK-22: the Mode list shows our labels with the agent's names; Full Access asks
@@ -2071,5 +2277,438 @@ fn model_pickers(cx: &mut TestAppContext) {
         "Open Codex settings"
     );
     assert!(node(cx, "agents-model-copy-path").is_some());
+    close_and_clean(cx, &root);
+}
+
+/// ⇧Tab from the Model control to the message field, over Mode where the session has one.
+fn to_field(cx: &mut VisualTestContext) {
+    if node(cx, "agents-mode").is_some() {
+        press(cx, "shift-tab");
+    }
+    press(cx, "shift-tab");
+}
+
+/// `SPEC-0363` AK-47: the Model control by keys alone, from the composer and back: the list opened,
+/// left, and used to change the model; the explanation of an agent that sets its model itself, its
+/// buttons and its end. `model_pickers` does the same by mouse.
+#[gpui::test]
+fn the_model_control_by_keyboard(cx: &mut TestAppContext) {
+    let v3 = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../core/tests/fixtures/fake-acp-agent-v3.sh"
+    );
+    let (root, settings) = folders(
+        "ai-model-keys",
+        &format!(
+            "[[agent]]\nid = \"v3\"\ncommand = \"/bin/sh\"\nargs = [\"{v3}\"]\n{}",
+            agent("codex", "Codex")
+        ),
+    );
+    let (bench, cx) = window(&root, &settings, cx);
+    start_signed_in(&bench, cx, "v3");
+    let model = |cx: &mut VisualTestContext| value_of(cx, "agents-model").unwrap_or_default();
+    until(cx, 10, "the model in force", |cx| {
+        model(cx) == "Model: Small"
+    });
+    click(cx, "ai-question");
+    if node(cx, "agents-mode").is_some() {
+        press(cx, "tab");
+    }
+    press(cx, "tab");
+    press(cx, "enter");
+    assert!(
+        node(cx, "agents-model-1").is_some(),
+        "Return opens the list"
+    );
+    press(cx, "down");
+    press(cx, "escape");
+    assert!(node(cx, "agents-model-0").is_none(), "Escape closes it");
+    assert_eq!(model(cx), "Model: Small", "and chooses nothing");
+    press(cx, "space");
+    press(cx, "down");
+    press(cx, "enter");
+    until(cx, 10, "the agent reports the model", |cx| {
+        model(cx) == "Model: Large"
+    });
+    assert!(node(cx, "agents-model-0").is_none(), "the list closes");
+    // Its focus is on the control: Return opens it again, on the model in force.
+    press(cx, "down");
+    press(cx, "up");
+    press(cx, "enter");
+    until(cx, 10, "the first model again", |cx| {
+        model(cx) == "Model: Small"
+    });
+    to_field(cx);
+    cx.simulate_input("typed");
+    let chat = bench.read_with(cx, |b, _| b.ai_chat_view()).unwrap();
+    assert_eq!(chat.read_with(cx, |v, cx| v.question(cx)), "typed");
+
+    start(&bench, cx, "codex");
+    click(cx, "ai-question");
+    if node(cx, "agents-mode").is_some() {
+        press(cx, "tab");
+    }
+    press(cx, "tab");
+    press(cx, "enter");
+    assert!(node(cx, "agents-model-help").is_some(), "Return explains");
+    press(cx, "enter");
+    assert!(node(cx, "agents-model-help").is_none(), "and closes it");
+    press(cx, "down");
+    press(cx, "down");
+    press(cx, "enter");
+    let copied = cx
+        .read_from_clipboard()
+        .and_then(|i| i.text())
+        .unwrap_or_default();
+    assert!(copied.ends_with("/.codex/config.toml"), "{copied}");
+    press(cx, "escape");
+    assert!(node(cx, "agents-model-help").is_none(), "Escape closes it");
+    to_field(cx);
+    cx.simulate_input("again");
+    assert_eq!(chat.read_with(cx, |v, cx| v.question(cx)), "again");
+    close_and_clean(cx, &root);
+}
+
+/// `SPEC-0363` AK-48: by keys alone an agent is started from +, prompted without a click and closed
+/// from ⋯; the chat's Attach list opens, closes and chooses. By mouse alone the same start leaves
+/// the keys in the message field.
+#[gpui::test]
+fn plus_and_more_by_keyboard(cx: &mut TestAppContext) {
+    let (root, settings) = folders("ai-menu-keys", &agent("codex", "Codex"));
+    let (bench, cx) = window(&root, &settings, cx);
+    let chat = bench.read_with(cx, |b, _| b.ai_chat_view()).unwrap();
+    let question = |cx: &mut VisualTestContext| chat.read_with(cx, |v, cx| v.question(cx));
+    click(cx, "ai-question");
+    cx.simulate_input("not sent");
+    // The chat's Attach is the stop before the field.
+    press(cx, "shift-tab");
+    press(cx, "enter");
+    assert!(node(cx, "ai-add-file").is_some(), "Return opens Attach");
+    press(cx, "down");
+    press(cx, "escape");
+    assert!(node(cx, "ai-add-file").is_none(), "Escape closes it");
+    press(cx, "down");
+    press(cx, "enter");
+    assert!(node(cx, "ai-add-file").is_none(), "a choice closes it");
+    cx.simulate_input("!");
+    assert_eq!(question(cx), "not sent!");
+    // + is the stop after it and the switcher (AK-50).
+    press(cx, "tab");
+    press(cx, "tab");
+    press(cx, "space");
+    assert!(
+        node(cx, "ai-new-agent-codex").is_some(),
+        "Space opens the list"
+    );
+    press(cx, "escape");
+    assert!(node(cx, "ai-new-chat").is_none());
+    press(cx, "down");
+    chat.read_with(cx, |v, _| v.agents_view())
+        .unwrap()
+        .update(cx, |v, cx| v.with_folders(Vec::new(), cx));
+    draw(cx);
+    let items: Vec<String> = named(cx, "ai-new-").into_iter().map(|n| n.0).collect();
+    let at = items
+        .iter()
+        .filter(|id| *id != "ai-new-problem")
+        .position(|id| id == "ai-new-agent-codex")
+        .unwrap();
+    for _ in 0..at {
+        press(cx, "down");
+    }
+    semantics::synthesizing(|| cx.simulate_keystrokes("enter"));
+    draw(cx);
+    assert!(
+        node(cx, "ai-new-agent-codex").is_some(),
+        "a program's Return starts nothing"
+    );
+    press(cx, "enter");
+    until(cx, 10, "the agent is ready", |cx| {
+        status(cx).contains("is ready for your first message")
+    });
+    let first = shown(&bench, cx);
+    cx.simulate_input("typed");
+    assert_eq!(question(cx), "typed", "the keys are in the field");
+    // Round to ⋯ and its Close session.
+    for _ in 0..6 {
+        if node(cx, "ai-more-close").is_some() {
+            break;
+        }
+        press(cx, "tab");
+        press(cx, "down");
+        if node(cx, "ai-more-close").is_none() {
+            press(cx, "escape");
+        }
+    }
+    assert!(node(cx, "ai-more-close").is_some(), "⋯ opens by key");
+    press(cx, "down");
+    press(cx, "enter");
+    until(cx, 10, "the session is closed", |_| {
+        host(&root).snapshot(&first).map_or(true, |s| s.exited)
+    });
+
+    // The mouse alone, up to the typing.
+    let second = start(&bench, cx, "codex");
+    assert_ne!(first, second);
+    cx.simulate_input("again");
+    assert_eq!(question(cx), "again");
+    close_and_clean(cx, &root);
+}
+
+/// `SPEC-0363` AK-49: the message field wraps, grows to its limit, then scrolls with the caret in
+/// view, in a wide and in a narrow window; ↑, ↓ and a click reach the rows; ⇧Return and a paste make
+/// lines and send nothing; Return sends the text as it was typed.
+#[gpui::test]
+fn the_message_field_wraps_and_grows(cx: &mut TestAppContext) {
+    let (root, settings) = folders("ai-field-wraps", &queue_agent());
+    let (bench, cx) = window(&root, &settings, cx);
+    start(&bench, cx, "q");
+    let chat = bench.read_with(cx, |b, _| b.ai_chat_view()).unwrap();
+    let question = |cx: &mut VisualTestContext| chat.read_with(cx, |v, cx| v.question(cx));
+    let height = |cx: &mut VisualTestContext| node(cx, "ai-question").unwrap().1.h;
+    let view = |cx: &mut VisualTestContext| {
+        draw(cx);
+        chat.read_with(cx, |v, cx| v.message_view(cx)).unwrap()
+    };
+    click(cx, "ai-question");
+    let one = height(cx);
+    let line = ferris_idea_workbench::fonts::editor_line_height();
+    let words = "word ".repeat(40);
+    cx.simulate_input(&words);
+    let wide = height(cx);
+    assert!(wide > one + line * 0.9, "{one} {wide}");
+    assert_eq!(question(cx), words, "wrapping writes nothing");
+    let caret = view(cx).1;
+    assert!(caret >= 1);
+
+    // ↑ goes by rows within the one line; the first row's ↑ stays in the text.
+    press(cx, "up");
+    assert_eq!(view(cx).1, caret - 1);
+    press(cx, "down");
+    assert_eq!(view(cx).1, caret);
+    // A click in the first row, then in the second.
+    let (_, r) = node(cx, "ai-question").unwrap();
+    for row in 0..2 {
+        cx.simulate_click(
+            point(px(r.x + 60.), px(r.y + (row as f32 + 0.5) * line)),
+            Modifiers::none(),
+        );
+        assert_eq!(view(cx).1, row);
+    }
+
+    // ⇧Return breaks the line; a paste keeps its lines; past the limit the field scrolls.
+    press(cx, "cmd-a");
+    press(cx, "backspace");
+    cx.simulate_input("ab");
+    press(cx, "left");
+    press(cx, "shift-enter");
+    assert_eq!(question(cx), "a\nb");
+    press(cx, "cmd-down");
+    let pasted: String = (0..20).map(|n| format!("\nline {n}")).collect();
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(pasted.clone()));
+    press(cx, "cmd-a");
+    press(cx, "cmd-v");
+    assert_eq!(question(cx), pasted);
+    let limit = height(cx);
+    assert!((limit - 8. * line).abs() < line, "{limit}");
+    let (first, caret) = view(cx);
+    assert!(first > 0, "it scrolled");
+    assert_eq!(caret, 7, "the last row in view");
+    for _ in 0..20 {
+        press(cx, "up");
+    }
+    assert_eq!(view(cx), (0, 0), "↑ scrolls back");
+    assert!(prompts(&root).is_empty(), "nothing was sent");
+
+    // Narrow: more rows for the same text, the caret still in view.
+    press(cx, "cmd-a");
+    press(cx, "backspace");
+    let words = "word ".repeat(12);
+    cx.simulate_input(&words);
+    let before = height(cx);
+    let chat_width = node(cx, "ai-question").unwrap().1.w;
+    cx.simulate_resize(gpui::size(px(560.), px(900.)));
+    draw(cx);
+    let narrow = node(cx, "ai-question").unwrap().1;
+    assert!(narrow.w < chat_width, "{} {chat_width}", narrow.w);
+    assert!(narrow.h > before, "{before} {}", narrow.h);
+    assert!(view(cx).1 >= 1, "the caret is in view");
+    assert_eq!(question(cx), words);
+    press(cx, "enter");
+    assert_eq!(question(cx), "", "Return sends");
+    until(cx, 10, "the prompt arrives", |_| {
+        prompts(&root).iter().any(|p| p.contains(words.trim()))
+    });
+    close_and_clean(cx, &root);
+}
+
+/// Tab from the message field to the session switcher, over Mode and Model where they are drawn.
+fn to_switcher(cx: &mut VisualTestContext) {
+    click(cx, "ai-question");
+    for id in ["agents-mode", "agents-model", "agents-model-chosen"] {
+        if node(cx, id).is_some() {
+            press(cx, "tab");
+        }
+    }
+    press(cx, "tab");
+}
+
+/// `SPEC-0363` AK-50: by keys alone the switcher is reached from the message field, opened, left,
+/// filtered and used to show another session, whose message is then typed; its New agent session
+/// goes on in +. By mouse alone the same choice leaves the keys in the message field.
+#[gpui::test]
+fn the_session_switcher_by_keyboard(cx: &mut TestAppContext) {
+    let (root, settings) = folders(
+        "ai-switcher-keys",
+        &format!("{}{}", agent("codex", "Codex"), agent("gemini", "Gemini")),
+    );
+    let (bench, cx) = window(&root, &settings, cx);
+    let codex = start(&bench, cx, "codex");
+    let gemini = start(&bench, cx, "gemini");
+    let chat = bench.read_with(cx, |b, _| b.ai_chat_view()).unwrap();
+    let question = |cx: &mut VisualTestContext| chat.read_with(cx, |v, cx| v.question(cx));
+    to_switcher(cx);
+    press(cx, "enter");
+    let row = format!("ai-session-{codex}");
+    assert!(node(cx, &row).is_some(), "Return opens the list");
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+        is_held: true,
+        prefer_character_input: false,
+    });
+    assert!(node(cx, &row).is_some(), "the held Return chooses nothing");
+    press(cx, "escape");
+    assert!(node(cx, "ai-popup").is_none(), "Escape closes it");
+    assert_eq!(shown(&bench, cx), gemini);
+    press(cx, "down");
+    cx.simulate_input("codex");
+    press(cx, "enter");
+    assert_eq!(shown(&bench, cx), codex, "Return shows the session");
+    cx.simulate_input("typed");
+    assert_eq!(question(cx), "typed", "the keys are in the field");
+
+    to_switcher(cx);
+    press(cx, "space");
+    cx.simulate_input("zzz");
+    press(cx, "tab");
+    press(cx, "enter");
+    assert!(node(cx, "ai-new-chat").is_some(), "New agent session is +");
+    press(cx, "enter");
+    assert!(node(cx, "ai-popup").is_none(), "its first item is chosen");
+    assert_ne!(shown(&bench, cx), codex, "the new chat is shown");
+
+    // The mouse alone, up to the typing.
+    click(cx, "ai-session-switcher");
+    click(cx, &format!("ai-session-{gemini}"));
+    assert_eq!(shown(&bench, cx), gemini);
+    cx.simulate_input("again");
+    assert_eq!(question(cx), "again");
+    close_and_clean(cx, &root);
+}
+
+/// `SPEC-0363` AK-51: by keys alone Find Agents is opened from +, a program added and the dialog
+/// closed; the Return that opened it, a held one and one a program sent add nothing.
+/// `agents_are_found_started_prompted_approved_refused_and_undone` adds by mouse.
+#[gpui::test]
+fn find_agents_by_keyboard(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt;
+    let (root, settings) = folders("ai-find-keys", &agent("codex", "Codex"));
+    let bin = root.parent().unwrap().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("gemini"), "#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::set_permissions(bin.join("gemini"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let (bench, cx) = window(&root, &settings, cx);
+    let chat = bench.read_with(cx, |b, _| b.ai_chat_view()).unwrap();
+    let configured = || std::fs::read_to_string(settings.join("agent-host.toml")).unwrap();
+    let before = configured();
+    to_switcher(cx);
+    press(cx, "tab");
+    press(cx, "enter");
+    chat.read_with(cx, |v, _| v.agents_view())
+        .unwrap()
+        .update(cx, |v, cx| v.with_folders(vec![bin.clone()], cx));
+    let items: Vec<String> = named(cx, "ai-new-").into_iter().map(|n| n.0).collect();
+    for _ in 0..items.iter().position(|id| id == "ai-new-find").unwrap() {
+        press(cx, "down");
+    }
+    press(cx, "enter");
+    assert!(node(cx, "ai-find-add-gemini").is_some(), "the dialog opens");
+    press(cx, "enter");
+    press(cx, "tab");
+    semantics::synthesizing(|| cx.simulate_keystrokes("enter"));
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+        is_held: true,
+        prefer_character_input: false,
+    });
+    assert_eq!(configured(), before, "nothing is added yet");
+    press(cx, "enter");
+    assert!(configured().contains("id = \"gemini\""), "Return adds it");
+    assert!(node(cx, "ai-find-add-gemini").is_none());
+    press(cx, "tab");
+    press(cx, "enter");
+    assert!(node(cx, "ai-find-agents").is_none(), "Close by key");
+    cx.simulate_input("typed");
+    assert_eq!(chat.read_with(cx, |v, cx| v.question(cx)), "typed");
+
+    // Escape leads back to +.
+    click(cx, "ai-new");
+    click(cx, "ai-new-find");
+    press(cx, "escape");
+    assert!(node(cx, "ai-find-agents").is_none(), "Escape closes it");
+    press(cx, "enter");
+    assert!(node(cx, "ai-new-chat").is_some(), "+ has the keys");
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+/// `SPEC-0363` AK-53: while a request waits, Tab goes from the message field through Model, the
+/// switcher, + and ⋯ to the request's buttons and back to the field; nothing on the way answers
+/// it, and Allow once still needs what the settings say.
+#[gpui::test]
+fn tab_reaches_model_and_plus_while_a_request_waits(cx: &mut TestAppContext) {
+    let (root, settings) = folders("ai-waiting-keys", &dock_agent(true));
+    let (bench, cx) = window(&root, &settings, cx);
+    let id = start(&bench, cx, "dock");
+    let (_, n) = command_request(&bench, &root, &id, cx);
+    pass(cx, 1100);
+    click(cx, "ai-question");
+    press(cx, "tab");
+    press(cx, "enter");
+    assert!(node(cx, "agents-model-help").is_some(), "Tab reaches Model");
+    press(cx, "enter");
+    press(cx, "tab");
+    press(cx, "tab");
+    press(cx, "enter");
+    assert!(node(cx, "ai-new-chat").is_some(), "Tab reaches +");
+    press(cx, "escape");
+    press(cx, "tab");
+    press(cx, "enter");
+    assert!(node(cx, "ai-more-close").is_some(), "Tab reaches ⋯");
+    press(cx, "escape");
+    // On over the request's buttons, Allow once the last of them, to the field.
+    let chat = bench.read_with(cx, |b, _| b.ai_chat_view()).unwrap();
+    let in_field = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| chat.read(cx).focus(cx).is_focused(window))
+    };
+    let mut buttons = 0;
+    press(cx, "tab");
+    while !in_field(cx) && buttons < 12 {
+        buttons += 1;
+        press(cx, "tab");
+    }
+    assert!(
+        (2..12).contains(&buttons),
+        "{buttons} buttons, then the field"
+    );
+    press(cx, "shift-tab");
+    press(cx, "space");
+    assert_eq!(
+        name_of(cx, "ai-dock-note"),
+        "Allow needs a click. Keys cannot approve in this setting."
+    );
+    press(cx, "tab");
+    cx.simulate_input("typed");
+    assert_eq!(chat.read_with(cx, |v, cx| v.question(cx)), "typed");
+    assert_eq!(pending(&root, &id), [n], "still unanswered");
     close_and_clean(cx, &root);
 }

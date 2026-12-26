@@ -171,7 +171,7 @@ fn go(bench: &Bench, cx: &mut VisualTestContext, part: &str) {
     let view = bench
         .read_with(cx, |b, _| b.containers_view())
         .expect("the Containers window is shown");
-    cx.update(|window, cx| window.focus(&view.read(cx).focus()));
+    cx.update(|window, cx| window.focus(&view.read(cx).focus(), cx));
     cx.run_until_parked();
     for _ in 0..200 {
         let (texts, selected) = view.read_with(cx, |v, _| (v.texts(), v.selected_text()));
@@ -295,7 +295,7 @@ fn hand_tests_46_and_170_to_173_containers_with_a_real_engine_and_cluster(cx: &m
     // The engine's socket, forwarded by Lima, may refuse a connection while it is busy: F5 reads
     // again, as a person would.
     let view = bench.read_with(cx, |b, _| b.containers_view()).unwrap();
-    cx.update(|window, cx| window.focus(&view.read(cx).focus()));
+    cx.update(|window, cx| window.focus(&view.read(cx).focus(), cx));
     until(
         cx,
         90,
@@ -643,7 +643,7 @@ fn focus_profiler(bench: &Bench, cx: &mut VisualTestContext) {
     let view = bench
         .read_with(cx, |b, _| b.profiler_view())
         .expect("the Profiler window is shown");
-    cx.update(|window, cx| window.focus(&view.read(cx).focus()));
+    cx.update(|window, cx| window.focus(&view.read(cx).focus(), cx));
     cx.run_until_parked();
 }
 
@@ -864,8 +864,8 @@ fn hand_tests_62_and_180_profiles_with_keys(cx: &mut TestAppContext) {
 /// or among the marked controls, with a real mouse press.
 fn click_control(name: &str, cx: &mut VisualTestContext) {
     // Twice: gutter boxes are placed in one frame and drawn as controls in the next.
-    cx.update(|window, cx| window.draw(cx).clear());
-    cx.update(|window, cx| window.draw(cx).clear());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
     let from_tree = cx.update(|window, _| {
         let tree = ferris_idea_workbench::semantics::tree(
             ferris_idea_workbench::semantics::window_id(window),
@@ -1519,7 +1519,7 @@ pub(super) fn go_remote(bench: &Bench, cx: &mut VisualTestContext, name: &str) {
     let view = bench
         .read_with(cx, |b, _| b.remote_view())
         .expect("the Remote Host window is shown");
-    cx.update(|window, cx| window.focus(&view.read(cx).focus()));
+    cx.update(|window, cx| window.focus(&view.read(cx).focus(), cx));
     cx.run_until_parked();
     for _ in 0..100 {
         let (texts, selected, place) = view.read_with(cx, |v, _| {
@@ -1587,7 +1587,7 @@ fn hand_test_183_files_on_the_host_with_keys(cx: &mut TestAppContext) {
     let field = bench.read_with(cx, |b, cx| {
         b.remote_view().map(|v| v.read(cx).field_focus(cx)).unwrap()
     });
-    cx.update(|window, _| window.focus(&field));
+    cx.update(|window, cx| window.focus(&field, cx));
     keys(cx, "cmd-a");
     cx.simulate_input(&folder.display().to_string());
     keys(cx, "enter");

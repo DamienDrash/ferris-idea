@@ -21,8 +21,10 @@ interface Props {
 	date: string;
 	/** Show at its own size up to the column width (default) or always the full width. */
 	wide?: boolean;
+	/** The first picture a visitor sees: loaded at once, not when it scrolls into view. */
+	priority?: boolean;
 }
-const { src, alt, what, how, build, date, wide = false } = Astro.props;
+const { src, alt, what, how, build, date, wide = false, priority = false } = Astro.props;
 for (const [k, v] of Object.entries({ alt, what, how, build, date })) if (!v) throw new Error(`Screenshot: "${k}" is required`);
 if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error(`Screenshot: date "${date}" is not YYYY-MM-DD`);
 const url = typeof src === 'string' ? src : src.src;
@@ -31,7 +33,7 @@ const height = typeof src === 'string' ? undefined : src.height;
 ---
 
 <figure class:list={['fi-shot', { 'fi-shot--wide': wide }]}>
-	<img src={url} alt={alt} width={width} height={height} loading="lazy" decoding="async" />
+	<img src={url} alt={alt} width={width} height={height} loading={priority ? 'eager' : 'lazy'} fetchpriority={priority ? 'high' : undefined} decoding="async" />
 	<figcaption>{what} · <code>{how}</code> · {build}, {date}</figcaption>
 </figure>
 

@@ -265,7 +265,7 @@ fn hand_test_152_resource_bundle_editor(cx: &mut TestAppContext) {
             v.value_field(at)
         })
         .expect("a field for de");
-    bench.update_in(cx, |_, window, cx| window.focus(&de.read(cx).focus()));
+    bench.update_in(cx, |_, window, cx| window.focus(&de.read(cx).focus(), cx));
     cx.simulate_input("Tschüss");
     cx.run_until_parked();
     keys(cx, "enter");
@@ -293,7 +293,9 @@ fn hand_test_152_resource_bundle_editor(cx: &mut TestAppContext) {
         std::fs::read_to_string(root.join("messages_fr.properties")).unwrap(),
         "hello=Bonjour\nbye=Au revoir\n"
     );
-    bench.update_in(cx, |_, window, cx| window.focus(&editor.read(cx).focus()));
+    bench.update_in(cx, |_, window, cx| {
+        window.focus(&editor.read(cx).focus(), cx)
+    });
     keys(cx, "delete");
     assert!(editor.read_with(cx, |v, _| {
         v.note()

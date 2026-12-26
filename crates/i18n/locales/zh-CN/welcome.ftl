@@ -24,6 +24,7 @@ welcome-recent-no-match = 没有匹配的项目。
 welcome-recent-missing = 缺失
 welcome-remove = 移除
 welcome-remove-from-list = 从列表中移除
+welcome-keys-hint = Tab 在各控件间移动，↑ 和 ↓ 选择项目，Enter 打开项目。{ $open } 打开文件夹。
 
 welcome-note-cannot-open = 无法打开 { $path }：{ $error }
 welcome-note-removed = 已从列表中移除 { $name }；文件夹未被改动。

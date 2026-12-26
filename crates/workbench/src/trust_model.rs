@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use ferris_idea_core::trust::{self, TrustKind};
+use ferris_idea_core::verbatim::shown;
 
 /// An answer to the trust question.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,7 +42,7 @@ pub fn answers(root: &Path, opening: bool) -> Vec<(String, Answer)> {
         let name = parent
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| parent.display().to_string());
+            .unwrap_or_else(|| shown(parent));
         list.push((
             format!("Trust Projects in \"{name}\""),
             Answer::TrustFolder(parent.to_path_buf()),
@@ -80,11 +81,11 @@ pub fn apply(answer: &Answer, root: &Path, file: &Path) -> Result<Option<String>
     match answer {
         Answer::TrustProject => {
             trust::add_location(file, root, TrustKind::Project)?;
-            Ok(Some(format!("Trusted project {}", root.display())))
+            Ok(Some(format!("Trusted project {}", shown(root))))
         }
         Answer::TrustFolder(dir) => {
             trust::add_location(file, dir, TrustKind::Folder)?;
-            Ok(Some(format!("Trusted all projects in {}", dir.display())))
+            Ok(Some(format!("Trusted all projects in {}", shown(dir))))
         }
         Answer::SafeMode | Answer::DontOpen => Ok(None),
     }

@@ -143,6 +143,7 @@ fn committed_text_filters_the_chooser(cx: &mut TestAppContext) {
                 key_char: Some("a".into()),
             },
             is_held: false,
+            prefer_character_input: false,
         };
         cx.simulate_event(event);
         chooser.update_in(cx, |c, window, cx| {

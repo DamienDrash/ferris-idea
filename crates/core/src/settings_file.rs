@@ -264,5 +264,44 @@ pub fn save_ide_settings(file: &Path, settings: &IdeSettings) -> std::io::Result
     change(file, |now| (now.unwrap_or_default(), settings.clone())).map(drop)
 }
 
+/// `onto` with what differs between `before` and `after`: a change made elsewhere, taken into
+/// settings that have changes of their own.
+pub fn with_changes(
+    onto: &IdeSettings,
+    before: &IdeSettings,
+    after: &IdeSettings,
+) -> std::io::Result<IdeSettings> {
+    let mut changes = Vec::new();
+    differences(
+        document(before)?.as_table(),
+        document(after)?.as_table(),
+        &mut Vec::new(),
+        &mut changes,
+    );
+    let mut doc = document(onto)?;
+    for (path, change) in changes {
+        apply(doc.as_table_mut(), &path, change);
+    }
+    toml::from_str(&doc.to_string()).map_err(std::io::Error::other)
+}
+
+/// The keys (`editor.font_size`) of what differs between `before` and `after`.
+pub(crate) fn changed_keys(
+    before: &IdeSettings,
+    after: &IdeSettings,
+) -> std::io::Result<Vec<String>> {
+    let mut changes = Vec::new();
+    differences(
+        document(before)?.as_table(),
+        document(after)?.as_table(),
+        &mut Vec::new(),
+        &mut changes,
+    );
+    Ok(changes
+        .into_iter()
+        .map(|(path, _)| path.join("."))
+        .collect())
+}
+
 #[cfg(test)]
 mod tests;

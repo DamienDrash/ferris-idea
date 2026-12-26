@@ -287,7 +287,7 @@ impl WorkbenchView {
             }
         };
         self.show_find_usages = true;
-        window.focus(&view.read(cx).focus());
+        window.focus(&view.read(cx).focus(), cx);
         self.status = Some(format!("Finding usages of {}…", q.symbol));
         cx.notify();
         let root = self.root.clone();
@@ -460,7 +460,7 @@ impl WorkbenchView {
         let texts = self.texts_of(&tree, cx);
         view.update(cx, |v, cx| v.show(tree, None, texts, cx));
         self.show_find_usages = true;
-        window.focus(&view.read(cx).focus());
+        window.focus(&view.read(cx).focus(), cx);
         cx.notify();
     }
 

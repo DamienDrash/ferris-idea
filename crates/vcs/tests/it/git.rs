@@ -677,6 +677,79 @@ fn commit_selected_files() {
     assert_eq!(s.out(&["show", "HEAD:staged.txt"]), "s2\n");
 }
 
+// SPEC-0034 AK-7 (v2 behaviour 8): line ends as `git add` stores them, so a file with CRLF on disk
+// is no change of every line; Git for Windows is set up like this by default.
+#[test]
+fn a_commit_stores_line_ends_as_git_add_does() {
+    let Some(s) = Scratch::new("commit-eol") else {
+        return;
+    };
+    s.git(&["config", "core.autocrlf", "true"]).unwrap();
+    s.git(&["config", "core.safecrlf", "false"]).unwrap();
+    s.write(".gitattributes", b"*.bin binary\n");
+    s.write("a.txt", b"one\r\ntwo\r\n");
+    s.commit("base");
+    s.write("a.txt", b"one\r\ntwo\r\nthree\r\n");
+    s.write("new.txt", b"n\r\n");
+    s.write("new.bin", b"b\r\n");
+    let repo = Repo::discover(s.path()).unwrap();
+    repo.commit("More", &paths(&["a.txt", "new.txt", "new.bin"]), false)
+        .unwrap();
+    assert_eq!(s.out(&["show", "HEAD:a.txt"]), "one\ntwo\nthree\n");
+    assert_eq!(s.out(&["show", "HEAD:new.txt"]), "n\n");
+    assert_eq!(s.out(&["show", "HEAD:new.bin"]), "b\r\n");
+    assert_eq!(
+        s.out(&["diff", "--numstat", "HEAD^", "HEAD", "--", "a.txt"]),
+        "1\t0\ta.txt\n"
+    );
+    assert_eq!(s.out(&["status", "--porcelain"]), "");
+    // The working file keeps its own line ends, and other line ends alone are nothing to commit.
+    assert_eq!(std::fs::read(s.path().join("new.txt")).unwrap(), b"n\r\n");
+    s.write("a.txt", b"one\ntwo\nthree\n");
+    assert!(repo.commit("Same", &paths(&["a.txt"]), true).is_err());
+}
+
+// SPEC-0034 AK-8 (v2 behaviour 9): where the disk cannot say what is executable or a link, as on
+// Windows, a commit keeps what Git knows.
+#[test]
+fn a_commit_keeps_modes_the_disk_cannot_say() {
+    let Some(s) = Scratch::new("commit-modes") else {
+        return;
+    };
+    s.write("run.sh", b"echo 1\n");
+    s.write("link", b"run.sh");
+    s.commit("base");
+    // What a checkout without modes and links leaves: plain files, the modes only in Git.
+    s.git(&["config", "core.fileMode", "false"]).unwrap();
+    s.git(&["config", "core.symlinks", "false"]).unwrap();
+    s.git(&["update-index", "--chmod=+x", "run.sh"]).unwrap();
+    let id = s.out(&["rev-parse", "HEAD:link"]);
+    let entry = format!("120000,{},link", id.trim());
+    s.git(&["update-index", "--cacheinfo", &entry]).unwrap();
+    s.git(&["commit", "-q", "-m", "modes"]).unwrap();
+    s.write("run.sh", b"echo 2\n");
+    s.write("link", b"other.sh");
+    s.write("other.sh", b"echo 3\n");
+    let repo = Repo::discover(s.path()).unwrap();
+    repo.commit("Edit", &paths(&["run.sh", "link", "other.sh"]), false)
+        .unwrap();
+    let tree = s.out(&["ls-tree", "HEAD"]);
+    let modes: Vec<_> = tree
+        .lines()
+        .map(|l| (&l[..6], l.rsplit('\t').next().unwrap()))
+        .collect();
+    assert_eq!(
+        modes,
+        [
+            ("120000", "link"),
+            ("100644", "other.sh"),
+            ("100755", "run.sh")
+        ]
+    );
+    assert_eq!(s.out(&["show", "HEAD:link"]), "other.sh");
+    assert_eq!(s.out(&["status", "--porcelain"]), "");
+}
+
 // SPEC-0034 AK-2: first commit on an unborn HEAD.
 #[test]
 fn first_commit_creates_the_branch() {

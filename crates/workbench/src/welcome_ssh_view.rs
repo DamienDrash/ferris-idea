@@ -117,10 +117,14 @@ pub fn open_ssh_project(
 
 /// The section's view.
 pub struct WelcomeSshView {
+    /// Whether the search field has the keys; the Welcome window says so before it draws.
+    pub(crate) typing: bool,
     recent: Vec<RecentRemote>,
     hosts: Vec<HostInfo>,
     rows: Vec<SshRow>,
     query: String,
+    /// The whole search text is selected: the next character or ⌫ replaces it.
+    all: bool,
     selected: usize,
     /// The line under the list: why something did not happen, or the opening's steps.
     note: Option<String>,
@@ -159,10 +163,12 @@ impl WelcomeSshView {
             .detach();
         }
         Self {
+            typing: true,
             recent: Vec::new(),
             hosts: Vec::new(),
             rows: Vec::new(),
             query: String::new(),
+            all: false,
             selected: 0,
             note: None,
             stage: Stage::List,
@@ -303,7 +309,7 @@ impl WelcomeSshView {
         } else {
             &self.user
         };
-        window.focus(&target.read(cx).focus());
+        window.focus(&target.read(cx).focus(), cx);
         cx.notify();
     }
 
@@ -448,7 +454,7 @@ impl WelcomeSshView {
             v.show_busy(format!("Connecting to {spec}…"), cx);
         });
         self._chooser_events = Some(cx.subscribe_in(&chooser, window, Self::on_chooser));
-        window.focus(&chooser.read(cx).field_focus(cx));
+        window.focus(&chooser.read(cx).field_focus(cx), cx);
         self.chooser = Some(chooser);
         self.stage = Stage::Chooser;
         self.connect(spec, cx);
@@ -552,7 +558,7 @@ impl WelcomeSshView {
                     self.back(cx);
                 }
             }
-            RemoteEvent::FocusField => window.focus(&view.read(cx).field_focus(cx)),
+            RemoteEvent::FocusField => window.focus(&view.read(cx).field_focus(cx), cx),
             // Files, the terminal and the backend belong to the project window.
             _ => view.update(cx, |v, cx| {
                 v.show_error(
@@ -564,6 +570,12 @@ impl WelcomeSshView {
         }
     }
 
+    /// Selects the whole search text.
+    pub(crate) fn select_all(&mut self, cx: &mut Context<Self>) {
+        self.all = !self.query.is_empty();
+        cx.notify();
+    }
+
     /// A key of the list while the Welcome window has the keys (behaviour 12b); whether it was
     /// taken.
     pub fn list_key(
@@ -572,6 +584,7 @@ impl WelcomeSshView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let all = std::mem::take(&mut self.all);
         let n = self.shown().len();
         let m = &k.modifiers;
         if let Some(to) = crate::list_nav::edge_with(
@@ -593,11 +606,17 @@ impl WelcomeSshView {
                 self.selected = 0;
             }
             "backspace" => {
+                if all {
+                    self.query.clear();
+                }
                 self.query.pop();
                 self.selected = 0;
             }
             _ => match k.key_char.as_deref() {
                 Some(ch) if !m.control && !m.platform && !ch.chars().any(char::is_control) => {
+                    if all {
+                        self.query.clear();
+                    }
                     self.query.push_str(ch);
                     self.selected = 0;
                 }
@@ -625,7 +644,7 @@ impl WelcomeSshView {
                     .position(|f| f.read(cx).focus().is_focused(window))
                     .unwrap_or(0);
                 let next = (at + if m.shift { 2 } else { 1 }) % 3;
-                window.focus(&fields[next].read(cx).focus());
+                window.focus(&fields[next].read(cx).focus(), cx);
             }
             _ => return,
         }
@@ -641,8 +660,7 @@ fn button(
     primary: bool,
 ) -> gpui::Stateful<gpui::Div> {
     let p = Palette::current();
-    div()
-        .id(id)
+    crate::welcome_view::stop(div().id(id))
         .px_3()
         .py_1()
         .rounded(px(4.))
@@ -670,19 +688,29 @@ impl WelcomeSshView {
             .gap_2()
             .rounded(px(4.))
             .border_1()
-            .border_color(c(p.focus))
+            .border_color(c(if self.typing { p.focus } else { p.ui_dim }))
             .child(icon("general/search"))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
+                    .flex()
+                    .items_center()
                     .overflow_hidden()
                     .whitespace_nowrap()
+                    .when(!self.query.is_empty(), |d| {
+                        d.child(crate::welcome_view::search_text(
+                            &self.query,
+                            self.typing && self.all,
+                        ))
+                    })
+                    .when(self.typing, |d| {
+                        d.child(crate::welcome_view::search_caret())
+                    })
                     .when(self.query.is_empty(), |d| {
                         d.text_color(c(p.ui_dim))
                             .child("Search SSH projects and hosts")
-                    })
-                    .when(!self.query.is_empty(), |d| d.child(self.query.clone())),
+                    }),
             )
             .on_click(
                 cx.listener(|_, _: &gpui::ClickEvent, _, cx| cx.emit(WelcomeSshEvent::FocusList)),
@@ -770,6 +798,7 @@ impl WelcomeSshView {
                         d.child(
                             div()
                                 .id(("welcome-ssh-remove", n))
+                                .when(selected, crate::welcome_view::stop)
                                 .flex_none()
                                 .px_2()
                                 .rounded(px(4.))
@@ -784,6 +813,7 @@ impl WelcomeSshView {
                                 .child("Remove from list")
                                 .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
                                     cx.stop_propagation();
+                                    cx.emit(WelcomeSshEvent::FocusList);
                                     this.remove_shown(n, cx)
                                 })),
                         )

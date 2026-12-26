@@ -65,7 +65,7 @@ impl WorkbenchView {
                 // An open diff viewer lies over the editor: the focus goes back to it
                 // (`SPEC-0084` v5 behaviour 22).
                 match this.diff.clone() {
-                    Some(diff) => window.focus(&diff.read(cx).focus()),
+                    Some(diff) => window.focus(&diff.read(cx).focus(), cx),
                     None => this.focus_active(window, cx),
                 }
                 if let crate::ChoiceEvent::Chosen(i) = *event {
@@ -75,7 +75,7 @@ impl WorkbenchView {
             },
         ));
         let focus = view.read(cx).focus();
-        window.focus(&focus);
+        window.focus(&focus, cx);
         self.close_on_focus_out(Popup::CompareTargets, &view, &focus, window, cx);
         self.compare_targets = Some(view);
         cx.notify();

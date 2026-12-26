@@ -8,7 +8,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::sync::{Arc, Mutex};
 
 use common::{Host, TestConsole, core, pair, start_host};
-use ferris_idea_mobile::{EntryKind, MAX_FILE_BYTES, MobileError};
+use ferris_idea_mobile::{EntryKind, MAX_FILE_BYTES, MobileCore, MobileError, RemoteProject};
 use ferris_idea_pairing::{Limits, ListenOptions, Side, Store, Timing, listen};
 use ferris_idea_session::{Backend, BackendConfig, Right};
 
@@ -257,4 +257,53 @@ fn ak9_pairs_are_refused_twice_forgotten_and_unknown_hosts_named() {
     assert!(core.forget_host(host.address()).unwrap());
     assert!(!core.forget_host(host.address()).unwrap());
     assert!(core.hosts().unwrap().is_empty());
+}
+
+/// A phone whose access the host has just withdrawn; its open project has lost its connection.
+fn withdrawn() -> (Host, Arc<MobileCore>, Arc<RemoteProject>) {
+    let host = start_host(true, false);
+    let (_vault, core) = core();
+    pair(&core, &host);
+    let project = Arc::clone(&core)
+        .open_project(host.address(), String::new())
+        .unwrap();
+    let store = Store::open_file(Side::Serve, &host.dir.path().join("state/remote")).unwrap();
+    let device = store.devices().unwrap().remove(0);
+    assert!(store.revoke(&device.fingerprint, "test").unwrap());
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while project.is_connected() {
+        assert!(std::time::Instant::now() < end, "still connected");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    (host, core, project)
+}
+
+/// SPEC-0326 AK-78: a withdrawn device that connects again learns what probably happened.
+#[test]
+fn ak78_a_revoked_device_is_told_when_it_connects_again() {
+    let (_host, _core, project) = withdrawn();
+    let e = project.reconnect().unwrap_err();
+    assert!(matches!(e, MobileError::Refused(_)), "{e:?}");
+    assert!(
+        e.to_string().contains("access was probably withdrawn"),
+        "{e}"
+    );
+    // The host answers nobody for a while after a failure, so its key stays unproved.
+    let e = project.reconnect().unwrap_err();
+    assert!(
+        matches!(e, MobileError::Refused(_) | MobileError::ChangedKey(_)),
+        "{e:?}"
+    );
+    assert!(e.to_string().contains("withdrawn"), "{e}");
+}
+
+/// SPEC-0326 AK-78: the same when it opens the host's project anew.
+#[test]
+fn ak78_a_revoked_device_is_told_when_it_opens_the_host() {
+    let (host, core, _project) = withdrawn();
+    let e = core
+        .open_project(host.address(), String::new())
+        .err()
+        .unwrap();
+    assert!(matches!(e, MobileError::Refused(_)), "{e:?}");
 }

@@ -4,6 +4,7 @@ import SwiftUI
 /// keys a phone keyboard lacks.
 struct TerminalView: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var shell: Shell
     let project: RemoteProject
     @State private var terminal: RemoteTerminal?
     @State private var text = ""
@@ -13,11 +14,9 @@ struct TerminalView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ErrorRow()
             if terminal == nil {
                 Spacer()
-                Button("Open a terminal on the host") { Task { await open() } }
-                    .disabled(!project.rights().contains("run"))
+                openButton
                 if !project.rights().contains("run") {
                     Text("The host did not grant this device `run`.").font(.footnote)
                 }
@@ -35,38 +34,47 @@ struct TerminalView: View {
                     }
                     .onChange(of: text) { _, _ in scroller.scrollTo("end", anchor: .bottom) }
                 }
-                if let ended { Text(ended).font(.footnote).padding(4) }
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack {
-                        ForEach(Self.keys, id: \.1) { key, label in
-                            Button(label) { Task { await send(key: key) } }
-                                .buttonStyle(.bordered)
+                if let ended {
+                    // Its text stays; another one can follow.
+                    Text(ended).font(.footnote).padding(4)
+                    openButton.padding(6)
+                } else {
+                    // While typing the frame's key row has them, above the keyboard.
+                    if !shell.place.typing {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack {
+                                ForEach(terminalKeys, id: \.label) { key, label in
+                                    Button(label) { Task { await send(key: key) } }
+                                }
+                                Button("Close the shell") { Task { await close() } }
+                            }
+                            .buttonStyle(PanelButton())
+                            .padding(.horizontal, 6)
                         }
-                        Button("Close", role: .destructive) { Task { await close() } }
-                            .buttonStyle(.bordered)
                     }
-                    .padding(.horizontal, 6)
+                    TextField("Command", text: $line)
+                        .font(Theme.mono(.body))
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .submitLabel(.send)
+                        .onSubmit { Task { await submit() } }
+                        .padding(6)
+                        .accessibilityIdentifier("terminal-input")
                 }
-                TextField("Command", text: $line)
-                    .font(Theme.mono(.body))
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .submitLabel(.send)
-                    .onSubmit { Task { await submit() } }
-                    .padding(6)
-                    .accessibilityIdentifier("terminal-input")
-                    .disabled(ended != nil)
             }
         }
-        .navigationTitle("Terminal")
-        .navigationBarTitleDisplayMode(.inline)
+        .toolPage("Terminal")
+        // The keys of the frame are this shell's while it lives.
+        .onChange(of: terminal != nil && ended == nil, initial: true) { _, on in
+            shell.terminalKey = on ? { key in Task { await send(key: key) } } : nil
+        }
         .onDisappear { reader?.cancel() }
     }
 
-    static let keys: [(TerminalKey, String)] = [
-        (.tab, "Tab"), (.interrupt, "^C"), (.endOfInput, "^D"), (.escape, "Esc"),
-        (.up, "↑"), (.down, "↓"), (.left, "←"), (.right, "→"),
-    ]
+    private var openButton: some View {
+        Button("Open a terminal on the host") { Task { await open() } }
+            .disabled(!project.rights().contains("run"))
+    }
 
     private func open() async {
         let project = self.project
@@ -75,6 +83,7 @@ struct TerminalView: View {
         terminal = opened
         ended = nil
         text = ""
+        line = ""
         reader = Task { await follow(opened) }
     }
 

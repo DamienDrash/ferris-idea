@@ -1,6 +1,6 @@
 # SPEC-0031: Search everywhere — files, actions, symbols
 
-- **Version:** 6 · **Date:** 2026-11-16 (v6: Java records and enums are classes and symbols, nested ones too, behaviour 8a, AK-13, OBS-0071 G1; deviation IMP-0442); 2026-11-12 (v5: files are the project's own sources, the rest on purpose, decision of the Project Owner of 2026-11-12; behaviour 12, AK-12); 2026-11-06 (v2: titles of tool windows and the theme switcher, words in any order; hand tests 23, 28, 150, 181; v3: menu labels as titles, hand tests 39, 199; v4: word-start matching, classes and text, `name:line`, recent files first, calculator, containers and parameters, OBS-0023)
+- **Version:** 7 · **Date:** 2026-12-26 (v7: paths in answers have `/` on every system, behaviour 13, AK-14); 2026-11-16 (v6: Java records and enums are classes and symbols, nested ones too, behaviour 8a, AK-13, OBS-0071 G1; deviation IMP-0442); 2026-11-12 (v5: files are the project's own sources, the rest on purpose, decision of the Project Owner of 2026-11-12; behaviour 12, AK-12); 2026-11-06 (v2: titles of tool windows and the theme switcher, words in any order; hand tests 23, 28, 150, 181; v3: menu labels as titles, hand tests 39, 199; v4: word-start matching, classes and text, `name:line`, recent files first, calculator, containers and parameters, OBS-0023)
 - **Sources:** GEN (one input finds files, classes/symbols and actions by name; abbreviations and camel
   humps such as `GoDe` find `GotoDeclaration`; F-016), STD (Tree-sitter `tags.scm` queries with
   `@definition.*` and `@name` captures, shipped with the grammar crates, MIT), SPEC-0001 (workspace files),
@@ -96,6 +96,9 @@ Search Everywhere matches as follows.
    - **Cost:** in a tree with 400 own files and 50 000 in `.venv`, listing and searching the files
      took 0.24–0.26 s and 0.84–1.0 s before, 3.5–10 ms and 5–19 ms after (measured on the Linux
      server, debug build). [Decision of the Project Owner of 2026-11-12; GEN]
+13. **Paths in answers (v7):** the path of a file, symbol or text hit is relative to the project and has `/`
+   between its folders on every system, in the window, over MCP and from a host. A query with `/`
+   therefore finds a path on Windows too. [GEN]
 
 ## Acceptance criteria
 - **AK-1** Matching and scoring: subsequence rule, camel humps (`GoDe`, `gtdcl`), word starts beat inner
@@ -125,6 +128,9 @@ Search Everywhere matches as follows.
   `syntax::tests::java_records_and_enums_are_definitions`); MCP `search_everywhere` finds the nested
   record under `classes` and `symbols` and the enum under `classes`
   (`protocol.rs::search_everywhere_finds_java_records_and_enums`).
+
+- **AK-14 (v7)** With the rules of Windows `src\one.rs` is answered as `src/one.rs`; with those of Unix the
+  backslash stays, as it is part of the name (`verbatim::tests::answers_name_relative_paths_with_slashes`).
 
 ## Out of scope
 Usage-based ranking beyond recent files, symbols from language servers (SPEC-0024 covers one file),

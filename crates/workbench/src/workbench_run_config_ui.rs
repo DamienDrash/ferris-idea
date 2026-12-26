@@ -133,7 +133,7 @@ impl WorkbenchView {
                 cx.notify();
             },
         ));
-        window.focus(&chooser.read(cx).focus());
+        window.focus(&chooser.read(cx).focus(), cx);
         self.run_chooser = Some(chooser);
         cx.notify();
     }
@@ -254,7 +254,7 @@ impl WorkbenchView {
             },
         ));
         let focus = dialog.read(cx).focus();
-        window.focus(&focus);
+        window.focus(&focus, cx);
         self.run_config_dialog = Some(dialog);
         // Once more after the frame that draws it, in case the closing popup took the focus with
         // it (window check of #485, D1: no element had the keyboard focus afterwards).
@@ -269,7 +269,7 @@ impl WorkbenchView {
                 "first frame: editor open {open}, holds the focus {held}"
             ));
             if open && !held {
-                window.focus(&focus);
+                window.focus(&focus, cx);
             }
         });
         cx.notify();

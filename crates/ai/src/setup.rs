@@ -431,18 +431,5 @@ pub enum AgentFix {
     Connect,
 }
 
-/// The error card's sentence for the adapter's `no_sign_in_token` answer (`SPEC-0368` v2.5
-/// behaviour 39); the code and the command stay in the reason.
-pub const NO_TOKEN_SENTENCE: &str = "The Claude Agent needs its own sign-in token. It works in a \
-sandbox that cannot open your keychain.";
-
-/// The person's sentence for a start failure, when it is the adapter's `no_sign_in_token`.
-pub fn person_sentence(failure: &str) -> Option<&'static str> {
-    failure
-        .trim_start()
-        .starts_with("no_sign_in_token")
-        .then_some(NO_TOKEN_SENTENCE)
-}
-
 #[cfg(test)]
 mod tests;

@@ -1,7 +1,7 @@
-//! `SPEC-0281` v4 behaviour 9, AK-9: the question gpui draws where the platform has no alert of its
-//! own (Linux), on the toolkit's test platform with gpui's own fallback renderer as the prompt
-//! builder — the same code that draws the question on X11 and Wayland. Return gives the default,
-//! Escape the cancel answer, Space the focused answer, which starts on the safe answer; Tab and
+//! `SPEC-0281` v6 behaviour 9, AK-9, AK-12: the question Ferris IDEA draws where the platform has no
+//! alert of its own (Linux, Windows), on the toolkit's test platform with the same prompt builder.
+//! Return and Space give the focused answer, which starts on the safe answer; Escape gives the
+//! cancel answer; long text wraps and scrolls; the colours are the theme's; Tab and
 //! Shift+Tab move the focus; held keys, keys with Control or the platform key and typing never give
 //! more than the safe answer; no key and no click reaches the window behind; the focus stays in the
 //! question; the question is in the semantic tree, modal and reserved for the user.
@@ -15,11 +15,12 @@ use std::cell::{Cell, RefCell};
 use std::path::Path;
 use std::rc::Rc;
 
+use ferris_idea_workbench::drawn_prompt;
 use ferris_idea_workbench::semantics::{self, Reserved, Role};
 use ferris_idea_workbench::trust_model;
 use gpui::{
-    Context, Entity, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, Keystroke,
-    Modifiers, MouseButton, ParentElement, PromptButton, PromptLevel, Render, Styled,
+    Bounds, Context, Entity, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, Keystroke,
+    Modifiers, MouseButton, ParentElement, Pixels, PromptButton, PromptLevel, Render, Styled,
     TestAppContext, VisualTestContext, Window, div, point, px,
 };
 
@@ -45,13 +46,13 @@ impl Render for Behind {
                 clicks.set(clicks.get() + 1)
             })
             .child(div().size_full().track_focus(&self.other))
-            .children(semantics::frame_end())
+            .children(semantics::frame_end(false))
     }
 }
 
 fn window(cx: &mut TestAppContext) -> (Entity<Behind>, &'static mut VisualTestContext) {
-    // The builder Linux uses: gpui's fallback renderer.
-    cx.update(|cx| cx.set_prompt_builder(gpui::fallback_prompt_renderer));
+    // The builder Linux and Windows use.
+    cx.update(|cx| cx.set_prompt_builder(drawn_prompt::renderer));
     let handle = cx.add_window(|window, cx| {
         let behind = Behind {
             main: cx.focus_handle(),
@@ -59,7 +60,7 @@ fn window(cx: &mut TestAppContext) -> (Entity<Behind>, &'static mut VisualTestCo
             keys: Rc::default(),
             clicks: Rc::default(),
         };
-        window.focus(&behind.main);
+        window.focus(&behind.main, cx);
         behind
     });
     let view = handle.root(cx).unwrap();
@@ -69,17 +70,22 @@ fn window(cx: &mut TestAppContext) -> (Entity<Behind>, &'static mut VisualTestCo
     (view, cx)
 }
 
-/// Asks the question with `answers`; the slot gets the index of the answer once one is given.
+/// Asks the question with `answers` and waits until it takes Tab; the slot gets the index of the
+/// answer once one is given.
 fn ask(answers: &[PromptButton], cx: &mut VisualTestContext) -> Rc<RefCell<Option<usize>>> {
+    let slot = ask_about("What the question is about", answers, cx);
+    cx.executor().advance_clock(drawn_prompt::SETTLE);
+    slot
+}
+
+fn ask_about(
+    detail: &str,
+    answers: &[PromptButton],
+    cx: &mut VisualTestContext,
+) -> Rc<RefCell<Option<usize>>> {
     let slot = Rc::new(RefCell::new(None));
     let reply = cx.update(|window, cx| {
-        window.prompt(
-            PromptLevel::Warning,
-            "Question?",
-            Some("What the question is about"),
-            answers,
-            cx,
-        )
+        window.prompt(PromptLevel::Warning, "Question?", Some(detail), answers, cx)
     });
     let given = slot.clone();
     cx.foreground_executor()
@@ -90,18 +96,18 @@ fn ask(answers: &[PromptButton], cx: &mut VisualTestContext) -> Rc<RefCell<Optio
         })
         .detach();
     cx.run_until_parked();
-    assert!(shown(cx), "the toolkit draws the question");
+    assert!(shown(cx), "the question is drawn");
     slot
 }
 
 fn shown(cx: &mut VisualTestContext) -> bool {
-    cx.update(|window, _| window.fallback_prompt().is_some())
+    cx.update(|window, _| drawn_prompt::shown(window).is_some())
 }
 
 /// The label of the answer that holds the keyboard focus.
 fn focused(cx: &mut VisualTestContext) -> Option<String> {
     cx.update(|window, cx| {
-        let prompt = window.fallback_prompt()?;
+        let prompt = drawn_prompt::shown(window)?;
         let prompt = prompt.read(cx);
         prompt
             .focused_answer()
@@ -129,10 +135,11 @@ fn trust(opening: bool) -> Vec<PromptButton> {
     trust_model::prompt_buttons(&trust_model::answers(root, opening))
 }
 
-fn key_held(key: &str, cx: &mut VisualTestContext) {
+fn key_held(key: &'static str, cx: &mut VisualTestContext) {
     cx.simulate_event(KeyDownEvent {
         keystroke: Keystroke::parse(key).unwrap(),
         is_held: true,
+        prefer_character_input: false,
     });
 }
 
@@ -158,19 +165,25 @@ fn the_focus_starts_on_the_safe_answer_else_the_cancel_answer_else_the_default(
         let answer = ask(&answers, cx);
         assert_eq!(focused(cx).as_deref(), Some(expected));
         cx.simulate_keystrokes("enter");
-        assert_eq!(*answer.borrow(), Some(0), "Return gives the first answer");
+        let given = answer.borrow().map(|ix| answers[ix].label().to_string());
+        assert_eq!(
+            given.as_deref(),
+            Some(expected),
+            "Return gives the ring's answer"
+        );
         assert!(!shown(cx));
     }
 }
 
 #[gpui::test]
-fn return_gives_the_default_escape_the_cancel_answer_and_space_the_focused_one(
-    cx: &mut TestAppContext,
-) {
+fn return_and_space_give_the_focused_answer_and_escape_the_cancel_answer(cx: &mut TestAppContext) {
     let (view, cx) = window(cx);
-    // Delete in the project tree: Return deletes, Escape and Space keep the file.
+    // Delete in the project tree: only Tab first lets Return or Space delete.
     for (keys, expected) in [
-        ("enter", 0),
+        ("enter", 1),
+        ("tab enter", 0),
+        ("tab tab enter", 1),
+        ("tab escape", 1),
         ("escape", 1),
         ("space", 1),
         ("tab space", 0),
@@ -186,6 +199,9 @@ fn return_gives_the_default_escape_the_cancel_answer_and_space_the_focused_one(
         ("enter", "Preview in Safe Mode"),
         ("space", "Preview in Safe Mode"),
         ("escape", "Don't Open"),
+        ("tab tab enter", "Trust Project"),
+        ("tab tab space", "Trust Project"),
+        ("shift-tab enter", "Don't Open"),
     ] {
         let answers = trust(true);
         let answer = ask(&answers, cx);
@@ -233,9 +249,8 @@ fn tab_and_shift_tab_move_the_focus_and_wrap_around(cx: &mut TestAppContext) {
         cx.simulate_keystrokes(keys);
         assert_eq!(focused(cx).as_deref(), Some(expected), "{keys}");
     }
-    // Return gives the default wherever the focus is, as on macOS.
     cx.simulate_keystrokes("enter");
-    assert_eq!(*answer.borrow(), Some(0), "Return denies");
+    assert_eq!(*answer.borrow(), Some(1), "Return gives Allow Once");
 
     // Tab, then Space: the deliberate answer.
     let answer = ask(&permission(), cx);
@@ -290,7 +305,7 @@ fn the_focus_stays_in_the_question_and_goes_where_it_was_asked_for_after_it(
     let (view, cx) = window(cx);
     let (main, other) = view.read_with(cx, |b, _| (b.main.clone(), b.other.clone()));
     let answer = ask(&delete(), cx);
-    cx.update(|window, _| window.focus(&other));
+    cx.update(|window, cx| window.focus(&other, cx));
     cx.run_until_parked();
     assert!(
         !cx.update(|window, _| other.is_focused(window) || main.is_focused(window)),
@@ -319,7 +334,7 @@ fn the_pointer_reaches_only_the_question_and_the_answers_stand_in_order(cx: &mut
     let answers = trust(true);
     let answer = ask(&answers, cx);
     let bounds: Vec<_> = cx.update(|window, cx| {
-        let prompt = window.fallback_prompt().unwrap();
+        let prompt = drawn_prompt::shown(window).unwrap();
         let prompt = prompt.read(cx);
         (0..answers.len())
             .map(|ix| prompt.answer_bounds(ix).expect("painted"))
@@ -398,8 +413,13 @@ fn the_question_is_in_the_semantic_tree_modal_and_reserved(cx: &mut TestAppConte
     cx.simulate_keystrokes("tab");
     let t = tree(cx);
     assert_eq!(t.focused().and_then(|n| n.name()), Some("Allow Once"));
+    assert_eq!(
+        t.focused().and_then(|n| n.node.keyboard_shortcut()),
+        Some("Enter"),
+        "Return follows the ring"
+    );
     cx.simulate_keystrokes("enter");
-    assert_eq!(*answer.borrow(), Some(0));
+    assert_eq!(*answer.borrow(), Some(1));
     let t = tree(cx);
     assert!(
         t.iter()
@@ -408,7 +428,7 @@ fn the_question_is_in_the_semantic_tree_modal_and_reserved(cx: &mut TestAppConte
     );
     assert!(t.reserved_modal().is_none());
 
-    // Delete: the default carries Enter, the cancel answer Escape.
+    // Delete: Cancel has the ring, so it carries both keys.
     let _answer = ask(&delete(), cx);
     let t = tree(cx);
     let shortcut = |ix: usize| {
@@ -417,7 +437,81 @@ fn the_question_is_in_the_semantic_tree_modal_and_reserved(cx: &mut TestAppConte
             .find(|n| n.test_id() == Some(id.as_str()))
             .and_then(|n| n.node.keyboard_shortcut().map(str::to_owned))
     };
-    assert_eq!(shortcut(0).as_deref(), Some("Enter"));
-    assert_eq!(shortcut(1).as_deref(), Some("Escape"));
+    assert_eq!(shortcut(0), None);
+    assert_eq!(shortcut(1).as_deref(), Some("Enter Escape"));
     cx.simulate_keystrokes("escape");
+}
+
+/// Tab and Return typed into the editor just as the question appears (accepting a suggestion, then a
+/// new line) neither trust nor grant.
+#[gpui::test]
+fn keys_typed_as_the_question_appears_give_at_most_the_safe_answer(cx: &mut TestAppContext) {
+    let (_, cx) = window(cx);
+    for answers in [trust(true), permission(), delete()] {
+        let safe = gpui::prompt_focused_answer(&answers);
+        let answer = ask_about("", &answers, cx);
+        cx.simulate_keystrokes("tab tab enter");
+        assert_eq!(*answer.borrow(), safe);
+    }
+}
+
+/// The question's box, the box of its text and how far the text can scroll.
+fn extent(cx: &mut VisualTestContext) -> (Bounds<Pixels>, Bounds<Pixels>, Pixels) {
+    cx.update(|window, cx| {
+        let prompt = drawn_prompt::shown(window).unwrap();
+        let prompt = prompt.read(cx);
+        let (text, more) = prompt.text_extent();
+        (prompt.question_bounds().unwrap(), text, more)
+    })
+}
+
+#[gpui::test]
+fn long_text_wraps_and_scrolls_and_every_answer_stays_in_the_window(cx: &mut TestAppContext) {
+    let (_, cx) = window(cx);
+    let _first = ask_about("Short.", &trust(true), cx);
+    let (short, ..) = extent(cx);
+    cx.simulate_keystrokes("escape");
+
+    // One paragraph wider than the question makes it higher, not wider.
+    let sentence = "Trusting lets its build scripts run programs on this computer. ";
+    let _second = ask_about(&sentence.repeat(6), &trust(true), cx);
+    let (long, text, more) = extent(cx);
+    assert_eq!(long.size.width, short.size.width);
+    assert!(
+        long.size.height > short.size.height + px(60.),
+        "the text wraps: {short:?} {long:?}"
+    );
+    assert!(text.left() > long.left() && text.right() < long.right());
+    assert_eq!(more, px(0.), "all of it is seen");
+    cx.simulate_keystrokes("escape");
+
+    // So does a word or path wider than the question.
+    let _path = ask_about(&"x".repeat(300), &trust(true), cx);
+    let (word, ..) = extent(cx);
+    assert!(word.size.height > short.size.height + px(30.), "{word:?}");
+    cx.simulate_keystrokes("escape");
+
+    // More than the window holds: the text scrolls, the answers stay in sight.
+    let _third = ask_about(&sentence.repeat(200), &trust(true), cx);
+    let (huge, _, more) = extent(cx);
+    assert!(huge.top() > px(0.) && huge.bottom() < px(700.), "{huge:?}");
+    assert!(more > px(100.));
+    cx.update(|window, cx| {
+        let prompt = drawn_prompt::shown(window).unwrap();
+        let prompt = prompt.read(cx);
+        for ix in 0..prompt.answers().len() {
+            let answer = prompt.answer_bounds(ix).unwrap();
+            assert!(answer.bottom() < huge.bottom(), "answer {ix}: {answer:?}");
+        }
+    });
+    let scrolled = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| drawn_prompt::shown(window).unwrap().read(cx).scrolled())
+    };
+    cx.simulate_keystrokes("down");
+    assert!(scrolled(cx) > px(0.), "the arrow keys scroll");
+    for _ in 0..200 {
+        cx.simulate_keystrokes("pagedown");
+    }
+    assert_eq!(scrolled(cx), more, "to the end of the text");
+    assert_eq!(focused(cx).as_deref(), Some("Preview in Safe Mode"));
 }

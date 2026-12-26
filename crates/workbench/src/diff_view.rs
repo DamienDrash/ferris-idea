@@ -702,7 +702,7 @@ impl Render for DiffView {
                     .collect::<Vec<_>>()
             }),
         )
-        .track_scroll(self.scroll.clone())
+        .track_scroll(&self.scroll)
         .flex_1();
         let count = self.starts.len();
         let stepping = self.stepping;

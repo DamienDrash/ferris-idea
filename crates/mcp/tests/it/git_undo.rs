@@ -302,6 +302,30 @@ async fn a_switch_and_a_branch_are_taken_back_by_their_agent() {
     assert!(is_error(&unknown));
 }
 
+/// SPEC-0053 AK-18: an agent amends its own newest unpushed commit with `vcs-write`; a commit of
+/// somebody else, or a pushed one, only with `vcs-history` too.
+#[tokio::test]
+async fn an_amend_of_a_foreign_or_pushed_commit_needs_the_right_to_rewrite() {
+    let (mut client, root) = connect_exact(&[Grant::Write, Grant::VcsWrite], |s, _| s).await;
+    repository(&root);
+    let amend = json!({"message": "better", "paths": [], "amend": true, "dry_run": false});
+    let refused = client.call("git_commit", amend.clone()).await;
+    assert!(
+        error_message(&refused).contains("`vcs-history` right"),
+        "{refused}"
+    );
+    commit(&mut client, &root, "mine\n").await;
+    let done = client.call("git_commit", amend.clone()).await;
+    assert!(!is_error(&done), "{done}");
+    assert_eq!(git(&root, &["log", "-1", "--format=%s"]).trim(), "better");
+    git(&root, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    let refused = client.call("git_commit", amend).await;
+    assert!(
+        error_message(&refused).contains("`vcs-history` right"),
+        "{refused}"
+    );
+}
+
 /// SPEC-0389 behaviour 64: what Git itself carries out for an agent is the agent's own in the
 /// journal, so it takes it back itself: a stash with `vcs-write`, a merge not without `vcs-history`.
 #[tokio::test]

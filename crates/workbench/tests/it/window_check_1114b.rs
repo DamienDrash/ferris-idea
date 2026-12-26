@@ -115,7 +115,7 @@ fn find_action_acts_on_the_tool_window_that_had_the_focus(cx: &mut TestAppContex
                     b.commit_view().map(|v| v.read(cx).focus_handle(cx))
                 })
                 .expect("the Commit window has its view");
-            cx.update(|window, _| window.focus(&list));
+            cx.update(|window, cx| window.focus(&list, cx));
             cx.run_until_parked();
         }
         let had = cx.update(|window, cx| window.focused(cx));

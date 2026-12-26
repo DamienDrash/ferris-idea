@@ -19,3 +19,8 @@ settings-appearance-language-system = 跟随系统（{ $name }）
 settings-appearance-language-share = { $name } · 已翻译 { $share }%
 settings-appearance-language-review = { $name } · 已翻译 { $share }%，待审校
 settings-appearance-language-override = 环境变量 FERRIS_IDEA_LANG 设置为 { $value }，将代替此设置生效
+
+## The frame of the dialog (SPEC-0388 behaviours 1, 1a).
+
+settings-close = 关闭
+settings-close-first = 请先关闭设置

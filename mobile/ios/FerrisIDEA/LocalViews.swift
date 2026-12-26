@@ -56,9 +56,13 @@ extension AppModel {
 struct LocalProjectsSection: View {
     @EnvironmentObject private var model: AppModel
     @State private var name = ""
+    @State private var cloning = false
 
     var body: some View {
         Section("On this iPhone") {
+            Button("Clone a repository") { cloning = true }
+                .accessibilityIdentifier("clone")
+                .sheet(isPresented: $cloning) { CloneSheet() }
             ForEach(model.phoneProjects, id: \.self) { project in
                 Button {
                     Task { await model.openLocal(project) }
@@ -98,6 +102,7 @@ struct LocalProjectView: View {
             switch tool {
             case .search: LocalSearchView(project: project)
             case .run: LocalRunView()
+            case .commit: LocalGitView(project: project)
             default: LocalFolderView(project: project, name: name, path: "")
             }
         }
@@ -134,7 +139,12 @@ struct LocalFolderView: View {
 
     var body: some View {
         PanelList {
-            ErrorRow()
+            HStack(spacing: 8) {
+                Icon("search", size: 16)
+                TextField("Find a file by name", text: $query)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .accessibilityIdentifier("find-file")
+            }
             if let found, !query.isEmpty {
                 ForEach(found.files, id: \.path) { file in
                     OpenRow(path: file.path) { EntryLabel(name: file.path) }
@@ -144,20 +154,16 @@ struct LocalFolderView: View {
                 ForEach(entries, id: \.path) { entry in row(entry) }
             }
         }
-        .navigationTitle(path.isEmpty ? "Project" : path)
-        .searchable(text: $query, prompt: "Find a file by name")
         .onChange(of: query) { _, now in Task { await find(now) } }
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Button("New file") { start(.newFile) }
-                    Button("New folder") { start(.newFolder) }
-                    Button("New database") { start(.newDatabase) }
-                } label: {
-                    Icon("add")
-                }
-                .accessibilityLabel("New")
+        .toolPage(path.isEmpty ? "Project" : path) {
+            Menu {
+                Button("New file") { start(.newFile) }
+                Button("New folder") { start(.newFolder) }
+                Button("New database") { start(.newDatabase) }
+            } label: {
+                Icon("add").button()
             }
+            .accessibilityLabel("New")
         }
         .alert(title, isPresented: asking) {
             TextField("Name", text: $answer)
@@ -299,7 +305,6 @@ struct LocalSearchView: View {
 
     var body: some View {
         PanelList {
-            ErrorRow()
             Section {
                 TextField("Text to find", text: $query)
                     .textInputAutocapitalization(.never)
@@ -325,15 +330,18 @@ struct LocalSearchView: View {
                 if let note = result.notSearched { Text(note).font(.caption) }
                 if !result.files.isEmpty {
                     Section("Replace in these \(result.files.count) files") {
-                        TextField("Replace with", text: $replacement)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        Button("Replace all") { confirming = true }
+                        // In one row, so that both stand above the keyboard.
+                        HStack {
+                            TextField("Replace with", text: $replacement)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                            Button("Replace all") { confirming = true }.buttonStyle(PanelButton())
+                        }
                     }
                 }
             }
         }
-        .navigationTitle("Search")
+        .toolPage("Search")
         .confirmationDialog(
             "Replace in \(result?.files.count ?? 0) files?", isPresented: $confirming,
             titleVisibility: .visible
@@ -381,6 +389,6 @@ struct LocalRunView: View {
             )
             Button("Choose a paired computer") { model.closeLocal() }
         }
-        .navigationTitle("Run")
+        .toolPage("Run")
     }
 }

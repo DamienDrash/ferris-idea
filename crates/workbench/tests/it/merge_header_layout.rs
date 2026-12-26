@@ -63,13 +63,13 @@ impl Render for Host {
         div()
             .size_full()
             .child(self.0.clone())
-            .children(semantics::frame_end())
+            .children(semantics::frame_end(false))
     }
 }
 
 fn draw(cx: &mut VisualTestContext) {
     cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
 }
 
 /// The node `id`: its bounds unclipped (x, y, width, height) and whether it is wholly in view.
@@ -148,11 +148,12 @@ fn header_keeps_tabs_whole_and_the_note_on_one_line(cx: &mut TestAppContext) {
         let ((x, y, w, h), _) = shown("merge-file-0", cx).expect("the first tab");
         let at = point(px(x + w / 2.), px(y + h / 2.));
         cx.simulate_mouse_move(at, None, Modifiers::none());
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position: at,
             delta: gpui::ScrollDelta::Pixels(point(px(-400.), px(0.))),
             modifiers: Modifiers::none(),
             touch_phase: gpui::TouchPhase::Moved,
+            source: Default::default(),
         });
         draw(cx);
     }

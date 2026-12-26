@@ -82,7 +82,9 @@ FERRIS_IDEA_SELFTEST_SKIP=debuggers ferris-idea ui --selftest     # everything b
   unknown name ends the run before the window opens and lists the names. Many groups build on
   what earlier groups left in the folder or the window, so a group that passes in a full run can
   fail when it runs alone; the names listed as meta groups and `mouse`, `tabs`, `tooltips`,
-  `build-tools` and `containers` run alone.
+  `build-tools` and `containers` run alone. In a run with `ONLY`, a group is given up after five
+  failed steps; the result names it as failed, so such a run is never green. `sql-console` needs
+  `database` in the list; without it the run ends before the window opens and says so.
 - Each group left out by `SKIP` prints `<name> steps skipped: FERRIS_IDEA_SELFTEST_SKIP` on stderr,
   and the result line names it under `skipped`. A run with skipped groups is not a full run.
 - The meta group **`debuggers`** is every group that starts a debug adapter (lldb-dap, debugpy,

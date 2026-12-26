@@ -5,6 +5,8 @@
 
 use ferris_idea_core::file_ops::NewKind;
 
+use crate::semantics::{Effect, Reserved};
+
 pub use crate::blame_model::{ANNOTATE, CLOSE_ANNOTATIONS, COPY_REVISION, SHOW_IN_GIT_LOG};
 
 /// A mouse button as the toolkit reports it.
@@ -50,6 +52,60 @@ pub struct MenuItem {
     pub enabled: bool,
     /// A switch that is on: shown with a check mark.
     pub checked: bool,
+}
+
+/// What choosing `action` in the menu of `place` does, for the UI driver (`SPEC-0319` behaviour
+/// 35): its effects, `None` when nobody declared them (no external client may choose it then), and
+/// whether it is reserved for the person. The place counts: the database tree's items have ids that
+/// mean something harmless elsewhere (Properties is `EditSource`).
+pub fn item_effects(
+    place: crate::workbench_view::MenuPlace,
+    action: &str,
+) -> (Option<Vec<Effect>>, Option<Reserved>) {
+    use crate::workbench_view::MenuPlace;
+    use ferris_idea_uidriver::security::{effects_of_action, reserved_action};
+    let reserved = match place {
+        MenuPlace::Database => Some(Reserved::Database),
+        // They hand the text of a terminal or a program to an AI in the person's name.
+        MenuPlace::Terminal | MenuPlace::Run => Some(Reserved::Decision),
+        _ => match action {
+            SQL_EXPLAIN | SQL_EXPLAIN_ANALYZE => Some(Reserved::Database),
+            COMPARE_CLIPBOARD => Some(Reserved::Clipboard),
+            SEND_TO_CLAUDE_CODE => Some(Reserved::Decision),
+            _ => reserved_action(action),
+        },
+    };
+    if reserved.is_some() {
+        return (None, reserved);
+    }
+    let effect = match place {
+        MenuPlace::Debug(_) | MenuPlace::SmartStep => Effect::Debug,
+        MenuPlace::BuildTools => Effect::Run,
+        _ => match action {
+            _ if action.starts_with("FerrisIDEA.New.") => Effect::Write,
+            "ChangeSignature" | "IntroduceConstant" => Effect::Write,
+            VCS_COMMIT_FILE => Effect::VcsWrite,
+            REVEAL | OPEN_IN_TERMINAL => Effect::Run,
+            HTTP_RUN_ALL => Effect::Http,
+            "Debugger.AddToWatch" => Effect::Debug,
+            COPY_RELATIVE_PATH
+            | COPY_FILE_NAME
+            | SHOW_HISTORY
+            | COLUMN_MODE
+            | VCS_FILE_HISTORY
+            | VCS_SHOW_DIFF
+            | VCS_COMPARE_BRANCH
+            | OPEN_TAB_IN_NEW_WINDOW
+            | ANNOTATE
+            | CLOSE_ANNOTATIONS
+            | COPY_REVISION
+            | SHOW_IN_GIT_LOG
+            | "InspectCode"
+            | crate::line_authors_model::LINE_AUTHORS => Effect::None,
+            _ => return (effects_of_action(action), None),
+        },
+    };
+    (Some(vec![effect]), None)
 }
 
 fn item(label: impl Into<String>, action: impl Into<String>, enabled: bool) -> MenuEntry {
@@ -619,6 +675,12 @@ pub enum DbTarget {
     Nothing,
     /// A connection.
     Connection,
+    /// A non-relational store (`SPEC-0310` v5 behaviour 10).
+    Store,
+    /// A database, collection, key or other row under a store.
+    StorePart,
+    /// A collection, a view or a key, which opens (`SPEC-0310` behaviour 15).
+    StoreData,
     /// A schema or a folder of objects.
     Folder,
     /// A table or view.
@@ -633,6 +695,22 @@ pub enum DbTarget {
 
 /// Open the connection dialog for a new data source.
 pub const DB_NEW_SOURCE: &str = "FerrisIDEA.Database.NewDataSource";
+/// Add the clicked database file as a data source (`SPEC-0108` v17 behaviour 29).
+pub const DB_FROM_FILE: &str = "FerrisIDEA.Database.NewFromFile";
+
+/// The project tree's menu gets Add as Data Source… first on a database file.
+pub fn with_database_file_entry(mut menu: Vec<MenuEntry>, database: bool) -> Vec<MenuEntry> {
+    if database {
+        menu.splice(
+            0..0,
+            [
+                item("Add as Data Source…", DB_FROM_FILE, true),
+                MenuEntry::Separator,
+            ],
+        );
+    }
+    menu
+}
 /// Open a query console on the selected data source.
 pub const DB_CONSOLE: &str = "Console.Open";
 /// Jump to the query console of the selected data source.
@@ -726,6 +804,12 @@ pub fn with_http_entries(mut menu: Vec<MenuEntry>, request_file: bool) -> Vec<Me
 /// The menu of the database tree (behaviour 15).
 pub fn database_menu(t: DbTarget) -> Vec<MenuEntry> {
     let any = t != DbTarget::Nothing;
+    // What works on tables and SQL has no meaning for a store.
+    let store = matches!(
+        t,
+        DbTarget::Store | DbTarget::StorePart | DbTarget::StoreData
+    );
+    let sql = any && !store;
     vec![
         sub(
             "New",
@@ -738,13 +822,13 @@ pub fn database_menu(t: DbTarget) -> Vec<MenuEntry> {
         MenuEntry::Separator,
         item("Refresh", DB_REFRESH, any),
         item(
-            if t == DbTarget::Table {
-                "Edit Data"
-            } else {
-                "Properties"
+            match t {
+                DbTarget::Table => "Edit Data",
+                DbTarget::StoreData => "Open",
+                _ => "Properties",
             },
             DB_PROPERTIES,
-            matches!(t, DbTarget::Connection | DbTarget::Table),
+            store || matches!(t, DbTarget::Connection | DbTarget::Table),
         ),
         item(
             "Show DDL",
@@ -759,9 +843,13 @@ pub fn database_menu(t: DbTarget) -> Vec<MenuEntry> {
             matches!(t, DbTarget::Table | DbTarget::Column | DbTarget::Object),
         ),
         item("Change Column Type…", DB_CHANGE_TYPE, t == DbTarget::Column),
-        item("Delete…", DB_DELETE, t == DbTarget::Connection),
+        item(
+            "Delete…",
+            DB_DELETE,
+            matches!(t, DbTarget::Connection | DbTarget::Store),
+        ),
         MenuEntry::Separator,
-        item("Compare Schemas…", DB_COMPARE, any),
+        item("Compare Schemas…", DB_COMPARE, sql),
         item("Compare With…", DB_COMPARE_OBJECTS, t == DbTarget::Table),
         item(
             "Diagrams › Show Diagram",
@@ -781,6 +869,8 @@ pub const AI_ATTACH_COMMAND: &str = "FerrisIDEA.AiAttachTerminalCommand";
 pub const AI_ATTACH_LINES: &str = "FerrisIDEA.AiAttachTerminalLines";
 /// Share the terminal tab with the chat, or stop (`SPEC-0313` behaviour 5).
 pub const AI_SHARE_TERMINAL: &str = "FerrisIDEA.AiShareTerminal";
+/// Who in the room may watch the terminal or type into it (`SPEC-0323` v29 behaviour 114).
+pub const SHARE_TERMINAL_IN_ROOM: &str = "Terminal.ShareInRoom";
 /// Explain the Run console's output with AI.
 pub const AI_EXPLAIN_RUN: &str = "FerrisIDEA.AiExplainRun";
 /// Attach the Run console's output to the chat (`SPEC-0313` behaviour 3).
@@ -807,6 +897,8 @@ pub struct TerminalTarget {
     pub ai: bool,
     /// Lines "Last n Lines" takes.
     pub lines: usize,
+    /// The window is in a project's room.
+    pub room: bool,
 }
 
 /// The menu of a terminal tab: Explain with AI, Attach to Chat, sharing (`SPEC-0313`). Without
@@ -818,7 +910,7 @@ pub fn terminal_menu(t: TerminalTarget) -> Vec<MenuEntry> {
         attach.push(item("Last Command", AI_ATTACH_COMMAND, t.ai));
     }
     attach.push(item(lines, AI_ATTACH_LINES, t.ai));
-    vec![
+    let mut out = vec![
         item("Explain with AI", AI_EXPLAIN_TERMINAL, t.ai),
         sub("Attach to Chat", attach),
         MenuEntry::Separator,
@@ -831,7 +923,15 @@ pub fn terminal_menu(t: TerminalTarget) -> Vec<MenuEntry> {
             AI_SHARE_TERMINAL,
             t.ai || t.shared,
         ),
-    ]
+    ];
+    if t.room {
+        out.push(item(
+            "Share Terminal in Room…",
+            SHARE_TERMINAL_IN_ROOM,
+            true,
+        ));
+    }
+    out
 }
 
 /// What the Run tool window's context menu acts on (`SPEC-0313` behaviours 3, 4).
@@ -1266,6 +1366,7 @@ mod tests {
             shared: false,
             ai: true,
             lines: 200,
+            room: false,
         };
         let labels = |e: &[MenuEntry]| {
             flatten(e)
@@ -1292,6 +1393,13 @@ mod tests {
         assert!(find(&no_marks, "Stop Sharing with Chat").is_some_and(|i| i.enabled));
         let off = terminal_menu(TerminalTarget { ai: false, ..on });
         assert!(flatten(&off).iter().all(|i| !i.enabled));
+        // Sharing with the room does not need the assistant (SPEC-0323 behaviour 114).
+        let room = terminal_menu(TerminalTarget {
+            ai: false,
+            room: true,
+            ..on
+        });
+        assert!(find(&room, "Share Terminal in Room…").is_some_and(|i| i.enabled));
         let run = run_menu(RunTarget {
             output: true,
             failed_test: true,
@@ -1732,6 +1840,24 @@ mod tests {
             assert!(find(&conn, label).is_some_and(|i| i.enabled), "{label}");
         }
         assert!(!find(&conn, "Rename…").unwrap().enabled);
+        // SPEC-0310 v5 behaviour 10, v6 behaviour 11.
+        for (target, removable) in [(DbTarget::Store, true), (DbTarget::StorePart, false)] {
+            let store = database_menu(target);
+            for (label, on) in [
+                ("Properties", true),
+                ("Refresh", true),
+                ("Copy", true),
+                ("New › Query Console", true),
+                ("Rename…", false),
+                ("Delete…", removable),
+            ] {
+                assert_eq!(find(&store, label).unwrap().enabled, on, "{label}");
+            }
+        }
+        // SPEC-0310 v7 behaviour 15.
+        let key = database_menu(DbTarget::StoreData);
+        assert!(find(&key, "Open").unwrap().enabled);
+        assert!(!find(&key, "Delete…").unwrap().enabled);
         let table = database_menu(DbTarget::Table);
         assert!(find(&table, "Edit Data").unwrap().enabled);
         // SPEC-0089 v5 AK-10: Show DDL on tables and views only.

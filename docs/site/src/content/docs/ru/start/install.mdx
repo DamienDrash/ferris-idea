@@ -1,6 +1,7 @@
 ---
 # translation-of: docs/site/src/content/docs/start/install.mdx blob: b2327226d12ddbd7bdb622658c6d1ae160cfa585 review: needed
 title: Установка Ferris IDEA
+seoTitle: "Установка Ferris IDEA на macOS или Linux"
 description: Установи подписанное приложение для macOS, пакеты для Linux или MCP-сервер без окна в контейнере и проверь то, что скачал.
 sidebar:
   order: 1
@@ -16,9 +17,11 @@ Ferris IDEA не нужны учётная запись, лицензионны�
 | Платформа | Что ты получаешь | Статус |
 |---|---|---|
 | macOS на Apple Silicon | окно и команду `ferris-idea`, подписанные и нотаризованные | <Status is="works" /> |
+| iPhone, iOS 17+ | мобильное приложение как неподписанный IPA, который вы подписываете сами, или сборка из исходников, с v1.16.0; проверено только в симуляторе | <Status is="experimental" /> |
 | Linux x86_64 и aarch64 | AppImage, Debian-пакет или переносимый архив; окно проверено только на macOS | <Status is="works" /> |
 | Контейнер (Linux x86_64 и aarch64) | MCP-сервер без окна для подключённой папки | <Status is="works" /> |
-| Windows | сборки для Windows, которую можно было бы упаковать, пока нет | <Status is="planned" /> |
+| Android 9 или новее, arm64 | мобильное приложение в виде APK, с v1.16.0; запускалось только в эмуляторе | <Status is="experimental" /> |
+| Windows 11 x64 | неподписанная предварительная версия в ZIP, с v1.16.0; опробована только в виртуальных машинах; без установщика | <Status is="experimental" /> |
 
 ## Установка
 
@@ -64,6 +67,24 @@ macOS проверяет его при открытии. В именах фай�
 />
 
 Ответ называет версию и стадию, например `ferris-idea 1.6.0 (stable)`.
+
+## iPhone
+
+Приложению для iPhone нужна iOS 17 или новее, в App Store его нет. С v1.16.0 релиз содержит его как `ferris-idea-<version>-ios-unsigned.ipa` с файлом `.sha256`. **В таком виде iPhone этот файл не установит:** он не подписан, и сначала его нужно подписать своей учётной записью Apple. Установка этого файла на iPhone не проверялась.
+
+**Сборка и установка через Xcode** (путь Apple для бесплатной учётной записи) на Mac с Xcode, XcodeGen, Rust и Python 3:
+
+```sh
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+scripts/build-mobile.sh ios
+(cd mobile/ios && xcodegen)
+```
+
+Откройте `mobile/ios/FerrisIDEA.xcodeproj`, у цели `FerrisIDEAMobile` в **Signing & Capabilities** включите автоматическую подпись, выберите свою команду и собственный идентификатор пакета (идентификатор проекта занят), выберите свой iPhone и нажмите **Run**. Если Xcode сообщает о конфликте подписи, задайте в **Build Settings** для **Code Signing Identity** значение `Apple Development`. На iPhone включите [режим разработчика](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device).
+
+**Ограничения бесплатной учётной записи** ([по данным Apple](https://developer.apple.com/support/compare-memberships/), прочитано 2026-12-26): подпись действует 7 дней; не более 3 приложений, 3 устройств и 10 идентификаторов приложений, которые истекают через 7 дней.
+
+**Подписать файл релиза самому** участники Apple Developer Program могут через `codesign` со своим профилем. Сторонние инструменты запрашивают вход Apple и получают доступ к вашей учётной записи. Проект не рекомендует ни один из них и не связан ни с одним.
 
 ## Сборка из исходников
 

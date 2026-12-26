@@ -87,7 +87,7 @@ impl SettingsView {
             None => return,
         }
         self.after_query(cx);
-        window.focus(&self.focus);
+        window.focus(&self.focus, cx);
         cx.notify();
     }
 
@@ -104,7 +104,8 @@ impl SettingsView {
             };
             let on = i == self.selected && self.key_zone() == super::key_zones::KeyZone::Page;
             crate::metrics::button(("settings-miss", i), label.clone(), false)
-                .when(on, |d| d.border_color(c(p.focus)))
+                .relative()
+                .when(on, |d| d.child(super::key_zones::focus_outline()))
                 .semantics(
                     Semantics::new(Role::Button)
                         .name(label)

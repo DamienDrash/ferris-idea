@@ -448,8 +448,10 @@ impl WorkbenchView {
         self.plugins.len()
     }
 
-    /// Loads plugins from `dir` instead of the user's plugins folder (self-test).
+    /// Loads plugins from `dir` instead of the user's plugins folder (self-test); which of their
+    /// commands always run is kept there too, never in the user's file.
     pub fn set_plugins_dir(&mut self, dir: PathBuf) {
+        self.plugin_run_file = Some(dir.join("plugin-run-permissions.toml"));
         self.plugins_dir = Some(dir);
     }
 
@@ -497,11 +499,7 @@ impl WorkbenchView {
             refusal,
         );
         let title = action.title.clone();
-        // "Cancel" first: it is the default, and Escape.
-        let buttons = [
-            gpui::PromptButton::cancel(question.buttons[0]),
-            gpui::PromptButton::new(question.buttons[1]),
-        ];
+        let buttons = guard_buttons(question.buttons);
         let reply = window.prompt(
             gpui::PromptLevel::Warning,
             &question.message,
@@ -1267,5 +1265,29 @@ impl WorkbenchView {
         })
         .detach();
         true
+    }
+}
+
+/// The guarded action's buttons: Cancel first, so it is the default (Return), Escape's answer and
+/// the focused one (Space); only a deliberate choice runs the action (`SPEC-0281` v3 behaviour 8).
+fn guard_buttons([cancel, run]: [&'static str; 2]) -> [gpui::PromptButton; 2] {
+    [
+        gpui::PromptButton::cancel(cancel),
+        gpui::PromptButton::new(run),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `SPEC-0281` v3 behaviour 8, AK-7: Space and Return cancel a plugin's guarded action.
+    #[test]
+    fn the_guard_question_focuses_cancel() {
+        let buttons = guard_buttons(["Cancel", "Run on This File"]);
+        assert_eq!(gpui::prompt_focused_answer(&buttons), Some(0));
+        let cancels = |b: &gpui::PromptButton| matches!(b, gpui::PromptButton::Cancel(_));
+        assert!(cancels(&buttons[0]) && !cancels(&buttons[1]));
+        assert_eq!(buttons[1].label().as_ref(), "Run on This File");
     }
 }

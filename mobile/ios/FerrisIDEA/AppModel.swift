@@ -22,6 +22,20 @@ final class AppModel: ObservableObject {
     @Published var connected = true
     /// How long the host's last call took, in milliseconds (SPEC-0382 behaviour 5).
     @Published var latency: Int?
+    /// Counts the times the host was reached again; what an order's end was is asked then.
+    @Published private(set) var reconnects = 0
+
+    /// The host refused this device at the last attempt; connecting again by itself is no use.
+    private(set) var refused = false
+
+    /// A new connection can help only when a project's connection is gone (SPEC-0326 behaviour 83).
+    var offersReconnect: Bool {
+        if case .project = screen { !connected } else { false }
+    }
+
+    func shows(_ project: RemoteProject) -> Bool {
+        if case .project(let now) = screen { now === project } else { false }
+    }
 
     let core = MobileCore(vault: KeychainVault(), deviceName: UIDevice.current.name)
 
@@ -60,10 +74,19 @@ final class AppModel: ObservableObject {
             if case .project = screen {
                 latency = Int((ContinuousClock.now - start) / .milliseconds(1))
                 connected = true
+                refused = false
             }
             return value
         } catch {
-            if case MobileError.Disconnected = error { connected = false }
+            switch error {
+            case MobileError.Disconnected: connected = false
+            case MobileError.Refused, MobileError.ChangedKey, MobileError.NotPaired:
+                connected = false
+                refused = true
+            // The host's own words: it was reached.
+            case MobileError.Remote, MobileError.NotGranted: connected = true
+            default: break
+            }
             self.error = describe(error)
             return nil
         }
@@ -97,6 +120,8 @@ final class AppModel: ObservableObject {
         }
         refreshHosts()
         await open(address: pairing.address())
+        // The host was lost before the project opened: the digits are confirmed, and the start page says why.
+        if case .digits = screen { screen = .pair }
     }
 
     func decline(_ pairing: PairingInProgress) {
@@ -110,6 +135,7 @@ final class AppModel: ObservableObject {
         guard let project = await run({ try core.openProject(address: address, folder: "") })
         else { return }
         refreshHosts()
+        connected = true
         screen = .project(project)
     }
 
@@ -124,6 +150,7 @@ final class AppModel: ObservableObject {
         guard case .project(let project) = screen else { return }
         guard let done = await run({ try project.reconnect() }) else { return }
         connected = true
+        reconnects += 1
         switch done {
         case .alive, .resumed: break
         case .reopened(_, let kept):

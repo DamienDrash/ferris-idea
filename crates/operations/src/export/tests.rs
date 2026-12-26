@@ -2,6 +2,77 @@ use std::os::unix::fs::PermissionsExt;
 
 use super::*;
 
+/// A data folder without a room: nothing is asked for one.
+struct NoRooms;
+
+impl Rooms for NoRooms {
+    fn files(&self, dir: &Path) -> io::Result<Vec<String>> {
+        panic!("{} is no room", dir.display())
+    }
+    fn read(&self, dir: &Path, _: &str) -> io::Result<Vec<u8>> {
+        panic!("{} is no room", dir.display())
+    }
+}
+
+/// Rooms whose files on the disk are not what they hold; the one of `f`s cannot be opened.
+struct Opened;
+
+impl Rooms for Opened {
+    fn files(&self, dir: &Path) -> io::Result<Vec<String>> {
+        match dir.ends_with("f".repeat(32)) {
+            true => Err(io::Error::other("no key")),
+            false => Ok(["blobs/ab", "journal.jsonl", "room.json"]
+                .map(String::from)
+                .into()),
+        }
+    }
+    fn read(&self, _: &Path, file: &str) -> io::Result<Vec<u8>> {
+        Ok(format!("clear {file}").into())
+    }
+}
+
+/// SPEC-0386 AK-33: sealed rooms are in the archive in the clear, a room that cannot be opened is
+/// named and holds nothing else back.
+#[test]
+fn sealed_rooms_are_exported_in_the_clear() {
+    let data = data_folder();
+    for (place, c) in [("rooms", "a"), ("audit/rooms", "b"), ("rooms", "f")] {
+        let dir = data.path().join(place).join(c.repeat(32));
+        fs::create_dir_all(dir.join("kept")).expect("mkdir");
+        fs::write(dir.join("room.json"), "FIAR sealed").expect("write");
+        fs::write(dir.join("kept/x"), "FIAR sealed").expect("write");
+    }
+    // Sealed with the keys of this server alone.
+    fs::create_dir_all(data.path().join("identity")).expect("mkdir");
+    fs::write(data.path().join("identity/people.bin"), "sealed people").expect("write");
+    let out_dir = tempfile::tempdir().expect("tempdir");
+    let out = out_dir.path().join("acme.tar");
+    let m = export(data.path(), "acme", "1.13.0", 0, &out, &Opened).expect("export");
+    assert_eq!(verify(&out).expect("verify"), m);
+    let target = tempfile::tempdir().expect("tempdir");
+    let target = target.path();
+    import(&out, target).expect("import");
+    for (place, c) in [("rooms", "a"), ("audit/rooms", "b")] {
+        let dir = target.join(place).join(c.repeat(32));
+        for file in ["blobs/ab", "journal.jsonl", "room.json"] {
+            let text = fs::read_to_string(dir.join(file)).expect("read");
+            assert_eq!(text, format!("clear {file}"));
+        }
+        assert!(!dir.join("kept").exists());
+    }
+    assert!(
+        !fs::read(&out)
+            .expect("read")
+            .windows(4)
+            .any(|w| w == b"FIAR")
+    );
+    // The new server starts with keys and people of its own; the old ones are kept beside.
+    assert!(!target.join("identity").exists());
+    assert!(target.join("identity-imported/people.bin").exists());
+    let lost = m.excluded.iter().find(|x| x.path.contains("ffff"));
+    assert!(lost.expect("named").reason.contains("no key"));
+}
+
 fn data_folder() -> tempfile::TempDir {
     let d = tempfile::tempdir().expect("tempdir");
     let p = d.path();
@@ -21,6 +92,9 @@ fn data_folder() -> tempfile::TempDir {
     // The key file of identity and audit (SPEC-0385 behaviour 40 v2).
     fs::create_dir_all(p.join("identity-keys")).expect("mkdir");
     fs::write(p.join("identity-keys/kek-1"), "do-not-export").expect("write");
+    // What only this server is (behaviours 71 and 72): with its id another one would clear its engine.
+    fs::create_dir_all(p.join("runtime")).expect("mkdir");
+    fs::write(p.join("runtime/server-id"), "do-not-export").expect("write");
     d
 }
 
@@ -34,7 +108,7 @@ fn an_export_holds_everything_but_secrets_with_the_manifest_first() {
     let data = data_folder();
     let out_dir = tempfile::tempdir().expect("tempdir");
     let out = out_dir.path().join("acme.tar");
-    let m = export(data.path(), "acme", "1.13.0", 1_798_000_000, &out).expect("export");
+    let m = export(data.path(), "acme", "1.13.0", 1_798_000_000, &out, &NoRooms).expect("export");
     assert_eq!(m.created, "2026-12-23T04:26:40Z");
     assert_eq!(
         paths(&m),
@@ -72,6 +146,7 @@ fn an_export_holds_everything_but_secrets_with_the_manifest_first() {
         [
             ("identity-keys", "secret"),
             ("projects/shop/passwd", "outside link"),
+            ("runtime", "this server's own"),
             ("secrets", "secret")
         ]
     );
@@ -93,7 +168,8 @@ fn an_export_holds_everything_but_secrets_with_the_manifest_first() {
         .expect("entry");
     assert_eq!(first.path_bytes().as_ref(), MANIFEST.as_bytes());
     assert_eq!(verify(&out).expect("verifies"), m);
-    let again = export(data.path(), "acme", "1.13.0", 0, &out).expect_err("never overwrites");
+    let again =
+        export(data.path(), "acme", "1.13.0", 0, &out, &NoRooms).expect_err("never overwrites");
     assert!(matches!(again, ExportError::Io(e) if e.kind() == io::ErrorKind::AlreadyExists));
 }
 
@@ -103,7 +179,7 @@ fn an_import_reproduces_the_folder_and_needs_an_empty_one() {
     let data = data_folder();
     let out_dir = tempfile::tempdir().expect("tempdir");
     let out = out_dir.path().join("acme.tar");
-    export(data.path(), "acme", "1.13.0", 0, &out).expect("export");
+    export(data.path(), "acme", "1.13.0", 0, &out, &NoRooms).expect("export");
     let target = tempfile::tempdir().expect("tempdir");
     import(&out, target.path()).expect("import");
     let t = target.path();
@@ -273,7 +349,7 @@ fn a_folder_swapped_for_a_link_never_brings_outside_files_into_an_export() {
     }
     std::os::unix::fs::symlink(&outside, project.join("link")).expect("link");
     let mv = |a: &str, b: &str| fs::rename(project.join(a), project.join(b)).expect("swap");
-    let run = || export(data.path(), "acme", "1.13.0", 1_798_000_000, &out);
+    let run = || export(data.path(), "acme", "1.13.0", 1_798_000_000, &out, &NoRooms);
     let begun = std::time::Instant::now();
     run().expect("an export nobody disturbs");
     let whole = begun.elapsed();

@@ -35,7 +35,7 @@ locators: role=button[name=\"Commit\"], id=project-tree >> role=treeitem[name~=\
 
 /// How a run ended.
 #[derive(Debug)]
-enum Failure {
+pub(crate) enum Failure {
     /// A usage error (2).
     Usage(String),
     /// A failed assertion or action (1).
@@ -158,7 +158,7 @@ fn save_png(file: &Path, images: &[(String, String)]) -> Result<(), Failure> {
 }
 
 /// The tool and arguments of a verb.
-fn call_of(verb: &str, rest: &[String]) -> Result<(&'static str, Value), Failure> {
+pub(crate) fn call_of(verb: &str, rest: &[String]) -> Result<(&'static str, Value), Failure> {
     let usage = || Failure::Usage(USAGE.into());
     let mut positional: Vec<&str> = Vec::new();
     let mut flags: std::collections::BTreeMap<&str, Option<&str>> =
@@ -474,12 +474,14 @@ fn connect(options: &Options) -> Result<ferris_idea_mcp::client::Client, Failure
         .map_err(Failure::Unavailable)
 }
 
+/// `result` as `--json` prints it.
+pub(crate) fn as_json(result: &Value) -> String {
+    serde_json::to_string_pretty(result).unwrap_or_default()
+}
+
 fn print(json_out: bool, verb: &str, result: &Value) {
     if json_out {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(result).unwrap_or_default()
-        );
+        println!("{}", as_json(result));
         return;
     }
     let element = |e: &Value| -> String {

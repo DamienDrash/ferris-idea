@@ -29,6 +29,7 @@ welcome-recent-no-match = No matching projects.
 welcome-recent-missing = missing
 welcome-remove = Remove
 welcome-remove-from-list = Remove from list
+welcome-keys-hint = Tab moves between the controls, ↑ and ↓ choose a project, Enter opens it. { $open } opens a folder.
 
 ## Notes under the list. $error is the system's own message and stays as it is.
 

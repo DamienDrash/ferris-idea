@@ -237,7 +237,7 @@ fn a_rotation_keeps_the_log_verifiable() {
     let f = Fixture::new();
     let log = f.log();
     f.fill(&log, 0, 4, 2);
-    assert_eq!(at_rest::rotate(&f.keys, &f.path()).unwrap(), 2);
+    assert_eq!(at_rest::rotate(&f.keys, &f.path(), &[]).unwrap(), 2);
     assert!(f.verify().intact);
     f.fill(&log, 4, 2, 2);
     assert!(f.verify().intact);

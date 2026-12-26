@@ -1463,7 +1463,7 @@ impl Render for RemoteView {
                     .child(
                         div()
                             .min_w_0()
-                            .flex_shrink()
+                            .flex_shrink_1()
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
@@ -1521,7 +1521,7 @@ impl Render for RemoteView {
                             // Ferris IDEA's backend on the host (SPEC-0158 behaviour 4).
                             Some((name, folder)) => div()
                                 .min_w_0()
-                                .flex_shrink()
+                                .flex_shrink_1()
                                 .overflow_hidden()
                                 .whitespace_nowrap()
                                 .text_ellipsis()
@@ -1540,7 +1540,7 @@ impl Render for RemoteView {
                     .child(
                         div()
                             .min_w_0()
-                            .flex_shrink()
+                            .flex_shrink_1()
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
@@ -1785,7 +1785,7 @@ pub fn expand<T: 'static>(
         .spawn(async move { remote.list(&path) });
     cx.spawn(async move |_, cx| {
         let result = task.await;
-        let _ = view.update(cx, |v, cx| match result {
+        view.update(cx, |v, cx| match result {
             Ok(entries) => v.show_children(folder, entries, cx),
             Err(e) => v.show_children_error(folder, e.to_string(), cx),
         });

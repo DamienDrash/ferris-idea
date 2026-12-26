@@ -122,7 +122,7 @@ impl SettingsView {
             }
         });
         self.read_info(cx);
-        window.focus(&self.focus);
+        window.focus(&self.focus, cx);
         cx.notify();
     }
 
@@ -136,7 +136,7 @@ impl SettingsView {
                 div()
                     .pl(px(30.))
                     .text_xs()
-                    .text_color(c(if on { p.error_text } else { p.ui_dim }))
+                    .text_color(c(if on { p.error_text } else { p.ui_muted }))
                     .relative()
                     .semantics(
                         Semantics::new(Role::Label)
@@ -184,12 +184,12 @@ impl SettingsView {
             ))
             .child(div().h(px(8.)))
             .child(div().child(hit_label("Feature registries", &self.query, p)))
-            .child(div().text_xs().text_color(c(p.ui_dim)).child(
+            .child(div().text_xs().text_color(c(p.ui_muted)).child(
                 "A feature is installed only when its registry path is listed here and its digest is pinned. \
                  Delete removes the selected entry.",
             ))
             .when(registries.is_empty(), |d| {
-                d.child(div().py_1().text_color(c(p.ui_dim)).child("No registries: every feature is refused."))
+                d.child(div().py_1().text_color(c(p.ui_muted)).child("No registries: every feature is refused."))
             })
             .children(registries.iter().enumerate().map(|(i, r)| {
                 let row = SWITCH_ROWS + i;
@@ -213,7 +213,7 @@ impl SettingsView {
                             .action(AxAction::Click),
                     ))
                     .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
-                        this.give_page_keys(row, window);
+                        this.give_page_keys(row, window, cx);
                         cx.notify();
                     }))
             }))
@@ -262,7 +262,7 @@ impl SettingsView {
             .children(self.info.iter().map(|(text, problem)| {
                 div()
                     .text_xs()
-                    .text_color(c(if *problem { p.error_text } else { p.ui_dim }))
+                    .text_color(c(if *problem { p.error_text } else { p.ui_muted }))
                     .child(text.clone())
             }))
             .when_some(self.note.clone(), |d, note| {

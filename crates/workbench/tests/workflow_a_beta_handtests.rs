@@ -151,7 +151,7 @@ fn until(
 /// timers that open lists by themselves follow the drawn frame.
 fn draw(cx: &mut VisualTestContext) {
     cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
 }
 
 fn keys(cx: &mut VisualTestContext, keystrokes: &str) {
@@ -230,7 +230,7 @@ fn open(bench: &Bench, cx: &mut VisualTestContext, file: &Path) -> Entity<Editor
         b.focus_editor(window, cx);
     });
     cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
     bench.read_with(cx, |b, _| {
         b.active_editor_entity().expect("the file is open")
     })

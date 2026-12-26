@@ -230,6 +230,10 @@ pub struct KnownHostsLookup {
 
 /// Reads the lines of `ssh -G` into a lookup for `host` and `port`; `home` expands `~`.
 pub fn lookup_from_config(config: &str, host: &str, port: u16, home: &Path) -> KnownHostsLookup {
+    lookup_for(config, host, port, home, cfg!(windows))
+}
+
+fn lookup_for(config: &str, host: &str, port: u16, home: &Path, windows: bool) -> KnownHostsLookup {
     let mut hostname = host.to_owned();
     let mut real_port = port;
     let mut alias = None;
@@ -246,8 +250,8 @@ pub fn lookup_from_config(config: &str, host: &str, port: u16, home: &Path) -> K
             "hostkeyalias" if !value.is_empty() && value != "none" => {
                 alias = Some(value.to_owned())
             }
-            "userknownhostsfile" => files.extend(paths(value, home)),
-            "globalknownhostsfile" => global.extend(paths(value, home)),
+            "userknownhostsfile" => files.extend(paths(value, home, windows)),
+            "globalknownhostsfile" => global.extend(paths(value, home, windows)),
             _ => {}
         }
     }
@@ -267,11 +271,18 @@ pub fn lookup_from_config(config: &str, host: &str, port: u16, home: &Path) -> K
     }
 }
 
-/// The paths of an `ssh -G` file list; `~` expanded, `%` tokens and `none` dropped.
-fn paths(value: &str, home: &Path) -> Vec<PathBuf> {
+/// The paths of an `ssh -G` file list; `~` expanded, `%` tokens and `none` dropped. On Windows also
+/// a path without a drive (`/etc/ssh/…` of Git's `ssh`, `__PROGRAMDATA__\…` of the system's): here it
+/// would name a file somebody else can make, and a key from there would count as known.
+fn paths(value: &str, home: &Path, windows: bool) -> Vec<PathBuf> {
+    let has_drive = |p: &str| {
+        let p = p.as_bytes();
+        p.len() > 2 && p[0].is_ascii_alphabetic() && p[1] == b':' && matches!(p[2], b'\\' | b'/')
+    };
     value
         .split_whitespace()
         .filter(|p| *p != "none" && !p.contains('%'))
+        .filter(|p| !windows || p.starts_with("~/") || has_drive(p))
         .map(|p| match p.strip_prefix("~/") {
             Some(rest) => home.join(rest),
             None => PathBuf::from(p),
@@ -479,7 +490,7 @@ mod tests {
     fn the_lookup_follows_ssh_g() {
         let home = Path::new("/home/me");
         let config = "hostname 10.1.2.3\nport 2200\nuserknownhostsfile ~/.ssh/known_hosts /x/%h\nglobalknownhostsfile /etc/ssh/ssh_known_hosts\nhostkeyalias none\n";
-        let l = lookup_from_config(config, "dev", 22, home);
+        let l = lookup_for(config, "dev", 22, home, false);
         assert_eq!(l.name, "[10.1.2.3]:2200");
         assert_eq!(
             l.files,
@@ -493,5 +504,17 @@ mod tests {
         assert_eq!(l.files, vec![PathBuf::from("/home/me/.ssh/known_hosts")]);
         let l = lookup_from_config("", "dev", 22, home);
         assert_eq!(l.name, "dev");
+    }
+
+    /// SPEC-0121 AK-14: what `ssh -G` of Git for Windows and of Windows itself name. Opened as they
+    /// are, the first lies in `C:\etc`, which any user can make, and the second in the current folder.
+    #[test]
+    fn on_windows_only_files_with_a_drive_are_asked_for_keys() {
+        let config = "userknownhostsfile C:\\Users\\me\\.ssh\\known_hosts ~/.ssh/more /c/x\n\
+            globalknownhostsfile /etc/ssh/ssh_known_hosts __PROGRAMDATA__\\ssh/ssh_known_hosts D:x\n";
+        let home = Path::new("/home/me");
+        let files = lookup_for(config, "dev", 22, home, true).files;
+        let own = PathBuf::from("C:\\Users\\me\\.ssh\\known_hosts");
+        assert_eq!(files, [own, home.join(".ssh/more")]);
     }
 }

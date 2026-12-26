@@ -1,6 +1,15 @@
 # SPEC-0385: Identity and audit — OIDC sign-in, passkeys, room roles, tamper-evident audit log, encryption at rest
 
-- **Version:** 11 · **Date:** 2026-12-22 (v11: behaviours 24 and 29 say what holds together in a room, the
+- **Version:** 18 · **Date:** 2026-12-26 (v18: how the upkeep treats a lock file it holds, behaviour 44,
+  AK-54; v17: on Windows records after the first are written, AK-23);
+  2026-12-24 (v16: the server reads the access list of a systemd credential and refuses a
+  further reader, behaviour 40, AK-22; v15: what the mode 0440 of a systemd credential does not say, behaviour 40;
+  v14: behaviour 24 points to the release of an admin's sign-in
+  for commands, a third ceremony beside registration and sign-in; v13: behaviour 40 takes a systemd credential in the form systemd
+  gives it where the file system keeps access lists, AK-22; v12: behaviours 46a to 46g say how the files of a project room
+  are sealed, how plain ones are taken over and when a room is refused; behaviours 44 and 45 let
+  rotation and rekey reach them, beside a running server and after a crash; behaviour 53 gives the
+  owner `--rekey` and `--accept-room`; with AK-47 to AK-53; v11: behaviours 24 and 29 say what holds together in a room, the
   role, `--wss-rights` and the passkey sign-in, and what a refusal names; behaviours 30 and 53 let the
   server's owner name the administrators of the organisation, of whom the last one stays, with AK-45
   and AK-46; v10: behaviour 13 refuses a registration whose session has
@@ -220,7 +229,10 @@ is encrypted at rest under keys that can be rotated.
     missing passkey sign-in (PO-STATUS question 58 c, decided 2026-12-16: unchanged; an `amr` claim
     of the provider never counts as a strong sign-in). **v11:** an admin action of the room is refused
     the same way when the person is an admin of the room and only this session is not strong; the
-    person's role itself stays as it is and acts again after a passkey sign-in.
+    person's role itself stays as it is and acts again after a passkey sign-in. **v14:** for `run`,
+    `debug`, `agents` and `ports` an admin of a room also releases the sign-in with one more check of
+    a passkey of theirs (SPEC-0323 behaviour 104). Its challenge is of a ceremony of its own, so an
+    answer of the sign-in releases nothing and an answer of the release signs nobody in.
 25. **Rate limits.** Failed sign-ins (OIDC callbacks and passkey checks) count with SPEC-0325
     behaviour 14's failures of the address. Starting more than 10 sign-ins per minute from one
     address is refused.
@@ -342,6 +354,19 @@ is encrypted at rest under keys that can be rotated.
     session bus, use the platform store; Linux without one a systemd credential when
     `$CREDENTIALS_DIRECTORY` holds one; else the key file only with `identity.allow_key_file`.
     Whatever is chosen is opened at the start; a provider that fails is not replaced by the next.
+    **v13:** Where the file system of `$CREDENTIALS_DIRECTORY` keeps access lists (measured: systemd 255,
+    kernel 6.8), systemd leaves the credential to root, group root, mode 0440, and names the service user in its
+    access list; the group's bits then show that list and give the group nothing. This form is taken too,
+    and no other file of somebody else: only root could have made it, and root reads every key anyway. [GEN]
+    **v15:** The mode does not say whom the list names: a list with a further account shows the same 0440, and without a
+    list the members of group root could read the file. The server does not read the list. Such a file is a mistake
+    of root, and the folder's own rights would have to let that account in as well, so systemd's form is safe as it
+    is. Owner, mode and contents are those of the one file that was opened. [GEN]
+    **v16:** (replaces v15 where it says that the list is not read) The server reads the access list of the file it
+    opened. The list may let the service user read and nobody else but root: a further user or group that it lets
+    read or write, taken together with its mask, ends the start, and the message names them and how to take them
+    out. The owning group counts as a group here, since systemd gives it nothing. A list that cannot be read or
+    understood is refused as well; a file system that keeps no lists, and a file without one, count as none. [rule 12]
 41. **Data keys.** Every protected file has its own random 32-byte data key.
 42. **Header.** Kind, format 1, algorithm `xchacha20poly1305`, file id (16 random bytes), KEK
     version, the data key wrapped with XChaCha20-Poly1305 under the KEK with a random 24-byte nonce
@@ -364,13 +389,73 @@ is encrypted at rest under keys that can be rotated.
     each start and once a day finishes a journal, rewraps every file still under an older version
     to the current one (so the systemd provider's next key is taken up while the older one is
     still there), and rotates when due; `rotate` on request is refused where the provider cannot
-    make keys.
+    make keys. **v12:** the protected files are those of the identity folder and of every room
+    below `rooms/` and `audit/rooms/` of the state folder (`selfhost` keeps its rooms in the second).
+    A folder of them that cannot be read stops the rotation before the old key goes. Upkeep,
+    rotation and rekey hold the locks of the people store and of the audit log, and of each room
+    while its files are rewritten; whoever writes a protected file takes the current KEK under the
+    same lock, so no file of another process stays under a deleted key. An unfinished copy a crash
+    left (`.<name>.<random>.tmp`) is removed, never read. Where protected files exist and the
+    provider holds no key at all, none is made: the start is refused, naming the key store.
+    **v18:** the lock files lie in the folders the upkeep looks through and are always empty. An
+    empty file holds nothing and is passed over by its length, without a read, since Windows refuses
+    to read a file that is locked through another handle. A file that is not empty and cannot be
+    read stops the upkeep with its name, before the old key goes.
 45. **Rekey.** `rekey` re-encrypts the bodies of all protected files under new data keys; it is
-    only on request.
+    only on request. **v12:** it is the answer to a key that may have leaked, so it first rotates
+    the KEK (behaviour 44) where the provider makes keys; with the systemd provider it says that the
+    administrator supplies the next key first. Each file is replaced as a whole, so a crash leaves
+    it under its old or its new key and nothing is lost; `identity/rekey.json` marks a rekey that
+    runs, and the next start finishes it. The segments of the audit log keep the key of their
+    segment, whose file is re-encrypted: their lines are not rewritten, since every head noted
+    elsewhere (behaviour 37) would stop matching. A running server goes on writing its rooms: it
+    sees the replaced file at its next write.
 46. **What is protected.** The people store (`identity/people.bin`), the audit segments' records
     (behaviour 33) and, when `crates/session` adopts it (behaviour 52), the room journal and
     snapshots of SPEC-0323 behaviour 26. SPEC-0323 behaviour 27's statement then reads: the journal
     is encrypted at rest under the server's key; the server still sees plain text while it runs.
+46a. **v12: a room's files.** `room.json` (people, links, comments), each deleted file kept for undo
+    and `names` (below) are protected files (behaviours 41 to 43). The journal grows at its end and
+    is a protected log: the header of behaviour 42, then one record per entry, each its length and
+    a random 24-byte nonce, sealed with XChaCha20-Poly1305 under the file's data key with the
+    associated data `ferris-idea-at-rest-log/1|<kind>|<file id>|<nonce prefix>|<number>|<tag of the
+    record before>`; record 0 is empty and written with the header. A changed, moved, missing or
+    foreign record does not open. The kind of every file names the room's folder (`room:<folder>`,
+    `room-journal:<folder>`, `room-names:<folder>`, `room-blob:<folder>:<name>`), so a file of one room
+    never stands in for another's.
+46b. **v12: names.** A deleted file is stored as `kept/<name>`, where the name is the HMAC-SHA-256 of
+    its content hash under 32 random bytes in `names`: the hash itself would let a reader of the
+    disk test guesses of a short secret. What stays visible: the hash of the project's path, how
+    many files were kept, sizes and times.
+46c. **v12: taking over plain data.** A server that listens (`--pair`, `--wss`, `selfhost`) seals
+    every plain room of its state folder at its start, before it listens, each under its lock: first
+    unfinished copies go, then the journal, then the kept files one by one (sealed, then the plain
+    one removed), last `room.json`. Each file is replaced as a whole and synced, lines are taken over
+    byte for byte, and a start after a crash goes on where the last one stopped; at the end no plain
+    file of a room is left. Blocks the file system freed, snapshots and older backups are beyond
+    the server's reach; the documentation says so.
+46d. **v12: never back.** The key store keeps an item `room-<folder>` once a room is sealed. From then on
+    a plain or missing file of that room is refused (someone who can write to the disk could give
+    himself a link or lift the room's limits), until the owner accepts it with `--accept-room`
+    (behaviour 53). A sealed older copy opens: a backup of the state folder can be restored on
+    the same key store while the KEK version of the copy exists; the portable backup is the export
+    (SPEC-0386).
+46e. **v12: refusal.** A room whose files or key are missing, wrong or changed is never treated as no
+    room: the project's sessions are refused, `room.create` is refused, no file is changed, and the
+    server's standard error says which file and why. A session learns only that the room cannot be
+    opened and that the server's log says why. The one damage that is no refusal is a journal whose
+    last records were cut off while they were written (power loss): when no later record opens they
+    are dropped with a line on standard error. A journal shortened at its end by someone with
+    write access to the disk looks the same and is not detected; the text of the project does not
+    depend on it.
+46f. **v12: without a server key.** Over SSH (`--stdio`) no key store is asked for on a state folder
+    without an `identity` or `identity-keys` folder: its rooms stay plain and owner-only as before, and
+    the server says so on standard error and in `room.status` (`at_rest`: `plain` or `sealed`). On a
+    state folder with server keys the same keys open the rooms there; when they cannot be
+    opened, the rooms are refused (behaviour 46e), never kept plain beside them.
+46g. **v12: one room, several processes.** Every write to a room's files takes the room's lock
+    (`room.lock`), so an SSH session, a listener, an upkeep and the command line can work on the
+    same room; a process whose journal another one continued or replaced reads what is new first.
 47. **Rollback.** The people store's header carries a counter raised with each write; the
     provider keeps the highest counter seen. A file with a lower counter is refused with "the people
     store is older than its key; restored from a backup?" and nothing is loaded. **v4:** a
@@ -451,6 +536,12 @@ is encrypted at rest under keys that can be rotated.
       like a removal.
     - **v8:** Both removals write their record first; since they take access away they are done even
       when the record cannot be written, which the command says.
+    - **v12:** `--rekey` runs behaviour 45 and prints the key version and the number of rewritten
+      files. The record `keys.rekey` is written before, and without it nothing changes.
+    - **v12:** `--accept-room <project folder>` takes the files of that project's room as they are
+      now: plain ones from an older backup are sealed, and where `room.json` is missing the
+      project has no room from then on. The record `room.accept` is written before; without
+      `--yes` the command only says what it found.
 
     Every change is a record (`person.add`, `enrolment.create`, `enrolment.withdraw`) with the
     operating system's user as actor and `person:<id> (<name>)` as target. The first two are written
@@ -530,10 +621,14 @@ is encrypted at rest under keys that can be rotated.
   people store is refused. (behaviours 42–44, 47)
 - **AK-22** Without key store and systemd credential identity features refuse to start with status
   78 and a message naming what is missing; a credential directory or file writable by others is
-  refused. (behaviour 40)
+  refused. (behaviour 40) v13: a credential of root with mode 0440 is taken, and one that a third user
+  or another group could read or change is refused. **v16:** a list that names a further user or group, the
+  owning group or something unknown is refused with their names; one that names the service user alone, or whose
+  mask takes the others' rights away, is taken.
 - **AK-23** `identity_status`, `audit_verify`, `audit_query` and `encryption_rotate` answer as
   behaviour 49 says; no tool exists for the actions of behaviour 50; each call is an audit record.
-  (behaviours 49–51)
+  (v17) A lock file that is there already is opened for reading too, as Windows locks none that is open for
+  appending alone. (behaviours 49–51)
 - **AK-24** A scan of the state folder, the audit log (decrypted in the test), the MCP answers and
   the error messages of a full run of AK-3 to AK-21 finds no token, cookie, code, verifier, nonce,
   challenge, link secret, KEK or data key. (behaviours 7, 9, 32, 48)
@@ -615,6 +710,34 @@ is encrypted at rest under keys that can be rotated.
   first, whose sessions end; the last one is neither revoked nor removed; each change is one record,
   written before an administrator is made, and without it nobody becomes one; another user's
   folder and an unknown or removed person are refused. (behaviours 30, 53)
+- **AK-47** (v12) No file of a sealed room holds a text, a person, a file name or the hash of a deleted
+  file, and journal, `room.json` and kept files read back unchanged, also after appends by two
+  processes in turn. (behaviours 46a, 46b, 46g)
+- **AK-48** (v12) A journal record that was changed, moved, removed from the middle, doubled or taken from
+  another room or another copy, and `room.json` or a kept file of another room or name, are refused;
+  a record cut off at the end is dropped and the next one is written after what is left.
+  (behaviours 46a, 46e)
+- **AK-49** (v12) A plain room with journal, kept files and unfinished copies is taken over with a crash
+  at every single write, rename and removal in turn: after the next start everything is there and
+  no plain file is. (behaviour 46c)
+- **AK-50** (v12) With a missing key, another key, a plain or missing file of a room once sealed, or a
+  damaged `room.json` the room is refused, no file changes and `room.create` starts no new room.
+  (behaviours 44, 46d, 46e)
+- **AK-51** (v12) Rotation and rekey with a crash at every step in turn: every file opens at each moment,
+  the next start finishes the work, the old KEK is gone only then, and after a rekey no data key is
+  the old one; a process that goes on writing the journal meanwhile loses nothing.
+  (behaviours 44, 45, 46g)
+- **AK-52** (v12) `--rekey` and `--accept-room` on a real server's state folder: another user, a missing
+  folder and a missing record are refused, the running server goes on; a start killed while it
+  takes over plain rooms is finished by the next; over SSH a room stays plain without server keys and
+  is refused where they do not open. (behaviours 45, 46c, 46d, 46f, 53)
+- **AK-53** (v12) The full export of a server with sealed rooms holds them readable, and imported into
+  an empty data folder the server opens them; a copy of the state folder opens on the same key
+  store. (behaviour 46d, SPEC-0386 behaviour 32)
+- **AK-54** (v18) On every system, in a new state folder: the first upkeep, people, records, a room, a
+  rotation, a rekey and a second process work, and everything reads back. No held lock file is read
+  through a second handle; one that holds a protected file stops upkeep, rotation and rekey with its
+  name, and its key stays. (behaviours 33, 44, 45)
 
 ## Out of scope
 

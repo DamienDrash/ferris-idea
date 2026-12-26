@@ -8,27 +8,41 @@
 
 pub mod access;
 pub mod bind;
+pub mod keep;
+pub mod window;
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use ropey::Rope;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::backend::{Right, SessionHandle};
+use crate::backend::{Right, SessionHandle, SignIn};
 use crate::docs::{SetChange, StoreEvent, StoreRecord};
 use crate::hello::hex;
 use crate::ot::{Op, TextOp, text_hash};
 use crate::rpc::{ErrorCode, RpcError};
 use access::{Access, Admission, Kind, Person, Role};
+use keep::RoomFiles;
 
 pub use bind::{RoomConfig, Rooms, bind};
+pub use window::WindowRoom;
+
+/// The rights of the room's role `name` (`viewer` … `admin`); none for a name that is no role. What a
+/// server gives at most for a role of its own has one source.
+pub fn rights_of_role(name: &str) -> Vec<crate::Right> {
+    Role::parse(name).map(Role::rights).unwrap_or_default()
+}
 
 /// Typing by one person in one document closer together than this is one undo step.
 const GROUP_GAP_MS: u64 = 1000;
+/// How long after a change of the room's own the watcher's word about the same path is its echo.
+const ECHO: Duration = Duration::from_secs(5);
 
 fn not_granted(message: impl Into<String>) -> RpcError {
     RpcError::new(ErrorCode::NotGranted, message)
@@ -173,9 +187,26 @@ struct Participant {
     window: (u64, u32),
     /// What the person's channel may do before the role narrows it (`SPEC-0323` v23 behaviour 98).
     channel: Vec<Right>,
+    /// The sign-in the session came with (`SPEC-0323` v26 behaviour 102).
+    sign_in: Option<SignIn>,
+    /// An admin who has not released the sign-in for commands (v27 behaviour 104).
+    withheld: bool,
 }
 
 impl Participant {
+    /// What the session may do in the room.
+    fn rights(&self) -> Vec<Right> {
+        self.role.rights_with(self.withheld)
+    }
+
+    /// The role an agent of this session is capped by.
+    fn lends(&self) -> Role {
+        match self.withheld {
+            true => Role::Editor,
+            false => self.role,
+        }
+    }
+
     fn to_json(&self) -> Value {
         json!({
             "client": self.session.client(),
@@ -278,7 +309,7 @@ pub(crate) enum Out {
     Journal(String),
     /// The room's metadata with its generation: an older one never overwrites a newer one.
     Meta(u64, String),
-    Rewrite(String),
+    Rewrite(Vec<String>),
 }
 
 /// A room in memory.
@@ -292,7 +323,9 @@ pub(crate) struct Room {
     typing: HashMap<(String, String), (u64, u64)>,
     /// Undo and redo groups with the step each takes back or brings back.
     origins: HashMap<u64, (Origin, u64)>,
-    recent: HashMap<String, u64>,
+    /// The paths the room itself changed, and until when the watcher only repeats it: real time and
+    /// not the time of day, which may be set forward while the echo is on its way.
+    recent: HashMap<String, Instant>,
     max_entries: usize,
     /// The last journal position an earlier backend wrote: revisions of entries up to it belong
     /// to that backend's document store (`SPEC-0323` v16 behaviour 82).
@@ -300,9 +333,19 @@ pub(crate) struct Room {
     pub(crate) out: Vec<Out>,
 }
 
-/// An undo or redo planned: the new group, its changes, the step it reverses, and the documents
-/// whose newest entry an earlier backend wrote, with the hash their text must have now.
-type Plan = (u64, Vec<SetChange>, u64, Stale);
+/// An undo or redo planned.
+struct Plan {
+    /// The new group.
+    group: u64,
+    changes: Vec<SetChange>,
+    /// The step it reverses, and where that stood among the person's steps: a change asked for by
+    /// its group can be redone after newer ones ended the redo without a group.
+    step: u64,
+    at: Option<usize>,
+    /// The documents whose newest entry an earlier backend wrote, with the hash their text must
+    /// have now.
+    stale: Stale,
+}
 
 /// Documents whose newest entry an earlier backend wrote, with that entry's text hash.
 type Stale = Vec<(String, String)>;
@@ -523,21 +566,22 @@ impl Room {
                 );
             }
             StoreEvent::File(f) => {
+                let at = Instant::now();
                 if actor.0 == "disk" {
                     if is_noise(&f.path) {
                         return;
                     }
                     // The echo of a change made through the room.
-                    if self.recent.get(&f.path).is_some_and(|until| now < *until) {
+                    if self.recent.get(&f.path).is_some_and(|until| at < *until) {
                         return;
                     }
                 } else {
                     if self.recent.len() > 4096 {
-                        self.recent.retain(|_, until| now < *until);
+                        self.recent.retain(|_, until| at < *until);
                     }
-                    self.recent.insert(f.path.clone(), now + 5000);
+                    self.recent.insert(f.path.clone(), at + ECHO);
                     if let Some(from) = &f.from {
-                        self.recent.insert(from.clone(), now + 5000);
+                        self.recent.insert(from.clone(), at + ECHO);
                     }
                 }
                 let group = match record.group {
@@ -756,33 +800,79 @@ impl Room {
         Ok((out, stale_docs))
     }
 
-    /// Pops the next step of `person`; returns the new group and its changes.
-    fn plan_undo(&mut self, person: &str, redo: bool) -> Result<Option<Plan>, RpcError> {
-        let stack = if redo { &mut self.redo } else { &mut self.undo };
-        let Some(group) = stack.get_mut(person).and_then(Vec::pop) else {
-            return Ok(None);
-        };
-        let plan = self.plan_reversal(group);
-        match plan {
-            Ok((changes, stale)) => {
-                let new = self.next_group();
-                let origin = if redo { Origin::Redo } else { Origin::Undo };
-                self.origins.insert(new, (origin, group));
-                Ok(Some((new, changes, group, stale)))
-            }
-            Err(e) => {
-                let stack = if redo { &mut self.redo } else { &mut self.undo };
-                stack.entry(person.into()).or_default().push(group);
-                Err(e)
-            }
+    /// The change `group` began with: an undo takes a change back and a redo brings it again, and
+    /// all of them are that one change (`SPEC-0323` v29 behaviour 115). A step is always older than
+    /// the group that reverses it, so a damaged journal cannot lead in a circle.
+    fn first_group(&self, mut group: u64) -> u64 {
+        while let Some((_, step)) = self.origins.get(&group).filter(|(_, s)| *s < group) {
+            group = *step;
         }
+        group
     }
 
-    /// Puts a step back after a failed undo.
-    fn restore_step(&mut self, person: &str, redo: bool, step: u64, new: u64) {
-        self.origins.remove(&new);
+    /// The group that has to be reversed to take back (or bring again) the change of `wanted`;
+    /// `conflict` when it is not one of `person`, already that way or gone from the journal
+    /// (`SPEC-0323` v29 behaviour 115). Later changes of theirs do not matter here: they end only the
+    /// redo without a group.
+    fn step_of(&self, person: &str, redo: bool, wanted: u64) -> Result<u64, RpcError> {
+        let first = self.first_group(wanted);
+        let newest = self
+            .journal
+            .iter()
+            .rev()
+            .find(|e| e.actor == person && self.first_group(e.group) == first)
+            .map(|e| e.group);
+        let undone = newest.map(|g| matches!(self.origins.get(&g), Some((Origin::Undo, _))));
+        let why = match (newest, undone) {
+            (Some(group), Some(undone)) if undone == redo => return Ok(group),
+            (Some(_), _) if redo => "that change was not taken back",
+            (Some(_), _) => "that change was taken back already",
+            (None, _) => "that change is not one of yours, or it is no longer in the history",
+        };
+        Err(RpcError::new(ErrorCode::Conflict, why))
+    }
+
+    /// Takes the next step of `person` off their steps, or the change `wanted`, and plans its
+    /// reversal; `None` without a step. A refusal leaves the steps as they are.
+    fn plan_undo(
+        &mut self,
+        person: &str,
+        redo: bool,
+        wanted: Option<u64>,
+    ) -> Result<Option<Plan>, RpcError> {
+        let steps = if redo { &self.redo } else { &self.undo };
+        let steps = steps.get(person).map(Vec::as_slice).unwrap_or_default();
+        let step = match (wanted, steps.last()) {
+            (Some(group), _) => self.step_of(person, redo, group)?,
+            (None, Some(step)) => *step,
+            (None, None) => return Ok(None),
+        };
+        let at = steps.iter().rposition(|g| *g == step);
+        let (changes, stale) = self.plan_reversal(step)?;
         let stack = if redo { &mut self.redo } else { &mut self.undo };
-        stack.entry(person.into()).or_default().push(step);
+        if let (Some(steps), Some(at)) = (stack.get_mut(person), at) {
+            steps.remove(at);
+        }
+        let group = self.next_group();
+        let origin = if redo { Origin::Redo } else { Origin::Undo };
+        self.origins.insert(group, (origin, step));
+        Ok(Some(Plan {
+            group,
+            changes,
+            step,
+            at,
+            stale,
+        }))
+    }
+
+    /// Puts the step of `plan` back where it was after a failed undo.
+    fn restore_step(&mut self, person: &str, redo: bool, plan: &Plan) {
+        self.origins.remove(&plan.group);
+        let stack = if redo { &mut self.redo } else { &mut self.undo };
+        if let Some(at) = plan.at {
+            let steps = stack.entry(person.into()).or_default();
+            steps.insert(at.min(steps.len()), plan.step);
+        }
     }
 
     /// The text of `doc` at journal position `seq`, walking back from `current`
@@ -848,7 +938,14 @@ impl Room {
     /// [`Participant::guest_json`] shows them; only an admin sees the list of members.
     fn status_for(&self, viewer: &str) -> Value {
         let mut out = self.status();
-        let role = self.participants.get(viewer).map(|p| p.role);
+        let here = self.participants.get(viewer);
+        let role = here.map(|p| p.role);
+        if let Some(p) = here.filter(|p| !p.is_guest()) {
+            // v27 behaviour 104.
+            out["commands"] = json!(p.rights().contains(&Right::Run));
+            let checks = p.sign_in.as_ref().and_then(SignIn::release).is_some();
+            out["release"] = json!(p.withheld && checks);
+        }
         if self.is_guest(viewer) {
             out["participants"] = self
                 .participants
@@ -957,12 +1054,20 @@ impl Room {
 
     /// `channel` are the rights of the session's channel; a session that is here already keeps
     /// what it came with, because the role has narrowed it since.
-    fn enter(&mut self, session: SessionHandle, admission: &Admission, channel: &[Right]) {
+    fn enter(
+        &mut self,
+        session: SessionHandle,
+        admission: &Admission,
+        channel: &[Right],
+        sign_in: Option<SignIn>,
+    ) {
         let sid = session.id().to_owned();
         let channel = self
             .participants
             .get(&sid)
             .map_or_else(|| channel.to_vec(), |p| p.channel.clone());
+        let (id, role) = (&admission.person.id, admission.role);
+        let withheld = self.meta.access.withheld(id, role, sign_in.as_ref());
         let color = Sha256::digest(admission.person.id.as_bytes())[0] % 12;
         let client = session.client().to_owned();
         let p = Participant {
@@ -977,6 +1082,8 @@ impl Room {
             gone: false,
             window: (0, 0),
             channel,
+            sign_in,
+            withheld,
         };
         self.by_client.insert(client, sid.clone());
         self.participants.insert(sid.clone(), p);
@@ -1012,7 +1119,7 @@ impl Room {
                 .iter()
                 .filter_map(|e| serde_json::to_string(e).ok())
                 .collect();
-            self.out.push(Out::Rewrite(lines.join("\n")));
+            self.out.push(Out::Rewrite(lines));
         }
     }
 
@@ -1058,57 +1165,56 @@ fn push_once(stack: &mut Vec<u64>, group: u64) {
     }
 }
 
-/// A folder name for a project.
-fn folder_for(root: &Path) -> String {
+/// The name of the folder below `rooms/` that holds the room of the project `root` (canonical).
+pub fn folder_of(root: &Path) -> String {
     hex(&Sha256::digest(root.display().to_string().as_bytes())[..16])
 }
 
-/// The files of a room.
-pub(crate) struct Files {
-    pub(crate) dir: PathBuf,
+/// The folder of the room of `root` below the state folder.
+fn dir_of(state_dir: &Path, root: &Path) -> PathBuf {
+    state_dir.join("rooms").join(folder_of(root))
 }
 
-impl Files {
-    pub(crate) fn of(state_dir: &Path, root: &Path) -> Self {
-        Self {
-            dir: state_dir.join("rooms").join(folder_for(root)),
+/// The people and links of the room in `files`; `None` when there is none. What cannot be read is an
+/// error: it must not pass for no room.
+fn load_meta(files: &dyn RoomFiles) -> io::Result<Option<Meta>> {
+    let Some(text) = files.meta()? else {
+        return Ok(None);
+    };
+    let mut meta: Meta = serde_json::from_slice(&text)
+        .map_err(|e| io::Error::other(format!("room.json is damaged: {e}")))?;
+    meta.access.bind_runners_to_sign_ins();
+    Ok(Some(meta))
+}
+
+fn load(
+    files: &dyn RoomFiles,
+    retention_ms: u64,
+    max_entries: usize,
+    now: u64,
+) -> io::Result<Option<Room>> {
+    let Some(mut meta) = load_meta(files)? else {
+        return Ok(None);
+    };
+    let mut journal = VecDeque::new();
+    files.journal(&mut |line| {
+        // A line can hold two entries: before v25 the first one after a shortened journal was
+        // written onto the last line.
+        for e in serde_json::Deserializer::from_slice(line).into_iter::<Entry>() {
+            let Ok(e) = e else { break };
+            meta.next_seq = meta.next_seq.max(e.seq);
+            meta.next_group = meta.next_group.max(e.group);
+            journal.push_back(e);
         }
+    })?;
+    while journal.len() > max_entries {
+        journal.pop_front();
     }
-
-    pub(crate) fn blobs(&self) -> PathBuf {
-        self.dir.join("blobs")
-    }
-
-    pub(crate) fn meta(&self) -> PathBuf {
-        self.dir.join("room.json")
-    }
-
-    pub(crate) fn journal(&self) -> PathBuf {
-        self.dir.join("journal.jsonl")
-    }
-
-    fn load(&self, retention_ms: u64, max_entries: usize, now: u64) -> Option<Room> {
-        let text = std::fs::read_to_string(self.meta()).ok()?;
-        let mut meta: Meta = serde_json::from_str(&text).ok()?;
-        let mut journal = VecDeque::new();
-        if let Ok(lines) = std::fs::read_to_string(self.journal()) {
-            for line in lines.lines() {
-                if let Ok(e) = serde_json::from_str::<Entry>(line) {
-                    meta.next_seq = meta.next_seq.max(e.seq);
-                    meta.next_group = meta.next_group.max(e.group);
-                    journal.push_back(e);
-                }
-            }
-        }
-        while journal.len() > max_entries {
-            journal.pop_front();
-        }
-        let mut room = Room::new(meta, journal, max_entries);
-        room.prune(now, retention_ms);
-        room.replay_steps();
-        room.loaded_seq = room.meta.next_seq;
-        Some(room)
-    }
+    let mut room = Room::new(meta, journal, max_entries);
+    room.prune(now, retention_ms);
+    room.replay_steps();
+    room.loaded_seq = room.meta.next_seq;
+    Ok(Some(room))
 }
 
 /// A handle kept by the store's sink.
@@ -1116,7 +1222,37 @@ pub(crate) type Handle = Arc<Rooms>;
 
 #[cfg(test)]
 mod noise_tests {
-    use super::{TEAM_MEMORY_FILE, is_noise};
+    use super::{Meta, Room, StoreEvent, StoreRecord, TEAM_MEMORY_FILE, is_noise};
+    use crate::docs::FileChange;
+
+    /// `SPEC-0323` AK-74: the watcher's word about a file the room itself just made is no second
+    /// entry, also when the server's clock was set forward by weeks before it came.
+    #[test]
+    fn an_echo_from_disk_is_no_entry_when_the_clock_was_set_forward() {
+        let mut room = Room::new(Meta::default(), Default::default(), 100);
+        let mut made = |author: &str, path: &str, now| {
+            let change = FileChange {
+                kind: "created",
+                path: path.into(),
+                from: None,
+                blob: None,
+            };
+            let event = StoreEvent::File(change);
+            room.absorb(
+                StoreRecord {
+                    author: author.into(),
+                    group: None,
+                    event,
+                },
+                now,
+            );
+            room.journal.len()
+        };
+        let weeks = 20 * 24 * 3_600_000;
+        assert_eq!(made("ada", "a.txt", 1000), 1);
+        assert_eq!(made("disk", "a.txt", 1000 + weeks), 1, "the echo");
+        assert_eq!(made("disk", "b.txt", 1000 + weeks), 2, "somebody else's");
+    }
 
     /// `SPEC-0323` v14 AK-48: the team memory file is a room change from outside; the rest of
     /// `.ferris-idea/`, the tools' folders and the editors' temporary files stay local.

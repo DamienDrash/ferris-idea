@@ -3,7 +3,7 @@
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -112,9 +112,8 @@ pub(crate) fn run_command(
     args: &[&str],
     input: &str,
 ) -> Result<(String, String, Option<i32>), String> {
-    let mut child = Command::new(bin)
+    let mut child = ferris_idea_core::program_path::command(bin, dir)
         .args(args)
-        .current_dir(dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

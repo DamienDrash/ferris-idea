@@ -1,6 +1,7 @@
 # SPEC-0389: Git workspace: one view for references, graph and changes; line staging, undo, flows, pipelines, pull requests
 
-- **Version:** 4 · **Date:** 2026-12-22 (v4: which undos of a merge, rebase or pull need
+- **Version:** 5 · **Date:** 2026-12-26 (v5: Git finds no hooks on Windows either, behaviour 21, AK-20);
+  2026-12-22 (v4: which undos of a merge, rebase or pull need
   `vcs-history`, behaviour 63; v3: every tool that rewrites history is named,
   behaviour 63, and the index after the undo of a commit, AK-5; v2: when an agent's undo needs only `vcs-write` and when
   `vcs-history`, behaviour 63 and AK-18, decided by the product owner on
@@ -145,7 +146,8 @@ terminal, tickets, agents, attribution and the MCP tools are used as they are.
     commit keeps its changes staged and puts its message back in the message field). Local
     changes made since that the restore would overwrite stop it before anything is changed. Redo
     is the same rule in the other direction. Nothing is ever derived from guesses about what the
-    action "probably" did. [STD]
+    action "probably" did. (v5) Git's own steps for it run without hooks: `core.hooksPath` names a
+    device. On Windows that is `NUL`, because `/dev/null` is a folder there that any user can make. [STD]
 22. **What can be undone.** Commit and amend, reset, merge, checkout and switch, rebase,
     cherry-pick and revert, creating, renaming and deleting a branch or tag, stash push, pop and
     drop, discard, a pull, and a flow up to its first push. [STD]
@@ -434,6 +436,7 @@ terminal, tickets, agents, attribution and the MCP tools are used as they are.
 - **AK-19** Given a remote project, then line staging and undo work on the host, no forge token
   is in any message to the host, and a `run` step starts only after approval on the person's
   computer.
+- **AK-20** (v5) No code of `crates/vcs` points Git at a hooks folder below `/dev`.
 
 ## Cut into pull requests
 In order of value, each below 400 changed lines and useful alone: index entries from chosen

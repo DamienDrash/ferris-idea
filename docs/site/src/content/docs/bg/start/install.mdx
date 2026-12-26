@@ -1,6 +1,7 @@
 ---
 # translation-of: docs/site/src/content/docs/start/install.mdx blob: b2327226d12ddbd7bdb622658c6d1ae160cfa585 review: needed
 title: Инсталиране на Ferris IDEA
+seoTitle: "Инсталиране на Ferris IDEA на macOS или Linux"
 description: Инсталирай подписаното приложение за macOS, пакетите за Linux или MCP сървъра без интерфейс като контейнер и провери изтеглените файлове.
 sidebar:
   order: 1
@@ -15,9 +16,11 @@ Ferris IDEA не изисква акаунт, лицензен ключ или �
 | Платформа | Какво получаваш | Статус |
 |---|---|---|
 | macOS на Apple Silicon | прозореца и командата `ferris-idea`, подписани и нотаризирани | <Status is="works" /> |
+| iPhone, iOS 17+ | мобилното приложение като неподписан IPA, който подписвате сами, или компилирано от кода, от v1.16.0; изпробвано само в симулатора | <Status is="experimental" /> |
 | Linux x86_64 и aarch64 | AppImage, Debian пакет или преносим архив; прозорецът е проверен само на macOS | <Status is="works" /> |
 | Контейнер (Linux x86_64 и aarch64) | MCP сървърът без интерфейс за монтирана папка, без прозорец | <Status is="works" /> |
-| Windows | все още няма Windows build, който да се пакетира | <Status is="planned" /> |
+| Android 9 или по-нова, arm64 | мобилното приложение като APK, от v1.16.0; изпълнявано само на емулатор | <Status is="experimental" /> |
+| Windows 11 x64 | неподписана предварителна версия като ZIP, от v1.16.0; изпробвана само във виртуални машини; без инсталатор | <Status is="experimental" /> |
 
 ## Инсталиране
 
@@ -62,6 +65,24 @@ macOS го проверява, когато го отвориш. Файлове�
 />
 
 Отговорът посочва версията и етапа, например `ferris-idea 1.6.0 (stable)`.
+
+## iPhone
+
+Приложението за iPhone изисква iOS 17 или по-нова и не е в App Store. От v1.16.0 изданието го съдържа като `ferris-idea-<version>-ios-unsigned.ipa` с файл `.sha256`. **iPhone не инсталира този файл такъв, какъвто е:** той не е подписан и първо трябва да се подпише с ваш собствен Apple акаунт. Инсталирането на този файл на iPhone не е изпробвано.
+
+**Компилиране и инсталиране с Xcode** (пътят на Apple за безплатен акаунт), на Mac с Xcode, XcodeGen, Rust и Python 3:
+
+```sh
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+scripts/build-mobile.sh ios
+(cd mobile/ios && xcodegen)
+```
+
+Отворете `mobile/ios/FerrisIDEA.xcodeproj`, при целта `FerrisIDEAMobile` в **Signing & Capabilities** включете автоматичното подписване, изберете своя екип и собствен идентификатор на пакета (този на проекта е зает), изберете своя iPhone и натиснете **Run**. Ако Xcode съобщи за конфликт в подписването, задайте в **Build Settings** за **Code Signing Identity** `Apple Development`. На iPhone включете [режима за разработчици](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device).
+
+**Ограничения на безплатния акаунт** ([според Apple](https://developer.apple.com/support/compare-memberships/), прочетено на 2026-12-26): подписът изтича след 7 дни; най-много 3 приложения, 3 устройства и 10 идентификатора на приложения, които изтичат след 7 дни.
+
+**Сами да подпишете файла от изданието** могат членовете на Apple Developer Program с `codesign` и собствен профил. Инструментите на трети страни искат вашия вход в Apple и така получават достъп до акаунта ви. Проектът не препоръчва никой от тях и не е свързан с никой.
 
 ## Компилиране от изходния код
 

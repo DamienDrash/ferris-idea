@@ -99,6 +99,7 @@ mod server;
 pub mod session_bridge;
 mod session_history;
 mod settings_tools;
+mod store_change_tools;
 mod subscriptions;
 mod symbol_tools;
 mod tasks;
@@ -232,11 +233,20 @@ pub struct IdeServer {
     /// The running window, which asks the user and quits (SPEC-0053 v4, SPEC-0261 v2); `None` over
     /// stdio.
     window: Option<Arc<dyn window::Window>>,
+    /// Who changes the open files when no window does ([`Self::with_editors`]).
+    editors: Option<Arc<dyn window::Window>>,
+    /// The server that runs the agents of this workspace ([`Self::with_agents_outside`]).
+    outside: Option<Arc<dyn ferris_idea_core::agent_host::outside::Outside>>,
+    /// Whether the caller's right `agents` was checked already ([`Self::with_agents_granted`]).
+    agents_granted: bool,
     /// The answers of this MCP session (SPEC-0053 v4 behaviours 8 and 9).
     session: Arc<std::sync::Mutex<SessionAnswers>>,
     /// A paired device's call (`SPEC-0324` v10 behaviour 8b): the agent rights its grants give,
     /// which are then the only rights; nothing is asked in the window. `None` for everyone else.
     device: Option<Arc<std::collections::BTreeSet<String>>>,
+    /// `vcs-history` is refused whatever the grant file says: a paired device has no such grant
+    /// (`SPEC-0324` v13 behaviour 9a).
+    no_history: bool,
     /// This session's identity and answers for the vault (`SPEC-0353` behaviours 9 and 13).
     vault_session: Arc<vault_tools::VaultSession>,
     /// The vault's folder and key store; tests set them (`SPEC-0353` behaviours 4 and 6).
@@ -257,9 +267,9 @@ pub struct IdeServer {
     /// The calls that changed something per client, for the rate limit (`SPEC-0367` behaviour 7);
     /// shared by every clone.
     change_rate: Arc<control::Rate>,
-    /// Who conducts which hosted agent, at what depth (`SPEC-0349` behaviour 3); shared by every
-    /// clone.
-    agent_conductors: Arc<ferris_idea_core::agent_control::Conductors>,
+    /// For whom this server calls when hosted agents are steered (`SPEC-0349` v4 behaviour 6a); who
+    /// conducts which agent is the agent host's own record.
+    acting: Acting,
     /// The tasks of the served project (`SPEC-0221` v5 behaviour 17): the stdio connection's, or
     /// the HTTP route's; shared by every clone, so every request of the route sees them.
     tasks: Arc<tasks::TaskStore>,
@@ -267,6 +277,16 @@ pub struct IdeServer {
     /// behaviour 23): the stdio connection's, or the HTTP route's; shared by every clone.
     listeners: Arc<subscriptions::Listeners>,
     tool_router: ToolRouter<Self>,
+}
+
+/// For whom a server makes its calls: its MCP client, a peer the host authenticated (with its peer
+/// name), or the person at the machine.
+#[derive(Debug, Clone, Default)]
+enum Acting {
+    #[default]
+    Client,
+    Peer(String),
+    Person,
 }
 
 /// Rights the user allowed "always" or denied during one MCP session, keyed by right (`write`) or by
@@ -3999,7 +4019,7 @@ impl IdeServer {
         if old == new {
             return Ok(());
         }
-        if let Some(window) = &self.window {
+        if let Some(window) = self.editors.as_ref().or(self.window.as_ref()) {
             let (reply, answer) = tokio::sync::oneshot::channel();
             window.edit_document(
                 ferris_idea_editor::documents::DocumentEdit {
@@ -4018,6 +4038,10 @@ impl IdeServer {
                         None,
                     ));
                 }
+                // Whether it was made is not known, and the disk is not the place to make it.
+                _ if self.editors.is_some() => {
+                    return Err(self.no_editor_answer(&self.shown_path(file)));
+                }
                 // The window could not take it: as without a window (behaviour 10).
                 _ => {}
             }
@@ -4026,6 +4050,14 @@ impl IdeServer {
             return Err(self.unsaved_error(file));
         }
         write_unchanged(file, old, new)
+    }
+
+    /// Nobody said whether an edit of `what` was made ([`Self::with_editors`]).
+    fn no_editor_answer(&self, what: &str) -> McpError {
+        McpError::invalid_params(
+            format!("the server did not say whether it changed {what}; read it again"),
+            None,
+        )
     }
 
     /// The editor's text of `file` when it is open, saved or not: what a language server or
@@ -4206,7 +4238,7 @@ impl IdeServer {
         }
         if !open.is_empty() {
             let mut applied = false;
-            if let Some(window) = &self.window {
+            if let Some(window) = self.editors.as_ref().or(self.window.as_ref()) {
                 let (reply, answer) = tokio::sync::oneshot::channel();
                 let edits = open
                     .iter()
@@ -4241,6 +4273,9 @@ impl IdeServer {
                             format!("{}: {why}; nothing was written", self.shown_path(&path)),
                             None,
                         ));
+                    }
+                    _ if self.editors.is_some() => {
+                        return Err(self.no_editor_answer("the open files"));
                     }
                     // The window could not take it: as without a window (behaviour 10).
                     _ => {}
@@ -4964,6 +4999,17 @@ impl IdeServer {
                     Some(serde_json::json!({"code": "not_granted", "right": grant.name()})),
                 ))
             };
+        }
+        if self.no_history && grant == ferris_idea_core::Grant::VcsHistory {
+            return Err(McpError::invalid_params(
+                "not_granted: this would rewrite Git history, which no paired device may do",
+                Some(serde_json::json!({"code": "not_granted", "right": grant.name()})),
+            ));
+        }
+        // The server and the backend here each asked the person's session for this right already
+        // (SPEC-0386 behaviour 67c); no window is there to ask.
+        if grant == ferris_idea_core::Grant::Agents && self.agents_granted {
+            return Ok(());
         }
         if self.permissions.allows(grant) {
             return Ok(());

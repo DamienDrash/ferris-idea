@@ -23,6 +23,8 @@ pub enum Fix {
     SignIn,
     /// Start the same configured agent again as a new session, in its safest mode.
     RestartSession,
+    /// Give the Claude Agent its sign-in token (`SPEC-0368` behaviour 39).
+    ConnectClaude,
     /// Open the session's agent log.
     ShowAgentLog,
     /// Open the agent configuration (`agent-host.toml`).
@@ -38,6 +40,7 @@ impl Fix {
             Fix::TryAgain => "Try again".into(),
             Fix::SignIn => "Sign in".into(),
             Fix::RestartSession => "Restart session".into(),
+            Fix::ConnectClaude => "Connect…".into(),
             Fix::ShowAgentLog => "Show agent log".into(),
             Fix::EditAgentConfiguration => "Edit agent configuration".into(),
         }
@@ -51,6 +54,7 @@ impl Fix {
             Fix::TryAgain => "try_again",
             Fix::SignIn => "sign_in",
             Fix::RestartSession => "restart_session",
+            Fix::ConnectClaude => "connect_claude",
             Fix::ShowAgentLog => "show_agent_log",
             Fix::EditAgentConfiguration => "edit_agent_configuration",
         }
@@ -60,7 +64,7 @@ impl Fix {
 /// An error in words.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Explained {
-    /// `model_not_in_plan`, `unknown_model`, `quota`, `rate_limit`, `not_signed_in`,
+    /// `no_token`, `model_not_in_plan`, `unknown_model`, `quota`, `rate_limit`, `not_signed_in`,
     /// `unreachable`, `no_local_model`, `crashed`, `not_started`, `protocol`, `limit`, `refusal`
     /// or `other`.
     pub kind: &'static str,
@@ -201,6 +205,17 @@ pub fn explain(name: &str, problem: &Problem, log_error: Option<&str>, models: b
     };
     let lower = text.to_lowercase();
     let has = |words: &[&str]| words.iter().any(|w| lower.contains(w));
+    // The adapter's code, command and variable stay behind Details (`SPEC-0368` v2.5 behaviour 39).
+    if has(&["no_sign_in_token"]) {
+        return e(
+            "no_token",
+            "The Claude Agent needs its own sign-in token.".to_owned(),
+            "It works in a sandbox that cannot open your keychain.",
+            Fix::ConnectClaude,
+            None,
+            "no sign-in token",
+        );
+    }
     if let Some(model) = plan_model_error(&text) {
         let account = if has(&["chatgpt"]) {
             "your ChatGPT account"
@@ -387,6 +402,36 @@ mod tests {
 
     fn turn(t: &str) -> Explained {
         explain("Codex", &Problem::Turn(t.into()), None, false)
+    }
+
+    /// SPEC-0368 AK-31: the card for a Claude Agent without a token holds no code, command or
+    /// variable, and Connect… is its one fix.
+    #[test]
+    fn the_card_for_a_missing_claude_token_has_no_code() {
+        let wire = crate::agent_host::claude_adapter::NO_TOKEN;
+        assert!(wire.contains("setup-token"), "{wire}");
+        for (wire, models) in [(wire.to_owned(), false), (format!("Error: {wire}"), true)] {
+            let c = explain("Claude Agent", &Problem::Protocol(wire), None, models);
+            assert_eq!((c.fix, c.secondary), (Fix::ConnectClaude, None));
+            assert_eq!(c.sentence, "The Claude Agent needs its own sign-in token.");
+            let card = [&c.sentence, &c.todo, &c.line, &c.fix.label("Claude Agent")];
+            for text in card {
+                for word in [
+                    "no_sign_in_token",
+                    "setup-token",
+                    "CLAUDE_CODE_",
+                    "process-env",
+                    "`",
+                ] {
+                    assert!(!text.contains(word), "{word}: {text}");
+                }
+            }
+        }
+        let other = Problem::Protocol("program_exited: 1".into());
+        assert_ne!(
+            explain("Codex", &other, None, false).fix,
+            Fix::ConnectClaude
+        );
     }
 
     /// `SPEC-0363` behaviour 33, AK-21: the known kinds have their sentence and one fix; raw text

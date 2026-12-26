@@ -172,9 +172,9 @@ impl CommitView {
         self.list_name
             .update(cx, |f, cx| f.set_text_selected(name, cx));
         if strip.has_name() {
-            window.focus(&self.list_name.read(cx).focus());
+            window.focus(&self.list_name.read(cx).focus(), cx);
         } else {
-            window.focus(&self.focus);
+            window.focus(&self.focus, cx);
         }
         self.list_strip = Some(strip);
         cx.notify();
@@ -351,7 +351,7 @@ impl CommitView {
         }
         self.list_strip = None;
         self.list_error = None;
-        window.focus(&self.focus);
+        window.focus(&self.focus, cx);
         cx.notify();
     }
 
@@ -361,7 +361,7 @@ impl CommitView {
         let open = self.list_strip.take().is_some();
         if open {
             self.list_error = None;
-            window.focus(&self.focus);
+            window.focus(&self.focus, cx);
             cx.notify();
         }
         open
@@ -459,7 +459,7 @@ impl CommitView {
             )
             .child(div().text_color(c(p.ui_dim)).child(count_text))
             .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
-                window.focus(&this.focus);
+                window.focus(&this.focus, cx);
                 this.select_list(&name, cx);
             }))
             .into_any_element()

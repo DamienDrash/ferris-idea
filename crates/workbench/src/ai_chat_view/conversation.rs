@@ -5,8 +5,9 @@
 //! Code's terminal" in place of a composer for Claude Code; and ⋯ (More) of the shown session.
 //! Chats and agent sessions are drawn by the same frame; only the entries differ.
 
+use super::menu_keys::MenuRow;
 use ferris_idea_core::ai_sessions::{Kind, Session, Status};
-use gpui::{AnyElement, Context, Div, ScrollWheelEvent, Window, div, prelude::*, px};
+use gpui::{AnyElement, Context, Div, ScrollEvent, Window, div, prelude::*, px};
 
 use super::sessions::CLAUDE_START;
 use super::{AiChatEvent, AiChatView};
@@ -73,7 +74,7 @@ impl AiChatView {
         let sig = (self.shown.clone(), size.0, size.1);
         let offset = self.scroll.offset();
         let max = self.scroll.max_offset();
-        let at_bottom = max.height <= px(1.) || -offset.y >= max.height - px(4.);
+        let at_bottom = max.y <= px(1.) || -offset.y >= max.y - px(4.);
         if sig != self.content {
             let switched = sig.0 != self.content.0;
             self.content = sig;
@@ -178,7 +179,7 @@ impl AiChatView {
                     .gap_3()
                     .px_3()
                     .py_2()
-                    .on_scroll_wheel(cx.listener(|this, _: &ScrollWheelEvent, _, cx| {
+                    .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| {
                         this.wheel = true;
                         cx.notify();
                     }))
@@ -586,58 +587,60 @@ impl AiChatView {
             .agents
             .as_ref()
             .is_some_and(|a| a.read(cx).claude_token_needed(cx));
-        let item = |id: &'static str, name: &'static str| {
-            Self::popup_row(id.into(), name.into(), Role::MenuItem, Effect::None, false).child(name)
+        let item = |id: &'static str, name: &'static str| MenuRow {
+            view: self,
+            id: id.into(),
+            row: Self::popup_row(id.into(), name.into(), Role::MenuItem, Effect::None, false)
+                .child(name),
+            person: false,
         };
         div()
             .flex()
             .flex_col()
             .when(terminal, |d| {
                 let id = self.shown.clone();
-                d.child(
-                    item("ai-more-terminal", "Show terminal").on_click(cx.listener(
-                        move |this, _: &gpui::ClickEvent, _, cx| {
-                            this.close_popup(cx);
-                            cx.emit(AiChatEvent::Agents(AgentsEvent::ShowTerminal(id.clone())))
-                        },
-                    )),
-                )
+                d.child(item("ai-more-terminal", "Show terminal").on_choose(
+                    cx,
+                    move |this, _, cx| {
+                        this.close_popup(cx);
+                        cx.emit(AiChatEvent::Agents(AgentsEvent::ShowTerminal(id.clone())))
+                    },
+                ))
             })
             .when(hosted, |d| {
-                d.child(item("ai-more-log", "Agent log").on_click(cx.listener(
-                    |this, _: &gpui::ClickEvent, _, cx| {
+                d.child(
+                    item("ai-more-log", "Agent log").on_choose(cx, |this, _, cx| {
                         this.close_popup(cx);
                         this.open_agent_log(cx);
-                    },
-                )))
+                    }),
+                )
             })
             .when(closable, |d| {
                 let id = self.shown.clone();
-                d.child(item("ai-more-close", "Close session").on_click(cx.listener(
-                    move |this, _: &gpui::ClickEvent, _, cx| {
+                d.child(
+                    item("ai-more-close", "Close session").on_choose(cx, move |this, _, cx| {
                         this.close_popup(cx);
                         if let Some(a) = this.agents.clone() {
                             a.update(cx, |a, cx| a.stop(&id, cx));
                         }
-                    },
-                )))
+                    }),
+                )
             })
             // The Claude Agent's sign-in token for this project (`SPEC-0363` v1.6 behaviour 4).
             .when(claude_agent && token_needed, |d| {
-                d.child(
-                    item("ai-more-sign-in-token", "Sign-in Token…").on_click(cx.listener(
-                        |this, _: &gpui::ClickEvent, _, cx| {
-                            this.close_popup(cx);
-                            let agents = this.ensure_agents(cx);
-                            agents.update(cx, |a, cx| a.open_claude_token_card(cx));
-                        },
-                    )),
-                )
+                d.child(item("ai-more-sign-in-token", "Sign-in Token…").on_choose(
+                    cx,
+                    |this, _, cx| {
+                        this.close_popup(cx);
+                        let agents = this.ensure_agents(cx);
+                        agents.update(cx, |a, cx| a.open_claude_token_card(cx));
+                    },
+                ))
             })
             // The agent inbox (behaviour 59) and why notifications do not reach the person.
             .child(
                 item("ai-more-inbox", "Open inbox")
-                    .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.open_inbox(cx))),
+                    .on_choose(cx, |this, _, cx| this.open_inbox(cx)),
             )
             .children(self.notify_note())
     }
@@ -651,7 +654,7 @@ impl AiChatView {
             .is_some_and(|a| a.read(cx).needed_of(&self.shown) == Some(Needed::Answer));
         if wants {
             let f = self.input.read(cx).focus();
-            window.focus(&f);
+            window.focus(&f, cx);
         }
     }
 }

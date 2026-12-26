@@ -355,7 +355,7 @@ impl AiChatView {
                 self.queue.editing = Some((id, item));
                 self.queue.cursor = Some(item);
                 let f = self.queue.field.read(cx).focus();
-                window.focus(&f);
+                window.focus(&f, cx);
             }
             Err(e) => self.queue.announce = e,
         }
@@ -380,7 +380,7 @@ impl AiChatView {
             .map(|_| "Queued message changed".to_owned());
         if r.is_ok() {
             self.queue.editing = None;
-            window.focus(&self.queue.focus);
+            window.focus(&self.queue.focus, cx);
         }
         self.queue_result(r, cx);
     }
@@ -396,7 +396,7 @@ impl AiChatView {
             return false;
         };
         let _ = self.sessions_registry.queue_cancel_edit(&id, item);
-        window.focus(&self.queue.focus);
+        window.focus(&self.queue.focus, cx);
         cx.notify();
         true
     }
@@ -406,7 +406,7 @@ impl AiChatView {
         if self.queue.menu.take().is_none() {
             return false;
         }
-        window.focus(&self.queue.focus);
+        window.focus(&self.queue.focus, cx);
         cx.notify();
         true
     }
@@ -435,7 +435,7 @@ impl AiChatView {
             return false;
         };
         let ids: Vec<u64> = q.items().iter().map(|i| i.id).collect();
-        if k.key == "z" && k.modifiers.secondary() && !k.modifiers.shift {
+        if k.key == "z" && k.modifiers.secondary(cx) && !k.modifiers.shift {
             self.queue_restore(cx);
             return true;
         }
@@ -718,7 +718,7 @@ impl AiChatView {
                 this.queue_move(d.id, Move::To(at), cx)
             }))
             .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
-                window.focus(&this.queue.focus);
+                window.focus(&this.queue.focus, cx);
                 this.queue.cursor = Some(id);
                 cx.notify();
             }));
@@ -726,7 +726,7 @@ impl AiChatView {
             let this = cx.entity().downgrade();
             move |_, window, cx| {
                 let _ = this.update(cx, |this, cx| {
-                    window.focus(&this.queue.focus);
+                    window.focus(&this.queue.focus, cx);
                     this.queue.cursor = Some(id);
                     this.queue.menu = Some(id);
                     cx.notify();

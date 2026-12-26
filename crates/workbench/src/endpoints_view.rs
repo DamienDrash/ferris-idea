@@ -328,7 +328,7 @@ impl Render for EndpointsView {
                         // and a longer request scrolls inside. In a low window the preview yields
                         // first, down to its title and two lines.
                         .h(px(PREVIEW_HEIGHT))
-                        .flex_shrink()
+                        .flex_shrink_1()
                         .min_h(px(58.))
                         .flex()
                         .flex_col()

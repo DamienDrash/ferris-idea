@@ -1,6 +1,6 @@
 # SPEC-0053: Agents running programs and sending requests
 
-- **Version:** 16 · **Date:** 2026-12-22 (v16: right `vcs-history`, off by default, for rewriting Git history: reset, rebase, deleting a branch, changing or dropping commits, and undo beyond an agent's own newest unpushed work; these leave `vcs-write` — SPEC-0389 behaviour 63, decided on 2026-12-22, behaviours 1 and 6, AK-17); 2026-12-20 (v15: right `audit-read`, off by default, for reading the records of a server's audit log, which name people and addresses — SPEC-0385 behaviour 49, behaviour 1); 2026-12-15 (v14: right `portfolio`, off by default, for reading the other projects of the person's portfolio over MCP — decided by the Project Owner on 2026-12-15, behaviour 1, SPEC-0351 v7 behaviour 40); 2026-12-09 (v13: a tool whose `dry_run` covers only some of its actions logs every other action as real, whatever `dry_run` says, behaviour 11; v12: a client that closes the connection of a waiting call without cancelling it ends the call at once, so its question is withdrawn at once, behaviour 8, AK-16, OBS-0114 Q2; v11: a question whose call was cancelled, timed out or lost its session is withdrawn from the window and from the queue, behaviour 8, IMP-0516, OBS-0110 Q1; v10: no generic tool dispatcher and no agent code in the IDE process, named as deviations, IMP-0447, IMP-0448, OBS-0071; v9: Deny holds the keyboard focus of the question, so
+- **Version:** 17 · **Date:** 2026-12-22 (v17: an amend of a commit that is pushed or not the agent's own newest needs `vcs-history` too, decided by the product owner on 2026-12-22, behaviour 6, AK-18); 2026-12-22 (v16: right `vcs-history`, off by default, for rewriting Git history: reset, rebase, deleting a branch, changing or dropping commits, and undo beyond an agent's own newest unpushed work; these leave `vcs-write` — SPEC-0389 behaviour 63, decided on 2026-12-22, behaviours 1 and 6, AK-17); 2026-12-20 (v15: right `audit-read`, off by default, for reading the records of a server's audit log, which name people and addresses — SPEC-0385 behaviour 49, behaviour 1); 2026-12-15 (v14: right `portfolio`, off by default, for reading the other projects of the person's portfolio over MCP — decided by the Project Owner on 2026-12-15, behaviour 1, SPEC-0351 v7 behaviour 40); 2026-12-09 (v13: a tool whose `dry_run` covers only some of its actions logs every other action as real, whatever `dry_run` says, behaviour 11; v12: a client that closes the connection of a waiting call without cancelling it ends the call at once, so its question is withdrawn at once, behaviour 8, AK-16, OBS-0114 Q2; v11: a question whose call was cancelled, timed out or lost its session is withdrawn from the window and from the queue, behaviour 8, IMP-0516, OBS-0110 Q1; v10: no generic tool dispatcher and no agent code in the IDE process, named as deviations, IMP-0447, IMP-0448, OBS-0071; v9: Deny holds the keyboard focus of the question, so
   Space denies as Return does, behaviour 8, SPEC-0281 v3 behaviour 8 — with keyboard navigation
   on, Space pressed "Always for This Workspace", found by the pre-check of hand test 202, rule 12;
   v8: right `settings` for the user's own settings, every tool with a changing effect needs a right and a test holds that for new tools, database permissions move into the grant file — security review 2026-11-14, rule 12, ADR-0031, behaviours 12–14, and the table of behaviour 11 carries the rights, the line of behaviour 11 the database decisions; v7: every call of a tool that changes something leaves a line in the agent log, written at one place for all tools, behaviour 11 — finding of 2026-11-14, rule 12; v6: right `secret-read` for files that commonly hold secrets and
@@ -80,7 +80,11 @@ refusing silently when a client of the running window lacks a right.
      `git_commit_action` with reset, undo, edit-message and drop (fixup and squash
      only add a commit);
      `git_branch_action` with delete and checkout_and_rebase; `git_pull` with `rebase` or `reset`;
-     and in `git_undo` what SPEC-0389 behaviour 63 names. A grant file with `vcs-write` keeps
+     and in `git_undo` what SPEC-0389 behaviour 63 names. **v17:** Also `git_commit` with
+     `amend` when a remote-tracking reference contains the commit it replaces, or the journal
+     (SPEC-0389 behaviour 19) does not name the same actor as its maker; otherwise `vcs-write`
+     is enough. The host's `git.commit` follows the same rule for a paired device, which never
+     has the right. A grant file with `vcs-write` keeps
      every other operation of that right. The refusal is that of behaviour 3: it names
      `vcs-history`, the grant file and the entry to add. Dry runs stay free. [rule 12, SPEC-0389]
    - `quit`: quitting the window through MCP while files are unsaved or programs run (SPEC-0261 v2);
@@ -301,6 +305,9 @@ refusing silently when a client of the running window lacks a right.
   existed: commit, branch, switch, merge and finishing a merge work; every operation behaviour 6
   names under `vcs-history` is refused, moves no reference, and its message names the right, the
   grant file and the entry; its dry run works. With `vcs-history` added the operations work.
+- **AK-18 (v17)** With `vcs-write` alone an agent amends the commit it just made; an amend of a
+  commit made in a terminal, by the person or by another session, and of a pushed one, is refused
+  naming `vcs-history`, and the branch does not move. A paired device is held to the same.
 
 ## Out of scope
 Per-command allow lists, a right per setting (v8: one right `settings` covers the user's settings), sandboxing of started programs, streaming output while a program runs, asking stdio clients

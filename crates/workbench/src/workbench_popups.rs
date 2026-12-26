@@ -6,6 +6,7 @@
 use gpui::{Context, Div, Entity, FocusHandle, Window, div, prelude::*};
 
 use super::WorkbenchView;
+use crate::semantics::Annotated;
 
 /// A popup that closes without a choice on a click outside it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,6 +103,18 @@ impl WorkbenchView {
                 .any(|p| *p != Popup::Doc && self.popup_open(*p))
     }
 
+    /// Whether a menu of the header, the tool windows or the find bar, or the change bar, is open.
+    pub(super) fn toolbar_menu_open(&self) -> bool {
+        self.stripe_menu.is_some()
+            || self.header_menu.is_some()
+            || self.more_menu
+            || self.view_menu
+            || self.run_more_menu
+            || self.settings_menu
+            || self.change_bar.is_some()
+            || self.find.as_ref().is_some_and(|f| f.menu.is_some())
+    }
+
     /// Closes `popup` without a choice, as Escape does; returns whether it was open.
     pub(super) fn close_popup(&mut self, popup: Popup) -> bool {
         if !self.popup_open(popup) {
@@ -167,8 +180,23 @@ impl WorkbenchView {
     ) -> Div {
         div()
             .occlude()
+            .when_some(self.popup_semantics(popup, cx), |d, keys| d.semantics(keys))
             .on_mouse_down_out(cx.listener(move |this, _, window, cx| {
+                let typed = this
+                    .goto
+                    .as_ref()
+                    .filter(|_| popup == Popup::Goto)
+                    .and_then(|g| g.read(cx).typed_name(cx));
+                let at = this.rename_at.clone();
                 if this.close_popup(popup) {
+                    // A name typed and not applied is kept for the next time and named
+                    // (SPEC-0074 v3 behaviour 7).
+                    if let (Some((old, new)), Some(at)) = (typed, at) {
+                        this.status = Some(format!(
+                            "Not renamed: '{old}' stays. Rename it again to go on with '{new}'."
+                        ));
+                        this.rename_typed = Some((at.path, old, new));
+                    }
                     this.refocus_after_popup(window, cx);
                     cx.notify();
                 }

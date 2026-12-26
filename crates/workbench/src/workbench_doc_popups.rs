@@ -483,7 +483,7 @@ impl WorkbenchView {
                 self.inspect_only = Some(id);
                 self.copyright_dialog = false;
                 self.inspect_dialog = Some((choices, 0));
-                window.focus(&self.inspect_dialog_focus);
+                window.focus(&self.inspect_dialog_focus, cx);
                 cx.notify();
                 return;
             }
@@ -649,7 +649,7 @@ impl WorkbenchView {
                         cx.notify();
                     },
                 ));
-                window.focus(&view.read(cx).focus());
+                window.focus(&view.read(cx).focus(), cx);
                 this.structure_at = this.caret_anchor(cx);
                 this.structure = Some(view);
                 cx.notify();
@@ -895,6 +895,7 @@ impl WorkbenchView {
         };
         if ferris_idea_languages::LanguageId::detect(&path).is_none()
             && !ferris_idea_languages::config_completion::is_config_path(&path)
+            && ferris_idea_nosql::System::of_console(&path).is_none()
         {
             return;
         }
@@ -1042,9 +1043,9 @@ impl WorkbenchView {
         Some(
             gpui::anchored()
                 .anchor(if place.above {
-                    gpui::Corner::BottomLeft
+                    gpui::Anchor::BottomLeft
                 } else {
-                    gpui::Corner::TopLeft
+                    gpui::Anchor::TopLeft
                 })
                 .position(gpui::point(px(place.x), px(place.y)))
                 .snap_to_window_with_margin(px(4.))

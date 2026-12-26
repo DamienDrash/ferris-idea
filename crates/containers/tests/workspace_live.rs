@@ -19,7 +19,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use ferris_idea_containers::devcontainer::plan;
-use ferris_idea_containers::devcontainer::private::{Network, Private};
+use ferris_idea_containers::devcontainer::private::{Network, Private, SecretWriter};
 use ferris_idea_containers::devcontainer::session::Inner;
 use ferris_idea_containers::devcontainer::up::{Isolation, UpError, down, up};
 use ferris_idea_containers::{ContainerAction, DockerHost, ExecOptions};
@@ -58,13 +58,39 @@ fn closed(a: &str) -> bool {
     a == "unreachable"
 }
 
-/// The engine's answer to `GET path`.
-fn ask(socket: &str, path: &str) -> Value {
+/// The engine's answer to `GET path`: values one after the other, as `/events` sends them.
+fn ask_all(socket: &str, path: &str) -> Vec<Value> {
     let mut s = std::os::unix::net::UnixStream::connect(socket).unwrap();
     write!(s, "GET {path} HTTP/1.0\r\nHost: d\r\n\r\n").unwrap();
     let mut out = String::new();
     s.read_to_string(&mut out).unwrap();
-    serde_json::from_str(out.split_once("\r\n\r\n").unwrap().1.trim()).unwrap()
+    let body = out.split_once("\r\n\r\n").unwrap().1;
+    let all = serde_json::Deserializer::from_str(body).into_iter();
+    all.collect::<Result<_, _>>().unwrap()
+}
+
+fn ask(socket: &str, path: &str) -> Value {
+    ask_all(socket, path).remove(0)
+}
+
+/// The engine's records of the programs that wrote the secrets into container `id` since `since`: what
+/// it shows of each, and its own event about it, which names the command.
+fn writers(socket: &str, id: &str, since: u64) -> Vec<String> {
+    let until = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() + 1;
+    let filters = format!("%7B%22container%22%3A%5B%22{id}%22%5D%7D");
+    let path = format!("/events?since={since}&until={until}&filters={filters}");
+    let events = ask_all(socket, &path);
+    let made = events.iter().filter(|e| {
+        let what = e["Action"].as_str().unwrap_or_default();
+        what.starts_with("exec_create") && what.contains("umask 277")
+    });
+    made.map(|e| {
+        let exec = e["Actor"]["Attributes"]["execID"].as_str().unwrap();
+        let shown = ask(socket, &format!("/exec/{exec}/json"));
+        assert_eq!(shown["ExitCode"], 0, "{shown}");
+        format!("{e}{shown}")
+    })
+    .collect()
 }
 
 #[test]
@@ -89,6 +115,8 @@ fn a_workspace_reaches_its_gateway_and_nothing_else() {
         .map(|(n, t)| (n.to_owned(), t.to_owned()))
         .collect();
 
+    // Of the workspace started last, to write a secret again.
+    let writer = std::sync::Arc::new(std::sync::Mutex::new(None::<SecretWriter>));
     let attempt = |ws: &str, list: &[(&str, u16)], command: &str| {
         let project = Path::new(&var("PROJECTS").unwrap()).join(ws);
         std::fs::create_dir_all(project.join(".devcontainer")).unwrap();
@@ -112,6 +140,11 @@ fn a_workspace_reaches_its_gateway_and_nothing_else() {
         };
         let private =
             Private::new(ws, egress.collect(), Some(&gateway_image), secrets, inner).unwrap();
+        let kept = std::sync::Arc::clone(&writer);
+        let private = private.with_fresh(std::sync::Arc::new(move |w| {
+            *kept.lock().unwrap() = Some(w);
+            Ok(())
+        }));
         let started = up(&host, &p, isolation, &Network::Private(private));
         (p, started)
     };
@@ -123,7 +156,14 @@ fn a_workspace_reaches_its_gateway_and_nothing_else() {
     };
 
     let hub = ("registry-1.docker.io", 443);
+    let began = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
     let (plan_a, a) = start("livetestaa", &[hub]);
+    // The engine forgets a program that ended after a few minutes, so this is asked at once.
+    let wrote = writers(&socket, &a.container, began);
+    println!("programs that wrote a secret: {}", wrote.len());
+    assert_eq!(wrote.len(), 2, "one for each secret");
+    assert!(!wrote.concat().contains(VALUE), "a record holds a value");
+    let again = writer.lock().unwrap().clone().unwrap();
     let (plan_b, b) = start("livetestbb", &[hub]);
     println!("runtime {}, started from a pinned image", a.runtime);
     let id = a.container.as_str();
@@ -235,6 +275,8 @@ fn a_workspace_reaches_its_gateway_and_nothing_else() {
         sh(&host, id, None, "cat /run/ferris-idea/secrets/oidc/aws").1,
         "x"
     );
+    let (_, shown) = sh(&host, id, None, &format!("stat -c '%u %a %s' {FILE}"));
+    assert_eq!(shown.trim(), format!("0 440 {}", VALUE.len()));
     if !rootless {
         for change in [
             format!("echo x > {FILE}"),
@@ -245,6 +287,19 @@ fn a_workspace_reaches_its_gateway_and_nothing_else() {
         }
         assert_eq!(sh(&host, id, None, &format!("cat {FILE}")).1, VALUE);
     }
+    // A token is replaced whole while the workspace runs, with the same owner and mode (AK-21).
+    let mut token = SecretFiles::default();
+    token.add("oidc/aws", b"longer than x".to_vec()).unwrap();
+    again.write(&token).unwrap();
+    let file = "/run/ferris-idea/secrets/oidc/aws";
+    let (_, now) = sh(
+        &host,
+        id,
+        None,
+        &format!("cat {file}; stat -c ' %u %a' {file}"),
+    );
+    println!("a secret written again: {}", now.trim());
+    assert_eq!(now.trim(), "longer than x 0 440");
     let inspect = ask(&socket, &format!("/containers/{id}/json")).to_string();
     assert!(!inspect.contains(VALUE));
 

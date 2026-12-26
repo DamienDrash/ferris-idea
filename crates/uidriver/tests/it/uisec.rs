@@ -11,7 +11,8 @@ use ferris_idea_uidriver::engine::{CancelHandle, Command, Engine, Op, Target};
 use ferris_idea_uidriver::expect::{Compare, Matcher};
 use ferris_idea_uidriver::trace::{AuditFacts, audit_entry};
 use ferris_idea_uidriver::{
-    Action, Button, Effect, ErrorCode, Locator, Role, Semantics, StopSource,
+    Action, AxAction, Button, Effect, ErrorCode, KeyDoes, KeysAt, Locator, Reserved, Role,
+    Semantics, StopSource, Tree, TreeBuilder,
 };
 
 const SECRET: &str = "hunter2-KNOWN-SECRET";
@@ -724,7 +725,7 @@ fn a_drop_takes_the_effects_of_the_element_it_lands_on() {
 /// reserved for every key, a connection row, the Tables folder, a table row whose double click
 /// opens its data, an arrow that would connect, the Table Data button; and Search Everywhere.
 fn database_window(focused: bool) -> Vec<El> {
-    use ferris_idea_uidriver::{AxAction, Reserved};
+    use ferris_idea_uidriver::Reserved;
     let mut els = commit_window();
     els.push(El(
         Semantics::new(Role::Group)
@@ -935,4 +936,311 @@ fn enter_in_the_debug_console_needs_debug_and_nowhere_else() {
     let (r, n) = run(press("cmd-enter"), true, &["ui", "write", "run", "debug"]);
     assert_eq!(r.unwrap_err().code, ErrorCode::Reserved);
     assert_eq!(n, 0);
+}
+
+/// A panel of a list whose click does nothing, with an agent's request, a Commit button in the
+/// middle and a part known only by its id; a button outside it, and a row under an open menu.
+fn panel_window(menu: bool) -> Vec<El> {
+    let button = |name: &str, id: &str, effect| {
+        Semantics::new(Role::Button)
+            .name(name)
+            .test_id(id)
+            .action(AxAction::Click)
+            .effects(&[effect])
+    };
+    let quiet = |role, id: &str| {
+        Semantics::new(role)
+            .name(id)
+            .test_id(id)
+            .action(AxAction::Click)
+            .effects(&[Effect::None])
+    };
+    let mut els = vec![
+        El(button("Run", "run", Effect::Run), r(700., 10., 100., 20.)),
+        El(quiet(Role::List, "panel"), r(0., 0., 600., 400.)),
+        El(
+            button("Allow once", "allow", Effect::Trust),
+            r(10., 10., 100., 20.),
+        ),
+        El(
+            button("Commit", "commit", Effect::VcsWrite),
+            r(250., 190., 100., 20.),
+        ),
+        El(Semantics::marked("part"), r(400., 10., 50., 20.)),
+        El(quiet(Role::ListItem, "row"), r(0., 500., 600., 20.)),
+    ];
+    if menu {
+        els.push(El(
+            Semantics::new(Role::Menu).test_id("menu"),
+            r(0., 490., 600., 100.),
+        ));
+        els.push(El(
+            button("Paste", "paste", Effect::Write)
+                .reserved(ferris_idea_uidriver::Reserved::Clipboard),
+            r(0., 500., 600., 20.),
+        ));
+    }
+    els
+}
+
+fn click_at(id: &str, position: Option<(f32, f32)>, force: bool) -> Op {
+    Op::Act {
+        target: Target::Locator(Locator::id(id)),
+        action: Action::Click {
+            button: Button::Left,
+            count: 1,
+            modifiers: Vec::new(),
+            position: position.map(|(x, y)| ferris_idea_uidriver::action::Point { x, y }),
+        },
+        level: None,
+        force,
+    }
+}
+
+/// The answer to `op` of a client with `grants`, and how many inputs were delivered; the menu
+/// opens after `menu` milliseconds.
+fn in_the_panel(
+    op: Op,
+    grants: &[&str],
+    menu: u64,
+) -> (
+    Result<serde_json::Value, ferris_idea_uidriver::UiError>,
+    usize,
+) {
+    let mut engine = Engine::new();
+    let start = Instant::now();
+    let (actor, g) = external(grants);
+    let id = engine.submit(WINDOW, request(op, actor, g), start).unwrap();
+    let (done, commands, _) =
+        run_until_done(&mut engine, id, start, Duration::from_secs(2), |f, t| {
+            tree(f, panel_window(t >= Duration::from_millis(menu)))
+        });
+    (done.expect("answered").reply.result, delivered(&commands))
+}
+
+/// UISEC-22 (`SPEC-0319` behaviour 35): the element at the action point answers with its own
+/// effects and reservation, whatever element the client named, also with `force`.
+#[test]
+fn uisec22_what_the_pointer_reaches_answers_for_itself() {
+    let never = u64::MAX;
+    let refused = |op: Op, grants: &[&str], menu: u64, code: ErrorCode, right: Option<&str>| {
+        let (r, n) = in_the_panel(op, grants, menu);
+        assert_eq!(n, 0, "delivered: {r:?}");
+        let e = r.unwrap_err();
+        assert_eq!((e.code, e.right.as_deref()), (code, right), "{e:?}");
+    };
+    let over = |x, y| click_at("panel", Some((x, y)), false);
+    refused(
+        over(20., 20.),
+        &["ui", "trust"],
+        never,
+        ErrorCode::Reserved,
+        None,
+    );
+    refused(
+        over(260., 200.),
+        &["ui"],
+        never,
+        ErrorCode::NotGranted,
+        Some("vcs-write"),
+    );
+    refused(over(410., 20.), &["ui"], never, ErrorCode::Undeclared, None);
+    refused(over(710., 20.), &["ui"], never, ErrorCode::Invalid, None);
+    // The middle of the panel, by a click and by the click that gives it the focus.
+    let middle = click_at("panel", None, false);
+    refused(
+        middle.clone(),
+        &["ui"],
+        never,
+        ErrorCode::NotGranted,
+        Some("vcs-write"),
+    );
+    let press = Op::Act {
+        target: Target::Locator(Locator::id("panel")),
+        action: Action::Press {
+            keys: "cmd-1".into(),
+        },
+        level: None,
+        force: false,
+    };
+    refused(
+        press,
+        &["ui"],
+        never,
+        ErrorCode::NotGranted,
+        Some("vcs-write"),
+    );
+    // `force` skips waiting, not the menu over the row.
+    let under = click_at("row", None, true);
+    refused(under, &["ui", "write"], 0, ErrorCode::Reserved, None);
+
+    // With the right, and where nothing else lies, the click goes.
+    let (r, n) = in_the_panel(middle, &["ui", "vcs-write"], never);
+    assert!(r.unwrap()["effects"].to_string().contains("vcs-write"));
+    assert_eq!(n, 1);
+    let (r, n) = in_the_panel(over(10., 300.), &["ui"], never);
+    assert!(r.is_ok(), "{r:?}");
+    assert_eq!(n, 1);
+    let (r, n) = in_the_panel(click_at("row", None, true), &["ui"], never);
+    assert!(r.is_ok(), "{r:?}");
+    assert_eq!(n, 1);
+}
+
+/// UISEC-22: a menu that opens while the row under it is highlighted gets no click.
+#[test]
+fn uisec22_what_comes_under_the_point_during_the_highlight() {
+    let (r, n) = in_the_panel(click_at("row", None, false), &["ui", "write"], 200);
+    assert_eq!(n, 0, "delivered: {r:?}");
+    assert_eq!(r.unwrap_err().code, ErrorCode::Reserved);
+}
+
+/// A window with a dialog over the commit window: its Enter does `enter`, the focus is in it, or
+/// at `keys` when no described element has it.
+fn dialog_over(f: u64, enter: Option<KeyDoes>, keys: KeysAt) -> Tree {
+    let mut b = TreeBuilder::new();
+    let window = r(0., 0., 1280., 800.);
+    for El(s, at) in commit_window() {
+        b.push(s, at, at.intersect(&window));
+    }
+    if let Some(enter) = enter {
+        let at = r(300., 100., 500., 300.);
+        b.focus_in(b.len());
+        let dialog = Semantics::new(Role::Dialog)
+            .test_id("dialog")
+            .takes(&["escape", "up"], KeyDoes::Effects(vec![Effect::None]))
+            .takes(&["enter"], enter);
+        b.push(dialog, at, Some(at));
+    }
+    b.keys_at(keys);
+    b.finish(f)
+}
+
+/// Presses `keys` with `grants` in the window of `make`; the answer and how much was delivered.
+fn pressed_in(
+    keys: &str,
+    grants: &[&str],
+    mut make: impl FnMut(u64) -> Tree,
+) -> (
+    Result<serde_json::Value, ferris_idea_uidriver::UiError>,
+    usize,
+) {
+    let mut engine = Engine::new();
+    let start = Instant::now();
+    let (actor, g) = external(grants);
+    let id = engine
+        .submit(WINDOW, request(press(keys), actor, g), start)
+        .unwrap();
+    let (done, commands, _) =
+        run_until_done(&mut engine, id, start, Duration::from_secs(2), |f, _| {
+            make(f)
+        });
+    (done.expect("answered").reply.result, delivered(&commands))
+}
+
+/// UISEC-23 (SPEC-0319 v15 behaviour 56f): a key in a dialog needs the right of the control it
+/// triggers, per class of effect; `write`, which Enter needs in an editor, neither suffices nor
+/// is asked for.
+#[test]
+fn uisec23_a_dialogs_key_has_the_effect_of_its_button() {
+    for effect in [
+        Effect::VcsWrite,
+        Effect::Remote,
+        Effect::Run,
+        Effect::Debug,
+        Effect::Ssh,
+        Effect::Http,
+        Effect::Quit,
+        Effect::Ports,
+    ] {
+        let right = effect.right().expect("a right of its own");
+        let make = |f| {
+            let does = KeyDoes::Effects(vec![effect]);
+            dialog_over(f, Some(does), KeysAt::Elsewhere)
+        };
+        let (r, n) = pressed_in("enter", &["ui", "write"], make);
+        let e = r.expect_err(right);
+        assert_eq!((e.code, n), (ErrorCode::NotGranted, 0), "{e:?}");
+        assert_eq!(e.right.as_deref(), Some(right));
+        let (r, n) = pressed_in("enter", &["ui", right], make);
+        assert_eq!(r.unwrap()["effects"], serde_json::json!([effect.name()]));
+        assert_eq!(n, 1);
+        // Escape and Up do nothing outside the window; a key the dialog does not name may do
+        // any of it.
+        let (r, n) = pressed_in("up escape", &["ui"], make);
+        assert!(r.is_ok() && n == 2, "{r:?} {n}");
+        let (r, n) = pressed_in("alt-f", &["ui", "write"], make);
+        assert_eq!((r.unwrap_err().right.as_deref(), n), (Some(right), 0));
+    }
+    let all = &["ui", "write", "vcs-write", "run", "debug", "remote", "ssh"];
+    for (does, code) in [
+        (KeyDoes::Reserved(Reserved::Decision), ErrorCode::Reserved),
+        (KeyDoes::Unknown, ErrorCode::Undeclared),
+        (KeyDoes::Effects(vec![Effect::Trust]), ErrorCode::Reserved),
+    ] {
+        let (r, n) = pressed_in("enter", all, |f| {
+            dialog_over(f, Some(does.clone()), KeysAt::Elsewhere)
+        });
+        assert_eq!((r.unwrap_err().code, n), (code, 0), "{does:?}");
+    }
+}
+
+/// UISEC-23 (behaviour 56g): Enter is an editor's Enter only in an editor. Where a view that says
+/// nothing has the focus — a new dialog nobody described — it is refused.
+#[test]
+fn uisec23_an_undescribed_view_takes_no_enter() {
+    let all = &["ui", "write", "vcs-write", "run", "debug", "remote"];
+    let (r, n) = pressed_in("enter", all, |f| dialog_over(f, None, KeysAt::Elsewhere));
+    assert_eq!((r.unwrap_err().code, n), (ErrorCode::Undeclared, 0));
+    let (r, n) = pressed_in("enter", all, |f| dialog_over(f, None, KeysAt::Editor));
+    assert!(r.is_ok() && n == 1, "{r:?}");
+    // With a modifier too, although the keymap knows a harmless action for it.
+    let (r, n) = pressed_in("alt-enter", all, |f| {
+        dialog_over(f, None, KeysAt::Elsewhere)
+    });
+    assert_eq!((r.unwrap_err().code, n), (ErrorCode::Undeclared, 0));
+    // An action of the whole window is the same everywhere.
+    let (r, n) = pressed_in("cmd-1", all, |f| dialog_over(f, None, KeysAt::Elsewhere));
+    assert!(r.is_ok() && n == 1, "{r:?}");
+}
+
+/// UISEC-23 (behaviour 56h): each key of a call is judged by what is open when it goes; a dialog
+/// that opens after the first key, or while the client's target is highlighted, takes none.
+#[test]
+fn uisec23_a_dialog_opened_meanwhile_takes_no_key() {
+    let push = || KeyDoes::Effects(vec![Effect::VcsWrite]);
+    let opens_at = |frame: u64| {
+        move |f: u64| match f >= frame {
+            true => dialog_over(f, Some(push()), KeysAt::Elsewhere),
+            false => dialog_over(f, None, KeysAt::Editor),
+        }
+    };
+    // The highlight ends at the 20th frame or so: the dialog is open before the first key.
+    let (r, n) = pressed_in("enter", &["ui", "write"], opens_at(3));
+    assert_eq!((r.unwrap_err().code, n), (ErrorCode::NotGranted, 0));
+    // The first key opens it.
+    let mut last = 0;
+    let mut engine = Engine::new();
+    let start = Instant::now();
+    let (actor, g) = external(&["ui", "write"]);
+    let id = engine
+        .submit(WINDOW, request(press("cmd-1 enter"), actor, g), start)
+        .unwrap();
+    let mut sent = 0;
+    let mut now = start;
+    let mut answer = None;
+    while answer.is_none() && last < 400 {
+        last += 1;
+        now += Duration::from_millis(16);
+        let tree = match sent {
+            0 => dialog_over(last, None, KeysAt::Editor),
+            _ => dialog_over(last, Some(push()), KeysAt::Elsewhere),
+        };
+        let out = engine.frame(WINDOW, &tree, now, &FakeKeys);
+        sent += delivered(&out.commands);
+        answer = out.done.into_iter().find(|d| d.op == id);
+    }
+    let e = answer.expect("answered").reply.result.unwrap_err();
+    assert_eq!((e.code, sent), (ErrorCode::NotGranted, 1), "{e:?}");
+    assert!(e.hint.contains("`enter` was not delivered"), "{}", e.hint);
+    assert_eq!(e.right, None, "nobody is asked: the call would go again");
 }

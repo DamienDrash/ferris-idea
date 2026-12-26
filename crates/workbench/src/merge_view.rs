@@ -761,7 +761,7 @@ impl Render for MergeView {
                         )
                         .on_click(cx.listener(
                             move |this, _: &gpui::ClickEvent, window, cx| {
-                                window.focus(&this.focus);
+                                window.focus(&this.focus, cx);
                                 this.accept(k, left, cx);
                             },
                         ))
@@ -782,7 +782,7 @@ impl Render for MergeView {
                         )
                         .on_click(cx.listener(
                             move |this, _: &gpui::ClickEvent, window, cx| {
-                                window.focus(&this.focus);
+                                window.focus(&this.focus, cx);
                                 this.ignore(k, left, cx);
                             },
                         ))
@@ -888,7 +888,7 @@ impl Render for MergeView {
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                                        window.focus(&this.focus);
+                                        window.focus(&this.focus, cx);
                                         let column = this.column_at(&here, e.position.x);
                                         this.dragging = true;
                                         this.note = None;

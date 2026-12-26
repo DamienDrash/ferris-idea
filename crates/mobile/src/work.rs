@@ -72,6 +72,9 @@ pub struct RunOutput {
     pub finished: bool,
     /// Its exit code, once it ended (`None` when it was stopped by a signal).
     pub exit_code: Option<i32>,
+    /// The connection is broken. The run goes on on the host for the reattach period: call again,
+    /// after a reconnection the output goes on where it was (v14 behaviour 82).
+    pub lost: bool,
 }
 
 /// One changed file.
@@ -229,12 +232,18 @@ impl RemoteProject {
 
 impl RemoteProject {
     fn start(self: Arc<Self>, params: Value) -> Result<Arc<RemoteRun>, MobileError> {
-        let v = self.session().call("run.start", params)?;
-        let streams = Streams::from_answer(&v, self.generation.load(Ordering::SeqCst));
+        // Under the session's lock, which a reconnection holds while it counts these up.
+        let (v, generation, epoch) = {
+            let session = self.session();
+            let v = session.call("run.start", params)?;
+            let generation = self.generation.load(Ordering::SeqCst);
+            (v, generation, self.epoch.load(Ordering::SeqCst))
+        };
+        let streams = Streams::from_answer(&v, generation);
         Ok(Arc::new(RemoteRun {
             id: string(&v["run"]),
             name: string(&v["name"]),
-            epoch: self.epoch.load(Ordering::SeqCst),
+            epoch,
             project: self,
             streams: Mutex::new(streams),
         }))
@@ -267,6 +276,17 @@ impl Streams {
     }
 }
 
+/// The generation of streams that have to be attached again on any connection.
+const NEVER: u64 = u64::MAX;
+
+/// Says that the host no longer kept what came between `had` and `from`.
+fn missing(had: u64, from: u64) -> String {
+    match from.saturating_sub(had) {
+        0 => String::new(),
+        n => format!("[{n} bytes are missing: the host keeps the last 1 MiB of a run's output]\n"),
+    }
+}
+
 /// A run started from the phone.
 #[derive(uniffi::Object)]
 pub struct RemoteRun {
@@ -280,78 +300,39 @@ pub struct RemoteRun {
 
 #[uniffi::export]
 impl RemoteRun {
+    /// The host's name for it, as [`crate::RunningWork::id`].
+    pub fn id(&self) -> String {
+        self.id.clone()
+    }
+
     /// The configuration's name.
     pub fn name(&self) -> String {
         self.name.clone()
     }
 
-    /// What arrived since the last call, waiting up to `wait_ms` for the first bytes. After a
-    /// reconnection it attaches again from what it has, so nothing is shown twice or lost.
+    /// What arrived since the last call, waiting up to `wait_ms` for the first bytes. A broken
+    /// connection is no error but [`RunOutput::lost`]; after a reconnection the run is attached
+    /// again from what is there, so nothing is shown twice or lost (v14 behaviour 82).
     pub fn output(&self, wait_ms: u32) -> Result<RunOutput, MobileError> {
         let mut st = lock(&self.streams);
-        let generation = self.project.generation.load(Ordering::SeqCst);
-        // A new session on the host: the run ended with the old one.
-        if self.epoch != self.project.epoch.load(Ordering::SeqCst) {
-            st.stdout_done = true;
-            st.stderr_done = true;
-            return Ok(RunOutput {
-                stdout: String::new(),
-                stderr: String::new(),
-                finished: true,
-                exit_code: None,
-            });
-        }
-        if st.generation != generation && !(st.stdout_done && st.stderr_done) {
-            let v = self.project.session().call(
-                "run.attach",
-                json!({
-                    "run": self.id, "stdout_from": st.stdout_at, "stderr_from": st.stderr_at,
-                }),
-            )?;
-            *st = Streams::from_answer(&v, generation);
-        }
-        let conn = self
-            .project
-            .session()
-            .connection()
-            .ok_or_else(|| MobileError::Disconnected("not connected".to_owned()))?;
-        let read = |id: u32, at: &mut u64, done: &mut bool, wait: Duration| {
-            if *done {
-                return Ok(String::new());
-            }
-            let (bytes, end) = conn.read_stream(id, wait);
-            *at += bytes.len() as u64;
-            match end.as_deref() {
-                None => {}
-                Some("done") => *done = true,
-                Some(other) => return Err(MobileError::Disconnected(other.to_owned())),
-            }
-            Ok(String::from_utf8_lossy(&bytes).into_owned())
+        let wait = Duration::from_millis(u64::from(wait_ms));
+        let mut out = RunOutput {
+            stdout: String::new(),
+            stderr: String::new(),
+            finished: false,
+            exit_code: None,
+            lost: false,
         };
-        let Streams {
-            stdout,
-            stderr,
-            stdout_at,
-            stderr_at,
-            stdout_done,
-            stderr_done,
-            ..
-        } = &mut *st;
-        let out = read(
-            *stdout,
-            stdout_at,
-            stdout_done,
-            Duration::from_millis(u64::from(wait_ms)),
-        )?;
-        let err = read(*stderr, stderr_at, stderr_done, Duration::ZERO)?;
-        let finished = *stdout_done && *stderr_done;
-        let exit_code = if finished { self.exit_code()? } else { None };
-        Ok(RunOutput {
-            stdout: out,
-            stderr: err,
-            finished,
-            exit_code,
-        })
+        match self.follow(&mut st, wait, &mut out) {
+            Err(MobileError::Disconnected(_)) => {
+                out.lost = true;
+                if out.stdout.is_empty() && out.stderr.is_empty() {
+                    std::thread::sleep(wait);
+                }
+                Ok(out)
+            }
+            other => other.map(|()| out),
+        }
     }
 
     /// The host's test report, once a test run ended and the report arrived (v5 behaviour 31).
@@ -373,7 +354,90 @@ impl RemoteRun {
     }
 }
 
+/// Why a stream ended although the run may go on: what came of it is asked for again.
+const BROKEN: [&str; 2] = ["the connection is closed", ferris_idea_session::TOO_LARGE];
+
 impl RemoteRun {
+    /// Reads both outputs into `out`; `Disconnected` when the connection broke, with what arrived
+    /// before that in `out`.
+    fn follow(
+        &self,
+        st: &mut Streams,
+        wait: Duration,
+        out: &mut RunOutput,
+    ) -> Result<(), MobileError> {
+        let conn = {
+            // A reconnection counts epoch and generation up under this lock, so they belong to
+            // the connection taken here.
+            let session = self.project.session();
+            // A new session on the host: the run ended with the old one.
+            if self.epoch != self.project.epoch.load(Ordering::SeqCst) {
+                st.stdout_done = true;
+                st.stderr_done = true;
+                out.finished = true;
+                return Ok(());
+            }
+            let conn = session
+                .connection()
+                .ok_or_else(|| MobileError::Disconnected("not connected".to_owned()))?;
+            let generation = self.project.generation.load(Ordering::SeqCst);
+            if st.generation != generation && !(st.stdout_done && st.stderr_done) {
+                let v = session.call(
+                    "run.attach",
+                    json!({
+                        "run": self.id, "stdout_from": st.stdout_at, "stderr_from": st.stderr_at,
+                    }),
+                )?;
+                let now = Streams::from_answer(&v, generation);
+                out.stdout = missing(st.stdout_at, now.stdout_at);
+                out.stderr = missing(st.stderr_at, now.stderr_at);
+                *st = now;
+            }
+            conn
+        };
+        let mut broken = None;
+        let mut read = |id: u32, at: &mut u64, done: &mut bool, wait: Duration, to: &mut String| {
+            if *done {
+                return;
+            }
+            let (bytes, end) = conn.read_stream(id, wait);
+            *at += bytes.len() as u64;
+            to.push_str(&String::from_utf8_lossy(&bytes));
+            match end {
+                Some(why) if BROKEN.contains(&why.as_str()) => broken = Some(why),
+                Some(_) => *done = true,
+                None => {}
+            }
+        };
+        read(
+            st.stdout,
+            &mut st.stdout_at,
+            &mut st.stdout_done,
+            wait,
+            &mut out.stdout,
+        );
+        read(
+            st.stderr,
+            &mut st.stderr_at,
+            &mut st.stderr_done,
+            Duration::ZERO,
+            &mut out.stderr,
+        );
+        if let Some(why) = broken {
+            // Attached again also when only this stream broke and the connection stands.
+            st.generation = NEVER;
+            return Err(MobileError::Disconnected(why));
+        }
+        if st.stdout_done && st.stderr_done {
+            out.exit_code = match self.exit_code() {
+                Err(e @ MobileError::Disconnected(_)) => return Err(e),
+                code => code.ok().flatten(),
+            };
+            out.finished = true;
+        }
+        Ok(())
+    }
+
     fn exit_code(&self) -> Result<Option<i32>, MobileError> {
         let v = self.project.session().call("run.list", json!({}))?;
         Ok(v["runs"]

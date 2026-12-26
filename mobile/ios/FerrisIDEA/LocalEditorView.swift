@@ -15,22 +15,24 @@ struct LocalEditorView: View {
     @State private var pause: Task<Void, Never>?
     @State private var modified = false
     @State private var conflict = false
+    @State private var handle = CodeHandle()
     @State private var finding = false
     @State private var marks = FindMarks()
     @State private var history = false
+    @State private var preview = false
 
     var body: some View {
         VStack(spacing: 0) {
-            EditorBar(file: file) { actions }
             LargeFileNote(text: typed.text)
             if finding, editor != nil {
                 FindBar(text: typed.text, marks: $marks, editable: true, apply: replaced) { finding = false }
             }
             if editor != nil {
                 CodeEditor(
-                    text: $typed.text, path: path, line: file.line, marks: marks, focused: { shell.hide() },
+                    text: $typed.text, path: path, line: file.line, marks: marks, handle: handle, keys: shell.keys,
                     caret: { shell.carets[path] = $0 }, command: command
                 )
+                .markdownPreview($preview, finding: $finding, project: project, file: file, text: typed.text)
                 .onChange(of: typed.text) {
                     guard typed.pending else { return }
                     modified = true
@@ -56,11 +58,7 @@ struct LocalEditorView: View {
         .onChange(of: shell.diskChanges) {
             if shell.changedPaths.contains(path) { Task { await diskChanged() } }
         }
-        .safeAreaInset(edge: .top) {
-            if let error = model.error {
-                Text(error).foregroundStyle(Theme.error).font(.footnote).padding(.horizontal)
-            }
-        }
+        .onChange(of: [editor != nil, preview], initial: true) { offer() }
         .confirmationDialog(
             "\(path) changed on the phone", isPresented: $conflict, titleVisibility: .visible
         ) {
@@ -96,21 +94,18 @@ struct LocalEditorView: View {
         .onDisappear { pause?.cancel() }
     }
 
-    @ViewBuilder private var actions: some View {
-        if editor != nil {
-            Button("Undo") { Task { await step(undo: true) } }
-            Button("Redo") { Task { await step(undo: false) } }
-            Button("Save") { Task { await save(overwrite: false) } }
-            Button { finding.toggle() } label: { Icon("search", size: 20) }
-                .accessibilityLabel("Find and replace")
-                .accessibilityIdentifier("find")
-            Menu {
-                Button("Local history") { history = true }
-            } label: {
-                Icon("more", size: 20)
-            }
-            .accessibilityLabel("More")
-        }
+    /// The bars, the tab's menu and More act on the open file through these.
+    private func offer() {
+        guard editor != nil else { return }
+        var more: [(name: String, act: () -> Void)] = [("Save", { Task { await save(overwrite: false) } })]
+        if offersMarkdownPreview(path) { more.append((preview ? "Edit" : "Preview", { preview.toggle() })) }
+        more += [("Find and replace", { finding.toggle() }), ("Local history", { history = true })]
+        shell.actions[path] = FileActions(
+            step: { undo in Task { await step(undo: undo) } }, more: more,
+            type: {
+                preview = false
+                DispatchQueue.main.async { handle.type() }
+            })
     }
 
     /// Ctrl and a letter from the key bar, as in the desktop keymap (behaviour 13).

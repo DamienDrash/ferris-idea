@@ -1,6 +1,10 @@
 # SPEC-0349: Agents conduct agents and exchange messages
 
-- **Version:** 3 · **Date:** 2026-12-16 (v3: open point 1 for starts — a hosted agent's own
+- **Version:** 4 · **Date:** 2026-12-22 (v4: security fix — who conducts an agent is the agent host's
+  record under a lasting identity, not one connection's; what nobody is recorded for is refused;
+  another peer sees that an agent runs, and stops it; behaviours 6a–6e, AK-1f; before v4 every call
+  of a paired device began without a record, and behaviour 6 v2 then took each agent for one the
+  person started) · 2026-12-16 (v3: open point 1 for starts — a hosted agent's own
   server reaches the host that started it through a one-time link, and that host decides each
   start with the agent's hosted id as the caller; behaviours 3b–3e, AK-1c–1e) · 2026-12-16 (v2.3: the owner's decision of 2026-12-16 „Sandbox
   Erweiterung ist okay“, relayed by the coordinator, for open point 1: a hosted agent's sandbox may
@@ -112,6 +116,26 @@ added: `agent_wait`, `agent_message_send` and `agent_message_read`.
    holding the user-granted `agents` right may read, wait for, prompt, answer and stop it, as the
    person granted agents to conduct agents. Approving stays the person's (behaviour 7).
    [ADR-0014 rule 7]
+6a. *v4.* **The record is the host's.** Who started an agent is recorded with the start, before
+   anybody can see the agent, in the agent host of the process and project; it is the same for every
+   connection and call, and ends with the host, so an id used again after a restart gives nobody an
+   agent. A client is known by its identity (behaviour 1), a hosted agent by its id, a paired device
+   by the fingerprint of its key and a signed-in person by their id, whatever name they go by. Only
+   the host says that a caller is a device; a client that names itself like one stays a client.
+   [ADR-0014 rule 7, ADR-0025 §4]
+6b. *v4.* **Unknown is refused.** The person's start is recorded as such (behaviour 6 v2). An agent
+   without a record, such as one the watchdog started again after a restart (SPEC-0341), is steered
+   and read by no caller, only by the person: in the window, and as the backend's own user.
+   [ADR-0025 §4: deny by default]
+6c. *v4.* **Revoked.** A revocation takes the device's agents from it in every project of the
+   process. They run on for the person, what is queued for them waits, and nobody inherits them.
+   [ADR-0025 §4]
+6d. *v4.* **What another peer sees.** For an agent a device or another peer of the session protocol may
+   not read, `agent_host_list`, `ai_sessions` and `ai_inbox` say that it runs, its state, its
+   conductor and how many requests wait, but not its title, step, error, notices or what it asks;
+   `steerable` is false. `ai_queue` refuses every action, and the session history (SPEC-0344) of
+   hosted agents is read by no peer. MCP clients of the machine see the overview as before. [GEN]
+6e. *v4.* **Stopping by a peer.** A peer with the right stops every agent (SPEC-0324 behaviour 9e).
 7. Approving is the person's decision: `agent_host_respond` with an option of a kind that allows
    (`allow_once`; `allow_always` stays refused, SPEC-0348 behaviour 15) asks the person in the
    window for exactly that request every time; the answer is never remembered for the session or
@@ -204,6 +228,12 @@ added: `agent_wait`, `agent_message_send` and `agent_message_read`.
   message goes from one client to another with `from` set by the server, a secret is refused, the
   answer marks messages as data, and the log line has the recipient but not the text (behaviours
   12, 13, 15, 16).
+- **AK-1f** v4: a device is its conductor under another name and in another call, another device, a
+  person of the same id and a client named like the device are not; an agent without a record is
+  refused to all but the person; a released device conducts nothing; a second host of the same project
+  knows no conductor of the first, also for an agent started again under its id
+  (`agent_control::tests::a_device_keeps_its_agents_by_its_key_and_the_unknown_is_refused`,
+  `agent_host::tests::a_restarted_host_gives_no_agent_to_who_had_its_id_before`; behaviours 6a–6c).
 - **AK-6** v2: an agent started on the shared host as the window starts it is read and stopped over
   MCP by a caller with the `agents` right (`agent_host::an_agent_started_in_the_window_is_steered_with_the_agents_right`).
 

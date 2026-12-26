@@ -224,7 +224,7 @@ impl RunConfigDialog {
     /// How far the form's content is higher than the part of it in view, in points: 0 when every
     /// row is shown, more when the form scrolls (`SPEC-0327` v4 behaviour 20).
     pub fn form_overflow(&self) -> f32 {
-        f32::from(self.form_scroll.max_offset().height)
+        f32::from(self.form_scroll.max_offset().y)
     }
 
     /// Focus handle of the list.
@@ -443,7 +443,7 @@ impl RunConfigDialog {
         self.model.new_folder();
         self.load_form(cx);
         let f = self.fields[FOLDER_NAME].read(cx).focus();
-        window.focus(&f);
+        window.focus(&f, cx);
         cx.notify();
     }
 
@@ -530,7 +530,7 @@ impl RunConfigDialog {
         self.templates = Some(0);
         self.template_filter.update(cx, |f, cx| f.set_text("", cx));
         let f = self.template_filter.read(cx).focus();
-        window.focus(&f);
+        window.focus(&f, cx);
         cx.notify();
     }
 
@@ -556,7 +556,7 @@ impl RunConfigDialog {
         self.model.add(template);
         self.load_form(cx);
         let f = self.fields[COMMAND].read(cx).focus();
-        window.focus(&f);
+        window.focus(&f, cx);
         cx.notify();
     }
 
@@ -670,7 +670,7 @@ impl RunConfigDialog {
         self.fields[TASKS].update(cx, |f, cx| f.set_text(&text, cx));
         self.sync_form(cx);
         let f = self.fields[TASKS].read(cx).focus();
-        window.focus(&f);
+        window.focus(&f, cx);
         cx.notify();
     }
 
@@ -799,7 +799,7 @@ impl RunConfigDialog {
         let handled = match k.key.as_str() {
             "escape" if self.templates.is_some() => {
                 self.templates = None;
-                window.focus(&self.focus);
+                window.focus(&self.focus, cx);
                 true
             }
             "escape" if self.before_pick => {
@@ -892,7 +892,7 @@ impl RunConfigDialog {
                     NAME
                 };
                 let f = self.fields[first].read(cx).focus();
-                window.focus(&f);
+                window.focus(&f, cx);
                 true
             }
             _ => false,
@@ -958,7 +958,7 @@ impl Render for RunConfigDialog {
                         ))
                         .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
                             this.show_templates(false, cx);
-                            window.focus(&this.focus);
+                            window.focus(&this.focus, cx);
                         })),
                 )
                 .child(
@@ -1038,7 +1038,7 @@ impl Render for RunConfigDialog {
                 ))
                 .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
                     this.show_templates(true, cx);
-                    window.focus(&this.focus);
+                    window.focus(&this.focus, cx);
                 }))
         });
         let items: Vec<gpui::AnyElement> = if template_mode {
@@ -1350,7 +1350,7 @@ impl RunConfigDialog {
                             )
                             .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
                                 this.select_folder(&pick, cx);
-                                window.focus(&this.focus);
+                                window.focus(&this.focus, cx);
                             }))
                             .into_any_element(),
                     );
@@ -1396,7 +1396,7 @@ impl RunConfigDialog {
                             )
                             .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
                                 this.select(i, cx);
-                                window.focus(&this.focus);
+                                window.focus(&this.focus, cx);
                             }))
                             .into_any_element(),
                     );
@@ -1452,7 +1452,7 @@ impl RunConfigDialog {
                     )
                     .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
                         this.select_template(kind, cx);
-                        window.focus(&this.focus);
+                        window.focus(&this.focus, cx);
                     }))
                     .into_any_element()
             })
@@ -1468,8 +1468,47 @@ impl RunConfigDialog {
         locked: bool,
         problems: &[(RunField, String)],
     ) -> gpui::Div {
-        let p = Palette::current();
         let frame = crate::metrics::field_frame().child(self.fields[k].clone());
+        self.labelled(k, frame, hint, tall, locked, problems)
+    }
+
+    /// The variables' field. They may hold passwords and tokens, and nothing here can tell which:
+    /// the whole field is filled in screenshots and has no value (SPEC-0319 behaviour 33, UISEC-6).
+    fn env_el(&self, locked: bool, problems: &[(RunField, String)], cx: &gpui::App) -> gpui::Div {
+        let empty = self.fields[ENV].read(cx).state.buffer.text().is_empty();
+        let frame = crate::metrics::field_frame()
+            .child(self.fields[ENV].clone())
+            .debug_selector(|| "run-config-environment".into())
+            .relative()
+            .semantics(
+                Semantics::new(Role::MultilineTextInput)
+                    .name(FIELDS[ENV])
+                    .test_id("run-config-environment")
+                    .value(if empty { "" } else { "•" })
+                    .effects(&[Effect::None])
+                    .secret(),
+            );
+        self.labelled(
+            ENV,
+            frame,
+            "one NAME=value per line",
+            true,
+            locked,
+            problems,
+        )
+    }
+
+    /// A field in its frame under its label, with its problems and its hint.
+    fn labelled(
+        &self,
+        k: usize,
+        frame: gpui::Div,
+        hint: &str,
+        tall: bool,
+        locked: bool,
+        problems: &[(RunField, String)],
+    ) -> gpui::Div {
+        let p = Palette::current();
         let frame = if tall {
             frame.h(px(68.)).items_start().py_1()
         } else {
@@ -1771,7 +1810,7 @@ impl RunConfigDialog {
                             )
                             .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
                                 this.remove_folder(cx);
-                                window.focus(&this.focus);
+                                window.focus(&this.focus, cx);
                             })),
                     )
                     .child(
@@ -1888,13 +1927,7 @@ impl RunConfigDialog {
                                 locked,
                                 &problems,
                             ))
-                            .child(self.field_el(
-                                ENV,
-                                "one NAME=value per line",
-                                true,
-                                locked,
-                                &problems,
-                            ))
+                            .child(self.env_el(locked, &problems, cx))
                             .child(self.field_el(
                                 TIMEOUT,
                                 "empty for 600",
@@ -2091,13 +2124,7 @@ impl RunConfigDialog {
                                 locked,
                                 &problems,
                             ))
-                            .child(self.field_el(
-                                ENV,
-                                "one NAME=value per line",
-                                true,
-                                locked,
-                                &problems,
-                            ))
+                            .child(self.env_el(locked, &problems, cx))
                             .when(test, |d| {
                                 d.child(self.field_el(
                                     REPORT,

@@ -1,0 +1,53 @@
+---
+title: Use Ferris IDEA as a SQL client
+seoTitle: Open-source SQL client in an IDE
+description: "What the SQL client built into Ferris IDEA does for PostgreSQL, MySQL, MariaDB and SQLite: console, result grid, schema tools, ER diagrams and query plans."
+sidebar:
+  order: 0
+---
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import Status from '../../../../components/Status.astro';
+
+Ferris IDEA has its database tools built in: nothing to add, no account, no license to buy. You can
+open a folder with your SQL files and use it for databases only, or keep the console beside the
+code that uses the database. SQL against PostgreSQL and MySQL is one of the two workflows the
+project's stage *stable* is about: <Status is="works" />.
+
+## What you can do
+
+| Task | Where |
+|---|---|
+| Connect, with the password in the system keychain, TLS or an SSH tunnel | [Connect to a database](/guides/databases/connect/) |
+| Write SQL with completion from the live schema, and find statements you ran before | [Write SQL](/guides/databases/write-sql/) |
+| Run scripts, sort and filter results, edit rows, control transactions | [Query and edit data](/guides/databases/query-and-edit/) |
+| Copy or export rows as CSV, JSON, Markdown, SQL and six other formats | [Copy and export data](/guides/databases/export/) |
+| Browse tables and keys, read the DDL, rename and retype columns | [Explore and change a schema](/guides/databases/schema/) |
+| See tables and relations as a diagram | [Draw an ER diagram](/guides/databases/er-diagram/) |
+| Compare two schemas, get the migration script, read a query plan | [Compare schemas and read query plans](/guides/databases/compare-and-plan/) |
+
+## Which databases
+
+PostgreSQL, MySQL, MariaDB and SQLite are the four whose console, grid and schema tools were checked
+in depth. Nine more, among them SQL Server, Oracle, DuckDB, MongoDB and Redis, were run against a
+real server or engine: <Status is="experimental" />. Another 28 are built in and were never run
+against the real system. [Database systems](/guides/databases/systems/) lists each one with the
+version it was tested with.
+
+## The same databases for your AI agent
+
+An agent connected over MCP can use a connection without ever seeing its password, and only with the
+permissions you grant for that connection: reading the schema, reading rows, changing rows and
+changing the schema are four separate permissions, and none is granted by default. A statement that
+can change something is returned as a preview until the call asks to apply it.
+[Let an agent use a database](/guides/databases/agents/) shows the grant and the log.
+
+## What is missing
+
+- Importing a CSV file into a table.
+- A window verified on a real Linux desktop, and a signed Windows build: the packages exist, the
+  window is verified on macOS only ([Install](/start/install/)).
+- An independent security review.
+
+## For agents
+
+<ToolExplorer names={['list_connections', 'run_sql', 'explain_sql']} />

@@ -15,6 +15,7 @@ struct EditorView: View {
     @State private var pause: Task<Void, Never>?
     @State private var modified = false
     @State private var conflict = false
+    @State private var handle = CodeHandle()
     @State private var showingProblems = false
     @State private var finding = false
     @State private var marks = FindMarks()
@@ -24,7 +25,6 @@ struct EditorView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            EditorBar(file: file) { actions }
             LargeFileNote(text: typed.text)
             if finding, let editor {
                 FindBar(text: typed.text, marks: $marks, editable: !editor.isReadOnly(), apply: replaced) {
@@ -34,7 +34,7 @@ struct EditorView: View {
             if let editor {
                 CodeEditor(
                     text: $typed.text, path: path, line: file.line, editable: !editor.isReadOnly(), marks: marks,
-                    problems: problems, focused: { shell.hide() }, caret: { shell.carets[path] = $0 },
+                    problems: problems, handle: handle, keys: shell.keys, caret: { shell.carets[path] = $0 },
                     problemTapped: { problemLine = $0 }, command: command
                 )
                 .onChange(of: typed.text) {
@@ -62,11 +62,7 @@ struct EditorView: View {
         .sheet(isPresented: $showingProblems) {
             if let editor { ProblemsView(editor: editor) }
         }
-        .safeAreaInset(edge: .top) {
-            if let error = model.error {
-                Text(error).foregroundStyle(Theme.error).font(.footnote).padding(.horizontal)
-            }
-        }
+        .onChange(of: editor.map { $0.isReadOnly() }, initial: true) { _, readOnly in offer(readOnly) }
         .confirmationDialog(
             "\(path) changed on the host", isPresented: $conflict, titleVisibility: .visible
         ) {
@@ -83,8 +79,10 @@ struct EditorView: View {
                     if await save(overwrite: false) { shell.close(path) }
                 }
             }
-            Button("Discard", role: .destructive) { shell.close(path) }
+            Button("Close without saving", role: .destructive) { shell.close(path) }
             Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(sharedTextNote)
         }
         .alert(
             problemLine.map { "Line \($0)" } ?? "", isPresented: Binding { problemLine != nil } set: { if !$0 { problemLine = nil } }
@@ -107,19 +105,14 @@ struct EditorView: View {
         }
     }
 
-    @ViewBuilder private var actions: some View {
-        if let editor, !editor.isReadOnly() {
-            Button("Undo") { Task { await step(undo: true) } }
-            Button("Redo") { Task { await step(undo: false) } }
-            Button("Save") { Task { await save(overwrite: false) } }
-        }
-        if editor != nil {
-            Button { finding.toggle() } label: { Icon("search", size: 20) }
-                .accessibilityLabel("Find and replace")
-                .accessibilityIdentifier("find")
-            Button { showingProblems = true } label: { Icon("tw.problems", size: 20) }
-                .accessibilityLabel("Problems")
-        }
+    /// The bars, the tab's menu and More act on the open file through these. `nil`: it is not open yet.
+    private func offer(_ readOnly: Bool?) {
+        guard let readOnly else { return }
+        var more: [(name: String, act: () -> Void)] = readOnly ? [] : [("Save", { Task { await save(overwrite: false) } })]
+        more += [("Find and replace", { finding.toggle() }), (problemsEntry, { showingProblems = true })]
+        shell.actions[path] = FileActions(
+            step: readOnly ? nil : { undo in Task { await step(undo: undo) } }, more: more,
+            type: readOnly ? nil : { [handle] in handle.type() })
     }
 
     /// The problems of the file for the status line (behaviour 5).
@@ -241,7 +234,6 @@ struct SearchView: View {
 
     var body: some View {
         PanelList {
-            ErrorRow()
             Section {
                 TextField("Text to find", text: $query)
                     .textInputAutocapitalization(.never)
@@ -269,7 +261,7 @@ struct SearchView: View {
                 if let note = result.notSearched { Text(note).font(.caption) }
             }
         }
-        .navigationTitle("Search")
+        .toolPage("Search")
     }
 
     private func search() async {
@@ -296,7 +288,6 @@ struct RunView: View {
 
     var body: some View {
         PanelList {
-            ErrorRow()
             if let configs {
                 if !configs.trusted {
                     Text("The host does not trust this project, so it runs none of its code. Trust it on the computer.")
@@ -332,10 +323,10 @@ struct RunView: View {
                 }
             }
         }
-        .navigationTitle("Run")
+        .toolPage("Run")
         .refreshable { await load() }
         .whenShown(.run) { await load() }
-        // The header's Run button (behaviour 5).
+        // The Run key (behaviour 21).
         .onChange(of: shell.starting, initial: true) { _, name in
             guard let name, run == nil else { return }
             shell.starting = nil
@@ -352,29 +343,37 @@ struct RunView: View {
         let project = self.project
         guard let started = await model.run({ try project.startRun(name: name) }) else { return }
         shell.run = started
+        shell.runs = Running(name: name, tool: .run, id: started.id(), since: .now) { try started.stop() }
         output = ""
         finished = ""
         report = nil
         state = "running"
-        while let now = try? await Task.detached(operation: { try started.output(waitMs: 500) })
-            .value
-        {
-            output += now.stdout + now.stderr
+        state = await followRun {
+            try await Task.detached { try started.output(waitMs: 500) }.value
+        } reconnect: { pause in
+            guard model.shows(project) else { return false }
+            model.connected = false
+            await model.reconnect()
+            // The host ends the runs of a device whose access it withdrew: nothing to wait for.
+            if model.refused { return false }
+            if !model.connected { try? await Task.sleep(for: .seconds(pause)) }
+            return model.shows(project)
+        } show: { text, now in
+            output += text
             if output.utf8.count > 1 << 20 { output = String(output.suffix(1 << 19)) }
-            if now.finished {
-                state = now.exitCode.map { "exited with \($0)" } ?? "ended"
-                break
-            }
-            if Task.isCancelled { break }
+            state = now
         }
         // The report arrives right after the end of the output (v5 behaviour 31).
-        for _ in 0..<10 where report == nil && state != "running" {
+        for _ in 0..<10 where report == nil {
             report = await Task.detached { started.testReport() }.value
             if report == nil { try? await Task.sleep(for: .milliseconds(200)) }
         }
         finished = output
         shell.run = nil
-        if state == "running" { state = "lost; reconnect and look again" }
+        shell.runs = nil
+        // Asked for while this one ran (behaviour 21).
+        shell.starting = shell.again
+        shell.again = nil
     }
 }
 
@@ -389,7 +388,6 @@ struct GitView: View {
 
     var body: some View {
         PanelList {
-            ErrorRow()
             if let status {
                 Section("Branch \(status.branch ?? "(detached)")") {
                     if status.files.isEmpty { Text("No changes") }
@@ -415,7 +413,7 @@ struct GitView: View {
                 await shell.load()
             }
         }
-        .navigationTitle("Commit")
+        .toolPage("Commit")
         .refreshable { await load() }
         .whenShown(.commit) { await load() }
     }

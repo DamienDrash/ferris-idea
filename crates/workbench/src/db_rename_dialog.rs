@@ -15,6 +15,7 @@ use gpui::{Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, Window, div
 use crate::database_view::RenameTarget;
 use crate::editor_view::EditorView;
 use crate::palette::Palette;
+use crate::semantics::{Annotated, Reserved};
 use crate::workbench_view::c;
 
 /// A SQL file of the workspace as the rename sees it: the editor's text when it is open.
@@ -610,6 +611,13 @@ impl Render for DbRenameDialog {
         };
         div()
             .id("db-rename-dialog")
+            .relative()
+            // Runs statements in the database: the person's (SPEC-0319 UISEC-21).
+            .semantics(crate::semantics::for_the_person(
+                "db-rename-dialog",
+                self.target.title(),
+                Reserved::Database,
+            ))
             .track_focus(&self.focus)
             .occlude()
             .capture_key_down(cx.listener(Self::on_key))

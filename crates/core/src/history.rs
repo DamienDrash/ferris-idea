@@ -15,6 +15,9 @@ use crate::watch::FileChange;
 pub const HISTORY_DIR: &str = ".ferris-idea/history";
 /// Largest file that is recorded.
 pub const MAX_RECORDED_BYTES: u64 = 2 * 1024 * 1024;
+
+/// The longest line of the log read; ours are far shorter.
+const MAX_LINE: u64 = 1024 * 1024;
 /// Default retention for [`LocalHistory::prune`].
 pub const DEFAULT_RETENTION: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// Entries kept per file, and workspace labels kept, after a compaction (behaviour 8).
@@ -104,19 +107,19 @@ pub struct LocalHistory {
     /// Where it is there.
     place: PathBuf,
     entries: Vec<Entry>,
-    /// Identity of the log file and how far it has been read, for [`LocalHistory::refresh`].
-    read: (u64, u64),
+    /// How far the log has been read, for [`LocalHistory::refresh`].
+    read: u64,
+    /// The last line read, which ends there. A log another holder rewrote has something else in that
+    /// place; the file's number does not tell on every system (behaviour 8a).
+    last: Vec<u8>,
 }
 
-/// Identity of a file that changes when it is replaced (by a compaction's rename).
-#[cfg(unix)]
-fn file_id(m: &std::fs::Metadata) -> u64 {
-    std::os::unix::fs::MetadataExt::ino(m)
-}
-
-#[cfg(not(unix))]
-fn file_id(_: &std::fs::Metadata) -> u64 {
-    0
+/// Whether `last` still ends at `end` in `file`, which is left there.
+fn ends_with_line(file: &mut std::fs::File, end: u64, last: &[u8]) -> std::io::Result<bool> {
+    file.seek(SeekFrom::Start(end.saturating_sub(last.len() as u64)))?;
+    let mut there = Vec::with_capacity(last.len());
+    file.take(last.len() as u64).read_to_end(&mut there)?;
+    Ok(there == last)
 }
 
 fn now_ms() -> u64 {
@@ -166,7 +169,8 @@ impl LocalHistory {
             base,
             place,
             entries: Vec::new(),
-            read: (0, 0),
+            read: 0,
+            last: Vec::new(),
         };
         history.refresh()?;
         Ok(history)
@@ -197,34 +201,36 @@ impl LocalHistory {
             Ok(file) => file,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 self.entries.clear();
-                self.read = (0, 0);
+                self.read = 0;
+                self.last.clear();
                 return Ok(());
             }
             Err(e) => return Err(io(e)),
         };
-        let meta = file.metadata().map_err(io)?;
-        let id = file_id(&meta);
-        if id != self.read.0 || meta.len() < self.read.1 {
+        let len = file.metadata().map_err(io)?.len();
+        if len < self.read || !ends_with_line(&mut file, self.read, &self.last).map_err(io)? {
             self.entries.clear();
-            self.read = (id, 0);
+            self.read = 0;
+            self.last.clear();
+            file.seek(SeekFrom::Start(0)).map_err(io)?;
         }
-        if meta.len() == self.read.1 {
+        if len == self.read {
             return Ok(());
         }
-        file.seek(SeekFrom::Start(self.read.1)).map_err(io)?;
         let mut next = self.next_id();
-        let mut offset = self.read.1;
         // Line by line, without a copy of the whole log (behaviour 8).
-        let mut reader = std::io::BufReader::new(file.take(meta.len() - offset));
+        let mut reader = std::io::BufReader::new(file.take(len - self.read));
         let mut line = Vec::new();
         loop {
             line.clear();
-            let n = reader.read_until(b'\n', &mut line).map_err(io)?;
+            let mut one = std::io::Read::take(&mut reader, MAX_LINE);
+            let n = one.read_until(b'\n', &mut line).map_err(io)?;
             // A line still being written is read next time.
             if n == 0 || line.last() != Some(&b'\n') {
                 break;
             }
-            offset += n as u64;
+            self.read += n as u64;
+            self.last.clone_from(&line);
             // A damaged line is skipped, not the whole history (behaviour 6).
             let Ok(mut entry) = serde_json::from_slice::<Entry>(&line) else {
                 continue;
@@ -238,7 +244,6 @@ impl LocalHistory {
             next = id + 1;
             self.entries.push(entry);
         }
-        self.read.1 = offset;
         Ok(())
     }
 
@@ -428,7 +433,7 @@ impl LocalHistory {
         match &self.entry(path, revision)?.hash {
             Some(h) => self
                 .object(h)
-                .and_then(|o| o.read())
+                .and_then(|o| o.read(MAX_RECORDED_BYTES))
                 .map(|(_, bytes)| Some(bytes))
                 .map_err(io),
             None => Ok(None),
@@ -502,14 +507,17 @@ impl LocalHistory {
             .collect();
         let removed = before - kept.len();
         let mut text = String::new();
+        let mut last = String::new();
         for e in &kept {
-            text.push_str(&serde_json::to_string(e).map_err(io)?);
-            text.push('\n');
+            last = serde_json::to_string(e).map_err(io)?;
+            last.push('\n');
+            text.push_str(&last);
         }
         let log = self.log().map_err(io)?;
         log.replace(text.as_bytes()).map_err(io)?;
-        let meta = log.stat().map_err(io)?;
-        self.read = (meta.inode.unwrap_or(0), meta.len);
+        // What was written, not what is there by now: others may have added to it already.
+        self.read = text.len() as u64;
+        self.last = last.into_bytes();
         self.entries = kept;
         let used: HashSet<&str> = self
             .entries

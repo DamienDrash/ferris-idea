@@ -22,7 +22,7 @@ mod session;
 pub mod values;
 
 pub use adapters::{
-    Adapter, JsDebugServer, browser_launch, can_debug_unattended, chrome, delve_binary,
+    Adapter, JsDebugServer, browser_launch, can_debug_unattended, chrome, debugpy_of, delve_binary,
     js_debug_server, known_adapters, kotlin_debug_adapter, lldb_dap, node_launch, strips_types,
 };
 pub use attach::{

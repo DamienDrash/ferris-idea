@@ -17,6 +17,12 @@ mod drive;
 mod f083_driver_tests;
 #[cfg(all(test, target_os = "macos"))]
 mod f084_handtests;
+#[cfg(all(test, target_os = "macos"))]
+mod first_window_tests;
+// The build script's, here for its tests.
+#[cfg(test)]
+#[path = "../icon_resource.rs"]
+mod icon_resource;
 mod launch;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod mcp_http;
@@ -26,6 +32,8 @@ mod native_click;
 mod no_window;
 #[cfg(target_os = "macos")]
 mod notify_macos;
+#[cfg(all(target_os = "macos", debug_assertions))]
+mod origin_keys;
 #[cfg(target_os = "macos")]
 mod presence_macos;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
@@ -47,6 +55,12 @@ mod title_bar;
 mod traffic_lights;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod ui_driver;
+#[cfg(all(test, target_os = "macos"))]
+mod ui_driver_criteria_tests;
+#[cfg(all(test, target_os = "macos"))]
+mod ui_driver_dialog_tests;
+#[cfg(all(test, target_os = "macos"))]
+mod ui_driver_security_tests;
 #[cfg(all(test, target_os = "macos"))]
 mod ui_driver_window_tests;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
@@ -125,7 +139,7 @@ const USAGES: &[(&str, &str)] = &[
     ),
     ("edit", "ferris-idea edit <file>"),
     ("spike-input", "ferris-idea spike-input"),
-    ("spike-editor", "ferris-idea spike-editor [file]"),
+    ("spike-editor", "ferris-idea spike-editor [--driver] [file]"),
     (
         "spike-layout",
         "ferris-idea spike-layout [--interactive] [directory]",
@@ -484,8 +498,11 @@ fn main() -> ExitCode {
             gui(|| workbench::run(Path::new(root), selftest))
         }
         [cmd, file] if cmd == "edit" => gui(|| spike_editor::edit(Path::new(file))),
+        [cmd, driver] if cmd == "spike-editor" && driver == "--driver" => {
+            gui(|| spike_editor::measure(None, true))
+        }
         [cmd, rest @ ..] if cmd == "spike-editor" && rest.len() <= 1 => {
-            gui(|| spike_editor::measure(rest.first().map(Path::new)))
+            gui(|| spike_editor::measure(rest.first().map(Path::new), false))
         }
         [cmd, rest @ ..] if cmd == "spike-layout" && rest.len() <= 2 => spike_layout(rest),
         [flag] if flag == "--version" => {
@@ -1188,6 +1205,7 @@ pub(crate) fn quit_with(args: &[String], config: Option<&Path>, console: &mut Co
 /// `ferris-idea trust …`: reads and changes the remembered trusted locations (SPEC-0278 behaviour 10).
 fn trust_cli(args: &[String]) -> ExitCode {
     use ferris_idea_core::trust::{self, TrustKind, TrustSettings};
+    use ferris_idea_core::verbatim::shown;
     const USAGE: &str = "usage: ferris-idea trust status <folder> | ferris-idea trust add <folder> [--folder] | ferris-idea trust list | ferris-idea trust remove <path>";
     if let [flag] = args
         && ferris_idea_serve::is_help(flag)
@@ -1212,9 +1230,9 @@ fn trust_cli(args: &[String]) -> ExitCode {
             let status = settings.status(Path::new(dir));
             match &status.source {
                 Some(source) => {
-                    println!("trusted: {} ({})", status.path.display(), source.describe())
+                    println!("trusted: {} ({})", shown(&status.path), source.describe())
                 }
-                None => println!("safe mode: {} is not trusted", status.path.display()),
+                None => println!("safe mode: {} is not trusted", shown(&status.path)),
             }
             if let Some(p) = &status.problem {
                 println!("problem: {p}");
@@ -1239,7 +1257,7 @@ fn trust_cli(args: &[String]) -> ExitCode {
             }
             match trust::add_location(&file, Path::new(dir), kind) {
                 Ok(entry) => {
-                    println!("trusted {:?}: {}", entry.kind, entry.path.display());
+                    println!("trusted {:?}: {}", entry.kind, shown(&entry.path));
                     ExitCode::SUCCESS
                 }
                 Err(e) => fail(e),

@@ -361,7 +361,16 @@ impl RemoteProject {
         let mut agents = Vec::new();
         for h in list(&v, "hosted") {
             let Some(id) = h["id"].as_str() else { continue };
-            let seen = self.seen_turns(id);
+            // Another device started it: this one learns that it runs, not what it says, and
+            // nothing of it waits here (SPEC-0349 behaviour 6d).
+            let mine = h["steerable"].as_bool() != Some(false);
+            let seen = if mine { self.seen_turns(id) } else { u64::MAX };
+            let state = match state_of(h, seen) {
+                AgentState::WaitsForYou if !mine => AgentState::Working,
+                state => state,
+            };
+            // While it writes, its last message grows under the same number.
+            let settled = !matches!(state, AgentState::Working);
             agents.push(AgentInfo {
                 id: id.to_owned(),
                 name: names
@@ -369,10 +378,18 @@ impl RemoteProject {
                     .find(|k| Some(k.id.as_str()) == h["agent"].as_str())
                     .map_or_else(|| line(&h["agent"]), |k| k.name.clone()),
                 title: some_line(&h["title"]),
-                state: state_of(h, seen),
+                state,
                 sentence: some_line(&h["status_sentence"]).unwrap_or_else(|| line(&h["detail"])),
-                last_message: self.last_message(id, h["output_seq"].as_u64().unwrap_or(0))?,
-                waiting_requests: count(&h["pending_approvals"]),
+                last_message: if mine {
+                    self.last_message(id, h["output_seq"].as_u64().unwrap_or(0), settled)?
+                } else {
+                    None
+                },
+                waiting_requests: if mine {
+                    count(&h["pending_approvals"])
+                } else {
+                    0
+                },
             });
         }
         agents.sort_by_key(|a| a.state as u8);
@@ -616,11 +633,17 @@ impl RemoteProject {
 
     /// The agent's last message, read again only when its output moved. An agent another caller
     /// conducts is not readable; it has none here.
-    fn last_message(&self, id: &str, output_seq: u64) -> Result<Option<String>, MobileError> {
-        if let Some((_, _, text)) = lock(&self.agent_memory)
-            .last
-            .iter()
-            .find(|(a, seq, _)| a == id && *seq == output_seq)
+    fn last_message(
+        &self,
+        id: &str,
+        output_seq: u64,
+        settled: bool,
+    ) -> Result<Option<String>, MobileError> {
+        if settled
+            && let Some((_, _, text)) = lock(&self.agent_memory)
+                .last
+                .iter()
+                .find(|(a, seq, _)| a == id && *seq == output_seq)
         {
             return Ok(text.clone());
         }
@@ -638,7 +661,9 @@ impl RemoteProject {
         };
         let mut m = lock(&self.agent_memory);
         m.last.retain(|(a, _, _)| a != id);
-        m.last.push((id.to_owned(), output_seq, text.clone()));
+        if settled {
+            m.last.push((id.to_owned(), output_seq, text.clone()));
+        }
         Ok(text)
     }
 

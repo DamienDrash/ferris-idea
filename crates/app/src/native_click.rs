@@ -10,9 +10,8 @@
 //! window's input handler — the handler gpui's X11 and Wayland layers call for a real click — after
 //! the current frame, as the platform would deliver them. Nothing goes to the X server or the
 //! compositor: no XTEST, no event sent through the X server, no virtual pointer, so no other client
-//! and no other window can receive them (UISEC-9). The hook is
-//! `Window::dispatch_in_process_pointer_input` of the vendored gpui (`vendor/gpui/FERRIS_IDEA.md`),
-//! called in this file only.
+//! and no other window can receive them (UISEC-9). The way is `Window::dispatch_event`, called in
+//! this file only and for pointer events only ([`dispatch_pointer`]).
 
 /// The kind of click.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,6 +22,25 @@ pub enum Click {
     Right,
     /// The primary button with Control held: a secondary click on macOS.
     ControlLeft,
+    /// The primary button, that many times in a row, with these modifiers held (⌥-click on a
+    /// stripe button, SPEC-0061 behaviour 50).
+    With(usize, gpui::Modifiers),
+}
+
+/// The flags AppKit sets on an event while `m` is held.
+#[cfg(target_os = "macos")]
+fn modifier_flags(m: gpui::Modifiers) -> objc2_app_kit::NSEventModifierFlags {
+    use objc2_app_kit::NSEventModifierFlags as Flags;
+    [
+        (m.control, Flags::Control),
+        (m.alt, Flags::Option),
+        (m.shift, Flags::Shift),
+        (m.platform, Flags::Command),
+        (m.function, Flags::Function),
+    ]
+    .into_iter()
+    .filter(|(held, _)| *held)
+    .fold(Flags::empty(), |all, (_, flag)| all | flag)
 }
 
 /// Posts `click` at `x`, `y` (window coordinates with the origin at the top left of the content)
@@ -68,6 +86,12 @@ pub fn post(_window: &mut gpui::Window, _cx: &mut gpui::App, x: f32, y: f32, cli
             NSEventType::LeftMouseUp,
             NSEventModifierFlags::Control,
             1,
+        ),
+        Click::With(n, m) => (
+            NSEventType::LeftMouseDown,
+            NSEventType::LeftMouseUp,
+            modifier_flags(m),
+            n.max(1),
         ),
     };
     let event = |kind: NSEventType, clicks: usize| {
@@ -187,6 +211,7 @@ pub fn pointer_inputs(x: f32, y: f32, click: Option<Click>) -> Vec<gpui::Platfor
                 ..Modifiers::default()
             },
         ),
+        Click::With(n, m) => (MouseButton::Left, n.max(1), m),
     };
     let mut events = vec![rest(modifiers)];
     for click_count in 1..=count {
@@ -226,11 +251,43 @@ pub fn deliver_in_process(
     window.defer(cx, move |window, cx| {
         ferris_idea_workbench::semantics::synthesizing(|| {
             for event in events {
-                window.dispatch_in_process_pointer_input(event, cx);
+                dispatch_pointer(window, event, cx);
             }
         });
         window.refresh();
     });
+}
+
+/// A screen reader's press at `x`, `y` of `window` (`SPEC-0319` behaviour 45): the pointer comes
+/// there and the primary button is clicked once. It is the person's own input, so it is not marked
+/// as synthesised; what may be pressed is decided before.
+pub fn press_for_screen_reader(x: f32, y: f32, window: &mut gpui::Window, cx: &mut gpui::App) {
+    for event in pointer_inputs(x, y, Some(Click::Left(1))) {
+        dispatch_pointer(window, event, cx);
+    }
+}
+
+/// Hands a pointer event (move, button down or up, exit, scroll) to `window`'s input handler, the
+/// one the platform layer calls for real input. Everything else — keys, files, touch — is refused
+/// and not dispatched; keys have `Window::dispatch_keystroke`. Returns whether it was dispatched.
+fn dispatch_pointer(
+    window: &mut gpui::Window,
+    event: gpui::PlatformInput,
+    cx: &mut gpui::App,
+) -> bool {
+    use gpui::PlatformInput;
+    let pointer = matches!(
+        event,
+        PlatformInput::MouseMove(_)
+            | PlatformInput::MouseDown(_)
+            | PlatformInput::MouseUp(_)
+            | PlatformInput::MouseExited(_)
+            | PlatformInput::Scroll(_)
+    );
+    if pointer {
+        window.dispatch_event(event, cx);
+    }
+    pointer
 }
 
 /// The toolkit events of a drag with the primary button along `path` (window coordinates): the
@@ -289,7 +346,7 @@ pub fn deliver_drag_in_process(window: &mut gpui::Window, cx: &mut gpui::App, pa
     window.defer(cx, move |window, cx| {
         ferris_idea_workbench::semantics::synthesizing(|| {
             for event in events {
-                window.dispatch_in_process_pointer_input(event, cx);
+                dispatch_pointer(window, event, cx);
             }
         });
         window.refresh();
@@ -303,7 +360,7 @@ pub fn deliver_drag_in_process(window: &mut gpui::Window, cx: &mut gpui::App, pa
 fn deliver_later(window: &mut gpui::Window, cx: &mut gpui::App, events: Vec<gpui::PlatformInput>) {
     window.defer(cx, move |window, cx| {
         for event in events {
-            window.dispatch_in_process_pointer_input(event, cx);
+            dispatch_pointer(window, event, cx);
         }
         window.refresh();
     });
@@ -312,10 +369,18 @@ fn deliver_later(window: &mut gpui::Window, cx: &mut gpui::App, events: Vec<gpui
 /// Posts a pointer move to `x`, `y` (window coordinates, origin at the top left of the content) to
 /// the key window, or the first window, as the hardware sends it when the pointer comes to rest
 /// there (`SPEC-0294` AK-7). Returns whether the event was posted.
+///
+/// The pointer's own moves reach the toolkit's view through its tracking area; a window of the
+/// toolkit asks AppKit for no others. AppKit asks a tracking area only for moves of the real
+/// pointer, so for the posted ones the window of the self-test takes moves the other way too: to
+/// its first responder, the same view and the same `mouseMoved:`. That the view has the tracking
+/// area is checked, as no posted move shows it.
 #[cfg(target_os = "macos")]
 pub fn post_move(_window: &mut gpui::Window, _cx: &mut gpui::App, x: f32, y: f32) -> bool {
     use objc2::MainThreadMarker;
-    use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType};
+    use objc2_app_kit::{
+        NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSTrackingAreaOptions,
+    };
     use objc2_foundation::NSPoint;
 
     let Some(mtm) = MainThreadMarker::new() else {
@@ -332,6 +397,15 @@ pub fn post_move(_window: &mut gpui::Window, _cx: &mut gpui::App, x: f32, y: f32
     let Some(content) = window.contentView() else {
         return false;
     };
+    let wanted = NSTrackingAreaOptions::MouseMoved | NSTrackingAreaOptions::ActiveAlways;
+    let tracked = content.subviews().iter().any(|view| {
+        let areas = view.trackingAreas();
+        areas.iter().any(|area| area.options().contains(wanted))
+    });
+    if !tracked {
+        return false;
+    }
+    window.setAcceptsMouseMovedEvents(true);
     let at = NSPoint::new(f64::from(x), content.frame().size.height - f64::from(y));
     let Some(event) = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
         NSEventType::MouseMoved,
@@ -462,6 +536,18 @@ mod tests {
                 ("move", None, 0, false),
             ]
         );
+        // Every modifier held is on the press and the release, and clear again afterwards.
+        let alt = Modifiers::alt();
+        let held: Vec<_> = pointer_inputs(1., 1., Some(Click::With(1, alt)))
+            .iter()
+            .map(|e| match e {
+                PlatformInput::MouseMove(m) => m.modifiers,
+                PlatformInput::MouseDown(d) => d.modifiers,
+                PlatformInput::MouseUp(u) => u.modifiers,
+                e => panic!("{e:?}"),
+            })
+            .collect();
+        assert_eq!(held, [alt, alt, alt, Modifiers::default()]);
         let hover = pointer_inputs(3., 4., None);
         assert!(matches!(
             hover.as_slice(),
@@ -572,12 +658,12 @@ mod tests {
         }
         let log = Rc::new(RefCell::new(Vec::new()));
         let in_app = log.clone();
-        gpui::Application::new().run(move |cx| {
+        gpui_platform::application().run(move |cx| {
             let bounds = Bounds::new(point(px(0.), px(0.)), size(px(200.), px(200.)));
-            cx.open_window(
+            cx.open_window_sync(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    ..WindowOptions::default()
+                    ..ferris_idea_ui::window_defaults()
                 },
                 move |window, cx| {
                     ferris_idea_workbench::x11_wake::until_first_frame(window);
@@ -600,7 +686,7 @@ mod tests {
                 cx.background_executor()
                     .timer(Duration::from_secs(30))
                     .await;
-                let _ = cx.update(|cx| cx.quit());
+                cx.update(|cx| cx.quit());
             })
             .detach();
         });

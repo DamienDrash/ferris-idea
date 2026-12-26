@@ -9,7 +9,8 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use super::{BRANCH_PREFIX, NO_HOOKS, admin_dir, check_name, locate, worktrees_dir};
+use super::{BRANCH_PREFIX, NO_HOOKS, admin_dir, check_name, locate, text, worktrees_dir};
+use crate::verbatim::for_program;
 
 /// At most this many new objects are taken after one turn.
 pub const MAX_OBJECTS: usize = 20_000;
@@ -128,9 +129,9 @@ fn git_on(
     cmd.arg("-c")
         .arg(format!("core.hooksPath={NO_HOOKS}"))
         .args(["-c", "core.fsmonitor=false", "--git-dir"])
-        .arg(git_dir)
+        .arg(for_program(git_dir))
         .args(args)
-        .current_dir(git_dir)
+        .current_dir(for_program(git_dir))
         .env("GIT_TERMINAL_PROMPT", "0");
     for k in [
         "GIT_DIR",
@@ -144,7 +145,7 @@ fn git_on(
         cmd.env_remove(k);
     }
     for (k, v) in extra {
-        cmd.env(k, v);
+        cmd.env(k, for_program(v));
     }
     cmd.stdin(if input.is_some() {
         Stdio::piped()
@@ -229,10 +230,7 @@ fn write_new(path: &Path, data: &[u8]) -> Result<(), String> {
 }
 
 fn path_line(path: &Path) -> Result<Vec<u8>, String> {
-    let text = path
-        .to_str()
-        .ok_or_else(|| format!("{} is not valid UTF-8", path.display()))?;
-    Ok(format!("{text}\n").into_bytes())
+    Ok(format!("{}\n", text(path)?).into_bytes())
 }
 
 /// Puts the agent's own Git folder in place of the worktree's `.git` file before its process
@@ -295,10 +293,7 @@ pub(super) fn restore_git_file(wt: &Path, admin: &Path) -> Result<(), String> {
         Err(e) => Err(e),
     }
     .map_err(|e| format!("{}: {e}", dir.display()))?;
-    let admin = admin
-        .to_str()
-        .ok_or_else(|| format!("{} is not valid UTF-8", admin.display()))?;
-    write_new(&dir, format!("gitdir: {admin}\n").as_bytes())
+    write_new(&dir, format!("gitdir: {}\n", text(admin)?).as_bytes())
 }
 
 /// Whether the worktree `wt` holds an agent's own Git folder.

@@ -1,0 +1,62 @@
+---
+title: "Privacy policy of the iPhone app"
+seoTitle: Privacy policy of the iPhone and iPad app
+description: "What the Ferris IDEA app for iPhone and iPad stores on the device, what it sends and to whom. It has no account and no telemetry."
+sidebar:
+  order: 4
+---
+
+This page is about the Ferris IDEA app for iPhone and iPad. Last changed: 26 December 2026.
+
+**The project's makers receive no data from the app.** The app has no account, no sign-in to the
+project, no advertising, no analytics, no telemetry and no crash reporter of its own, and it does not
+track you. The project runs no server that the app talks to.
+
+## What stays on your device
+
+| Data | Where |
+|---|---|
+| Projects, files and SQLite databases you create or clone in the app | the app's documents |
+| The local history of those files | the app's private storage |
+| This device's pairing key, the keys of paired computers and their addresses | the iOS Keychain, only for this device, not synchronized |
+| User names and access tokens for Git hosts | the iOS Keychain, the same way |
+| The name and e-mail address you enter for Git commits, and settings | the app's preferences |
+
+The app's files and preferences are part of the backups your device makes, for example to iCloud,
+if you have them switched on. Those backups are between you and Apple.
+
+## What the app sends, and to whom
+
+- **Your own computer**, after you pair the two: what you do with the project there, such as the
+  files you open and edit, searches, commands, terminal input, Git actions and messages to agents, and
+  the device name that iOS gives the app. The connection is encrypted and authenticated between your
+  two devices. What an AI agent on your computer then sends to its provider is decided by that agent
+  and your setup on the computer. The app itself contacts no AI service.
+- **A Git host you name**, when you clone, fetch, pull or push: the requests of Git over HTTPS, your
+  user name and token for that host, and your commits with the name and e-mail address in them. The
+  host's own privacy policy applies.
+- **A web address in a document**, only when you tap it and confirm: it opens outside the app.
+
+## Camera and local network
+
+The camera is used only to read the pairing QR code; no picture is stored or sent. The local network
+permission is used to reach your paired computer.
+
+## Apple
+
+Apple distributes the app and may collect data about that itself. If you test the app through
+TestFlight, Apple sends the developer crash reports and the feedback you submit, which can include
+screenshots, your comments and details of your device; see Apple's TestFlight terms. If you share
+analytics with app developers in the settings of iOS, Apple passes crash data on as well.
+
+## Removing your data
+
+**Forget** on the start screen removes a paired computer, and **Forget the token of this host** removes
+a Git sign-in. Do both before you delete the app, because iOS may keep Keychain entries when an app is
+deleted. Deleting the app removes its files.
+
+## Questions
+
+Ask in the project's [issues](https://github.com/DamienDrash/ferris-idea/issues). An issue is public:
+do not put personal data into it. The licensor is named in the
+[licence section of the README](https://github.com/DamienDrash/ferris-idea#license).

@@ -37,10 +37,12 @@ mod debug_view;
 pub mod decl_icon_model;
 pub mod decl_marks_model;
 pub mod diagnostics_model;
+mod dialog_keys;
 pub mod dialogs;
 pub mod diff_actions;
 pub mod diff_model;
 pub mod doc_model;
+pub mod drawn_prompt;
 pub mod editor_layout;
 pub mod er_view_model;
 pub mod everywhere_model;
@@ -100,15 +102,19 @@ pub mod room_history_model;
 pub mod room_join_model;
 pub mod room_model;
 pub mod room_share_model;
+pub mod room_term;
+pub mod room_undo_model;
 pub mod run_anything_model;
 pub mod run_debug_actions;
 pub mod run_editor_model;
 pub mod run_list_model;
 pub mod run_model;
+mod screen_reader;
 pub mod semantic_model;
 pub mod semantics;
 pub mod session_history_model;
 pub mod settings_model;
+pub mod settings_outside;
 pub mod speed_search;
 pub mod split_model;
 pub mod sql_console_model;
@@ -176,6 +182,7 @@ mod find_in_files_view;
 mod find_usages_view;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod git_log_view;
+mod git_workspace;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod goto_view;
 mod hierarchy_view;
@@ -196,6 +203,7 @@ pub mod menu_bar;
 pub mod merge_session;
 mod merge_view;
 pub mod metrics;
+mod modal_layer;
 mod plugin_network_dialog;
 mod plugin_run_dialog;
 pub mod profile_lines_model;
@@ -218,6 +226,7 @@ mod spring_view;
 mod stash_view;
 mod tab_list_view;
 mod table_session;
+mod text_fields;
 mod themes_view;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod tickets_view;
@@ -234,6 +243,7 @@ pub mod startup_animation;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod structure_view;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+mod terminal_ide_keys;
 mod terminal_view;
 pub mod traffic_lights;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
@@ -244,6 +254,10 @@ pub mod welcome_ssh_model;
 pub mod welcome_ssh_view;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub mod welcome_view;
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+pub mod window_buttons;
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+pub mod window_menu;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod workbench_view;
 
@@ -266,7 +280,7 @@ pub use cockpit_view::{
     row_detail, source_lines,
 };
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
-pub use commit_view::{CommitEvent, CommitView};
+pub use commit_view::{CommitEvent, CommitPlace, CommitView};
 pub use connection_dialog::{
     CONNECTION_RESULT_HEIGHT, ConnectionDialog, ConnectionDialogEvent, Dialect, DialogPage,
 };
@@ -333,7 +347,7 @@ pub use run_config_dialog::{RunConfigDialog, RunConfigDialogEvent};
 pub use run_view::{RunChooser, RunChooserEvent, RunView, RunViewEvent};
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub use services_view::{
-    ConsoleRun, ResultSet, SchemaDiffTab, ServicesEvent, ServicesView, ToolbarGroup,
+    ConsoleRun, ResultSet, SchemaDiffTab, ServicesEvent, ServicesView, StorePage, ToolbarGroup,
 };
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub use session_history_view::SessionHistoryToolView;

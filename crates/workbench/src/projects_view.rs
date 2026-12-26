@@ -67,6 +67,7 @@ impl EventEmitter<ProjectsEvent> for ProjectsView {}
 /// "~/…" for paths in the home folder.
 fn short(path: &std::path::Path) -> String {
     let home = std::env::var_os("HOME").map(PathBuf::from);
+    let path = &ferris_idea_core::verbatim::simplified(path);
     match home.as_deref().and_then(|h| path.strip_prefix(h).ok()) {
         Some(rest) => format!("~/{}", rest.display()),
         None => path.display().to_string(),
@@ -76,7 +77,7 @@ fn short(path: &std::path::Path) -> String {
 fn name_of(path: &std::path::Path) -> String {
     path.file_name()
         .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| path.display().to_string())
+        .unwrap_or_else(|| ferris_idea_core::verbatim::shown(path))
 }
 
 impl ProjectsView {
@@ -147,7 +148,7 @@ impl ProjectsView {
         if self.standalone {
             cx.emit(ProjectsEvent::Close);
         } else {
-            window.focus(&self.focus);
+            window.focus(&self.focus, cx);
         }
     }
 
@@ -215,7 +216,7 @@ impl ProjectsView {
         let location = self.default_location.clone();
         self.location.update(cx, |f, cx| f.set_text(&location, cx));
         if let Some(window) = window {
-            window.focus(&self.first.read(cx).focus());
+            window.focus(&self.first.read(cx).focus(), cx);
         }
         cx.notify();
     }
@@ -278,7 +279,7 @@ impl ProjectsView {
                     } else {
                         self.first.read(cx).focus()
                     };
-                    window.focus(&next);
+                    window.focus(&next, cx);
                 }
                 _ => return,
             }
@@ -479,7 +480,8 @@ impl Render for ProjectsView {
         let popup = div()
             .id("projects-popup")
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::on_key))
+            // Before the form's field, which would keep Escape for itself.
+            .capture_key_down(cx.listener(Self::on_key))
             .w(px(420.))
             .py_1()
             .bg(c(p.island))

@@ -510,7 +510,8 @@ fn who_waits_goes_before_who_just_changed() {
             let _held = kept::locked(&path).unwrap();
             seen.lock().unwrap().push("waited");
         });
-        // Asks again once the other is next in line.
+        // Asks again once the other is next in line: nobody else keeps this lock, not even a program
+        // another test is just starting (v10.5, `file_lock::Held`).
         let line = std::fs::File::open(kept::next_file(&sums)).unwrap();
         while line.try_lock().is_ok() {
             line.unlock().unwrap();
@@ -748,6 +749,69 @@ fn delegates_get_shares_of_their_conductors_budget() {
     for id in [&first, &third] {
         host.stop(id).unwrap();
     }
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&settings);
+}
+
+/// `SPEC-0348` AK-36: a turn without a price is counted as unknown, not as 0; while a cap is set
+/// that covers it, starts and prompts are refused with the reason; the person's file without a
+/// budget lifts it and the count stays.
+#[test]
+fn a_turn_without_a_price_holds_the_caps_it_counts_toward() {
+    let (root, settings) = folders();
+    let l = ledger(&root);
+    assert!(without_price(Some(
+        &json!([{"model": "a", "input_tokens": 4}])
+    )));
+    assert!(without_price(Some(
+        &json!([{"cost_micros": 3, "currency": "USD"}, {"model": "b"}])
+    )));
+    for known in [json!([]), json!([{"cost_micros": 0, "currency": "USD"}])] {
+        assert!(!without_price(Some(&known)), "{known}");
+    }
+    assert!(!without_price(None));
+
+    // Without a cap: counted and said, nothing refused, and no later cap is held by it.
+    l.unpriced("own-1");
+    assert_eq!(l.view()["unpriced_turns"], 1);
+    assert_eq!(l.view()["spent_micros"], 0);
+    let total = "[budget]\ntotal_micros = 9000\n";
+    let each = "[budget]\nper_conductor_micros = 4000\n";
+    assert_eq!(file(&settings, &root, total), None);
+    assert_eq!(l.refuse_start("fake", None, true), Ok(()));
+
+    // Under the total cap: every start and prompt, also of another agent.
+    l.unpriced("own-1");
+    for refused in [
+        l.refuse_start("fake", None, true),
+        l.refuse_start("fake", Some("ci"), true),
+        l.refuse_prompt("other-1"),
+    ] {
+        let why = refused.unwrap_err();
+        assert!(why.starts_with("1 turn reported no price in USD"), "{why}");
+        assert!(why.contains("counts as used up"), "{why}");
+    }
+    assert_eq!(l.view()["unpriced_turns"], 2);
+    assert_eq!(l.view()["unjudged_turns"], 1);
+    // Another host of the workspace, as after a restart, refuses too.
+    assert!(ledger(&root).refuse_start("fake", None, true).is_err());
+
+    // Changing the cap lifts nothing; the file without a budget does.
+    assert_eq!(file(&settings, &root, each), None);
+    assert_eq!(file(&settings, &root, total), None);
+    assert!(l.refuse_start("fake", None, true).is_err());
+    assert_eq!(file(&settings, &root, "max_agents = 2\n"), None);
+    assert_eq!(file(&settings, &root, each), None);
+    assert_eq!(l.refuse_start("fake", None, true), Ok(()));
+    assert_eq!(l.view()["unpriced_turns"], 2, "the count stays");
+
+    // Under a conductor's cap: its agents alone.
+    l.conducted("ci-1", "ci");
+    l.unpriced("ci-1");
+    assert!(l.refuse_start("fake", Some("ci"), true).is_err());
+    assert!(l.refuse_prompt("ci-1").is_err());
+    assert_eq!(l.refuse_start("fake", Some("lint"), true), Ok(()));
+    assert_eq!(l.refuse_start("fake", None, true), Ok(()));
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&settings);
 }

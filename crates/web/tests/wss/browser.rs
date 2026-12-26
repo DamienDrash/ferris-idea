@@ -24,6 +24,12 @@ use dex::Dex;
 
 #[path = "dex.rs"]
 mod dex;
+#[path = "sharing.rs"]
+mod sharing;
+#[path = "two_people.rs"]
+mod two_people;
+#[path = "workspace.rs"]
+mod workspace;
 
 const PATHS: [&str; 5] = [
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -75,6 +81,10 @@ impl Browser {
             .args(["--use-mock-keychain", "--password-store=basic"])
             .arg(format!("--ignore-certificate-errors-spki-list={spki}="))
             .arg(format!("--user-data-dir={}", profile.path().display()))
+            .args(
+                std::env::var("FERRIS_IDEA_TEST_RESOLVE")
+                    .map(|r| format!("--host-resolver-rules={r}")),
+            )
             .arg("about:blank")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -170,10 +180,18 @@ impl Browser {
 
     /// A person's click on the element `id`: an input event the page may trust.
     fn click(&mut self, id: &str) {
+        self.click_on(&format!("document.getElementById({id:?})"));
+    }
+
+    /// A click in the middle of the element that `script` finds. The page is left as it is: an `id` given
+    /// for the click would take away the one by which the page itself finds the element.
+    fn click_on(&mut self, script: &str) {
         let at = self.eval(&format!(
-            "(() => {{ const e = document.getElementById({id:?}); \
+            "(() => {{ const e = {script}; \
              e.scrollIntoView({{ block: 'center' }}); const r = e.getBoundingClientRect(); \
-             return [r.x + r.width / 2, r.y + r.height / 2]; }})()"
+             const at = [r.x + r.width / 2, r.y + r.height / 2]; \
+             if (!e.contains(document.elementFromPoint(...at))) throw new Error('covered'); \
+             return at; }})()"
         ));
         for kind in ["mousePressed", "mouseReleased"] {
             let mouse = json!({"type": kind, "x": at[0], "y": at[1], "button": "left",

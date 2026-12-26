@@ -7,6 +7,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
+use ferris_idea_core::verbatim::word_for_program;
 use serde_json::{Value, json};
 
 use crate::protocol::{read_message, write_message};
@@ -77,15 +78,25 @@ pub struct DapClient {
     end: Option<Arc<OnceLock<String>>>,
 }
 
+/// Every text in `value` replaced by what `change` makes of it, names of fields left alone.
+fn each_text(value: &mut Value, change: &dyn Fn(&str) -> String) {
+    match value {
+        Value::String(text) => *text = change(text),
+        Value::Array(list) => list.iter_mut().for_each(|v| each_text(v, change)),
+        Value::Object(map) => map.values_mut().for_each(|v| each_text(v, change)),
+        _ => {}
+    }
+}
+
 impl DapClient {
     /// Starts the adapter `command` (program and arguments).
     pub fn start(command: &[String]) -> Result<Self, DapError> {
         let (program, args) = command
             .split_first()
             .ok_or_else(|| DapError::Protocol("empty adapter command".into()))?;
-        let mut command = Command::new(program);
+        let mut command = Command::new(word_for_program(program));
         command
-            .args(args)
+            .args(args.iter().map(|a| word_for_program(a)))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
@@ -229,11 +240,15 @@ impl DapClient {
     }
 
     /// Sends a request and returns its sequence number.
+    /// On Windows the adapter gets every path as other programs take it (`SPEC-0047` v8 behaviour 19).
     pub fn send(&mut self, command: &str, arguments: Value) -> Result<u64, DapError> {
         self.seq += 1;
         let mut arguments = arguments;
         if let Some(map) = &self.paths {
             map.to_host(&mut arguments);
+        }
+        if cfg!(windows) {
+            each_text(&mut arguments, &|text| word_for_program(text));
         }
         let message = json!({
             "seq": self.seq, "type": "request", "command": command, "arguments": arguments,

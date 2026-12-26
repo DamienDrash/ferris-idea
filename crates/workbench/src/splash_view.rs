@@ -72,10 +72,10 @@ pub fn show(mode: Mode, style: Option<Styler>, cx: &mut App) -> Option<WindowHan
         is_minimizable: false,
         window_background: WindowBackgroundAppearance::Transparent,
         app_id: Some(ferris_idea_ui::brand::APP_ID.to_owned()),
-        ..Default::default()
+        ..ferris_idea_ui::window_defaults()
     };
     let handle = cx
-        .open_window(options, move |window, cx| {
+        .open_window_sync(options, move |window, cx| {
             crate::x11_wake::until_first_frame(window);
             if let Some(style) = style {
                 style(window);
@@ -138,7 +138,7 @@ pub fn after_first_frame(then: impl FnOnce(&mut App) + 'static, cx: &mut App) {
         cx.background_executor().timer(FIRST_FRAME_WAIT).await;
         let next = once.borrow_mut().take();
         if let Some(f) = next {
-            let _ = cx.update(f);
+            cx.update(f);
         }
     })
     .detach();
@@ -197,7 +197,7 @@ fn close_when_due(cx: &mut App) {
     let wait = end - elapsed;
     cx.spawn(async move |cx| {
         cx.background_executor().timer(wait).await;
-        let _ = cx.update(|cx| {
+        cx.update(|cx| {
             let same = cx
                 .try_global::<SplashState>()
                 .and_then(|s| s.0.as_ref())

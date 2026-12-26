@@ -311,7 +311,7 @@ pub(crate) const TOOL_EFFECTS: &[ToolEffect] = &[
     tool("git_branch_favorite", &[Change::Files, Change::Settings], Dry::None, &[], &[WRITE]),
     tool("git_branches", &[], Dry::None, &[], &[]),
     tool("git_cherry_pick", &[Change::Files, Change::Repository], Dry::DryRun(true), &[Reach::Process], &[VCS_WRITE]),
-    tool("git_commit", &[Change::Repository], Dry::DryRun(true), &[Reach::Process], &[VCS_WRITE]),
+    tool("git_commit", &[Change::Repository], Dry::DryRun(true), &[Reach::Process], &[VCS_HISTORY, VCS_WRITE]),
     tool("git_commit_action", &[Change::Files, Change::Repository], Dry::DryRun(true), &[Reach::Process, Reach::Network], &[REMOTE, VCS_HISTORY, VCS_WRITE]),
     tool("git_conflicts", &[], Dry::None, &[], &[]),
     tool("git_create_branch", &[Change::Repository], Dry::None, &[], &[VCS_WRITE]),

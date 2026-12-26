@@ -101,12 +101,17 @@ pub struct Prices {
     pub gib_hour: u64,
 }
 
+/// Use by person and workspace.
+pub(crate) type Rows = BTreeMap<(String, String), Usage>;
+
 /// The meter of one organisation for the current month.
 #[derive(Clone, Debug, Default)]
 pub struct Meter {
-    month: Option<Month>,
-    rows: BTreeMap<(String, String), Usage>,
-    warned: BTreeSet<(Scope, Resource)>,
+    pub(crate) month: Option<Month>,
+    pub(crate) rows: Rows,
+    pub(crate) warned: BTreeSet<(Scope, Resource)>,
+    /// Months that ended since the use was last written, oldest first.
+    pub(crate) ended: Vec<(Month, Rows)>,
     exhausted: BTreeSet<(Scope, Resource)>,
 }
 
@@ -117,11 +122,21 @@ impl Meter {
         let now = Month::of(at);
         // Only forwards: a late sample, or a clock set back, never gives a used-up budget again.
         if self.month < Some(now) {
+            let mut ended = std::mem::take(&mut self.ended);
+            if let Some(month) = self.month.filter(|_| !self.rows.is_empty()) {
+                ended.push((month, std::mem::take(&mut self.rows)));
+            }
             *self = Self {
                 month: Some(now),
+                ended,
                 ..Self::default()
             };
         }
+    }
+
+    /// Begins the month of `at`, if it is a later one.
+    pub fn begin(&mut self, at: u64) {
+        self.roll(at);
     }
 
     fn used(&self, scope: &Scope) -> Usage {
@@ -155,6 +170,25 @@ impl Meter {
             ));
         }
         out
+    }
+
+    /// What all people together used of `workspace` in the month of `now`.
+    pub fn used_by(&self, workspace: &str, now: u64) -> Usage {
+        let current = self.month >= Some(Month::of(now));
+        let rows = self
+            .rows
+            .iter()
+            .filter(|((_, w), _)| current && w == workspace);
+        rows.fold(Usage::default(), |a, (_, u)| Usage {
+            vcpu_seconds: a.vcpu_seconds + u.vcpu_seconds,
+            mib_seconds: a.mib_seconds + u.mib_seconds,
+        })
+    }
+
+    /// What `person` used of `workspace` this month.
+    pub fn usage(&self, person: &str, workspace: &str) -> Usage {
+        let row = (person.to_owned(), workspace.to_owned());
+        self.rows.get(&row).copied().unwrap_or_default()
     }
 
     /// Refuses a start when the organisation's or the person's budget is used up (behaviour 21).

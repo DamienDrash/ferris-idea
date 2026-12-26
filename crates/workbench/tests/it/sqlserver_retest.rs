@@ -161,7 +161,7 @@ fn hand_test_43_sql_server(cx: &mut TestAppContext) {
     db.update(cx, |v, cx| assert!(v.select_label("mssql", cx)));
 
     // Test Connection (F4 on the connection, Test).
-    cx.update(|window, cx| window.focus(&db.read(cx).focus()));
+    cx.update(|window, cx| window.focus(&db.read(cx).focus(), cx));
     cx.simulate_keystrokes("f4");
     until(cx, "the connection dialog", |cx| {
         bench.read_with(cx, |b, _| b.connection_dialog().is_some())
@@ -179,7 +179,7 @@ fn hand_test_43_sql_server(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     // The tree with the tables and their keys.
-    cx.update(|window, cx| window.focus(&db.read(cx).focus()));
+    cx.update(|window, cx| window.focus(&db.read(cx).focus(), cx));
     cx.simulate_keystrokes("right");
     until(cx, "the tables and keys are listed", |cx| {
         db.update(cx, |v, cx| {
@@ -229,7 +229,7 @@ fn hand_test_43_sql_server(cx: &mut TestAppContext) {
         services.read_with(cx, |v, _| v.shown_edits().is_some())
     });
     let changed = format!("Hand test 43 · {}", std::process::id());
-    cx.update(|window, cx| window.focus(&services.read(cx).focus()));
+    cx.update(|window, cx| window.focus(&services.read(cx).focus(), cx));
     services.update_in(cx, |v, window, cx| {
         v.select_cell(0, 1, cx);
         v.start_edit(window, cx);

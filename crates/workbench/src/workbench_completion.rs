@@ -2,6 +2,10 @@
 //! the lookup popup. Moved out of `workbench_view.rs` without a change (ROADMAP M8.8).
 
 use super::*;
+use crate::semantics::{Annotated, Role, Semantics};
+
+/// Height of a row of the list.
+const COMPLETION_ROW_HEIGHT: f32 = 22.;
 
 impl WorkbenchView {
     /// Asks the language server for completions at the caret on the editor's current text and shows
@@ -37,6 +41,10 @@ impl WorkbenchView {
             .is_some_and(|e| e.eq_ignore_ascii_case("sql"))
         {
             self.start_sql_completion(auto, editor, path, window, cx);
+            return;
+        }
+        if let Some(system) = ferris_idea_nosql::System::of_console(&path) {
+            self.start_store_completion(auto, editor, path, system, cx);
             return;
         }
         // Plugins' completion contributors add to the language's items, or stand alone in files
@@ -318,6 +326,8 @@ impl WorkbenchView {
             origins_asked: false,
             opened_with,
             css_names,
+            first: 0,
+            wheel: 0.,
             _watch: watch,
         });
         self.refilter_completion(cx);
@@ -843,7 +853,11 @@ impl WorkbenchView {
                 (caret >= c.start)
                     .then(|| e.state.buffer.slice(c.start..caret).ok())
                     .flatten()
-                    .filter(|p| completion_model::is_typed_name(p, c.css_names))
+                    .filter(|p| match ferris_idea_nosql::System::of_console(&c.path) {
+                        // Keys and field paths are no identifiers (SPEC-0310 behaviour 14).
+                        Some(_) => !p.contains(char::is_whitespace),
+                        None => completion_model::is_typed_name(p, c.css_names),
+                    })
             }
             _ => None,
         };
@@ -872,6 +886,7 @@ impl WorkbenchView {
         } else if let Some(c) = self.completion.as_mut() {
             c.shown = shown;
             c.selected = c.selected.min(c.shown.len() - 1);
+            c.first = completion_model::first_row(c.first, c.selected);
             c.prefix = prefix;
             self.resolve_completion_doc(cx);
             self.resolve_completion_details(cx);
@@ -1367,6 +1382,19 @@ impl WorkbenchView {
             cx.stop_propagation();
             return;
         }
+        // The context menu key: the menu of what has the focus (SPEC-0275 v27 behaviour 50).
+        if event.keystroke.key == "menu"
+            && !event.keystroke.modifiers.modified()
+            && self.open_focused_menu(window, cx)
+        {
+            cx.stop_propagation();
+            return;
+        }
+        // The keys belong to Settings while it is open (SPEC-0388 behaviour 1a).
+        if self.settings_take_key(event, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         // A chord of the focused text input's own actions goes before the input's editing action
         // on the same chord: ⌃M in the commit message field (SPEC-0028 v6 behaviour 11b).
         if self.input_chord(event, window, cx) {
@@ -1673,6 +1701,9 @@ impl WorkbenchView {
                 ListKey::Close | ListKey::CloseAndPass => self.completion = None,
             }
             if matches!(action, ListKey::Down | ListKey::Up) {
+                if let Some(c) = self.completion.as_mut() {
+                    c.first = completion_model::first_row(c.first, c.selected);
+                }
                 self.resolve_completion_doc(cx);
             }
         }
@@ -1777,11 +1808,36 @@ impl WorkbenchView {
                 }
             }
             div()
+                .id(("completion-row", i))
                 .relative()
+                .semantics(
+                    Semantics::new(Role::MenuItem)
+                        .name(row.label.clone())
+                        .test_id(format!("completion-row-{i}")),
+                )
+                // One click selects, a double click inserts (v25 behaviour 60).
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        // The editor keeps the keys.
+                        window.prevent_default();
+                        if let Some(c) = this.completion.as_mut() {
+                            c.selected = i;
+                        }
+                        if e.click_count >= 2 {
+                            this.accept_completion(false, cx);
+                            this.auto_params(window, cx);
+                        } else {
+                            this.resolve_completion_doc(cx);
+                        }
+                        cx.notify();
+                    }),
+                )
                 .flex()
                 .items_center()
                 .gap_1()
-                .h(px(22.))
+                .h(px(COMPLETION_ROW_HEIGHT))
                 .px_2()
                 .rounded(px(4.))
                 .overflow_hidden()
@@ -1833,8 +1889,8 @@ impl WorkbenchView {
                         .child(row.type_text),
                 )
         });
-        // Rows near the selection; the list is short enough without virtual scrolling.
-        let first = selected.saturating_sub(9);
+        let count = open.shown.len().min(200);
+        let first = completion_model::scrolled(open.first, 0, count);
         let doc = open
             .shown
             .get(selected)
@@ -1851,7 +1907,19 @@ impl WorkbenchView {
             .border_color(c(p.separator))
             .rounded(px(6.))
             .shadow_lg()
-            .children(rows.skip(first).take(10))
+            .on_scroll(cx.listener(move |this, e: &gpui::ScrollEvent, _, cx| {
+                let Some(c) = this.completion.as_mut() else {
+                    return;
+                };
+                let row = px(COMPLETION_ROW_HEIGHT);
+                c.wheel -= f32::from(e.delta.pixel_delta(row).y);
+                let rows = (c.wheel / COMPLETION_ROW_HEIGHT).trunc();
+                c.wheel -= rows * COMPLETION_ROW_HEIGHT;
+                c.first = completion_model::scrolled(first, rows as isize, count);
+                cx.stop_propagation();
+                cx.notify();
+            }))
+            .children(rows.skip(first).take(completion_model::VISIBLE_ROWS))
             // The keys that accept, at the bottom (behaviour 14).
             .child(
                 div()

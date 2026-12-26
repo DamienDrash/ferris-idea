@@ -22,6 +22,6 @@ pub struct AuditLine<'a> {
 
 /// Takes the backend's audit lines.
 pub trait AuditSink: Send + Sync {
-    /// Records `line`; a failure is the sink's to report.
-    fn record(&self, line: &AuditLine<'_>);
+    /// Records `line` and answers whether it is written; the reason of a failure is the sink's to report.
+    fn record(&self, line: &AuditLine<'_>) -> bool;
 }

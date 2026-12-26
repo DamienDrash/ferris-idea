@@ -329,10 +329,14 @@ fn without_isolation_only_the_listed_reading_functions_answer() {
     let (mut read, mut refused) = (0, 0);
     for method in &methods {
         let listed = ferris_idea_host::WITHOUT_PROGRAMS.contains(&method.as_str());
-        // The room's own functions change who may do what; none of them starts a program.
+        // The room's own functions change who may do what; none of them starts a program. Those that
+        // give the rights to are refused like any other.
         if method.starts_with("room.") {
-            assert!(listed, "{method}");
-            continue;
+            let gives = method.starts_with("room.release");
+            assert_eq!(listed, !gives, "{method}");
+            if listed {
+                continue;
+            }
         }
         match call(&s, method) {
             Err(e) if e.message.contains("runs no programs for a project") => {

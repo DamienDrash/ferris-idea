@@ -1160,13 +1160,6 @@ const SCRIPT_EXTENSIONS: &[&str] = &[
     "js", "mjs", "cjs", "ts", "mts", "py", "sh", "bash", "zsh", "rb", "pl", "php",
 ];
 
-fn found_on_path(program: &str, path_var: Option<&str>) -> bool {
-    let Some(path) = path_var else {
-        return false;
-    };
-    std::env::split_paths(path).any(|dir| is_runnable(&dir.join(program)))
-}
-
 fn is_runnable(p: &Path) -> bool {
     #[cfg(unix)]
     {
@@ -1224,25 +1217,15 @@ pub fn start_blocker_trusted(
             c.cwd.as_deref().unwrap_or(".")
         ));
     }
-    if program.contains('/') {
-        let p = Path::new(&program);
-        let full = if p.is_absolute() {
-            p.to_path_buf()
-        } else {
-            cwd.join(p)
-        };
-        if !full.exists() {
-            return Some(format!("program not found: {program}"));
-        }
-    } else {
-        let path_var = c
-            .env
-            .get("PATH")
-            .map(|p| c.expand(p, root))
-            .or_else(|| std::env::var("PATH").ok());
-        if !found_on_path(&program, path_var.as_deref()) {
-            return Some(format!("program not found: {program}"));
-        }
+    let folders = crate::run::program_folders(root, c);
+    let rules = crate::program_path::Rules::here();
+    // A file named with its folder may lack the executable bit: the start then says so.
+    let named = program.contains('/');
+    let found = rules.resolve(&program, &cwd, folders, |p| {
+        if named { p.exists() } else { is_runnable(p) }
+    });
+    if found.is_none() {
+        return Some(format!("program not found: {program}"));
     }
     let base = Path::new(&program)
         .file_name()

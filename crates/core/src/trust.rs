@@ -11,6 +11,8 @@ use std::sync::{Mutex, OnceLock};
 
 use serde::{Deserialize, Serialize};
 
+use crate::verbatim::shown;
+
 /// Name of the trust file inside the user's Ferris IDEA settings folder (behaviour 6).
 pub const TRUST_FILE: &str = "trusted-projects.toml";
 /// Environment variable that trusts projects without asking: `all`, or paths separated as in
@@ -99,10 +101,10 @@ impl TrustSource {
         match self {
             TrustSource::NotEnforced => "safe mode is off in this process".into(),
             TrustSource::Environment(v) => format!("{TRUST_ENV}={v}"),
-            TrustSource::Process(p) => format!("trusted for this session: {}", p.display()),
+            TrustSource::Process(p) => format!("trusted for this session: {}", shown(p)),
             TrustSource::Location(l) => match l.kind {
-                TrustKind::Project => format!("trusted project {}", l.path.display()),
-                TrustKind::Folder => format!("trusted folder {}", l.path.display()),
+                TrustKind::Project => format!("trusted project {}", shown(&l.path)),
+                TrustKind::Folder => format!("trusted folder {}", shown(&l.path)),
             },
         }
     }
@@ -260,7 +262,7 @@ fn save_locations(file: &Path, list: &[TrustedLocation]) -> Result<(), String> {
 
 /// The lock a change of `file` reads, changes and writes it under, so that a trust taken away in
 /// another process does not come back with this one's list.
-fn locked(file: &Path) -> Result<std::fs::File, String> {
+fn locked(file: &Path) -> Result<crate::file_lock::Held, String> {
     if let Some(dir) = file.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
@@ -272,7 +274,7 @@ fn locked(file: &Path) -> Result<std::fs::File, String> {
 pub fn add_location(file: &Path, path: &Path, kind: TrustKind) -> Result<TrustedLocation, String> {
     let path = canonical(path);
     if !path.is_absolute() {
-        return Err(format!("not an absolute path: {}", path.display()));
+        return Err(format!("not an absolute path: {}", shown(&path)));
     }
     let _held = locked(file)?;
     let mut list = load_locations(file)?;
@@ -322,7 +324,7 @@ impl TrustSettings {
 pub fn refusal(root: &Path) -> String {
     format!(
         "Safe mode: {} is not trusted, so Ferris IDEA runs none of its code (build scripts, build-tool sync, run configurations, tests, tasks). Trust it with \"Trust Project…\" in the banner, `ferris-idea trust add <folder>`, or the MCP tool trust_project.",
-        root.display()
+        shown(root)
     )
 }
 
@@ -330,7 +332,7 @@ pub fn refusal(root: &Path) -> String {
 pub fn git_refusal(root: &Path) -> String {
     format!(
         "Safe mode: {} is not trusted, so Ferris IDEA only reads its repository: running Git could start programs the repository names (filters, hooks, helpers). Trust it with \"Trust Project…\" in the banner, `ferris-idea trust add <folder>`, or the MCP tool trust_project.",
-        root.display()
+        shown(root)
     )
 }
 
@@ -457,6 +459,21 @@ mod tests {
     }
 
     /// SPEC-0278/AK-15: changes made at once lose nothing: no trust taken away comes back.
+    /// SPEC-0207 AK-6: people read the path they know, not the one Windows works with.
+    #[test]
+    fn the_messages_of_safe_mode_name_folders_as_people_write_them() {
+        for (root, text) in [
+            ("\\\\?\\C:\\w\\\u{dc}bung mit", "C:\\w\\\u{dc}bung mit"),
+            ("\\\\?\\UNC\\server\\share", "\\\\server\\share"),
+            ("/home/me/app", "/home/me/app"),
+        ] {
+            let start = format!("Safe mode: {text} is not trusted");
+            for message in [refusal(Path::new(root)), git_refusal(Path::new(root))] {
+                assert!(message.starts_with(&start), "{message}");
+            }
+        }
+    }
+
     #[test]
     fn a_removal_beside_other_changes_holds() {
         const EACH: usize = 60;

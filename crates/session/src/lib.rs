@@ -13,11 +13,13 @@ pub mod audit_sink;
 pub mod backend;
 pub(crate) mod beneath;
 pub mod client;
+pub mod control;
 pub mod docs;
 pub mod events;
 pub mod forward;
 pub mod frame;
 pub mod fsops;
+pub mod gitfiles;
 pub mod hello;
 pub mod ot;
 pub mod paths;
@@ -27,17 +29,18 @@ pub mod room;
 pub mod rpc;
 pub mod testing;
 pub mod transport;
-mod watch;
+pub mod watch;
 pub mod workspaces;
 
 pub use backend::{
-    Backend, BackendConfig, Call, Handler, Peer, Right, RoomLink, RoomSeat, SessionHandle,
-    StreamIn, StreamOut, StreamSink,
+    Backend, BackendConfig, Call, Handler, Peer, Proposed, Right, RoomLink, RoomSeat,
+    SessionHandle, SignIn, SignInRelease, StreamIn, StreamOut, StreamSink,
 };
-pub use client::{Connection, Inbound};
+pub use client::{Connection, Inbound, TOO_LARGE};
 /// The registry of open files and an agent's edit of one (`SPEC-0220`), as the store mirrors and
 /// takes them (`SPEC-0317` v13).
 pub use ferris_idea_editor::documents::{DocumentEdit, DocumentEdited, DocumentRegistry};
+pub use ferris_idea_editor::reformat::reformat_edits;
 pub use ot::{Op, TextOp};
 pub use replica::{ClientSession, Reconnected, Recovery, RecoveryCopy, RemoteDoc, SessionInfo};
 pub use rpc::{ErrorCode, Message, RpcError};

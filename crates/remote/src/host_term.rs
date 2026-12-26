@@ -4,11 +4,12 @@
 //! the network: while the connection is broken the terminal reattaches by itself once it is back
 //! (`term.attach` at the offset it has, protocol detail 5) and sends what was typed meanwhile.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use ferris_idea_session::ErrorCode;
+use ferris_idea_session::{Connection, ErrorCode};
 use serde_json::{Value, json};
 
 use crate::live::{ConnState, LiveProject};
@@ -48,6 +49,17 @@ pub enum TermPhase {
 struct Status {
     phase: TermPhase,
     term: Option<String>,
+    unshared: bool,
+}
+
+/// Whose terminal it is.
+#[derive(Clone)]
+enum Whose {
+    Own,
+    /// A paired device's: nothing is sent to it but its end.
+    Device,
+    /// Another member's of the room: nothing is sent to it but typing, while its owner allows that.
+    Member(Arc<AtomicBool>),
 }
 
 enum Input {
@@ -61,6 +73,8 @@ pub struct HostTerminal {
     input: Sender<Input>,
     output: Mutex<Receiver<TermOutput>>,
     status: Arc<Mutex<Status>>,
+    /// Whether typing into another member's terminal goes there.
+    typing: Arc<AtomicBool>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -71,11 +85,51 @@ impl HostTerminal {
     /// Opens the user's shell on the host in `cwd` (relative to the project folder) with a
     /// `cols` × `rows` screen; returns at once, the shell starts in the background.
     pub fn open(live: LiveProject, cwd: &str, cols: u16, rows: u16) -> Self {
+        let cwd = cwd.to_owned();
+        Self::start(live, (cols, rows), Whose::Own, move |w| w.run(&cwd))
+    }
+
+    /// Shows the terminal `term` of a paired device read-only (`SPEC-0376` behaviour 9b): typing
+    /// and sizes go nowhere, closing ends its shell. Its output is asked for with the first
+    /// [`HostTerminal::resize`], so a tab nobody has looked at collects none.
+    pub fn watch(live: LiveProject, term: &str) -> Self {
+        let term = term.to_owned();
+        Self::start(live, (80, 24), Whose::Device, move |w| w.watch(&term))
+    }
+
+    /// Shows the terminal `term` another member of the room shares (`SPEC-0323` behaviour 114): its
+    /// size stays its owner's, closing only stops watching, and typing goes nowhere until
+    /// [`HostTerminal::set_typing`] says that the owner allows it. The host checks every chunk again.
+    pub fn join(live: LiveProject, term: &str) -> Self {
+        let (term, typing) = (term.to_owned(), Arc::<AtomicBool>::default());
+        let whose = Whose::Member(Arc::clone(&typing));
+        let mut joined = Self::start(live, (80, 24), whose, move |w| w.watch(&term));
+        joined.typing = typing;
+        joined
+    }
+
+    /// Whether the owner of a joined terminal allows typing now.
+    pub fn set_typing(&self, allowed: bool) {
+        self.typing.store(allowed, Ordering::SeqCst);
+    }
+
+    /// Whether a joined terminal ended because its owner stopped sharing it.
+    pub fn unshared(&self) -> bool {
+        lock(&self.status).unshared
+    }
+
+    fn start(
+        live: LiveProject,
+        (cols, rows): (u16, u16),
+        whose: Whose,
+        work: impl FnOnce(Worker) + Send + 'static,
+    ) -> Self {
         let (input, input_rx) = mpsc::channel();
         let (out_tx, output) = mpsc::channel();
         let status = Arc::new(Mutex::new(Status {
             phase: TermPhase::Opening,
             term: None,
+            unshared: false,
         }));
         let worker = Worker {
             live,
@@ -84,16 +138,17 @@ impl HostTerminal {
             input: input_rx,
             size: (cols.max(2), rows.max(1)),
             pending: Vec::new(),
+            whose,
         };
-        let cwd = cwd.to_owned();
         std::thread::Builder::new()
             .name("host-terminal".into())
-            .spawn(move || worker.run(&cwd))
+            .spawn(move || work(worker))
             .ok();
         Self {
             input,
             output: Mutex::new(output),
             status,
+            typing: Arc::default(),
         }
     }
 
@@ -147,6 +202,7 @@ struct Worker {
     input: Receiver<Input>,
     size: (u16, u16),
     pending: Vec<u8>,
+    whose: Whose,
 }
 
 impl Worker {
@@ -159,10 +215,47 @@ impl Worker {
         let _ = self.out.send(TermOutput::Ended(code, note.to_owned()));
     }
 
+    /// Whether typing goes to the shell. What is typed into another's terminal while it is not
+    /// connected is dropped: it would arrive there late and unexpected.
+    fn types(&self) -> bool {
+        match &self.whose {
+            Whose::Own => true,
+            Whose::Device => false,
+            Whose::Member(allowed) => {
+                allowed.load(Ordering::SeqCst) && lock(&self.status).phase == TermPhase::Running
+            }
+        }
+    }
+
+    /// Ends a joined terminal its owner does not share any more.
+    fn end_unshared(&self) {
+        lock(&self.status).unshared = true;
+        self.end(None, "Not shared any more");
+    }
+
+    /// Ends the shell, or only stops watching another member's.
+    fn close(&self, conn: Option<&Connection>, term: &str, stream: u32) {
+        let conn = conn.filter(|c| c.alive());
+        if matches!(self.whose, Whose::Member(_)) {
+            if let Some(c) = conn {
+                c.drop_stream(stream);
+            }
+        } else if let Some(c) = conn {
+            let _ = c.call("term.close", json!({ "term": term }), LIMIT);
+        } else {
+            let _ = self
+                .live
+                .host_call("term.close", json!({ "term": term }), LIMIT);
+        }
+        self.end(None, "Closed");
+    }
+
     /// Takes what the view sent; false when the terminal is to close.
     fn take_input(&mut self, resize_due: &mut bool) -> bool {
         loop {
             match self.input.try_recv() {
+                Ok(Input::Bytes(_)) if !self.types() => {}
+                Ok(Input::Resize(..)) if !matches!(self.whose, Whose::Own) => {}
                 Ok(Input::Bytes(b)) => {
                     self.pending.extend_from_slice(&b);
                     let over = self.pending.len().saturating_sub(PENDING_INPUT);
@@ -178,13 +271,13 @@ impl Worker {
         }
     }
 
-    fn run(mut self, cwd: &str) {
+    fn run(self, cwd: &str) {
         let opened = self.live.host_call(
             "term.open",
             json!({ "cwd": cwd, "cols": self.size.0, "rows": self.size.1 }),
             LIMIT,
         );
-        let (term, mut stream) = match opened {
+        let (term, stream) = match opened {
             Ok(v) => (
                 v["term"].as_str().unwrap_or_default().to_owned(),
                 v["stream"].as_u64().unwrap_or_default() as u32,
@@ -203,26 +296,46 @@ impl Worker {
             }
         };
         lock(&self.status).term = Some(term.clone());
-        let mut conn = self.live.host_connection();
+        let conn = self.live.host_connection();
         if let Some(c) = &conn {
             c.open_sending(stream);
         }
-        self.set(TermPhase::Running);
+        self.follow(&term, conn, stream);
+    }
+
+    fn watch(self, term: &str) {
+        lock(&self.status).term = Some(term.to_owned());
+        loop {
+            match self.input.recv() {
+                Ok(Input::Resize(..)) => break,
+                Ok(Input::Bytes(_)) => {}
+                Ok(Input::Close) | Err(_) => {
+                    self.close(None, term, 0);
+                    return;
+                }
+            }
+        }
+        // Without a connection the terminal is attached as after a break.
+        self.follow(term, None, 0);
+    }
+
+    /// Carries input and output of `term` until it ends; without `conn` it attaches first.
+    fn follow(mut self, term: &str, mut conn: Option<Connection>, mut stream: u32) {
+        let mut phase = match conn {
+            Some(_) => TermPhase::Running,
+            None => TermPhase::Reconnecting,
+        };
+        self.set(phase);
         // Bytes of the shell's output this terminal has (protocol detail 5).
         let mut seen: u64 = 0;
         let mut resize_due = false;
-        let mut phase = TermPhase::Running;
         loop {
             if !self.take_input(&mut resize_due) {
-                if let Some(c) = conn.as_ref().filter(|c| c.alive()) {
-                    let _ = c.call("term.close", json!({ "term": term }), LIMIT);
-                } else {
-                    let _ = self
-                        .live
-                        .host_call("term.close", json!({ "term": term }), LIMIT);
-                }
-                self.end(None, "Closed");
+                self.close(conn.as_ref(), term, stream);
                 return;
+            }
+            if !self.types() && !matches!(self.whose, Whose::Own) {
+                self.pending.clear();
             }
             match phase {
                 TermPhase::Running => {
@@ -255,8 +368,13 @@ impl Worker {
                     match done.as_deref() {
                         None => {}
                         Some("exited") => {
-                            let code = exit_code(&c, &term);
+                            let code = exit_code(&c, term);
                             self.end(code, &exit_note(code));
+                            return;
+                        }
+                        Some("unshared") => {
+                            c.drop_stream(stream);
+                            self.end_unshared();
                             return;
                         }
                         // The connection broke (or another attach took the stream).
@@ -288,11 +406,24 @@ impl Worker {
                                 let _ = self.out.send(TermOutput::Redraw);
                                 seen = start;
                             }
-                            c.open_sending(stream);
+                            if !matches!(self.whose, Whose::Device) {
+                                c.open_sending(stream);
+                            }
+                            resize_due = matches!(self.whose, Whose::Own);
                             conn = Some(c);
-                            resize_due = true;
                             phase = TermPhase::Running;
                             self.set(phase);
+                        }
+                        // Not shared any more, closed by its owner, or this window may not see it.
+                        Err(e)
+                            if matches!(self.whose, Whose::Member(_))
+                                && matches!(
+                                    e.code,
+                                    ErrorCode::NotFound | ErrorCode::NotGranted
+                                ) =>
+                        {
+                            self.end_unshared();
+                            return;
                         }
                         Err(e) if matches!(e.code, ErrorCode::NotFound | ErrorCode::Denied) => {
                             self.end(None, "Ended with the session");
@@ -308,7 +439,7 @@ impl Worker {
 }
 
 /// The exit code of `term` as the host lists it.
-fn exit_code(c: &ferris_idea_session::Connection, term: &str) -> Option<i32> {
+fn exit_code(c: &Connection, term: &str) -> Option<i32> {
     let list = c.call("term.list", json!({}), LIMIT).ok()?;
     list["terminals"]
         .as_array()?

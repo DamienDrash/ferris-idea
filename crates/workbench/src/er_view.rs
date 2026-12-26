@@ -16,7 +16,7 @@ use ferris_idea_database::er_layout::{
 };
 use gpui::{
     ClipboardItem, Context, EventEmitter, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, PathBuilder, Pixels, Point, ScrollWheelEvent, Window, canvas, div, point,
+    MouseMoveEvent, PathBuilder, Pixels, Point, ScrollEvent, Window, canvas, div, point,
     prelude::*, px, rgb,
 };
 
@@ -514,7 +514,7 @@ impl ErView {
         self.move_box(drag.index, x - drag.grab.0, y - drag.grab.1, cx);
     }
 
-    fn on_wheel(&mut self, event: &ScrollWheelEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_wheel(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
         if !event.modifiers.platform && !event.modifiers.control {
             return;
         }
@@ -920,7 +920,7 @@ impl Render for ErView {
                         .id("er-scroll")
                         .size_full()
                         .overflow_scroll()
-                        .on_scroll_wheel(cx.listener(Self::on_wheel))
+                        .on_scroll(cx.listener(Self::on_wheel))
                         .child(
                             div()
                                 .relative()

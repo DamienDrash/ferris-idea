@@ -317,11 +317,7 @@ fn java_main(command: &[String], cwd: &Path) -> Option<String> {
 }
 
 fn which(name: &str) -> Option<PathBuf> {
-    std::env::var_os("PATH").and_then(|paths| {
-        std::env::split_paths(&paths)
-            .map(|d| d.join(name))
-            .find(|p| p.is_file())
-    })
+    ferris_idea_core::program_path::find(name)
 }
 
 #[cfg(test)]

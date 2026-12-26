@@ -74,9 +74,12 @@ pub(crate) fn window(
 
 pub(crate) fn draw(cx: &mut VisualTestContext) {
     cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
 }
 
+/// Waits up to `secs` for `done`, moving the window's clock on between two looks. Moving it runs
+/// the timers that fell due and draws the window for each, which takes seconds on a loaded machine;
+/// what came meanwhile counts, so the limit is asked only after a look, never right after a wait.
 pub(crate) fn until(
     cx: &mut VisualTestContext,
     secs: u64,
@@ -84,15 +87,36 @@ pub(crate) fn until(
     mut done: impl FnMut(&mut VisualTestContext) -> bool,
 ) {
     let end = Instant::now() + Duration::from_secs(secs);
-    while Instant::now() < end {
+    loop {
+        let late = Instant::now() >= end;
         draw(cx);
         if done(cx) {
             return;
         }
+        assert!(!late, "timed out: {what}");
         std::thread::sleep(Duration::from_millis(20));
         cx.executor().advance_clock(Duration::from_millis(300));
     }
-    panic!("timed out: {what}");
+}
+
+/// [`until`] sees what came during its last wait, however long the machine took for it.
+#[gpui::test]
+fn a_wait_looks_at_what_came_during_it(cx: &mut TestAppContext) {
+    let (root, settings) = own_folders("agents-until", "");
+    let (_bench, cx) = window(&root, &settings, cx);
+    let came = std::rc::Rc::new(std::cell::Cell::new(false));
+    let (set, executor) = (came.clone(), cx.executor());
+    cx.update(|_, cx| {
+        cx.spawn(async move |_| {
+            executor.timer(Duration::from_millis(200)).await;
+            // A redraw that takes longer than the whole limit, as on a loaded machine.
+            std::thread::sleep(Duration::from_millis(1200));
+            set.set(true);
+        })
+        .detach();
+    });
+    until(cx, 1, "what came during the wait", |_| came.get());
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
 
 /// The node with test id `name` in the semantic tree of the frame just drawn.
@@ -283,7 +307,7 @@ fn agents_are_found_started_prompted_approved_refused_and_undone(cx: &mut TestAp
     until(cx, 10, "the approval card", |cx| {
         node(cx, "ai-allow-3").is_some()
     });
-    std::thread::sleep(Duration::from_millis(800));
+    cx.executor().advance_clock(Duration::from_millis(800));
     click(cx, "ai-allow-3");
     until(cx, 10, "the approved turn ends", |cx| {
         texts(&bench, cx).contains("message: approved")
@@ -363,7 +387,7 @@ fn agents_take_modes_models_sign_in_and_context(cx: &mut TestAppContext) {
             .unwrap_or(&[])
             .contains(&Effect::Trust)
     );
-    std::thread::sleep(Duration::from_millis(800));
+    cx.executor().advance_clock(Duration::from_millis(800));
     click(cx, "ai-sign-in-0");
     until(cx, 10, "the session opens with its modes", |cx| {
         node(cx, "agents-mode").is_some()
@@ -422,6 +446,90 @@ fn agents_take_modes_models_sign_in_and_context(cx: &mut TestAppContext) {
         node(cx, "agents-model").unwrap().node.description(),
         Some(ferris_idea_workbench::agents_view::MODEL_NOT_CHOSEN)
     );
+
+    // SPEC-0368 v2.12 behaviour 29 (AK-38): this agent runs on no plan and reported nothing, so
+    // nothing is said; what it reports is drawn above the status line, another session's is not.
+    assert!(node(cx, "ai-usage").is_none());
+    prompt(cx, "my-usage");
+    until(cx, 10, "the turn's use is drawn", |cx| {
+        node(cx, "ai-usage").is_some()
+    });
+    let said: Vec<String> = names_with(cx, "ai-usage-")
+        .into_iter()
+        .map(|n| n.1)
+        .collect();
+    assert_eq!(said.len(), 3, "{said:?}");
+    assert!(
+        said[0].ends_with("large-2 · 12,345 tokens in · 512 out · about $0.0123 at API prices"),
+        "{said:?}"
+    );
+    assert_eq!(said[1], "An estimate. Your plan is not billed per token.");
+    // The day and time are this machine's.
+    assert!(
+        said[2].starts_with("Weekly limit: close to the limit · 73 % used · resets "),
+        "{said:?}"
+    );
+    let bounds =
+        |cx: &mut VisualTestContext, id: &str| node(cx, id).unwrap().visible_bounds.unwrap();
+    assert!(!overlap(
+        bounds(cx, "ai-usage"),
+        bounds(cx, "ai-status-line")
+    ));
+}
+
+/// `SPEC-0357` v4 behaviour 30: a mode the person chooses is never changed back, also when it is
+/// chosen in the moment between the session's opening and the view's look at its start mode. The
+/// clock stands still in between, so the view cannot look before the choice.
+#[gpui::test]
+fn a_mode_chosen_at_once_is_not_changed_back(cx: &mut TestAppContext) {
+    let v3 = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../core/tests/fixtures/fake-acp-agent-v3.sh"
+    );
+    let (root, settings) = own_folders(
+        "agents-mode-at-once",
+        &format!("[[agent]]\nid = \"v3\"\ncommand = \"/bin/sh\"\nargs = [\"{v3}\"]\n"),
+    );
+    let (bench, cx) = window(&root, &settings, cx);
+    bench.update_in(cx, |b, window, cx| {
+        b.menu_action("FerrisIDEA.AiChat", window, cx)
+    });
+    draw(cx);
+    click(cx, "ai-new");
+    agents(&bench, cx).update(cx, |v, cx| v.with_folders(Vec::new(), cx));
+    click(cx, "ai-new-agent-v3");
+    until(cx, 10, "the agent waits for a sign-in", |cx| {
+        node(cx, "ai-sign-in-0").is_some()
+    });
+    cx.executor().advance_clock(Duration::from_millis(800));
+    click(cx, "ai-sign-in-0");
+    let host = ferris_idea_core::agent_host::shared(&root);
+    let id = host.list()[0].id.clone();
+    // The host itself is waited for: no look of the view comes in between.
+    let ten = Duration::from_secs(10);
+    assert!(
+        host.wait(&id, ten, |s| s.session_ready)
+            .unwrap()
+            .session_ready
+    );
+    click(cx, "agents-mode");
+    click(cx, "agents-mode-1");
+    let code =
+        |s: &ferris_idea_core::agent_host::AgentSnapshot| s.current_mode.as_deref() == Some("code");
+    assert!(code(&host.wait(&id, ten, code).unwrap()));
+    // Now the view looks. A switch back would be asked for in this look; the agent answers in
+    // order, so the model's answer comes after the one to any such switch.
+    cx.executor().advance_clock(Duration::from_millis(300));
+    draw(cx);
+    host.set_model(&id, "large").unwrap();
+    let large = |s: &ferris_idea_core::agent_host::AgentSnapshot| {
+        s.current_model.as_deref() == Some("large")
+    };
+    let s = host.wait(&id, ten, large).unwrap();
+    assert!(large(&s));
+    assert_eq!(s.current_mode.as_deref(), Some("code"), "the choice stands");
+    close(cx);
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
 
 /// The names of every node drawn with a test id starting with `prefix`.
@@ -637,7 +745,7 @@ fn needs_input_leads_to_the_sign_in_and_the_answer(cx: &mut TestAppContext) {
     );
 
     // AK-15: after the sign-in the session starts in Default, not Full Access.
-    std::thread::sleep(Duration::from_millis(800));
+    cx.executor().advance_clock(Duration::from_millis(800));
     click(cx, "ai-sign-in-0");
     until(cx, 10, "the session runs in Default", |cx| {
         node(cx, "agents-mode").and_then(|n| n.raw_value().map(str::to_owned))
@@ -1235,11 +1343,12 @@ pub(crate) fn scroll_settings(cx: &mut VisualTestContext, over: &str, by: f32) {
         .unwrap_or_else(|| panic!("{over} is drawn"))
         .visible_bounds
         .unwrap();
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: point(px(r.x + 10.), px(r.y + r.h / 2.)),
         delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-by))),
         modifiers: Modifiers::none(),
         touch_phase: gpui::TouchPhase::Moved,
+        source: Default::default(),
     });
     draw(cx);
 }
@@ -1378,6 +1487,64 @@ fn a_headless_cli_runs_once_from_plus_with_its_prompt(cx: &mut TestAppContext) {
     let chat = bench.read_with(cx, |b, _| b.ai_chat_view()).unwrap();
     let id = agents(&bench, cx).read_with(cx, |v, _| v.rows()[0].0.clone());
     assert_eq!(chat.read_with(cx, |v, _| v.shown_session().to_owned()), id);
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+/// `SPEC-0363` AK-54: Run once by keys alone: Tab goes from the prompt to Cancel and Run and round;
+/// a held Return and one a program sent run nothing, nor does Run without a prompt.
+/// `a_headless_cli_runs_once_from_plus_with_its_prompt` does the same by mouse.
+#[gpui::test]
+fn a_headless_cli_runs_once_by_keyboard(cx: &mut TestAppContext) {
+    let (root, settings) = own_folders(
+        "headless-keys",
+        &format!(
+            "[[agent]]\nid = \"cli\"\nname = \"Quick CLI\"\ncommand = \"/bin/sh\"\nargs = [\"{HEADLESS}\"]\n[agent.adapter.headless]\n"
+        ),
+    );
+    let (bench, cx) = window(&root, &settings, cx);
+    bench.update_in(cx, |b, window, cx| {
+        b.menu_action("FerrisIDEA.AiChat", window, cx)
+    });
+    draw(cx);
+    let press = |cx: &mut VisualTestContext, keys: &str| {
+        cx.simulate_keystrokes(keys);
+        draw(cx);
+    };
+    let started =
+        |cx: &mut VisualTestContext| agents(&bench, cx).read_with(cx, |v, _| !v.rows().is_empty());
+    click(cx, "ai-new");
+    click(cx, "ai-new-agent-cli");
+    press(cx, "tab");
+    press(cx, "enter");
+    assert!(node(cx, "ai-headless").is_none(), "Cancel by key");
+    click(cx, "ai-new");
+    click(cx, "ai-new-agent-cli");
+    press(cx, "shift-tab");
+    press(cx, "enter");
+    assert!(node(cx, "ai-headless").is_some(), "Run needs a prompt");
+    // The prompt has the keys again; Space is text there.
+    cx.simulate_input("hello there");
+    press(cx, "tab");
+    press(cx, "tab");
+    semantics::synthesizing(|| cx.simulate_keystrokes("enter"));
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+        is_held: true,
+        prefer_character_input: false,
+    });
+    draw(cx);
+    assert!(!started(cx), "nothing runs yet");
+    press(cx, "tab");
+    cx.simulate_input("!");
+    press(cx, "shift-tab");
+    press(cx, "enter");
+    assert!(started(cx), "Return runs it");
+    assert!(node(cx, "ai-headless").is_none(), "the dialog closed");
+    until(cx, 10, "the headless CLI ran its prompt", |cx| {
+        state(&bench, cx) == "Done"
+    });
+    let said = texts(&bench, cx);
+    assert!(said.contains("prompt: hello there!"), "{said}");
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
 

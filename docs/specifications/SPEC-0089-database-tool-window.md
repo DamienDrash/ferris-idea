@@ -1,6 +1,8 @@
 # SPEC-0089: Database tool window
 
-- **Version:** 19 · **Date:** 2026-12-04 (v19: behaviour 12 names every dialect with sequences, as
+- **Version:** 20 · **Date:** 2026-12-26 (v20: the window is used with the keyboard alone and adds the
+  first connection itself, behaviours 31 and 32, AK-35 and AK-36 — usability runs of 2026-12-26);
+  2026-12-04 (v19: behaviour 12 names every dialect with sequences, as
   the window lists them since SPEC-0116 v3 behaviour 11 — MariaDB, DuckDB, Oracle, SQL Server besides
   PostgreSQL; it said PostgreSQL only; no change of behaviour); 2026-12-04 (v18: a connection saved by another writer, such as an agent's `save_connection`, shows without a restart, behaviour 30, AK-34; found while writing the documentation site); 2026-11-23 (v17: after a run that may change the schema the tree reads a
   connection it has read again, routines included, behaviour 29, AK-32–33 — OBS-0120 X2); 2026-11-19 (v16: the data sources of the reference's `.idea/dataSources.xml` that are not added yet are offered below the connections, added only through the connection dialog, behaviour 28, AK-31 — SPEC-0049 v7, SPEC-0008 v9, gap DS1 of OBS-0109); 2026-11-17 (v15: a foreign key's row and its documentation name its actions, an
@@ -234,6 +236,20 @@ See what is in the project's databases without leaving the editor.
     size), for example after an agent's `save_connection` or `remove_connection`, and reads them again
     as Refresh does (behaviour 22), keeping the open nodes and the selection. An unchanged file is not
     read again. Before, a connection saved over MCP appeared only after a restart. [GEN]
+31. **v20 – With the keyboard alone:** opening or activating the window puts the focus into it: on the tree,
+    in a window without connections on its button "New Data Source…". Tab and Shift+Tab go round the
+    toolbar's buttons and the tree (or that button); ← and → move along the toolbar, Enter or Space
+    presses, ↓ or Escape goes back. The focused button has a frame, and so has the tree while no row
+    is selected. "New Data Source…" is an action (`FerrisIDEA.Database.NewDataSource`) found by Search
+    Everywhere and in the menu under Tools › Database, and New (⌘N, Alt+Insert) means it while the window has
+    the focus. Closing the connection dialog gives the focus back to the window if it is shown. For the UI driver
+    the toolbar's Refresh and Show DDL are the person's, like SQL Console and Table Data (SPEC-0319
+    behaviour 56b). [GEN]
+32. **v20 – The first connection:** a window without connections says so and offers the button "New Data
+    Source…"; the file the connections are kept in stands below it, small. New Console, Choose Data
+    Source and running a statement without any connection open the connection dialog, which says what
+    it is for, instead of naming the file. Nothing connects before the person saves and opens it, and a
+    statement never runs by itself afterwards. [GEN]
 
 ## Acceptance criteria
 - **AK-1** Connection rows and details, loading, failure and empty states, groups, sections and the texts
@@ -350,6 +366,13 @@ See what is in the project's databases without leaving the editor.
 - **AK-34 (v18, behaviour 30)** `crates/workbench/tests/it/database_selection_after_reload.rs`
   `a_connection_saved_outside_shows_without_a_restart`: an unchanged file is not read again; a
   connection appended to `connections.toml` by another writer is listed after the check.
+- **AK-35 (v20, behaviour 31)** `crates/workbench/tests/it/database_window_keys.rs`
+  `ak35_a_first_connection_with_the_keyboard`: the empty window's button has the focus and Enter opens the
+  dialog; Tab, Shift+Tab and the arrows reach the toolbar; New opens the dialog; once saved the tree has the
+  focus, and Tab, Space and Escape go to the toolbar and back.
+- **AK-36 (v20, behaviours 31 and 32)** Same file, `ak36_a_first_connection_with_the_mouse`: the button of the
+  empty window and "+" open the dialog; the action has its title in the search; New Console and Choose Data
+  Source open the dialog with a note; nothing is written.
 
 ## Out of scope
 Adding or editing connections in a dialog (F-051 remains partly open), renaming or comparing objects of

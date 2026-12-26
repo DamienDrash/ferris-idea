@@ -1,7 +1,9 @@
 //! Toolkit-free parts of the window chrome (`SPEC-0061`): project widget, branch, breadcrumbs and
 //! status bar texts.
 
-use std::path::{Path, PathBuf};
+use std::path::{MAIN_SEPARATOR, Path, PathBuf};
+
+use ferris_idea_core::verbatim::{shown, simplified};
 
 /// Initials of a project name for the project widget: first letters of the first two words (split at
 /// `-`, `_`, `.` and spaces), else the first two letters, upper case (behaviour 2).
@@ -37,11 +39,12 @@ pub fn current_branch(root: &Path) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// `path` with the home folder written as `~` (behaviour 3).
+/// `path` with the home folder written as `~` (behaviour 3), on Windows without the prefix `\\?\`.
 pub fn tilde(path: &Path, home: Option<&Path>) -> String {
+    let path = &simplified(path);
     match home.and_then(|h| path.strip_prefix(h).ok()) {
         Some(rest) if rest.as_os_str().is_empty() => "~".into(),
-        Some(rest) => format!("~/{}", rest.display()),
+        Some(rest) => format!("~{MAIN_SEPARATOR}{}", rest.display()),
         None => path.display().to_string(),
     }
 }
@@ -50,7 +53,13 @@ pub fn tilde(path: &Path, home: Option<&Path>) -> String {
 /// as the path on the host (`remote`: the stand-in folder and the host folder it stands for).
 pub fn shown_path(path: &Path, home: Option<&Path>, remote: Option<&(PathBuf, String)>) -> String {
     match remote.and_then(|(stand_in, host)| Some((path.strip_prefix(stand_in).ok()?, host))) {
-        Some((rest, host)) if rest.as_os_str().is_empty() => host.clone(),
+        Some((rest, host)) if rest.as_os_str().is_empty() => shown(Path::new(host)),
+        // A folder of this Windows computer.
+        Some((rest, host)) if cfg!(windows) && !host.starts_with('/') => {
+            simplified(&Path::new(host).join(rest))
+                .display()
+                .to_string()
+        }
         Some((rest, host)) => format!("{}/{}", host.trim_end_matches('/'), rest.display()),
         None => tilde(path, home),
     }
@@ -60,7 +69,7 @@ pub fn shown_path(path: &Path, home: Option<&Path>, remote: Option<&(PathBuf, St
 /// the folder on the host, never the stand-in (`SPEC-0317` v6 window detail 11).
 pub fn root_label(root: &Path, home: Option<&Path>, remote: Option<&(PathBuf, String)>) -> String {
     match remote {
-        Some((_, host)) => host.clone(),
+        Some((_, host)) => shown(Path::new(host)),
         None => tilde(root, home),
     }
 }
@@ -85,7 +94,7 @@ pub fn breadcrumbs(root: &Path, file: Option<&Path>, symbols: &[String]) -> Vec<
     let mut out = vec![
         root.file_name()
             .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| root.display().to_string()),
+            .unwrap_or_else(|| shown(root)),
     ];
     if let Some(rel) = file.and_then(|f| f.strip_prefix(root).ok()) {
         out.extend(rel.iter().map(|c| c.to_string_lossy().into_owned()));
@@ -203,7 +212,7 @@ pub fn nav_heading(root: &Path, dir: &Path) -> String {
     let name = root
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| root.display().to_string());
+        .unwrap_or_else(|| shown(root));
     let below = dir.strip_prefix(root).unwrap_or(Path::new(""));
     std::iter::once(name)
         .chain(

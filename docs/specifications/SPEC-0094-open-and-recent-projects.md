@@ -1,6 +1,8 @@
 # SPEC-0094: Open project and recent projects
 
-- **Version:** 10 · **Date:** 2026-11-18 (v10: the Welcome window of SPEC-0355 replaces the folder chooser at a start without a project and after the last window, behaviour 9; the list keeps folders that no longer exist until the user removes them, behaviour 3; AK-8, AK-21 — gap W0 of F-001, the project owner's decision of 2026-11-18; the forms' fields keep long paths inside, an error goes when a field is edited, New Project has its own hint and its new folder is trusted, behaviours 13a and 14, AK-22 — window check A16, CL1, NP1, NP2); 2026-11-17 (v9: `recent_projects` needs the agent right
+- **Version:** 11 · **Date:** 2026-12-26 (v11: the Welcome window opens before the last project window
+  goes, by every way of closing it; until v10 this ended the program on Linux and Windows, and the
+  close button showed no Welcome window on macOS either, behaviour 9, AK-23); 2026-11-18 (v10: the Welcome window of SPEC-0355 replaces the folder chooser at a start without a project and after the last window, behaviour 9; the list keeps folders that no longer exist until the user removes them, behaviour 3; AK-8, AK-21 — gap W0 of F-001, the project owner's decision of 2026-11-18; the forms' fields keep long paths inside, an error goes when a field is edited, New Project has its own hint and its new folder is trusted, behaviours 13a and 14, AK-22 — window check A16, CL1, NP1, NP2); 2026-11-17 (v9: `recent_projects` needs the agent right
   `recent-projects`, behaviour 23, AK-20 — security review: an agent of one project read the
   folders of all the user's other projects); 2026-11-17 (v8: each recent project once, by its canonical path,
   behaviour 22, AK-19 — headless check of F-001, OBS-0077); 2026-11-15 (v7: a path to a file opens the file's project and the file in an editor, never a project with the file as its root, behaviours 18 to 21, AK-16 to AK-18 — window check of 2026-11-15, `ferris-idea ui <folder>/queries/file.sql` showed the file as the project folder and opened nothing; 2026-11-14 (v6: `NextWindow` and `PreviousWindow` step through every window of the application, behaviour 17, AK-15; sixth package of docs/research/KEYMAP_COVERAGE.md; v5: the popup's actions New Project…, Clone Repository… and its Open Projects section, behaviours 1 and 12 to 15, AK-10 to AK-14; the window that opens the popup or closes projects is read directly, behaviour 16 — crash of the window check of 2026-11-14 — comparison next to the reference of 2026-11-14, F-001; v4: the window's close button closes as Close Project,
@@ -68,7 +70,11 @@ Switch between projects and open a new one without the command line.
 9. **After the last window (v3, v10):** when no project window is left, Ferris IDEA shows its Welcome
    window (SPEC-0355), as at a start without a project; opening a project from it closes it, closing
    it while no project window is open quits Ferris IDEA. Until v10 Ferris IDEA showed the system's folder
-   chooser here and at a start without a folder, and cancelling it quit.
+   chooser here and at a start without a folder, and cancelling it quit. **v11:** the Welcome window
+   opens before the last project window goes, because the toolkit ends the program on Linux and
+   Windows as soon as no window is left. This holds for Close Project, the close button, *Don't Open*
+   of the trust question (SPEC-0278 behaviour 2) and a remote project's window (SPEC-0317), which
+   counts as a project window here.
 10. **Agents (v3):** the MCP tool `close_project` closes this project's window (`scope` `this`),
     every other (`others`) or all (`all`). `dry_run` (default true) only names the windows that
     would close and their unsaved files and running work. A real close needs the user-granted
@@ -321,6 +327,9 @@ Switch between projects and open a new one without the command line.
   `missing_folders_stay_until_removed`: remembering keeps a missing folder in the file,
   `load_recent_projects` leaves it out, `load_recent_entries` lists it with `exists` false, and
   `forget_project` removes it. The Welcome window after the last window: SPEC-0355 AK-3.
+- **AK-23 (v11, behaviour 9)** Window tests: with one project open, Close Project, the close button and
+  *Don't Open* each leave the Welcome window, and at no moment is the program without a window
+  (`crates/workbench/tests/it/welcome_window.rs`, `crates/workbench/tests/local_window_safe_mode.rs`).
 
 ## Out of scope
 Removing entries from the list outside the Welcome window (v10: SPEC-0355 behaviour 9 removes them; until v10 Ferris IDEA had no welcome screen and the folder chooser stood in for it), opening a project in the current

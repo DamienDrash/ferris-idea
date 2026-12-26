@@ -1,5 +1,6 @@
 ---
 title: How remote connections are protected
+seoTitle: Security of remote development connections
 description: What Ferris IDEA requires of every remote path, post-quantum key exchange, pinned keys, no plaintext, nothing listening openly, and how to check and act on it.
 sidebar:
   order: 7
@@ -76,5 +77,6 @@ hosts only and can be switched off with the setting `git.ssh.allowClassicKexForA
 
 - SSH projects and the SSH paths of files, terminals, Docker and Git: <Status is="experimental" />
 - Paired hosts and devices: <Status is="in-progress" />
-- WebSocket endpoint for a browser: <Status is="in-progress" />, never run in a real browser
+- WebSocket endpoint for a browser: <Status is="in-progress" />, run in Chrome 159 with
+  simulated passkeys (2026-12-22), not yet with a real passkey or an input method
 - A relay for devices that cannot reach each other: <Status is="planned" />

@@ -117,6 +117,10 @@ fn seconds(field: &str, text: &str) -> Result<Option<u32>, String> {
 /// Adds or edits one connection (behaviour 1).
 pub struct ConnectionDialog {
     id: Option<String>,
+    /// The saved store being edited (`SPEC-0310` v5 behaviour 10).
+    store: Option<ferris_idea_nosql::StoreProfile>,
+    /// What a pasted URL of a store says (`SPEC-0310` v9 behaviour 18): more than the fields show.
+    pasted: Option<ferris_idea_nosql::StoreProfile>,
     dialect: Dialect,
     /// Connector on top of the family; `None` is the family's own system.
     system: Option<String>,
@@ -145,6 +149,41 @@ pub struct ConnectionDialog {
     /// shown only while that note is.
     details: Option<(String, Vec<String>)>,
     focus: FocusHandle,
+    /// The focus of every button and checkbox (v15 behaviour 25), by id.
+    controls: std::collections::HashMap<&'static str, FocusHandle>,
+}
+
+/// The buttons and checkboxes of the dialog that Tab reaches while they are shown.
+const CONTROLS: [&str; 19] = [
+    "conn-system",
+    "conn-system-export",
+    "conn-system-share",
+    "conn-system-remove",
+    "conn-page-general",
+    "conn-page-ssh-ssl",
+    "conn-page-options",
+    "conn-choose-file",
+    "conn-color",
+    "conn-auto-commit",
+    "conn-ssl",
+    "conn-read-only",
+    "conn-ssl-stronger",
+    "conn-test-copy",
+    "conn-test",
+    "conn-create-file",
+    "conn-report",
+    "conn-cancel",
+    "conn-save",
+];
+
+/// A checkbox takes Space only: Enter saves there, as in a field.
+const CHECKBOXES: [&str; 2] = ["conn-auto-commit", "conn-read-only"];
+
+/// Where Tab stops.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stop {
+    Field(usize),
+    Control(&'static str),
 }
 
 impl EventEmitter<ConnectionDialogEvent> for ConnectionDialog {}
@@ -275,6 +314,8 @@ impl ConnectionDialog {
             .collect();
         Self {
             id: profile.map(|p| p.id.clone()),
+            store: None,
+            pasted: None,
             dialect: form.dialect,
             system: form.system.clone(),
             picker: None,
@@ -294,7 +335,30 @@ impl ConnectionDialog {
             tested: None,
             details: None,
             focus: cx.focus_handle(),
+            controls: CONTROLS.map(|id| (id, cx.focus_handle())).into(),
         }
+    }
+
+    /// A dialog for the saved `store` (`SPEC-0310` v5 behaviour 10): its fields, and under them what
+    /// its URL says beyond them.
+    pub fn for_store(
+        store: &ferris_idea_nosql::StoreProfile,
+        cx: &mut Context<Self>,
+    ) -> Result<Self, ferris_idea_nosql::StoreError> {
+        let form = ferris_idea_nosql::store_form(store)?;
+        let mut dialog = Self::new(None, cx);
+        dialog.fill(&form, "", cx);
+        let kept = ferris_idea_nosql::kept_options(store);
+        dialog.note = (!kept.is_empty()).then(|| {
+            (
+                format!("Kept from the saved URL: {}", kept.join(", ")),
+                false,
+            )
+        });
+        dialog.id = Some(store.id.clone());
+        dialog.has_password = store.secret.is_some();
+        dialog.store = Some(store.clone());
+        Ok(dialog)
     }
 
     /// Focus handle of the first field.
@@ -392,7 +456,7 @@ impl ConnectionDialog {
     pub fn set_page(&mut self, page: DialogPage, window: &mut Window, cx: &mut Context<Self>) {
         self.page = page;
         if let Some(&first) = self.shown().first() {
-            window.focus(&self.fields[first].read(cx).focus());
+            window.focus(&self.fields[first].read(cx).focus(), cx);
         }
         cx.notify();
     }
@@ -423,7 +487,20 @@ impl ConnectionDialog {
 
     /// The URL of the form as it is, never with a password (v4 behaviour 9).
     pub fn url(&self, cx: &gpui::App) -> Option<String> {
-        self.form(cx).url()
+        let mut form = self.form(cx);
+        // A name that is not typed yet is no reason to hide the URL.
+        if form.name.trim().is_empty() {
+            form.name = "new".into();
+        }
+        match self.store.as_ref().or(self.pasted()) {
+            Some(store) => ferris_idea_nosql::edited_store(store, &form)
+                .ok()
+                .map(|s| s.url),
+            None => match ferris_idea_nosql::form_url(&form) {
+                Some(url) => url.ok().map(|(_, url)| url),
+                None => form.url(),
+            },
+        }
     }
 
     /// Takes server, port, database, user and SSL mode from the URL field (v4 behaviour 9); a URL
@@ -435,8 +512,18 @@ impl ConnectionDialog {
             return;
         }
         let mut form = self.form(cx);
+        if let Some(store) = ferris_idea_nosql::pasted_store(&form.name, &typed) {
+            self.note = Some(match store.and_then(|s| self.apply_store_url(s, cx)) {
+                Ok(note) => (note, false),
+                Err(e) => (e.to_string(), true),
+            });
+            self.fields[URL_FIELD].update(cx, |f, cx| f.set_text("", cx));
+            cx.notify();
+            return;
+        }
         match form.apply_url(&typed) {
             Ok(()) => {
+                self.pasted = None;
                 self.dialect = form.dialect;
                 self.system = form.system.clone();
                 self.ssl = form.ssl;
@@ -457,6 +544,54 @@ impl ConnectionDialog {
         cx.notify();
     }
 
+    /// The store of the pasted URL that a new connection begins with, while its system is chosen.
+    pub fn pasted(&self) -> Option<&ferris_idea_nosql::StoreProfile> {
+        self.pasted.as_ref()
+    }
+
+    /// Fills the fields from the URL of `store` (`SPEC-0310` v9 behaviour 18); what they do not show
+    /// is kept for a new connection and refused for a saved one, which has its own.
+    fn apply_store_url(
+        &mut self,
+        store: ferris_idea_nosql::StoreProfile,
+        cx: &mut Context<Self>,
+    ) -> Result<String, ferris_idea_nosql::StoreError> {
+        let form = ferris_idea_nosql::store_form(&store)?;
+        let kept = ferris_idea_nosql::kept_options(&store).join(", ");
+        if self.id.is_some() {
+            let refuse = |why: String| Err(ferris_idea_nosql::StoreError::Url(why));
+            if self.store.as_ref().map(|s| s.system) != Some(store.system) {
+                return refuse(
+                    "a saved connection keeps its database system; add a new one".into(),
+                );
+            }
+            if !kept.is_empty() {
+                return refuse(format!(
+                    "it says more than the fields show ({kept}); add a new connection for it"
+                ));
+            }
+        }
+        self.dialect = form.dialect;
+        self.system = form.system;
+        self.ssl = form.ssl;
+        for (i, value) in [
+            (1, &form.host),
+            (2, &form.port),
+            (3, &form.database),
+            (4, &form.user),
+        ] {
+            self.fields[i].update(cx, |f, cx| f.set_text(value, cx));
+        }
+        if self.id.is_none() {
+            self.pasted = Some(store);
+        }
+        Ok(if kept.is_empty() {
+            "Fields taken from the URL".into()
+        } else {
+            format!("Fields taken from the URL, which also says: {kept}")
+        })
+    }
+
     /// Turns automatic commit on or off for this connection's consoles and editors (v4).
     pub fn toggle_auto_commit(&mut self, cx: &mut Context<Self>) {
         self.auto_commit = !self.auto_commit;
@@ -472,6 +607,12 @@ impl ConnectionDialog {
     fn password(&self, cx: &gpui::App) -> Option<String> {
         let p = self.fields[5].read(cx).state.buffer.text();
         (!p.is_empty()).then_some(p)
+    }
+
+    /// The text field `name` (tests).
+    pub fn field(&self, name: &str) -> Option<Entity<EditorView>> {
+        let i = FIELDS.iter().position(|f| *f == name)?;
+        self.fields.get(i).cloned()
     }
 
     /// Sets the text of field `name` (one of the labels), for tests and pasting a URL.
@@ -506,6 +647,7 @@ impl ConnectionDialog {
     pub fn set_dialect(&mut self, dialect: Dialect, cx: &mut Context<Self>) {
         self.dialect = dialect;
         self.system = None;
+        self.pasted = None;
         cx.notify();
     }
 
@@ -521,6 +663,9 @@ impl ConnectionDialog {
             return;
         };
         let defaults = ConnectionForm::for_connector(&connector);
+        if self.system != defaults.system {
+            self.pasted = None;
+        }
         self.dialect = defaults.dialect;
         self.system = defaults.system.clone();
         for (i, value) in [(3, &defaults.database), (4, &defaults.user)] {
@@ -556,11 +701,11 @@ impl ConnectionDialog {
                     crate::ConnectorImportEvent::Cancel => {}
                 }
                 this.import = None;
-                window.focus(&this.fields[0].read(cx).focus());
+                window.focus(&this.fields[0].read(cx).focus(), cx);
                 cx.notify();
             },
         );
-        window.focus(&panel.read(cx).focus(cx));
+        window.focus(&panel.read(cx).focus(cx), cx);
         self.import = Some((panel, watch));
         cx.notify();
     }
@@ -650,7 +795,7 @@ impl ConnectionDialog {
     /// Opens the system list with its search field focused, or closes it.
     pub fn toggle_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.picker.take().is_some() {
-            window.focus(&self.fields[0].read(cx).focus());
+            window.focus(&self.fields[0].read(cx).focus(), cx);
         } else {
             let search = cx.new(EditorView::field);
             let watch = cx.observe(&search, |this, _, cx| {
@@ -659,7 +804,7 @@ impl ConnectionDialog {
                 }
                 cx.notify();
             });
-            window.focus(&search.read(cx).focus());
+            window.focus(&search.read(cx).focus(), cx);
             let current = self.connector().map(|c| c.id);
             let rows = picker_rows("");
             let selected = rows
@@ -706,7 +851,7 @@ impl ConnectionDialog {
             self.set_system(&id, cx);
         }
         self.picker = None;
-        window.focus(&self.fields[0].read(cx).focus());
+        window.focus(&self.fields[0].read(cx).focus(), cx);
         cx.notify();
     }
 
@@ -885,8 +1030,183 @@ impl ConnectionDialog {
         shown
     }
 
-    /// Tab and Shift+Tab move between the fields, Enter saves, Escape closes; taken before the
-    /// fields see them (behaviour 1).
+    /// The stops of Tab in the order they are seen.
+    fn stops(&self, cx: &gpui::App) -> Vec<Stop> {
+        let user_system = self
+            .connector()
+            .is_some_and(|c| c.origin != Origin::BuiltIn);
+        let general = self.page == DialogPage::General;
+        let options = self.page == DialogPage::Options;
+        let shown = |id: &'static str, shown: bool| shown.then_some(Stop::Control(id));
+        let always = |id| Some(Stop::Control(id));
+        let above = [
+            always("conn-system"),
+            always("conn-system-export"),
+            always("conn-system-share"),
+            shown("conn-system-remove", user_system),
+            always("conn-page-general"),
+            always("conn-page-ssh-ssl"),
+            always("conn-page-options"),
+        ];
+        let below = [
+            shown("conn-color", general),
+            shown("conn-auto-commit", options),
+            shown("conn-ssl", self.shows_ssl() && !options),
+            always("conn-read-only"),
+            shown(
+                "conn-ssl-stronger",
+                self.ssl_warning().is_some() && !options,
+            ),
+            shown(
+                "conn-test-copy",
+                !self.test_details().is_empty() && !self.note_outdated(cx),
+            ),
+            always("conn-test"),
+            shown("conn-create-file", self.offers_create_file()),
+            shown("conn-report", self.offers_report()),
+            always("conn-cancel"),
+            always("conn-save"),
+        ];
+        // The button stands beside its field (v17 behaviour 30).
+        let fields = self.shown().into_iter().flat_map(|i| {
+            [
+                Some(Stop::Field(i)),
+                shown("conn-choose-file", FIELDS[i] == "File"),
+            ]
+        });
+        above
+            .into_iter()
+            .chain(fields)
+            .chain(below)
+            .flatten()
+            .collect()
+    }
+
+    fn shows_ssl(&self) -> bool {
+        self.connector()
+            .map_or(!self.dialect.file_based(), |c| c.has_field(Field::Ssl))
+    }
+
+    fn stop_focus(&self, stop: Stop, cx: &gpui::App) -> FocusHandle {
+        match stop {
+            Stop::Field(i) => self.fields[i].read(cx).focus(),
+            Stop::Control(id) => self.controls[id].clone(),
+        }
+    }
+
+    /// The stop that has the focus, as its place in [`Self::stops`].
+    fn focused(&self, window: &Window, cx: &gpui::App) -> Option<usize> {
+        self.stops(cx)
+            .iter()
+            .position(|stop| self.stop_focus(*stop, cx).is_focused(window))
+    }
+
+    fn focused_control(&self, window: &Window) -> Option<&'static str> {
+        CONTROLS
+            .into_iter()
+            .find(|id| self.controls[id].is_focused(window))
+    }
+
+    /// The id of the button or checkbox that has the focus (tests).
+    pub fn focused_button(&self, window: &Window) -> Option<&'static str> {
+        self.focused_control(window)
+    }
+
+    /// Does what the button or checkbox `id` is for, pressed by mouse or key.
+    fn press(&mut self, id: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        match id {
+            "conn-system" => self.toggle_picker(window, cx),
+            "conn-system-export" => self.export_definition(cx),
+            "conn-system-share" => self.share_definition(cx),
+            "conn-system-remove" => self.remove_system(cx),
+            "conn-page-general" => self.set_page(DialogPage::General, window, cx),
+            "conn-page-ssh-ssl" => self.set_page(DialogPage::SshSsl, window, cx),
+            "conn-page-options" => self.set_page(DialogPage::Options, window, cx),
+            "conn-choose-file" => self.choose_file(cx),
+            "conn-color" => self.next_color(cx),
+            "conn-auto-commit" => self.toggle_auto_commit(cx),
+            "conn-ssl" => self.set_ssl(next_ssl(self.ssl), cx),
+            "conn-read-only" => self.read_only = !self.read_only,
+            "conn-ssl-stronger" => self.set_ssl(SslMode::VerifyFull, cx),
+            "conn-test-copy" => self.copy_test_result(cx),
+            "conn-test" => self.test(cx),
+            "conn-create-file" => self.create_file(cx),
+            "conn-report" => self.report(cx),
+            "conn-cancel" => cx.emit(ConnectionDialogEvent::Close),
+            "conn-save" => self.save(cx),
+            _ => {}
+        }
+        // "Use verify-full" goes once it was pressed; its choice stands before it.
+        if id == "conn-ssl-stronger" && self.controls[id].is_focused(window) {
+            window.focus(&self.controls["conn-ssl"], cx);
+        }
+        cx.notify();
+    }
+
+    /// Asks for the database file in the system dialog and puts it into File, its name into an empty
+    /// Name (v17 behaviour 30).
+    fn choose_file(&mut self, cx: &mut Context<Self>) {
+        let chosen = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Choose".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = chosen.await
+                && let Some(path) = paths.into_iter().next()
+            {
+                let _ = this.update(cx, |this, cx| {
+                    this.set_field("File", &path.display().to_string(), cx);
+                    if this.fields[0].read(cx).state.buffer.text().is_empty()
+                        && let Some(stem) = path.file_stem()
+                    {
+                        this.set_field("Name", &stem.to_string_lossy(), cx);
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Makes `el` the button or checkbox `id`: named for assistive technology, framed while it has
+    /// the focus, pressed by a click. A click leaves the focus where it is, so Enter still saves.
+    fn control(
+        &self,
+        el: gpui::Stateful<gpui::Div>,
+        id: &'static str,
+        semantics: Semantics,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let p = Palette::current();
+        let focus = &self.controls[id];
+        el.relative()
+            .track_focus(focus)
+            .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
+                window.prevent_default()
+            })
+            .semantics(semantics.test_id(id).action(AxAction::Click))
+            .when(focus.is_focused(window), |d| {
+                // The frame of the filled button is inside it, in the colour of its text.
+                let frame = if id == "conn-save" {
+                    p.accent_text
+                } else {
+                    p.accent
+                };
+                d.border_2().border_color(c(frame))
+            })
+            .on_click(
+                cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                    this.press(id, window, cx)
+                }),
+            )
+    }
+
+    /// Tab and Shift+Tab move between the fields, buttons and checkboxes, Enter saves or presses
+    /// the focused button, Space presses it too, Escape closes; taken before the fields see them
+    /// (behaviours 1 and 25).
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &event.keystroke;
         if let Some((panel, _)) = &self.import {
@@ -894,7 +1214,7 @@ impl ConnectionDialog {
             match k.key.as_str() {
                 "escape" => {
                     self.import = None;
-                    window.focus(&self.fields[0].read(cx).focus());
+                    window.focus(&self.fields[0].read(cx).focus(), cx);
                 }
                 "enter" => panel.update(cx, |p, cx| {
                     if p.review().is_some_and(|r| r.ok()) {
@@ -931,23 +1251,30 @@ impl ConnectionDialog {
             cx.notify();
             return;
         }
+        if let Some(id) = self.focused_control(window)
+            && (k.key == "space" || k.key == "enter" && !CHECKBOXES.contains(&id))
+        {
+            // A held key presses once.
+            if !event.is_held {
+                self.press(id, window, cx);
+            }
+            cx.stop_propagation();
+            return;
+        }
         match k.key.as_str() {
             "tab" => {
-                let shown = self.shown();
-                let at = shown
-                    .iter()
-                    .position(|&i| self.fields[i].read(cx).focus().is_focused(window))
-                    .unwrap_or(0);
-                let n = shown.len();
-                if n == 0 {
-                    return;
-                }
-                let next = if k.modifiers.shift {
-                    (at + n - 1) % n
-                } else {
-                    (at + 1) % n
+                let stops = self.stops(cx);
+                let n = stops.len();
+                let next = match (self.focused(window, cx), k.modifiers.shift) {
+                    (Some(at), false) => (at + 1) % n,
+                    (Some(at), true) => (at + n - 1) % n,
+                    // The focus was on something that is gone: Tab begins with the fields.
+                    (None, _) => stops
+                        .iter()
+                        .position(|s| matches!(s, Stop::Field(_)))
+                        .unwrap_or(0),
                 };
-                window.focus(&self.fields[shown[next]].read(cx).focus());
+                window.focus(&self.stop_focus(stops[next], cx), cx);
             }
             // Enter in the URL field takes the URL apart instead of saving (v4 behaviour 9).
             "enter" if self.fields[URL_FIELD].read(cx).focus().is_focused(window) => {
@@ -963,7 +1290,12 @@ impl ConnectionDialog {
 }
 
 impl Render for ConnectionDialog {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // What had the focus is no longer shown: the keys stay with the dialog.
+        if self.focused_control(window).is_some() && self.focused(window, cx).is_none() {
+            window.focus(&self.focus, cx);
+        }
+        let window = &*window;
         let p = Palette::current();
         let dialect = self.dialect;
         let button =
@@ -979,9 +1311,8 @@ impl Render for ConnectionDialog {
             .map(|p| format!("{p} when empty"))
             .unwrap_or_else(|| "default port when empty".into());
         let note = connector.as_ref().map(system_line);
-        let show_ssl = connector
-            .as_ref()
-            .map_or(!dialect.file_based(), |c| c.has_field(Field::Ssl));
+        let show_ssl = self.shows_ssl();
+        let push = |label: &str| Semantics::new(Role::Button).name(label.to_owned());
         let picker = self.picker.as_ref().map(|picker| {
             let query = picker.search.read(cx).state.buffer.text();
             let (items, selected) = self.picker_items(cx);
@@ -1016,7 +1347,7 @@ impl Render for ConnectionDialog {
                             .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
                                 this.set_system(&id, cx);
                                 this.picker = None;
-                                window.focus(&this.fields[0].read(cx).focus());
+                                window.focus(&this.fields[0].read(cx).focus(), cx);
                                 cx.notify();
                             }))
                             .into_any_element()
@@ -1065,21 +1396,22 @@ impl Render for ConnectionDialog {
                 .text_xs()
                 .text_color(c(p.link))
                 .cursor_pointer()
+                // The place of the focus frame, taken from the gaps around it.
+                .m(px(-2.))
+                .border_2()
+                .border_color(gpui::transparent_black())
                 .child(label)
+        };
+        let linked = |id: &'static str, label: &'static str, cx: &mut Context<Self>| {
+            self.control(link(id, label), id, push(label), window, cx)
         };
         let actions = div()
             .flex()
             .gap_3()
-            .child(link("conn-system-export", "Export definition…").on_click(
-                cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.export_definition(cx)),
-            ))
-            .child(link("conn-system-share", "Share…").on_click(
-                cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.share_definition(cx)),
-            ))
+            .child(linked("conn-system-export", "Export definition…", cx))
+            .child(linked("conn-system-share", "Share…", cx))
             .when(user_system, |d| {
-                d.child(link("conn-system-remove", "Remove").on_click(
-                    cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.remove_system(cx)),
-                ))
+                d.child(linked("conn-system-remove", "Remove", cx))
             });
         let rows = self.shown().into_iter().map(|i| {
             let hint = match (FIELDS[i], self.has_password) {
@@ -1111,11 +1443,43 @@ impl Render for ConnectionDialog {
                         .text_color(c(p.ui_muted))
                         .child(FIELDS[i]),
                 )
-                .child(
-                    crate::metrics::field_frame()
+                .child({
+                    let frame = crate::metrics::field_frame()
                         .flex_1()
-                        .child(self.fields[i].clone()),
-                )
+                        .child(self.fields[i].clone());
+                    // The password, and the URL, which may hold one while it is pasted, never
+                    // leave the window: filled in screenshots, no value (SPEC-0319 behaviour 33).
+                    let empty = self.fields[i].read(cx).state.buffer.text().is_empty();
+                    let secret = match FIELDS[i] {
+                        "Password" => Some((Role::PasswordInput, "conn-password")),
+                        "URL" => Some((Role::TextInput, "conn-url-field")),
+                        _ => None,
+                    };
+                    match secret {
+                        Some((role, id)) => {
+                            frame.debug_selector(|| id.into()).relative().semantics(
+                                Semantics::new(role)
+                                    .name(FIELDS[i])
+                                    .test_id(id)
+                                    .value(if empty { "" } else { "•" })
+                                    .focused(self.fields[i].read(cx).focus().is_focused(window))
+                                    .effects(&[Effect::None])
+                                    .secret(),
+                            )
+                        }
+                        None => frame,
+                    }
+                })
+                .when(FIELDS[i] == "File", |d| {
+                    let id = "conn-choose-file";
+                    d.child(self.control(
+                        button(id, "Choose…".into(), false),
+                        id,
+                        push("Choose…").effects(&[Effect::None]),
+                        window,
+                        cx,
+                    ))
+                })
                 .when(!hint.is_empty(), |d| {
                     d.child(
                         div()
@@ -1126,6 +1490,17 @@ impl Render for ConnectionDialog {
                     )
                 })
         });
+        let rows: Vec<_> = rows.collect();
+        let check = |id: &'static str, label: &'static str, on: bool, cx: &mut Context<Self>| {
+            let mark = if on { "☑" } else { "☐" };
+            self.control(
+                button(id, format!("{mark} {label}"), false),
+                id,
+                Semantics::new(Role::CheckBox).name(label).checked(on),
+                window,
+                cx,
+            )
+        };
         div()
             .id("connection-dialog")
             .track_focus(&self.focus)
@@ -1164,22 +1539,23 @@ impl Render for ConnectionDialog {
                             .text_color(c(p.ui_muted))
                             .child("System"),
                     )
-                    .child(
+                    .child(self.control(
                         crate::metrics::button(
                             "conn-system",
                             div()
                                 .flex()
                                 .items_center()
                                 .gap_2()
-                                .child(system_name)
+                                .child(system_name.clone())
                                 .when_some(status.badge(), |d, b| d.child(status_badge(b, status)))
                                 .child("▾"),
                             false,
-                        )
-                        .on_click(cx.listener(
-                            |this, _: &gpui::ClickEvent, window, cx| this.toggle_picker(window, cx),
-                        )),
-                    ),
+                        ),
+                        "conn-system",
+                        push(&format!("System: {system_name}")),
+                        window,
+                        cx,
+                    )),
             )
             .when_some(picker, |d, picker| d.child(picker))
             .when_some(import, |d, import| d.child(import))
@@ -1198,20 +1574,19 @@ impl Render for ConnectionDialog {
             // SPEC-0108 v4 behaviour 1: General, SSH/SSL and Options.
             .child(
                 div().flex().gap_1().children(DialogPage::ALL.map(|page| {
-                    button(
-                        match page {
-                            DialogPage::General => "conn-page-general",
-                            DialogPage::SshSsl => "conn-page-ssh-ssl",
-                            DialogPage::Options => "conn-page-options",
-                        },
-                        page.label().into(),
-                        page == self.page,
+                    let id = match page {
+                        DialogPage::General => "conn-page-general",
+                        DialogPage::SshSsl => "conn-page-ssh-ssl",
+                        DialogPage::Options => "conn-page-options",
+                    };
+                    let on = page == self.page;
+                    self.control(
+                        button(id, page.label().into(), on),
+                        id,
+                        Semantics::new(Role::Tab).name(page.label()).selected(on),
+                        window,
+                        cx,
                     )
-                    .on_click(cx.listener(
-                        move |this, _: &gpui::ClickEvent, window, cx| {
-                            this.set_page(page, window, cx)
-                        },
-                    ))
                 })),
             )
             .children(rows)
@@ -1233,25 +1608,19 @@ impl Render for ConnectionDialog {
                             )
                         }),
                 )
-                .child(
-                    button(
-                        "conn-color",
-                        format!(
-                            "Colour: {}",
-                            self.color.map_or("none", |c| c.name())
-                        ),
-                        false,
-                    )
-                    .when_some(self.color, |b, color| {
-                        b.border_l_4().border_color(c(ferris_idea_ui::theme::Rgba {
-                            rgb: color.rgb(),
-                            alpha: 255,
-                        }))
-                    })
-                    .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                        this.next_color(cx)
-                    })),
-                )
+                .child({
+                    let label = format!("Colour: {}", self.color.map_or("none", |c| c.name()));
+                    let colour = button("conn-color", label.clone(), false).when_some(
+                        self.color,
+                        |b, color| {
+                            b.border_l_4().border_color(c(ferris_idea_ui::theme::Rgba {
+                                rgb: color.rgb(),
+                                alpha: 255,
+                            }))
+                        },
+                    );
+                    self.control(colour, "conn-color", push(&label), window, cx)
+                })
             })
             .when(self.page == DialogPage::SshSsl && !self.has_ssh_ssl(), |d| {
                 d.child(
@@ -1266,19 +1635,12 @@ impl Render for ConnectionDialog {
                 )
             })
             .when(self.page == DialogPage::Options, |d| {
-                d.child(
-                    button(
-                        "conn-auto-commit",
-                        format!(
-                            "{} Auto-commit in consoles and editors",
-                            if self.auto_commit { "☑" } else { "☐" }
-                        ),
-                        false,
-                    )
-                    .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                        this.toggle_auto_commit(cx)
-                    })),
-                )
+                d.child(check(
+                    "conn-auto-commit",
+                    "Auto-commit in consoles and editors",
+                    self.auto_commit,
+                    cx,
+                ))
             })
             .child(
                 div()
@@ -1286,27 +1648,16 @@ impl Render for ConnectionDialog {
                     .items_center()
                     .gap_2()
                     .when(show_ssl && self.page != DialogPage::Options, |d| {
-                        d.child(
-                            button("conn-ssl", format!("SSL: {}", ssl_label(self.ssl)), false)
-                                .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                                    this.ssl = next_ssl(this.ssl);
-                                    cx.notify();
-                                })),
-                        )
+                        let label = format!("SSL: {}", ssl_label(self.ssl));
+                        d.child(self.control(
+                            button("conn-ssl", label.clone(), false),
+                            "conn-ssl",
+                            push(&label),
+                            window,
+                            cx,
+                        ))
                     })
-                    .child(
-                        button(
-                            "conn-read-only",
-                            format!("{} Read-only", if self.read_only { "☑" } else { "☐" }),
-                            false,
-                        )
-                        .on_click(cx.listener(
-                            |this, _: &gpui::ClickEvent, _, cx| {
-                                this.read_only = !this.read_only;
-                                cx.notify();
-                            },
-                        )),
-                    ),
+                    .child(check("conn-read-only", "Read-only", self.read_only, cx)),
             )
             // SPEC-0016 v7 behaviour 16: a weaker mode says what it does not check, with the
             // stronger mode one click away; Save is not held back.
@@ -1321,24 +1672,23 @@ impl Render for ConnectionDialog {
                             .items_center()
                             .gap_2()
                             .child(
+                                // Wraps, so the button beside it stays in the dialog (v16).
                                 div()
                                     .flex_1()
+                                    .min_w_0()
                                     .text_xs()
                                     .text_color(c(p.status_text(crate::palette::Status::Warning)))
                                     .child(warning.text()),
                             )
                             .child(
-                                button("conn-ssl-stronger", "Use verify-full".into(), false)
-                                    .relative()
-                                    .semantics(
-                                        Semantics::new(Role::Button)
-                                            .name("Use verify-full")
-                                            .test_id("conn-ssl-stronger")
-                                            .action(AxAction::Click),
-                                    )
-                                    .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                                        this.set_ssl(SslMode::VerifyFull, cx)
-                                    })),
+                                self.control(
+                                    button("conn-ssl-stronger", "Use verify-full".into(), false),
+                                    "conn-ssl-stronger",
+                                    push("Use verify-full"),
+                                    window,
+                                    cx,
+                                )
+                                .flex_none(),
                             ),
                     )
                 },
@@ -1397,25 +1747,7 @@ impl Render for ConnectionDialog {
                                         ),
                                     )
                                     .child(div().flex_1())
-                                    .child(
-                                        div()
-                                            .id("conn-test-copy")
-                                            .relative()
-                                            .text_color(c(p.link))
-                                            .cursor_pointer()
-                                            .child("Copy")
-                                            .semantics(
-                                                Semantics::new(Role::Button)
-                                                    .name("Copy")
-                                                    .test_id("conn-test-copy")
-                                                    .action(AxAction::Click),
-                                            )
-                                            .on_click(cx.listener(
-                                                |this, _: &gpui::ClickEvent, _, cx| {
-                                                    this.copy_test_result(cx)
-                                                },
-                                            )),
-                                    ),
+                                    .child(linked("conn-test-copy", "Copy", cx)),
                             )
                         },
                     ),
@@ -1424,79 +1756,44 @@ impl Render for ConnectionDialog {
                 div()
                     .flex()
                     .gap_2()
-                    .child(
-                        button("conn-test", "Test Connection".into(), false)
-                            .relative()
-                            .semantics(
-                                Semantics::new(Role::Button)
-                                    .name("Test Connection")
-                                    .test_id("conn-test")
-                                    .action(AxAction::Click),
-                            )
-                            .on_click(
-                                cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.test(cx)),
-                            ),
-                    )
+                    .child(self.control(
+                        button("conn-test", "Test Connection".into(), false),
+                        "conn-test",
+                        push("Test Connection"),
+                        window,
+                        cx,
+                    ))
                     .when(self.offers_create_file(), |d| {
-                        d.child(
-                            button("conn-create-file", "Create File".into(), false)
-                                .relative()
-                                .semantics(
-                                    Semantics::new(Role::Button)
-                                        .name("Create File")
-                                        .test_id("conn-create-file")
-                                        .action(AxAction::Click)
-                                        .effects(&[Effect::Write]),
-                                )
-                                .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                                    this.create_file(cx)
-                                })),
-                        )
+                        d.child(self.control(
+                            button("conn-create-file", "Create File".into(), false),
+                            "conn-create-file",
+                            push("Create File").effects(&[Effect::Write]),
+                            window,
+                            cx,
+                        ))
                     })
                     .when(self.offers_report(), |d| {
-                        d.child(
-                            div()
-                                .id("conn-report")
-                                .text_xs()
-                                .text_color(c(p.link))
-                                .cursor_pointer()
-                                .child("Report a problem with this database…")
-                                .on_click(
-                                    cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                                        this.report(cx)
-                                    }),
-                                ),
-                        )
+                        d.child(linked(
+                            "conn-report",
+                            "Report a problem with this database…",
+                            cx,
+                        ))
                     })
                     .child(div().flex_1())
-                    .child(
-                        button("conn-cancel", "Cancel".into(), false)
-                            .relative()
-                            .semantics(
-                                Semantics::new(Role::Button)
-                                    .name("Cancel")
-                                    .test_id("conn-cancel")
-                                    .action(AxAction::Click)
-                                    .effects(&[Effect::None]),
-                            )
-                            .on_click(cx.listener(|_, _: &gpui::ClickEvent, _, cx| {
-                                cx.emit(ConnectionDialogEvent::Close)
-                            })),
-                    )
-                    .child(
-                        button("conn-save", "Save".into(), true)
-                            .relative()
-                            .semantics(
-                                Semantics::new(Role::Button)
-                                    .name("Save")
-                                    .test_id("conn-save")
-                                    .action(AxAction::Click)
-                                    .effects(&[Effect::Write]),
-                            )
-                            .on_click(
-                                cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.save(cx)),
-                            ),
-                    ),
+                    .child(self.control(
+                        button("conn-cancel", "Cancel".into(), false),
+                        "conn-cancel",
+                        push("Cancel").effects(&[Effect::None]),
+                        window,
+                        cx,
+                    ))
+                    .child(self.control(
+                        button("conn-save", "Save".into(), true),
+                        "conn-save",
+                        push("Save").effects(&[Effect::Write]),
+                        window,
+                        cx,
+                    )),
             )
     }
 }

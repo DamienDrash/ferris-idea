@@ -585,7 +585,7 @@ impl FindInFilesView {
             } else {
                 (at + 1) % n
             };
-            window.focus(&fields[next]);
+            window.focus(&fields[next], cx);
             cx.stop_propagation();
             return;
         }
@@ -917,7 +917,7 @@ impl Render for FindInFilesView {
                     .collect::<Vec<_>>()
             }),
         )
-        .track_scroll(self.scroll.clone())
+        .track_scroll(&self.scroll)
         .flex_1();
         let failed = self.error.is_some();
         div()

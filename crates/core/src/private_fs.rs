@@ -32,6 +32,23 @@ pub fn ensure_supported() -> io::Result<()> {
     }
 }
 
+/// The system-wide configuration of `ssh` that another configuration may include. On Windows the file
+/// its own `ssh` reads, and under the same condition: only administrators can change it. Its place
+/// is asked of the system; `/etc/ssh` would be `C:\etc\ssh`, which any user can make
+/// (`SPEC-0121` v9 behaviour 1b).
+pub fn system_ssh_config() -> Option<std::path::PathBuf> {
+    #[cfg(windows)]
+    {
+        use ferris_idea_win_acl::{SystemFolder, admin_only_file};
+        let folder = SystemFolder::ProgramData.path().ok()?.join("ssh");
+        admin_only_file(&folder, "ssh_config").ok()
+    }
+    #[cfg(not(windows))]
+    {
+        Some("/etc/ssh/ssh_config".into())
+    }
+}
+
 /// Creates the new file `path`, readable and writable by its owner only, and opens it for reading
 /// and writing. Fails if anything (a link included) is at `path`.
 pub fn create_new(path: &Path) -> io::Result<File> {
@@ -83,7 +100,7 @@ pub fn open(path: &Path, options: &mut OpenOptions) -> io::Result<File> {
 }
 
 /// Creates `dir` and its missing parents owner-only (0700), and makes `dir` owner-only if it
-/// exists.
+/// exists. A folder of somebody else is refused; on Windows a link in its place too.
 pub fn create_dir_all(dir: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {

@@ -556,7 +556,7 @@ impl AuditLog {
 
     /// The lock beside the log's folder, held while a record is written; beside it, not in it,
     /// because a log with a finding moves aside whole (behaviour 38).
-    fn writer_lock(&self) -> Result<std::fs::File, IdentityError> {
+    pub(crate) fn writer_lock(&self) -> Result<std::fs::File, IdentityError> {
         let mut name = self.dir.file_name().unwrap_or_default().to_os_string();
         name.push(".lock");
         let path = self.dir.with_file_name(name);

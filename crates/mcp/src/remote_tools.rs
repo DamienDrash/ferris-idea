@@ -881,9 +881,12 @@ impl IdeServer {
     ) -> Result<CallToolResult, McpError> {
         self.require(ferris_idea_core::Grant::Ssh).await?;
         let (fingerprint, rights) = (args.fingerprint.clone(), args.rights);
-        let kept =
-            paired_task(move || ferris_idea_remote::paired::device_restrict(&fingerprint, &rights))
-                .await?;
+        // Read here: the task runs on a thread that does not know the call.
+        let by = format!("mcp:{}", self.client_name());
+        let kept = paired_task(move || {
+            ferris_idea_remote::paired::device_restrict(&fingerprint, &rights, &by)
+        })
+        .await?;
         self.log_device("device_restrict", Some(&args.fingerprint))?;
         json_result(serde_json::json!({ "fingerprint": args.fingerprint, "rights": kept }))
     }
@@ -897,8 +900,11 @@ impl IdeServer {
     ) -> Result<CallToolResult, McpError> {
         self.require(ferris_idea_core::Grant::Ssh).await?;
         let fingerprint = args.fingerprint.clone();
+        // Read here: the task runs on a thread that does not know the call.
+        let by = format!("mcp:{}", self.client_name());
         let removed =
-            paired_task(move || ferris_idea_remote::paired::device_revoke(&fingerprint)).await?;
+            paired_task(move || ferris_idea_remote::paired::device_revoke(&fingerprint, &by))
+                .await?;
         self.log_device("device_revoke", Some(&args.fingerprint))?;
         json_result(serde_json::json!({ "revoked": args.fingerprint, "was_paired": removed }))
     }

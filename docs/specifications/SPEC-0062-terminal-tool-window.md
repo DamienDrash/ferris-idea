@@ -1,6 +1,7 @@
 # SPEC-0062: Terminal tool window
 
-- **Version:** 3 · **Date:** 2026-11-13 (v2: several terminal tabs; v3: keys with modifiers as the
+- **Version:** 4 · **Date:** 2026-12-26 (v4: on Linux and Windows the keys of tool windows and
+  searches are the IDE's, behaviour 8, AK-10, AK-11); 2026-11-13 (v2: several terminal tabs; v3: keys with modifiers as the
   terminfo entry names them, pasted text without control characters)
 - **Sources:** GEN (integrated terminals of IDEs; F-076), STD (xterm key sequences, DECCKM, bracketed paste
   mode 2004, xterm 256-colour palette; the key capabilities of the terminfo entry `xterm-256color`,
@@ -55,6 +56,23 @@ screen model.
    ⌘T (Ctrl+Shift+T elsewhere) in the terminal or `Terminal.NewTab` opens a tab with a new shell in the
    project folder and shows it; a click selects a tab; ⌘W (Ctrl+Shift+W) or × closes it and ends its
    shell; closing the last tab hides the window. Each tab keeps its own screen. [GEN]
+8. **Keys of the IDE (v4), Linux and Windows:** the terminal leaves a key to the IDE when the keymap
+   in use binds it to an action that opens or leaves a tool window or a search, and no shell needs
+   the key. [GEN]
+   - The actions: showing any tool window (Alt+0 to Alt+9, Alt+F12), Search Everywhere (Double
+     Shift), Find Action (Ctrl+Shift+A), Go to Class, File (Ctrl+Shift+N) and Symbol, Text Search,
+     Find and Replace in Files (Ctrl+Shift+F, Ctrl+Shift+R), Recent Files and Locations, the
+     Switcher (Ctrl+Tab), Jump to Last Tool Window, Hide Active Tool Window (Shift+Escape) and Hide
+     All Tool Windows. The keys in parentheses are the bundled ones; a changed shortcut is followed.
+   - Always the shell's, whatever the keymap binds: typed characters; Ctrl with a character; Alt
+     with a character other than a digit; Ctrl+Alt with a character (AltGr); F1–F12 alone or with
+     Shift; Escape and Tab without the modifiers above; Enter, Backspace, Insert, Delete, the arrows,
+     Home, End and Page Up/Down. So Ctrl+N, Ctrl+E and F12 stay the shell's although the bundled
+     keymap has Go to Class, Recent Files and Jump to Last Tool Window there.
+   - Every other shortcut goes to the shell, as before. Readline's digit argument (Alt+digit) is
+     the price; Escape followed by the digit still gives it.
+   - macOS is unchanged: ⌘ shortcuts are the IDE's (behaviour 3), all other keys the shell's.
+   - There is no setting for this rule.
 
 ## Acceptance criteria
 - **AK-1** Key sequences for special keys, modifiers, application cursor mode, control and Alt
@@ -74,6 +92,14 @@ screen model.
   sends in application cursor mode; arrows, Home and End with every modifier combination in both
   modes; Control combinations; Alt as Meta (`crates/terminal/tests/conformance.rs`, `k01`–`k06`).
 - **AK-9 (v3)** A paste cannot end the bracketed paste and carries no escape character (`c25`).
+- **AK-10 (v4, behaviour 8)** With the bundled keymap of Linux and Windows the named keys are the
+  IDE's, every Ctrl+letter, Alt+letter, function key, Escape, Tab, Enter and arrow the shell's, and
+  a changed shortcut is followed (`terminal_ide_keys::tests`).
+- **AK-11 (v4, behaviour 8)** In a window of the test harness with a real shell
+  (`crates/workbench/tests/terminal_ide_keys.rs`): Alt+F12 leaves the terminal for the editor and
+  comes back, Alt+1 goes to the tree, Ctrl+Shift+A, Ctrl+Shift+N and Double Shift open the search and
+  Escape returns to the terminal, Ctrl+Shift+F opens Find in Files; Ctrl+C, Ctrl+R, Alt+B, Escape,
+  Ctrl+N and F12 reach the program in the shell.
 
 ## Out of scope
 Renaming tabs, splitting a tab, scrollback with the wheel, selection and copying with the mouse, links, shell
@@ -83,4 +109,6 @@ protocols; F13 and above as keys of their own.
 
 ## Known deviations from the reference
 Not compared side by side yet. One session per window.
+The reference has a setting for whether the IDE's shortcuts win in the terminal; here the rule of
+behaviour 8 is fixed (v4). [DOC]
 A paste never carries control characters (v3); xterm has a setting for it.

@@ -52,7 +52,7 @@ fn window(
     });
     cx.run_until_parked();
     // One frame so the editor has painted lines to aim the pointer at.
-    cx.update(|window, cx| window.draw(cx).clear());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
     let editor = bench.read_with(cx, |b, _| {
         b.active_editor_entity().expect("carets.txt is open")
     });
@@ -100,7 +100,7 @@ fn at_char(
     cx: &mut VisualTestContext,
     offset: usize,
 ) -> gpui::Point<gpui::Pixels> {
-    cx.update(|window, cx| window.draw(cx).clear());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
     let below = editor
         .read_with(cx, |e, _| e.point_below(offset))
         .unwrap_or_else(|| panic!("char {offset} is drawn"));

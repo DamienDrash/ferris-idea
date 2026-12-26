@@ -2,16 +2,20 @@
 //! IDEA supports into a [`Plan`] with every refusal named, and the hardened Engine API request that
 //! starts it. Nothing here contacts an engine.
 
+pub mod agent;
+pub mod agent_run;
 pub mod builder;
 mod built_image;
 pub mod context;
 mod features;
+pub mod guard;
 pub mod install;
 pub mod jsonc;
 pub mod private;
 pub mod session;
 mod switches;
 pub mod up;
+pub mod usage;
 
 pub use features::{FEATURES_FILE, Feature, check_registry, read_registries, write_registries};
 pub use switches::{HARDENING_FILE, Switches, read_switches, write_switches};
@@ -19,6 +23,7 @@ pub use switches::{HARDENING_FILE, Switches, read_switches, write_switches};
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
+use ferris_idea_core::beneath::read_regular;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
@@ -218,6 +223,10 @@ pub struct Plan {
     pub project: PathBuf,
     /// Resolved file used.
     pub config: PathBuf,
+    /// The SHA-256 in hex of the bytes this plan was read from; `None` for a project without a file. The
+    /// file itself may say something else by the time somebody asks (`SPEC-0386` behaviour 73).
+    #[serde(skip)]
+    pub config_sha256: Option<String>,
     /// `name`.
     pub name: Option<String>,
     /// Image or build; `None` when refused.
@@ -290,17 +299,30 @@ pub fn plan(project: &Path, config: &Path) -> Result<Plan, PlanError> {
     let read = |p: &Path, e: std::io::Error| PlanError::Read(p.to_owned(), e.to_string());
     let project = project.canonicalize().map_err(|e| read(project, e))?;
     let config = config.canonicalize().map_err(|e| read(config, e))?;
-    let size = std::fs::metadata(&config)
-        .map_err(|e| read(&config, e))?
-        .len();
-    if size > CONFIG_LIMIT {
-        return Err(PlanError::TooLarge(config));
-    }
-    let text = std::fs::read_to_string(&config).map_err(|e| read(&config, e))?;
+    let bytes = read_regular(&config, CONFIG_LIMIT).map_err(|e| match e.kind() {
+        std::io::ErrorKind::FileTooLarge => PlanError::TooLarge(config.clone()),
+        _ => read(&config, e),
+    })?;
+    let sha256 = session::hex_of(&bytes);
+    let text = String::from_utf8(bytes)
+        .map_err(|_| PlanError::Read(config.clone(), "is not UTF-8 text".into()))?;
     let value = jsonc::parse(&text).map_err(|e| PlanError::Syntax(config.clone(), e))?;
     let Value::Object(obj) = value else {
         return Err(PlanError::NotObject(config));
     };
+    let mut plan = Reader::new(project, config).read(&obj);
+    plan.config_sha256 = Some(sha256);
+    Ok(plan)
+}
+
+/// The plan of a project that has no `devcontainer.json`: `image` and nothing else
+/// (`workspaces.default_image`, `SPEC-0386` behaviour 49).
+pub fn plan_of_image(project: &Path, image: &str) -> Result<Plan, PlanError> {
+    let read = |e: std::io::Error| PlanError::Read(project.to_owned(), e.to_string());
+    let project = project.canonicalize().map_err(read)?;
+    let mut obj = Map::new();
+    obj.insert("image".into(), image.into());
+    let config = project.join(".devcontainer.json");
     Ok(Reader::new(project, config).read(&obj))
 }
 
@@ -321,6 +343,7 @@ impl Reader {
                 workspace_folder: format!("/workspaces/{basename}"),
                 project,
                 config,
+                config_sha256: None,
                 name: None,
                 source: None,
                 mounts: Vec::new(),

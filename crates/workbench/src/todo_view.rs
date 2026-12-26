@@ -448,7 +448,7 @@ impl TodoToolView {
                     .effects(&[Effect::None]),
             )
             .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
-                window.focus(&this.focus);
+                window.focus(&this.focus, cx);
                 this.press(id, cx);
             }))
     }
@@ -692,7 +692,7 @@ impl Render for TodoToolView {
                             })
                             .semantics(semantics)
                             .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
-                                window.focus(&this.focus);
+                                window.focus(&this.focus, cx);
                                 this.select(i, cx);
                                 if e.click_count() > 1 {
                                     this.activate(cx);
@@ -702,7 +702,7 @@ impl Render for TodoToolView {
                     .collect::<Vec<_>>()
             }),
         )
-        .track_scroll(self.scroll.clone())
+        .track_scroll(&self.scroll)
         .px_1()
         .size_full();
         let notes = if self.scope == Scope::Project && !self.remote {

@@ -630,7 +630,7 @@ impl WorkbenchView {
             };
             let forwards = ferris_idea_remote::ports::list(&label, &folder);
             let rows = port_rows(&listed, &forwards);
-            let _ = view.update(cx, |v, cx| v.set_ports(label, rows, cx));
+            view.update(cx, |v, cx| v.set_ports(label, rows, cx));
         })
         .detach();
     }

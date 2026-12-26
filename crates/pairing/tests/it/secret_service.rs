@@ -172,7 +172,7 @@ fn secret_service_child() {
     use std::os::unix::fs::MetadataExt;
     assert_eq!(std::fs::metadata(&dir).unwrap().mode() & 0o777, 0o700);
 
-    assert!(store.revoke(&fingerprint(&phone)).unwrap());
+    assert!(store.revoke(&fingerprint(&phone), "test").unwrap());
     assert!(again.device_for(&phone).unwrap().is_none());
 
     // The window side pins hosts in the same service.

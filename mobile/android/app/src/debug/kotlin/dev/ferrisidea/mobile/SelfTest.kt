@@ -35,12 +35,15 @@ object SelfTest {
         val branch: String,
         /** A local project's name: the local self-test, without a host (v9 behaviour 61). */
         val local: String? = null,
+        /** A test Git server (v15.2): `scripts/mobile-git-selftest.py`. */
+        val git: String? = null,
     )
 
     private const val TAG = "FerrisIDEASelfTest"
 
     fun request(intent: Intent?): Request? {
         val extras = intent?.extras ?: return null
+        extras.getString("selftest_git")?.let { return Request("", "", "", "", "", git = it) }
         extras.getString("selftest_local")?.let { return Request("", "", "", "", "", local = it) }
         return Request(
             extras.getString("selftest_address") ?: return null,
@@ -57,11 +60,12 @@ object SelfTest {
 
     suspend fun run(model: AppModel, request: Request, context: Context) {
         fun fail(step: String) = say("FAIL $step ${model.error ?: "?"}")
+        request.git?.let { return LocalGitSelfTest.run(model, it, ::say) }
         request.local?.let { return LocalSelfTest.run(model, it, ::say) }
         model.begin(request.address, request.code)
         val pairing = (model.screen as? Screen.Digits)?.pairing ?: return fail("pair")
         say("digits=${pairing.digits()} host=${pairing.hostFingerprint()}")
-        model.confirm(pairing)
+        model.confirm(pairing).join()
         val files = model.screen as? Screen.Files ?: return fail("open")
         val project = files.project
         keystoreFacts(model, context).forEach(::say)

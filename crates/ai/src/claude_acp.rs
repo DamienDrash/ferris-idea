@@ -13,7 +13,7 @@
 //! person granted agents. Nothing is allowed by default, by timeout or for the session; a request
 //! before the turn's `init` passed its checks is denied without a card (behaviour 22).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 use crate::claude_plan::Reason;
 use crate::claude_run::{Escalation, Limits, Output, Process, Watch};
 use crate::claude_session::{
-    self as cs, Block, Event, Expected, InitCheck, Mode, Outcome, Start, ToolKind,
+    self as cs, Block, Edits, Event, Expected, InitCheck, Mode, Outcome, Start, ToolKind,
 };
 
 /// The ACP protocol version spoken.
@@ -37,31 +37,105 @@ pub const MODELS: [&str; 3] = ["opus", "sonnet", "haiku"];
 /// `modelChosen`, `modelUsed`, `header` (the header's text) and `warning` (drawn in the warning
 /// style). Sent whenever one of the two changes; hosts that do not know it ignore it.
 pub const MODEL_NOTICE: &str = ferris_idea_core::agent_host::MODEL_NOTICE;
+/// The ACP extension notification with a turn's use and the plan's limits (behaviour 29).
+pub const USAGE_NOTICE: &str = ferris_idea_core::agent_host::reported::USAGE_NOTICE;
 /// The ACP extension notification of a failure that does not end the turn (behaviour 33):
 /// `sessionId`, `code`, `sentence`, `fix`.
 pub const FAILURE_NOTICE: &str = "_ferris-idea/failure";
 /// The key in the `_meta` of a `session/prompt` answer that carries the turn's use per model
 /// (`SPEC-0344` v5 behaviour 29): `model`, `input_tokens` (with the cache's),
-/// `output_tokens`, `cost_micros` and `currency` of Claude Code's API-price estimate,
-/// `estimate: true`, and `billed` (`false` under the plan, `true` with an API key).
+/// `output_tokens`, `cost_micros` and `currency` of Claude Code's API-price estimate (both left
+/// out when it gave none: unknown, not 0), `estimate: true`, and `billed` (`false` under the plan, `true` with an API key).
 pub const USAGE_META: &str = ferris_idea_core::agent_host::USAGE_META;
+
+/// An estimate in millionths of a US dollar.
+fn micros(usd: Option<f64>) -> Option<u64> {
+    usd.filter(|u| u.is_finite())
+        .map(|u| (u.max(0.0) * 1e6).round() as u64)
+}
+
+/// The [`USAGE_NOTICE`] of a turn that ended (`SPEC-0368` v2.12 behaviour 29): its use per model
+/// and the latest limits; without a count per model the turn's own goes under `used`. What Claude Code did not report is left out, never sent as 0.
+pub fn usage_notice(
+    session: &str,
+    used: &str,
+    result: &cs::TurnResult,
+    billed: Option<bool>,
+    limit: Option<&cs::Limit>,
+) -> Value {
+    let given = |pairs: Vec<(&str, Option<Value>)>| -> Value {
+        let pairs = pairs.into_iter();
+        Value::Object(
+            pairs
+                .filter_map(|(k, v)| Some((k.to_owned(), v?)))
+                .collect(),
+        )
+    };
+    let model = |name: &str, t: &cs::Tokens, usd: Option<f64>| {
+        given(vec![
+            ("model", Some(json!(name))),
+            ("input_tokens", t.input().map(Value::from)),
+            ("cached_tokens", t.cache_read_input_tokens.map(Value::from)),
+            ("output_tokens", t.output_tokens.map(Value::from)),
+            ("cost_micros", micros(usd).map(Value::from)),
+            ("billed", billed.map(Value::from)),
+        ])
+    };
+    let nothing = result.usage == cs::Tokens::default() && result.total_cost_usd.is_none();
+    let models: Vec<Value> = if !result.model_usage.is_empty() {
+        let each = result.model_usage.iter();
+        each.map(|(m, u)| model(m, &u.tokens, u.cost_usd)).collect()
+    } else if nothing {
+        Vec::new()
+    } else {
+        let used = if used.is_empty() { "claude" } else { used };
+        vec![model(used, &result.usage, result.total_cost_usd)]
+    };
+    let window = |name: &str, w: &cs::LimitWindow| {
+        let used = w.utilization.filter(|u| u.is_finite() && *u >= 0.0);
+        given(vec![
+            ("window", Some(json!(name))),
+            ("status", Some(json!(w.status))),
+            (
+                "used_percent",
+                used.map(|u| json!((u * 100.0).round() as u64)),
+            ),
+            ("resets_at", w.resets_at.map(Value::from)),
+        ])
+    };
+    let mut limits = Vec::new();
+    if let Some(l) = limit {
+        // The window the report is about first, then the others.
+        limits.push(window(&l.kind, &l.window));
+        let others = l.windows.iter().filter(|(k, _)| **k != l.kind);
+        limits.extend(others.map(|(k, w)| window(k, w)));
+    }
+    json!({"jsonrpc": "2.0", "method": USAGE_NOTICE, "params": {
+        "sessionId": session, "models": models, "limits": limits,
+        "extra_usage": limit.is_some_and(|l| l.using_overage)}})
+}
 
 /// The [`USAGE_META`] entries of a turn's `result`; none when it reports no use. `billed` is
 /// whether the session runs on an API key (`init.apiKeySource` not `none`).
 pub fn usage_entries(r: &cs::TurnResult, billed: Option<bool>) -> Vec<Value> {
-    let entry = |model: &str, t: &cs::Tokens, usd: f64| {
-        json!({
+    let entry = |model: &str, t: &cs::Tokens, usd: Option<f64>| {
+        let mut entry = json!({
             "model": model,
-            "input_tokens": t.input_tokens + t.cache_creation_input_tokens + t.cache_read_input_tokens,
-            "output_tokens": t.output_tokens,
-            "cost_micros": (usd.max(0.0) * 1e6).round() as u64,
-            "currency": "USD",
+            "input_tokens": t.input().unwrap_or(0),
+            "output_tokens": t.output_tokens.unwrap_or(0),
             "estimate": true,
             "billed": billed,
-        })
+        });
+        if let Some(cost) = micros(usd) {
+            entry["cost_micros"] = json!(cost);
+            entry["currency"] = json!("USD");
+        }
+        entry
     };
     if r.model_usage.is_empty() {
-        let none = r.usage == cs::Tokens::default() && r.total_cost_usd <= 0.0;
+        let none = r.usage.input().unwrap_or(0) == 0
+            && r.usage.output_tokens.unwrap_or(0) == 0
+            && r.total_cost_usd.unwrap_or(0.0) <= 0.0;
         return if none {
             Vec::new()
         } else {
@@ -187,7 +261,12 @@ pub fn proposed_diff(tool: &str, input: &Value) -> Option<Value> {
     let path = input["file_path"]
         .as_str()
         .or_else(|| input["notebook_path"].as_str())?;
-    let old = std::fs::read_to_string(path).ok();
+    let old = match std::fs::read_to_string(path) {
+        Ok(text) => Some(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        // A file that is there but no readable text is never shown as a new one.
+        Err(_) => return None,
+    };
     let replace = |text: &str, e: &Value| -> Option<String> {
         let from = e["old_string"].as_str()?;
         let to = e["new_string"].as_str()?;
@@ -207,10 +286,92 @@ pub fn proposed_diff(tool: &str, input: &Value) -> Option<Value> {
             }
             t
         }
-        "NotebookEdit" => input["new_source"].as_str()?.to_owned(),
+        "NotebookEdit" => {
+            let (before, after) = cell_change(old.as_deref()?, input)?;
+            return Some(
+                json!({"type": "diff", "path": path, "oldText": before, "newText": after}),
+            );
+        }
         _ => return None,
     };
     Some(json!({"type": "diff", "path": path, "oldText": old, "newText": new}))
+}
+
+/// A notebook cell's source before and after a `NotebookEdit` (v2.10 behaviour 22).
+fn cell_change(notebook: &str, input: &Value) -> Option<(String, String)> {
+    let new = input["new_source"].as_str().unwrap_or_default().to_owned();
+    if input["edit_mode"] == "insert" {
+        return Some((String::new(), new));
+    }
+    let id = input["cell_id"].as_str()?;
+    let notebook: Value = serde_json::from_str(notebook).ok()?;
+    let cells = notebook["cells"].as_array()?;
+    let cell = cells.iter().find(|c| c["id"] == id).or_else(|| {
+        // Cells of older notebooks have no id; Claude Code names them by their place.
+        cells.get(id.strip_prefix("cell-")?.parse::<usize>().ok()?)
+    })?;
+    let source = match &cell["source"] {
+        Value::String(s) => s.clone(),
+        Value::Array(lines) => lines.iter().filter_map(Value::as_str).collect(),
+        _ => return None,
+    };
+    let delete = input["edit_mode"] == "delete";
+    Some((source, if delete { String::new() } else { new }))
+}
+
+/// Why an edit without the edit right gets no card (v2.10 behaviour 22): nothing could be shown.
+const NOT_SHOWN: &str = "Not changed: Ferris IDEA asks the person about every change and could not show this one (the text to replace is not in the file, nothing would change, the file is no text, or it is too long). Read the file again and make a smaller, exact edit.";
+/// Why an allowed edit is not made after all (v2.10 behaviour 22).
+const CHANGED_MEANWHILE: &str =
+    "Not changed: the file changed while the person was asked. Read it again and repeat the edit.";
+
+/// Whether `diff` shows the person the whole change: the sides differ and the card keeps both.
+fn shows_change(diff: &Value) -> bool {
+    let whole = |side: &Value| {
+        side.as_str().unwrap_or_default().chars().count()
+            <= ferris_idea_core::agent_host::DIFF_SIDE_CHARS
+    };
+    let created = diff["oldText"].is_null();
+    (created || diff["oldText"] != diff["newText"])
+        && whole(&diff["oldText"])
+        && whole(&diff["newText"])
+}
+
+/// What Claude Code is told instead of the bridge's refusal for a missing `right` (v2.10
+/// behaviour 20): the server runs in the sandbox, so its own words name a file that helps nobody.
+fn bridge_refusal(right: &str, edits: Edits) -> String {
+    match (right, edits) {
+        ("write", Edits::Off) => "Files can't be changed in this session: a change could happen without the person being asked. Say so and go on without it.".into(),
+        ("write", _) => "Not changed: Ferris IDEA's own tools can't change files in this session. Use your Edit or Write tool; the person sees the change and allows it.".into(),
+        _ => format!("Agents don't have the `{right}` right in this project, and nobody was asked. Say which step needs it and go on without it."),
+    }
+}
+
+/// What Claude Code is told when the person chose Don't allow (v2.14 behaviour 22): a decision, so
+/// it looks for no fault and no other way.
+const DECLINED: &str = "The person chose Don't allow in Ferris IDEA, so this was not done. It is their decision, not a fault and not a missing right. Don't try it another way; say what was not done and ask what they want instead.";
+
+/// The answer of the tool `agent_permissions` for a session whose server runs in the sandbox (v2.14
+/// behaviour 20): the person's file of rights is kept from it on purpose, so neither the file (there
+/// or not) nor the failed reading is passed on, only what holds here.
+fn rights_in_the_sandbox(answer: &mut Value, edits: Edits) {
+    let rights = answer["result"]["content"][0]["text"]
+        .as_str()
+        .and_then(|t| serde_json::from_str::<Value>(t).ok());
+    let Some(rights) = rights.filter(|r| r["allow"].is_array()) else {
+        return;
+    };
+    let own = match edits {
+        Edits::Granted => "Your own Edit and Write tools may change files.",
+        Edits::Asked => {
+            "With your own Edit and Write tools the person is asked about each change; Don't allow is their decision."
+        }
+        Edits::Off => "Files can't be changed in this session.",
+    };
+    let text = json!({"allow": rights["allow"], "note": format!(
+        "These are the rights of Ferris IDEA's own tools in this session. They are limited on purpose: nothing is broken and there is nothing to repair. {own}"
+    )});
+    answer["result"]["content"] = json!([{"type": "text", "text": text.to_string()}]);
 }
 
 #[derive(Default)]
@@ -224,15 +385,17 @@ struct State {
     checked: bool,
     expected: Option<Expected>,
     /// The latest limit report and the turn's usage, for the turn's end.
-    last_limit: Option<String>,
+    last_limit: Option<cs::Limit>,
     /// The turn's [`USAGE_META`] entries, for its answer.
     usage: Vec<Value>,
     /// Whether the session's use is billed: `init.apiKeySource` `none` is the plan.
     billed: Option<bool>,
     /// Requests this adapter sent to the host, waiting for their answers.
     waiting: HashMap<u64, Sender<Value>>,
-    /// The turn's tool calls, by id: their name, for the result rows.
-    tools: HashMap<String, String>,
+    /// The session's calls of edit tools without an answer yet, by id: the file.
+    edits: HashMap<String, String>,
+    /// The edits the person allowed, by the call's id (v2.10 behaviour 22).
+    allowed: HashSet<String>,
     /// A turn failed with this reason (behaviour 33).
     failed: Option<Reason>,
     models: Models,
@@ -325,6 +488,10 @@ impl Adapter {
             ("session/cancel", None) => self.cancel(),
             ("session/set_mode", Some(id)) => {
                 let mode = params["modeId"].as_str().and_then(Mode::from_reported);
+                if mode == Some(Mode::AcceptEdits) && !self.options.start.rights.edit {
+                    // v2.10 behaviour 19a: never without the right; Claude Code is not asked.
+                    return self.fail(id, cs::NO_UNASKED_EDITS);
+                }
                 match (mode, self.process()) {
                     (Some(m), Some(p)) if p.set_mode(m).is_ok() => {
                         if let Ok(mut s) = self.state.lock()
@@ -477,7 +644,12 @@ impl Adapter {
             Ok(earlier) => earlier,
             Err(reason) => {
                 process.close();
-                return Err(reason.sentence());
+                // Its last words, masked: "stopped (exit 1)" alone does not say why.
+                let last = process.log().into_iter().rfind(|l| !l.trim().is_empty());
+                return Err(match last {
+                    Some(l) => format!("{} It said: {}", reason.sentence(), l.trim()),
+                    None => reason.sentence(),
+                });
             }
         };
         let (allowed, _) = start.tools();
@@ -490,6 +662,7 @@ impl Adapter {
                 tools: allowed,
                 mode: start.mode,
                 not_a_plan_allowed: false,
+                edits_granted: start.rights.edit,
             });
             s.models.chosen = start.model.clone().unwrap_or_default();
             s.watch = Some(Watch::new(o.limits));
@@ -588,6 +761,34 @@ impl Adapter {
         }
     }
 
+    /// Ends Claude Code at once: it changed a file, or may do so, without asking (v2.10 behaviours
+    /// 22, 27). The turn ends here with the reason, not when the output closes: a program Claude
+    /// Code started can hold that open. The caller reads no further.
+    fn end_unasked(&self) {
+        if let Some(p) = self.state.lock().ok().and_then(|mut s| s.process.take()) {
+            p.kill();
+        }
+        self.end_turn(Err(Reason::UnaskedChange.sentence()));
+    }
+
+    /// Whether the call `id` that reported success changed a file of the workspace although the
+    /// person has neither granted the edit right nor allowed this edit. Claude Code's own files
+    /// (its plan, its notes) are not the workspace's.
+    fn changed_unasked(&self, id: &str) -> bool {
+        let Ok(mut s) = self.state.lock() else {
+            return true;
+        };
+        let (file, allowed) = (s.edits.remove(id), s.allowed.remove(id));
+        let Some(file) = file.filter(|_| !allowed && !self.options.start.rights.edit) else {
+            return false;
+        };
+        let Ok(root) = std::env::current_dir() else {
+            return true;
+        };
+        let real = |p: PathBuf| p.canonicalize().unwrap_or(p);
+        real(root.join(file)).starts_with(real(root))
+    }
+
     /// Claude Code's events into session updates (behaviours 26–30, 33).
     fn events(self: Arc<Self>, earlier: Vec<Output>, rx: Receiver<Output>) {
         let session = self
@@ -595,6 +796,8 @@ impl Adapter {
             .lock()
             .map(|s| s.session.clone())
             .unwrap_or_default();
+        // Claude Code's counts per model of this process so far (v2.14 behaviour 29).
+        let mut counted = Default::default();
         let mut earlier = earlier.into_iter();
         while let Some(out) = earlier.next().or_else(|| self.next_output(&rx, &session)) {
             match out {
@@ -620,6 +823,7 @@ impl Adapter {
                                 json!({"sessionUpdate": "current_mode_update", "currentModeId": m}),
                             );
                         }
+                        Err(Reason::UnaskedChange) => return self.end_unasked(),
                         Err(reason) => {
                             // Stopped before any tool runs (behaviour 27).
                             if let Some(p) = self.process() {
@@ -632,6 +836,9 @@ impl Adapter {
                     }
                 }
                 Output::Event(Event::Status { mode: Some(m), .. }) => {
+                    if !cs::mode_may_run(&m, self.options.start.rights.edit) {
+                        return self.end_unasked();
+                    }
                     update(
                         &self.out,
                         &session,
@@ -654,8 +861,13 @@ impl Adapter {
                     }
                     for b in blocks {
                         if let Block::ToolUse { id, name, input } = b {
-                            if let Ok(mut s) = self.state.lock() {
-                                s.tools.insert(id.clone(), name.clone());
+                            if cs::tool_kind(&name) == ToolKind::Edit
+                                && let Ok(mut s) = self.state.lock()
+                            {
+                                let file = input["file_path"]
+                                    .as_str()
+                                    .or_else(|| input["notebook_path"].as_str());
+                                s.edits.insert(id.clone(), file.unwrap_or("").to_owned());
                             }
                             let mut call = json!({
                                 "sessionUpdate": "tool_call",
@@ -678,6 +890,9 @@ impl Adapter {
                     is_error,
                     allowed_by,
                 }) => {
+                    if self.changed_unasked(&tool_use_id) && !is_error {
+                        return self.end_unasked();
+                    }
                     let by = allowed_by.map(|a| a.words()).unwrap_or_default();
                     let mut shown: String = text.chars().take(4000).collect();
                     if !by.is_empty() {
@@ -692,14 +907,14 @@ impl Adapter {
                     );
                 }
                 Output::Event(Event::RateLimit(l)) => {
-                    let line = l.summary(|t| format!("{t}"));
-                    if let Some(r) = l.reason(|t| format!("{t}"))
+                    if let Some(r) = l.reason(crate::claude_plan::utc_time)
                         && let Ok(mut s) = self.state.lock()
                     {
                         s.failed = Some(r);
                     }
                     if let Ok(mut s) = self.state.lock() {
-                        s.last_limit = Some(line);
+                        let before = s.last_limit.take();
+                        s.last_limit = Some(l.after(before));
                     }
                 }
                 Output::Event(Event::AuthFailed { .. }) => {
@@ -716,7 +931,8 @@ impl Adapter {
                         s.failed = Some(Reason::NotAPlan(t.chars().take(500).collect()));
                     }
                 }
-                Output::Event(Event::Result(r)) => {
+                Output::Event(Event::Result(mut r)) => {
+                    r.keep_own_use(&mut counted);
                     // Without an answer's model, the turn's own count names it (behaviour 30).
                     if let Some(last) = r.models().pop() {
                         self.set_models(|m| {
@@ -725,20 +941,21 @@ impl Adapter {
                             }
                         });
                     }
-                    if let Ok(mut s) = self.state.lock() {
+                    // Before the turn's answer: a failed turn's answer carries no figures.
+                    let notice = self.state.lock().ok().map(|mut s| {
                         s.usage = usage_entries(&r, s.billed);
+                        usage_notice(
+                            &session,
+                            &s.models.used,
+                            &r,
+                            s.billed,
+                            s.last_limit.as_ref(),
+                        )
+                    });
+                    if let Some(notice) = notice {
+                        send(&self.out, notice);
                     }
                     let failed = self.state.lock().ok().and_then(|mut s| s.failed.take());
-                    let limit = self.state.lock().ok().and_then(|s| s.last_limit.clone());
-                    if let Some(l) = limit {
-                        // The limit and the estimate as Claude Code reports them (behaviour 29).
-                        update(
-                            &self.out,
-                            &session,
-                            json!({"sessionUpdate": "agent_thought_chunk", "content": {"type": "text",
-                                "text": format!("Plan: {l}; API-price estimate {:.4} USD — your plan is not billed per token\n", r.total_cost_usd)}}),
-                        );
-                    }
                     match (failed, r.outcome()) {
                         (Some(reason), _) => self.end_turn(Err(reason.sentence())),
                         (None, Outcome::Done) => self.end_turn(Ok("end_turn")),
@@ -784,6 +1001,22 @@ impl Adapter {
         if !checked {
             return cs::deny(None);
         }
+        let diff = proposed_diff(&a.tool_name, &a.input);
+        // v2.10 behaviour 22: without the edit right the person decides on what the card shows.
+        let must_show =
+            cs::tool_kind(&a.tool_name) == ToolKind::Edit && !self.options.start.rights.edit;
+        if must_show && let Ok(mut s) = self.state.lock() {
+            // Also when its announcement could not be read: made without an answer, it ends the
+            // session (`changed_unasked`).
+            let file = a.input["file_path"]
+                .as_str()
+                .or_else(|| a.input["notebook_path"].as_str());
+            s.edits
+                .insert(a.tool_use_id.clone(), file.unwrap_or("").to_owned());
+        }
+        if must_show && !diff.as_ref().is_some_and(shows_change) {
+            return cs::deny(Some(NOT_SHOWN));
+        }
         let n = self.next.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = channel();
         if let Ok(mut s) = self.state.lock() {
@@ -797,7 +1030,7 @@ impl Adapter {
             "status": "pending",
             "rawInput": a.input,
         });
-        if let Some(d) = proposed_diff(&a.tool_name, &a.input) {
+        if let Some(d) = &diff {
             call["content"] = json!([d]);
         }
         send(
@@ -816,8 +1049,17 @@ impl Adapter {
             Ok(r)
                 if r["outcome"]["outcome"] == "selected" && r["outcome"]["optionId"] == "allow" =>
             {
+                if must_show {
+                    if proposed_diff(&a.tool_name, &a.input) != diff {
+                        return cs::deny(Some(CHANGED_MEANWHILE));
+                    }
+                    if let Ok(mut s) = self.state.lock() {
+                        s.allowed.insert(a.tool_use_id);
+                    }
+                }
                 cs::allow(&a.input)
             }
+            Ok(r) if r["outcome"]["outcome"] == "selected" => cs::deny(Some(DECLINED)),
             _ => cs::deny(None),
         }
     }
@@ -879,18 +1121,35 @@ impl Adapter {
             None => (None, None, None),
         };
         let lists: Arc<Mutex<Vec<Value>>> = Arc::default();
+        // Calls of `agent_permissions` to the server started here, in this process's sandbox.
+        let rights: Arc<Mutex<Vec<Value>>> = Arc::default();
+        let sandboxed = self.options.window_bridge.is_none();
+        let edits = self.options.start.edits();
         let back = up_read.map(|up_read| {
             let write = write.clone();
-            let lists = lists.clone();
+            let (lists, rights) = (lists.clone(), rights.clone());
             std::thread::spawn(move || {
                 for line in BufReader::new(up_read).lines() {
                     let Ok(line) = line else { break };
                     let Ok(mut v) = serde_json::from_str::<Value>(&line) else { continue };
-                    let is_list = v.get("id").is_some_and(|id| {
-                        let mut l = lists.lock().unwrap_or_else(|e| e.into_inner());
-                        let at = l.iter().position(|x| x == id);
-                        at.map(|i| l.remove(i)).is_some()
-                    });
+                    let missing = v["error"]["message"]
+                        .as_str()
+                        .and_then(ferris_idea_core::refused_right)
+                        .map(|right| bridge_refusal(right, edits));
+                    if let Some(words) = missing {
+                        v["error"]["message"] = json!(words);
+                    }
+                    let answers = |asked: &Mutex<Vec<Value>>| {
+                        v.get("id").is_some_and(|id| {
+                            let mut l = asked.lock().unwrap_or_else(|e| e.into_inner());
+                            let at = l.iter().position(|x| x == id);
+                            at.map(|i| l.remove(i)).is_some()
+                        })
+                    };
+                    let (is_list, is_rights) = (answers(&lists), answers(&rights));
+                    if is_rights {
+                        rights_in_the_sandbox(&mut v, edits);
+                    }
                     if is_list
                         && let Some(tools) = v["result"]["tools"].as_array_mut()
                         && !tools.iter().any(|t| t["name"] == "approve")
@@ -932,6 +1191,10 @@ impl Adapter {
                             .unwrap_or_else(|e| e.into_inner())
                             .push(id.clone());
                     }
+                }
+                "tools/call" if sandboxed && v["params"]["name"] == "agent_permissions" => {
+                    let mut l = rights.lock().unwrap_or_else(|e| e.into_inner());
+                    l.extend(id.clone());
                 }
                 "tools/call" if v["params"]["name"] == "approve" => {
                     let me = self.clone();
@@ -1027,7 +1290,7 @@ pub fn pipe(socket: &Path) -> std::io::Result<()> {
 }
 
 /// Reads `claude-acp`'s arguments: `--program <claude> --folder <dir> --mode <m> --tools
-/// agent|chat --rights <edit,run,network> [--safe] [--model <m>] [--effort <e>]`.
+/// agent|chat --rights <edit,run,network> [--ask-edits] [--safe] [--model <m>] [--effort <e>]`.
 pub fn options_from(args: &[String], self_program: PathBuf) -> Result<Options, String> {
     let get = |flag: &str| -> Option<String> {
         args.iter()
@@ -1093,6 +1356,7 @@ pub fn options_from(args: &[String], self_program: PathBuf) -> Result<Options, S
                 .map(|f| f.display().to_string()),
             model: name(get("--model"))?,
             effort: name(get("--effort"))?,
+            ask_edits: args.iter().any(|a| a == "--ask-edits"),
         },
         window_bridge: None,
         limits: Limits::default(),
@@ -1155,6 +1419,17 @@ mod tests {
         limits: Limits,
         needs_sign_in_token: bool,
     ) -> (Arc<Adapter>, Receiver<String>) {
+        adapter_with(tag, script, limits, needs_sign_in_token, |_| ())
+    }
+
+    /// [`adapter_needing`], its start changed by `change`.
+    fn adapter_with(
+        tag: &str,
+        script: &str,
+        limits: Limits,
+        needs_sign_in_token: bool,
+        change: impl FnOnce(&mut Start),
+    ) -> (Arc<Adapter>, Receiver<String>) {
         let dir =
             std::env::temp_dir().join(format!("ferris-idea-acp-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1162,7 +1437,7 @@ mod tests {
         let claude = dir.join("claude");
         std::fs::write(&claude, script).unwrap();
         std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let options = Options {
+        let mut options = Options {
             program: claude,
             self_program: PathBuf::from("/nonexistent/ferris-idea"),
             folder: dir.join("session"),
@@ -1178,11 +1453,13 @@ mod tests {
                 project_mcp: None,
                 model: Some("haiku".into()),
                 effort: None,
+                ask_edits: false,
             },
             window_bridge: None,
             limits,
             needs_sign_in_token,
         };
+        change(&mut options.start);
         let (tx, rx) = channel::<String>();
         (Adapter::new(options, Box::new(Lines(tx, Vec::new()))), rx)
     }
@@ -1320,6 +1597,181 @@ done
         assert!(usage_entries(&nothing, None).is_empty());
     }
 
+    /// v2.14 AK-39: Claude Code's counts add up over its process. Three turns in one process, the
+    /// second stopped, the third on another model: each turn's figures and its history entries
+    /// (which the budget counts) are its own; a turn stopped before a model answered has none.
+    #[test]
+    fn a_turn_counts_only_its_own_use() {
+        let script = r#"#!/bin/sh
+turn() { echo '{"type":"result","subtype":"'"$1"'","is_error":'"$2"',"terminal_reason":"'"$3"'","total_cost_usd":'"$4"',"modelUsage":{'"$5"'}}'; }
+opus() { printf '"claude-opus-5-5":{"inputTokens":%s,"outputTokens":%s,"cacheReadInputTokens":%s,"cacheCreationInputTokens":0,"costUSD":%s}' "$@"; }
+sonnet='"claude-sonnet-5-5":{"inputTokens":2,"outputTokens":4,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":0.25}'
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed 's/.*"request_id":"\([^"]*\)".*/\1/')
+  case "$line" in
+    *'"type":"control_request"'*) echo '{"type":"control_response","response":{"subtype":"success","request_id":"'"$id"'","response":{}}}'; continue;;
+  esac
+  echo '{"type":"system","subtype":"init","session_id":"s","tools":[],"mcp_servers":[{"name":"ferris-idea","status":"connected"}],"permissionMode":"default","apiKeySource":"none","claude_code_version":"2.1.341"}'
+  case "$line" in
+    *first*) turn success false completed 0.5 "$(opus 10 100 1000 0.5)";;
+    *second*) turn error_during_execution true aborted_streaming 0.75 "$(opus 12 150 3000 0.75)";;
+    *third*) turn success false completed 1 "$(opus 12 150 3000 0.75),$sonnet";;
+    *fourth*) turn error_during_execution true aborted_streaming 1 "$(opus 12 150 3000 0.75),$sonnet";;
+  esac
+done
+"#;
+        let (adapter, rx) = adapter_on("own-use", script, Limits::default());
+        adapter.handle(json!({"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"cwd": "/", "mcpServers": []}}));
+        let opened = next_where(&rx, &|v| v["id"] == 2);
+        let session = opened["result"]["sessionId"].as_str().unwrap().to_owned();
+        let turn = |id: u64, text: &str| {
+            say(&adapter, &session, id, text);
+            let shown = next_where(&rx, &|v| v["method"] == USAGE_NOTICE);
+            let ended = next_where(&rx, &|v| v["id"] == id);
+            let figures = |list: &Value, cost: &str| -> Vec<(String, u64, u64, u64)> {
+                let list = list.as_array().cloned().unwrap_or_default();
+                list.iter()
+                    .map(|m| {
+                        let n = |k: &str| m[k].as_u64().unwrap();
+                        let model = m["model"].as_str().unwrap().to_owned();
+                        (model, n("input_tokens"), n("output_tokens"), n(cost))
+                    })
+                    .collect()
+            };
+            let shown = figures(&shown["params"]["models"], "cost_micros");
+            let kept = figures(&ended["result"]["_meta"][USAGE_META], "cost_micros");
+            assert_eq!(shown, kept, "{text}: the window and the history agree");
+            shown
+        };
+        let opus = |i, o, c| vec![("claude-opus-5-5".to_owned(), i, o, c)];
+        assert_eq!(turn(3, "first"), opus(1010, 100, 500_000));
+        assert_eq!(turn(4, "second"), opus(2002, 50, 250_000));
+        assert_eq!(
+            turn(5, "third"),
+            [("claude-sonnet-5-5".to_owned(), 2, 4, 250_000)]
+        );
+        assert!(turn(6, "fourth").is_empty());
+        adapter.process().unwrap().kill();
+    }
+
+    /// v2.14 behaviour 29: an unknown figure has no difference, a count that fell starts anew.
+    #[test]
+    fn a_turns_own_use_never_invents_a_figure() {
+        let mut counted = Default::default();
+        let mut own = |usage: &str| {
+            let mut r: cs::TurnResult =
+                serde_json::from_str(&format!(r#"{{"modelUsage":{{"a":{usage}}}}}"#)).unwrap();
+            r.keep_own_use(&mut counted);
+            usage_entries(&r, Some(false)).pop().unwrap()
+        };
+        let use_of = |v: &Value| (v["output_tokens"].clone(), v.get("cost_micros").cloned());
+        let first = own(r#"{"inputTokens":4,"outputTokens":10}"#);
+        assert_eq!(use_of(&first), (json!(10), None));
+        // The price came only now and holds both turns: this turn's is unknown.
+        let second = own(r#"{"inputTokens":8,"outputTokens":15,"costUSD":0.5}"#);
+        assert_eq!(use_of(&second), (json!(5), None));
+        let third = own(r#"{"inputTokens":9,"outputTokens":16,"costUSD":0.75}"#);
+        assert_eq!(use_of(&third), (json!(1), Some(json!(250_000))));
+        let anew = own(r#"{"inputTokens":2,"outputTokens":3,"costUSD":0.25}"#);
+        assert_eq!(use_of(&anew), (json!(3), Some(json!(250_000))));
+    }
+
+    /// v2.14 AK-40: the rights as the sandboxed server answers them name no file and no failure.
+    #[test]
+    fn the_rights_in_the_sandbox_name_no_file_to_repair() {
+        let answer = |problem: Value| {
+            let text = json!({"allow": [], "file": "/w/agent-permissions.toml",
+                "problem": problem, "connections": []});
+            json!({"id": 1, "result": {"content": [{"type": "text", "text": text.to_string()}]}})
+        };
+        let mut unread = answer(json!("Operation not permitted (os error 1)"));
+        rights_in_the_sandbox(&mut unread, Edits::Asked);
+        let text = unread["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains(r#""allow":[]"#), "{text}");
+        assert!(text.contains("nothing to repair"), "{text}");
+        assert!(
+            text.contains("the person is asked about each change"),
+            "{text}"
+        );
+        assert!(
+            !text.contains(".toml") && !text.contains("not permitted"),
+            "{text}"
+        );
+        // Without a file there is nothing to name either; another answer stays as it is.
+        let mut none = answer(Value::Null);
+        rights_in_the_sandbox(&mut none, Edits::Asked);
+        assert_eq!(none, unread);
+        let error = json!({"id": 1, "error": {"message": "no"}});
+        let mut same = error.clone();
+        rights_in_the_sandbox(&mut same, Edits::Asked);
+        assert_eq!(same, error);
+    }
+
+    /// SPEC-0344 AK-12, SPEC-0348 AK-36: a price Claude Code did not report is left out, a reported
+    /// 0 is 0.
+    #[test]
+    fn a_price_not_reported_is_unknown() {
+        let entries = |text: &str| usage_entries(&serde_json::from_str(text).unwrap(), Some(false));
+        let e = entries(
+            r#"{"subtype":"success","modelUsage":{"a":{"inputTokens":4,"outputTokens":1},"b":{"inputTokens":6,"outputTokens":4,"costUSD":0}}}"#,
+        );
+        assert_eq!(
+            e[0],
+            json!({"model": "a", "input_tokens": 4, "output_tokens": 1, "estimate": true,
+                "billed": false})
+        );
+        assert_eq!(e[1]["cost_micros"], 0);
+        assert_eq!(e[1]["currency"], "USD");
+        let e = entries(r#"{"subtype":"success","usage":{"input_tokens":10,"output_tokens":5}}"#);
+        assert_eq!(e.len(), 1);
+        assert!(e[0].get("cost_micros").is_none(), "{e:?}");
+    }
+
+    /// SPEC-0368 AK-38: every figure reported is sent, a missing one is left out; the newest
+    /// report of each window counts, and a reached limit names its reset as a date.
+    #[test]
+    fn a_turns_notice_leaves_out_what_was_not_reported() {
+        let r: cs::TurnResult = serde_json::from_str(
+            r#"{"subtype":"success","modelUsage":{"claude-haiku-5-5":{"outputTokens":1},"claude-sonnet-5-5":{"inputTokens":6,"outputTokens":4,"cacheReadInputTokens":2,"cacheCreationInputTokens":3,"costUSD":0.011}}}"#,
+        )
+        .unwrap();
+        let limit = |text: &str| serde_json::from_str::<cs::Limit>(text).unwrap();
+        let week = limit(
+            r#"{"status":"allowed_warning","rateLimitType":"seven_day","utilization":0.73,"resetsAt":1766930400,"isUsingOverage":true}"#,
+        );
+        let hours = limit(
+            r#"{"status":"rejected","rateLimitType":"five_hour","resetsAt":1766930400,"isUsingOverage":true}"#,
+        );
+        assert!(
+            hours
+                .reason(crate::claude_plan::utc_time)
+                .unwrap()
+                .sentence()
+                .contains("until 2025-12-28 14:00 UTC")
+        );
+        let both = hours.after(Some(week));
+        let n = usage_notice("s", "", &r, Some(false), Some(&both));
+        assert_eq!(
+            n["params"]["models"],
+            json!([{"model": "claude-haiku-5-5", "output_tokens": 1, "billed": false},
+                {"model": "claude-sonnet-5-5", "input_tokens": 11, "cached_tokens": 2,
+                 "output_tokens": 4, "cost_micros": 11_000, "billed": false}])
+        );
+        assert_eq!(
+            n["params"]["limits"],
+            json!([{"window": "five_hour", "status": "rejected", "resets_at": 1766930400},
+                {"window": "seven_day", "status": "allowed_warning", "used_percent": 73,
+                 "resets_at": 1766930400}])
+        );
+        assert_eq!(n["params"]["extra_usage"], true);
+        let nothing: cs::TurnResult = serde_json::from_str(r#"{"subtype":"success"}"#).unwrap();
+        let n = usage_notice("s", "", &nothing, None, None);
+        assert_eq!(
+            (&n["params"]["models"], &n["params"]["limits"]),
+            (&json!([]), &json!([]))
+        );
+    }
+
     #[test]
     fn diffs_are_made_against_the_file_on_disk() {
         let dir = std::env::temp_dir().join(format!("ferris-idea-acp-diff-{}", std::process::id()));
@@ -1350,6 +1802,199 @@ done
             "read_file a"
         );
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// v2.10: nothing is shown as another change than it is: a file that is no text is never a new
+    /// one, a notebook's diff is its cell's, and a side longer than a card keeps is not shown.
+    #[test]
+    fn a_change_is_shown_whole_or_not_at_all() {
+        let dir = std::env::temp_dir().join(format!("ferris-idea-acp-show-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = |n: &str| dir.join(n).display().to_string();
+        std::fs::write(path("bin"), [0xff, 0xfe, 0x00]).unwrap();
+        assert!(
+            proposed_diff("Write", &json!({"file_path": path("bin"), "content": "x"})).is_none()
+        );
+        std::fs::write(
+            path("n.ipynb"),
+            r#"{"cells":[{"id":"a","source":["x = 1\n","y = 2"]},{"source":"z"}]}"#,
+        )
+        .unwrap();
+        let cell = |input: Value| {
+            let mut input = input;
+            input["notebook_path"] = json!(path("n.ipynb"));
+            proposed_diff("NotebookEdit", &input).map(|d| {
+                let side = |k: &str| d[k].as_str().unwrap_or("(none)").to_owned();
+                (side("oldText"), side("newText"))
+            })
+        };
+        let pair = |a: &str, b: &str| Some((a.to_owned(), b.to_owned()));
+        assert_eq!(
+            cell(json!({"cell_id": "a", "new_source": "x = 3"})),
+            pair("x = 1\ny = 2", "x = 3")
+        );
+        assert_eq!(
+            cell(json!({"cell_id": "cell-1", "edit_mode": "delete", "new_source": "kept?"})),
+            pair("z", "")
+        );
+        assert_eq!(
+            cell(json!({"edit_mode": "insert", "new_source": "new"})),
+            pair("", "new")
+        );
+        assert_eq!(cell(json!({"cell_id": "gone", "new_source": "x"})), None);
+        let long = "x".repeat(ferris_idea_core::agent_host::DIFF_SIDE_CHARS + 1);
+        for (old, new, shown) in [
+            (json!(null), json!(""), true),
+            (json!("a"), json!("b"), true),
+            (json!("a"), json!("a"), false),
+            (json!("a"), json!(long), false),
+            (json!(long), json!("a"), false),
+        ] {
+            assert_eq!(
+                shows_change(&json!({"oldText": old, "newText": new})),
+                shown
+            );
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// v2.10 AK-36: what Claude Code reads for a missing right names no file and says what works.
+    #[test]
+    fn a_missing_right_is_said_without_a_file_to_edit() {
+        let refusal = ferris_idea_core::AgentPermissions::default()
+            .refusal(ferris_idea_core::Grant::Write, Path::new("/w/tree"));
+        let right = ferris_idea_core::refused_right(&refusal).unwrap();
+        let asked = bridge_refusal(right, Edits::Asked);
+        assert!(asked.contains("Use your Edit or Write tool"), "{asked}");
+        let off = bridge_refusal(right, Edits::Off);
+        assert!(off.contains("can't be changed in this session"), "{off}");
+        let run = bridge_refusal("run", Edits::Asked);
+        for text in [asked, off, run] {
+            assert!(
+                !text.contains(".toml") && !text.contains("/w/tree"),
+                "{text}"
+            );
+        }
+    }
+
+    /// Claude Code as a stand-in that answers control requests, notes every line it reads in
+    /// `$DIR/lines` and, by the prompt's word, goes to another mode or edits without a question.
+    const UNASKING: &str = r#"#!/bin/sh
+init='{"type":"system","subtype":"init","session_id":"s","tools":["Edit"],"mcp_servers":[{"name":"ferris-idea","status":"connected"}],"permissionMode":"default","apiKeySource":"none","claude_code_version":"2.1.334"}'
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> "$0.lines"
+  id=$(printf '%s' "$line" | sed 's/.*"request_id":"\([^"]*\)".*/\1/')
+  case "$line" in
+    *'"type":"control_request"'*) echo '{"type":"control_response","response":{"subtype":"success","request_id":"'"$id"'","response":{}}}';;
+    *switched*) echo "$init"; echo '{"type":"system","subtype":"status","permissionMode":"acceptEdits"}'; sleep 30;;
+    *begun*) printf '%s\n' "$init" | sed 's/"default"/"acceptEdits"/'; sleep 30;;
+    *unasked*) echo "$init"
+      echo '{"type":"assistant","message":{"model":"m","content":[{"type":"tool_use","id":"e1","name":"Edit","input":{"file_path":"src/lib.rs","old_string":"a","new_string":"b"}}]}}'
+      echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"e1","content":"done","is_error":false}]}}'; sleep 30;;
+    *'"type":"user"'*) echo "$init"; echo '{"type":"assistant","message":{"model":"m","content":[{"type":"text","text":"ready"}]}}';;
+  esac
+done
+"#;
+
+    /// An adapter on [`UNASKING`] without the edit right, its session open; the session's id.
+    fn asking(tag: &str) -> (Arc<Adapter>, Receiver<String>, String) {
+        let (adapter, rx) = adapter_with(tag, UNASKING, Limits::default(), false, |s| {
+            s.tools = ToolSet::ClaudeAndFerris;
+            s.ask_edits = true;
+        });
+        adapter.handle(json!({"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"cwd": "/", "mcpServers": []}}));
+        let opened = next_where(&rx, &|v| v["id"] == 2);
+        let session = opened["result"]["sessionId"].as_str().unwrap().to_owned();
+        (adapter, rx, session)
+    }
+
+    fn say(adapter: &Arc<Adapter>, session: &str, id: u64, text: &str) {
+        adapter.handle(json!({"jsonrpc": "2.0", "id": id, "method": "session/prompt", "params": {"sessionId": session, "prompt": [{"type": "text", "text": text}]}}));
+    }
+
+    /// v2.10 AK-35, AK-37 at the adapter: without the edit right each edit is asked with its diff
+    /// and allowed one time; one that cannot be shown, or whose file changed while it was asked,
+    /// is denied; Edits without asking is refused before it reaches Claude Code.
+    #[test]
+    fn without_the_edit_right_every_edit_is_asked() {
+        let (adapter, rx, session) = asking("asked");
+        let file = adapter.options.program.with_file_name("util.cpp");
+        std::fs::write(&file, "int a();\n").unwrap();
+        let edit = |id: &str, from: &str| {
+            json!({"tool_name": "Edit", "tool_use_id": id, "input":
+                {"file_path": file, "old_string": from, "new_string": "int b();"}})
+        };
+        // Before the turn's init passed, nothing is asked.
+        assert!(adapter.approve(&edit("t0", "int a();")).contains("deny"));
+        say(&adapter, &session, 3, "hello");
+        next_where(&rx, &|v| {
+            v["params"]["update"]["content"]["text"] == "ready" || v["method"] == MODEL_NOTICE
+        });
+
+        let answer = |call: Value, option: &str, meanwhile: &dyn Fn()| {
+            let me = adapter.clone();
+            let waiting = std::thread::spawn(move || me.approve(&call));
+            let ask = next_where(&rx, &|v| v["method"] == "session/request_permission");
+            meanwhile();
+            adapter.handle(json!({"jsonrpc": "2.0", "id": ask["id"], "result": {"outcome": {"outcome": "selected", "optionId": option}}}));
+            (ask, waiting.join().unwrap())
+        };
+        let (ask, said) = answer(edit("t1", "int a();"), "allow", &|| ());
+        assert_eq!(
+            ask["params"]["toolCall"]["content"][0]["newText"],
+            "int b();\n"
+        );
+        assert!(said.contains(r#""behavior":"allow""#), "{said}");
+        let (_, said) = answer(edit("t2", "int a();"), "deny", &|| ());
+        assert!(said.contains(r#""behavior":"deny""#), "{said}");
+        // v2.14: Claude Code reads that the person decided, not that something failed.
+        assert!(said.contains("The person chose Don't allow"), "{said}");
+        let (_, said) = answer(edit("t3", "int a();"), "allow", &|| {
+            std::fs::write(&file, "int a();\nint c();\n").unwrap()
+        });
+        assert!(said.contains("the file changed while"), "{said}");
+        // Each asked edit is known by its id without Claude Code's own announcement of the call.
+        {
+            let s = adapter.state.lock().unwrap();
+            assert!(s.edits.contains_key("t2") && !s.allowed.contains("t2"));
+        }
+        // No card for what cannot be shown: this returns without an answer of the person.
+        let said = adapter.approve(&edit("t4", "not in the file"));
+        assert!(said.contains("could not show this one"), "{said}");
+
+        adapter.handle(json!({"jsonrpc": "2.0", "id": 9, "method": "session/set_mode", "params": {"sessionId": session, "modeId": "acceptEdits"}}));
+        let refused = next_where(&rx, &|v| v["id"] == 9);
+        assert_eq!(refused["error"]["message"], cs::NO_UNASKED_EDITS);
+        adapter.handle(json!({"jsonrpc": "2.0", "id": 10, "method": "session/set_mode", "params": {"sessionId": session, "modeId": "plan"}}));
+        assert!(next_where(&rx, &|v| v["id"] == 10)["error"].is_null());
+        let lines = PathBuf::from(format!("{}.lines", adapter.options.program.display()));
+        let end = Instant::now() + Duration::from_secs(10);
+        let read = || std::fs::read_to_string(&lines).unwrap_or_default();
+        while !read().contains(r#""mode":"plan""#) && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(read().contains(r#""mode":"plan""#), "{}", read());
+        assert!(!read().contains("acceptEdits"), "{}", read());
+        adapter.process().unwrap().kill();
+    }
+
+    /// v2.10 AK-37: a Claude Code that goes to Edits without asking by itself, starts a turn in
+    /// it, or reports an edit nobody allowed, is ended at once with the reason.
+    #[test]
+    fn a_change_without_a_question_ends_the_session() {
+        for word in ["switched", "begun", "unasked"] {
+            let (adapter, rx, session) = asking(word);
+            let process = adapter.process().unwrap();
+            say(&adapter, &session, 3, word);
+            let ended = next_where(&rx, &|v| v["id"] == 3);
+            assert_eq!(
+                ended["error"]["message"],
+                Reason::UnaskedChange.sentence(),
+                "{word}"
+            );
+            assert!(!process.running(), "{word}");
+            assert!(adapter.process().is_none(), "{word}");
+        }
     }
 
     /// The host's ACP in, Claude Code's stream-json out: a turn with text, a tool call and its
@@ -1397,6 +2042,7 @@ done
                 project_mcp: None,
                 model: None,
                 effort: None,
+                ask_edits: false,
             },
             window_bridge: None,
             limits: Limits::default(),
@@ -1434,12 +2080,22 @@ done
                 .unwrap()
                 .starts_with("allowed by you")
         );
-        let limit = next(&|v| v["params"]["update"]["sessionUpdate"] == "agent_thought_chunk");
-        assert!(
-            limit
-                .to_string()
-                .contains("within limits — 10 % of the 5-hour limit used"),
-            "{limit}"
+        // The turn's use and the limit before the answer, no tokens where none were reported
+        // (SPEC-0368 AK-38).
+        let usage = next(&|v| {
+            let update = &v["params"]["update"]["sessionUpdate"];
+            assert_ne!(
+                update, "agent_thought_chunk",
+                "no figures among the thoughts"
+            );
+            v["method"] == USAGE_NOTICE
+        });
+        assert_eq!(
+            usage["params"],
+            json!({"sessionId": session,
+                "models": [{"model": "claude-haiku-5-5", "cost_micros": 10_000, "billed": false}],
+                "limits": [{"window": "five_hour", "status": "allowed", "used_percent": 10}],
+                "extra_usage": false})
         );
         let ended = next(&|v| v["id"] == 3);
         assert_eq!(ended["result"]["stopReason"], "end_turn");

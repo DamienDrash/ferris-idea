@@ -175,3 +175,61 @@ fn the_confined_terminal_fits_its_view_and_is_read_as_a_tab(cx: &mut TestAppCont
     });
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
+
+/// `SPEC-0363` AK-54: the question before a confined terminal by keys alone: Cancel and Start; the
+/// Return that opened it, a held one and one a program sent start nothing. Its session has no
+/// message field, so the window itself has the keys. The first test does the same by mouse.
+#[gpui::test]
+fn a_confined_terminal_starts_by_keyboard(cx: &mut TestAppContext) {
+    let (root, settings) = own_folders(
+        "confined-keys",
+        "[[agent]]\nid = \"term\"\nname = \"Shell agent\"\ncommand = \"/bin/sh\"\nargs = [\"-c\", \"echo confined-ready; exec sleep 60\"]\n[agent.adapter.terminal]\n",
+    );
+    let (bench, cx) = window(&root, &settings, cx);
+    bench.update_in(cx, |b, window, cx| {
+        b.menu_action("FerrisIDEA.AiChat", window, cx)
+    });
+    draw(cx);
+    let press = |cx: &mut gpui::VisualTestContext, keys: &str| {
+        cx.simulate_keystrokes(keys);
+        draw(cx);
+    };
+    let started = |cx: &mut gpui::VisualTestContext| {
+        agents(&bench, cx).read_with(cx, |v, _| !v.rows().is_empty())
+    };
+    click(cx, "ai-new");
+    click(cx, "ai-new-agent-term");
+    press(cx, "enter");
+    press(cx, "tab");
+    press(cx, "enter");
+    assert!(node(cx, "ai-confined").is_none(), "Cancel by key");
+    click(cx, "ai-new");
+    click(cx, "ai-new-agent-term");
+    press(cx, "down");
+    press(cx, "down");
+    ferris_idea_workbench::semantics::synthesizing(|| cx.simulate_keystrokes("enter"));
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+        is_held: true,
+        prefer_character_input: false,
+    });
+    draw(cx);
+    assert!(!started(cx), "nothing is started yet");
+    press(cx, "enter");
+    assert!(started(cx), "Return starts it");
+    until(cx, 20, "the confined terminal shows its output", |cx| {
+        node(cx, "ai-confined-screen")
+            .and_then(|n| n.raw_value().map(str::to_owned))
+            .is_some_and(|t| t.contains("confined-ready"))
+    });
+    let chat = bench.read_with(cx, |b, _| b.ai_chat_view()).unwrap();
+    assert!(
+        cx.update(|window, cx| chat.read(cx).scope().is_focused(window)),
+        "the window has the keys"
+    );
+    close(cx);
+    until(cx, 20, "Close ended it", |cx| {
+        state(&bench, cx) != "Working"
+    });
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}

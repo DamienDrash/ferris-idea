@@ -287,12 +287,11 @@ impl BranchesView {
 
     /// Selects the row of branch `name`, if listed.
     pub fn select_branch(&mut self, name: &str, cx: &mut Context<Self>) {
-        if let Some(i) = self
-            .list
-            .rows
-            .iter()
-            .position(|r| matches!(r, BranchRow::Branch(b) if b.name == name))
-        {
+        if let Some(i) = self.list.rows.iter().position(|r| match r {
+            BranchRow::Branch(b) => b.name == name,
+            BranchRow::Tag(t) => t.name == name,
+            _ => false,
+        }) {
             self.list.selected = Some(i);
             cx.notify();
         }
@@ -597,7 +596,7 @@ impl Render for BranchesView {
                                         this.choose(cx);
                                         // A click must not take the keys from the field, which
                                         // now may take the new branch's name (hand test).
-                                        window.focus(&this.filter.read(cx).focus());
+                                        window.focus(&this.filter.read(cx).focus(), cx);
                                         cx.notify();
                                     },
                                 ))
@@ -617,7 +616,7 @@ impl Render for BranchesView {
                                         cx.stop_propagation();
                                         this.list.selected = Some(i);
                                         this.open_submenu(cx);
-                                        window.focus(&this.filter.read(cx).focus());
+                                        window.focus(&this.filter.read(cx).focus(), cx);
                                     },
                                 ))
                         };
@@ -712,7 +711,7 @@ impl Render for BranchesView {
                                         move |this, _: &gpui::ClickEvent, window, cx| {
                                             cx.stop_propagation();
                                             this.toggle_favorite(i, cx);
-                                            window.focus(&this.filter.read(cx).focus());
+                                            window.focus(&this.filter.read(cx).focus(), cx);
                                         },
                                     ));
                                 pick(
@@ -750,7 +749,7 @@ impl Render for BranchesView {
                     .collect::<Vec<_>>()
             }),
         )
-        .track_scroll(self.scroll.clone())
+        .track_scroll(&self.scroll)
         .h(px(height));
         let main = div()
             .w(px(440.))
@@ -835,7 +834,7 @@ impl Render for BranchesView {
                         .child(label.clone())
                         .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
                             this.choose_submenu(i, cx);
-                            window.focus(&this.filter.read(cx).focus());
+                            window.focus(&this.filter.read(cx).focus(), cx);
                         }))
                 }))
         });

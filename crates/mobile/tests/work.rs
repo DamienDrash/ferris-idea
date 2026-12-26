@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use common::{Host, HostSetup, core, pair, start_host_with};
-use ferris_idea_mobile::{MobileCore, MobileError, RemoteProject};
+use ferris_idea_mobile::{MobileCore, MobileError, RemoteProject, RunningKind, TerminalKey};
 use ferris_idea_session::Right;
 
 fn host(grant: &[Right]) -> Host {
@@ -141,6 +141,106 @@ command = ["sh", "-c", "echo started; sleep 30"]
     let started = Instant::now();
     let (_, _) = collect(&slow);
     assert!(started.elapsed() < Duration::from_secs(15));
+    project.disconnect();
+}
+
+/// SPEC-0326 AK-76: the app asked for output while the connection was gone, as it does after a
+/// minute in the background. The run goes on, nothing is missing or doubled, and Stop works.
+#[test]
+fn ak76_a_run_is_followed_on_after_the_connection_was_lost_while_reading() {
+    let host = host(&[Right::View, Right::Run]);
+    std::fs::create_dir_all(host.project.join(".ferris-idea")).unwrap();
+    std::fs::write(
+        host.project.join(".ferris-idea/run.toml"),
+        "[[run]]\nname = \"ticker\"\ncommand = [\"sh\", \"-c\", \
+         \"i=0; while [ $i -lt 300 ]; do i=$((i+1)); echo tick-$i.; sleep 0.1; done\"]\n",
+    )
+    .unwrap();
+    let (_vault, core) = core();
+    pair(&core, &host);
+    let project = Arc::clone(&core)
+        .open_project(host.address(), String::new())
+        .unwrap();
+    let run = Arc::clone(&project).start_run("ticker".to_owned()).unwrap();
+    let mut text = String::new();
+    let until = |text: &mut String, tick: &str| {
+        let end = Instant::now() + Duration::from_secs(20);
+        while !text.contains(tick) {
+            assert!(Instant::now() < end, "no {tick}: {text}");
+            let out = run.output(200).unwrap();
+            assert!(!out.finished && !out.lost, "{out:?}");
+            *text += &out.stdout;
+        }
+    };
+    until(&mut text, "tick-3.");
+    for _ in 0..2 {
+        project.drop_connection();
+        // The app reads on without a connection: told so, not refused, and not in a busy loop.
+        for _ in 0..3 {
+            let asked = Instant::now();
+            let out = run.output(200).unwrap();
+            assert!(out.lost && !out.finished, "{out:?}");
+            assert!(asked.elapsed() >= Duration::from_millis(200) || !out.stdout.is_empty());
+            text += &out.stdout;
+        }
+        project.reconnect().unwrap();
+        let next = text.matches("tick-").count() + 5;
+        until(&mut text, &format!("tick-{next}."));
+    }
+    let shown: Vec<&str> = text.lines().collect();
+    for (i, line) in shown.iter().enumerate() {
+        assert_eq!(*line, format!("tick-{}.", i + 1), "{text}");
+    }
+    run.stop().unwrap();
+    let asked = Instant::now();
+    collect(&run);
+    assert!(asked.elapsed() < Duration::from_secs(15));
+    project.disconnect();
+}
+
+/// `SPEC-0382` AK-8: a run and a terminal's program are counted while they run, and ended from here.
+#[test]
+fn what_runs_is_listed_while_it_runs_and_ended_by_its_id() {
+    let (host, _core, project) = opened(&[Right::View, Right::Run]);
+    std::fs::create_dir_all(host.project.join(".ferris-idea")).unwrap();
+    std::fs::write(
+        host.project.join(".ferris-idea/run.toml"),
+        "[[run]]\nname = \"slow\"\ncommand = [\"sleep\", \"60\"]\n",
+    )
+    .unwrap();
+    let wait = |want: &[RunningKind]| {
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            let now = project.running().unwrap();
+            if now.iter().map(|r| r.kind).eq(want.iter().copied()) {
+                return now;
+            }
+            assert!(Instant::now() < end, "not {want:?}: {now:?}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    let term = Arc::clone(&project).open_terminal(80, 24).unwrap();
+    wait(&[]);
+    let run = Arc::clone(&project).start_run("slow".to_owned()).unwrap();
+    term.write("sleep 60".to_owned()).unwrap();
+    term.key(TerminalKey::Enter).unwrap();
+    let both = wait(&[RunningKind::Run, RunningKind::Terminal]);
+    assert_eq!(
+        (both[0].id.clone(), both[0].name.as_str()),
+        (run.id(), "slow")
+    );
+    assert!(
+        both.iter().all(|r| r.own && r.can_stop && r.by.is_none()),
+        "{both:?}"
+    );
+    assert!(
+        both[0].seconds.is_some() && both[1].seconds.is_none(),
+        "{both:?}"
+    );
+    for (one, left) in both.iter().zip([&[RunningKind::Terminal][..], &[]]) {
+        project.stop_running(one.kind, one.id.clone()).unwrap();
+        wait(left);
+    }
     project.disconnect();
 }
 

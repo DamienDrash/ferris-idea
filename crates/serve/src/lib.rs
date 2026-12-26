@@ -9,10 +9,16 @@
 pub mod control;
 pub mod device;
 pub mod identity;
+pub mod inner;
 pub mod operations;
 pub mod pair;
 mod people;
+#[cfg(unix)]
+pub mod previews;
 mod providers;
+pub mod rooms;
+#[cfg(unix)]
+pub mod workspaces;
 pub mod wss;
 
 use std::path::PathBuf;
@@ -38,6 +44,7 @@ usage: ferris-idea serve [<folder>…] --stdio [--state-dir <dir>] [--run-dir <d
                       [--wss-rights <rights>] [--wss-secret-file <file>] [--listen <addr>:<port>]
                       [--allow-network]
        ferris-idea serve --attach <session> [--run-dir <dir>]
+       ferris-idea serve <folder> --workspace --run-dir <dir>
        ferris-idea serve --add-workspace <folder> | --remove-workspace <id or folder>
                       [--listen <addr>:<port>] [--run-dir <dir>]
        ferris-idea serve --devices | --revoke <fingerprint> | --rights <fingerprint> <rights>
@@ -59,7 +66,10 @@ modes:
   --stdio                     speak the session protocol on standard input and output (SSH)
   --pair                      listen for paired devices, encrypted; loopback unless allowed
   --wss                       serve browsers over secure WebSocket; TLS only, authenticated
-  --attach <session>          bridge standard input and output to a waiting session
+  --attach <session>          bridge standard input and output to a waiting session, or with
+                              the name workspace to the backend of --workspace
+  --workspace                 the backend inside a self-hosted server's container; listens only on
+                              a socket in the new folder --run-dir and starts no AI agent
 several folders are served as separate workspaces (at most 16); a session opens one of them
 workspaces of a running --pair or --wss process:
   --add-workspace <folder>    serve one more folder (the process of --listen, or the only one)
@@ -108,6 +118,12 @@ people who sign in to --wss with a passkey (only the owner of the state folder; 
   --enrol <person id>         show a code, once, that lets the person register one passkey
   --enrol-minutes <n>         how long the code works, 1 to 1440 (default 60)
   --enrol-file <file>         write the code to this owner-only file instead of the terminal
+files the server keeps encrypted (only the owner of the state folder; recorded):
+  --rekey                     a new key and new data keys for everything, when a key may have leaked;
+                              also beside a running server
+  --accept-room <folder>      take the files of the project's room as they are now, after it was
+                              refused: restored from an older backup, or removed on purpose
+  --yes                       with --accept-room: do it, not only say what was found
 audit (listeners and device actions are written to a sealed audit log in the state folder):
   --audit-head                check the audit log and print its newest record's number and hash
   -h, --help                  print this help
@@ -120,6 +136,7 @@ struct Options {
     add_workspace: Option<PathBuf>,
     remove_workspace: Option<String>,
     attach: Option<String>,
+    workspace: bool,
     state_dir: Option<PathBuf>,
     run_dir: Option<PathBuf>,
     reattach_minutes: Option<u64>,
@@ -144,6 +161,9 @@ struct Options {
     passkeys: Option<String>,
     remove_passkey: Option<(String, String)>,
     last_passkey: bool,
+    rekey: bool,
+    accept_room: Option<PathBuf>,
+    yes: bool,
     remove_person: Option<String>,
     admin: Option<(String, bool)>,
     enrol: Option<String>,
@@ -167,6 +187,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
         add_workspace: None,
         remove_workspace: None,
         attach: None,
+        workspace: false,
         state_dir: None,
         run_dir: None,
         reattach_minutes: None,
@@ -191,6 +212,9 @@ fn parse(args: &[String]) -> Result<Options, String> {
         passkeys: None,
         remove_passkey: None,
         last_passkey: false,
+        rekey: false,
+        accept_room: None,
+        yes: false,
         remove_person: None,
         admin: None,
         enrol: None,
@@ -219,6 +243,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
                 return Ok(o);
             }
             "--stdio" => o.stdio = true,
+            "--workspace" => o.workspace = true,
             "--wss" => o.wss = true,
             "--wss-cert" => o.wss_cert = Some(PathBuf::from(value("--wss-cert")?)),
             "--wss-key" => o.wss_key = Some(PathBuf::from(value("--wss-key")?)),
@@ -246,6 +271,9 @@ fn parse(args: &[String]) -> Result<Options, String> {
                 o.remove_passkey = Some((person, value("--remove-passkey")?));
             }
             "--last-passkey" => o.last_passkey = true,
+            "--rekey" => o.rekey = true,
+            "--accept-room" => o.accept_room = Some(value("--accept-room")?.into()),
+            "--yes" => o.yes = true,
             "--remove-person" => o.remove_person = Some(value("--remove-person")?),
             "--make-admin" => o.admin = Some((value("--make-admin")?, true)),
             "--revoke-admin" => o.admin = Some((value("--revoke-admin")?, false)),
@@ -313,6 +341,9 @@ fn parse(args: &[String]) -> Result<Options, String> {
             flag if flag.starts_with("--") => return Err(format!("unknown option {flag}")),
             folder => o.folders.push(PathBuf::from(folder)),
         }
+    }
+    if o.yes && o.accept_room.is_none() {
+        return Err("--yes belongs to --accept-room".into());
     }
     if o.last_passkey && o.remove_passkey.is_none() {
         return Err("--last-passkey belongs to --remove-passkey <person id> <passkey>".into());
@@ -394,6 +425,12 @@ pub fn serve_cli(args: &[String]) -> ExitCode {
     if o.audit_head {
         return identity::print_head(&state, o.key_file);
     }
+    if o.rekey {
+        return rooms::rekey(&state, o.key_file);
+    }
+    if let Some(folder) = &o.accept_room {
+        return rooms::accept(&state, o.key_file, folder, o.yes);
+    }
     if o.people {
         return people::list(&state, o.key_file);
     }
@@ -435,8 +472,11 @@ pub fn serve_cli(args: &[String]) -> ExitCode {
     }
     if let Some((fingerprint, rights)) = &o.rights {
         let target = format!("{fingerprint} rights {}", rights_text(rights));
-        return audited(Gives, "device.rights", target, &|| {
-            pair::set_rights(&state, fingerprint, rights, o.key_file)
+        // Taking away does not depend on the log (`SPEC-0321` v15 behaviour 19).
+        let only_take = pair::only_takes(&state, fingerprint, rights, o.key_file);
+        let kind = if only_take { TakesAway } else { Gives };
+        return audited(kind, "device.rights", target, &|| {
+            pair::set_rights(&state, fingerprint, rights, only_take, o.key_file)
         });
     }
     if let Some((fingerprint, folder, rights)) = &o.grant_workspace {
@@ -462,6 +502,17 @@ pub fn serve_cli(args: &[String]) -> ExitCode {
         return audited(TakesAway, "access.off", String::new(), &|| {
             pair::switch_off(&state, o.key_file)
         });
+    }
+    if o.workspace {
+        return match (o.folders.as_slice(), &o.run_dir, o.stdio || o.pair || o.wss) {
+            ([folder], Some(dir), false) => inner::run(folder, dir),
+            _ => {
+                eprintln!(
+                    "error: --workspace takes one folder and --run-dir, and no other mode with it"
+                );
+                ExitCode::from(2)
+            }
+        };
     }
     if !o.stdio && !o.pair && !o.wss {
         eprintln!("error: ferris-idea serve needs --stdio, --pair or --wss");
@@ -498,9 +549,17 @@ pub fn serve_cli(args: &[String]) -> ExitCode {
     // store it does not start (`SPEC-0385` behaviours 40 and 52).
     if o.pair || o.wss {
         match identity::start(&state, o.key_file) {
-            Ok(opened) => config.audit = Some(Arc::new(identity::IdentitySink(opened))),
+            Ok(opened) => {
+                config.rooms = Some(Arc::new(rooms::Sealed(opened.rooms())));
+                config.audit = Some(Arc::new(identity::IdentitySink(opened)));
+            }
             Err(code) => return code,
         }
+    } else {
+        config.rooms = Some(Arc::new(rooms::OverSsh {
+            state: state.clone(),
+            key_file: o.key_file,
+        }));
     }
     if o.pair {
         let relay = match pair::relay_route(o.relay.as_deref(), o.relay_key.as_deref(), true) {
@@ -556,6 +615,9 @@ pub fn serve_cli(args: &[String]) -> ExitCode {
                 run_dir: run_dir.clone(),
                 identity: identity::opened(),
                 providers: Vec::new(),
+                documents: None,
+                #[cfg(unix)]
+                previews: None,
             },
         );
     }
@@ -614,12 +676,13 @@ fn control_socket(
     run_dir: Option<&std::path::Path>,
     port: u16,
     set: WorkspaceSet,
+    published: Option<control::Published>,
 ) -> Option<impl Drop> {
     #[cfg(unix)]
     {
         let opened = run_dir
             .ok_or_else(|| "no run folder (HOME unset)".to_owned())
-            .and_then(|dir| control::open(dir, port, set));
+            .and_then(|dir| control::open(dir, port, set, published));
         match opened {
             Ok(guard) => Some(guard),
             Err(e) => {
@@ -630,7 +693,7 @@ fn control_socket(
     }
     #[cfg(not(unix))]
     {
-        let _ = (run_dir, port, set);
+        let _ = (run_dir, port, set, published);
         eprintln!(
             "ferris-idea serve: workspaces cannot be added while running: the control socket needs \
              a Unix system"
@@ -708,14 +771,16 @@ pub(crate) fn reading_set(
     folders: &[PathBuf],
     config: &BackendConfig,
 ) -> Result<WorkspaceSet, ExitCode> {
-    let bind = |backend: &Backend| {
-        ferris_idea_host::bind_without_programs(backend);
-        ferris_idea_session::room::bind(backend, ferris_idea_session::room::RoomConfig::default());
-    };
-    WorkspaceSet::build(folders, config, bind).map_err(|e| {
+    WorkspaceSet::build(folders, config, bind_reading).map_err(|e| {
         eprintln!("error: {e}");
         ExitCode::from(2)
     })
+}
+
+/// Binds what a server offers that only reads its projects.
+pub(crate) fn bind_reading(backend: &Backend) {
+    ferris_idea_host::bind_without_programs(backend);
+    ferris_idea_session::room::bind(backend, ferris_idea_session::room::RoomConfig::default());
 }
 
 /// Binds the host's method families and the project room to `backend` (SPEC-0318, SPEC-0323).
@@ -726,7 +791,7 @@ fn bind_host(backend: &Backend) {
         backend,
         ferris_idea_host::HostOptions {
             #[cfg(feature = "mcp")]
-            mcp: Some(Arc::new(ServeMcp)),
+            mcp: Some(Arc::new(ServeMcp::default())),
             ..ferris_idea_host::HostOptions::default()
         },
     );
@@ -769,7 +834,11 @@ pub fn mcp_stdio(path: &std::path::Path) -> Result<(), Box<dyn std::error::Error
 /// The host's MCP tools for `mcp.*` (SPEC-0318 behaviour 29): Ferris IDEA's MCP server for the host
 /// project, with that project's agent rights and safe mode.
 #[cfg(feature = "mcp")]
-struct ServeMcp;
+#[derive(Default)]
+struct ServeMcp {
+    /// In a workspace: the server's agents (`SPEC-0386` behaviour 67b).
+    agents: Option<inner::Agents>,
+}
 
 #[cfg(feature = "mcp")]
 fn mcp_runtime() -> Result<&'static tokio::runtime::Runtime, String> {
@@ -802,11 +871,32 @@ impl ferris_idea_host::McpBridge for ServeMcp {
         use ferris_idea_mcp::call::{Answer, call_once};
         let ws = ferris_idea_core::Workspace::open(root).map_err(|e| e.to_string())?;
         keep_agent_host(ws.root());
-        let server = mcp_server(ws);
+        let server = mcp_server(ws).for_person();
         match mcp_runtime()?.block_on(call_once(server, tool, arguments))? {
             Answer::Ok(v) => Ok(v),
             Answer::ToolError(m) => Err(m),
         }
+    }
+
+    /// In a workspace: open documents change on the server (`SPEC-0386` behaviour 65).
+    fn call_editing(
+        &self,
+        root: &std::path::Path,
+        caller: &str,
+        tool: &str,
+        arguments: serde_json::Value,
+        editors: ferris_idea_host::mirror::Editors,
+    ) -> Result<serde_json::Value, String> {
+        let agents = self.agents.as_ref().map(|a| a.of(&editors));
+        let editors = std::sync::Arc::new(inner::ServersEditors(editors));
+        let with = |server: ferris_idea_mcp::IdeServer| {
+            let server = server.with_editors(editors);
+            match agents {
+                Some(agents) => server.with_agents_outside(std::sync::Arc::new(agents)),
+                None => server,
+            }
+        };
+        call_as_peer(root, caller, tool, arguments, with)
     }
 
     /// As the MCP client `caller` (`SPEC-0324` v9 behaviour 9b): a device's agents are its own.
@@ -817,21 +907,7 @@ impl ferris_idea_host::McpBridge for ServeMcp {
         tool: &str,
         arguments: serde_json::Value,
     ) -> Result<serde_json::Value, String> {
-        use ferris_idea_mcp::call::{Answer, call_response_as, interpret};
-        let ws = ferris_idea_core::Workspace::open(root).map_err(|e| e.to_string())?;
-        keep_agent_host(ws.root());
-        let server = mcp_server(ws);
-        let response = mcp_runtime()?.block_on(call_response_as(
-            server,
-            caller,
-            env!("CARGO_PKG_VERSION"),
-            tool,
-            arguments,
-        ))?;
-        match interpret(&response) {
-            Answer::Ok(v) => Ok(v),
-            Answer::ToolError(m) => Err(m),
-        }
+        call_as_peer(root, caller, tool, arguments, |server| server)
     }
 
     /// A device's answer to a hosted agent's request (`SPEC-0324` v11 behaviour 9c).
@@ -846,7 +922,10 @@ impl ferris_idea_host::McpBridge for ServeMcp {
     ) -> Result<serde_json::Value, String> {
         let ws = ferris_idea_core::Workspace::open(root).map_err(|e| e.to_string())?;
         keep_agent_host(ws.root());
-        let server = mcp_server(ws);
+        let mut server = mcp_server(ws);
+        if self.agents.is_some() {
+            server = server.with_agents_granted();
+        }
         mcp_runtime()?.block_on(server.answer_for_device(caller, id, request, seen, approve))
     }
 
@@ -888,6 +967,28 @@ fn mcp_server(ws: ferris_idea_core::Workspace) -> ferris_idea_mcp::IdeServer {
     }
 }
 
+/// Calls `tool` as the peer `caller`, on the server `with` makes of its own.
+#[cfg(feature = "mcp")]
+fn call_as_peer(
+    root: &std::path::Path,
+    caller: &str,
+    tool: &str,
+    arguments: serde_json::Value,
+    with: impl FnOnce(ferris_idea_mcp::IdeServer) -> ferris_idea_mcp::IdeServer,
+) -> Result<serde_json::Value, String> {
+    use ferris_idea_mcp::call::{Answer, call_response_as, interpret};
+    let ws = ferris_idea_core::Workspace::open(root).map_err(|e| e.to_string())?;
+    keep_agent_host(ws.root());
+    let server = with(mcp_server(ws).for_peer(caller));
+    let version = env!("CARGO_PKG_VERSION");
+    let response =
+        mcp_runtime()?.block_on(call_response_as(server, caller, version, tool, arguments))?;
+    match interpret(&response) {
+        Answer::Ok(v) => Ok(v),
+        Answer::ToolError(m) => Err(m),
+    }
+}
+
 /// Keeps the agent host of `root` for the life of this process (`SPEC-0324` v9 behaviour 9b): a
 /// host stops its agents with its last holder, and each call's MCP server is dropped when the call
 /// returns, so without this an agent a device started would end with the call that started it.
@@ -924,7 +1025,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
         let caller = "device:ab12:phone";
-        let _ = ServeMcp.call_as(
+        let _ = ServeMcp::default().call_as(
             &root,
             caller,
             "create_file",
@@ -938,6 +1039,78 @@ mod tests {
         let identity = ferris_idea_core::agent_control::client_identity(caller);
         assert_eq!(identity, "mcp:device-ab12-phone");
         assert!(log.contains(&format!("\"caller\":\"{identity}\"")), "{log}");
+    }
+
+    /// SPEC-0324 v12 AK-29: over the bridge that `serve` gives its devices (`--pair`, `--wss`), an
+    /// agent is its device's, in every later call; the backend's own user steers it too. In a
+    /// process of its own, because the settings folder comes from the environment.
+    #[cfg(all(feature = "mcp", unix))]
+    #[test]
+    fn v12_an_agent_belongs_to_its_device_and_the_owner_steers_all() {
+        use ferris_idea_core::{GRANT_FILE, Grant, add_grant, agent_host};
+        use ferris_idea_host::McpBridge;
+        use serde_json::json;
+        const ME: &str = "tests::v12_an_agent_belongs_to_its_device_and_the_owner_steers_all";
+        const INSIDE: &str = "FERRIS_IDEA_TEST_AGENT_OWNER";
+        let Some(dir) = std::env::var_os(INSIDE) else {
+            let dir = tempfile::tempdir().unwrap();
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", ME, "--nocapture"])
+                .env(INSIDE, dir.path())
+                .env("FERRIS_IDEA_CONFIG_DIR", dir.path().join("settings"))
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&out.stdout);
+            assert!(
+                out.status.success() && said.contains("1 passed"),
+                "{said}{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            return;
+        };
+        if let Err(why) = agent_host::sandbox_ready() {
+            if cfg!(target_os = "macos") {
+                panic!("macOS always has a sandbox: {why}");
+            }
+            eprintln!("no agent is started here: {why}");
+            return;
+        }
+        let dir = PathBuf::from(dir).canonicalize().unwrap();
+        let (root, settings) = (dir.join("project"), dir.join("settings"));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&settings).unwrap();
+        let grants = settings.join(GRANT_FILE);
+        add_grant(&grants, &root, Grant::Agents).unwrap();
+        std::fs::write(
+            agent_host::host_file(&grants),
+            "[[agent]]\nid = \"fake\"\ncommand = \"/bin/sh\"\nargs = [\"-c\", \"cat >/dev/null\"]\n",
+        )
+        .unwrap();
+        let (phone, tablet) = ("device:aa11:Phone", "device:bb22:Tablet");
+        let started = ServeMcp::default()
+            .call_as(
+                &root,
+                phone,
+                "agent_host_start",
+                json!({"agent": "fake", "dry_run": false, "wait_seconds": 0}),
+            )
+            .unwrap();
+        let id = json!({"id": started["hosted"]["id"]});
+        let read =
+            |who: &str| ServeMcp::default().call_as(&root, who, "agent_host_read", id.clone());
+        let e = read(tablet).unwrap_err();
+        assert!(e.contains("is conducted by"), "{e}");
+        let e = ServeMcp::default()
+            .answer_agent(&root, tablet, id["id"].as_str().unwrap(), 1, "x", false)
+            .unwrap_err();
+        assert!(e.contains("is conducted by"), "{e}");
+        read("device:aa11:Phone, again").unwrap();
+        ServeMcp::default()
+            .call(&root, "agent_host_read", id.clone())
+            .expect("the backend's own user");
+        ServeMcp::default()
+            .call_as(&root, tablet, "agent_host_stop", id.clone())
+            .expect("every device stops it");
     }
 
     /// SPEC-0324 v8 AK-20: a device call is checked against the registry's contract, by tool name

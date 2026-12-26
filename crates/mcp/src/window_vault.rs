@@ -10,6 +10,10 @@ use std::sync::{Arc, Mutex};
 
 use ferris_idea_vault::git_auth::{GitCredential, GitRemote};
 use ferris_idea_vault::git_credential::Helper;
+use ferris_idea_vault::ssh_key::SshRemote;
+
+/// The vault's rule for entry names, for the window that makes one.
+pub use ferris_idea_vault::is_entry_name;
 use ferris_idea_vault::{
     Agent, AuditRecord, EntryMeta, KeyStore, Kind, NewEntry, Scope, Use, UseRequest, Vault,
 };
@@ -28,6 +32,15 @@ pub const CLAUDE_DESTINATION: &str = "the Claude Agent in its sandbox";
 
 /// The approval the audit log names for it: the person assigned the entry and started the agent.
 pub const CLAUDE_APPROVAL: &str = "window: assigned to the Claude Agent";
+
+/// The remote of `url` for a Git command that takes a vault value, or why it takes none: no private
+/// channel, no such address, or on Windows no OpenSSH client with a post-quantum key exchange that only
+/// administrators can change (`SPEC-0353` v13 behaviours 12g and 12h). Before anybody is asked.
+pub fn vault_remote(url: &str) -> Result<GitRemote, ferris_idea_vault::VaultError> {
+    GitRemote::from_url(url, &|program| {
+        ferris_idea_remote::SshCommand::check_client(program).map_err(|e| e.to_string())
+    })
+}
 
 /// The vault as the window's Git actions use it; the person's answers live in memory for the
 /// life of the process (behaviours 9 and 11).
@@ -247,8 +260,11 @@ impl CredentialSource for WindowVault {
         if !self.vault.exists() {
             return None;
         }
-        let remote = GitRemote::from_url(url).ok()?;
-        let destination = remote.destination();
+        let destination = if SshRemote::is_ssh(url) {
+            SshRemote::from_url(url).ok()?.destination()
+        } else {
+            vault_remote(url).ok()?.destination()
+        };
         let request = Self::request(project, &destination);
         let now = crate::unix_time();
         let mut fitting = self.vault.list().ok()?.into_iter().filter(|m| {
@@ -271,12 +287,15 @@ impl CredentialSource for WindowVault {
             Some(Some(until)) => now >= *until,
             None => true,
         };
+        // Nobody is asked for a use that cannot happen; the window says why (v13 behaviour 12h).
+        let refused = vault_remote(url).err().map(|e| e.to_string());
         Some(CredentialOffer {
             handle: meta.handle,
             name: meta.name,
             url: url.to_owned(),
             destination,
-            ask,
+            ask: ask && refused.is_none(),
+            refused,
         })
     }
 
@@ -287,7 +306,7 @@ impl CredentialSource for WindowVault {
         answer: CredentialAnswer,
         action: &str,
     ) -> Result<Option<CredentialLease>, String> {
-        let remote = GitRemote::from_url(&offer.url).map_err(|e| e.to_string())?;
+        let remote = vault_remote(&offer.url).map_err(|e| e.to_string())?;
         let request = Self::request(project, &remote.destination());
         let now = crate::unix_time();
         let meta = self.vault.entry(&offer.handle).map_err(|e| e.to_string())?;

@@ -74,7 +74,7 @@ fn record(settings: &std::path::Path, root: &std::path::Path) -> (String, String
 
 fn draw(cx: &mut VisualTestContext) {
     cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
 }
 
 fn tree(cx: &mut VisualTestContext) -> Vec<ferris_idea_uidriver::tree::UiNode> {

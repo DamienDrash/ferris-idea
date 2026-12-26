@@ -12,6 +12,12 @@ The CI sets `FERRIS_IDEA_REQUIRE_TOOLS=1`. A live test whose tool is missing the
 `required tool missing: …` instead of returning early as skipped. A gap shows as a red run, not as
 a green run that tested less.
 
+Node.js has a variable of its own, because the short check before a merge provides Node but not the
+language servers and adapters: with `FERRIS_IDEA_REQUIRE_NODE=1` a test that needs only Node (the
+scripts of the web page, the Node project model, npm scripts, TypeScript files) fails with
+`required tool missing: node`. Without either variable, on a developer's machine, such a test ends
+early and says `skipped: …`.
+
 The tests whose tool the CI does not provide are left out by name in a skip list kept with the
 build server's scripts, each with the tool it needs. Installing a tool means removing its lines
 there. The CI log still names live tests that skipped for another reason (`skipped-live=N`, read
@@ -38,6 +44,7 @@ against the checksum its source publishes, except where noted.
 | ruff, black, python-lsp-server, pytest | 0.17.4, 25.9.0, 1.13.1, 8.4.2 | Python |
 | pyright | 1.1.414 | Python |
 | typescript, typescript-language-server | 5.6.3, 5.3.0 | JavaScript and TypeScript |
+| Node.js | 22.20.0 | The web page's scripts, Node projects, the npm-based servers |
 | js-debug | 1.140.1 | JavaScript debugging |
 | intelephense | 1.12.6 | PHP |
 | @vue/language-server | 2.2.0 | Vue |

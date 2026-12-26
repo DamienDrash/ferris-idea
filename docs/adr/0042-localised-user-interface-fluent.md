@@ -1,12 +1,14 @@
 # ADR-0042: Message format and library for the localised user interface
 
-- **Status:** accepted · **Version:** 1 · **Date:** 2026-12-06 · the Project Owner asked for a
+- **Status:** accepted · **Version:** 2 · **Date:** 2026-12-26 (v2: amendment on own languages, at
+  the end; it changes decision 3) · 2026-12-06 (v1) · the Project Owner asked for a
   localised user interface with German, Bulgarian and Simplified Chinese first on 2026-12-04, then
   Italian, Spanish, Russian, French, Turkish and Arabic; decided under the wave 2 authority
 - **Related:** [SPEC-0369](../specifications/SPEC-0369-localised-user-interface.md),
   [ADR-0003](0003-ui-toolkit.md) (GPUI), [ADR-0007](0007-no-restrictions.md) (no telemetry),
   [ADR-0009](0009-look-and-feel.md), [ADR-0035](0035-tool-registry-and-number-reservations.md)
-  (shared lists), `deny.toml`
+  (shared lists), [ADR-0021](0021-ferris-idea-file-formats.md) (file formats),
+  [ADR-0031](0031-project-files-never-grant-agents.md) (project files never grant), `deny.toml`
 
 ## Context
 
@@ -67,3 +69,48 @@ without touching code. GPUI has no localisation of its own.
   labels run in English, which is the language of every process that does not choose one.
 - Should Fluent's crates stop being maintained, the message files stay valid input for any other
   Fluent implementation, and the crate's API hides the library from the views.
+
+## Amendment 2026-12-26: own languages are read from the person's settings folder
+
+**Why.** Decision 3 reads no message file at run time, so that a damaged or planted file cannot change
+a label. On 2026-12-26 the Project Owner asked that a person can import languages of their own and
+change existing ones. That needs a file read at run time. The danger behind decision 3 stays real: a
+label that lies ("Cancel" on the button that allows) turns the person against themselves. So the
+decision is opened for one place and one kind of text, not dropped.
+
+**What changes**
+
+1. The bundled languages stay embedded and are never read from disk. In addition the program reads
+   the person's own languages: `languages/*.ftl` in the settings folder, owner-only, bounded and
+   checked at every reading (SPEC-0369 behaviours 25 and 32).
+2. **Only the person in the window** puts a file there: never a project, a workspace, a plugin, a
+   host, an exchange file or an agent through MCP or the UI driver. A file that changed without the
+   window is not used until the person confirms it.
+3. **Texts about security stay embedded:** a message in a file marked as protected is never taken from
+   an own language. The type of the text, a check script and a window test with a hostile language
+   keep the list complete.
+4. **A fixed way back:** a shortcut that cannot be rebound, a menu entry and a start option.
+5. **File form:** Fluent as it is, one file per own language, its head in comments. ADR-0021 asks for
+   TOML with an envelope for files people share; it leaves formats owned by other tools as they are,
+   and Fluent is one: translation tools read `.ftl`, and TOML around Fluent texts would mean two
+   syntaxes with two sets of escapes in every line. An extension of its own would also bring the
+   general import of exchange files, which opens by double click and through MCP. That is what rule 2
+   forbids.
+6. The checks (`problems`, exact placeables) move from tests into the crate's code, because they now
+   judge files nobody reviewed. The parser is recursive, so nesting is counted before it runs.
+
+**Considered and rejected**
+
+| Option | Why not |
+|---|---|
+| Keep decision 3; own languages only through a pull request | does not give what was ordered |
+| Watch the file and reload it when it changes | any program that can write the file changes the window's words unseen |
+| A folder per language as in the repository | several files to move, check and confirm for one thing |
+| All texts may be changed, with a warning at import | the warning is read once, the trust question months later |
+| Signed languages from a catalogue | no publisher, no review and no need yet |
+| A right that lets agents change texts | the person judges agents by these texts |
+
+**Consequences.** A person cannot reword a security question; the program says so where it happens. A
+program that runs with the person's rights can still write both the file and its recorded digest; the
+limits, the protected texts and the way back hold against it, the confirmation does not. Every new
+question about security needs its messages in a protected file.

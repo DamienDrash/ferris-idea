@@ -102,7 +102,7 @@ fn an_untouched_database_tree_selects_nothing(cx: &mut TestAppContext) {
         assert!(v.quick_doc().is_none());
     });
     // Delete and F4 without a selection do nothing.
-    cx.update(|window, cx| window.focus(&db.read(cx).focus()));
+    cx.update(|window, cx| window.focus(&db.read(cx).focus(), cx));
     cx.simulate_keystrokes("delete");
     assert_eq!(
         db.read_with(cx, |v, _| v.removing().map(str::to_owned)),

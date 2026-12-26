@@ -1,0 +1,76 @@
+Subject: Change 15: the app of a test ends with the test
+
+The test macro of gpui 0.2.2 called `TestAppContext::quit`, which ran the functions kept with
+`on_quit` and closed the test's windows. The macro of 0.3.0 calls `App::quit`, which does nothing
+on the test platform, so a context made with `VisualTestContext::into_mut` or `add_window_view` is
+never given back: its windows, with everything they hold (open documents, threads, language
+servers), live on beside the tests that follow in the process. The context the macro made now does
+that work when it is dropped. Only test builds have the code.
+
+Modifies files of gpui 0.3.0 (Apache-2.0, Zed Industries); this header and the comments
+"Ferris IDEA change" in the code are the notice of section 4(b) of the licence.
+
+diff --git a/gpui/src/app/test_context.rs b/gpui/src/app/test_context.rs
+--- a/gpui/src/app/test_context.rs
++++ b/gpui/src/app/test_context.rs
+@@ -43,9 +43,39 @@
+     test_platform: Rc<TestPlatform>,
+     text_system: Arc<TextSystem>,
+     fn_name: Option<&'static str>,
+-    on_quit: Rc<RefCell<Vec<Box<dyn FnOnce() + 'static>>>>,
++    on_quit: OnQuit,
+     #[doc(hidden)]
+     pub app: Rc<AppCell>,
++    _end_of_test: EndOfTest,
++}
++
++/// Ferris IDEA change (FERRIS_IDEA.md, change 15): ends the test's app with the context the test was
++/// given, as `TestAppContext::quit` did when the test macro of gpui 0.2.2 called it. A clone ends
++/// nothing.
++struct EndOfTest(Option<(TestDispatcher, OnQuit, Rc<AppCell>)>);
++
++type OnQuit = Rc<RefCell<Vec<Box<dyn FnOnce() + 'static>>>>;
++
++impl Clone for EndOfTest {
++    fn clone(&self) -> Self {
++        Self(None)
++    }
++}
++
++impl Drop for EndOfTest {
++    fn drop(&mut self) {
++        let Some((dispatcher, on_quit, app)) = self.0.take() else {
++            return;
++        };
++        // A failed test unwinds here; it ends as it does in the published crate.
++        if std::thread::panicking() {
++            return;
++        }
++        let on_quit = std::mem::take(&mut *on_quit.borrow_mut());
++        on_quit.into_iter().for_each(|f| f());
++        app.borrow_mut().shutdown();
++        dispatcher.run_until_parked();
++    }
+ }
+ 
+ impl AppContext for TestAppContext {
+@@ -194,8 +224,10 @@
+ 
+         let app = App::new_app(platform.clone(), asset_source, http_client);
+         app.borrow_mut().mode = GpuiMode::test();
++        let on_quit = OnQuit::default();
+ 
+         Self {
++            _end_of_test: EndOfTest(Some((dispatcher.clone(), on_quit.clone(), app.clone()))),
+             app,
+             background_executor,
+             foreground_executor,
+@@ -203,7 +235,7 @@
+             test_platform: platform,
+             text_system,
+             fn_name,
+-            on_quit: Rc::new(RefCell::new(Vec::default())),
++            on_quit,
+         }
+     }
+ 

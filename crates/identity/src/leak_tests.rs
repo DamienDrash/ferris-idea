@@ -135,7 +135,7 @@ fn no_secret_leaves_a_whole_run() {
         log.append(r, NOW).unwrap();
     }
     secrets.extend(forms(keys.kek(1).unwrap().as_ref()));
-    at_rest::rotate(&keys, dir.path()).unwrap();
+    at_rest::rotate(&keys, dir.path(), &[]).unwrap();
     secrets.extend(forms(keys.kek(2).unwrap().as_ref()));
     log.anchor().unwrap();
 

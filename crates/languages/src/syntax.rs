@@ -1426,14 +1426,27 @@ impl SyntaxDocument {
         out
     }
 
+    /// Byte offset of the char `chars` of the text; `None` past its end.
+    pub fn byte_of_char(&self, chars: usize) -> Option<usize> {
+        byte_of(&self.text, chars)
+    }
+
     /// The definitions whose whole node contains byte `offset`, outermost first (`SPEC-0061` v3
     /// behaviour 5a: the symbol path of the breadcrumbs); empty without a tags query.
     pub fn definitions_around(&self, offset: usize) -> Vec<Definition> {
+        // Only what touches the place is matched: the status bar asks after every caret movement,
+        // and matching a whole file of 100,000 lines takes 150 ms.
+        self.definitions_containing(offset, offset.saturating_sub(1)..offset + 1)
+    }
+
+    /// The definitions around byte `offset` among the matches that touch `searched`.
+    fn definitions_containing(&self, offset: usize, searched: Range<usize>) -> Vec<Definition> {
         let Some(query) = tags_query(self.language, self.tsx) else {
             return Vec::new();
         };
         let names = query.capture_names();
         let mut cursor = QueryCursor::new();
+        cursor.set_byte_range(searched);
         let mut found: Vec<(usize, usize, Definition)> = Vec::new();
         let mut matches = cursor.matches(query, self.tree.root_node(), self.text.as_bytes());
         while let Some(m) = matches.next() {
@@ -3066,6 +3079,99 @@ mod tests {
         assert_eq!(around(LanguageId::Rust, rs, "let a"), ["function:main"]);
         let json = SyntaxDocument::new(LanguageId::Json, false, "{\"a\": 1}").unwrap();
         assert!(json.definitions_around(2).is_empty(), "no tags query");
+    }
+
+    #[test]
+    fn definitions_around_are_those_of_the_whole_file() {
+        let samples = [
+            (
+                LanguageId::Java,
+                "package a;\n\n/** Doc. */\n@Deprecated\npublic class A extends B {\n    int n;\n    // c\n    void m(int q) { call(q); }\n    interface I { void k(); }\n}\nclass Z {}\n",
+            ),
+            (
+                LanguageId::Rust,
+                "/// Doc.\n#[derive(Debug)]\nstruct S { a: u8 }\nmod m {\n    impl super::S {\n        // c\n        fn f(&self) { g(); }\n    }\n    macro_rules! x { () => {} }\n}\ntrait T { fn t(); }\n",
+            ),
+            (
+                LanguageId::Python,
+                "# c\nX = 1\nclass A:\n    @prop\n    def run(self):\n        def inner(): pass\n        return inner()\n",
+            ),
+            (
+                LanguageId::JavaScript,
+                "// Doc.\nclass A {\n  /** m */\n  m() { return 1 }\n}\nconst f = () => { g() }\nvar o = { k: function () {} }\nfunction h() { function i() {} }\n",
+            ),
+            (
+                LanguageId::TypeScript,
+                "interface I { a(): void }\nabstract class A { abstract b(): void; c() {} }\nnamespace N { export function d() {} }\nconst f = () => 1\n",
+            ),
+            (
+                LanguageId::Go,
+                "package p\n\n// Doc.\n// More.\nfunc F() { g() }\n\ntype T struct{ a int }\n\n// m\nfunc (t T) M() {}\n",
+            ),
+            (
+                LanguageId::C,
+                "struct S { int a; };\ntypedef int t;\nint f(void) { return g(); }\nenum E { A };\n",
+            ),
+            (
+                LanguageId::Cpp,
+                "class A { public: void m() {} };\nstruct S { int a; };\nvoid A::n() { m(); }\n",
+            ),
+            (
+                LanguageId::Swift,
+                "class A {\n  var x = 1\n  func m() { g() }\n  init() {}\n}\nprotocol P { func q() }\n",
+            ),
+            (
+                LanguageId::Lua,
+                "local function f() return g() end\nfunction M.a() end\nfunction M:b() end\nlocal t = { k = function() end }\n",
+            ),
+            (
+                LanguageId::R,
+                "f <- function(x) {\n  g <- function() 1\n  g()\n}\n",
+            ),
+        ];
+        for (language, text) in samples {
+            let doc = SyntaxDocument::new(language, false, text).unwrap();
+            let mut found = 0;
+            for offset in 0..=text.len() {
+                let around = doc.definitions_around(offset);
+                found += around.len();
+                assert_eq!(
+                    around,
+                    doc.definitions_containing(offset, 0..usize::MAX),
+                    "{language:?} at {offset}"
+                );
+            }
+            assert!(found > 0, "{language:?} has definitions");
+        }
+    }
+
+    /// The breadcrumbs are looked up for each caret movement, in the frame that shows it
+    /// (`SPEC-0260`): the time must not grow with the file. Both lookups run here, so a slow
+    /// computer slows both.
+    #[cfg(unix)]
+    #[test]
+    fn definitions_around_do_not_search_the_whole_file() {
+        let text: String = (0..4_000)
+            .map(|i| format!("fn f{i}(v: u64) -> u64 {{\n    v + {i}\n}}\n"))
+            .collect();
+        let doc = SyntaxDocument::new(LanguageId::Rust, false, &text).unwrap();
+        let at = text.find("v + 2000").unwrap();
+        let time = |searched: fn(&SyntaxDocument, usize) -> Vec<Definition>| {
+            (0..5)
+                .map(|_| {
+                    let start = ferris_idea_core::thread_cpu::used().unwrap();
+                    assert_eq!(searched(&doc, at)[0].name, "f2000");
+                    ferris_idea_core::thread_cpu::used().unwrap() - start
+                })
+                .min()
+                .unwrap()
+        };
+        let all = time(|d, at| d.definitions_containing(at, 0..usize::MAX));
+        let near = time(|d, at| d.definitions_around(at));
+        assert!(
+            near * 10 < all,
+            "{near:?} against {all:?} for the whole file"
+        );
     }
 
     // SPEC-0292 v4 AK-8.

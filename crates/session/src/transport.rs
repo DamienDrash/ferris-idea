@@ -88,6 +88,13 @@ impl Outbox {
         self.cv.notify_all();
     }
 
+    /// Waits up to `limit` until everything is written after [`Outbox::finish`], or the connection is
+    /// closed otherwise.
+    pub fn wait_closed(&self, limit: Duration) {
+        let q = self.lock();
+        drop(self.cv.wait_timeout_while(q, limit, |q| !q.closed));
+    }
+
     /// Whether the connection is closed.
     pub fn is_closed(&self) -> bool {
         self.lock().closed
@@ -106,6 +113,7 @@ impl Outbox {
             }
             if q.finishing {
                 q.closed = true;
+                self.cv.notify_all();
                 return None;
             }
             q = self.cv.wait(q).unwrap_or_else(|e| e.into_inner());
@@ -193,13 +201,13 @@ impl Credits {
         }
     }
 
-    /// The stream ended.
-    pub fn remove(&self, stream: u32) {
-        self.map
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&stream);
+    /// The stream ended; a sender waiting for its credit stops at once. Whether it was open.
+    pub fn remove(&self, stream: u32) -> bool {
+        let mut map = self.map.lock().unwrap_or_else(|e| e.into_inner());
+        let open = map.remove(&stream).is_some();
+        drop(map);
         self.cv.notify_all();
+        open
     }
 
     /// The connection is gone: every stream ends, and senders waiting for credit stop at once.

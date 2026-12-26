@@ -490,7 +490,7 @@ fn run(
     timeout: Duration,
     on_piece: &mut dyn FnMut(&str) -> bool,
 ) -> Result<String, AiError> {
-    let mut command = Command::new(program);
+    let mut command = ferris_idea_core::program_path::command(program, dir);
     if cli == Cli::Claude {
         // Only the allowlist, so no key displaces the person's sign-in (`SPEC-0368` S2).
         command
@@ -501,7 +501,6 @@ fn run(
     }
     let mut child = command
         .args(cli.args(model, system, prompt))
-        .current_dir(dir)
         .stdin(if cli.prompt_on_stdin() {
             Stdio::piped()
         } else {

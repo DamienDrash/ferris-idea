@@ -268,6 +268,47 @@ fn refresh_sees_other_holders() {
     assert!(b.revisions("f.txt").len() <= COMPACT_AT);
 }
 
+/// SPEC-0044 AK-8: a holder sees that the log was rewritten where the file's number does not say so
+/// (Windows; a number used again elsewhere), and its own compaction then keeps what others recorded.
+#[test]
+fn a_rewritten_log_of_the_same_file_number_is_read_again() {
+    let d = Dir::new("same-number");
+    let mut a = LocalHistory::open(d.root()).unwrap();
+    for n in 0..COMPACT_AT as u64 {
+        d.write("f.txt", &format!("round {n}"));
+        a.record_at("f.txt", 10 + n).unwrap();
+        if n == 500 {
+            d.write("other.txt", "kept");
+            a.record_at("other.txt", 10 + n).unwrap();
+        }
+    }
+    let mut b = LocalHistory::open(d.root()).unwrap();
+    let log = d.root().join(HISTORY_DIR).join("revisions.jsonl");
+    let first = d.root().join(HISTORY_DIR).join("first");
+    std::fs::hard_link(&log, &first).unwrap();
+    // The compaction, then enough entries that the log is longer than what `b` has read.
+    for n in 0..COMPACT_AT as u64 / 4 {
+        d.write("f.txt", &format!("later {n}"));
+        a.record_at("f.txt", 5000 + n).unwrap();
+    }
+    d.write("long.txt", "x");
+    let label = "x".repeat(40_000);
+    a.put_label_at(Some("long.txt"), &label, 9000).unwrap();
+    // The new contents under the old file number.
+    std::fs::write(&first, std::fs::read(&log).unwrap()).unwrap();
+    std::fs::rename(&first, &log).unwrap();
+
+    b.refresh().unwrap();
+    for path in ["f.txt", "other.txt", "long.txt"] {
+        assert_eq!(b.revisions(path), a.revisions(path), "{path}");
+    }
+    let before = a.revisions("f.txt");
+    b.prune_at(Duration::from_secs(3600), 9000).unwrap();
+    let kept = LocalHistory::open(d.root()).unwrap().revisions("f.txt");
+    assert_eq!(kept, before[..kept.len()]);
+    assert_eq!(kept.len(), before.len().min(MAX_REVISIONS_PER_FILE));
+}
+
 /// `SPEC-0317/AK-43`: a damaged log names a file outside the history; it is not read.
 #[test]
 fn an_entry_names_only_stored_contents() {

@@ -318,9 +318,7 @@ impl SettingsView {
                 .gap_2()
                 .px_2()
                 .rounded(px(4.))
-                .when(selected, |d| {
-                    d.bg(c(p.tree_selection_inactive)).child(self.row_in_view())
-                })
+                .when(selected, |d| d.child(self.row_in_view()))
                 .cursor_pointer()
                 .relative()
                 .semantics(
@@ -362,6 +360,7 @@ impl SettingsView {
                     .name(item_label(item))
                     .test_id(id.clone())
                     .checked(item == now)
+                    .announced(i == self.ai_list_cursor)
                     .enabled(blocked.is_none())
                     .action(AxAction::Click)
                     // The Anthropic API key item switches how Claude connects: the person's call.
@@ -390,7 +389,7 @@ impl SettingsView {
                         .child(if item == now { "✓" } else { " " })
                         .child(item_label(item))
                         .when_some(blocked, |d, reason| {
-                            d.child(div().text_xs().text_color(c(p.ui_dim)).child(reason))
+                            d.child(div().text_xs().text_color(c(p.ui_muted)).child(reason))
                         })
                         .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
                             cx.stop_propagation();
@@ -430,7 +429,7 @@ impl SettingsView {
             div()
                 .ml(px(88.))
                 .text_xs()
-                .text_color(c(p.ui_dim))
+                .text_color(c(p.ui_muted))
                 .relative()
                 .semantics(Semantics::new(Role::Label).name(text.clone()).test_id(id))
                 .child(text)
@@ -500,9 +499,7 @@ impl SettingsView {
                 .gap_2()
                 .px_2()
                 .rounded(px(4.))
-                .when(selected, |d| {
-                    d.bg(c(p.tree_selection_inactive)).child(self.row_in_view())
-                })
+                .when(selected, |d| d.child(self.row_in_view()))
                 .cursor_pointer()
                 .relative()
                 .semantics(
@@ -522,7 +519,7 @@ impl SettingsView {
                 .child(
                     div()
                         .text_xs()
-                        .text_color(c(p.ui_dim))
+                        .text_color(c(p.ui_muted))
                         .child("OpenAI-compatible API"),
                 )
                 .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {

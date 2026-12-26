@@ -362,7 +362,7 @@ fn ak5_widening_applies_live_and_narrowing_ends_the_session() {
     // A widening reaches the live session without a reconnect.
     assert!(
         serve_store(&h)
-            .set_rights(&fp, &["view".into(), "edit".into(), "run".into()])
+            .set_rights(&fp, &["view".into(), "edit".into(), "run".into()], "test")
             .unwrap()
     );
     assert!(wait(Duration::from_secs(3), || {
@@ -375,7 +375,9 @@ fn ak5_widening_applies_live_and_narrowing_ends_the_session() {
     assert!(s.connected());
 
     // A narrowing ends it within a second.
-    serve_store(&h).set_rights(&fp, &["view".into()]).unwrap();
+    serve_store(&h)
+        .set_rights(&fp, &["view".into()], "test")
+        .unwrap();
     let t0 = Instant::now();
     assert!(wait(Duration::from_secs(3), || !s.connected()));
     assert!(

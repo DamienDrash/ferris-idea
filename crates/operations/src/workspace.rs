@@ -9,13 +9,15 @@ use crate::{
     activity::{Activity, IdleClock, SuspendReason},
     budget::{BudgetEvent, BudgetRefusal, Meter, Sample},
     org::{Budgets, Role},
-    running::{self, Entry},
+    running::{self, AgentEntry, Entry, Running},
     selfhost::SelfHostConfig,
     start_checks::{Checks, Refusal},
 };
 
+mod agents;
 mod limits;
 
+pub use agents::{AgentAsk, AgentRefusal};
 pub use limits::{Action, Sign};
 
 /// The longest gap charged at once: a workspace's first process ends it after at most 72 hours.
@@ -31,9 +33,11 @@ pub struct Limits {
     vcpus: u64,
     memory_mib: u64,
     max_running: u64,
+    max_agents: u64,
     idle_minutes: u64,
     max_hours: u64,
     budgets: Budgets,
+    engine: String,
 }
 
 impl From<&SelfHostConfig> for Limits {
@@ -43,9 +47,11 @@ impl From<&SelfHostConfig> for Limits {
             vcpus: c.vcpus,
             memory_mib: c.memory_mib,
             max_running: c.max_running,
+            max_agents: c.max_agents,
             idle_minutes: c.idle_minutes,
             max_hours: c.max_hours,
             budgets: c.organisation.budgets,
+            engine: c.engine.display().to_string(),
         }
     }
 }
@@ -65,10 +71,15 @@ pub enum Cause {
     Person(String),
     /// It runs another build than the server (behaviour 72).
     Upgrade,
-    /// It failed the check after a restart of the server (behaviour 71).
+    /// Its network, gateway or container is not as its start made it (behaviour 71, SPEC-0387
+    /// behaviour 37).
     Unsound,
     /// Its backend crashed the third time within 10 minutes.
     Crashes,
+    /// The server serves its project no longer.
+    Unserved,
+    /// Less than [`crate::start_checks::MIN_FREE_BYTES`] is known to be free (behaviour 74).
+    Disk,
     /// The server shuts down.
     Shutdown,
 }
@@ -136,15 +147,17 @@ pub struct Workspaces {
     cleared: bool,
     damaged: Option<String>,
     projects: BTreeMap<String, (State, Option<Live>)>,
+    /// The agents whose container exists or may exist.
+    agents: Vec<AgentEntry>,
 }
 
 impl Workspaces {
     /// Reads the list `usage/running.json` at the server's start (behaviour 71): a workspace of this
     /// `build` is to be checked, one of another to be stopped. None starts before [`Self::cleared`].
     pub fn open(file: PathBuf, limits: Limits, build: &str, now: u64) -> Self {
-        let (entries, damaged) = match running::load(&file, now) {
-            Ok(entries) => (entries, None),
-            Err(why) => (Vec::new(), Some(why)),
+        let (listed, damaged) = match running::load(&file, now) {
+            Ok(listed) => (listed, None),
+            Err(why) => (Running::default(), Some(why)),
         };
         let project = |entry: Entry| {
             let state = if entry.build == build {
@@ -158,7 +171,8 @@ impl Workspaces {
             )
         };
         Self {
-            projects: entries.into_iter().map(project).collect(),
+            projects: listed.workspaces.into_iter().map(project).collect(),
+            agents: listed.agents,
             file,
             build: build.into(),
             limits,
@@ -171,6 +185,13 @@ impl Workspaces {
     /// every container with the server's label and says that its last use was not charged.
     pub fn damaged(&self) -> Option<&str> {
         self.damaged.as_deref()
+    }
+
+    /// The engine has workspaces that the list does not name, so nobody knows what else it has: until
+    /// [`Self::cleared`] any project may still run.
+    pub fn unlisted(&mut self) {
+        self.damaged
+            .get_or_insert("does not name all of them".into());
     }
 
     /// Every container, gateway and network with the server's label that is not listed is removed.
@@ -186,17 +207,35 @@ impl Workspaces {
         found.map_or(State::Stopped, |(state, _)| state.clone())
     }
 
+    /// Whether the engine may have a container of `project`: one is listed, or what ran is not known. Then
+    /// project code may run, whatever the state is called (behaviour 48).
+    pub fn may_be_there(&self, project: &str) -> bool {
+        self.damaged.is_some() || self.projects.get(project).is_some_and(|(_, l)| l.is_some())
+    }
+
+    /// When a running workspace ends if nothing more happens, and why (behaviour 28).
+    pub fn ends(&self, project: &str) -> Option<(SuspendReason, u64)> {
+        let (State::Running, Some(live)) = self.projects.get(project)? else {
+            return None;
+        };
+        let [idle, max] = live.clock.ends();
+        Some(if max <= idle {
+            (SuspendReason::MaxRuntime, max)
+        } else {
+            (SuspendReason::Idle, idle)
+        })
+    }
+
     /// Every workspace whose container exists or may exist.
     pub fn listed(&self) -> impl Iterator<Item = (&Entry, &State)> {
         let all = self.projects.values();
         all.filter_map(|(state, live)| Some((&live.as_ref()?.entry, state)))
     }
 
-    /// Asks for a start (behaviours 51–53). After [`Start::Make`] the workspace is in the list on
-    /// the disk. `meter` is `None` when use cannot be recorded, which refuses.
-    pub fn start(
-        &mut self,
-        ask: Ask<'_>,
+    /// What [`Workspaces::start`] would answer, by the same checks; it changes nothing (behaviour 52a).
+    pub fn would_start(
+        &self,
+        ask: &Ask<'_>,
         checks: &Checks,
         meter: Option<&mut Meter>,
         now: u64,
@@ -218,6 +257,22 @@ impl Workspaces {
             return Err(Refusal::MaxRunning(max));
         }
         checks.verdict()?;
+        Ok(Start::Make)
+    }
+
+    /// Asks for a start (behaviours 51–53). After [`Start::Make`] the workspace is in the list on
+    /// the disk. `meter` is `None` when use cannot be recorded, which refuses.
+    pub fn start(
+        &mut self,
+        ask: Ask<'_>,
+        checks: &Checks,
+        meter: Option<&mut Meter>,
+        now: u64,
+    ) -> Result<Start, Refusal> {
+        let would = self.would_start(&ask, checks, meter, now)?;
+        if !matches!(would, Start::Make) {
+            return Ok(would);
+        }
         let entry = Entry {
             id: ask.id.into(),
             project: ask.project.into(),
@@ -227,6 +282,7 @@ impl Workspaces {
             memory_mib: self.limits.memory_mib,
             started: now,
             charged: now,
+            engine: self.limits.engine.clone(),
         };
         let starting = (State::Starting, Some(self.limits.live(entry, now)));
         let before = self.projects.insert(ask.project.into(), starting);
@@ -266,6 +322,20 @@ impl Workspaces {
                 true
             }
         }
+    }
+
+    /// The disk of the data folder is nearly full, or does not say so: begins a stop of every workspace
+    /// that starts or runs and names them (behaviour 74). Whose files fill it is not known, and on a full
+    /// disk neither the audit log nor the use of any project could be written.
+    pub fn stop_for_disk(&mut self) -> Vec<String> {
+        let mut stopped = Vec::new();
+        for (project, (state, live)) in &mut self.projects {
+            if live.is_some() && matches!(state, State::Starting | State::Running) {
+                *state = State::Stopping(Cause::Disk);
+                stopped.push(project.clone());
+            }
+        }
+        stopped
     }
 
     /// `container.stop` of a person, which needs `run` too (behaviour 52).
@@ -323,7 +393,7 @@ impl Workspaces {
 
     fn save(&self) -> Result<(), String> {
         let entries: Vec<_> = self.listed().map(|(entry, _)| entry).collect();
-        running::save(&self.file, &entries)
+        running::save(&self.file, &entries, &self.agents)
     }
 }
 
@@ -345,24 +415,43 @@ impl Live {
     /// Charges the starter for the time since the last charge, in samples of at most a minute
     /// (behaviours 19, 69).
     fn charge(&mut self, meter: &mut Meter, budgets: &Budgets, now: u64) -> Vec<BudgetEvent> {
-        let mut events = Vec::new();
-        let mut at = self.entry.charged.max(now.saturating_sub(MAX_GAP));
-        while at < now {
-            let seconds = (now - at).min(60);
-            at += seconds;
-            let sample = Sample {
-                person: self.entry.starter.clone(),
-                workspace: self.entry.project.clone(),
-                vcpus: self.entry.vcpus,
-                mem_mib: self.entry.memory_mib,
-                seconds,
-                at,
-            };
-            events.extend(meter.record(budgets, &sample));
-        }
-        self.entry.charged = self.entry.charged.max(now);
-        events
+        let e = &mut self.entry;
+        let size = (e.vcpus, e.memory_mib);
+        charge(
+            &mut e.charged,
+            (&e.starter, &e.project),
+            size,
+            (meter, budgets),
+            now,
+        )
     }
+}
+
+/// Charges `person` for a container of the project from `charged` on, which is `now` afterwards.
+fn charge(
+    charged: &mut u64,
+    (person, project): (&str, &str),
+    (vcpus, mem_mib): (u64, u64),
+    (meter, budgets): (&mut Meter, &Budgets),
+    now: u64,
+) -> Vec<BudgetEvent> {
+    let mut events = Vec::new();
+    let mut at = (*charged).max(now.saturating_sub(MAX_GAP));
+    while at < now {
+        let seconds = (now - at).min(60);
+        at += seconds;
+        let sample = Sample {
+            person: person.to_owned(),
+            workspace: project.to_owned(),
+            vcpus,
+            mem_mib,
+            seconds,
+            at,
+        };
+        events.extend(meter.record(budgets, &sample));
+    }
+    *charged = (*charged).max(now);
+    events
 }
 
 #[cfg(all(test, unix))]

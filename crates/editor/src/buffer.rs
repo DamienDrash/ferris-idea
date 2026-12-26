@@ -4,8 +4,9 @@
 //! so that a caret can never land inside a multi-byte character.
 
 use std::ops::Range;
+use std::sync::OnceLock;
 
-use ropey::Rope;
+use ropey::{Rope, RopeSlice};
 
 use crate::selection::Carets;
 
@@ -144,6 +145,43 @@ pub struct TextBuffer {
     saved_state: u64,
     /// Applied edits since the last [`TextBuffer::take_changes`], when tracking is on.
     changes: Option<Vec<Edit>>,
+    /// The line breaks of the text, counted once when asked for and then kept with every edit: the
+    /// status bar asks several times per frame, and counting anew takes 3 ms in 100,000 lines.
+    breaks: OnceLock<Breaks>,
+}
+
+/// How many `\n`, `\r` and `\r\n` a text has; a `\r\n` counts in all three.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Breaks {
+    newlines: usize,
+    returns: usize,
+    crlf: usize,
+}
+
+impl Breaks {
+    fn of(text: RopeSlice) -> Self {
+        // Counted per chunk on bytes, which vectorises; a `\r\n` may straddle two chunks.
+        let mut n = Self::default();
+        let mut after_cr = false;
+        for chunk in text.chunks() {
+            let bytes = chunk.as_bytes();
+            n.newlines += bytes.iter().filter(|&&b| b == b'\n').count();
+            n.returns += bytes.iter().filter(|&&b| b == b'\r').count();
+            n.crlf += chunk.matches("\r\n").count();
+            if after_cr && bytes.first() == Some(&b'\n') {
+                n.crlf += 1;
+            }
+            after_cr = bytes.last() == Some(&b'\r');
+        }
+        n
+    }
+
+    /// The counts of `rope` around `range`, with the char on each side: an edit can part or join
+    /// the `\r` and `\n` of a break there.
+    fn around(rope: &Rope, range: Range<usize>) -> Self {
+        let end = (range.end + 1).min(rope.len_chars());
+        Self::of(rope.slice(range.start.saturating_sub(1)..end))
+    }
 }
 
 /// One undo step; `id` identifies the document state the step leads to.
@@ -174,6 +212,7 @@ impl TextBuffer {
             next_step_id: 1,
             saved_state: 0,
             changes: None,
+            breaks: OnceLock::new(),
         }
     }
 
@@ -218,19 +257,11 @@ impl TextBuffer {
     /// Dominant line ending; a buffer without line breaks reports [`LineEnding::Lf`]. With equal
     /// counts LF wins over CRLF and CRLF over a lone CR (`SPEC-0336` behaviour 6).
     pub fn line_ending(&self) -> LineEnding {
-        // Counted per chunk on bytes, which vectorises; a `\r\n` may straddle two chunks.
-        let (mut newlines, mut returns, mut crlf) = (0usize, 0usize, 0usize);
-        let mut after_cr = false;
-        for chunk in self.rope.chunks() {
-            let bytes = chunk.as_bytes();
-            newlines += bytes.iter().filter(|&&b| b == b'\n').count();
-            returns += bytes.iter().filter(|&&b| b == b'\r').count();
-            crlf += chunk.matches("\r\n").count();
-            if after_cr && bytes.first() == Some(&b'\n') {
-                crlf += 1;
-            }
-            after_cr = bytes.last() == Some(&b'\r');
-        }
+        let Breaks {
+            newlines,
+            returns,
+            crlf,
+        } = *self.breaks.get_or_init(|| Breaks::of(self.rope.slice(..)));
         let (lf, cr) = (newlines - crlf, returns - crlf);
         if cr > lf && cr > crlf {
             LineEnding::Cr
@@ -635,8 +666,19 @@ impl TextBuffer {
 
     fn apply(&mut self, edit: &Edit) {
         let end = edit.offset + edit.deleted.chars().count();
+        let before = self
+            .breaks
+            .get()
+            .map(|_| Breaks::around(&self.rope, edit.offset..end));
         self.rope.remove(edit.offset..end);
         self.rope.insert(edit.offset, &edit.inserted);
+        if let (Some(all), Some(before)) = (self.breaks.get_mut(), before) {
+            let end = edit.offset + edit.inserted.chars().count();
+            let after = Breaks::around(&self.rope, edit.offset..end);
+            all.newlines = all.newlines + after.newlines - before.newlines;
+            all.returns = all.returns + after.returns - before.returns;
+            all.crlf = all.crlf + after.crlf - before.crlf;
+        }
         if let Some(changes) = &mut self.changes {
             changes.push(edit.clone());
         }
@@ -1064,6 +1106,37 @@ mod tests {
             b.is_modified(),
             "different edit at same history depth must count as modified"
         );
+    }
+
+    /// The status bar asks for the line ending in every frame: an edit keeps the counts instead of
+    /// throwing them away, and they stay what a fresh count gives.
+    #[test]
+    fn an_edit_keeps_the_count_of_the_line_breaks() {
+        // Many rope chunks, so some `\r\n` straddle a chunk boundary.
+        let mut b = TextBuffer::from_text(&"a\r\nb\nc\rd\r\n".repeat(1_000));
+        b.line_ending();
+        let pieces = ["", "\r", "\n", "\r\n", "x", "é\n", "\n\r", "y\r"];
+        // A fixed sequence of places, lengths and texts (a linear congruential generator).
+        let mut seed = 7usize;
+        let mut next = |below: usize| {
+            seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+            (seed >> 8) % below
+        };
+        for turn in 0..2_000 {
+            match next(10) {
+                0 => drop(b.undo()),
+                1 => drop(b.redo()),
+                _ => {
+                    let len = b.len_chars();
+                    let start = next(len + 1);
+                    let end = (start + next(4)).min(len);
+                    b.replace(start..end, pieces[next(pieces.len())]).unwrap();
+                }
+            }
+            let kept = *b.breaks.get().expect("the counts are kept");
+            assert_eq!(kept, Breaks::of(b.rope.slice(..)), "turn {turn}");
+        }
+        assert!(b.len_chars() > 5_000, "the text is still long");
     }
 
     #[test]

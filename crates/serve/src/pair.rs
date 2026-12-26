@@ -9,8 +9,8 @@ use std::sync::Arc;
 
 use ferris_idea_pairing::relay::RelayRoute;
 use ferris_idea_pairing::{
-    Console, EXIT_REFUSED, Limits, ListenError, ListenOptions, Side, Store, Timing, fingerprint,
-    listen,
+    Console, EXIT_REFUSED, KeyError, Limits, ListenError, ListenOptions, Side, Store, Timing,
+    fingerprint, listen,
 };
 use ferris_idea_session::{Right, WorkspaceSet};
 
@@ -164,7 +164,7 @@ pub fn revoke(state: &Path, fingerprint: &str, allow_file: bool) -> ExitCode {
         Ok(s) => s,
         Err(e) => return refused(&e.0),
     };
-    match store.revoke(fingerprint) {
+    match store.revoke(fingerprint, "command line") {
         Ok(true) => {
             eprintln!(
                 "revoked {fingerprint}; a running listener closes its sessions within a second"
@@ -294,22 +294,50 @@ pub fn qr_text(link: &str) -> String {
     }
 }
 
-/// `--rights <fingerprint> <list>`.
-pub fn set_rights(state: &Path, fingerprint: &str, rights: &[Right], allow_file: bool) -> ExitCode {
+/// Whether `--rights` with these takes rights from the device and gives none.
+pub fn only_takes(state: &Path, fingerprint: &str, rights: &[Right], allow_file: bool) -> bool {
+    let devices = Store::open(Side::Serve, &store_dir(state), allow_file).and_then(|s| s.devices());
+    devices.is_ok_and(|all| {
+        all.iter().any(|d| {
+            d.fingerprint == fingerprint
+                && rights
+                    .iter()
+                    .all(|r| d.rights.iter().any(|h| h == r.name()))
+        })
+    })
+}
+
+/// `--rights <fingerprint> <list>`. `only_take`: a right the device does not have by now is
+/// refused, as the sealed log may lack the record.
+pub fn set_rights(
+    state: &Path,
+    fingerprint: &str,
+    rights: &[Right],
+    only_take: bool,
+    allow_file: bool,
+) -> ExitCode {
     let store = match Store::open(Side::Serve, &store_dir(state), allow_file) {
         Ok(s) => s,
         Err(e) => return refused(&e.0),
     };
     let names: Vec<String> = rights.iter().map(|r| r.name().to_owned()).collect();
-    match store.set_rights(fingerprint, &names) {
-        Ok(true) => {
+    let changed = store.change_rights(fingerprint, "command line", |now| {
+        if only_take && names.iter().any(|n| !now.contains(n)) {
+            return Err(KeyError(
+                "the device's rights were changed meanwhile; nothing was changed, try again".into(),
+            ));
+        }
+        Ok(names.clone())
+    });
+    match changed {
+        Ok(Some(_)) => {
             eprintln!(
                 "{fingerprint} now has {}; a running listener applies this within a second",
                 names.join(",")
             );
             ExitCode::SUCCESS
         }
-        Ok(false) => {
+        Ok(None) => {
             eprintln!("error: {fingerprint} is not a paired device");
             ExitCode::from(2)
         }
@@ -461,7 +489,7 @@ pub fn run(set: Option<WorkspaceSet>, state: &Path, o: PairOptions) -> ExitCode 
     match listen(options, store, set, console) {
         Ok(running) => {
             let _control =
-                crate::control_socket(o.run_dir.as_deref(), running.addr.port(), control_set);
+                crate::control_socket(o.run_dir.as_deref(), running.addr.port(), control_set, None);
             let status_file = store_dir(state).join(RELAY_STATUS_FILE);
             if let Some(route) = o.relay {
                 eprintln!(

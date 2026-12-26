@@ -190,6 +190,52 @@ fn a_rotation_on_request_is_counted_and_the_data_still_opens() {
     assert!(id.verify(None, NOW + 2 * DAY).unwrap().intact);
 }
 
+/// SPEC-0385 AK-54: what `serve` does in a new state folder, start to end: upkeep, a person and
+/// records, a room, a rotation and a rekey, a second process, and everything reads back. The lock
+/// files stay empty, so that no upkeep has to read one that is held (Windows refuses that).
+#[test]
+fn a_new_state_folder_works_from_the_first_upkeep_to_reading_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("identity");
+    let keys = KeyRing::new(Arc::new(MemoryProvider::default()));
+    let start = || Identity::new(&root, keys.clone(), Arc::new(Sessions::default()));
+    let id = start();
+    assert_eq!(id.maintain(NOW).unwrap().version, 1);
+    let record = |target: &str, outcome: &str| {
+        id.record("system", "person.add", target, outcome, NOW)
+            .is_ok()
+    };
+    id.add_person("Ada", NOW, &record).unwrap();
+    id.add_person("Bob", NOW, &record).unwrap();
+    let folder = dir.path().join("rooms").join("0".repeat(32));
+    let room = id.rooms().open(&folder).unwrap();
+    room.set_meta(b"{}").unwrap();
+    room.append(&["one"]).unwrap();
+
+    assert_eq!(id.rotate(NOW).unwrap(), 2);
+    let other = start();
+    assert_eq!(other.maintain(NOW).unwrap().version, 2);
+    other.record("system", "y", "", "ok", NOW + DAY).unwrap();
+    assert_eq!(id.rekey(NOW + DAY).unwrap().0, 3);
+    id.record("system", "z", "", "ok", NOW + DAY).unwrap();
+    room.append(&["two"]).unwrap();
+
+    let last = start();
+    last.maintain(NOW + DAY).unwrap();
+    assert_eq!(last.people().unwrap().people.len(), 2);
+    assert!(last.verify(None, NOW + DAY).unwrap().intact);
+    let records = last.audit().records().unwrap();
+    let actions: Vec<_> = records.iter().map(|r| r.action.as_str()).collect();
+    assert_eq!(actions, ["person.add", "person.add", "y", "z"]);
+    let mut lines = Vec::new();
+    let room = last.rooms().open(&folder).unwrap();
+    room.journal(&mut |l| lines.push(l.to_vec())).unwrap();
+    assert_eq!(lines, [b"one", b"two"]);
+    for lock in ["people.lock", "audit.lock"] {
+        assert_eq!(std::fs::metadata(root.join(lock)).unwrap().len(), 0);
+    }
+}
+
 /// SPEC-0385 AK-37 (behaviours 16, 17, 22): the sessions of a passkey marked as copied, of a person
 /// who is removed, lost a passkey or is no longer an administrator end with the next review,
 /// whoever changed the store; the others stay. A store that cannot be read ends them all.

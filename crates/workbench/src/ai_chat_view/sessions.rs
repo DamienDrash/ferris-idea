@@ -4,6 +4,7 @@
 //! `ferris_idea_core::ai_sessions` owns the sessions; the window shows one of them and keeps the
 //! conversations of the chats it does not show.
 
+use super::menu_keys::{MenuRow, stop};
 use std::collections::{HashMap, HashSet};
 
 use ferris_idea_ai::{Attachment, Message};
@@ -12,7 +13,7 @@ use gpui::{AnyElement, Context, Div, FontWeight, KeyDownEvent, Window, div, prel
 
 use super::{AiChatView, Asked};
 use crate::palette::{Palette, Status as Tone};
-use crate::semantics::{Annotated, AxAction, Effect, Reserved, Role, Semantics};
+use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
 use crate::tips::Tipped;
 use crate::workbench_view::c;
 
@@ -227,7 +228,7 @@ impl AiChatView {
             if answer {
                 self.focus_answer(window, cx);
             } else {
-                self.focus_dock(window);
+                self.focus_dock(window, cx);
             }
         }
         cx.notify();
@@ -321,8 +322,10 @@ impl AiChatView {
         self.filter.clear();
         self.cursor = 0;
         self.popup = Some(p);
+        self.adding = false;
+        self.commits = None;
         if let Some(window) = window {
-            window.focus(&self.popup_focus);
+            window.focus(&self.popup_focus, cx);
         }
         cx.notify();
     }
@@ -392,6 +395,15 @@ impl AiChatView {
         ids
     }
 
+    /// Puts the switcher's cursor on the first plan session.
+    pub(super) fn choose_plan_session(&mut self) {
+        let plan = |id: &String| {
+            let mut all = self.latest.iter();
+            all.any(|s| s.id == *id && s.kind == Kind::ClaudePlan)
+        };
+        self.cursor = self.switcher_targets().iter().position(plan).unwrap_or(0);
+    }
+
     /// Keys of the open popup (behaviour 13): ↑/↓, Enter, Escape, typing filters the switcher.
     pub(super) fn popup_key(
         &mut self,
@@ -405,6 +417,12 @@ impl AiChatView {
         let k = &event.keystroke;
         if k.key == "escape" {
             self.close_popup(cx);
+            // Back where the keys can go on: what was opened from + leads to +.
+            if matches!(popup, Popup::Headless(_) | Popup::Confined(_)) {
+                window.focus(&self.menu.new, cx);
+            } else if self.popup_focus.is_focused(window) {
+                window.focus(&self.menu.switcher, cx);
+            }
             return true;
         }
         // Enter in the prompt of a headless CLI never sends the chat; Run is the person's click.
@@ -416,11 +434,15 @@ impl AiChatView {
         }
         let targets = self.switcher_targets();
         match k.key.as_str() {
-            "down" => self.cursor = (self.cursor + 1).min(targets.len() - 1),
-            "up" => self.cursor = self.cursor.saturating_sub(1),
+            "up" | "tab" if k.key == "up" || k.modifiers.shift => {
+                self.cursor = self.cursor.saturating_sub(1)
+            }
+            "down" | "tab" => self.cursor = (self.cursor + 1).min(targets.len() - 1),
+            // The Return that opened the list, still held down.
+            "enter" if event.is_held => {}
             "enter" => {
                 let target = targets.get(self.cursor).cloned().unwrap_or_default();
-                self.activate(&target, window, cx);
+                self.activate(&target, true, window, cx);
             }
             "backspace" => {
                 self.filter.pop();
@@ -442,13 +464,25 @@ impl AiChatView {
         true
     }
 
-    /// Enter or a click on a switcher row or item.
-    fn activate(&mut self, target: &str, window: &mut Window, cx: &mut Context<Self>) {
+    /// Enter or a click on a switcher row or item; the keys go on in what it opened or needs, else
+    /// in the message field.
+    fn activate(
+        &mut self,
+        target: &str,
+        by_key: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match target {
             "new-chat" => self.new_chat(cx),
             "new-session" => self.open_popup(Popup::New, Some(window), cx),
             "inbox" => self.open_inbox(cx),
             id => self.show_session(id, Some(window), cx),
+        }
+        match self.popup {
+            Some(Popup::New) => self.menu.first = by_key,
+            None if self.popup_focus.is_focused(window) => window.focus(&self.home(cx), cx),
+            _ => {}
         }
     }
 
@@ -480,8 +514,7 @@ impl AiChatView {
         let chat =
             shown.as_ref().is_none_or(|s| s.kind == Kind::Chat) && self.shown != CLAUDE_START;
         let open = self.popup == Some(Popup::Switcher);
-        div()
-            .id("ai-session-switcher")
+        stop(div().id("ai-session-switcher"), &self.menu.switcher)
             .flex_1()
             .min_w_0()
             // Nothing of the switcher draws over the needs-you count (hand test 221 finding h).
@@ -632,7 +665,7 @@ impl AiChatView {
                 )
             })
             .child(
-                crate::metrics::header_button("ai-new")
+                stop(crate::metrics::header_button("ai-new"), &self.menu.new)
                     .cursor_pointer()
                     .relative()
                     .semantics(
@@ -654,7 +687,7 @@ impl AiChatView {
             )
             // ⋯ of the shown session (behaviour 4).
             .child(
-                crate::metrics::header_button("ai-more")
+                stop(crate::metrics::header_button("ai-more"), &self.menu.more)
                     .cursor_pointer()
                     .relative()
                     .semantics(
@@ -845,7 +878,7 @@ impl AiChatView {
                 )
                 .on_click(cx.listener(
                     move |this, _: &gpui::ClickEvent, window, cx| {
-                        this.show_session(&id, Some(window), cx)
+                        this.activate(&id, false, window, cx)
                     },
                 ));
                 frame = frame.child(row);
@@ -864,8 +897,11 @@ impl AiChatView {
         frame
             .child(div().h(px(1.)).my_1().bg(c(p.separator)))
             .child(
-                item("ai-switcher-new-chat", "New chat ⌘N", ix)
-                    .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.new_chat(cx))),
+                item("ai-switcher-new-chat", "New chat ⌘N", ix).on_click(cx.listener(
+                    |this, _: &gpui::ClickEvent, window, cx| {
+                        this.activate("new-chat", false, window, cx)
+                    },
+                )),
             )
             .child(
                 item("ai-switcher-new-session", "New agent session ▸", ix + 1).on_click(
@@ -950,14 +986,16 @@ impl AiChatView {
     /// used now (`SPEC-0363` v1.6 behaviour 3). A row with a reason keeps its place and its
     /// action opens the fix; its reason is its accessible value.
     fn menu_row(
+        &self,
         id: String,
         name: String,
         second: Option<String>,
         blocked: bool,
         effect: Effect,
         reserved: Option<crate::semantics::Reserved>,
-    ) -> gpui::Stateful<Div> {
+    ) -> MenuRow<'_> {
         let p = Palette::current();
+        let person = effect != Effect::None || reserved.is_some();
         let mut sem = Semantics::new(Role::MenuItem)
             .name(name.clone())
             .test_id(id.clone())
@@ -969,7 +1007,7 @@ impl AiChatView {
         if let Some(r) = reserved {
             sem = sem.reserved(r);
         }
-        crate::metrics::menu_item(gpui::SharedString::from(id), false)
+        let row = crate::metrics::menu_item(gpui::SharedString::from(id.clone()), false)
             .gap_3()
             .justify_between()
             .cursor_pointer()
@@ -982,7 +1020,13 @@ impl AiChatView {
             )
             .when_some(second, |d, s| {
                 d.child(div().text_xs().text_color(c(p.ui_dim)).child(s))
-            })
+            });
+        MenuRow {
+            view: self,
+            id,
+            row,
+            person,
+        }
     }
 
     /// A headless CLI's row of + (`SPEC-0348` v9.3 behaviour 59): it asks for the one prompt.
@@ -993,7 +1037,7 @@ impl AiChatView {
         off: bool,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
-        Self::menu_row(
+        self.menu_row(
             format!("ai-new-agent-{id}"),
             name,
             Some(
@@ -1008,7 +1052,7 @@ impl AiChatView {
             Effect::None,
             None,
         )
-        .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+        .on_choose(cx, move |this, window, cx| {
             if off {
                 this.popup = None;
                 cx.emit(super::AiChatEvent::OpenAiSettings(
@@ -1018,10 +1062,10 @@ impl AiChatView {
                 this.popup = Some(Popup::Headless(id.clone()));
                 this.headless_field.update(cx, |f, cx| f.set_text("", cx));
                 let f = this.headless_field.read(cx).focus();
-                window.focus(&f);
+                window.focus(&f, cx);
             }
             cx.notify();
-        }))
+        })
     }
 
     /// "Run <agent> once" (`SPEC-0348` v9.3 behaviour 59): its record and limits, the prompt
@@ -1085,39 +1129,18 @@ impl AiChatView {
                     .justify_end()
                     .gap_2()
                     .child(
-                        crate::metrics::button("ai-headless-cancel", "Cancel", false)
-                            .relative()
-                            .semantics(
-                                Semantics::new(Role::Button)
-                                    .name("Cancel")
-                                    .test_id("ai-headless-cancel")
-                                    .action(AxAction::Click)
-                                    .effects(&[Effect::None]),
-                            )
-                            .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                                this.close_popup(cx)
-                            })),
+                        self.dialog_button("ai-headless-cancel", "Cancel", false, true)
+                            .on_choose(cx, |this, _, cx| this.close_popup(cx)),
                     )
                     .child(
-                        crate::metrics::button("ai-headless-run", "Run", true)
-                            .when(!typed, |d| d.opacity(0.5))
-                            .relative()
-                            .semantics(
-                                Semantics::new(Role::Button)
-                                    .name("Run")
-                                    .test_id("ai-headless-run")
-                                    .enabled(typed)
-                                    .action(AxAction::Click)
-                                    .effects(&[Effect::Trust])
-                                    .reserved(Reserved::Decision),
-                            )
-                            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                        self.dialog_button("ai-headless-run", "Run", true, typed)
+                            .on_choose(cx, move |this, window, cx| {
                                 let text = this.headless_field.read(cx).state.buffer.text();
                                 // Nothing typed: the prompt field keeps the focus (the popup's
                                 // frame took it on the press).
                                 if text.trim().is_empty() {
                                     let f = this.headless_field.read(cx).focus();
-                                    window.focus(&f);
+                                    window.focus(&f, cx);
                                     return;
                                 }
                                 let Some(agents) = this.agents.clone() else {
@@ -1127,7 +1150,7 @@ impl AiChatView {
                                     this.headless_field.update(cx, |f, cx| f.set_text("", cx));
                                     this.close_popup(cx);
                                 }
-                            })),
+                            }),
                     ),
             )
     }
@@ -1167,24 +1190,23 @@ impl AiChatView {
             Some((why, _)) => why.to_owned(),
             None => ferris_idea_ai::setup::ChatUses::of(&ai).label().to_owned(),
         };
-        let chat = Self::menu_row(
-            "ai-new-chat".into(),
-            "New Chat".into(),
-            Some(chat_second),
-            chat_blocked.is_some(),
-            Effect::None,
-            None,
-        )
-        .on_click(cx.listener(
-            move |this, _: &gpui::ClickEvent, _, cx| match chat_blocked {
+        let chat = self
+            .menu_row(
+                "ai-new-chat".into(),
+                "New Chat".into(),
+                Some(chat_second),
+                chat_blocked.is_some(),
+                Effect::None,
+                None,
+            )
+            .on_choose(cx, move |this, _, cx| match chat_blocked {
                 Some((_, row)) => {
                     this.popup = None;
                     cx.emit(super::AiChatEvent::OpenAiSettings(row));
                     cx.notify();
                 }
                 None => this.new_chat(cx),
-            },
-        ));
+            });
 
         // The Claude Agent: listed whenever Claude Code is found, and when the plan is chosen
         // without it (SPEC-0368 v2.5 behaviour 5).
@@ -1213,7 +1235,7 @@ impl AiChatView {
                     token_assigned.then_some(crate::semantics::Reserved::Decision),
                 ),
             };
-            Self::menu_row(
+            self.menu_row(
                 "ai-new-claude-plan".into(),
                 "Claude Agent".into(),
                 Some(second),
@@ -1221,7 +1243,7 @@ impl AiChatView {
                 effect,
                 reserved,
             )
-            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+            .on_choose(cx, move |this, _, cx| {
                 this.popup = None;
                 match blocked.map(|(_, fix)| fix) {
                     None => {
@@ -1244,13 +1266,13 @@ impl AiChatView {
                     }
                 }
                 cx.notify();
-            }))
+            })
         });
 
         // Claude Code in Terminal: the person's own program, independent of every switch
         // (SPEC-0368 behaviour 7).
         let terminal_row = claude.then(|| {
-            Self::menu_row(
+            self.menu_row(
                 "ai-new-claude-code".into(),
                 "Claude Code in Terminal…".into(),
                 Some("Anthropic's program in a terminal tab".into()),
@@ -1258,12 +1280,12 @@ impl AiChatView {
                 Effect::None,
                 None,
             )
-            .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+            .on_choose(cx, |this, _, cx| {
                 this.popup = None;
                 this.shown = CLAUDE_START.into();
                 this.ensure_agents(cx);
                 cx.notify();
-            }))
+            })
         });
 
         div()
@@ -1304,7 +1326,7 @@ impl AiChatView {
                 }
                 // Starting runs a program (`SPEC-0357` behaviour 2); not while AI features are
                 // off (v5.4 behaviour 2a).
-                Self::menu_row(
+                self.menu_row(
                     format!("ai-new-agent-{id}"),
                     name,
                     off.then(|| "AI features are off".to_owned()),
@@ -1312,7 +1334,7 @@ impl AiChatView {
                     if off { Effect::None } else { Effect::Run },
                     None,
                 )
-                .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                .on_choose(cx, move |this, _, cx| {
                     this.popup = None;
                     if off {
                         cx.emit(super::AiChatEvent::OpenAiSettings(
@@ -1322,10 +1344,10 @@ impl AiChatView {
                         agents.update(cx, |a, cx| a.start(&agent, cx));
                     }
                     cx.notify();
-                }))
+                })
             }))
             .child(
-                Self::menu_row(
+                self.menu_row(
                     "ai-new-find".into(),
                     format!("Find Agents on This Computer… ({found})"),
                     None,
@@ -1333,13 +1355,13 @@ impl AiChatView {
                     Effect::None,
                     None,
                 )
-                .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+                .on_choose(cx, |this, window, cx| {
                     this.open_popup(Popup::Find, Some(window), cx)
-                })),
+                }),
             )
             .when_some(agents.read(cx).config_file(), |d, file| {
                 d.child(
-                    Self::menu_row(
+                    self.menu_row(
                         "ai-new-edit-config".into(),
                         "Edit Agent Configuration".into(),
                         None,
@@ -1347,18 +1369,16 @@ impl AiChatView {
                         Effect::None,
                         None,
                     )
-                    .on_click(cx.listener(
-                        move |this, _: &gpui::ClickEvent, _, cx| {
-                            this.popup = None;
-                            cx.emit(super::AiChatEvent::OpenSettingsFile(file.clone()));
-                            cx.notify();
-                        },
-                    )),
+                    .on_choose(cx, move |this, _, cx| {
+                        this.popup = None;
+                        cx.emit(super::AiChatEvent::OpenSettingsFile(file.clone()));
+                        cx.notify();
+                    }),
                 )
             })
             .child(separator())
             .child(
-                Self::menu_row(
+                self.menu_row(
                     "ai-new-settings".into(),
                     "AI Settings…".into(),
                     None,
@@ -1366,22 +1386,39 @@ impl AiChatView {
                     Effect::None,
                     None,
                 )
-                .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                .on_choose(cx, |this, _, cx| {
                     this.popup = None;
                     cx.emit(super::AiChatEvent::OpenAiSettings(
                         crate::AiRow::UseAiFeatures,
                     ));
                     cx.notify();
-                })),
+                }),
             )
     }
 
     /// The Find agents dialog (behaviour 3): each program found with its path and Add.
     fn find_dialog(&self, cx: &mut Context<Self>) -> Div {
-        let rows = self
-            .agents
-            .clone()
-            .map(|a| a.update(cx, |a, cx| a.find_rows(cx)));
+        let rows = self.agents.clone().map(|agents| {
+            let adds = agents.read(cx).find_adds();
+            let adds = adds
+                .into_iter()
+                .map(|(i, id, row)| {
+                    let agents = agents.clone();
+                    // Configuring a program is the person's decision (behaviour 29).
+                    let row = MenuRow {
+                        view: self,
+                        id,
+                        row,
+                        person: true,
+                    };
+                    let row =
+                        row.on_choose(cx, move |_, _, cx| agents.update(cx, |a, cx| a.add(i, cx)));
+                    (i, row)
+                })
+                .collect();
+            agents.read(cx).find_rows(adds, cx)
+        });
+        let close = self.dialog_button("ai-find-close", "Close", false, true);
         div()
             .p_2()
             .flex()
@@ -1400,20 +1437,10 @@ impl AiChatView {
             )
             .children(rows)
             .child(
-                div().flex().justify_end().child(
-                    crate::metrics::button("ai-find-close", "Close", false)
-                        .relative()
-                        .semantics(
-                            Semantics::new(Role::Button)
-                                .name("Close")
-                                .test_id("ai-find-close")
-                                .action(AxAction::Click)
-                                .effects(&[Effect::None]),
-                        )
-                        .on_click(
-                            cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.close_popup(cx)),
-                        ),
-                ),
+                div()
+                    .flex()
+                    .justify_end()
+                    .child(close.on_choose(cx, |this, _, cx| this.close_popup(cx))),
             )
     }
 
@@ -1426,19 +1453,6 @@ impl AiChatView {
             .and_then(|s| s.title.as_deref().map(mask))
             .unwrap_or_default();
         let go = session.to_owned();
-        let button = |id: &'static str, label: &'static str, person: bool| {
-            let sem = Semantics::new(Role::Button)
-                .name(label)
-                .test_id(id)
-                .action(AxAction::Click);
-            crate::metrics::button(id, label, person)
-                .relative()
-                .semantics(if person {
-                    sem.effects(&[Effect::Trust]).reserved(Reserved::Decision)
-                } else {
-                    sem.effects(&[Effect::None])
-                })
-        };
         div()
             .p_2()
             .flex()
@@ -1459,20 +1473,20 @@ impl AiChatView {
                     .flex()
                     .justify_end()
                     .gap_2()
-                    .child(button("ai-continue-cancel", "Cancel", false).on_click(
-                        cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.close_popup(cx)),
-                    ))
+                    .child(
+                        self.dialog_button("ai-continue-cancel", "Cancel", false, true)
+                            .on_choose(cx, |this, _, cx| this.close_popup(cx)),
+                    )
                     // It starts Claude Code in a terminal (`SPEC-0357` behaviour 25), outside the
                     // sandbox: only the person does that (ADR-0013 rule 4).
                     .child(
-                        button("ai-continue-confirm", "Continue", true).on_click(cx.listener(
-                            move |this, _: &gpui::ClickEvent, _, cx| {
+                        self.dialog_button("ai-continue-confirm", "Continue", true, true)
+                            .on_choose(cx, move |this, _, cx| {
                                 this.close_popup(cx);
                                 cx.emit(super::AiChatEvent::Agents(
                                     crate::agents_view::AgentsEvent::ResumeClaudeCode(go.clone()),
                                 ));
-                            },
-                        )),
+                            }),
                     ),
             )
     }
@@ -1498,6 +1512,7 @@ impl AiChatView {
             .max_w(px(520.))
             .max_h(px(480.))
             .overflow_y_scroll()
+            .track_scroll(&self.menu.scroll)
             .relative()
             .semantics(
                 Semantics::new(match popup {
@@ -1514,7 +1529,7 @@ impl AiChatView {
                     Popup::Confined(_) => "Start in a confined terminal",
                 })
                 .test_id("ai-popup")
-                .handles_keys(&["up", "down", "enter", "escape"]),
+                .handles_keys(&["up", "down", "enter", "space", "tab", "escape"]),
             )
             .child(body)
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_popup(cx)));

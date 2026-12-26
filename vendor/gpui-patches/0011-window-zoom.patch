@@ -1,0 +1,286 @@
+Subject: Change 11: zoom of the whole window
+
+`Window::set_zoom`: drawing scale and viewport follow the zoom; platform positions
+(pointer, touch, gestures, file drops, insets) are divided by it, places asked for by
+the input method multiplied.
+
+Modifies files of gpui 0.3.0 (Apache-2.0, Zed Industries); this header and the comments
+"Ferris IDEA change" in the code are the notice of section 4(b) of the licence.
+
+diff --git a/gpui/src/platform.rs b/gpui/src/platform.rs
+--- a/gpui/src/platform.rs
++++ b/gpui/src/platform.rs
+@@ -2259,6 +2259,14 @@ impl From<TileId> for etagere::AllocId {
+     }
+ }
+ 
++/// Ferris IDEA change 11: `bounds` of a window zoomed by `zoom` in the platform's coordinates.
++fn zoomed(bounds: Bounds<Pixels>, zoom: f32) -> Bounds<Pixels> {
++    Bounds::new(
++        Point::new(bounds.origin.x * zoom, bounds.origin.y * zoom),
++        size(bounds.size.width * zoom, bounds.size.height * zoom),
++    )
++}
++
+ #[expect(missing_docs)]
+ pub struct PlatformInputHandler {
+     cx: AsyncWindowContext,
+@@ -2375,7 +2383,13 @@ impl PlatformInputHandler {
+ 
+     pub fn bounds_for_range(&mut self, range_utf16: Range<usize>) -> Option<Bounds<Pixels>> {
+         self.cx
+-            .update(|window, cx| self.handler.bounds_for_range(range_utf16, window, cx))
++            .update(|window, cx| {
++                // Ferris IDEA change 11: the platform's coordinates are those of the unzoomed window.
++                let zoom = window.zoom();
++                self.handler
++                    .bounds_for_range(range_utf16, window, cx)
++                    .map(|bounds| zoomed(bounds, zoom))
++            })
+             .ok()
+             .flatten()
+     }
+@@ -2385,6 +2399,9 @@ impl PlatformInputHandler {
+             .update(|window, cx| {
+                 self.handler
+                     .selection_bounds_for_range(range_utf16, window, cx)
++                    .into_iter()
++                    .map(|bounds| zoomed(bounds, window.zoom()))
++                    .collect()
+             })
+             .unwrap_or_default()
+     }
+@@ -2445,6 +2462,7 @@ impl PlatformInputHandler {
+         Self::compute_ime_candidate_bounds(marked_range, &selection, |range| {
+             self.handler.bounds_for_range(range, window, cx)
+         })
++        .map(|bounds| zoomed(bounds, window.zoom()))
+     }
+ 
+     pub fn ime_candidate_bounds(&mut self) -> Option<Bounds<Pixels>> {
+@@ -2458,7 +2476,12 @@ impl PlatformInputHandler {
+     #[allow(unused)]
+     pub fn character_index_for_point(&mut self, point: Point<Pixels>) -> Option<usize> {
+         self.cx
+-            .update(|window, cx| self.handler.character_index_for_point(point, window, cx))
++            .update(|window, cx| {
++                // Ferris IDEA change 11: the platform's point is in the unzoomed window.
++                let zoom = window.zoom();
++                let at = Point::new(point.x / zoom, point.y / zoom);
++                self.handler.character_index_for_point(at, window, cx)
++            })
+             .ok()
+             .flatten()
+     }
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -1567,6 +1567,8 @@ pub struct Window {
+     modifiers: Modifiers,
+     capslock: Capslock,
+     scale_factor: f32,
++    /// The zoom of the whole window, 1.0 for none (Ferris IDEA, change 11 of FERRIS_IDEA.md).
++    zoom: f32,
+     pub(crate) bounds_observers: SingleSubscriberSet<AnyObserver>,
+     appearance: WindowAppearance,
+     pub(crate) appearance_observers: SingleSubscriberSet<AnyObserver>,
+@@ -2584,7 +2586,10 @@ impl Window {
+             let mut cx = cx.to_async();
+             Box::new(move |event| {
+                 handle
+-                    .update(&mut cx, |_, window, cx| window.dispatch_event(event, cx))
++                    .update(&mut cx, |_, window, cx| {
++                        let event = window.unzoomed_input(event);
++                        window.dispatch_event(event, cx)
++                    })
+                     .with_context(|| {
+                         format!("dispatching input for window {:?}", handle.window_id())
+                     })
+@@ -2771,6 +2776,7 @@ impl Window {
+             modifiers,
+             capslock,
+             scale_factor,
++            zoom: 1.0,
+             bounds_observers: SingleSubscriberSet::new(),
+             appearance,
+             appearance_observers: SingleSubscriberSet::new(),
+@@ -3483,16 +3489,17 @@ impl Window {
+     /// the platform window, then notifies observers. Normally called automatically
+     /// by the platform's resize callback, but exposed publicly for test infrastructure.
+     pub fn bounds_changed(&mut self, cx: &mut App) {
+-        let scale_factor = self.platform_window.scale_factor();
++        let scale_factor = self.platform_window.scale_factor() * self.zoom;
+         if self.scale_factor != scale_factor {
+             self.scale_factor = scale_factor;
+             if let Some(layout_engine) = self.layout_engine.as_mut() {
+                 layout_engine.clear_layout_cache();
+             }
+         }
+-        self.viewport_size = self.platform_window.content_size();
++        self.viewport_size = self.platform_window.content_size() / self.zoom;
+         cx.sync_window_update_display(self);
+-        self.mouse_position = self.platform_window.mouse_position();
++        let mouse = self.platform_window.mouse_position();
++        self.mouse_position = point(mouse.x / self.zoom, mouse.y / self.zoom);
+ 
+         self.refresh();
+ 
+@@ -3574,7 +3581,14 @@ impl Window {
+ 
+     /// Returns the regions of this window obscured by system UI and the keyboard.
+     pub fn insets(&self) -> WindowInsets {
+-        self.platform_window.insets()
++        let mut insets = self.platform_window.insets();
++        if self.zoom != 1.0 {
++            let zoom = self.zoom;
++            insets.safe_area = insets.safe_area.map(|edge| *edge / zoom);
++            insets.ime = insets.ime.map(|edge| *edge / zoom);
++            insets.corner_radii = insets.corner_radii.map(|radius| *radius / zoom);
++        }
++        insets
+     }
+ 
+     /// Renders the current frame's scene to a texture and returns the pixel data as an RGBA image.
+@@ -3670,7 +3684,11 @@ impl Window {
+     /// During drawing this is a consistent frame snapshot. Outside drawing it
+     /// reflects the latest platform sample, not a synchronous geometry query.
+     pub fn visual_viewport_bounds(&self) -> Bounds<Pixels> {
+-        self.platform_window.visual_viewport_bounds()
++        let visible = self.platform_window.visual_viewport_bounds();
++        Bounds::new(
++            point(visible.origin.x / self.zoom, visible.origin.y / self.zoom),
++            visible.size / self.zoom,
++        )
+     }
+ 
+     /// Returns a conservative rectangle avoiding platform-known obscured content.
+@@ -3678,7 +3696,7 @@ impl Window {
+     /// Intersects the visual viewport with the full layout area inset by system
+     /// safe areas and keyboard occlusion. Unknown overlays cannot be excluded.
+     pub fn fully_visible_bounds(&self) -> Bounds<Pixels> {
+-        let insets = self.platform_window.insets().effective();
++        let insets = self.insets().effective();
+         let viewport = self.viewport_size();
+         let left = insets.left.max(Pixels::ZERO).min(viewport.width);
+         let top = insets.top.max(Pixels::ZERO).min(viewport.height);
+@@ -3731,7 +3749,8 @@ impl Window {
+ 
+     /// Opens the native title bar context menu, useful when implementing client side decorations (Wayland and X11)
+     pub fn show_window_menu(&self, position: Point<Pixels>) {
+-        self.platform_window.show_window_menu(position)
++        self.platform_window
++            .show_window_menu(point(position.x * self.zoom, position.y * self.zoom))
+     }
+ 
+     /// Handle window movement for Linux and macOS.
+@@ -3864,6 +3883,110 @@ impl Window {
+         self.scale_factor
+     }
+ 
++    /// Ferris IDEA change (see FERRIS_IDEA.md, change 11): the zoom of the whole window, 1.0
++    /// for none.
++    pub fn zoom(&self) -> f32 {
++        self.zoom
++    }
++
++    /// Ferris IDEA change (see FERRIS_IDEA.md, change 11): zooms the whole window by `zoom`
++    /// (clamped to 0.5 ..= 3.0): it draws at the display's scale times `zoom` and lays out in a
++    /// viewport of its content size divided by `zoom`, so everything it draws grows or shrinks
++    /// alike. Pointer positions, scroll distances and file drops from the platform are divided by
++    /// it (`unzoomed_input`), the places the input method asks for multiplied by it. No input is
++    /// dispatched.
++    pub fn set_zoom(&mut self, zoom: f32) {
++        let zoom = if zoom.is_finite() { zoom.clamp(0.5, 3.0) } else { 1.0 };
++        if zoom == self.zoom {
++            return;
++        }
++        self.zoom = zoom;
++        self.scale_factor = self.platform_window.scale_factor() * zoom;
++        if let Some(layout_engine) = self.layout_engine.as_mut() {
++            layout_engine.clear_layout_cache();
++        }
++        self.viewport_size = self.platform_window.content_size() / zoom;
++        self.refresh();
++    }
++
++    /// Ferris IDEA change (see FERRIS_IDEA.md, change 11): a platform event with its positions
++    /// in the zoomed window's coordinates; no input is dispatched here.
++    fn unzoomed_input(&self, event: PlatformInput) -> PlatformInput {
++        let z = self.zoom;
++        if z == 1.0 {
++            return event;
++        }
++        let at = |p: Point<Pixels>| point(p.x / z, p.y / z);
++        match event {
++            PlatformInput::MouseDown(mut e) => {
++                e.position = at(e.position);
++                PlatformInput::MouseDown(e)
++            }
++            PlatformInput::MouseUp(mut e) => {
++                e.position = at(e.position);
++                PlatformInput::MouseUp(e)
++            }
++            PlatformInput::MouseMove(mut e) => {
++                e.position = at(e.position);
++                PlatformInput::MouseMove(e)
++            }
++            PlatformInput::MouseExited(mut e) => {
++                e.position = at(e.position);
++                PlatformInput::MouseExited(e)
++            }
++            PlatformInput::Scroll(mut e) => {
++                e.position = at(e.position);
++                if let crate::ScrollDelta::Pixels(d) = e.delta {
++                    e.delta = crate::ScrollDelta::Pixels(at(d));
++                }
++                PlatformInput::Scroll(e)
++            }
++            PlatformInput::MousePressure(mut e) => {
++                e.position = at(e.position);
++                PlatformInput::MousePressure(e)
++            }
++            PlatformInput::Pinch(mut e) => {
++                e.position = at(e.position);
++                PlatformInput::Pinch(e)
++            }
++            PlatformInput::Touch(mut e) => {
++                e.position = at(e.position);
++                e.predicted_position = e.predicted_position.map(at);
++                PlatformInput::Touch(e)
++            }
++            PlatformInput::LongPress(mut e) => {
++                e.start_position = at(e.start_position);
++                e.position = at(e.position);
++                PlatformInput::LongPress(e)
++            }
++            PlatformInput::TouchDrag(mut e) => {
++                e.start_position = at(e.start_position);
++                e.position = at(e.position);
++                PlatformInput::TouchDrag(e)
++            }
++            PlatformInput::BackGesture(mut e) => {
++                e.start_position = at(e.start_position);
++                PlatformInput::BackGesture(e)
++            }
++            PlatformInput::FileDrop(FileDropEvent::Entered { position, paths }) => {
++                PlatformInput::FileDrop(FileDropEvent::Entered { position: at(position), paths })
++            }
++            PlatformInput::FileDrop(FileDropEvent::Pending { position }) => {
++                PlatformInput::FileDrop(FileDropEvent::Pending { position: at(position) })
++            }
++            PlatformInput::FileDrop(FileDropEvent::Submit { position }) => {
++                PlatformInput::FileDrop(FileDropEvent::Submit { position: at(position) })
++            }
++            PlatformInput::FileDrop(e @ (FileDropEvent::Exited | FileDropEvent::Ended)) => {
++                PlatformInput::FileDrop(e)
++            }
++            // Named one by one, so an event a later gpui adds is looked at here.
++            PlatformInput::KeyDown(_)
++            | PlatformInput::KeyUp(_)
++            | PlatformInput::ModifiersChanged(_) => event,
++        }
++    }
++
+     /// Overrides the display scale factor for tests.
+     #[cfg(any(test, feature = "test-support"))]
+     pub fn set_scale_factor(&mut self, scale_factor: f32) {

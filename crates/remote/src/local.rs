@@ -73,6 +73,11 @@ pub struct LocalProject {
     /// The window's listener for paired devices, while it accepts them (`SPEC-0376`); dropped
     /// with the project, which ends the devices' sessions.
     access: Option<crate::accept::WindowAccess>,
+    /// The project while it is shared with guests (`SPEC-0323` v29); dropped with the project, which ends
+    /// it. Never together with `access`.
+    sharing: Option<crate::share::Sharing>,
+    /// The room family of this backend, bound when the project is first shared.
+    room: Option<ferris_idea_session::room::WindowRoom>,
     /// The set this folder is a workspace of, its state folder and its id; `None` for a backend
     /// of its own (`SPEC-0317` v18 detail 18).
     set: Option<(WorkspaceSet, PathBuf, String)>,
@@ -170,6 +175,8 @@ impl LocalProject {
             backend,
             session,
             access: None,
+            sharing: None,
+            room: None,
             set,
         })
     }
@@ -317,6 +324,9 @@ impl ProjectLink for LocalProject {
         if let Some(on) = self.access.as_ref().filter(|a| a.state().is_some()) {
             return Err(crate::accept::AcceptError::AlreadyOn(on.addr()));
         }
+        if self.sharing.as_ref().is_some_and(|s| s.state().is_some()) {
+            return Err(crate::accept::AcceptError::Shared);
+        }
         let on = crate::accept::WindowAccess::start(&self.backend, access)?;
         let addr = on.addr();
         self.access = Some(on);
@@ -324,13 +334,42 @@ impl ProjectLink for LocalProject {
     }
 
     fn remote_access(&self) -> Option<crate::accept::AccessState> {
-        self.access
-            .as_ref()
-            .and_then(crate::accept::WindowAccess::state)
+        let shared = self.sharing.as_ref().and_then(|s| s.state());
+        shared.or_else(|| {
+            self.access
+                .as_ref()
+                .and_then(crate::accept::WindowAccess::state)
+        })
+    }
+
+    fn share(
+        &mut self,
+        access: crate::accept::Access,
+    ) -> Result<std::net::SocketAddr, crate::share::ShareError> {
+        if let Some(on) = self.sharing.as_ref().filter(|s| s.state().is_some()) {
+            return Err(crate::accept::AcceptError::AlreadyOn(on.addr()).into());
+        }
+        // One listener (behaviour 107): the person's own devices leave first.
+        self.stop_access(crate::accept::ACCESS_OFF);
+        let backend = &self.backend;
+        let room = (self.room).get_or_insert_with(|| crate::share::window_room(backend));
+        let name = Path::new(&self.folder).file_name();
+        let name = name.map_or_else(|| "project".into(), |n| n.to_string_lossy());
+        let on = crate::share::Sharing::start(backend, room, &name, access)?;
+        let addr = on.addr();
+        self.sharing = Some(on);
+        Ok(addr)
+    }
+
+    fn sharing(&self) -> Option<&crate::share::Sharing> {
+        self.sharing.as_ref().filter(|s| s.state().is_some())
     }
 
     fn stop_access(&mut self, why: &str) {
         if let Some(on) = self.access.take() {
+            on.stop(why);
+        }
+        if let Some(on) = self.sharing.take() {
             on.stop(why);
         }
     }

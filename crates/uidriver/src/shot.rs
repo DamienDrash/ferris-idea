@@ -19,7 +19,10 @@ pub fn masked_bounds(tree: &Tree, terminal_read: bool) -> Vec<Rect> {
         .filter(|n| {
             n.secret
                 || n.role() == Role::PasswordInput
-                || n.text_class == TextClass::OutsideWorkspace
+                || matches!(
+                    n.text_class,
+                    TextClass::OutsideWorkspace | TextClass::TerminalSecret
+                )
                 || (!terminal_read
                     && (n.role() == Role::Terminal || n.text_class == TextClass::Terminal))
         })
@@ -113,6 +116,16 @@ mod tests {
         assert_eq!(without.len(), 2);
         assert_eq!(without[0], Rect::new(8., 8., 24., 14.));
         assert_eq!(masked_bounds(&tree, true).len(), 1);
+        // A terminal that shows a token is filled for a client with `terminal-read`, too.
+        let mut b = TreeBuilder::new();
+        b.push(
+            Semantics::new(Role::Terminal)
+                .name("Terminal")
+                .text_class(TextClass::TerminalSecret),
+            term,
+            Some(term),
+        );
+        assert_eq!(masked_bounds(&b.finish(2), true).len(), 1);
     }
 
     #[test]

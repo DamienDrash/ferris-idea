@@ -31,7 +31,7 @@ fn git(dir: &Path, args: &[&str]) -> Option<(i32, String)> {
         .arg(format!("core.hooksPath={NO_HOOKS}"))
         .args(["-c", "core.fsmonitor=false"])
         .arg("-C")
-        .arg(dir)
+        .arg(crate::verbatim::for_program(dir))
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0")

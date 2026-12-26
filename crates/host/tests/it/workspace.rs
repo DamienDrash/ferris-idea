@@ -12,10 +12,12 @@ use ferris_idea_host::workspace::{
     InnerSession, MAX_DROPPED, Route, STOPPED, TABLE, Workspace, bind_forwarder,
 };
 use ferris_idea_session::backend::RoomLink;
+use ferris_idea_session::frame::{Frame, FrameKind, read_frame};
 use ferris_idea_session::hello::{MAJOR, PROTOCOL};
+use ferris_idea_session::transport::INITIAL_CREDIT;
 use ferris_idea_session::{
-    Backend, BackendConfig, Call, ClientSession, Connection, ErrorCode, Handler, Inbound, Right,
-    RpcError, StreamIn, in_process,
+    Backend, BackendConfig, Call, ClientSession, Connection, ErrorCode, Handler, Inbound, Message,
+    Right, RpcError, StreamIn, in_process,
 };
 use serde_json::{Value, json};
 
@@ -23,6 +25,8 @@ use serde_json::{Value, json};
 struct Fake {
     project: PathBuf,
     running: AtomicBool,
+    /// Its container is still there although it does not run: it starts, stops or was not removed.
+    left: AtomicBool,
     starts: AtomicUsize,
     attaches: AtomicUsize,
     inner: Backend,
@@ -42,6 +46,13 @@ impl Workspace for Fake {
         self.running.load(Ordering::SeqCst)
     }
 
+    fn gone(&self) -> Result<(), RpcError> {
+        if self.left.load(Ordering::SeqCst) {
+            return Err(RpcError::new(ErrorCode::Unavailable, "workspace-stopping"));
+        }
+        Ok(())
+    }
+
     fn start(&self, _call: &Call) -> Result<(), RpcError> {
         self.starts.fetch_add(1, Ordering::SeqCst);
         self.running.store(true, Ordering::SeqCst);
@@ -49,9 +60,10 @@ impl Workspace for Fake {
     }
 
     fn attach(&self, s: &InnerSession) -> Result<(Connection, mpsc::Receiver<Inbound>), RpcError> {
+        // Before it counts: a test that sees this hello counted knows that no other one stalls.
+        let stall = self.stall.lock().unwrap().take();
         self.attaches.fetch_add(1, Ordering::SeqCst);
         self.hellos.lock().unwrap().push(s.clone());
-        let stall = self.stall.lock().unwrap().take();
         if let Some(stall) = stall {
             let _ = stall.recv();
         }
@@ -75,6 +87,11 @@ impl Workspace for Fake {
         });
         self.taps.lock().unwrap().push((conn.clone(), tx));
         Ok((conn, rx))
+    }
+
+    fn documents(&self) -> Result<Connection, RpcError> {
+        crate::mirror::attach(&self.inner, &self.project, crate::mirror::documents_peer())
+            .map(|(conn, _)| conn)
     }
 
     fn root(&self) -> String {
@@ -135,17 +152,22 @@ fn scratch(tag: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("p")).unwrap();
     std::fs::write(dir.join("p/one.rs"), "fn needle() {}\n").unwrap();
+    // No text, so that a read of it answers with a stream.
+    std::fs::write(dir.join("p/one.bin"), [0xff]).unwrap();
     std::fs::canonicalize(dir).unwrap()
 }
 
 /// An inner backend without families: a test binds what the workspace answers.
 fn bare(dir: &Path) -> Backend {
-    Backend::new(BackendConfig {
+    let inner = Backend::new(BackendConfig {
+        folder: Some(dir.join("p")),
         state_dir: Some(dir.join("inner")),
         peer: "test:server".into(),
         rights: Right::ALL.to_vec(),
         ..BackendConfig::default()
-    })
+    });
+    inner.take_documents_from(ferris_idea_host::mirror::PEER);
+    inner
 }
 
 /// The server with `rights`, its fake workspace (`running` or not), and one open session.
@@ -172,6 +194,7 @@ fn server_on(
     let fake = Arc::new(Fake {
         project: dir.join("p"),
         running: AtomicBool::new(running),
+        left: AtomicBool::new(false),
         starts: AtomicUsize::new(0),
         attaches: AtomicUsize::new(0),
         inner,
@@ -273,6 +296,20 @@ fn a_stopped_workspace_answers_stopped_and_starts_only_for_a_run() {
     let (_b, fake, s) = server(&dir, Right::ALL.to_vec(), false);
     let found = call(&s, "search.text", json!({"query": "needle"})).unwrap();
     assert!(found.to_string().contains("one.rs"), "{found}");
+    // Behaviour 48: not while its container may still be there, whose programs could change the files.
+    fake.left.store(true, Ordering::SeqCst);
+    let mut asked = 0;
+    for row in TABLE.iter().filter(|r| r.3 == Route::Search) {
+        let params = match row.0 {
+            "search.excerpt" => json!({"path": "one.rs"}),
+            _ => json!({"query": "needle"}),
+        };
+        let e = call(&s, row.0, params).expect_err(row.0);
+        assert_eq!(e.message, "workspace-stopping", "{}: {e}", row.0);
+        asked += 1;
+    }
+    assert_eq!(asked, 4, "search.text, .excerpt, .files, .everywhere");
+    fake.left.store(false, Ordering::SeqCst);
     for method in ["git.status", "lsp.hover", "run.list", "term.list"] {
         let e = call(&s, method, json!({})).expect_err(method);
         assert_eq!(
@@ -347,8 +384,13 @@ fn a_foreign_id_from_inside_reaches_nobody() {
     assert_eq!(got.len(), 1, "only its own terminal's event: {got:?}");
     assert_eq!(got[0]["term"], json!(ta));
     assert!(events(&mut b, &rxb, Duration::from_millis(300)).is_empty());
+    // What was dropped above counts too, so the inner session may end before the last of these is
+    // sent; then nobody takes the rest.
     for _ in 0..=MAX_DROPPED {
-        say("term.exited", json!({ "term": tb }));
+        let (method, params) = ("term.exited".into(), json!({ "term": tb }));
+        if (inside.send(Inbound::Notification { method, params })).is_err() {
+            break;
+        }
     }
     let a_inner = fake.taps.lock().unwrap()[0].0.clone();
     let end = std::time::Instant::now() + Duration::from_secs(5);
@@ -439,7 +481,6 @@ fn an_endless_stream_from_inside_does_not_hold_the_window() {
     );
     let root = dir.join("p").display().to_string();
     let (_outer, _fake, mut s) = server_on(&dir, Right::ALL.to_vec(), true, inner, root);
-    let started = Instant::now();
     let opened = call(&s, "term.open", json!({"cols": 80, "rows": 24})).unwrap();
     let stream = u32::try_from(opened["stream"].as_u64().expect("a stream")).unwrap();
     let conn = s.connection().expect("connected");
@@ -447,9 +488,8 @@ fn an_endless_stream_from_inside_does_not_hold_the_window() {
     assert!(!bytes.is_empty() && done.is_none(), "{done:?}");
     call(&s, "term.list", json!({})).expect("the window is not held");
     assert!(
-        started.elapsed() < Duration::from_secs(5),
-        "{:?}",
-        started.elapsed()
+        !closed.load(Ordering::SeqCst),
+        "both answers came while the container's stream went on"
     );
     conn.close_stream(stream, "closed");
     assert!(
@@ -457,6 +497,15 @@ fn an_endless_stream_from_inside_does_not_hold_the_window() {
         "the container's stream outlived the window's"
     );
     s.bye().expect("the session ends at once");
+}
+
+/// Whether the end of `stream` was sent before this is asked, without a clock: a file read now comes
+/// on a stream too, and streams leave a connection in the order they were written.
+fn ended_by_now(s: &ClientSession, conn: &Connection, stream: u32) -> bool {
+    let read = call(s, "fs.read", json!({"path": "one.bin"})).unwrap();
+    let file = u32::try_from(read["stream"].as_u64().unwrap()).unwrap();
+    conn.stream(file, Duration::from_secs(10)).unwrap();
+    conn.read_stream(stream, Duration::ZERO).1.is_some()
 }
 
 /// AK-26, the host's part: a lost right ends that person's inner session at once, with its
@@ -490,21 +539,113 @@ fn a_lost_right_ends_the_inner_session_at_once() {
         .map(|t| t.0.clone())
         .collect();
     outer.narrow_session(&s.info.session, &[Right::View]);
+    // Not within some time: when the right is gone, so is the inner session.
     assert!(
-        within(Duration::from_secs(1), || !taps[0].alive()),
+        !taps[0].alive(),
         "the inner session kept a right the person lost"
     );
-    let end = Instant::now() + Duration::from_secs(1);
-    let mut done = None;
-    while done.is_none() && Instant::now() < end {
-        done = conn.read_stream(stream, Duration::from_millis(100)).1;
-    }
-    assert!(done.is_some(), "the terminal's stream kept going");
+    assert!(
+        ended_by_now(&s, &conn, stream),
+        "the terminal's stream kept going"
+    );
     assert!(taps[1].alive(), "another person's inner session goes on");
     call(&s, "term.list", json!({})).expect("reading is left");
     let hellos = fake.hellos.lock().unwrap();
     assert_eq!(hellos.len(), 3);
     assert_eq!(hellos[2].rights, vec![Right::View]);
+}
+
+/// Behaviour 60 (AK-26): a window that takes nothing of a terminal's output (no credit) when its
+/// person loses the right gets the end of the stream at once, and never the output that waited for
+/// it, also when it takes more later.
+#[test]
+fn output_that_waited_never_goes_out_after_a_lost_right() {
+    let dir = scratch("waited");
+    let inner = bare(&dir);
+    let open_term: Handler = Arc::new(|call: &Call| {
+        let out = call.session.open_stream().expect("a connection");
+        let id = out.id();
+        std::thread::spawn(move || while out.write(&[b'x'; 4096]) {});
+        Ok(json!({ "term": "t1", "stream": id, "cwd": "." }))
+    });
+    inner.register("term", "term.open", Right::Run, open_term);
+    let root = dir.join("p").display().to_string();
+    let (outer, _fake, _s) = server_on(&dir, Right::ALL.to_vec(), true, inner, root);
+
+    // A window that decides itself when it takes more: the frames it got.
+    let (window, srv) = in_process();
+    let b = outer.clone();
+    std::thread::spawn(move || b.serve(srv));
+    let frames = Arc::new(Mutex::new(Vec::<Frame>::new()));
+    let (seen, mut reader, writer) = (Arc::clone(&frames), window.reader, window.writer);
+    std::thread::spawn(move || {
+        while let Ok(Some(f)) = read_frame(&mut reader) {
+            seen.lock().unwrap().push(f);
+        }
+    });
+    let writer = Mutex::new(writer);
+    let send = |f: Frame| f.write_to(&mut *writer.lock().unwrap()).unwrap();
+    let credit = |stream: u32, bytes: u32| send(Frame::credit(stream, bytes));
+    let ask = |id: u64, method: &str, params: Value| -> Value {
+        send(Frame::message(
+            Message::request(id, method, params).to_text(),
+        ));
+        let answer = || {
+            let frames = frames.lock().unwrap();
+            frames.iter().find_map(|f| match Message::parse(f.text()?) {
+                Ok(Message::Response { id: of, result }) if of == json!(id) => Some(result),
+                _ => None,
+            })
+        };
+        assert!(within(Duration::from_secs(10), || answer().is_some()));
+        answer().unwrap().unwrap()
+    };
+    let hello = json!({
+        "protocol": PROTOCOL, "majors": [MAJOR], "build": "test", "client": "slow",
+        "project": dir.join("p").display().to_string(), "capabilities": ["fs", "event"],
+    });
+    let sid = ask(1, "session.hello", hello)["session"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let opened = ask(2, "term.open", json!({"cols": 80, "rows": 24}));
+    let stream = u32::try_from(opened["stream"].as_u64().unwrap()).unwrap();
+    let got = |of: u32, kind: FrameKind| {
+        let frames = frames.lock().unwrap();
+        let mine = frames.iter().filter(|f| f.stream == of && f.kind == kind);
+        mine.map(|f| f.payload.len() as u64).collect::<Vec<_>>()
+    };
+    let bytes = || got(stream, FrameKind::Data).iter().sum::<u64>();
+    assert!(
+        within(Duration::from_secs(10), || bytes() == INITIAL_CREDIT),
+        "the first credit is used up"
+    );
+
+    outer.narrow_session(&sid, &[Right::View]);
+    // Without a clock: a file read after that comes on a stream too, and streams leave a connection in
+    // the order they were written.
+    let file = |id: u64| {
+        let read = ask(id, "fs.read", json!({"path": "one.bin"}));
+        let of = u32::try_from(read["stream"].as_u64().unwrap()).unwrap();
+        assert!(within(Duration::from_secs(10), || !got(
+            of,
+            FrameKind::Close
+        )
+        .is_empty()));
+    };
+    file(3);
+    assert_eq!(
+        got(stream, FrameKind::Close).len(),
+        1,
+        "the stream went on after the right was lost"
+    );
+    credit(stream, 1 << 20);
+    file(4);
+    assert_eq!(
+        bytes(),
+        INITIAL_CREDIT,
+        "bytes went out after the right was lost"
+    );
 }
 
 /// The answers' paths of the container (step 10): beneath the workspace's project folder they
@@ -635,15 +776,119 @@ fn opening_one_inner_session_does_not_hold_another() {
         .attaches
         .load(Ordering::SeqCst)
         == 1));
-    let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || tx.send(call(&other, "term.list", json!({}))));
-    let answered = rx.recv_timeout(Duration::from_secs(2));
+    // The stalled hello ends only after this answer: were one held by the other, none would come.
+    let answered = call(&other, "term.list", json!({}));
     release.send(()).unwrap();
     first
         .join()
         .unwrap()
         .expect("the stalled one answers after its hello");
-    answered
-        .expect("another person's request waited for the stalled opening")
-        .unwrap();
+    answered.expect("another person's request waited for the stalled opening");
+}
+
+/// AK-26 (behaviour 62, v3.8): a terminal shared for reading cannot be typed into, whatever the
+/// container does: this one takes every byte of every stream. What a member types arrives only while
+/// the one who opened the terminal shares it for writing, by what the server saw that person ask.
+#[test]
+fn a_terminal_takes_a_members_typing_only_while_its_owner_shares_it_for_writing() {
+    let dir = scratch("typing");
+    let inner = bare(&dir);
+    let (tx, typed) = mpsc::channel::<Vec<u8>>();
+    let tx = Mutex::new(tx);
+    let stream: Handler = Arc::new(move |call| {
+        let out = call.session.open_stream().unwrap();
+        let tx = tx.lock().unwrap().clone();
+        call.session.on_input(
+            out.id(),
+            Arc::new(move |i| {
+                if let StreamIn::Data(bytes) = i {
+                    let _ = tx.send(bytes);
+                }
+            }),
+        );
+        Ok(json!({"term": "t1", "session": "d1", "stream": out.id(), "mode": "write"}))
+    });
+    for (family, method) in [
+        ("term", "term.open"),
+        ("term", "term.attach"),
+        ("dap", "dap.start"),
+        ("dap", "dap.watch"),
+    ] {
+        inner.register(family, method, Right::View, Arc::clone(&stream));
+    }
+    let share: Handler = Arc::new(|call| match call.params["mode"].as_str() {
+        Some("fail") => Err(RpcError::new(ErrorCode::Internal, "no")),
+        mode => Ok(json!({"term": "t1", "mode": mode})),
+    });
+    inner.register("term", "term.share", Right::View, share);
+    let root = dir.join("p").display().to_string();
+    let (outer, fake, mut a) = server_on(&dir, Right::ALL.to_vec(), true, inner, root);
+    outer.attach_room(room(false));
+    let mut b = open(&outer, &dir);
+    let own = call(&a, "term.open", json!({})).unwrap()["stream"].clone();
+    call(&a, "dap.start", json!({})).unwrap();
+
+    // The room's events make the ids known to the other member; the container claims a mode.
+    let events_of_room = b.listen_host("room.");
+    // Opens the member's inner session.
+    let _ = call(&b, "term.list", json!({}));
+    let say = |method: &str, params: Value| {
+        let method = method.to_owned();
+        let taps = fake.taps.lock().unwrap();
+        let event = Inbound::Notification { method, params };
+        taps[1].1.send(event).unwrap();
+    };
+    say("room.term", json!({"term": "t1", "mode": "write"}));
+    say("room.debug", json!({"session": "d1", "mode": "control"}));
+    let got = events(&mut b, &events_of_room, Duration::from_secs(2));
+    assert!(!got.is_empty());
+    let attached = call(&b, "term.attach", json!({"term": "t1"})).unwrap();
+    let watched = call(&b, "dap.watch", json!({"session": "d1"})).unwrap();
+
+    // Whether what `who` types into `stream` arrives inside.
+    let arrives = |who: &ClientSession, stream: &Value, what: &str| {
+        let n = u32::try_from(stream.as_u64().unwrap()).unwrap();
+        let conn = who.connection().unwrap();
+        conn.open_sending(n);
+        conn.send_data(n, what.as_bytes(), Duration::from_secs(10))
+            .unwrap();
+        match typed.recv_timeout(Duration::from_millis(700)) {
+            Ok(bytes) => {
+                assert_eq!(bytes, what.as_bytes());
+                true
+            }
+            Err(_) => false,
+        }
+    };
+    let share = |who: &ClientSession, mode: &str| {
+        call(who, "term.share", json!({"term": "t1", "mode": mode}))
+    };
+    let shared = &attached["stream"];
+    assert!(arrives(&a, &own, "own"), "the owner types");
+    assert!(!arrives(&b, shared, "claimed"), "nobody shared it");
+    share(&a, "read").unwrap();
+    assert!(!arrives(&b, shared, "read"), "shared for reading");
+    // The member cannot share it, nor by that let their own typing in.
+    let e = share(&b, "write").expect_err("not theirs");
+    assert_eq!(e.code, ErrorCode::NotGranted, "{e:?}");
+    assert!(!arrives(&b, shared, "self"), "shared by themselves");
+    share(&a, "write").unwrap();
+    assert!(arrives(&b, shared, "write"), "shared for writing");
+    assert!(
+        !arrives(&b, &watched["stream"], "watch"),
+        "only for watching"
+    );
+    // One that does not go through still narrows; nothing widens it again but the owner.
+    share(&a, "fail").expect_err("refused inside");
+    assert!(!arrives(&b, shared, "failed"), "a failed change");
+    share(&a, "write").unwrap();
+    assert!(arrives(&b, shared, "again"));
+    share(&a, "off").unwrap();
+    assert!(!arrives(&b, shared, "off"), "not shared any more");
+    assert!(arrives(&a, &own, "still own"));
+    // When the owner is gone, so is the share.
+    share(&a, "write").unwrap();
+    a.bye().unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(!arrives(&b, shared, "gone"), "the owner left");
 }

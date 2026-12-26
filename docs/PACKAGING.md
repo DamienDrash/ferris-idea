@@ -56,8 +56,9 @@ the new file with `SHA256SUMS` and its attestation as above.
 
 **Not in a release yet:**
 
-- **macOS on Intel (x86_64 or universal DMG): Planned.** `scripts/release-macos.sh` builds for the
-  architecture of the Mac it runs on.
+- **macOS on Intel (x86_64 DMG): Experimental.** The maintainer can add a
+  [signed Intel download](RELEASE_MACOS.md#optional-intel-download-experimental) before finalizing.
+  The window still needs testing on an Intel Mac.
 - **Windows: Planned.** Every crate, the window included, compiles for Windows, but no Ferris IDEA
   window has been opened there yet ([WINDOWS_PORT.md](architecture/WINDOWS_PORT.md)). The Release
   workflow has no Windows job so far; its files will follow
@@ -87,7 +88,7 @@ the release can change.
    its checksum file to the draft ([RELEASE_MACOS.md](RELEASE_MACOS.md)):
 
    ```sh
-   scripts/release-macos.sh --check --upload   # also checks that vX.Y.Z is a draft without a DMG
+   scripts/release-macos.sh --check --upload   # also checks that vX.Y.Z is a draft without this DMG
    scripts/release-macos.sh --upload           # build, sign, notarize, staple, check, upload to the draft
    ```
 

@@ -12,6 +12,7 @@
 #   bundle-macos.sh --no-build    bundle the binary that is already built
 #   bundle-macos.sh --out DIR     put FerrisIDEA.app into DIR (default: <target>/bundle/macos)
 #
+#   CARGO_BUILD_TARGET=x86_64-apple-darwin builds an Intel app on Apple silicon.
 #   FERRIS_IDEA_SIGN_IDENTITY=<name or SHA-1 of a signing identity in the keychain>
 #   FERRIS_IDEA_TEST_SIGN_IDENTITY=<name or SHA-1>, or "-" for ad hoc; read only without
 #       FERRIS_IDEA_SIGN_IDENTITY. Default: the first "Apple Development" identity that
@@ -49,14 +50,20 @@ fail() { echo "error: $*" >&2; exit 1; }
 if [ "$build" = 1 ]; then
   if [ "$profile" = release ]; then cargo build -q --release -p ferris-idea; else cargo build -q -p ferris-idea; fi
 fi
-binary="$target/$profile/ferris-idea"
+# Cargo puts explicit targets in a subdirectory, including for --debug and --no-build.
+binary="$target/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}$profile/ferris-idea"
 [ -x "$binary" ] || fail "no binary at $binary (build it or leave out --no-build)"
 
 # Version of the ferris-idea package in Cargo (behaviour 3).
 version=$(cargo pkgid -p ferris-idea | sed 's/.*[#@]//')
 case "$version" in [0-9]*.[0-9]*.[0-9]*) ;; *) fail "cannot read the version from Cargo: $version" ;; esac
 # The oldest macOS the binary was linked for, read from its load commands.
-min_os=$(otool -l "$binary" | awk '/LC_BUILD_VERSION/{b=1} b && $1=="minos"{print $2; exit}')
+# Intel binaries targeting macOS before 10.14 can use LC_VERSION_MIN_MACOSX.
+min_os=$(otool -l "$binary" | awk '
+  $1 == "cmd" { cmd = $2 }
+  (cmd == "LC_BUILD_VERSION" && $1 == "minos") ||
+  (cmd == "LC_VERSION_MIN_MACOSX" && $1 == "version") { print $2; exit }
+')
 [ -n "$min_os" ] || fail "cannot read the minimum macOS version of $binary"
 
 app="$out/FerrisIDEA.app"

@@ -83,6 +83,10 @@ CARGO_BUILD_TARGET=x86_64-apple-darwin scripts/release-macos.sh --check --upload
 CARGO_BUILD_TARGET=x86_64-apple-darwin scripts/release-macos.sh --upload
 ```
 
+The Intel app is in `target/x86_64-apple-darwin/bundle/macos/FerrisIDEA.app`. The native
+app stays in `target/bundle/macos/`. With `--out`, choose a different directory for each build.
+Each executable must contain only the requested architecture.
+
 The Intel DMG goes through the same Developer ID signing, notarization and Gatekeeper checks.
 Verify that the window opens on an Intel Mac before publishing. Finalization accepts the Intel
 DMG and its checksum together or neither file.

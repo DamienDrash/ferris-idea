@@ -12,6 +12,7 @@ has these files. `<v>` is the version without the `v`.
 | File | Platform | Built by | Signature |
 |---|---|---|---|
 | `FerrisIDEA-<v>-macos-arm64.dmg` and its `.sha256` | macOS on Apple silicon | the maintainer's Mac: `scripts/release-macos.sh` ([RELEASE_MACOS.md](RELEASE_MACOS.md)) | Developer ID, notarized and stapled |
+| `FerrisIDEA-<v>-macos-x86_64.dmg` and its `.sha256` | macOS on Intel | the Release workflow (cross-compiled on a `macos-15` ARM runner): `scripts/bundle-macos.sh --target x86_64-apple-darwin` | ad-hoc (build provenance attested) |
 | `ferris-idea-<v>-linux-x86_64-unsigned.tar.gz`, `…-aarch64-unsigned.tar.gz` | Linux, glibc 2.39 or later | the Release workflow: `scripts/release-linux.sh --unsigned` | none (see below) |
 | `ferris-idea-serve-<v>-linux-x86_64-unsigned.tar.gz`, `…-aarch64-unsigned.tar.gz` | Linux server for self-hosting, glibc 2.39 or later, no window libraries (SPEC-0354 behaviour 10a) | the same | none |
 | `ferris-idea-<v>-x86_64-unsigned.AppImage`, `…-aarch64-unsigned.AppImage` | the same | the same | none |
@@ -56,8 +57,6 @@ the new file with `SHA256SUMS` and its attestation as above.
 
 **Not in a release yet:**
 
-- **macOS on Intel (x86_64 or universal DMG): Planned.** `scripts/release-macos.sh` builds for the
-  architecture of the Mac it runs on.
 - **Windows: Planned.** Every crate, the window included, compiles for Windows, but no Ferris IDEA
   window has been opened there yet ([WINDOWS_PORT.md](architecture/WINDOWS_PORT.md)). The Release
   workflow has no Windows job so far; its files will follow

@@ -10,6 +10,7 @@
 #   bundle-macos.sh               release build (cargo build --release -p ferris-idea), then bundle
 #   bundle-macos.sh --debug       bundle the debug binary instead (quick check in ci-local.sh)
 #   bundle-macos.sh --no-build    bundle the binary that is already built
+#   bundle-macos.sh --target TRIPLE  build/bundle for the Rust target TRIPLE (e.g. x86_64-apple-darwin)
 #   bundle-macos.sh --out DIR     put FerrisIDEA.app into DIR (default: <target>/bundle/macos)
 #
 #   FERRIS_IDEA_SIGN_IDENTITY=<name or SHA-1 of a signing identity in the keychain>
@@ -30,14 +31,16 @@ cd "$(dirname "$0")/.."
 
 profile=release
 build=1
+rust_target=""
 target="${CARGO_TARGET_DIR:-target}"
 out=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --debug) profile=debug ;;
     --no-build) build=0 ;;
+    --target) rust_target="$2"; shift ;;
     --out) out="$2"; shift ;;
-    *) echo "usage: $0 [--debug] [--no-build] [--out DIR]" >&2; exit 2 ;;
+    *) echo "usage: $0 [--debug] [--no-build] [--target TRIPLE] [--out DIR]" >&2; exit 2 ;;
   esac
   shift
 done
@@ -46,10 +49,17 @@ out="${out:-$target/bundle/macos}"
 
 fail() { echo "error: $*" >&2; exit 1; }
 
-if [ "$build" = 1 ]; then
-  if [ "$profile" = release ]; then cargo build -q --release -p ferris-idea; else cargo build -q -p ferris-idea; fi
+if [ -n "$rust_target" ]; then
+  if [ "$build" = 1 ]; then
+    if [ "$profile" = release ]; then cargo build -q --release -p ferris-idea --target "$rust_target"; else cargo build -q -p ferris-idea --target "$rust_target"; fi
+  fi
+  binary="$target/$rust_target/$profile/ferris-idea"
+else
+  if [ "$build" = 1 ]; then
+    if [ "$profile" = release ]; then cargo build -q --release -p ferris-idea; else cargo build -q -p ferris-idea; fi
+  fi
+  binary="$target/$profile/ferris-idea"
 fi
-binary="$target/$profile/ferris-idea"
 [ -x "$binary" ] || fail "no binary at $binary (build it or leave out --no-build)"
 
 # Version of the ferris-idea package in Cargo (behaviour 3).

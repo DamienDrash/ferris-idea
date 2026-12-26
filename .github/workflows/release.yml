@@ -364,7 +364,15 @@ jobs:
           set -euo pipefail
           export LC_ALL=C
           v=$VERSION
+          # The maintainer can add a signed Intel download alongside the required arm64 one.
+          # If either Intel file is present, require both.
+          intel="FerrisIDEA-$v-macos-x86_64.dmg"
+          optional=()
+          if [[ -e "assets/$intel" || -e "assets/$intel.sha256" ]]; then
+            optional=("$intel" "$intel.sha256")
+          fi
           printf '%s\n' \
+            "${optional[@]}" \
             "FerrisIDEA-$v-macos-arm64.dmg" "FerrisIDEA-$v-macos-arm64.dmg.sha256" \
             "ferris-idea-$v-linux-x86_64-unsigned.tar.gz" "ferris-idea-$v-linux-aarch64-unsigned.tar.gz" \
             "ferris-idea-serve-$v-linux-x86_64-unsigned.tar.gz" "ferris-idea-serve-$v-linux-aarch64-unsigned.tar.gz" \

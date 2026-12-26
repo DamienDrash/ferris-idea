@@ -41,6 +41,7 @@
 # `gh attestation verify <file> --repo DamienDrash/ferris-idea`. The DMG has no attestation of its
 # own (it was not built here); Apple's notarization and its line in the attested SHA256SUMS stand
 # for it. Nor has the APK: its certificate, named in SECURITY.md, and its line there stand for it.
+# Nor has the iPhone app, which carries no signature at all: only its line there stands for it.
 name: Release
 
 on:
@@ -568,7 +569,9 @@ jobs:
             { echo "::error::$win.sha256 does not name exactly the ZIP"; exit 1; }
           for f in *; do
             case "$f" in
-              FerrisIDEA-*-macos-* | ferris-idea-*-android-* | *.intoto.jsonl) continue ;;
+              # Built on the maintainer's Mac: checked above, and listed in the attested SHA256SUMS.
+              FerrisIDEA-*-macos-* | ferris-idea-*-android-* | ferris-idea-*-ios-unsigned.ipa*) continue ;;
+              *.intoto.jsonl) continue ;;
               ferris-idea-*-windows-*) bundle="ferris-idea-$VERSION-windows.intoto.jsonl" ;;
               *) bundle="ferris-idea-$VERSION.intoto.jsonl" ;;
             esac

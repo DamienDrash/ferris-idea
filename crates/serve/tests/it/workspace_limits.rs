@@ -186,9 +186,13 @@ fn work_delays_the_idle_stop_but_not_the_longest_runtime() {
         let list = [(11, 0, ours, ours), (20, 11, 30, 30 + work), (21, 20, 0, 0)];
         s.engine.used_by(ours + work + 30, &list);
     };
+    // Its window is open all the time: without the heartbeat a real one sends, the server takes a session for
+    // broken after 45 real seconds, which many looks take on a slow machine.
+    let beat = |runner: &ClientSession| runner.call("session.ping", json!({})).unwrap();
     for minute in 1..=54 {
         used(minute, minute);
         s.later(60);
+        beat(&runner);
         assert_eq!(s.project.state(), State::Running, "minute {minute}");
     }
     s.later(120);
@@ -204,10 +208,12 @@ fn work_delays_the_idle_stop_but_not_the_longest_runtime() {
     for minute in 1..=5 {
         used(100 + minute, 100 + minute);
         s.later(60);
+        beat(&runner);
     }
     for minute in 1..=31 {
         used(105 + minute, 105);
         s.later(60);
+        beat(&runner);
         if minute < 29 {
             assert_eq!(s.project.state(), State::Running, "minute {minute}");
         }

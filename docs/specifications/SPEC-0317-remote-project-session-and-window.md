@@ -1,6 +1,8 @@
 # SPEC-0317: Remote project — session and window
 
-- **Version:** 30 · **Date:** 2026-12-26 (v30: the offer of kept copies waits for the tabs and holds the
+- **Version:** 31 · **Date:** 2026-12-26 (v31: a save somebody waits for, as Save All on closing and quitting,
+  saves what the editor shows or says that it did not, also while the session is busy; see "Details fixed in
+  v31", AK-58); 2026-12-26 (v30: the offer of kept copies waits for the tabs and holds the
   keyboard, and text a person chose not to save is not offered again; see "Details fixed in v30", AK-56 and
   AK-57); 2026-12-26 (v29: a `local://` window never says that its files are on a host,
   detail 35, AK-55); 2026-12-23 (v28: search and the list of files follow no link out of the project,
@@ -1269,6 +1271,28 @@ window shows Safe Mode and its banner, but does not ask about trust at once as S
   quitting, where a file changed while the question waited keeps its copy; a window that goes while the
   question is open keeps every copy. Session (`crates/remote/tests/it/live.rs`): a dropped copy is not
   written again by late answers. (detail 37)
+
+## Details fixed in v31 — a save that ends something
+
+38. **What the editor shows is what is saved.** Save All when a window, a project or the program closes, Save
+    in the question of a tab, saving before a run, a build or a commit and saving when the window stops being
+    the active one save the text their editors show at that moment.
+    - Editor and session meet and the save is sent in one step nothing can come between. An edit the session
+      refuses is not followed by a save.
+    - While the session is busy with something else it is tried again, at most 2 seconds for all files
+      together; the saving does not hold the window longer than that.
+    - What was not saved stays unsaved: the tab keeps its mark, nothing closes or quits, and the file is
+      named, for the window's close button in the status bar.
+    - An editor is marked as saved, and its recovery copy goes, only when the text on the disk is the
+      text it shows.
+    *Reason:* the last keys typed while the session was busy were not in the text it saved; the editor was
+    marked as saved all the same, the window closed, and those keys were gone without a word.
+
+- **AK-58 (v31)** Window (`crates/workbench/tests/it/close_save_all.rs`), each for the close button of the
+  window, Close Project and quitting: everything is on the disk when it ends, with one window and with two;
+  the last key typed into a busy session is saved; with a session that stays busy nothing ends, the file is
+  named, its text and recovery copy stay, and the next Save All saves; a file changed on the disk is not
+  overwritten and keeps the window open. (detail 38)
 
 ## Out of scope
 Language servers, search, index, Git, terminal, run configurations, build tools and database

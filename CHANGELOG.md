@@ -138,6 +138,7 @@ how far it is proven:
 - The log lines of a paired device in Paired Devices can be read by VoiceOver and UI automation (SPEC-0376) (#2039)
 
 ### Fixed
+- Save All on closing a window or project and on quitting saves the last keys too when they were typed while the project's files were busy. Until now they could be missing without a notice. What cannot be saved keeps the window open and is named (SPEC-0317) (#2288)
 - The offer to restore unsaved files has the keyboard when a project opens: arrows, Enter and Escape answer it. Until now they could go into the open file behind it and add a line there (SPEC-0317) (#2285)
 - Text you chose not to save, on closing a tab, a window, a project or Ferris IDEA, is not offered again when the project opens. After a crash, unsaved text is offered as before (SPEC-0317) (#2285)
 - In Rust projects the editor and the Problems window show wrong types and missing modules while you type, and what `cargo check` says after every save. Until now only syntax errors appeared, on every system. Other language servers that report problems on request or after a save profit too (SPEC-0042) (#2279)

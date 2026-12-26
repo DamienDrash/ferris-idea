@@ -22,7 +22,7 @@ use crate::workspace_start::WAIT;
 use crate::wss_serve::{Certs, certs, free_port};
 
 /// The configuration of [`the_server`].
-const FILE: &str = "FERRIS_IDEA_TEST_SELFHOST_FILE";
+pub(crate) const FILE: &str = "FERRIS_IDEA_TEST_SELFHOST_FILE";
 /// What a person types, edits and has as a credential: none of it may reach a record or the engine.
 const TYPED: &str = "typed-in-a-terminal";
 const EDITED: &str = "edited_and_not_saved";
@@ -73,7 +73,10 @@ while True:
         }.get(m["method"])})
 "#;
 
-/// Not a test of its own: the server process of the test below, which names the file.
+/// Not a test of its own: the server process of the tests below and of [`with_small_backend`], which names the
+/// file.
+///
+/// [`with_small_backend`]: crate::operations_cli::with_small_backend
 #[test]
 fn the_server() {
     let Ok(file) = std::env::var(FILE) else {
@@ -84,10 +87,11 @@ fn the_server() {
         let code = ferris_idea_serve::operations::serve(config, None);
         panic!("the server ended by itself: {code:?}");
     }
-    let engine = DockerHost::Unix(config.engine.clone()).info().unwrap();
+    // Without an engine nothing runs, and any platform will do.
+    let engine = DockerHost::Unix(config.engine.clone()).info();
     let program = Program {
-        path: env!("CARGO_BIN_EXE_ferris-idea-serve").into(),
-        platform: engine.platform,
+        path: crate::kept_backend(),
+        platform: engine.map_or_else(|_| Program::own().unwrap().platform, |e| e.platform),
     };
     let code = ferris_idea_serve::operations::serve(config, Some(program));
     panic!("the server ended by itself: {code:?}");

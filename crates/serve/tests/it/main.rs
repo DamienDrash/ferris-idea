@@ -62,3 +62,13 @@ fn sealed_audit(state: &std::path::Path) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
+
+/// The program that a server of these tests keeps for its workspaces, a small file. A server copies it at
+/// each start and reads it whole before each container and each agent. A debug build of the real one has
+/// 640 MB: with four such tests at once a small machine did little else, and starts of a second took over
+/// 30. What runs in a workspace is the real one all the same: the fake engine starts what
+/// `run_locally(BACKEND, ..)` names. On a real engine the real one is kept.
+#[cfg(unix)]
+fn kept_backend() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/it/kept_backend.sh")
+}

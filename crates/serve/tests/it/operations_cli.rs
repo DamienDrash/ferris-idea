@@ -89,11 +89,26 @@ fn ak12_a_file_with_problems_does_not_start_and_never_echoes_a_value() {
 /// `selfhost` of `file` once it listens, with what it said until then; `env` for its environment.
 #[cfg(unix)]
 pub(crate) fn selfhost(file: &Path, env: &[(&str, &Path)]) -> (Kill, String) {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ferris-idea-serve"));
+    command.args(["selfhost", "--config"]).arg(file);
+    command.envs(env.iter().copied());
+    listening(command)
+}
+
+/// The same server for a file that lets people start workspaces, except that it keeps
+/// [`crate::kept_backend`] for them and not its own program.
+#[cfg(unix)]
+pub(crate) fn with_small_backend(file: &Path) -> (Kill, String) {
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command.args(["workspace_process::the_server", "--exact", "--nocapture"]);
+    command.env(crate::workspace_process::FILE, file);
+    listening(command)
+}
+
+#[cfg(unix)]
+fn listening(mut command: Command) -> (Kill, String) {
     let mut child = Kill(
-        Command::new(env!("CARGO_BIN_EXE_ferris-idea-serve"))
-            .args(["selfhost", "--config"])
-            .arg(file)
-            .envs(env.iter().copied())
+        command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
@@ -303,7 +318,7 @@ fn the_issuers_documents_are_there_only_with_an_audience() {
             );
         assert!(text.contains(role) && text.contains("origin"), "{text}");
         std::fs::write(&file, text).unwrap();
-        let (_server, _) = selfhost(&file, &[]);
+        let (_server, _) = with_small_backend(&file);
         let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
         let ask = |path: &str| {
             let request = format!("GET {path} HTTP/1.1\r\nHost: ide.example.test\r\n\r\n");
@@ -338,6 +353,23 @@ fn the_issuers_documents_are_there_only_with_an_audience() {
         let mode = std::fs::metadata(&key).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
     }
+}
+
+/// A server that lets people start workspaces keeps its own program for them before it listens, and does not
+/// start when it cannot (`SPEC-0386` behaviour 72).
+#[cfg(unix)]
+#[test]
+fn a_server_that_cannot_keep_its_program_does_not_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let c = certs(&root);
+    let (data, file) = setup(&root, &c, free_port(), "max_role = \"runner\"\n");
+    // Where its folder would be.
+    std::fs::write(data.join("runtime"), "").unwrap();
+    let out = serve(&["selfhost", "--config", file.to_str().unwrap()]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{err}");
+    assert!(err.contains("the backend cannot be kept"), "{err}");
 }
 
 /// Ends the server when the test ends, passed or failed.

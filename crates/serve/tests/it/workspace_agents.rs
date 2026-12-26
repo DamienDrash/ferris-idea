@@ -513,7 +513,7 @@ fn a_new_server_removes_a_left_agent() {
         true
     };
     let program = Program {
-        path: env!("CARGO_BIN_EXE_ferris-idea-serve").into(),
+        path: crate::kept_backend(),
         platform: "linux/other".into(),
     };
     let config = selfhost_of(&t.a.root, &more());

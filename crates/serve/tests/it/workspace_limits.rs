@@ -283,7 +283,7 @@ fn a_used_up_budget_stops_and_outlives_a_restart() {
     let why = s.ask(&RUNNER);
     assert!(why.contains("budget: person:7f3a's vCPU-hours"), "{why}");
 
-    let next = again(&s, s.dir.path(), &more);
+    let next = again(&s, s.dir.path(), &more, &s.ahead);
     let why = loop {
         let e = next.project(&folder).start_for(PEER, &RUNNER).unwrap_err();
         if !e.message.contains("clearing away") {
@@ -294,23 +294,17 @@ fn a_used_up_budget_stops_and_outlives_a_restart() {
     assert!(why.contains("budget: person:7f3a's vCPU-hours"), "{why}");
 }
 
-/// A server that starts with the data folder in `root`, on the engine of `s`.
-fn again(s: &Setup, root: &Path, more: &str) -> Arc<Server> {
+/// A server that starts with the data folder in `root`, on the engine of `s`, its clock `ahead` seconds ahead.
+fn again(s: &Setup, root: &Path, more: &str, ahead: &Arc<AtomicU64>) -> Arc<Server> {
     let mut config = selfhost_of(root, more);
     config.engine = s.engine.socket.clone();
     config.max_role = Role::Runner;
     let engine = ferris_idea_containers::DockerHost::Unix(s.engine.socket.clone());
     let program = Program {
-        path: env!("CARGO_BIN_EXE_ferris-idea-serve").into(),
+        path: crate::kept_backend(),
         platform: engine.info().unwrap().platform,
     };
-    Server::open(
-        config,
-        &program,
-        Arc::new(|_, _, _, _| true),
-        clock(&s.ahead),
-    )
-    .unwrap()
+    Server::open(config, &program, Arc::new(|_, _, _, _| true), clock(ahead)).unwrap()
 }
 
 /// AK-29: use that cannot be written stops what runs and starts nothing, until the disk takes it.
@@ -499,26 +493,44 @@ fn a_restart_charges_up_to_the_engines_end() {
     for name in ["usage", "runtime"] {
         std::fs::create_dir_all(root.join("data").join(name)).unwrap();
     }
-    for file in std::fs::read_dir(left.join("usage")).unwrap() {
-        let file = file.unwrap();
-        let to = root.join("data/usage").join(file.file_name());
-        std::fs::copy(file.path(), to).unwrap();
+    // It looks every 15 seconds and writes the list before the use: copied until both say the same.
+    let usage = root.join("data/usage");
+    let since = Instant::now();
+    loop {
+        for file in std::fs::read_dir(left.join("usage")).unwrap() {
+            let from = file.unwrap().path();
+            // One that is just being written has another ending and may be gone the next moment.
+            if from.extension().is_some_and(|e| e == "json") {
+                std::fs::copy(&from, usage.join(from.file_name().unwrap())).unwrap();
+            }
+        }
+        let list = std::fs::read(usage.join("running.json")).unwrap();
+        let list: Value = serde_json::from_slice(&list).unwrap();
+        let of = |what: &str| list["workspaces"][0][what].as_u64().unwrap();
+        let used = used_in(&usage);
+        if used == of("vcpus") * (of("charged") - of("started")) {
+            break;
+        }
+        assert!(since.elapsed() < WAIT, "{used} s in the use, {list}");
+        std::thread::sleep(Duration::from_millis(20));
     }
     let id = "runtime/server-id";
     std::fs::copy(left.join(id), root.join("data").join(id)).unwrap();
-    s.ahead.fetch_add(5 * 3600, Ordering::SeqCst);
-    let next = again(&s, &root, &gateway());
+    // Five hours pass for the next one only. The first would find its workspace idle at its next look and
+    // remove the container, and of one that is gone nobody knows when it ended.
+    let later = Arc::new(AtomicU64::new(s.ahead.load(Ordering::SeqCst) + 5 * 3600));
+    let next = again(&s, &root, &gateway(), &later);
     let since = Instant::now();
-    let list = root.join("data/usage/running.json");
+    let list = usage.join("running.json");
     while std::fs::read_to_string(&list).unwrap().contains("shop") {
         assert!(since.elapsed() < WAIT, "not cleared");
         std::thread::sleep(Duration::from_millis(20));
     }
     // The use is written right after the list.
-    let mut used = used_in(&root.join("data/usage"));
+    let mut used = used_in(&usage);
     while used < 2 * 660 && since.elapsed() < WAIT {
         std::thread::sleep(Duration::from_millis(10));
-        used = used_in(&root.join("data/usage"));
+        used = used_in(&usage);
     }
     assert!((2 * 660..2 * 700).contains(&used), "{used}");
     drop(next);

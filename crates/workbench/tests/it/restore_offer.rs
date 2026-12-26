@@ -18,7 +18,7 @@ use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px};
 use crate::undo_redo::{Bench, Editor, keys, open, text, typed, until};
 
 /// A project with `a.txt` (in front) and `b.txt` remembered as open tabs, and its own state folder.
-fn scratch(tag: &str, cx: &mut TestAppContext) -> PathBuf {
+pub(crate) fn scratch(tag: &str, cx: &mut TestAppContext) -> PathBuf {
     cx.executor().allow_parking();
     let dir = std::env::temp_dir().join(format!(
         "ferris-idea-restore-offer-{tag}-{}",
@@ -48,7 +48,10 @@ fn scratch(tag: &str, cx: &mut TestAppContext) -> PathBuf {
 }
 
 /// Opens the project as a start or Welcome does and waits until its remembered tabs are back.
-fn window(dir: &Path, cx: &mut TestAppContext) -> (Bench, &'static mut VisualTestContext) {
+pub(crate) fn window(
+    dir: &Path,
+    cx: &mut TestAppContext,
+) -> (Bench, &'static mut VisualTestContext) {
     let root = dir.join("project");
     assert!(cx.update(|cx| open_project(&root, cx)).unwrap());
     let bench = cx.update(|cx| {
@@ -70,7 +73,7 @@ fn window(dir: &Path, cx: &mut TestAppContext) -> (Bench, &'static mut VisualTes
 }
 
 /// Lets everything opening a window starts come to its end.
-fn settle(cx: &mut VisualTestContext) {
+pub(crate) fn settle(cx: &mut VisualTestContext) {
     for _ in 0..20 {
         cx.executor()
             .advance_clock(std::time::Duration::from_millis(50));
@@ -105,7 +108,13 @@ fn crash(dir: &Path, bench: Bench, cx: &mut VisualTestContext) {
 }
 
 /// Types `what` at the start of `name` and waits for its copy.
-fn change(dir: &Path, bench: &Bench, cx: &mut VisualTestContext, name: &str, what: &str) -> Editor {
+pub(crate) fn change(
+    dir: &Path,
+    bench: &Bench,
+    cx: &mut VisualTestContext,
+    name: &str,
+    what: &str,
+) -> Editor {
     let editor = open(bench, cx, &dir.join("project").join(name));
     editor.update(cx, |e, cx| e.select_range(0..0, cx));
     typed(cx, what);
@@ -122,7 +131,7 @@ fn offer(bench: &Bench, cx: &mut VisualTestContext) -> Option<String> {
     })
 }
 
-fn done(dir: &Path) {
+pub(crate) fn done(dir: &Path) {
     let folder = dir.join("project").display().to_string();
     if let Some(live) = ferris_idea_remote::live::find("local://", &folder) {
         let _ = live.close(ferris_idea_remote::Unsaved::Discard);

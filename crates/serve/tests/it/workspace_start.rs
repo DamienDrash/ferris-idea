@@ -68,7 +68,7 @@ pub(crate) fn setup(more: &str, platform: Option<&str>) -> Setup {
     std::fs::create_dir_all(&config.data_dir).unwrap();
     let real = DockerHost::Unix(engine.socket.clone()).info().unwrap();
     let program = Program {
-        path: env!("CARGO_BIN_EXE_ferris-idea-serve").into(),
+        path: crate::kept_backend(),
         platform: platform.map_or(real.platform, str::to_owned),
     };
     let records = Arc::new(Mutex::new(Vec::new()));
@@ -364,7 +364,7 @@ fn a_plan_reads_no_file_while_the_last_workspace_may_be_there() {
     config.engine = root.join("nobody.sock");
     config.max_role = ferris_idea_operations::org::Role::Runner;
     let program = Program {
-        path: env!("CARGO_BIN_EXE_ferris-idea-serve").into(),
+        path: crate::kept_backend(),
         platform: "linux/amd64".into(),
     };
     let audit = Arc::new(|_: &str, _: &str, _: &str, _: &str| true);
@@ -426,7 +426,7 @@ fn a_new_server_first_removes_what_ran() {
     s.run();
     let config = selfhost_of(s.dir.path(), &gateway());
     let program = Program {
-        path: env!("CARGO_BIN_EXE_ferris-idea-serve").into(),
+        path: crate::kept_backend(),
         platform: "linux/other".into(),
     };
     let next = Server::open(
@@ -466,7 +466,7 @@ fn a_restart_leaves_another_servers_workspace_alone() {
     let inside = folder.display().to_string();
     one.engine.run_locally(&inside, &inside);
     let program = || Program {
-        path: env!("CARGO_BIN_EXE_ferris-idea-serve").into(),
+        path: crate::kept_backend(),
         platform: DockerHost::Unix(one.engine.socket.clone())
             .info()
             .unwrap()

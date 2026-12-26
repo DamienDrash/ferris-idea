@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ferris_idea_core::file_ops::DeletePlan;
 use ferris_idea_remote::{
@@ -30,6 +30,10 @@ use super::{WorkbenchView, c, status_widget};
 use crate::palette::Palette;
 use crate::project_tree::{ProjectTree, RemoteListing};
 use crate::tips::Tipped;
+
+/// How long a save that somebody waits for tries a busy session again, all its files together
+/// (`SPEC-0317` v31 detail 38).
+pub(super) const BUSY: Duration = Duration::from_secs(2);
 
 /// Where remote projects keep the window's state — stand-in folders, recovery copies, the recent
 /// remote projects; the self-test points it into its own folder. Default: `<settings>/remote`.
@@ -1218,6 +1222,19 @@ impl WorkbenchView {
     /// editor takes as one undo step (`SPEC-0317` v14 detail 5), not as another client's text.
     /// Answers false when the session was busy, so that nothing met.
     pub(super) fn remote_meet(&mut self, path: &Path, agent: bool, cx: &mut Context<Self>) -> bool {
+        self.remote_meet_by(path, agent, cx, |live, sync, text| {
+            live.sync_doc(sync, text)
+        })
+    }
+
+    /// As [`Self::remote_meet`], the texts met by `meet`.
+    fn remote_meet_by(
+        &mut self,
+        path: &Path,
+        agent: bool,
+        cx: &mut Context<Self>,
+        meet: impl FnOnce(&LiveProject, &mut DocSync, &str) -> Result<Synced, RpcError>,
+    ) -> bool {
         let Some(editor) = self.editors.get(path).cloned() else {
             return true;
         };
@@ -1228,7 +1245,7 @@ impl WorkbenchView {
             return true;
         };
         let text = editor.read(cx).state.buffer.text();
-        let outcome = r.live.sync_doc(&mut d.sync, &text);
+        let outcome = meet(&r.live, &mut d.sync, &text);
         match &outcome {
             Ok(Synced::Apply(ops)) => {
                 let ranges: Vec<(std::ops::Range<usize>, String)> = ops
@@ -1623,25 +1640,43 @@ impl WorkbenchView {
         });
     }
 
-    /// Saves the document `path` of the session now, waiting for the host (quitting, closing its tab
-    /// with Save), as the session has it: the caller has synced it. Returns whether nothing of it is
-    /// unsaved; `None` for a file without a document.
-    pub(super) fn remote_save_now(&mut self, path: &Path, cx: &mut Context<Self>) -> Option<bool> {
-        let r = self.remote_project.as_mut()?;
+    /// Saves the document `path` now, waiting for the host (quitting, closing its tab with Save): the
+    /// text its editor shows, or none of it (`SPEC-0317` v31 detail 38). A busy session is tried
+    /// again until `until`. Returns whether nothing of it is unsaved; `None` for a file without a
+    /// document.
+    pub(super) fn remote_save_now(
+        &mut self,
+        path: &Path,
+        until: Instant,
+        cx: &mut Context<Self>,
+    ) -> Option<bool> {
+        let r = self.remote_project.as_ref()?;
         let d = r.docs.get(path)?;
+        let (live, doc, overwrite) = (r.live.clone(), d.sync.doc.clone(), d.overwrite);
         // The states are the last poll's: what was typed since shows only in the editor.
-        let editor = self.editors.get(path).cloned();
-        let unsaved = editor.as_ref().is_some_and(|e| e.read(cx).is_modified())
+        let editor = self.editors.get(path);
+        let unsaved = editor.is_some_and(|e| e.read(cx).is_modified())
             || r.states
-                .get(&d.sync.doc)
+                .get(&doc)
                 .is_none_or(|s| s.modified || s.pending > 0);
-        if unsaved && r.live.save(&d.sync.doc, d.overwrite).is_ok() {
-            if let Some(s) = r.live.doc_states() {
-                r.states = s;
+        if unsaved {
+            if editor.is_some() {
+                // The editor is marked saved there, only when the saved text is the one it shows.
+                self.remote_meet_by(path, false, cx, |live, sync, text| {
+                    live.save_editor(sync, text, overwrite, until)
+                });
+            } else {
+                let _ = live.save(&doc, overwrite);
             }
-            if let Some(e) = editor {
-                e.update(cx, |e, cx| e.mark_saved(cx));
-                self.mirror(path, None, &[], cx);
+            let states = live.doc_states();
+            let r = self.remote_project.as_mut()?;
+            if let Some(states) = states {
+                r.states = states;
+            } else if let Some(d) = r.docs.get(path).filter(|d| !d.sync.modified)
+                && let Some(s) = r.states.get_mut(&d.sync.doc)
+            {
+                // Busy again: this much is known of the document just saved.
+                (s.modified, s.pending) = (false, 0);
             }
         }
         Some(!self.doc_modified(path, cx))
@@ -1656,9 +1691,9 @@ impl WorkbenchView {
             .as_ref()
             .map(|r| r.docs.keys().cloned().collect())
             .unwrap_or_default();
+        let until = Instant::now() + BUSY;
         for p in paths {
-            self.remote_sync(&p, cx);
-            self.remote_save_now(&p, cx);
+            self.remote_save_now(&p, until, cx);
         }
         for path in self.unsaved_without_doc(cx) {
             if let Some(editor) = self.editors.get(&path).cloned() {
@@ -1739,7 +1774,8 @@ impl WorkbenchView {
                     } else {
                         ""
                     };
-                    self.status = Some(format!("Some files could not be saved{place}"));
+                    let left = self.unsaved_at_close(cx).join(", ");
+                    self.status = Some(format!("Some files could not be saved{place}: {left}"));
                     cx.notify();
                 }
             }

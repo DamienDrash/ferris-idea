@@ -19,6 +19,7 @@ mod change_sets_window;
 mod changelists;
 mod chat_attachments_obs0130;
 mod chords_in_text_inputs;
+mod close_save_all;
 mod close_tab_asks;
 mod cockpit;
 mod commit_message_history;

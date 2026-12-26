@@ -1060,8 +1060,9 @@ impl WorkbenchView {
             let _ = this.update_in(cx, |this, window, cx| match chosen {
                 Some(0) => {
                     let mut left = Vec::new();
+                    let until = std::time::Instant::now() + super::remote_project::BUSY;
                     for p in &ask {
-                        if !this.save_doc(p, cx) {
+                        if !this.save_doc(p, until, cx) {
                             left.push(p.clone());
                         }
                     }
@@ -1099,13 +1100,11 @@ impl WorkbenchView {
     }
 
     /// Saves the document of `path`; whether it has no unsaved changes afterwards.
-    fn save_doc(&mut self, path: &Path, cx: &mut Context<Self>) -> bool {
+    /// A busy backend is tried again until `until`.
+    fn save_doc(&mut self, path: &Path, until: std::time::Instant, cx: &mut Context<Self>) -> bool {
         // The backend of a `local://` or remote project saves in the background; the tab closes only
         // once the text is on the disk, and not while a busy session has not taken what was typed.
-        if !self.remote_meet(path, false, cx) {
-            return false;
-        }
-        if let Some(saved) = self.remote_save_now(path, cx) {
+        if let Some(saved) = self.remote_save_now(path, until, cx) {
             return saved;
         }
         let Some(view) = self.any_view(path) else {

@@ -163,7 +163,7 @@ notarize() {
 }
 
 # Only the script's own working folder is replaced; other files in --out stay.
-work="$out/work"
+work="$out/work-$expected_arch"
 rm -rf "$work"
 mkdir -p "$work"
 
@@ -171,14 +171,8 @@ mkdir -p "$work"
 step "build and sign FerrisIDEA.app"
 FERRIS_IDEA_SIGN_IDENTITY="$identity" scripts/bundle-macos.sh --out "$work"
 app="$work/FerrisIDEA.app"
-case "$(lipo -archs "$app/Contents/MacOS/ferris-idea")" in
-  arm64) arch=arm64 ;;
-  x86_64) arch=x86_64 ;;
-  *x86_64*arm64* | *arm64*x86_64*) arch=universal ;;
-  *) fail "unknown architecture of the binary" ;;
-esac
-
-[ "$arch" = "$expected_arch" ] || [ "$arch" = universal ] ||
+arch=$(lipo -archs "$app/Contents/MacOS/ferris-idea")
+[ "$arch" = "$expected_arch" ] ||
   fail "expected $expected_arch, got $arch"
 
 # 6. Notarize and staple the app, so a copy outside the DMG opens offline too (behaviour 12).

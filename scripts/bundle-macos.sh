@@ -43,16 +43,26 @@ while [ $# -gt 0 ]; do
   shift
 done
 [ "$(uname -s)" = Darwin ] || { echo "error: app bundles are built on macOS" >&2; exit 1; }
-out="${out:-$target/bundle/macos}"
-
 fail() { echo "error: $*" >&2; exit 1; }
+
+# Keep explicit targets separate from the native app, including with --no-build.
+case "${CARGO_BUILD_TARGET:-}" in
+  "") expected_arch=$(uname -m) ;;
+  x86_64-apple-darwin) expected_arch=x86_64 ;;
+  aarch64-apple-darwin) expected_arch=arm64 ;;
+  *) fail "unsupported macOS target: $CARGO_BUILD_TARGET" ;;
+esac
+target="$target${CARGO_BUILD_TARGET:+/$CARGO_BUILD_TARGET}"
+out="${out:-$target/bundle/macos}"
 
 if [ "$build" = 1 ]; then
   if [ "$profile" = release ]; then cargo build -q --release -p ferris-idea; else cargo build -q -p ferris-idea; fi
 fi
-# Cargo puts explicit targets in a subdirectory, including for --debug and --no-build.
-binary="$target/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}$profile/ferris-idea"
+binary="$target/$profile/ferris-idea"
 [ -x "$binary" ] || fail "no binary at $binary (build it or leave out --no-build)"
+
+arch=$(lipo -archs "$binary")
+[ "$arch" = "$expected_arch" ] || fail "expected $expected_arch, got $arch"
 
 # Version of the ferris-idea package in Cargo (behaviour 3).
 version=$(cargo pkgid -p ferris-idea | sed 's/.*[#@]//')

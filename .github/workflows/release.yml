@@ -9,11 +9,12 @@
 #
 # 1. draft (a tag vX.Y.Z is pushed): builds the Linux packages for x86_64 and aarch64 with
 #    scripts/release-linux.sh (portable archive, AppImage with its .zsync file for update tools,
-#    Debian package, and the archive of the headless server ferris-idea-serve) and the MCP Bundle with
+#    Debian package, and the archive of the headless server ferris-idea-serve), the ad-hoc signed
+#    macOS Intel (x86_64) DMG cross-compiled on a macOS ARM runner, and the MCP Bundle with
 #    scripts/mcpb/build.py, attests their build provenance and adds them, with the provenance as
 #    ferris-idea-<v>.intoto.jsonl, to the draft release of the tag (created when there is none).
 #    A release of the tag that is already published is refused.
-# 2. The maintainer's Mac adds the signed and notarized DMG and its .sha256 file to the draft
+# 2. The maintainer's Mac adds the signed and notarized arm64 DMG and its .sha256 file to the draft
 #    (scripts/release-macos.sh --upload, docs/RELEASE_MACOS.md; the Developer ID never leaves that
 #    Mac).
 # 3. finalize (started by hand): checks that the draft has exactly the expected files, their
@@ -144,6 +145,67 @@ jobs:
             dist/*.deb
             dist/*.sha256
 
+  # Cross-compile the Intel (x86_64) macOS DMG on an Apple silicon runner. There is no Developer
+  # ID in CI, so the bundle is ad-hoc signed and attested by this workflow's build provenance.
+  macos-intel:
+    name: macOS x86_64 (DMG)
+    needs: version
+    runs-on: macos-15
+    timeout-minutes: 180
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rosetta for running x86_64 verification checks
+        run: sudo softwareupdate --install-rosetta --agree-to-license
+      - name: Rust toolchain and x86_64-apple-darwin target
+        run: |
+          command -v rustup >/dev/null || { echo "::error::the runner image has no rustup"; exit 1; }
+          rustup target add x86_64-apple-darwin
+          cargo --version
+          rustc -vV
+      - name: Build and bundle FerrisIDEA.app (x86_64)
+        env:
+          FERRIS_IDEA_TEST_SIGN_IDENTITY: "-"
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/macos-x86_64"
+          scripts/bundle-macos.sh --target x86_64-apple-darwin --out "$out"
+          app="$out/FerrisIDEA.app"
+          lipo "$app/Contents/MacOS/ferris-idea" -verify_arch x86_64
+          codesign --verify --deep --strict "$app"
+      - name: Create and verify the DMG
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/macos-x86_64/FerrisIDEA.app"
+          stage="$RUNNER_TEMP/dmg-x86_64"
+          mnt="$RUNNER_TEMP/mnt-x86_64"
+          mkdir -p "$stage" "$mnt" dist
+          dmg="dist/FerrisIDEA-${VERSION}-macos-x86_64.dmg"
+          ditto "$app" "$stage/FerrisIDEA.app"
+          ln -s /Applications "$stage/Applications"
+          hdiutil create -quiet -volname "Ferris IDEA $VERSION" -srcfolder "$stage" -fs HFS+ -format UDZO -ov "$dmg"
+          (cd dist && shasum -a 256 "$(basename "$dmg")" > "$(basename "$dmg").sha256")
+          hdiutil attach -quiet -nobrowse -readonly -noautoopen -mountpoint "$mnt" "$dmg"
+          ok=0
+          lipo "$mnt/FerrisIDEA.app/Contents/MacOS/ferris-idea" -verify_arch x86_64 &&
+            codesign --verify --deep --strict "$mnt/FerrisIDEA.app" &&
+            said=$("$mnt/FerrisIDEA.app/Contents/MacOS/ferris-idea" --version) &&
+            [ "${said%% (*}" = "ferris-idea $VERSION" ] &&
+            ok=1
+          hdiutil detach -quiet "$mnt" || hdiutil detach -quiet -force "$mnt" || true
+          [ "$ok" = 1 ] || { echo "::error::DMG verification failed"; exit 1; }
+          ls -lh dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-x86_64
+          if-no-files-found: error
+          path: |
+            dist/*.dmg
+            dist/*.dmg.sha256
+
   # The MCP Bundle ferris-idea-mcp-<v>.mcpb: a launcher for the installed Ferris IDEA, manifest,
   # icon, licence (no copy of the IDE). The zip is reproducible, so the MCP bundle and registry
   # workflow can rebuild it from the tag and compare after the release is published.
@@ -238,7 +300,7 @@ jobs:
   # produced, so the provenance covers what CI built and nothing else.
   draft:
     name: Provenance, files to the draft release
-    needs: [version, linux, mcpb, mcp-check]
+    needs: [version, linux, macos-intel, mcpb, mcp-check]
     if: github.event_name == 'push' || inputs.action == 'draft'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -366,6 +428,7 @@ jobs:
           v=$VERSION
           printf '%s\n' \
             "FerrisIDEA-$v-macos-arm64.dmg" "FerrisIDEA-$v-macos-arm64.dmg.sha256" \
+            "FerrisIDEA-$v-macos-x86_64.dmg" "FerrisIDEA-$v-macos-x86_64.dmg.sha256" \
             "ferris-idea-$v-linux-x86_64-unsigned.tar.gz" "ferris-idea-$v-linux-aarch64-unsigned.tar.gz" \
             "ferris-idea-serve-$v-linux-x86_64-unsigned.tar.gz" "ferris-idea-serve-$v-linux-aarch64-unsigned.tar.gz" \
             "ferris-idea-$v-x86_64-unsigned.AppImage" "ferris-idea-$v-aarch64-unsigned.AppImage" \
@@ -392,7 +455,7 @@ jobs:
           set -euo pipefail
           cd assets
           for f in *; do
-            case "$f" in FerrisIDEA-*-macos-* | *.intoto.jsonl) continue ;; esac
+            case "$f" in FerrisIDEA-*-macos-arm64.* | *.intoto.jsonl) continue ;; esac
             gh attestation verify "$f" --repo "$GITHUB_REPOSITORY" --bundle "ferris-idea-$VERSION.intoto.jsonl" \
               --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" >/dev/null
             echo "provenance verified: $f"

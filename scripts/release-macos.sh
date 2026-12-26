@@ -132,7 +132,12 @@ draft_check() { # draft_check <DMG name pattern>: fails unless v$version on $rep
 upload_note="nothing uploaded"
 if [ "$upload" = 1 ]; then
   command -v gh >/dev/null || fail "--upload needs the GitHub CLI (gh)"
-  draft_check "FerrisIDEA-$version-macos-*.dmg"
+  case "$(uname -m)" in
+    arm64) host_arch=arm64 ;;
+    x86_64) host_arch=x86_64 ;;
+    *) host_arch="*" ;;
+  esac
+  draft_check "FerrisIDEA-$version-macos-$host_arch.dmg"
 fi
 
 printf 'commit %s, version %s (%s)\n' "$commit" "$version" "$tag_note"

@@ -138,18 +138,13 @@ mod tests {
         assert!(!empty.is_null());
         take(empty);
         let block = give_zeroed(4, 4);
-        if block.is_null() {
-            panic!("no memory for 16 bytes");
-        }
-        // SAFETY: not null, so a live block of 16 bytes.
-        unsafe { block.add(3).write(9) };
+        // SAFETY: null, or a live block of 16 zeroed bytes that nothing else refers to.
+        let first = unsafe { block.cast::<[u8; 4]>().as_mut() }.expect("16 bytes");
+        first[3] = 9;
         let grown = change(block, 4096);
-        if grown.is_null() {
-            panic!("no memory for 4096 bytes");
-        }
-        // SAFETY: not null, so a live block of 4096 bytes; the first 16 were written.
-        let kept = unsafe { (grown.read(), grown.add(3).read()) };
-        assert_eq!(kept, (0, 9));
+        // SAFETY: null, or a live block of 4096 bytes whose first 16 are written.
+        let kept = unsafe { grown.cast::<[u8; 4]>().as_ref() }.copied();
+        assert_eq!(kept, Some([0, 0, 0, 9]));
         take(grown);
         assert_eq!(live(), 0);
     }

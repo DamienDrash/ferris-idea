@@ -1,5 +1,5 @@
 ---
-# translation-of: docs/site/src/content/docs/start/install.mdx blob: 4a5ff540650e39b821d386259626c0313e7a0e92 review: needed
+# translation-of: docs/site/src/content/docs/start/install.mdx blob: d9ec4cd25278271e6b0509db618809142adef2b8 review: needed
 title: تثبيت Ferris IDEA
 seoTitle: تثبيت Ferris IDEA على macOS أو Linux أو Windows
 description: ثبّت تطبيق macOS الموقّع، أو حزم Linux، أو معاينة Windows، أو خادم MCP دون واجهة كحاوية، وتحقق مما نزّلته.
@@ -23,7 +23,7 @@ import Status from '../../../../components/Status.astro';
 | Windows 11 على x64 | `ferris-idea-1.16.0-windows-x86_64-unsigned.zip` | لا | <Status is="experimental" /> |
 | حاوية، دون نافذة | `ghcr.io/damiendrash/ferris-idea:1.16.0` | لا | <Status is="works" /> |
 | Android 9 أو أحدث، arm64 | `ferris-idea-1.16.0-android-arm64.apk` | بمفتاح المشروع نفسه | <Status is="experimental" /> |
-| iPhone وiPad، iOS 17 أو أحدث | `ferris-idea-1.16.0-ios-unsigned.ipa` | لا: توقّعه بنفسك | <Status is="experimental" /> |
+| iPhone وiPad، iOS 17 أو أحدث | [TestFlight](https://testflight.apple.com/join/9FNfcATK), `ferris-idea-1.16.0-ios-unsigned.ipa` | TestFlight: نعم؛ الملف: لا، توقّعه بنفسك | <Status is="experimental" /> |
 
 العمود الأخير يخص التنزيل لا النافذة: النافذة متحقَّق منها على macOS فقط، وتطبيقات الهاتف تجريبية (Experimental،
 [الحالة والحدود المعروفة](/ar/start/status-and-limits/#platforms)، بالإنجليزية). لا يوجد بناء لأجهزة Mac بمعالج Intel ولا لـ Windows على Arm.
@@ -114,6 +114,10 @@ cd ferris-idea-1.16.0-linux-x86_64
 (بالإنجليزية) بذلك مع مشروع صغير.
 
 ## iPhone
+
+**أسهل طريقة هي النسخة التجريبية العامة.** ثبّت [TestFlight](https://apps.apple.com/app/testflight/id899247664)، وهو تطبيق Apple للنسخ التجريبية، ثم افتح
+[هذه الدعوة](https://testflight.apple.com/join/9FNfcATK) على iPhone أو iPad. راجعت Apple هذه النسخة وهي توقّعها، ويعرض عليك TestFlight النسخة
+التالية. تتّسع التجربة لما يصل إلى 1000 مختبِر، وتتوقف النسخة عن العمل بعد 90 يومًا من رفعها. وهي غير متاحة في فرنسا: اقرأ أولًا التنبيه أدناه.
 
 يحتاج تطبيق iPhone إلى iOS 17 أو أحدث، وليس في App Store. منذ v1.16.0 يتضمّنه [أحدث إصدار](https://github.com/DamienDrash/ferris-idea/releases/latest)
 باسم `ferris-idea-<version>-ios-unsigned.ipa` مع ملف `.sha256`. **لا يثبّت iPhone هذا الملف كما هو:** فهو غير موقّع، ويجب توقيعه أولًا بحساب

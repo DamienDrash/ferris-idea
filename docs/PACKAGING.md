@@ -120,8 +120,9 @@ without any signature and packs it as `Payload/FerrisIDEA.app`.
 signature of an identity, entitlements, a debug library, a wrong version or build number, names and
 folders of the building Mac and its Apple team, and secrets.
 
-The release file is the only download of the app: there is no public TestFlight link and no App Store
-page.
+Apple approved build 1.16.0 for external testing on 2026-12-27: it is also in the
+[public beta on TestFlight](https://testflight.apple.com/join/9FNfcATK), for up to 1000 testers. There is no App
+Store page.
 
 **Not offered in France.** The iPhone app contains encryption, and the declaration that French rules can
 require for supplying it has not been filed. The app is therefore not offered for use in France, and

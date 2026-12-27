@@ -94,7 +94,7 @@ brew install --cask damiendrash/tap/ferris-idea
 | Linux, x86_64 and aarch64 | AppImage, Debian package or archive on the [latest release](https://github.com/DamienDrash/ferris-idea/releases/latest); unsigned; the window is not verified on a real Linux desktop |
 | Windows 11, x64 | an unsigned ZIP, [a preview](https://damiendrash.github.io/ferris-idea/start/windows-preview/) without an installer |
 | Container, no window | `docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea` starts the MCP server for the folder |
-| Phone and tablet | apps that connect to your computer, [Experimental](https://damiendrash.github.io/ferris-idea/guides/remote/phone-and-tablet/) |
+| Phone and tablet | apps that connect to your computer, [Experimental](https://damiendrash.github.io/ferris-idea/guides/remote/phone-and-tablet/); [the iPhone beta](https://damiendrash.github.io/ferris-idea/start/install/#iphone) |
 
 Commands for each system, and how to check a download:
 [Install Ferris IDEA](https://damiendrash.github.io/ferris-idea/start/install/). Then take

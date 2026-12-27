@@ -1,4 +1,4 @@
-<!-- translation-of: README.md blob: 4b5f219895d7a0a3adf5aa9b2fc7d6f22a07a06f review: needed -->
+<!-- translation-of: README.md blob: 27849bb81d2ffb10eed24629e7b4093e7e603ec7 review: needed -->
 <!-- Ce fichier est une traduction française de README.md. En cas de divergence, la version anglaise fait foi. -->
 <p align="center">
   <picture>
@@ -104,7 +104,7 @@ brew install --cask damiendrash/tap/ferris-idea
 | Linux, x86_64 et aarch64 | AppImage, paquet Debian ou archive dans la [dernière version publiée](https://github.com/DamienDrash/ferris-idea/releases/latest) ; non signés ; la fenêtre n'est pas vérifiée sur un vrai bureau Linux |
 | Windows 11, x64 | un ZIP non signé, [une préversion](https://damiendrash.github.io/ferris-idea/start/windows-preview/) (en anglais) sans programme d'installation |
 | Conteneur, sans fenêtre | `docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea` démarre le serveur MCP pour le dossier |
-| Téléphone et tablette | des applications qui se connectent à votre ordinateur, [Expérimental](https://damiendrash.github.io/ferris-idea/guides/remote/phone-and-tablet/) (en anglais) |
+| Téléphone et tablette | des applications qui se connectent à votre ordinateur, [Expérimental](https://damiendrash.github.io/ferris-idea/guides/remote/phone-and-tablet/) (en anglais); [bêta pour iPhone](https://damiendrash.github.io/ferris-idea/fr/start/install/#iphone) |
 
 Les commandes pour chaque système et la façon de vérifier un téléchargement :
 [Installer Ferris IDEA](https://damiendrash.github.io/ferris-idea/fr/start/install/). Suivez ensuite

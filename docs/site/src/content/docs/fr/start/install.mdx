@@ -1,5 +1,5 @@
 ---
-# translation-of: docs/site/src/content/docs/start/install.mdx blob: 4a5ff540650e39b821d386259626c0313e7a0e92 review: needed
+# translation-of: docs/site/src/content/docs/start/install.mdx blob: d9ec4cd25278271e6b0509db618809142adef2b8 review: needed
 title: Installer Ferris IDEA
 seoTitle: "Installer Ferris IDEA sous macOS, Linux ou Windows"
 description: Installez l'application macOS signée, les paquets Linux, la préversion Windows ou le serveur MCP sans interface en conteneur, et vérifiez le téléchargement.
@@ -23,7 +23,7 @@ version 1.16.0 (2026-12-26) ; tous se trouvent sur sa
 | Windows 11 sur x64 | `ferris-idea-1.16.0-windows-x86_64-unsigned.zip` | non | <Status is="experimental" /> |
 | Conteneur, sans fenêtre | `ghcr.io/damiendrash/ferris-idea:1.16.0` | non | <Status is="works" /> |
 | Android 9 ou plus récent, arm64 | `ferris-idea-1.16.0-android-arm64.apk` | avec la propre clé du projet | <Status is="experimental" /> |
-| iPhone et iPad, iOS 17 ou plus récent | `ferris-idea-1.16.0-ios-unsigned.ipa` | non : vous le signez vous-même | <Status is="experimental" /> |
+| iPhone et iPad, iOS 17 ou plus récent | [TestFlight](https://testflight.apple.com/join/9FNfcATK), `ferris-idea-1.16.0-ios-unsigned.ipa` | TestFlight : oui ; le fichier : non, vous le signez vous-même | <Status is="experimental" /> |
 
 La dernière colonne concerne le téléchargement, pas la fenêtre : la fenêtre n'est vérifiée que sous macOS,
 et les applications pour téléphone sont au stade Expérimental
@@ -128,6 +128,13 @@ langage, par exemple un serveur de langage. [Vos dix premières minutes](/fr/sta
 (en anglais) le fait avec un petit projet.
 
 ## iPhone
+
+**Le plus simple est la bêta publique.** Installez [TestFlight](https://apps.apple.com/app/testflight/id899247664),
+l'application d'Apple pour les versions de test, puis ouvrez
+[cette invitation](https://testflight.apple.com/join/9FNfcATK) sur votre iPhone ou iPad. Apple a examiné la version
+et la signe, et TestFlight vous propose la suivante. La bêta accueille jusqu'à 1000 testeurs, et une version
+cesse de fonctionner 90 jours après son envoi. Elle n'est pas proposée en France : lisez d'abord l'avis
+ci-dessous.
 
 L'application iPhone demande iOS 17 ou plus récent et n'est pas dans l'App Store. Depuis la v1.16.0, la
 [dernière version publiée](https://github.com/DamienDrash/ferris-idea/releases/latest) la contient sous

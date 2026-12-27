@@ -55,8 +55,8 @@ fn wait_for(
 /// (`SPEC-0319` behaviour 44), a gutter mark from its tooltip box.
 fn click(name: &str, cx: &mut VisualTestContext) {
     // Twice: the marks' boxes are placed in one frame and drawn as controls in the next.
-    cx.update(|window, cx| window.draw(cx).clear());
-    cx.update(|window, cx| window.draw(cx).clear());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
     let from_tree = cx.update(|window, _| {
         let tree = semantics::tree(semantics::window_id(window))?;
         tree.iter()
@@ -286,6 +286,25 @@ fn comments_show_open_answer_resolve_and_follow_their_lines(cx: &mut TestAppCont
     .unwrap();
     wait_for(cx, "Bob's new comment arrives", |cx| {
         marks(&editor, cx) == vec![mark(0, 1, 1, true), mark(3, 2, 1, true)]
+    });
+
+    // A break takes nothing from the popover: the window keeps its role until the room names
+    // another one. (It once forgot it at every change of the connection's state, a heartbeat with
+    // another round trip included, and Reply, Resolve and Delete were gone until the answer.)
+    let before = live.generation();
+    live.break_connection();
+    wait_for(cx, "the window is connected again", |cx| {
+        assert_eq!(
+            bench.read_with(cx, |b, _| b.room_can_comment()),
+            Some(true),
+            "the role is kept, {:?}",
+            live.state()
+        );
+        live.generation() > before
+            && matches!(
+                live.state(),
+                ferris_idea_remote::ConnState::Connected { .. }
+            )
     });
 
     let _ = std::fs::remove_dir_all(&dir);

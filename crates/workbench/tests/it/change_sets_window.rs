@@ -84,7 +84,7 @@ fn fake(call: &ChangeSetCall) -> Result<Value, String> {
 
 fn draw(cx: &mut VisualTestContext) {
     cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
 }
 
 /// The node with test id `name` in the semantic tree of the frame just drawn.

@@ -170,6 +170,7 @@ fn key_then_commit(
             key_char: Some(key_char.into()),
         },
         is_held: false,
+        prefer_character_input: false,
     };
     // The key event as the platform delivers it, without the text that follows it.
     cx.simulate_event(event);
@@ -597,7 +598,7 @@ fn the_tree_selection_and_the_menus(cx: &mut TestAppContext) {
     );
     assert_eq!(language(&editor, cx), None);
     // A secondary click on the tab of a.cfg: no override now, the type unknown.
-    cx.update(|window, cx| window.draw(cx).clear());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
     let r = ferris_idea_workbench::hit_targets::get("tab-0").expect("the tab is drawn");
     let at = gpui::point(px(r.x + r.w / 2.), px(r.y + r.h / 2.));
     cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
@@ -673,7 +674,7 @@ fn modelines_saved_hashbangs_and_the_status_bar(cx: &mut TestAppContext) {
 
     // A real click on the widget, found by its test id in the semantic tree (SPEC-0319), opens
     // the list for the active file.
-    cx.update(|window, cx| window.draw(cx).clear());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
     let at = cx
         .update(|window, _| {
             let tree = semantics::tree(semantics::window_id(window))?;

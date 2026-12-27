@@ -1,0 +1,70 @@
+Subject: Change 6: a last resort font the application sets
+
+`TextSystem::set_last_resort_font`: a system without any font configuration draws text
+in a font the application brings instead of panicking.
+
+Modifies files of gpui 0.3.0 (Apache-2.0, Zed Industries); this header and the comments
+"Ferris IDEA change" in the code are the notice of section 4(b) of the licence.
+
+diff --git a/gpui/src/text_system.rs b/gpui/src/text_system.rs
+--- a/gpui/src/text_system.rs
++++ b/gpui/src/text_system.rs
+@@ -1,3 +1,4 @@
++// Modified by Ferris IDEA (what and why: vendor/gpui-0.3/FERRIS_IDEA.md).
+ mod font_fallbacks;
+ mod font_features;
+ mod line;
+@@ -238,6 +239,8 @@ pub struct TextSystem {
+     raster_bounds: RwLock<FxHashMap<RenderGlyphParams, Bounds<DevicePixels>>>,
+     wrapper_pool: Mutex<FxHashMap<FontIdWithSize, Vec<CharWidthCache>>>,
+     fallback_font_stack: SmallVec<[Font; 2]>,
++    // Ferris IDEA change: the font used when neither a font nor any fallback resolves.
++    last_resort_font: RwLock<Option<Font>>,
+     font_generation: Arc<AtomicUsize>,
+     missing_glyph_reporter: Arc<MissingGlyphReporter>,
+     missing_glyph_receiver: Mutex<Option<MissingGlyphReceiver>>,
+@@ -274,6 +277,7 @@ impl TextSystem {
+                 font("DejaVu Sans"),
+                 font("Arial"), // macOS, Windows
+             ],
++            last_resort_font: RwLock::default(),
+             font_generation: Arc::default(),
+             missing_glyph_reporter: Arc::new(MissingGlyphReporter {
+                 generation: missing_glyph_generation.clone(),
+@@ -360,6 +364,14 @@ impl TextSystem {
+         self.resolve_font_uncached(font)
+     }
+ 
++    /// Ferris IDEA change: sets the font `resolve_font` uses when neither the requested font nor any of
++    /// the fallbacks resolves, typically a font the application added with `add_fonts`. A system
++    /// without any font configuration (Linux without fontconfig files) then draws text in it
++    /// instead of panicking.
++    pub fn set_last_resort_font(&self, font: Font) {
++        *self.last_resort_font.write() = Some(font);
++    }
++
+     /// Prewarm any system font caches needed to shape text.
+     ///
+     /// This may be expensive, so callers should generally invoke it on a
+@@ -613,7 +625,20 @@ impl TextSystem {
+             if let Some(font_id) = lookup_font(font) {
+                 Some(font_id)
+             } else {
+-                let font_id = self.fallback_font_stack.iter().find_map(lookup_font);
++                let font_id = self
++                    .fallback_font_stack
++                    .iter()
++                    .find_map(&mut lookup_font)
++                    // Ferris IDEA change: a font the application brings, before giving up; in the
++                    // requested weight and style where it has them.
++                    .or_else(|| {
++                        let last_resort = self.last_resort_font.read().clone()?;
++                        let styled = Font {
++                            family: last_resort.family.clone(),
++                            ..font.clone()
++                        };
++                        lookup_font(&styled).or_else(|| lookup_font(&last_resort))
++                    });
+                 if let Some(font_id) = font_id {
+                     font_ids.with_upgraded(|font_ids| {
+                         font_ids.insert(font.clone(), CachedFont::Fallback(font_id));

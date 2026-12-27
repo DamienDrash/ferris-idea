@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use ferris_idea_core::agent_worktree::NO_HOOKS;
+
 use crate::git::{GitError, Repo, git};
 
 /// Mode bits as Git writes them (`0o100644`, …) and object of a file's index or tree entry.
@@ -137,7 +139,7 @@ impl Repo {
             self.plumbing(
                 &[
                     "-c",
-                    "core.hooksPath=/dev/null",
+                    &format!("core.hooksPath={NO_HOOKS}"),
                     "update-index",
                     "--add",
                     "-z",

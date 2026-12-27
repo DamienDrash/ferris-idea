@@ -113,7 +113,7 @@ impl WorkbenchView {
         if yes {
             self.undo_group_at(i, redo, cx);
         }
-        window.focus(&self.tree_focus);
+        window.focus(&self.tree_focus, cx);
         cx.notify();
     }
 
@@ -131,7 +131,7 @@ impl WorkbenchView {
                 Ok(done) | Err(done) => done,
             });
         }
-        window.focus(&self.tree_focus);
+        window.focus(&self.tree_focus, cx);
         cx.notify();
     }
 

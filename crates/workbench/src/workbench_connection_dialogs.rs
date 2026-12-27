@@ -116,7 +116,7 @@ impl WorkbenchView {
                 cx.notify();
             },
         ));
-        window.focus(&view.read(cx).focus());
+        window.focus(&view.read(cx).focus(), cx);
         self.stashes = Some(view);
         cx.notify();
     }
@@ -172,7 +172,7 @@ impl WorkbenchView {
         self.diff_file = None;
         self.diff_sides = None;
         self.diff_asked = None;
-        window.focus(&view.read(cx).focus());
+        window.focus(&view.read(cx).focus(), cx);
         self.diff = Some(view);
         cx.notify();
     }
@@ -190,6 +190,53 @@ impl WorkbenchView {
         cx: &mut Context<Self>,
     ) {
         let view = cx.new(|cx| crate::ConnectionDialog::new(profile.as_ref(), cx));
+        self.show_connection_dialog(view, window, cx);
+    }
+
+    /// Opens the dialog for a first connection where something needs one; `why` stands in it
+    /// (`SPEC-0089` v20 behaviour 32).
+    pub(super) fn offer_connection(
+        &mut self,
+        why: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_connection_dialog(None, window, cx);
+        if let Some(dialog) = &self.connection_dialog {
+            dialog.update(cx, |d, cx| d.set_note(why.into(), false, cx));
+        }
+    }
+
+    /// Opens the connection dialog for a saved store (`SPEC-0310` v5 behaviour 10).
+    pub fn open_store_dialog(
+        &mut self,
+        store: &ferris_idea_nosql::StoreProfile,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // The profile was read from its file, so its URL parses; a reason still beats a panic.
+        let mut problem = None;
+        let view = cx.new(|cx| {
+            crate::ConnectionDialog::for_store(store, cx).unwrap_or_else(|e| {
+                problem = Some(e.to_string());
+                crate::ConnectionDialog::new(None, cx)
+            })
+        });
+        match problem {
+            None => self.show_connection_dialog(view, window, cx),
+            Some(why) => {
+                self.status = Some(why);
+                cx.notify();
+            }
+        }
+    }
+
+    fn show_connection_dialog(
+        &mut self,
+        view: Entity<crate::ConnectionDialog>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self._connection_dialog_events = Some(cx.subscribe_in(
             &view,
             window,
@@ -204,14 +251,19 @@ impl WorkbenchView {
                         form.clone(),
                         password.clone(),
                     );
+                    let pasted = view.read(cx).pasted().cloned();
                     // SPEC-0016 v7 behaviour 16: the status after saving repeats what a weaker
                     // mode does not check.
                     let weaker = view.read(cx).ssl_warning().map(|w| w.text());
                     view.update(cx, |v, cx| v.set_note("Saving…".into(), false, cx));
                     let task = cx.background_executor().spawn(async move {
                         // A non-relational store becomes a store profile (SPEC-0310 behaviour 6).
-                        match ferris_idea_nosql::form_profile(&form, id.as_deref().unwrap_or("new"))
-                        {
+                        match ferris_idea_nosql::dialog_store(
+                            &root,
+                            id.as_deref(),
+                            &form,
+                            pasted.as_ref(),
+                        ) {
                             Some(store) => store
                                 .and_then(|p| {
                                     ferris_idea_nosql::save_store(
@@ -246,7 +298,14 @@ impl WorkbenchView {
                                     if let Some(db) = &this.database {
                                         db.update(cx, |d, cx| d.reload_keeping(cx));
                                     }
-                                    this.focus_active(window, cx);
+                                    // The saved connection has the cursor (SPEC-0108 v16).
+                                    let shown = this.database.clone().filter(|db| {
+                                        db.update(cx, |d, cx| d.select_connection(&name, cx))
+                                    });
+                                    match shown {
+                                        Some(db) => window.focus(&db.read(cx).focus(), cx),
+                                        None => this.focus_active(window, cx),
+                                    }
                                 }
                                 Err(e) => view.update(cx, |v, cx| v.set_note(e, true, cx)),
                             }
@@ -274,11 +333,14 @@ impl WorkbenchView {
                         form.clone(),
                         password.clone(),
                     );
+                    let pasted = view.read(cx).pasted().cloned();
                     let view = view.clone();
                     let task = cx.background_executor().spawn(async move {
-                        match ferris_idea_nosql::form_profile(
+                        match ferris_idea_nosql::dialog_store(
+                            &root,
+                            id.as_deref(),
                             &form,
-                            id.as_deref().unwrap_or("test"),
+                            pasted.as_ref(),
                         ) {
                             Some(Ok(store)) => ferris_idea_nosql::test_store_form(
                                 &root,
@@ -302,7 +364,7 @@ impl WorkbenchView {
                     });
                     cx.spawn(async move |_, cx| {
                         let result = task.await;
-                        let _ = view.update(cx, |v, cx| match result {
+                        view.update(cx, |v, cx| match result {
                             Ok((note, details)) => v.set_test_result(note, details, cx),
                             Err(e) => v.set_note(e, true, cx),
                         });
@@ -323,10 +385,8 @@ impl WorkbenchView {
                     });
                     cx.spawn(async move |_, cx| {
                         let result = task.await;
-                        let _ = view.update(cx, |v, cx| match result {
-                            Ok(file) => {
-                                v.set_note(format!("Created {}", file.display()), false, cx)
-                            }
+                        view.update(cx, |v, cx| match result {
+                            Ok(file) => v.set_note(created_note(&file), false, cx),
                             Err(e) => v.set_note(e, true, cx),
                         });
                     })
@@ -358,12 +418,16 @@ impl WorkbenchView {
                 }
                 crate::ConnectionDialogEvent::Close => {
                     this.connection_dialog = None;
-                    this.focus_active(window, cx);
+                    // Back into the Database window while it is shown.
+                    match this.database_view() {
+                        Some(db) => window.focus(&db.read(cx).entry_focus(), cx),
+                        None => this.focus_active(window, cx),
+                    }
                     cx.notify();
                 }
             },
         ));
-        window.focus(&view.read(cx).focus(cx));
+        window.focus(&view.read(cx).focus(cx), cx);
         self.connection_dialog = Some(view);
         cx.notify();
     }
@@ -474,7 +538,7 @@ impl WorkbenchView {
                         let Some(pending) = this.plugin_network_pending.take() else {
                             return;
                         };
-                        window.focus(&pending.dialog.read(cx).focus(cx));
+                        window.focus(&pending.dialog.read(cx).focus(cx), cx);
                         match event {
                             crate::PluginNetworkDialogEvent::Allow => {
                                 match ferris_idea_plugins::grant_network(
@@ -508,7 +572,7 @@ impl WorkbenchView {
                         cx.notify();
                     },
                 ));
-                window.focus(&view.read(cx).focus());
+                window.focus(&view.read(cx).focus(), cx);
                 self.plugin_network_dialog = Some(view);
                 self.plugin_network_pending = Some(pending);
             }
@@ -546,7 +610,7 @@ impl WorkbenchView {
                     });
                 cx.spawn(async move |_, cx| {
                     let result = task.await;
-                    let _ = dialog.update(cx, |v, cx| match result {
+                    dialog.update(cx, |v, cx| match result {
                         Ok(a) if a.ok => v.set_note(
                             a.note
                                 .unwrap_or_else(|| "Connected through the plugin".into()),
@@ -592,14 +656,14 @@ impl WorkbenchView {
                 crate::ReportDialogEvent::Close => {
                     this.report_dialog = None;
                     match &this.connection_dialog {
-                        Some(d) => window.focus(&d.read(cx).focus(cx)),
+                        Some(d) => window.focus(&d.read(cx).focus(cx), cx),
                         None => this.focus_active(window, cx),
                     }
                     cx.notify();
                 }
             },
         ));
-        window.focus(&view.read(cx).focus(cx));
+        window.focus(&view.read(cx).focus(cx), cx);
         self.report_dialog = Some(view);
         cx.notify();
     }
@@ -679,7 +743,14 @@ impl WorkbenchView {
     pub(super) fn remove_connection(&mut self, id: &str, cx: &mut Context<Self>) {
         let (root, id) = (self.root.clone(), id.to_owned());
         let task = cx.background_executor().spawn(async move {
-            ferris_idea_database::remove_connection(&root, &id, &ferris_idea_database::SystemStore)
+            let secrets = ferris_idea_database::SystemStore;
+            // Ids are unique over connections and stores (SPEC-0310 behaviour 1).
+            let stores = ferris_idea_nosql::load_stores(&root).unwrap_or_default();
+            if stores.iter().any(|s| s.id == id) {
+                return ferris_idea_nosql::remove_store(&root, &id, &secrets)
+                    .map_err(|e| e.to_string());
+            }
+            ferris_idea_database::remove_connection(&root, &id, &secrets)
         });
         cx.spawn(async move |this, cx| {
             let removed = task.await;
@@ -702,5 +773,23 @@ impl WorkbenchView {
             db.update(cx, |d, cx| d.reload_keeping(cx));
         }
         cx.notify();
+    }
+}
+
+/// What the dialog says after Create File, with the path as people write it (`SPEC-0207`).
+fn created_note(file: &std::path::Path) -> String {
+    format!("Created {}", ferris_idea_core::verbatim::shown(file))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn create_file_names_the_path_without_the_verbatim_prefix() {
+        let note = |file: &str| super::created_note(std::path::Path::new(file));
+        assert_eq!(
+            note(r"\\?\C:\work\neu.sqlite"),
+            r"Created C:\work\neu.sqlite"
+        );
+        assert_eq!(note("/work/neu.sqlite"), "Created /work/neu.sqlite");
     }
 }

@@ -109,7 +109,7 @@ impl SettingsView {
                 .child(
                     div()
                         .text_xs()
-                        .text_color(c(if warn { p.ui_muted } else { p.ui_dim }))
+                        .text_color(c(if warn { p.ui_text } else { p.ui_muted }))
                         .child(text),
                 )
         };
@@ -220,6 +220,22 @@ fn spent_of(spent: u64, cap: Option<u64>) -> String {
     }
 }
 
+/// What the total does not contain (`SPEC-0348` v10.7 behaviour 69): turns without a price, and
+/// that they hold the budget. Empty when every turn had one.
+fn unpriced_words(turns: u64, holds: bool) -> String {
+    let n = match turns {
+        0 => return String::new(),
+        1 => "1 turn".to_owned(),
+        n => format!("{n} turns"),
+    };
+    let held = if holds {
+        "; the budget counts as used up until the configuration is read once without a budget"
+    } else {
+        ""
+    };
+    format!(", plus {n} whose price was not reported{held}")
+}
+
 /// The lines of the budget across agents of the host of `root` (`SPEC-0348` v9.8 behaviour 67):
 /// test id, name and text. Nothing when no budget is set, nothing was spent and nothing refused.
 pub(crate) fn budget_lines(
@@ -233,14 +249,16 @@ pub(crate) fn budget_lines(
     let spent = micros(&view["spent_micros"]).unwrap_or(0);
     let conductors = view["conductors"].as_object().cloned().unwrap_or_default();
     let refusal = host::budget_refusal::latest_refusal(root);
-    if total.is_none() && each.is_none() && spent == 0 && conductors.is_empty() && refusal.is_none()
-    {
+    let unpriced = micros(&view["unpriced_turns"]).unwrap_or(0);
+    let holds = micros(&view["unjudged_turns"]).is_some();
+    let used = spent > 0 || unpriced > 0 || !conductors.is_empty();
+    if total.is_none() && each.is_none() && !used && refusal.is_none() {
         return Vec::new();
     }
     let mut lines = vec![(
         "settings-ai-agents-budget-total".to_owned(),
         "All agents".to_owned(),
-        spent_of(spent, total),
+        spent_of(spent, total) + &unpriced_words(unpriced, holds),
     )];
     for (caller, v) in &conductors {
         lines.push((
@@ -353,4 +371,24 @@ pub(crate) fn limit_lines(
         }
     }
     lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// SPEC-0348 AK-36: the total says what it does not contain, and what that means.
+    #[test]
+    fn the_total_says_how_many_turns_had_no_price() {
+        assert_eq!(unpriced_words(0, false), "");
+        assert_eq!(
+            spent_of(4_500, None) + &unpriced_words(1, false),
+            "$0.0045 spent, no cap, plus 1 turn whose price was not reported"
+        );
+        assert_eq!(
+            spent_of(4_500, Some(10_000)) + &unpriced_words(2, true),
+            "$0.0045 of $0.01 spent, plus 2 turns whose price was not reported; the budget counts \
+             as used up until the configuration is read once without a budget"
+        );
+    }
 }

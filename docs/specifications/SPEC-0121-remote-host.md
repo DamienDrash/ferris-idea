@@ -1,6 +1,8 @@
 # SPEC-0121: Remote host over SSH
 
-- **Version:** 7 · **Date:** 2026-11-23 (v7: a host file that changed since it was read is
+- **Version:** 9 · **Date:** 2026-12-26 (v9: on Windows no file below `/etc/ssh` is named or read, behaviour 1b,
+  AK-14); 2026-12-26 (v8: on Windows, files of the host open and an identity file is
+  entered with its Windows path, behaviours 1b and 4); 2026-11-23 (v7: a host file that changed since it was read is
   never overwritten by a plain save: Merge, Compare, Overwrite or Cancel, behaviour 4a;
   `remote_write` answers a stale stamp with a conflict that names both stamps, and a missing
   stamp as missing, behaviour 7; the host list follows its files, behaviour 5a; IMP-0543,
@@ -66,6 +68,14 @@ from the IDE: browse it, edit its files with the usual editor, open a shell ther
      `Include /etc/ssh/ssh_config` follow (the home folder written as an absolute path when the
      file is written), so the user's own defaults (agent, `Host *` options, known hosts) still
      apply to Ferris IDEA's hosts, after the host's own lines as OpenSSH keeps the first value.
+     (v9) On Windows `/etc/ssh` is `C:\etc\ssh`, a folder any user of the computer can make, and a
+     `ProxyCommand` there would run as this user. It is never named there. Included is
+     `ssh\ssh_config` in the ProgramData folder, the place asked of the system and not of a
+     variable, and only when nobody but administrators can change the file and its folder. That
+     is the condition of Windows' own `ssh` too, which does not check an included file. Else nothing
+     is included. For the same reason the files `ssh -G` names for known host keys (SPEC-0323
+     behaviour 49) are read there only with a drive or below `~`. [GEN, STD: `ssh_config(5)`,
+     OSS: `ssh.c` of Win32-OpenSSH, read only]
    - **Use:** a connection to an alias of this list (also `user@alias`) gets `-F <file>` from the
      one start point (behaviour 1), in front of the caller's own arguments; every other host is
      reached exactly as before, without `-F`. Arguments that already name a `-F` configuration
@@ -81,7 +91,14 @@ from the IDE: browse it, edit its files with the usual editor, open a shell ther
      or digit (no patterns), the host name 1–253 letters, digits, `.`, `-`, `:` starting with a
      letter, digit or `:`, the user 1–64 letters, digits, `.`, `_`, `-` not starting with `-`, the
      port 1–65535; the identity file is an absolute path or `~/…` (written absolute), an existing
-     file, not a `.pub` file, without control characters, quotes, backslashes or `%`. An alias that
+     file, not a `.pub` file, without control characters, quotes, backslashes or `%`. (v8) A backslash
+     is refused because `ssh` reads it as an escape character: before a quote or another
+     backslash it is dropped, so a path could end where it should not. On Windows it separates folders:
+     it is accepted there and written as `/`, which `ssh` opens too, so none reaches the file. The path
+     starts there with a drive or `~\`; a server's share is refused, because looking for the file
+     would sign in at a server the caller names, and so is a name Windows would change or refuse
+     (a second `:`, a device name, a trailing dot or space). The `Include` of the user's
+     configuration is written with `/` on Windows as well. An alias that
      Ferris IDEA's list or `~/.ssh/config` already has is refused ("<alias> is already a host in …").
      Each refusal names the field and what is allowed.
    - **Removing** takes Ferris IDEA's hosts only; the user's `~/.ssh/config` and the folder `~/.ssh`
@@ -121,7 +138,9 @@ from the IDE: browse it, edit its files with the usual editor, open a shell ther
    stamp from reading, a file that changed on the host meanwhile is left alone. Arguments are
    quoted for the host's shell, so names with spaces, quotes or `$` stay names. [STD]
 4. **Editing:** Enter on a file copies it into the user's cache folder
-   (`…/ferris-idea/remote/<host>/<path>`) and opens the copy, so highlighting, search, undo and local
+   (`…/ferris-idea/remote/<host>/<path>`) and opens the copy (v8: the host's path is read by the POSIX
+   rules whatever this computer runs; `..` is refused, and on Windows a name with a backslash or `:`,
+   a device name and a trailing dot or space, because the copy would be another file), so highlighting, search, undo and local
    history work as for local files. Saving sends it back (status bar "Uploaded to host:path").
    Opening the file again reads the host's current copy. Ferris IDEA keeps the version it read
    last (the content and its stamp, the POSIX `cksum` CRC and size) as the base of the copy; an
@@ -264,6 +283,16 @@ from the IDE: browse it, edit its files with the usual editor, open a shell ther
   (`f083_remote_r1r2.rs::the_host_list_follows_its_file_and_keeps_the_selection`): a host added to
   the SSH configuration while the window is open is listed without a restart, before the selected
   host, and the selection stays on the selected host.
+
+- **AK-12** (v8) With the rules of Windows and of Unix: `/srv/app/main.rs` has its place in the copies'
+  folder; relative paths, `..` and NUL are refused, on Windows also names with a backslash or `:`,
+  device names and trailing dots and spaces.
+- **AK-13** (v8) With the rules of Windows: `C:\Users\me\.ssh\key`, `~\.ssh\key` and the form with
+  `\\?\` are written with `/`; relative paths, shares, `..`, streams, device names, quotes, `%`
+  and line breaks are refused. With those of Unix a backslash stays refused.
+- **AK-14** (v9) With the rules of Windows: the written configuration includes the user's file, and the
+  system's only when one is given, never a path without a drive; of the files `ssh -G` names for host
+  keys those with a drive or `~` stay. On Windows a file the user can change is refused as the system's.
 
 ## Out of scope
 A remote IDE backend (now SPEC-0158: search, symbols, problems and run configurations on the

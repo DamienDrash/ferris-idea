@@ -328,7 +328,7 @@ impl ChangeSetsToolView {
             .child(title.to_owned())
             .semantics(sem)
             .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
-                window.focus(&this.focus);
+                window.focus(&this.focus, cx);
                 this.act(action.clone(), cx);
             }))
     }
@@ -367,7 +367,7 @@ impl ChangeSetsToolView {
                         .reserved(reserved),
                 )
                 .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
-                    window.focus(&this.focus);
+                    window.focus(&this.focus, cx);
                     this.toggle_hybrid(what, cx);
                 }))
         };
@@ -479,7 +479,7 @@ impl ChangeSetsToolView {
                     .effects(&[Effect::None]),
             )
             .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
-                window.focus(&this.focus);
+                window.focus(&this.focus, cx);
                 this.select(&id, cx);
             }))
     }
@@ -738,7 +738,7 @@ impl Render for ChangeSetsToolView {
                     .effects(&[Effect::None]),
             )
             .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
-                window.focus(&this.focus);
+                window.focus(&this.focus, cx);
                 this.message = None;
                 this.refresh(cx);
             }));

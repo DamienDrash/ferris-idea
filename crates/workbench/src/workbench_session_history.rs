@@ -70,7 +70,7 @@ impl WorkbenchView {
             v.refresh(cx);
         });
         self.session_history.shown = true;
-        window.focus(&tool.read(cx).focus());
+        window.focus(&tool.read(cx).focus(), cx);
         cx.notify();
     }
 }

@@ -69,6 +69,8 @@ const fn c(name: &'static str, title: &'static str) -> Control {
 
 /// The main toolbar (`SPEC-0061`, `SPEC-0087`).
 pub const MAIN_TOOLBAR: &[Control] = &[
+    // SPEC-0124 v23 behaviour 24: where the system has no menu bar.
+    c("main-menu-button", "Main Menu").detail("Alt opens it too"),
     c("project-widget", "Recent Projects").detail("Click to open or switch projects"),
     c("branch-widget", "Git Branches").detail("Click for branches and Git actions"),
     c("run-widget", "Run/Debug Configurations").action("ChooseRunConfiguration"),

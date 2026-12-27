@@ -17,7 +17,7 @@ use ferris_idea_vcs::{LineChange, LineChangeKind, line_changes};
 use gpui::{
     App, Bounds, ClipboardItem, Context, ElementInputHandler, EntityInputHandler, FocusHandle,
     Focusable, Font, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels,
-    ScrollWheelEvent, ShapedLine, TextRun, UTF16Selection, Window, canvas, div, fill, font, point,
+    ScrollEvent, ShapedLine, TextRun, UTF16Selection, Window, canvas, div, fill, font, point,
     prelude::*, px, rgb, size,
 };
 
@@ -417,6 +417,8 @@ mod line_authors;
 pub use line_authors::line_author_id;
 #[path = "editor_gutter_focus.rs"]
 mod gutter_focus;
+#[path = "editor_wrap.rs"]
+mod wrap;
 
 /// A gutter icon with a tooltip (`SPEC-0294` behaviour 4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -548,6 +550,9 @@ pub enum EditorEvent {
     /// Undo (false) or redo (true) of this undo step, which belongs to a refactoring across files:
     /// the workbench takes back the whole refactoring (`SPEC-0193` behaviours 3, 4).
     GroupUndo(u64, bool),
+    /// Undo (false) or redo (true) of a rename or a quick fix the host made in the project room,
+    /// which is newer than this editor's own steps (`SPEC-0323` v29 behaviour 115).
+    RoomUndo(bool),
     /// Undo (false) or redo (true) of this undo step of the editor alone: the workbench names a
     /// refactoring taken back in the status line (`SPEC-0193` v4 behaviour 9).
     Undid(u64, bool),
@@ -611,6 +616,8 @@ pub struct EditorView {
     colors: HashMap<String, Vec<(Range<usize>, ferris_idea_ui::theme::TextStyle)>>,
     focus: FocusHandle,
     scroll_y: f32,
+    /// The rows of a field whose long lines wrap (`SPEC-0363` v1.13 behaviour 48a).
+    wrap: Option<wrap::Wrap>,
     view_height: f32,
     /// The first frame has given the view its real height.
     laid_out: bool,
@@ -674,6 +681,8 @@ pub struct EditorView {
     symbol_path: std::cell::RefCell<((u64, usize, usize), Vec<String>)>,
     /// An input field: no gutter, no current-line background, no folding (find bar, commit message).
     field: bool,
+    /// The menu a right click opened in the field.
+    pub(crate) field_menu: Option<crate::text_fields::FieldMenu>,
     /// The text cannot be changed or saved: a library's source copied from its sources archive
     /// (`SPEC-0149` v4 behaviour 11).
     read_only: bool,
@@ -702,6 +711,9 @@ pub struct EditorView {
     choice_generation: u64,
     /// The text of a read-only file, put back after any edit.
     frozen: Option<ferris_idea_editor::TextBuffer>,
+    /// Why a room keeps this person from typing (`SPEC-0323` behaviour 116): the editor is
+    /// read-only and still takes what the others type.
+    room_lock: Option<String>,
     /// A password field: shows a dot per character and never copies its text (`SPEC-0108`).
     masked: bool,
     /// Lines (0-based) with a breakpoint, sorted; they move with edits (`SPEC-0091` behaviour 1).
@@ -764,6 +776,8 @@ pub struct EditorView {
     history_root: Option<PathBuf>,
     /// Undo steps that belong to a refactoring across files (`SPEC-0193`).
     group_steps: HashSet<u64>,
+    /// Up to which own step a change of the project room is newer (`SPEC-0323` v29 behaviour 115).
+    room_changes: crate::room_undo_model::Newer,
     /// Message for the status bar.
     note: Option<String>,
     /// The declaration Context Info shows: its 0-based line, and the text revision, primary
@@ -907,8 +921,13 @@ impl EditorView {
             syntax_edits: Vec::new(),
             parsing: false,
             colors: HashMap::new(),
-            focus: cx.focus_handle(),
+            focus: {
+                let focus = cx.focus_handle();
+                crate::text_fields::register(&focus, cx.weak_entity(), cx);
+                focus
+            },
             scroll_y: 0.0,
+            wrap: None,
             view_height: 600.0,
             laid_out: false,
             reveal_before_layout: None,
@@ -947,6 +966,7 @@ impl EditorView {
             input_count: 0,
             symbol_path: Default::default(),
             field: false,
+            field_menu: None,
             read_only: false,
             remote_document: false,
             files_here: false,
@@ -957,6 +977,7 @@ impl EditorView {
             encoding: Default::default(),
             choice_generation: ferris_idea_core::file_properties::choice_generation(),
             frozen: None,
+            room_lock: None,
             masked: false,
             breakpoints: Vec::new(),
             breakpoint_looks: Default::default(),
@@ -983,6 +1004,7 @@ impl EditorView {
             disk: path_text,
             history_root: None,
             group_steps: HashSet::new(),
+            room_changes: crate::room_undo_model::Newer::default(),
             note: None,
             context: None,
             overwrite_armed: false,
@@ -1273,6 +1295,7 @@ impl EditorView {
             field: true,
             read_only: false,
             frozen: None,
+            room_lock: None,
             ..Self::new("", None, cx)
         }
     }
@@ -1325,6 +1348,9 @@ impl EditorView {
         let mut state = self.state.with_text(text);
         state.buffer.track_changes();
         self.state = state;
+        if self.room_lock.is_some() {
+            self.frozen = Some(self.state.buffer.clone());
+        }
         self.syntax = None;
         self.syntax_edits.clear();
         self.own_problems.clear();
@@ -3682,6 +3708,11 @@ impl EditorView {
         }
     }
 
+    /// Says up to which own step a change of the project room is newer.
+    pub fn set_room_changes(&mut self, newer: crate::room_undo_model::Newer) {
+        self.room_changes = newer;
+    }
+
     /// Undoes (or redoes) one step without asking the workbench, for a refactoring's undo across
     /// files (`SPEC-0193` behaviours 3, 4).
     pub fn undo_plain(&mut self, redo: bool, cx: &mut Context<Self>) {
@@ -3990,11 +4021,7 @@ impl EditorView {
         {
             return cache.1.clone();
         }
-        let text = doc.text();
-        let byte = text
-            .char_indices()
-            .nth(caret)
-            .map_or(text.len(), |(b, _)| b);
+        let byte = doc.byte_of_char(caret).unwrap_or(doc.text().len());
         let path: Vec<String> = doc
             .definitions_around(byte)
             .into_iter()
@@ -4018,7 +4045,8 @@ impl EditorView {
     fn after_change(&mut self, reveal: bool, cx: &mut Context<Self>) {
         // Every edit of a read-only file is put back before anyone hears of it (SPEC-0149 v4).
         if let Some(frozen) = &self.frozen
-            && (self.state.buffer.is_modified() || self.state.buffer.text() != frozen.text())
+            && ((self.room_lock.is_none() && self.state.buffer.is_modified())
+                || self.state.buffer.text() != frozen.text())
         {
             let at = self.state.carets.primary().head.min(frozen.len_chars());
             self.state.buffer = frozen.clone();
@@ -4460,6 +4488,9 @@ impl EditorView {
         if id == "EditorFocusGutter" {
             return self.focus_gutter(cx);
         }
+        if self.wrapped_move(id, cx) {
+            return true;
+        }
         // Save All saves every editor of the window, also when this one is read-only; the window
         // asks each for `SaveDocument` (SPEC-0058 v4 behaviour 12).
         if id == "SaveAll" && self.save_all_in_window {
@@ -4485,6 +4516,18 @@ impl EditorView {
             self.note = Some(self.read_only_note());
             cx.notify();
             return true;
+        }
+        // A rename the host made in the project room is newer than the own steps (SPEC-0323 v29
+        // behaviour 115).
+        if matches!(id, "$Undo" | "$Redo") {
+            let (redo, b) = (id == "$Redo", &self.state.buffer);
+            if self
+                .room_changes
+                .goes_first(redo, b.top_step(), b.redo_step())
+            {
+                cx.emit(EditorEvent::RoomUndo(redo));
+                return true;
+            }
         }
         // A refactoring across files is undone and redone as a whole (SPEC-0193 behaviours 3, 4).
         let step = match id {
@@ -4756,8 +4799,24 @@ impl EditorView {
     }
 
     /// What the status bar says when a read-only text is edited.
+    /// The sentence that keeps this person from typing, if a room does.
+    pub fn room_lock(&self) -> Option<&str> {
+        self.room_lock.as_deref()
+    }
+
+    /// Makes the editor read-only for a viewer of a room, or takes that back.
+    pub fn set_room_lock(&mut self, why: Option<String>, cx: &mut Context<Self>) {
+        self.read_only = why.is_some() || self.locked;
+        self.frozen = self.read_only.then(|| self.state.buffer.clone());
+        self.note = why.clone();
+        self.room_lock = why;
+        cx.notify();
+    }
+
     fn read_only_note(&self) -> String {
-        if self.locked {
+        if let Some(why) = &self.room_lock {
+            why.clone()
+        } else if self.locked {
             "Read-only: a library source".into()
         } else {
             "Read-only: the file is read-only (Toggle Read-Only Attribute)".into()
@@ -4968,6 +5027,8 @@ impl EditorView {
             return;
         }
         let caret = self.state.carets.primary().head;
+        // The others' text passes the lock of a viewer.
+        let held = self.room_lock.is_some() && self.frozen.take().is_some();
         for (range, text) in edits.iter().rev() {
             let _ = self.state.buffer.replace_foreign(range.clone(), text);
         }
@@ -4979,6 +5040,9 @@ impl EditorView {
         let at = ((caret as isize + shift).max(0) as usize).min(self.state.buffer.len_chars());
         self.state.carets = Carets::new(at);
         self.after_change(true, cx);
+        if held {
+            self.frozen = Some(self.state.buffer.clone());
+        }
         self.select_range(at..at, cx);
         cx.notify();
     }
@@ -5342,6 +5406,9 @@ impl EditorView {
 
     /// Char offset under a window position, from the last frame.
     fn offset_at(&self, position: gpui::Point<Pixels>) -> usize {
+        if let Some(at) = self.wrapped_offset_at(position) {
+            return at;
+        }
         let Some(first) = self.last.lines.first() else {
             return 0;
         };
@@ -5368,11 +5435,21 @@ impl EditorView {
         if self.field || position.x < self.last.gutter_x {
             return;
         }
+        self.caret_to_click(position, cx);
+    }
+
+    /// Puts the caret where a menu was asked for, unless a selection is there.
+    pub(crate) fn caret_to_click(&mut self, position: gpui::Point<Pixels>, cx: &mut Context<Self>) {
         let at = self.offset_at(position);
         if !menu_keeps_selection(self.state.carets.carets(), at) {
             self.state.carets = Carets::new(at);
             cx.notify();
         }
+    }
+
+    /// Whether it is a password field.
+    pub(crate) fn is_masked(&self) -> bool {
+        self.masked
     }
 
     /// Whether any text is selected.
@@ -5383,11 +5460,16 @@ impl EditorView {
     fn on_right_mouse_down(
         &mut self,
         event: &MouseDownEvent,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.field
-            || event.position.x >= self.last.gutter_x
+        if self.field {
+            window.prevent_default();
+            self.open_field_menu(event.position, window, cx);
+            cx.stop_propagation();
+            return;
+        }
+        if event.position.x >= self.last.gutter_x
             || self.annotation_line_at(event.position).is_some()
         {
             return;
@@ -5415,10 +5497,14 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        window.focus(&self.focus);
+        window.focus(&self.focus, cx);
         // A Control-click that arrives as a primary click on macOS opens the context menu; the
         // caret stays for it (SPEC-0275 v20 behaviour 14b).
         if crate::mouse::is_secondary(event) {
+            if self.field {
+                self.open_field_menu(event.position, window, cx);
+                cx.stop_propagation();
+            }
             return;
         }
         // A click on an annotation shows its commit (SPEC-0277 behaviour 5).
@@ -5753,7 +5839,7 @@ impl EditorView {
         } else {
             return;
         };
-        window.focus(&self.focus);
+        window.focus(&self.focus, cx);
         self.column_kept.clear();
         self.column_select(corner, at, cx);
         self.column_drag = Some(corner);
@@ -5980,13 +6066,11 @@ impl EditorView {
         self.reveal_line(to.line);
     }
 
-    fn on_scroll(
-        &mut self,
-        event: &ScrollWheelEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn on_scroll(&mut self, event: &ScrollEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let delta = event.delta.pixel_delta(px(line_height()));
+        if self.wrapped_scroll(f32::from(delta.y), cx) {
+            return;
+        }
         let rows = self.folds.rows(self.state.buffer.len_lines());
         let max = layout::max_scroll(rows, line_height());
         self.scroll_y = (self.scroll_y - f32::from(delta.y)).clamp(0.0, max);
@@ -5995,6 +6079,9 @@ impl EditorView {
 
     /// Shapes the visible lines and records where everything goes (called before painting).
     fn prepare(&mut self, bounds: Bounds<Pixels>, window: &mut Window) -> Frame {
+        if self.wrap.is_some() {
+            return self.prepare_wrapped(bounds, window);
+        }
         self.view_height = f32::from(bounds.size.height);
         self.refresh_swatches();
         // The marks of the usages go in the frame in which the caret leaves the symbol
@@ -7294,13 +7381,34 @@ fn paint(frame: Frame, focused: bool, window: &mut Window, cx: &mut App) {
         window.paint_quad(fill(*bounds, color(*rgb)));
     }
     for (origin, shaped) in &frame.profile_texts {
-        let _ = shaped.paint(*origin, px(line_height()), window, cx);
+        let _ = shaped.paint(
+            *origin,
+            px(line_height()),
+            gpui::TextAlign::Left,
+            None,
+            window,
+            cx,
+        );
     }
     for (origin, shaped) in &frame.annotation_texts {
-        let _ = shaped.paint(*origin, px(line_height()), window, cx);
+        let _ = shaped.paint(
+            *origin,
+            px(line_height()),
+            gpui::TextAlign::Left,
+            None,
+            window,
+            cx,
+        );
     }
     for (origin, shaped) in &frame.numbers {
-        let _ = shaped.paint(*origin, px(line_height()), window, cx);
+        let _ = shaped.paint(
+            *origin,
+            px(line_height()),
+            gpui::TextAlign::Left,
+            None,
+            window,
+            cx,
+        );
     }
     for (dot, look, unbound) in &frame.breakpoints {
         use crate::debug_model::BreakpointLook;
@@ -7388,11 +7496,25 @@ fn paint(frame: Frame, focused: bool, window: &mut Window, cx: &mut App) {
                 square.origin.x + (square.size.width - letter.width) / 2.0,
                 square.origin.y + (square.size.height - px(line_height())) / 2.0,
             );
-            let _ = letter.paint(origin, px(line_height()), window, cx);
+            let _ = letter.paint(
+                origin,
+                px(line_height()),
+                gpui::TextAlign::Left,
+                None,
+                window,
+                cx,
+            );
         }
     }
     for (origin, shaped) in &frame.fold_marks {
-        let _ = shaped.paint(*origin, px(line_height()), window, cx);
+        let _ = shaped.paint(
+            *origin,
+            px(line_height()),
+            gpui::TextAlign::Left,
+            None,
+            window,
+            cx,
+        );
     }
     let folded_bg = p
         .scheme_background("FOLDED_TEXT_ATTRIBUTES")
@@ -7413,19 +7535,35 @@ fn paint(frame: Frame, focused: bool, window: &mut Window, cx: &mut App) {
         }));
     }
     for (origin, shaped) in &frame.inline_values {
-        let _ = shaped.paint(*origin, px(line_height()), window, cx);
+        let _ = shaped.paint(
+            *origin,
+            px(line_height()),
+            gpui::TextAlign::Left,
+            None,
+            window,
+            cx,
+        );
     }
     for (bounds, shaped) in &frame.placeholders {
         window.paint_quad(fill(*bounds, color(folded_bg)).corner_radii(px(3.0)));
         let _ = shaped.paint(
             point(bounds.origin.x, bounds.origin.y - px(2.0)),
             px(line_height()),
+            gpui::TextAlign::Left,
+            None,
             window,
             cx,
         );
     }
     for (origin, shaped) in &frame.lines {
-        let _ = shaped.paint(*origin, px(line_height()), window, cx);
+        let _ = shaped.paint(
+            *origin,
+            px(line_height()),
+            gpui::TextAlign::Left,
+            None,
+            window,
+            cx,
+        );
     }
     for (origin, width, rgb) in &frame.underlines {
         window.paint_underline(
@@ -7484,6 +7622,8 @@ fn paint(frame: Frame, focused: bool, window: &mut Window, cx: &mut App) {
         let _ = label.paint(
             point(b.origin.x + px(4.0), b.origin.y),
             b.size.height,
+            gpui::TextAlign::Left,
+            None,
             window,
             cx,
         );
@@ -7612,6 +7752,9 @@ impl EntityInputHandler for EditorView {
         _cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
         let at = self.state.buffer.utf16_to_char(range_utf16.start);
+        if let Some(bounds) = self.wrapped_bounds(at) {
+            return Some(bounds);
+        }
         let line = self.line_of(at);
         let column = at - self.line_start(line);
         let Some(p) = self.last.lines.iter().find(|p| p.line == line && !p.above) else {
@@ -7703,7 +7846,7 @@ impl Render for EditorView {
                     }
                 }),
             )
-            .on_scroll_wheel(cx.listener(Self::on_scroll))
+            .on_scroll(cx.listener(Self::on_scroll))
             .child(
                 canvas(
                     move |bounds, window, cx| {
@@ -7730,6 +7873,7 @@ impl Render for EditorView {
                 .size_full(),
             )
             .children(card)
+            .children(self.field_menu_overlay(cx))
             .children(tips)
             .children(self.comment_tip_overlays())
             .children(self.profile_cost_overlays())
@@ -8597,16 +8741,9 @@ mod static_call_tests {
                 .collect();
             let base = font(crate::fonts::EDITOR_FONT);
             let runs = line_runs(&coloured, text.len(), &base, p.text);
-            // The font of a run as the platform resolves it: one face per weight and style.
-            let face = |f: &Font| {
-                gpui::FontId(
-                    usize::from(f.weight == gpui::FontWeight::BOLD)
-                        + 2 * usize::from(f.style == gpui::FontStyle::Italic),
-                )
-            };
             let mut italic = Vec::new();
             let mut start = 0;
-            for (len, id) in gpui::font_runs_of(&runs, face) {
+            for (len, id) in font_runs_the_platform_gets(text, &runs) {
                 if id.0 & 2 != 0 {
                     italic.push(&text[start..start + len]);
                 }
@@ -8614,5 +8751,85 @@ mod static_call_tests {
             }
             assert_eq!(italic, ["out", "totalValue", "of"], "{theme:?}");
         }
+    }
+
+    /// The font runs gpui hands to the platform's text system for a line of `runs`, with one face
+    /// per weight and style: gpui 0.2.2 joined a run with the one before it whenever their colours
+    /// were equal, so an italic word after plain text of the same colour was drawn upright.
+    fn font_runs_the_platform_gets(
+        text: &str,
+        runs: &[gpui::TextRun],
+    ) -> Vec<(usize, gpui::FontId)> {
+        use gpui::PlatformTextSystem;
+        use std::sync::{Arc, Mutex};
+
+        struct Recorder(gpui::NoopTextSystem, Mutex<Vec<(usize, gpui::FontId)>>);
+        impl PlatformTextSystem for Recorder {
+            fn add_fonts(&self, fonts: Vec<std::borrow::Cow<'static, [u8]>>) -> gpui::Result<()> {
+                self.0.add_fonts(fonts)
+            }
+            fn all_font_names(&self) -> Vec<String> {
+                self.0.all_font_names()
+            }
+            fn font_id(&self, f: &Font) -> gpui::Result<gpui::FontId> {
+                Ok(gpui::FontId(
+                    usize::from(f.weight == gpui::FontWeight::BOLD)
+                        + 2 * usize::from(f.style == gpui::FontStyle::Italic),
+                ))
+            }
+            fn font_metrics(&self, id: gpui::FontId) -> gpui::FontMetrics {
+                self.0.font_metrics(id)
+            }
+            fn typographic_bounds(
+                &self,
+                id: gpui::FontId,
+                glyph: gpui::GlyphId,
+            ) -> gpui::Result<gpui::Bounds<f32>> {
+                self.0.typographic_bounds(id, glyph)
+            }
+            fn advance(
+                &self,
+                id: gpui::FontId,
+                glyph: gpui::GlyphId,
+            ) -> gpui::Result<gpui::Size<f32>> {
+                self.0.advance(id, glyph)
+            }
+            fn glyph_for_char(&self, id: gpui::FontId, c: char) -> Option<gpui::GlyphId> {
+                self.0.glyph_for_char(id, c)
+            }
+            fn glyph_raster_bounds(
+                &self,
+                p: &gpui::RenderGlyphParams,
+            ) -> gpui::Result<gpui::Bounds<gpui::DevicePixels>> {
+                self.0.glyph_raster_bounds(p)
+            }
+            fn rasterize_glyph(
+                &self,
+                p: &gpui::RenderGlyphParams,
+                bounds: gpui::Bounds<gpui::DevicePixels>,
+            ) -> gpui::Result<(gpui::Size<gpui::DevicePixels>, Vec<u8>)> {
+                self.0.rasterize_glyph(p, bounds)
+            }
+            fn layout_line(
+                &self,
+                text: &str,
+                size: gpui::Pixels,
+                runs: &[gpui::FontRun],
+            ) -> gpui::LineLayout {
+                *self.1.lock().unwrap() = runs.iter().map(|r| (r.len, r.font_id)).collect();
+                self.0.layout_line(text, size, runs)
+            }
+            fn recommended_rendering_mode(
+                &self,
+                id: gpui::FontId,
+                size: gpui::Pixels,
+            ) -> gpui::TextRenderingMode {
+                self.0.recommended_rendering_mode(id, size)
+            }
+        }
+        let platform = Arc::new(Recorder(gpui::NoopTextSystem::new(), Mutex::default()));
+        let system = gpui::WindowTextSystem::new(Arc::new(gpui::TextSystem::new(platform.clone())));
+        system.layout_line(text, gpui::px(13.), runs, None);
+        std::mem::take(&mut platform.1.lock().unwrap())
     }
 }

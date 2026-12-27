@@ -19,7 +19,9 @@ struct CodeEditor: UIViewRepresentable {
     var marks = FindMarks()
     /// The host's problems of the file (behaviour 14).
     var problems: [Problem] = []
-    var focused: () -> Void = {}
+    /// The text for the bars, and the key row's Ctrl.
+    var handle: CodeHandle?
+    var keys: KeyBarState?
     var caret: (Caret) -> Void = { _ in }
     /// A tap on a problem's icon in the gutter, with its line from 1.
     var problemTapped: (Int) -> Void = { _ in }
@@ -34,12 +36,17 @@ struct CodeEditor: UIViewRepresentable {
         view.isEditable = editable
         view.accessibilityIdentifier = editable ? "editor" : "file-text"
         view.text = text
+        // A file opens at its start; UIKit puts the caret behind the text.
+        view.selectedRange = NSRange(location: 0, length: 0)
         view.problems = problems
         view.problemTapped = { [weak coordinator = context.coordinator] in coordinator?.parent.problemTapped($0) }
         if editable {
-            view.installKeyBar { [weak coordinator = context.coordinator] in coordinator?.parent.command($0) }
+            view.controlState = keys
+            view.command = { [weak coordinator = context.coordinator] in coordinator?.parent.command($0) }
+            view.followKeyboard()
         }
         context.coordinator.view = view
+        handle?.view = view
         context.coordinator.textChanged()
         context.coordinator.jump(to: line)
         return view
@@ -56,6 +63,7 @@ struct CodeEditor: UIViewRepresentable {
             view.selectedRange = NSRange(location: min(at.location, (text as NSString).length), length: 0)
             context.coordinator.textChanged()
             context.coordinator.marks = FindMarks()
+            view.followCaret()
         }
         if view.problems != problems { view.problems = problems }
         if context.coordinator.line != line { context.coordinator.jump(to: line) }
@@ -86,17 +94,17 @@ struct CodeEditor: UIViewRepresentable {
             highlighter = Highlighter(path: parent.path)
         }
 
-        func textViewDidBeginEditing(_ textView: UITextView) { parent.focused() }
-
         func textViewDidChange(_ textView: UITextView) {
             parent.text = textView.text
             textChanged()
+            view?.followCaret()
         }
 
         func textViewDidChangeSelection(_ textView: UITextView) {
             guard let view else { return }
             view.caretMoved()
             report(view.caret)
+            view.followCaret()
         }
 
         /// Told after the view update that moved it: the status line is SwiftUI state.
@@ -169,7 +177,6 @@ final class CodeTextView: UITextView {
     /// The worst problem of each line, from 0.
     var worstByLine: [Int: ProblemSeverity] = [:]
     var problemTapped: ((Int) -> Void)?
-    var keyBar: UIHostingController<KeyBar>?
     var controlState: KeyBarState?
     var command: ((Character) -> Void)?
     /// The UTF-16 offset where each line starts.
@@ -177,6 +184,10 @@ final class CodeTextView: UITextView {
     private var paintedRange = NSRange(location: 0, length: 0)
     /// A line to show once the view has its size.
     private var wanted: Int?
+    /// The keyboard with the key bar, in the screen's coordinates.
+    var keyboard = CGRect.null
+    /// How high the text was at the last layout; a change of it moves the text to the caret.
+    private var room: CGFloat = 0
     /// TextKit 1 does not keep the storage alive itself.
     private let storage = NSTextStorage()
     private(set) var caret = Caret(line: 1, column: 1)
@@ -209,7 +220,10 @@ final class CodeTextView: UITextView {
         smartQuotesType = .no
         smartDashesType = .no
         spellCheckingType = .no
-        keyboardDismissMode = .interactive
+        // The frame has a key for it; a tablet's bar of suggestions would lie over the frame.
+        keyboardDismissMode = .none
+        inputAssistantItem.leadingBarButtonGroups = []
+        inputAssistantItem.trailingBarButtonGroups = []
         alwaysBounceVertical = true
         caretRow.backgroundColor = Theme.uiToken(\.caretRow)
         caretRow.isUserInteractionEnabled = false
@@ -386,9 +400,30 @@ final class CodeTextView: UITextView {
         return CGRect(x: 0, y: rect.minY + textContainerInset.top, width: 0, height: rect.height)
     }
 
+    #if DEBUG
+        override var accessibilityLabel: String? {
+            get { caretOnScreen ?? super.accessibilityLabel }
+            set { super.accessibilityLabel = newValue }
+        }
+    #endif
+
+    /// Leaves room for the keyboard; when that or the view's own height changed, the caret comes back into sight.
+    private func makeRoom() {
+        let below = coveredBelow
+        if contentInset.bottom != below {
+            contentInset.bottom = below
+            verticalScrollIndicatorInsets.bottom = below
+        }
+        let now = bounds.height - below
+        guard now != room else { return }
+        room = now
+        followCaret()
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         if let wanted, bounds.height > 0 { place(line: wanted) }
+        makeRoom()
         let row = rect(ofLine: caret.line - 1)
         caretRow.frame = CGRect(x: bounds.minX, y: row.minY, width: bounds.width, height: row.height)
         sendSubviewToBack(caretRow)

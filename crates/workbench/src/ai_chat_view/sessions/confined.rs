@@ -5,7 +5,7 @@ use gpui::{AnyElement, Context, Div, div, prelude::*, px};
 
 use super::{AiChatView, Popup};
 use crate::palette::Palette;
-use crate::semantics::{Annotated, AxAction, Effect, Reserved, Role, Semantics};
+use crate::semantics::{Annotated, Effect, Role, Semantics};
 use crate::workbench_view::c;
 
 /// The line in place of the composer of a terminal agent's session.
@@ -20,7 +20,7 @@ impl AiChatView {
         off: bool,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
-        Self::menu_row(
+        self.menu_row(
             format!("ai-new-agent-{id}"),
             name,
             Some(
@@ -35,7 +35,7 @@ impl AiChatView {
             Effect::None,
             None,
         )
-        .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+        .on_choose(cx, move |this, _, cx| {
             if off {
                 this.popup = None;
                 cx.emit(crate::ai_chat_view::AiChatEvent::OpenAiSettings(
@@ -45,7 +45,7 @@ impl AiChatView {
                 this.popup = Some(Popup::Confined(id.clone()));
             }
             cx.notify();
-        }))
+        })
     }
 
     /// "Start <agent> in a confined terminal": its record and limits, Cancel and Start. Start is
@@ -59,19 +59,6 @@ impl AiChatView {
             .unwrap_or_else(|| (agent.to_owned(), String::new()));
         let title = format!("Start {name} in a confined terminal");
         let go = agent.to_owned();
-        let button = |id: &'static str, label: &'static str, primary: bool, effect: Effect| {
-            let mut sem = Semantics::new(Role::Button)
-                .name(label)
-                .test_id(id)
-                .action(AxAction::Click)
-                .effects(&[effect]);
-            if effect == Effect::Trust {
-                sem = sem.reserved(Reserved::Decision);
-            }
-            crate::metrics::button(id, label, primary)
-                .relative()
-                .semantics(sem)
-        };
         div()
             .p_2()
             .flex()
@@ -95,13 +82,12 @@ impl AiChatView {
                     .justify_end()
                     .gap_2()
                     .child(
-                        button("ai-confined-cancel", "Cancel", false, Effect::None).on_click(
-                            cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.close_popup(cx)),
-                        ),
+                        self.dialog_button("ai-confined-cancel", "Cancel", false, true)
+                            .on_choose(cx, |this, _, cx| this.close_popup(cx)),
                     )
                     .child(
-                        button("ai-confined-start", "Start", true, Effect::Trust).on_click(
-                            cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                        self.dialog_button("ai-confined-start", "Start", true, true)
+                            .on_choose(cx, move |this, _, cx| {
                                 let Some(agents) = this.agents.clone() else {
                                     return;
                                 };
@@ -109,7 +95,6 @@ impl AiChatView {
                                     this.close_popup(cx);
                                 }
                             }),
-                        ),
                     ),
             )
     }

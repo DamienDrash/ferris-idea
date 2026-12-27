@@ -246,10 +246,11 @@ fn a_miss_offers_a_way_on(cx: &mut TestAppContext) {
         "Clear Search"
     );
     assert_eq!(d.read(|v| v.listed().len()), Page::ALL.len());
-    d.keys("shift-tab space");
+    // The close button is the stop before the search (SPEC-0388 behaviour 1).
+    d.keys("shift-tab shift-tab space");
     assert_eq!(d.search(), "", "Clear Search");
     d.typed("qqqxyz");
-    d.keys("shift-tab down enter");
+    d.keys("shift-tab shift-tab down enter");
     let everywhere = d
         .bench
         .read_with(d.cx, |b, _| b.everywhere())
@@ -400,6 +401,7 @@ fn tab_moves_between_the_parts_and_shift_tab_back(cx: &mut TestAppContext) {
     let ring = [
         KeyZone::Header(0),
         KeyZone::Header(1),
+        KeyZone::Close,
         KeyZone::Search,
         KeyZone::List,
         KeyZone::Page,
@@ -453,4 +455,103 @@ fn the_selected_row_is_in_view(cx: &mut TestAppContext) {
     d.open(Page::Keymap);
     d.keys(&["down"; 40].join(" "));
     d.node("settings-keymap-row-40").expect("the row is drawn");
+}
+
+/// Behaviour 70 (P6): exactly one control carries the focus outline, whatever has the keys: a row
+/// of every page, the search, the page list, a button of the header, a button of a miss.
+#[gpui::test]
+fn one_control_has_the_focus_outline(cx: &mut TestAppContext) {
+    let mut d = Dialog::new("outline", cx);
+    fn outlines(d: &mut Dialog) -> Vec<ferris_idea_workbench::semantics::Rect> {
+        d.cx.run_until_parked();
+        d.cx.update(|window, _| {
+            let tree = semantics::tree(semantics::window_id(window)).expect("the tree");
+            tree.iter()
+                .filter(|n| n.test_id() == Some("settings-focus"))
+                .map(|n| n.bounds())
+                .collect()
+        })
+    }
+    for page in Page::ALL {
+        d.open(page);
+        // These two are text without a row.
+        let rows = usize::from(!matches!(page, Page::BuildTools | Page::Languages));
+        if matches!(page, Page::Plugins | Page::TrustedLocations) {
+            // Without an entry there is no row to outline.
+            assert!(outlines(&mut d).len() <= 1, "{page:?}");
+            continue;
+        }
+        assert_eq!(outlines(&mut d).len(), rows, "{page:?}");
+    }
+    // On the control that has the keys: the outline lies on the node named.
+    d.open(Page::SystemSettings);
+    d.keys("space");
+    for (keys, id) in [
+        ("tab", "settings-revert"),
+        ("tab", "settings-restore-defaults"),
+        ("tab", "settings-close"),
+        ("tab", "settings-search"),
+        ("tab", "settings-page-System Settings"),
+    ] {
+        d.keys(keys);
+        let at = outlines(&mut d);
+        assert_eq!(at.len(), 1, "{id}");
+        let n = d.node(id).unwrap_or_else(|| panic!("{id}")).2;
+        assert!(
+            (at[0].x - n.x).abs() <= 2. && (at[0].y - n.y).abs() <= 2.,
+            "{id}: {at:?} on {n:?}"
+        );
+    }
+    d.keys("shift-tab");
+    d.typed("qqqxyz");
+    d.keys("tab tab");
+    assert_eq!(d.read(|v| v.key_zone()), KeyZone::Page);
+    assert_eq!(outlines(&mut d).len(), 1, "a button of the miss");
+}
+
+/// The way of the window self-test to a shortcut (`settings_steps` in the app crate): Tab goes to
+/// the page list and keeps the page (behaviour 67), Down goes through the pages to Keymap, Enter in
+/// the search only selects the first hit (behaviour 27), the next Enter waits for the keystroke.
+#[gpui::test]
+fn the_keyboard_reaches_a_shortcut_of_the_keymap(cx: &mut TestAppContext) {
+    let mut d = Dialog::new("shortcut", cx);
+    d.typed("sync with os");
+    assert_eq!(d.read(|v| v.page()), Page::Appearance);
+    for _ in 0.."sync with os".len() {
+        d.keys("backspace");
+    }
+    assert_eq!(d.search(), "");
+    d.keys("tab");
+    assert_eq!(d.read(|v| v.page()), Page::Appearance);
+    d.keys("down");
+    assert_eq!(d.read(|v| v.page()), Page::SystemSettings);
+    d.keys("down down down");
+    assert_eq!(d.read(|v| v.page()), Page::Keymap);
+    d.typed("saveall");
+    let first = |v: &SettingsView| v.rows().first().map(|r| r.action.clone());
+    assert_eq!(d.read(first).as_deref(), Some("SaveAll"));
+    d.keys("enter");
+    assert!(!d.read(|v| v.recording()));
+    d.keys("enter");
+    assert!(d.read(|v| v.recording()));
+    let added = || {
+        ferris_idea_workbench::keymaps::Keystroke::parse("control alt shift K").is_ok_and(|k| {
+            ferris_idea_workbench::keymaps::current()
+                .actions_for(&k, None)
+                .contains(&"SaveAll")
+        })
+    };
+    d.keys("ctrl-alt-shift-k");
+    assert!(!d.read(|v| v.recording()) && added());
+    d.keys("shift-backspace");
+    assert!(!added());
+    assert_eq!(
+        (d.read(first).as_deref(), d.search().as_str()),
+        (Some("SaveAll"), "saveall")
+    );
+    d.keys("enter");
+    d.keys("ctrl-alt-shift-k");
+    assert!(added());
+    d.keys("shift-delete");
+    assert!(!added());
 }

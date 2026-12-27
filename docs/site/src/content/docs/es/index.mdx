@@ -1,12 +1,13 @@
 ---
-# translation-of: docs/site/src/content/docs/index.mdx blob: b83569916c0e405754ea1bc1c872ecfb77cdd3d7 review: needed
+# translation-of: docs/site/src/content/docs/index.mdx blob: 872e757d1ab5f51aeaa5e858a0f36d1ae9ec2cc0 review: needed
 title: Documentación de Ferris IDEA
-description: Ferris IDEA es un IDE nativo en Rust con cliente SQL integrado, donde tú y la IA que elijas construyen software juntos. Instálalo, aprende a usarlo y consulta cada herramienta y cada atajo de teclado.
+seoTitle: "Ferris IDEA: IDE de código abierto en Rust con SQL"
+description: "Ferris IDEA es un IDE de código abierto escrito en Rust: editor, depurador, Git y cliente SQL en una ventana, con funciones que los agentes de IA usan por MCP."
 template: splash
 editUrl: false
 hero:
-  title: Tu IDE. Tu base de datos. Tu modelo.
-  tagline: Un IDE nativo en Rust con cliente SQL integrado, donde tú y la IA que elijas construyen software juntos.
+  title: "Ferris IDEA: un IDE de código abierto escrito en Rust"
+  tagline: Tu IDE. Tu base de datos. Tu modelo. Un IDE nativo en Rust con cliente SQL integrado, donde tú y la IA que elijas construyen software juntos.
   actions:
     - text: Instalar Ferris IDEA
       link: start/install/
@@ -21,12 +22,13 @@ hero:
 ---
 import { CardGrid, LinkCard } from '@astrojs/starlight/components';
 import Screenshot from '../../../components/Screenshot.astro';
-import hero from '../../../../../images/shot-1-hero-dark.png';
+import hero from '../../../assets/shots/java-debugger.webp';
 import tools from '../../../generated/mcp-tools.json';
 
 <Screenshot
   src={hero}
   wide
+  priority
   alt="Ventana de Ferris IDEA con un pequeño proyecto Java: a la izquierda el árbol Project, el editor detenido en un punto de interrupción en Warehouse.java con los valores de las variables junto al código, y debajo la ventana de herramientas Debug con dos marcos de pila y las variables batch, ordered, item, fresh, this e items"
   what="Un programa Java detenido en un punto de interrupción, con valores en línea y la ventana de herramientas Debug"
   how="proyecto de demostración, tema Ferris IDEA Dark"
@@ -45,15 +47,20 @@ concedido. Las páginas en español son traducciones de la documentación en ing
 de IA y pendientes de revisión por un hablante nativo; donde difieran, prevalece la versión en inglés.
 Las páginas sin traducción se muestran en inglés.
 
+Ferris IDEA se publica bajo la licencia Apache 2.0, sin precio, sin cuenta y sin comprobación de licencia. La ventana está verificada en macOS con Apple Silicon; hay paquetes para Linux y una versión preliminar para Windows.
+
 ## Por dónde empezar
 
 <CardGrid>
   <LinkCard title="Primeros pasos" href="start/install/" description="Instalación en macOS o Linux, o el servidor headless en un contenedor." />
   <LinkCard title="Conectar un agente de IA" href="start/connect-an-agent/" description="Conecta Claude Code, Cursor u otro cliente MCP a un proyecto y concede el primer derecho." />
+  <LinkCard title="Cliente SQL" href="guides/databases/sql-client/" description="Conéctate a PostgreSQL, MySQL, MariaDB o SQLite, consulta, edita datos y compara esquemas (en inglés)." />
+  <LinkCard title="Servidor MCP para agentes de programación" href="guides/ai/mcp-server/" description="Lo que un agente puede hacer a través del IDE: renombrar símbolos, depurar, ejecutar SQL y usar Git (en inglés)." />
   <LinkCard title="Planificar el trabajo en tableros" href="guides/planning/boards/" description="Los mismos tickets como lista, Kanban, Scrum, Gantt o matriz de Eisenhower (en inglés)." />
   <LinkCard title="Herramientas MCP" href="reference/mcp-tools/" description={`Las ${tools.count || ''} herramientas que puede llamar un agente, con sus argumentos y los derechos que necesitan (en inglés).`} />
   <LinkCard title="Atajos de teclado" href="reference/keyboard-shortcuts/" description="Busca un atajo por su nombre, o pulsa las teclas para encontrar la acción (en inglés)." />
   <LinkCard title="Cómo se comprueba la llamada de un agente" href="explanation/agent-calls/" description="Derechos, simulaciones (dry run), confianza en el proyecto y el registro de llamadas que cambian algo (en inglés)." />
   <LinkCard title="Costes y comparación" href="explanation/comparison/" description="Lo que cuesta la licencia de cada IDE para tu equipo, lado a lado (en inglés)." />
   <LinkCard title="Preguntas y respuestas" href="faq/" description="Seguridad, agentes y modelos, uso sin conexión, costes y licencia." />
+  <LinkCard title="Ferris IDEA y otros IDE" href="explanation/other-ides/" description="En qué se diferencia de IntelliJ IDEA, DataGrip, Visual Studio Code y Zed (en inglés)." />
 </CardGrid>

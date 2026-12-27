@@ -1,120 +1,152 @@
 # Migration from the vendored GPUI 0.2.2 to upstream GPUI
 
-- **Status:** plan · **Date:** 2026-11-26 · **Decision:** [ADR-0019](../adr/0019-accessibility-path-for-gpui.md)
-  (accepted 2026-11-26, option 2) · **Tracking:** ROADMAP M6.16 phase 3 (one accessibility tree for
+- **Status:** plan, started 2026-12-24 · **Date:** 2026-11-26, sections 1–4 rewritten 2026-12-24 for
+  gpui 0.3.0 · **Decision:** [ADR-0019](../adr/0019-accessibility-path-for-gpui.md)
+  (accepted 2026-11-26, option 2; since 2026-12-14 with gpui 0.3.0 from crates.io) · **Tracking:** ROADMAP M6.16 phase 3 (one accessibility tree for
   screen readers and the UI driver, [ADR-0027](../adr/0027-ui-driver-and-semantic-tree.md))
 - **Scope:** the toolkit dependency of `crates/ui`, `crates/workbench` and `crates/app`, the
   vendored folder `vendor/gpui` and its changes, `deny.toml`, the window tests. Measured against
-  `main` @ `4e9c30c8` and the upstream commit named below. Nothing was built for this plan; the
-  only download was the pinned upstream repository (official source), read with `git` and resolved
-  by `cargo` in a throw-away crate for the licence check.
+  `main` @ `4e9c30c8` (sections 5–7) and `main` @ `aab4dd609` (sections 1–4). Nothing was built
+  for this plan; the only downloads were the official upstream sources, for sections 1–4 the published
+  crates from crates.io, read and resolved by `cargo` in a throw-away copy of the workspace.
 
 Ferris IDEA draws its windows with [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui)
 (ADR-0003). It uses the crates.io release 0.2.2 (2025-10-22), vendored in `vendor/gpui` with the
-changes listed in [`vendor/gpui/FERRIS_IDEA.md`](../../vendor/gpui/FERRIS_IDEA.md): changes 1–9 on
-`main`, change 11 (window zoom) in the open pull request #1257; item 10 is the notice of change.
-That release has no accessibility tree. Upstream GPUI has had AccessKit since 2026-05-27 and is
-published only as source in the Zed repository. The Project Owner decided on 2026-11-26 to switch to
-upstream GPUI as a Git dependency at a pinned commit, in a series of pull requests that each build
-alone.
+changes listed in [`vendor/gpui/FERRIS_IDEA.md`](../../vendor/gpui/FERRIS_IDEA.md): changes 1–9,
+11 and 12; item 10 is the notice of change. That release has no accessibility tree. Upstream GPUI has
+had AccessKit since 2026-05-27. The Project Owner decided on 2026-11-26 to switch to upstream GPUI,
+then only available as a Git source, and on 2026-12-14 to take **gpui 0.3.0 from crates.io**, published
+on 2026-12-09, instead of a Git commit. Sections 5 to 7 were measured at the Git commit of the first
+plan (`cd585371`); the switch finds what differs by compiling.
 
-## 1. Pinned upstream commit
+## 1. Pinned release
 
 | | |
 |---|---|
-| Repository | `https://github.com/zed-industries/zed` (official) |
-| Commit | `cd585371e8bf275664f4ae3434bb1e0a7fe6b7e9` |
-| Date | 2026-11-25 12:45 UTC, "gpui: Bump resvg and usvg to 0.49 to fix an SVG filter crash (#67423)" |
-| Why this one | the newest commit that touched a GPUI crate when the plan was written; it is on Zed's `main`, includes the macOS accessibility-adapter leak fix (#64143, 2026-09-20) and 61 GPUI commits after the spike's pin `c7bea343` (2026-11-04) |
-| Crate version | `gpui` still says `0.2.2`; upstream does not bump it, so only the commit identifies the source |
+| Source | crates.io, `gpui` and `gpui_platform` `=0.3.0`; every crate of the family has the same version |
+| Published | 2026-12-09, Apache-2.0, from Zed's commit `531fd5df2f7fb9c6f8406f885c5254dfa5755ba9` (`.cargo_vcs_info.json` of the `gpui` crate) |
+| Rust | needs 1.100; the workspace has built with 1.100.1 since #1873. `rust-version` in the root `Cargo.toml` (1.89) is raised with the switch |
+| Raising it | a deliberate pull request of its own (section 6, step 8), never a version range |
 
-The pin is a full commit hash in `rev = "…"`, never a branch or tag. Raising it is a deliberate
-pull request of its own (section 6, step 8). Zed's CI cancels the runs of superseded `main` commits,
-so the pin's own check results upstream are not a signal; ours are (sections 6 and 7).
+SHA-256 of each `.crate` file, as crates.io's index gives it and `Cargo.lock` will record it. The
+files of `gpui` and `gpui_platform` were also downloaded and their sums compared:
+
+| Crate (0.3.0) | SHA-256 | Use |
+|---|---|---|
+| `gpui` | `92c8921628e3982138048a3f759d156040a440ca299c99977a8472e4c311035c` | patched |
+| `gpui_platform` | `7efcdfacb024cdf0e542353fb81900d74208ccf616cae844d9e7442a106d42d1` | as published |
+| `gpui_platform_macos` | `c824aeadb7d718d6407c7cb61912844a89e948085419446b641af737657d3afd` | patched |
+| `gpui_platform_apple` | `40c66e5c761edd470af0006b280667165bc660767e4baf1f426eed6315ee7c52` | patched |
+| `gpui_platform_linux` | `661f1ddbc3dd778f083f4bdffc931dfc13ad02c6d4c1b6b434c4b85dbcf12f51` | patched |
+| `gpui_platform_windows` | `95287a8a84146797f782a341fabb59650cb433cb24c5b02711406c3a5b30b700` | patched |
+| `gpui-macros` | `162fc413a9240af4af03d54e03eb4d0f27854334243891dbcb53bf4a50662dfe` | as published |
+| `gpui_bench_metrics` | `89df62468082126ca5285a4dfe8c4ede72be81cb344f64c78b2a8827d7273123` | in the lock file, not built |
+| `gpui_derive_refineable` | `f0b133cb9d3240776386a31856e5d91c719bad71decc729a76a5ff71082aa902` | as published |
+| `gpui_http_client` | `2d2edae5a297bdf0a19a91d7d6ec370d85ae18cd966690c3aa004d5578b4c85b` | as published |
+| `gpui_platform_ios` | `68f752d40996a598e51779e512495de347f1e7320c496da2e203b7fc663e5bfd` | in the lock file, not built |
+| `gpui_platform_web` | `2d7d976cfb355527f06b3b5733649b0f0403dbf4187b8fb4c28bd2ce835cf5fa` | in the lock file, not built |
+| `gpui_refineable` | `924741e3deba138f55e8801224f068d6a9c9c5241f05b641d29e1a5589f9c40f` | as published |
+| `gpui_renderer_d3d11` | `45d177a9bb51b2ce8ec40209b89bee463d9571e4cb6844546ee8455512e07447` | as published |
+| `gpui_renderer_wgpu` | `4e18c61ed6fc8c58788a14d847138a601f80e35298c7a51c03e5063624ab1a60` | as published |
+| `gpui_scheduler` | `888a4074ecd3f9269c411edfa8b57a91cc2c3c10ea241c24d82dcf7ca06eb62d` | as published |
+| `gpui_shared_string` | `4c978d41b4790e369ce7b8162a99d4a37eca58e289058caeef73f3d5fe1a2d4c` | as published |
+| `gpui_sum_tree` | `5cdf681a11f7069d6824434fc2a8e58fb24b3f65e69a1ffdc74142536e70d986` | as published |
+| `gpui_util` | `a095d367b36e56d5923ca5fbae008dc35a9b59d18469e00b5847a1a1ca5d90aa` | as published |
+| `zed-font-kit` | `45d338313a83b800bcf8a90080799024d0dcab5785127b2f2c28e5863c908c74` | as published |
+| `zed-scap` | `29d5b3ed3a2a132c9a30899c847610a15495b79c819072e5bcf46df50cc4ffcd` | in the lock file, not built (screen capture is off) |
+| `zed-xim` | `3dc92e83160e7754e56e465c4859734da70b01b4f47f33339ada5fa2f27af0cf` | as published |
+| `zed-xim-ctext` | `b072c7a07c47f1c1867d654ae92de34089343f8f59627c083a8e9313fdebeb93` | as published |
+| `zed-xim-parser` | `7b566e80ae6f9f91310138a094e57664ad37915c165f8bff497dbd30cb22539d` | as published |
+
+A patched crate is built from the vendored copy (section 4), so `Cargo.lock` holds no checksum for it;
+its sum stands in the vendored folder's `FERRIS_IDEA.md`.
 
 ## 2. Licence check
 
-| Source | Crates | Licence |
+**Checked on 2026-12-24** on the tree the switch will have, not on a probe crate: a throw-away copy of
+the workspace (`main` @ `aab4dd609`) with `gpui` and `gpui_platform` at `=0.3.0`, the features Ferris
+IDEA uses (`font-kit`, `runtime_shaders`, `x11`, `wayland`, `windows-manifest`) and no patch. `cargo`
+changed only what the switch needs: 1257 packages before, 1228 after, 172 entries new, 201 gone.
+
+- `cargo deny check advisories licenses bans sources`, the command of `scripts/ci-local.sh`, with our
+  unchanged `deny.toml`: **advisories ok, bans ok, licenses ok, sources ok**.
+- No licence outside the allow list and its present exceptions. The `gpui*` crates are Apache-2.0,
+  `zed-font-kit` MIT OR Apache-2.0, `zed-xim*` and `zed-scap` MIT.
+- **No Git source at all**, so `[sources]` stays as strict as it is; the five Git repositories of the
+  first plan are not needed.
+- Two of the three licence exceptions approved for GPUI 0.2.2 (PO-STATUS question 3), `hexf-parse`
+  (CC0-1.0) and `libfuzzer-sys` (NCSA), are no longer met and go with the switch. `tiny-keccak`
+  (CC0-1.0) is still needed on Linux.
+- Five advisory ignores are no longer met and go too: RUSTSEC-2025-0052, 2026-0441, 2025-0134,
+  2024-0384 and 2026-0206.
+- With `--all-features`, which CI does not use, both `main` and the new tree fail on RUSTSEC-2026-0374
+  (`basic-toml` unmaintained). It is not caused by the switch.
+
+Copies the switch brings side by side, none of them a licence question:
+
+| Crate | Versions | What to do |
 |---|---|---|
-| `zed-industries/zed` @ pin | `gpui`, `gpui_platform`, `gpui_macos`, `gpui_apple`, `gpui_linux`, `gpui_windows`, `gpui_wgpu`, `gpui_web`, `gpui_ios`, `gpui_macros`, `gpui_shared_string`, `gpui_util`, `collections`, `refineable`, `derive_refineable`, `sum_tree`, `scheduler`, `http_client`, `ztracing`, `ztracing_macro`, `util`, `util_macros` | Apache-2.0 (the `license` key of each `Cargo.toml` at the pin) |
-| `gfx-rs/wgpu` @ `cddb2f5d` | `wgpu`, `naga` and their helpers (Linux and web renderer) | MIT OR Apache-2.0 |
-| `zed-industries/font-kit` @ `94b0f281` | `zed-font-kit` | MIT OR Apache-2.0 |
-| `zed-industries/xim-rs` @ `16f35a2c` | `zed-xim`, `xim-ctext`, `xim-parser` (Linux input method) | MIT |
-| `zed-industries/oo7` @ `731c1215` | `oo7` 0.6 (Linux Secret Service, through `gpui_linux`) | MIT, as the crates.io `oo7` 0.5 we use |
-| crates.io | `accesskit` 0.24, `accesskit_macos` 0.26, `accesskit_unix` 0.22, `accesskit_windows` 0.34, `objc2*` 0.3, `taffy` 0.15 | MIT OR Apache-2.0 |
+| `oo7` (Linux) | 0.5.0 (ours), 0.7.3 (`gpui_platform_linux`) | raise ours to 0.7 in a dependency pull request after the switch; until then the window links two Secret Service clients |
+| `zbus` (Linux) | 5.13 (`accesskit_unix`, our `oo7`), 6.6 | goes down to what `accesskit_unix` needs |
+| `accesskit` | 0.25.2 (`crates/uidriver`), 0.24.1 (`gpui`) | step 5 needs one schema: `uidriver` takes the version of `gpui` |
 
-**Checked on 2026-11-26:** a throw-away crate depending on `gpui` (`font-kit`) and `gpui_platform`
-(`font-kit`, `runtime_shaders`, `x11`, `wayland`) at the pin resolves to 628 packages, and
-`cargo deny check licenses bans sources` with our `deny.toml` passes (`bans ok, licenses ok,
-sources ok`) with the licence allow list unchanged. What changes is `[sources]`:
-`unknown-git = "deny"` stays, and `allow-git` lists exactly the five Git repositories above (the
-spike needed the same five; `zed-industries/scap`, screen capture, is in the lock file but not
-reached without the feature `screen-capture` and is not allowed). Two of the three licence
-exceptions approved for GPUI 0.2.2 (PO-STATUS question 3), `hexf-parse` (CC0-1.0) and
-`libfuzzer-sys` (NCSA), are no longer reached and are removed in the switch; `tiny-keccak` is
-re-checked there. `cargo deny check advisories` on the probe reports RUSTSEC-2026-0543 (`chrono`
-unmaintained, through `gpui` and `scheduler`); `main` reports the same advisory and one for `url`
-on the same day, so it is not caused by the switch and is handled on `main` first. **Gate:**
-`cargo deny check licenses bans sources advisories` passes in the switch pull request; advisory
-ignores that existed only because of GPUI 0.2.2 are dropped when cargo-deny reports them
-unmatched.
+`NOTICE` and `THIRD-PARTY-NOTICES.md` keep naming GPUI (Apache-2.0, Zed Industries). The vendored
+crates keep their licence file and carry the notice of change of Apache-2.0 §4(b), as `vendor/gpui`
+does today. Nothing of 0.3.0 is in this repository yet.
 
-`NOTICE` and `THIRD-PARTY-NOTICES.md` keep naming GPUI (Apache-2.0, Zed Industries); the patched
-crates carry the notice of change required by Apache-2.0 §4(b), as `vendor/gpui` does today
-(section 4).
+Rule 8 (no telemetry, ADR-0007): `reqwest` is not in the resolved lock file. GPUI's profiler is a
+feature that stays off.
 
-Rule 8 (no telemetry, ADR-0007) was checked: upstream's "frame and input latency telemetry" (#67387)
-is an in-process profiler (`crates/gpui/src/profiler.rs`) whose numbers Zed's own application
-reports; GPUI itself sends nothing. The switch pull request repeats the check with
-`cargo tree -e normal -i reqwest` (expected: not reached from `ferris-idea`'s window crates).
+## 3. The vendored changes against 0.3.0
 
-## 3. The vendored changes against upstream
+Read in the published sources; paths are relative to the crate named.
 
-| # | Change in `vendor/gpui` | At the pin | Plan |
+| # | Change in `vendor/gpui` | In 0.3.0 | Fate |
 |---|---|---|---|
-| 1 | `Window::dispatch_in_process_pointer_input`: in-process pointer input for the self-test on Linux | **upstream:** `Window::dispatch_event` is public and returns the public `DispatchEventResult` | **drop**; `crates/app/src/native_click.rs` calls `dispatch_event` with pointer events only; the scan test (`crates/uidriver/tests/it/scans.rs`, UISEC-9) checks that file instead of the vendored hook |
-| 2 | `PromptButton::Safe`, `prompt_focused_answer`, macOS alert focus, test platform keeps the focused answer | **not upstream.** Upstream adds the answers in order, as we do, but always focuses the *last* non-cancel answer when it is not the first — in the question for an agent's right that is "Always for This Workspace" | **carry** (security, rule 12): a small patch in `gpui` (`Safe`, `prompt_focused_answer`, test platform) and `gpui_macos` (focus rule, rewritten for `objc2`); propose upstream as a focus hint on `PromptButton` |
-| 3 | The drawn prompt (Linux) answers the keyboard, occludes the pointer, records its bounds; a focus request during a prompt is kept | **not upstream.** The fallback prompt takes no key and restores the old focus | **move into Ferris IDEA**: `App::set_prompt_builder` is public (0.2.2 and upstream), so the renderer with keys, focus ring, bounds and accessibility nodes becomes a workbench view; only the rule that `Window::focus`/`blur` leave the focus in a shown prompt stays a patch, unless the workbench's focus helper (step 1) covers every focus request |
-| 4 | `Cargo.toml`: examples removed; `taffy` raised to `=0.9.2` for GHSA-38c5-483c-4qqp | **obsolete:** a Git dependency builds no examples; upstream pins `taffy =0.15.0` | **drop**; `cargo deny check advisories` confirms no affected `grid` |
-| 5 | `font_runs_of`: a run joins the one before only with the same font | **upstream:** `WindowTextSystem::font_runs` compares the resolved font id too | **drop**; the only caller is a test in `crates/workbench/src/editor_view.rs`, rewritten against the font ids of `LineLayout::runs` |
-| 6 | `TextSystem::set_last_resort_font`: no panic when no font of the fallback list is installed | **not upstream:** `resolve_font_uncached` still panics after its fixed list | **carry** (about 30 lines in `gpui`); upstreamable as a crash fix for minimal Linux systems |
-| 7 | `Window::withdraw_prompt`; macOS ends only its own sheet; a negative answer code is dropped | **not upstream;** the macOS completion handler still `unwrap`s the code | **carry** (`gpui` and `gpui_macos`); upstreamable |
-| 8 | `Window::capture_frame`: the frame read back as RGBA for `ui_screenshot` | **mostly upstream:** `Window::render_to_image` with Metal and DirectX read-back, but only under `cfg(any(test, feature = "test-support"))` and without redrawing a dirty window | **carry a few lines** (a feature `frame-capture` enabling `render_to_image` without `test-support`); Ferris IDEA redraws before the call; upstreamable as that feature |
-| 9 | macOS alert focused as AppKit does with keyboard navigation off; attention request and announcement in the background | **partly upstream:** `PlatformWindow::request_attention` exists; the announcement and the keyboard-navigation condition do not | **carry** with change 2 in `gpui_macos`; the announcement may move to Ferris IDEA once the window's AccessKit tree announces (phase 3) |
-| 11 | `Window::set_zoom`: the whole window zooms (F-018, #1257) | **not upstream** (`text_scale_factor` is the system text size, not a window zoom) | **carry** (`gpui`); a candidate for upstream |
+| 1 | `Window::dispatch_in_process_pointer_input` | **there:** `gpui/src/window.rs`: `Window::dispatch_event` returns the now public `DispatchEventResult` | **dropped**; `native_click.rs` calls it for pointer events only and refuses keys and file drops itself. The UISEC-9 scan then checks that no other file calls `dispatch_event` |
+| 2 | `PromptButton::Safe`, `prompt_focused_answer`: the focus, and so Space, lies on the answer that grants nothing | **not there.** `gpui_platform_macos/src/window.rs` (`prompt`) focuses the *last* non-cancel answer on purpose; for an agent's right that is "Always for This Workspace". `gpui_platform_windows/src/window.rs` sets no default button, so Windows takes the first | **carried, with the switch**: `gpui` (`platform.rs`, test platform), `gpui_platform_macos`; `gpui_platform_windows` needs the new variant in its `match` in any case and names the safe answer as the dialog's default button, so there Return gives it too |
+| 3 | The drawn prompt (Linux) answers keys, covers the pointer, records its bounds; a focus request during a prompt is kept | **not there.** `gpui/src/window/prompts.rs`: the fallback renderer takes no key. New: `Window::has_active_prompt` | **carried whole** (`gpui`). Moving it into the workbench through `App::set_prompt_builder` would add a rewrite to the switch; it can follow on its own. The rule that `Window::focus` and `blur` leave the focus in a shown prompt is part of the patch |
+| 4 | `Cargo.toml`: no examples, `taffy` raised for GHSA-38c5-483c-4qqp | **obsolete:** `gpui/Cargo.toml` takes `taffy` 0.16.1 | **dropped**; leaving out the examples (5 MB of 9) is part of vendoring |
+| 5 | A font run joins the one before only with the same font | **there:** `gpui/src/text_system.rs`, `font_runs` compares the resolved font id | **dropped**; the test in `editor_view.rs` that calls `font_runs_of` is rewritten, not removed |
+| 6 | `TextSystem::set_last_resort_font` | **not there:** `gpui/src/text_system.rs`, `resolve_font_uncached` still panics after its list | **carried** (`gpui`) |
+| 7 | `Window::withdraw_prompt`; a negative answer code is dropped | **not there:** the completion handler in `gpui_platform_macos/src/window.rs` still unwraps the code. Windows closes the dialog when the receiver is dropped | **carried** (`gpui`, `gpui_platform_macos`) |
+| 8 | `Window::capture_frame` | **partly there:** `Window::render_to_image` (`gpui/src/window.rs`) and the Metal read-back (`gpui_platform_apple/src/metal_renderer.rs`), but only with the feature `test-support`, and a dirty window is not drawn anew | **carried, smaller:** a feature `frame-capture` in `gpui`, `gpui_platform_macos` and `gpui_platform_apple`; the redraw stays. `test-support` is never enabled in the product |
+| 9 | macOS alert focused as AppKit does with keyboard navigation off; attention and announcement in the background | **partly there:** `Window::request_attention`. Neither the keyboard-navigation condition nor the announcement | **carried** with 2 (`gpui_platform_macos`) |
+| 11 | `Window::set_zoom` | **not there:** `bounds_changed` always takes the display's scale | **carried, and larger:** besides pointer, scroll and file drop, 0.3.0 delivers `Pinch`, `LongPress`, `TouchDrag`, `BackGesture` and `Touch`, and hands bounds to AccessKit; each position has to be divided or multiplied by the zoom |
+| 12 | `KeyOrigin`, `key_origin()`: whether a key came from the keyboard or from a program | **not there:** `KeyDownEvent` has no origin; `gpui_platform_macos/src/events.rs` and the X11 client (`gpui_platform_linux/src/linux/x11/client.rs`) drop what the system says | **carried, with the switch**: `gpui`, `gpui_platform_macos`, `gpui_platform_linux`. Without it a key sent by a program could approve an agent's request (SPEC-0363 behaviour 30) |
+| 13 | `App::open_window_sync` is public (new with 0.3.0) | **not public:** `App::open_window` returns a task in 0.3.0 and opens the window later; the function that opens it at once is private to the crate | **carried** (`gpui`), so that the order in which windows open stays as it is |
+| 15 | The app of a test ends with the test (new with 0.3.0) | **not there:** the test macro calls `App::quit`, which does nothing on the test platform, instead of `TestAppContext::quit`; the windows of a test live on in the tests after it | **carried** (`gpui`, `src/app/test_context.rs`). Only in builds with `test-support`, which only the tests have (`cargo tree -p ferris-idea -e normal,build,features -i gpui` names it nowhere); test: `crates/workbench/tests/it/test_app_ends.rs` |
+| 16 | A window takes the nodes of a view that describes itself in one place, and says where the focus is in it (new with 0.3.0) | **not there:** only an element with an id and a role gets a node, one by one, and only an element that tracks the focus reports it | **carried** (`gpui`). Without it about 190 places would get other ids, focus and key dispatch (SPEC-0319 behaviour 45); test: `crates/workbench/tests/screen_reader.rs` |
 
-Summary: of ten changes, three are upstream or obsolete (1, 4, 5), one is mostly upstream and
-shrinks to a feature gate (8), one moves into Ferris IDEA's own code (3, except possibly its focus
-rule), and five stay as patches (2, 6, 7, 9, 11), four of them small and upstreamable. None
-justifies a fork of the Zed repository.
+Item 10 is the notice of change, repeated in every changed file. Summary: of the eleven changes of
+0.2.2 three are dropped (1, 4, 5) and eight are carried (2, 3, 6, 7, 8, 9, 11, 12); 13, 15 and 16 are new.
+The queue therefore has eleven patches. (Item 14 of `vendor/gpui/FERRIS_IDEA.md` only gives 0.2.2 names of 0.3.0.)
+
+**Changes 2 and 12 land in the same pull request as the switch**, each with a test that is red without
+the patch. For 2 that is the focused answer of the questions of SPEC-0281, on macOS
+(`native_prompt_focus.rs`), on the test platform and in the drawn prompt; for 12 the origin of a key
+made by a program and of one from the keyboard's event source, in a real window on macOS. That check
+(self-test group `key-origin`, branch `gpui-030-native-keys`) passed on 2026-12-24 and failed without
+the patch; it is not part of the automated self-test until the Project Owner has decided on its
+`unsafe` code, so until then no automated test turns red when change 12 is lost.
 
 ## 4. How the patches are carried
 
-**Pinned Git dependency plus a patch queue for the patched crates.**
+- Unpatched crates come from crates.io at `=0.3.0`.
+- The five patched crates (`gpui`, `gpui_platform_macos`, `gpui_platform_apple`, `gpui_platform_linux`,
+  `gpui_platform_windows`) are replaced through `[patch.crates-io]`, as `gpui` 0.2.2 is today, by copies
+  under `vendor/gpui-0.3/<crate>`. `scripts/gpui-vendor.sh` makes them: it takes the `.crate` file,
+  checks its SHA-256 against section 1, unpacks it, removes the examples and their manifest entries,
+  applies `vendor/gpui-patches/NNNN-<name>.patch` in order and writes `vendor/gpui-0.3/FERRIS_IDEA.md`.
+  `--verify` does the same into a temporary folder and compares, so the copy is exactly release plus
+  patches.
+- Each patch file is one change of section 3 with a header (purpose, specification, the "Ferris IDEA
+  change N" marks in the code, the notice of Apache-2.0 §4(b)), small enough to offer upstream.
+- Raising the version: change version and sums, run the script, fix the patches that no longer apply.
 
-- Unpatched crates (`gpui_platform`, `gpui_linux`, `gpui_windows`, `gpui_wgpu`, `gpui_apple`,
-  helpers) come from `git = "https://github.com/zed-industries/zed", rev = "<pin>"` through
-  `[workspace.dependencies]`.
-- Patched crates (`gpui`, `gpui_macos`; `gpui_windows` only if the safe-answer rule for the Windows
-  task dialog becomes a patch in phase W3) are replaced through
-  `[patch."https://github.com/zed-industries/zed"]` by copies under `vendor/gpui-upstream/<crate>`,
-  produced by `scripts/gpui-vendor.sh`: it exports each crate at the pin with `cargo vendor` (which
-  resolves the manifest's `workspace = true` keys), rewrites its dependencies on other Zed crates to
-  the same `git` and `rev`, applies `vendor/gpui-patches/NNNN-<name>.patch` in order, and records
-  the pin and the SHA-256 of each exported crate in `vendor/gpui-upstream/FERRIS_IDEA.md`.
-  `--verify` exports again into a temporary folder and compares, so the vendored copy is exactly
-  pin + patches.
-- Each patch file is one change of section 3 with a header (purpose, specification, the
-  "Ferris IDEA change N" marks in the code, the Apache-2.0 §4(b) notice), small enough to offer
-  upstream as it is.
-- Raising the pin: change it, run the script, fix the patches that no longer apply, build.
-
-Why not a fork: a fork (a copy of the Zed repository with patch commits) is one more public
-repository to keep, receives every upstream commit as noise and hides the patches in history;
-publishing it is the Project Owner's decision. Why vendor the patched crates instead of patching at
-build time: the build stays reproducible offline after the first fetch, the public export keeps
-working (`vendor/` is exported today), and a force-push upstream cannot change what we build.
-**Fallback**, only after the Project Owner's decision: a fork with the same patches as commits.
+Why vendor the patched crates and not patch at build time: the build stays reproducible offline and
+the public export keeps working (`vendor/` is exported today). A fork is one more public repository;
+publishing one is the Project Owner's decision.
 
 ## 5. API differences, grouped by crate
 
@@ -128,7 +160,7 @@ pin (61 GPUI commits, one more signature change Ferris IDEA meets). Counts are c
 | `app` | `AsyncApp::update` and `Entity::update` on `AsyncApp` return the value, not `Result` | few | drop the error handling; behaviour: an update after the application is gone is no longer reported (checked by the self-test) |
 | `app` | `App::on_window_closed` passes the `WindowId` | 1 | extra closure parameter |
 | `app` | hooks of changes 1, 7, 8 | `native_click.rs`, `mcp_http.rs`, `ui_driver.rs` | `dispatch_event`; `withdraw_prompt` (patch); `render_to_image` (feature) |
-| `workbench` | `Window::focus(&handle)` takes `cx` | 371 | through one helper (step 1) |
+| `workbench` | `Window::focus(&handle)` takes `cx` | 371 | by script, a commit of its own (step 3) |
 | `workbench` | `UniformList::track_scroll` takes `&UniformListScrollHandle` | 34 | pass a reference |
 | `workbench` | `Corner` renamed `Anchor` | 21 | rename |
 | `workbench` | `Styled::flex_shrink()` takes a factor | 14 | `flex_shrink_1()` |
@@ -140,8 +172,6 @@ pin (61 GPUI commits, one more signature change Ferris IDEA meets). Counts are c
 | `workbench` | changes 5, 6, 3, 9 | `editor_view.rs` (test), `fonts.rs`, `semantics.rs`, `workbench_menus.rs` | test rewritten; patch; the workbench's own prompt view; patch |
 | `ui` | `gpui` only behind the feature `view` (tooltip view) | 1 file | dependency line only |
 | `uidriver` (no GPUI) | the scan test reads `vendor/gpui/src/window.rs` | 1 test | reads the patch files and `native_click.rs` instead |
-| workspace | `oo7` 0.5 from crates.io beside `gpui_linux`'s `oo7` 0.6 from Zed's fork | — | move to the fork's 0.6 at its pinned `rev`, so the window links one Secret Service client (as the comment in `Cargo.toml` asks), or accept two copies for one step; decided in step 3 with `cargo tree -d` |
-| workspace | toolchain: upstream builds with Rust 1.100.0; the workspace's `stable` is 1.99.1 on the Mac today, `rust-version = "1.89"` | — | step 2 builds the pin with our toolchain; if it needs 1.100, `rust-toolchain.toml` pins it and `rust-version` follows |
 
 The toolkit boundary of ADR-0003 (GPUI only in `ui`, `workbench`, `app`) held in the spike:
 nothing outside those crates changed.
@@ -151,24 +181,20 @@ nothing outside those crates changed.
 Each step is one pull request that builds and passes its checks alone (rule 14, below 2000 changed
 lines; generated files are named as such in the pull request).
 
-1. **`impl:` adapters on GPUI 0.2.2, no dependency change.** A module
-   `crates/workbench/src/gpui_compat.rs` with the helpers whose signature differs (`focus(window,
-   handle, cx)`, `blur`, scroll-handle and anchor names); every call site of the workbench and the
-   app goes through them (scripted, mechanical). The fallback prompt renderer moves into the
-   workbench through `App::set_prompt_builder` (change 3 shrinks to its focus rule, or disappears
-   if the focus helper covers it); the `font_runs_of` test is rewritten (change 5). Window tests on
-   macOS unchanged. Purpose: the switch in step 3 changes one helper instead of 371 call sites.
-   May be split into two pull requests (helpers; prompt renderer).
+1. **Adapters on GPUI 0.2.2: left out.** The call sites that only change in form (focus, scroll
+   handles, anchors, about 580 places) are rewritten by a script in a commit of their own in step 3,
+   which gives the same small review without a helper module that would go again. The prompt
+   renderer stays in the patch (change 3).
 2. **`impl:` patch queue, not yet used.** `scripts/gpui-vendor.sh`, `vendor/gpui-patches/` with
-   the patches of changes 2, 6, 7, 8, 9, 11 (and 3's focus rule if still needed) ported to the
-   pin's code (`objc2` on macOS), the exported `vendor/gpui-upstream/` (generated) and its
+   the patches of changes 2, 3, 6, 7, 8, 9, 11, 12 and 13 ported to 0.3.0
+   (`objc2` on macOS), the copies in `vendor/gpui-0.3/` (generated) and their
    `FERRIS_IDEA.md`; the folder is excluded from the workspace like `vendor/gpui`. The patched
-   crates' own tests run once at the pin with the patches applied, in a throw-away workspace.
-3. **`impl:` the switch.** `gpui` and `gpui_platform` at the pin in `[workspace.dependencies]`,
-   `[patch."https://github.com/zed-industries/zed"]` to `vendor/gpui-upstream`, the crates'
-   manifests, the helpers of step 1 and the remaining breaks of section 5, `deny.toml` `allow-git`,
-   `oo7`, the scan test; `cargo deny` and `cargo tree -d` clean. `vendor/gpui` stays in the tree,
-   unused, for the rollback. Checks: `scripts/check-pr.sh`, the server CI (Linux), and on the Mac
+   crates' own tests run once at 0.3.0 with the patches applied, in a throw-away workspace.
+3. **`impl:` the switch.** `gpui` and `gpui_platform` `=0.3.0` in the crates' manifests,
+   `[patch.crates-io]` to `vendor/gpui-0.3`, `Cargo.lock`, the scripted rewrites and the remaining
+   breaks of section 5, the `deny.toml` entries no longer met, the scan test; `cargo deny` and `cargo tree -d` clean. `vendor/gpui` stays in the tree,
+   unused, for the rollback. Manifests, lock file and code cannot land apart: neither version builds
+   with the other's calls. Checks: `scripts/check-pr.sh`, the server CI (Linux), and on the Mac
    the macOS window tests (`crates/workbench/tests/it`, compiled only on macOS) and one
    `scripts/ci-window.sh` run before the merge.
 4. **`spec:`/`impl:` window measurements and fixes.** The measurements the spike left open, now on
@@ -186,12 +212,12 @@ lines; generated files are named as such in the pull request).
    feature, 3's keys, 11, the focus hint of 2) can be offered to Zed. Sending them is a publication
    on his behalf and needs his approval, and Zed's contributor licence agreement; until then they
    stay in the queue.
-8. **Pin raises.** A deliberate pull request every few weeks or for a needed fix: new pin, patch
-   queue re-applied, breaks fixed, the checks of step 3. Never a branch or a floating `rev`.
+8. **Raising the version.** A deliberate pull request for a new release or a needed fix: new
+   version and sums, patch queue re-applied, breaks fixed, the checks of step 3.
 
 The Windows port (ADR-0036 phase W3) builds on step 3: `gpui_windows` replaces the 0.2.2 Windows
 backend that was never built, and the safe-answer rule for the task dialog (`nDefaultButton`;
-upstream sets none, so the first answer is focused) is one more patch or an upstream contribution.
+upstream sets none, so the first answer is focused) is part of patch 2 (section 3).
 
 ## 7. Risks
 
@@ -202,17 +228,15 @@ upstream sets none, so the first answer is focused) is one more patch or an upst
 | Upstream's macOS prompt focuses the last non-cancel answer | Space would grant "Always for This Workspace" (the defect of 2026-11-16) | patch 2 is part of the switch, never later; `native_prompt_focus.rs` must pass in step 3 |
 | The Linux renderer changes from blade to wgpu (Vulkan or GL) | the self-test in the virtual machine (no GPU) may not draw | step 4 runs it before the 0.2.2 copy is removed; wgpu's GL backend on Mesa's software renderer as the fallback |
 | The Windows backend was never built (0.2.2 or upstream) | W3 starts from zero either way | unchanged by the switch; built in the Windows virtual machine in W3 at the pin |
-| Unreleased source, no semver, 61 GPUI commits in three weeks | every pin raise is porting work | small patches, the helpers of step 1, deliberate raises (step 8) |
-| Toolchain (upstream 1.100.0) | the workspace's stable may be too old | step 2 builds the pin with our toolchain first |
-| A Git source disappears or is force-pushed (`zed-industries/oo7`, `font-kit`, `xim-rs`) | the build breaks | `Cargo.lock` pins every `rev`; the patched crates are vendored; other sources are cached per machine; a mirror needs no code change |
-| First fetch of the Zed repository (about 1 GB; 2 min 38 s in the spike) | slower clean CI runs | cargo's Git cache on the CI hosts |
-| Two copies of `oo7` / `zbus` | larger binary, two Secret Service clients | resolved in step 3 (section 5) |
+| A 0.x release: the next one may break the API again | every raise is porting work | small patches, breaks fixed by script where only the form changes, deliberate raises (step 8) |
+| A patch is lost or half ported | Space grants an agent's right (2), or a program's key approves one (12) | both land with the switch, each with a test that is red without it |
+| Two copies of `oo7` / `zbus` | larger binary, two Secret Service clients | `oo7` 0.7 in a pull request after the switch (section 2) |
 
 ## 8. Rollback
 
 - Until step 6, `vendor/gpui` (0.2.2 with its changes) stays in the tree. Rolling back is a revert
-  of the squash commit of step 3: manifests, `deny.toml` and the remaining call sites return to
-  0.2.2; the helpers of step 1 work with both, so nothing else is reverted.
+  of the squash commit of step 3: manifests, `deny.toml` and every call site return to
+  0.2.2 together. Work landed after the switch that uses the new forms is then adapted by hand.
 - A defect found after step 3 that cannot be fixed within a day is a reason to revert, not to
   work around it in the feature crates.
 - After step 6 the 0.2.2 copy is in Git history only; a rollback then restores `vendor/gpui` from
@@ -229,4 +253,6 @@ upstream sets none, so the first answer is focused) is one more patch or an upst
   (`font_runs`, `resolve_font_uncached`), `crates/gpui_macos/src/window.rs` (`prompt`,
   `request_attention`), `crates/gpui_windows/src/window.rs` (task dialog), the manifests and
   `rust-toolchain.toml`.
-- `vendor/gpui/FERRIS_IDEA.md` on `main`; change 11 in #1257.
+- 2026-12-24: the published 0.3.0 crates named in section 3, crates.io's index, and `cargo deny` 0.20.2 on
+  the throw-away copy of section 2.
+- `vendor/gpui/FERRIS_IDEA.md` on `main`.

@@ -340,7 +340,7 @@ fn hand_test_120_boxes_hold_their_text_and_the_diagram_fits(cx: &mut TestAppCont
     }
 
     // ⌘= zooms in, ⌘0 is 100 %, ⇧⌘0 right after fits again (the 125 % of D43 was ⇧0 read as ⌘=).
-    cx.update(|window, cx| window.focus(&er.read(cx).focus()));
+    cx.update(|window, cx| window.focus(&er.read(cx).focus(), cx));
     cx.simulate_keystrokes("cmd-=");
     assert!(er.read_with(cx, |v, _| v.zoom()) > fit);
     cx.simulate_keystrokes("cmd-0");
@@ -449,7 +449,7 @@ fn hand_test_121_views_and_the_data_loss_question(cx: &mut TestAppContext) {
         cx.run_until_parked();
     }
     assert!(services.read_with(cx, |v, _| v.confirming_migration()));
-    cx.update(|window, cx| window.draw(cx).clear());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
     let tree = cx.update(|window, _| {
         ferris_idea_workbench::semantics::tree(ferris_idea_workbench::semantics::window_id(window))
             .expect("a tree is built")

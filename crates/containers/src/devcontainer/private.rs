@@ -3,6 +3,7 @@
 //! nothing left running when a step fails. A local dev container has none of this and says so.
 
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ferris_idea_netguard::egress::{
@@ -23,7 +24,7 @@ use crate::images::ImageRef;
 use crate::{ContainerAction, DockerError, DockerHost, ExecOptions, StopFlag};
 
 /// How long a gateway may take until it answers, and a secret until it is written.
-const READY: Duration = Duration::from_secs(20);
+pub(super) const READY: Duration = Duration::from_secs(20);
 /// What the engine must say about each namespace: `""` is the container's own.
 pub(super) const NAMESPACES: [(&str, &str); 5] = [
     ("PidMode", ""),
@@ -32,6 +33,15 @@ pub(super) const NAMESPACES: [(&str, &str); 5] = [
     ("IpcMode", "private"),
     ("CgroupnsMode", "private"),
 ];
+
+/// The label that names the server which made a network or container, by its own random id: another
+/// server on the same engine never takes it for its own (`SPEC-0386` behaviour 71).
+pub const SERVER_LABEL: &str = "dev.ferris-idea.server";
+
+/// Whether `id` can be a server's id: 32 lower-case hex digits.
+pub fn is_server_id(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
 
 /// The network a workspace starts on. There is no default: only the desktop's own dev containers
 /// may use the open one (behaviour 31).
@@ -43,6 +53,63 @@ pub enum Network {
     Private(Private),
 }
 
+/// Writes secrets into one workspace's container as root, over standard input (behaviour 38).
+#[derive(Debug, Clone)]
+pub struct SecretWriter {
+    host: DockerHost,
+    container: String,
+    /// The group of the workspace's user, which may read them.
+    gid: u32,
+}
+
+impl SecretWriter {
+    /// Writes each of `secrets`, whole or not at all, in place of one with its name, and compares what
+    /// the container shows with the plan. The error names a file and never a value.
+    pub fn write(&self, secrets: &SecretFiles) -> Result<(), UpError> {
+        let root = ExecOptions {
+            user: Some("0:0".into()),
+            ..ExecOptions::default()
+        };
+        for (path, value) in secrets.files() {
+            let (folder, name) = path.split_once('/').unwrap_or(("", path));
+            let command = [
+                "/bin/sh",
+                "-c",
+                WRITE_SCRIPT,
+                "sh",
+                SECRETS_DIR,
+                folder,
+                name,
+                &value.len().to_string(),
+                &self.gid.to_string(),
+            ]
+            .map(str::to_owned);
+            let out = self
+                .host
+                .exec_with(&self.container, &command, &root, Some(value), READY)?;
+            if out.exit_code != Some(0) || out.output.trim() != written(value.len(), self.gid) {
+                return Err(refuse(format!(
+                    "the secret {path} did not arrive in the workspace as planned"
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Makes and writes the secrets that live minutes, once the container runs; an error ends the start.
+pub type WriteFresh = Arc<dyn Fn(SecretWriter) -> Result<(), String> + Send + Sync>;
+
+/// [`WriteFresh`] of a workspace, if it has such secrets.
+#[derive(Clone, Default)]
+struct Fresh(Option<WriteFresh>);
+
+impl std::fmt::Debug for Fresh {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Fresh({})", self.0.is_some())
+    }
+}
+
 /// What the server hands over for a workspace.
 #[derive(Debug)]
 pub struct Private {
@@ -50,6 +117,7 @@ pub struct Private {
     egress: Vec<Egress>,
     gateway_image: String,
     secrets: SecretFiles,
+    fresh: Fresh,
     pub(super) inner: Box<Inner>,
     /// The image that builds, by digest; without it nothing is built.
     pub(super) builder: Option<String>,
@@ -57,6 +125,8 @@ pub struct Private {
     ready: Duration,
     /// How long a start may take, its build included.
     time: Duration,
+    /// It is an AI agent's container, which gets less than a workspace's ([`super::agent`]).
+    pub(super) agent: bool,
 }
 
 /// The private network of a started workspace (behaviour 40).
@@ -93,11 +163,28 @@ impl Private {
             egress,
             gateway_image: parse_gateway_image(image).map_err(refuse)?,
             secrets,
+            fresh: Fresh::default(),
             inner: Box::new(inner),
             builder: None,
             result_limit: builder::RESULT_LIMIT,
             ready: READY,
             time: STEP_TIMEOUT,
+            agent: false,
+        })
+    }
+
+    /// The settings of an AI agent's container under an id of its own (`SPEC-0386` behaviour 67d): `hosts` is all it may
+    /// reach, and it gets no secret.
+    pub fn for_agent(
+        id: &str,
+        hosts: Vec<Egress>,
+        gateway_image: Option<&str>,
+        inner: Inner,
+    ) -> Result<Self, UpError> {
+        let made = Self::new(id, hosts, gateway_image, SecretFiles::default(), inner)?;
+        Ok(Self {
+            agent: true,
+            ..made
         })
     }
 
@@ -113,6 +200,13 @@ impl Private {
         })?;
         self.builder = Some(r.full());
         Ok(self)
+    }
+
+    /// Has `write` make and write the secrets that live minutes when the others are written: a build
+    /// before may take longer than they live (behaviour 25). It keeps the writer to write new ones.
+    pub fn with_fresh(mut self, write: WriteFresh) -> Self {
+        self.fresh = Fresh(Some(write));
+        self
     }
 
     /// The largest packed image a build may leave, [`builder::RESULT_LIMIT`] unless said otherwise.
@@ -214,7 +308,7 @@ fn project_image(image: &str) -> Result<ImageRef, UpError> {
 
 /// Reads an image reference that names a whole SHA-256 digest; any other is refused, since what a
 /// tag names can change (behaviour 36).
-fn pinned(image: &str) -> Result<ImageRef, UpError> {
+pub(super) fn pinned(image: &str) -> Result<ImageRef, UpError> {
     let whole = |d: &str| {
         let hex = d.strip_prefix("sha256:").unwrap_or_default();
         hex.len() == 64 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
@@ -230,10 +324,12 @@ fn pinned(image: &str) -> Result<ImageRef, UpError> {
 
 /// Checks the rights the engine gave the workspace's container (behaviour 35): not privileged,
 /// every capability dropped and only [`CAPABILITIES`] added, no device, no namespace of the host or
-/// of another container. An answer that is missing or that this does not know counts as wrong.
-fn check_rights(container: &Value) -> Result<(), UpError> {
+/// of another container; for an `agent` no capability at all and an image it cannot write
+/// (`SPEC-0386` behaviour 67d). An answer that is missing or that this does not know counts as wrong.
+pub(super) fn check_rights(container: &Value, agent: bool) -> Result<(), UpError> {
     let host = &container["HostConfig"];
-    let wrong = |what: String| Err(refuse(format!("the workspace's container {what}")));
+    let whose = if agent { "agent" } else { "workspace" };
+    let wrong = |what: String| Err(refuse(format!("the {whose}'s container {what}")));
     if host["Privileged"] != false {
         return wrong("is privileged".into());
     }
@@ -247,14 +343,20 @@ fn check_rights(container: &Value) -> Result<(), UpError> {
     if names("CapDrop").is_none_or(|d| !d.iter().any(|c| c == "ALL")) {
         return wrong("does not drop all capabilities".into());
     }
-    let Some(added) = names("CapAdd") else {
+    // The engine leaves an empty list out.
+    let none = agent && host.get("CapAdd").is_some_and(Value::is_null);
+    let Some(added) = names("CapAdd").or(none.then(Vec::new)) else {
         return wrong("does not say which capabilities were added".into());
     };
-    if let Some(c) = added.iter().find(|c| !CAPABILITIES.contains(&c.as_str())) {
+    let may = |c: &str| !agent && CAPABILITIES.contains(&c);
+    if let Some(c) = added.iter().find(|c| !may(c)) {
         return wrong(format!("has the added capability {c}"));
     }
     if host["SecurityOpt"] != json!(["no-new-privileges:true"]) {
         return wrong("may gain privileges".into());
+    }
+    if agent && host["ReadonlyRootfs"] != true {
+        return wrong("has an image it can write".into());
     }
     let empty = |v: &Value| v.is_null() || v.as_array().is_some_and(Vec::is_empty);
     for field in ["Devices", "DeviceRequests", "DeviceCgroupRules"] {
@@ -308,9 +410,30 @@ pub(super) struct Ready<'a> {
     /// The part of the container's request that joins it, and its proxy variables.
     pub(super) container: Value,
     /// User and group everything of the workspace runs as (`SPEC-0386` behaviour 57).
-    user: (u32, u32),
+    pub(super) user: (u32, u32),
     /// When the start began; it ends after [`Private::start_within`] (`SPEC-0386` behaviour 54).
     since: Instant,
+}
+
+/// The name of agent `id`'s volume.
+pub(super) fn volume_name(id: &str) -> String {
+    format!("ferris-idea-agent-{id}-work")
+}
+
+/// Removes the volume of `id` if there is one; what it shows is the project's and stays.
+fn remove_volume(host: &DockerHost, id: &str) -> Result<(), UpError> {
+    let name = volume_name(id);
+    let found = match host.json(&format!("/volumes/{name}")) {
+        Err(DockerError::Http(404, _)) => return Ok(()),
+        other => other?,
+    };
+    if found["Labels"][egress::LABEL] != id {
+        return Err(UpError::Foreign(name));
+    }
+    match host.call("DELETE", &format!("/volumes/{name}")) {
+        Ok(_) | Err(DockerError::Http(404, _)) => Ok(()),
+        Err(e) => Err(e.into()),
+    }
 }
 
 /// Removes what belongs to `workspace` by its label: its containers, then the gateway, then the
@@ -345,6 +468,7 @@ pub(super) fn close(host: &DockerHost, workspace: &str, keep: Option<&str>) -> R
     if let Some(e) = failed {
         return Err(e.into());
     }
+    remove_volume(host, workspace)?;
     let found = match host.json(&format!("/networks/{network}")) {
         Ok(v) => v,
         Err(DockerError::Http(404, _)) => return Ok(()),
@@ -355,6 +479,59 @@ pub(super) fn close(host: &DockerHost, workspace: &str, keep: Option<&str>) -> R
     }
     host.call("DELETE", &format!("/networks/{network}"))?;
     Ok(())
+}
+
+/// Removes everything of workspace `workspace` (the id given to [`Private::new`]): its containers,
+/// gateway and network, also those of a start that is under way, which then fails. Nothing there is
+/// no error.
+pub fn remove(host: &DockerHost, workspace: &str) -> Result<(), UpError> {
+    close(host, workspace, None)
+}
+
+/// The ids of all workspaces of `server` of which the engine has a container, a network or a volume, sorted.
+/// Those of another server on the engine are not among them.
+pub fn found(host: &DockerHost, server: &str) -> Result<Vec<String>, UpError> {
+    if !is_server_id(server) {
+        return Err(refuse("the server has no id of its own"));
+    }
+    let labels = [egress::LABEL, &format!("{SERVER_LABEL}={server}")];
+    let filter = query_value(&json!({ "label": labels }).to_string());
+    let mut ids = std::collections::BTreeSet::new();
+    for path in ["/containers/json?all=1&", "/networks?", "/volumes?"] {
+        let mut list = host.json(&format!("{path}filters={filter}"))?;
+        // The engine names no list at all when it has no volume.
+        if let Some(volumes) = list.get_mut("Volumes").map(Value::take) {
+            list = if volumes.is_null() {
+                json!([])
+            } else {
+                volumes
+            };
+        }
+        let list = list
+            .as_array()
+            .ok_or_else(|| refuse("the engine's list of workspaces is no list"))?;
+        // Asked again: an engine that ignores the filter must not cost another server its own.
+        let label = |v: &Value| {
+            let labels = &v["Labels"];
+            let id = labels[egress::LABEL].as_str()?;
+            (labels[SERVER_LABEL] == server).then(|| id.to_owned())
+        };
+        ids.extend(list.iter().filter_map(label));
+    }
+    Ok(ids.into_iter().collect())
+}
+
+/// The container of workspace `workspace` beside its gateway, whether it runs or not.
+pub fn container_of(host: &DockerHost, workspace: &str) -> Result<Option<String>, UpError> {
+    network_name(workspace).map_err(refuse)?;
+    let filter = json!({"label": [format!("{}={workspace}", egress::LABEL)]}).to_string();
+    let list = host.json(&format!(
+        "/containers/json?all=1&filters={}",
+        query_value(&filter)
+    ))?;
+    let mut all = list.as_array().into_iter().flatten();
+    let own = all.find(|c| !gateway::is_gateway(&c["Labels"]));
+    Ok(own.and_then(|c| c["Id"].as_str()).map(str::to_owned))
 }
 
 /// The workspace a container of [`super::up::container_name`] was started for, from its label.
@@ -444,7 +621,9 @@ fn open_inner<'a>(
 ) -> Result<Ready<'a>, UpError> {
     let since = Instant::now();
     let ws = private.workspace.as_str();
-    let body = network_create(ws).map_err(refuse)?;
+    let server = json!(private.inner.server);
+    let mut body = network_create(ws).map_err(refuse)?;
+    body["Labels"][SERVER_LABEL] = server.clone();
     let network_id = id_of(&host.call_json("POST", "/networks/create", &body)?)?;
     let network = host.json(&format!("/networks/{network_id}"))?;
     check_network(ws, &network, &[]).map_err(refuse)?;
@@ -453,13 +632,7 @@ fn open_inner<'a>(
     let uplink_id = uplink(host)?;
 
     let image = &private.gateway_image;
-    let inspect = match image_of(host, image)? {
-        Some(v) => v,
-        None => {
-            host.pull(image, &StopFlag::default(), |_| {})?;
-            image_of(host, image)?.ok_or_else(|| refuse(format!("{image} was not pulled")))?
-        }
-    };
+    let inspect = operators_image(host, image)?;
     let entrypoint: Vec<String> = inspect
         .pointer("/Config/Entrypoint")
         .and_then(|e| serde_json::from_value(e.clone()).ok())
@@ -470,7 +643,8 @@ fn open_inner<'a>(
             ))
         })?;
 
-    let body = gateway::container_create(ws, image, &range, &private.egress).map_err(refuse)?;
+    let mut body = gateway::container_create(ws, image, &range, &private.egress).map_err(refuse)?;
+    body["Labels"][SERVER_LABEL] = server;
     let name = gateway::container_name(ws).map_err(refuse)?;
     let gateway_id =
         id_of(&host.call_json("POST", &format!("/containers/create?name={name}"), &body)?)?;
@@ -514,6 +688,15 @@ fn open_inner<'a>(
     Ok(Ready { container, ..ready })
 }
 
+/// What the engine says about `image`, which the operator named by its digest; pulled when it is missing.
+pub(super) fn operators_image(host: &DockerHost, image: &str) -> Result<Value, UpError> {
+    if let Some(v) = image_of(host, image)? {
+        return Ok(v);
+    }
+    host.pull(image, &StopFlag::default(), |_| {})?;
+    image_of(host, image)?.ok_or_else(|| refuse(format!("{image} was not pulled")))
+}
+
 pub(super) fn image_of(host: &DockerHost, reference: &str) -> Result<Option<Value>, UpError> {
     let r = ImageRef::parse(reference)
         .ok_or_else(|| refuse(format!("{reference:?} is no image reference")))?;
@@ -547,7 +730,7 @@ impl Ready<'_> {
         let inspect = self.host.json(&format!("/containers/{id}/json"))?;
         egress::check_container(&self.private.workspace, &self.network_id, &inspect)
             .map_err(refuse)?;
-        check_rights(&inspect)?;
+        check_rights(&inspect, self.private.agent)?;
         self.private.inner.check_made(asked, &inspect)?;
         // An image that was built is named by its id, which the engine then repeats.
         let built = asked["Image"]
@@ -603,6 +786,7 @@ impl Ready<'_> {
         let env = env.filter_map(Value::as_str).map(str::to_owned).collect();
         body["Env"] = json!(self.proxied(env));
         body["Labels"][egress::LABEL] = json!(self.private.workspace);
+        body["Labels"][SERVER_LABEL] = json!(self.private.inner.server);
         body["NetworkingConfig"] = self.container["NetworkingConfig"].clone();
         let host = &mut body["HostConfig"];
         host["NetworkMode"] = self.container["HostConfig"]["NetworkMode"].clone();
@@ -640,42 +824,18 @@ impl Ready<'_> {
         self.private.time.saturating_sub(self.since.elapsed())
     }
 
-    /// Writes the secrets into container `id` for the workspace's group and compares each with the
-    /// plan (behaviour 38).
+    /// Writes the secrets into container `id` for the workspace's group (behaviour 38).
     fn write_secrets(&self, id: &str) -> Result<(), UpError> {
-        let secrets = &self.private.secrets;
-        if secrets.names().is_empty() {
-            return Ok(());
-        }
-        let gid = self.user.1;
-        let root = ExecOptions {
-            user: Some("0:0".into()),
-            ..ExecOptions::default()
+        let writer = SecretWriter {
+            host: self.host.clone(),
+            container: id.to_owned(),
+            gid: self.user.1,
         };
-        for (path, value) in secrets.files() {
-            let (folder, name) = path.split_once('/').unwrap_or(("", path));
-            let command = [
-                "/bin/sh",
-                "-c",
-                WRITE_SCRIPT,
-                "sh",
-                SECRETS_DIR,
-                folder,
-                name,
-                &value.len().to_string(),
-                &gid.to_string(),
-            ]
-            .map(str::to_owned);
-            let out = self
-                .host
-                .exec_with(id, &command, &root, Some(value), READY)?;
-            if out.exit_code != Some(0) || out.output.trim() != written(value.len(), gid) {
-                return Err(refuse(format!(
-                    "the secret {path} did not arrive in the workspace as planned"
-                )));
-            }
+        writer.write(&self.private.secrets)?;
+        match &self.private.fresh.0 {
+            Some(write) => write(writer).map_err(refuse),
+            None => Ok(()),
         }
-        Ok(())
     }
 
     /// What the start's result says (behaviour 40).
@@ -716,7 +876,7 @@ mod tests {
             "PidMode": "", "UTSMode": "", "UsernsMode": "", "IpcMode": "private",
             "CgroupnsMode": "private"
         }});
-        assert!(check_rights(&good).is_ok());
+        assert!(check_rights(&good, false).is_ok());
         for (field, value) in [
             ("Privileged", json!(true)),
             ("CapDrop", json!([])),
@@ -745,14 +905,46 @@ mod tests {
         ] {
             let mut bad = good.clone();
             bad["HostConfig"][field] = value.clone();
-            assert!(check_rights(&bad).is_err(), "{field} = {value}");
+            assert!(check_rights(&bad, false).is_err(), "{field} = {value}");
         }
         for field in ["Privileged", "CapDrop", "CapAdd", "SecurityOpt", "PidMode"] {
             let mut bad = good.clone();
             bad["HostConfig"].as_object_mut().unwrap().remove(field);
-            assert!(check_rights(&bad).is_err(), "{field} missing");
+            assert!(check_rights(&bad, false).is_err(), "{field} missing");
         }
-        assert!(check_rights(&json!({})).is_err());
+        assert!(check_rights(&json!({}), false).is_err());
+    }
+
+    /// SPEC-0386 AK-35 (behaviour 67d): an agent has no capability, not even a workspace's, and an image it cannot write.
+    #[test]
+    fn an_agents_container_with_any_right_is_refused() {
+        let good = json!({"HostConfig": {
+            "Privileged": false, "CapDrop": ["ALL"], "CapAdd": null, "ReadonlyRootfs": true,
+            "SecurityOpt": ["no-new-privileges:true"], "PidMode": "", "UTSMode": "",
+            "UsernsMode": "", "IpcMode": "private", "CgroupnsMode": "private"
+        }});
+        assert!(check_rights(&good, true).is_ok());
+        for (field, value) in [
+            ("CapAdd", json!(["CHOWN"])),
+            ("CapAdd", json!("CHOWN")),
+            ("ReadonlyRootfs", json!(false)),
+            ("ReadonlyRootfs", json!(null)),
+            ("Privileged", json!(true)),
+        ] {
+            let mut bad = good.clone();
+            bad["HostConfig"][field] = value.clone();
+            assert!(check_rights(&bad, true).is_err(), "{field} = {value}");
+        }
+        let mut silent = good.clone();
+        silent["HostConfig"]
+            .as_object_mut()
+            .unwrap()
+            .remove("CapAdd");
+        assert!(check_rights(&silent, true).is_err(), "nothing said");
+        assert!(
+            check_rights(&good, false).is_err(),
+            "null counts for an agent only"
+        );
     }
 
     /// SPEC-0387 AK-19: the host the engine asks for an image, also where a name only looks like a

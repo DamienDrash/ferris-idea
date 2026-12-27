@@ -34,6 +34,7 @@ theme, on a narrow window, and with the keyboard only.
 ```mdx
 ---
 title: Query and edit data            # what the reader wants to do, sentence case
+seoTitle: Run SQL queries and edit table data   # for search results, at most about 45 characters
 description: Write SQL in a console with completion, run scripts statement by statement, and edit rows in the result grid.
 sidebar:
   order: 2                            # place within its group

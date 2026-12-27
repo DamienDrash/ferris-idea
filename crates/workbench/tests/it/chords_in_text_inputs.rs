@@ -20,7 +20,7 @@ fn git(dir: &Path, args: &[&str]) -> bool {
 }
 
 /// A repository with one commit, a changed file and a source file; `None` without `git`.
-fn workspace(tag: &str) -> Option<PathBuf> {
+pub(super) fn workspace(tag: &str) -> Option<PathBuf> {
     let root = std::env::temp_dir().join(format!(
         "ferris-idea-chords-in-text-inputs-{tag}-{}",
         std::process::id()
@@ -45,7 +45,7 @@ fn workspace(tag: &str) -> Option<PathBuf> {
     Some(root.canonicalize().unwrap())
 }
 
-fn open(
+pub(super) fn open(
     root: &Path,
     cx: &mut TestAppContext,
 ) -> (
@@ -86,9 +86,12 @@ fn commit(root: &Path, view: &Entity<CommitView>, cx: &mut VisualTestContext, me
     );
 }
 
-fn focus_message(view: &Entity<CommitView>, cx: &mut VisualTestContext) -> Entity<EditorView> {
+pub(super) fn focus_message(
+    view: &Entity<CommitView>,
+    cx: &mut VisualTestContext,
+) -> Entity<EditorView> {
     let field = view.read_with(cx, |v, _| v.message_field());
-    field.update_in(cx, |f, window, _| window.focus(&f.focus()));
+    field.update_in(cx, |f, window, cx| window.focus(&f.focus(), cx));
     cx.run_until_parked();
     field
 }
@@ -213,7 +216,7 @@ fn editing_chords_stay_in_the_commit_message_field(cx: &mut TestAppContext) {
 
     // The author field is another input: ⌃M there is not the history of the message field.
     let author = view.read_with(cx, |v, _| v.author_field());
-    author.update_in(cx, |f, window, _| window.focus(&f.focus()));
+    author.update_in(cx, |f, window, cx| window.focus(&f.focus(), cx));
     cx.run_until_parked();
     keys(cx, "ctrl-m");
     assert!(!history_open(&view, cx));
@@ -263,7 +266,7 @@ fn ctrl_m_in_the_commit_file_list_groups_by_module(cx: &mut TestAppContext) {
     };
     let (_bench, view, cx) = open(&root, cx);
     commit(&root, &view, cx, "Add the cart");
-    view.update_in(cx, |v, window, cx| window.focus(&v.focus_handle(cx)));
+    view.update_in(cx, |v, window, cx| window.focus(&v.focus_handle(cx), cx));
     cx.run_until_parked();
     let grouping = |cx: &mut VisualTestContext| {
         view.read_with(cx, |v, _| (v.group_by().directory, v.group_by().module))

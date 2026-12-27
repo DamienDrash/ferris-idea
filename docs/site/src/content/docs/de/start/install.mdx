@@ -1,6 +1,7 @@
 ---
 # translation-of: docs/site/src/content/docs/start/install.mdx blob: b2327226d12ddbd7bdb622658c6d1ae160cfa585 review: needed
 title: Ferris IDEA installieren
+seoTitle: "Ferris IDEA auf macOS oder Linux installieren"
 description: Installiere die signierte macOS-App, die Linux-Pakete oder den Headless-MCP-Server als Container, und prüfe, was du heruntergeladen hast.
 sidebar:
   order: 1
@@ -16,9 +17,11 @@ Plattform; die Wahl gilt für jeden Befehl auf dieser Website. Die Statuswörter
 | Plattform | Was du bekommst | Status |
 |---|---|---|
 | macOS auf Apple Silicon | das Fenster und den Befehl `ferris-idea`, signiert und notarisiert | <Status is="works" /> |
+| iPhone, iOS 17+ | die Mobil-App als unsignierte IPA, die du selbst signierst, oder aus dem Quellcode gebaut, seit v1.16.0; nur im Simulator getestet | <Status is="experimental" /> |
 | Linux x86_64 und aarch64 | AppImage, Debian-Paket oder portables Archiv; das Fenster ist nur auf macOS geprüft | <Status is="works" /> |
 | Container (Linux x86_64 und aarch64) | der Headless-MCP-Server für einen eingehängten Ordner, ohne Fenster | <Status is="works" /> |
-| Windows | es gibt noch keinen Windows-Build zum Paketieren | <Status is="planned" /> |
+| Android 9 oder neuer, arm64 | die mobile App als APK, seit v1.16.0; nur auf einem Emulator gelaufen | <Status is="experimental" /> |
+| Windows 11 x64 | eine unsignierte Vorschau als ZIP, seit v1.16.0; nur in virtuellen Maschinen ausprobiert; kein Installer | <Status is="experimental" /> |
 
 ## Installieren
 
@@ -64,6 +67,26 @@ Prüfsummen des Releases.
 />
 
 Die Antwort nennt die Version und die Stufe, zum Beispiel `ferris-idea 1.6.0 (stable)`.
+
+## iPhone
+
+Die iPhone-App braucht iOS 17 oder neuer und steht nicht im App Store. Seit v1.16.0 enthält das Release sie als `ferris-idea-<version>-ios-unsigned.ipa` mit einer `.sha256`-Datei. **So installiert ein iPhone diese Datei nicht:** Sie ist nicht signiert und muss zuerst mit deinem eigenen Apple-Account signiert werden. Die Installation dieser Datei auf einem iPhone ist nicht erprobt.
+
+**Kein Angebot in Frankreich.** Die iPhone-App enthält Verschlüsselung, und die Erklärung, die französische Vorschriften dafür verlangen können, wurde nicht abgegeben. Die App wird deshalb nicht zur Nutzung in Frankreich angeboten und darf dort weder über TestFlight noch aus der Release-Datei installiert werden. TestFlight kann bei einem öffentlichen Link kein Land ausschließen, das Projekt kann eine Installation also technisch nicht verhindern. Wer die App in Frankreich trotzdem installiert, tut das auf eigene Verantwortung; soweit das Gesetz es zulässt, übernimmt das Projekt dafür keine Haftung.
+
+**Mit Xcode bauen und installieren** (Apples Weg für einen kostenlosen Apple-Account), auf einem Mac mit Xcode, XcodeGen, Rust und Python 3:
+
+```sh
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+scripts/build-mobile.sh ios
+(cd mobile/ios && xcodegen)
+```
+
+Öffne `mobile/ios/FerrisIDEA.xcodeproj`, wähle beim Target `FerrisIDEAMobile` unter **Signing & Capabilities** die automatische Signierung, dein Team und eine eigene Bundle-ID (die des Projekts ist vergeben), wähle dein iPhone und drücke **Run**. Meldet Xcode eine widersprüchliche Signieridentität, setze **Code Signing Identity** in **Build Settings** auf `Apple Development`. Schalte auf dem iPhone den [Entwicklermodus](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device) ein.
+
+**Grenzen eines kostenlosen Accounts** ([laut Apple](https://developer.apple.com/support/compare-memberships/), gelesen am 2026-12-26): Die Signatur läuft nach 7 Tagen ab; höchstens 3 Apps, 3 Geräte und 10 App-IDs, die nach 7 Tagen verfallen.
+
+**Die Release-Datei selbst signieren:** Mitglieder des Apple Developer Program können das mit `codesign` und eigenem Profil. Werkzeuge von Dritten verlangen deine Apple-Anmeldung und bekommen damit Zugriff auf deinen Account. Das Projekt empfiehlt keines davon und steht mit keinem in Verbindung.
 
 ## Aus dem Quellcode bauen
 

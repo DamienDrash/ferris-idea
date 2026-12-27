@@ -32,16 +32,21 @@ mod agents;
 mod debug;
 mod editor;
 mod find;
+mod frame;
 mod git;
 mod highlight;
 mod history;
 mod local;
 mod local_db;
 mod local_editor;
+mod local_git;
 mod local_ops;
 mod local_projects;
+mod markdown;
+mod markdown_image;
 mod marks;
 mod notices;
+mod running;
 mod terminal;
 mod tests_report;
 mod work;
@@ -57,6 +62,11 @@ pub use editor::{ReloadOutcome, RemoteEditor, SaveOutcome};
 pub use find::{
     FIND_MATCHES_MAX, FindOptions, FindResult, TextMatch, find_in_text, replace_in_text,
 };
+pub use frame::{
+    BarPlace, ControlPlace, FrameBar, FrameControl, FrameFocus, FrameInsets, FramePlatform,
+    FrameRect, FrameWindow, FrameWork, ShellFrame, SizeClass, StripRest, ToolDock, ToolSize,
+    shell_frame, size_class, tool_dock,
+};
 pub use git::{GitBranch, GitBranches, GitOutcome};
 pub use highlight::{HIGHLIGHT_MAX_BYTES, HighlightKind, HighlightRun, Highlighter};
 pub use history::{HISTORY_BYTES, HISTORY_VERSIONS, HistoryEntry, HistoryReason};
@@ -66,13 +76,23 @@ pub use local_db::{
     is_database_name,
 };
 pub use local_editor::LocalEditor;
+pub use local_git::{
+    CertificateCheck, CertificateError, GitPhase, GitProgress, GitTransfer, LocalGit,
+    LocalGitStatus, git_address_problem,
+};
 pub use local_ops::{FIND_FILES_RESULTS, FoundFiles, REPLACE_FILES, ReplaceOutcome};
 pub use local_projects::{
     PROJECT_NAME_MAX, create_local_project, local_project_name_problem, local_projects,
     open_named_local_project,
 };
+pub use markdown::{
+    MarkdownAlign, MarkdownBlock, MarkdownBlockContent, MarkdownLink, MarkdownPreview, MarkdownRow,
+    MarkdownSpan, MarkdownStyle, MarkdownText,
+};
+pub use markdown_image::{MARKDOWN_IMAGE_MAX_BYTES, MARKDOWN_IMAGE_MAX_PIXELS};
 pub use marks::{ProblemMark, problem_marks};
 pub use notices::{HostNotice, NOTICES_MAX, PROBLEMS_MAX, Problem, ProblemSeverity, Problems};
+pub use running::{RunningKind, RunningWork};
 pub use terminal::{MAX_TERMINAL_TEXT, PlainText, RemoteTerminal, TerminalKey, TerminalOutput};
 pub use tests_report::{TestCounts, TestReport, TestResult, TestStatus};
 pub use work::{
@@ -156,6 +176,12 @@ pub enum MobileError {
     /// The connection is gone.
     #[error("the connection to the host is lost: {0}. Open the project again.")]
     Disconnected(String),
+    /// The host proved its key and then ended the connection before its first answer.
+    #[error(
+        "{0} ended the connection as soon as this device named itself: its access was probably \
+         withdrawn there. If so, forget the host and pair again; if not, try once more."
+    )]
+    Refused(String),
     /// Only regular files can be opened.
     #[error("{0} is not a regular file")]
     NotAFile(String),
@@ -187,6 +213,13 @@ pub enum MobileError {
     /// The local mode refused a path or the phone's storage failed (`SPEC-0326` v6).
     #[error("{0}")]
     Local(String),
+    /// Git in the local mode refused or failed (`SPEC-0326` v15).
+    #[error("{0}")]
+    Git(String),
+    /// The remote asks for a user name and a token, or refused the stored ones; the app asks for
+    /// them and repeats the operation (`SPEC-0326` v15 behaviour 90).
+    #[error("{0}")]
+    GitSignIn(String),
 }
 
 impl From<VaultError> for MobileError {
@@ -198,7 +231,14 @@ impl From<VaultError> for MobileError {
 impl From<PairError> for MobileError {
     fn from(e: PairError) -> Self {
         match e {
-            PairError::ChangedKey(_) | PairError::WrongKey(_) => Self::ChangedKey(e.to_string()),
+            // Before a channel stands nobody has proved to be the host, so what is said is what may
+            // be, not that the access was withdrawn.
+            PairError::ChangedKey(a) => Self::ChangedKey(format!(
+                "{a} refuses this device: its access was withdrawn there, or the host's key \
+                 changed. If you withdrew it or set the host up again, forget the host here and \
+                 pair again; otherwise treat it as an attack."
+            )),
+            PairError::WrongKey(_) => Self::ChangedKey(e.to_string()),
             PairError::NotPaired(a) => Self::NotPaired(a),
             PairError::Declined => Self::Declined,
             other => Self::Pairing(other.to_string()),
@@ -209,13 +249,25 @@ impl From<PairError> for MobileError {
 impl From<RpcError> for MobileError {
     fn from(e: RpcError) -> Self {
         match e.code {
-            ErrorCode::Unavailable => Self::Disconnected(e.message),
+            // The host answers `unavailable` too, for a missing tool: then the connection works.
+            ErrorCode::Unavailable if !e.answered => Self::Disconnected(e.message),
+            ErrorCode::Unavailable => Self::Remote(e.message),
             ErrorCode::NotGranted | ErrorCode::Denied => {
                 Self::NotGranted(format!("{}: {}", e.code.as_str(), e.message))
             }
             _ => Self::Remote(format!("{}: {}", e.code.as_str(), e.message)),
         }
     }
+}
+
+/// What the first request on a new channel failed with. A host says nothing to a device whose key it
+/// does not know (`SPEC-0321` behaviour 19), so the app concludes it (v14 behaviour 84).
+fn first_answer(address: &str, e: RpcError) -> MobileError {
+    let timed_out = e.message.starts_with("no answer");
+    if e.code == ErrorCode::Unavailable && !e.answered && !timed_out {
+        return MobileError::Refused(address.to_owned());
+    }
+    e.into()
 }
 
 /// A host this device is paired with. Never carries a key.
@@ -484,7 +536,8 @@ impl MobileCore {
             concat!("ferris-idea-mobile ", env!("CARGO_PKG_VERSION")),
             &format!("paired://{address}"),
             None,
-        )?;
+        )
+        .map_err(|e| first_answer(&address, e))?;
         limit_streams(&session);
         self.remember_folder(&address, &session.info.root)?;
         Ok(Arc::new(RemoteProject {
@@ -549,6 +602,10 @@ impl MobileCore {
         bytes.extend_from_slice(identity.private.as_ref());
         self.vault.save(IDENTITY.to_owned(), bytes.to_vec())?;
         Ok(identity)
+    }
+
+    pub(crate) fn vault(&self) -> &Arc<dyn SecretVault> {
+        &self.vault
     }
 
     fn load_pins(&self) -> Result<Pins, MobileError> {
@@ -746,10 +803,11 @@ impl RemoteProject {
         let resumed = s.resume(self.core.channel(&self.address)?);
         let done = match resumed {
             Err(e) if e.code == ErrorCode::NotFound => {
-                s.replace_backend(self.core.channel(&self.address)?)?
+                s.replace_backend(self.core.channel(&self.address)?)
             }
-            other => other?,
-        };
+            other => other,
+        }
+        .map_err(|e| first_answer(&self.address, e))?;
         limit_streams(&s);
         s.log.clear();
         if matches!(done, Reconnected::NewBackend { .. }) {
@@ -874,30 +932,31 @@ mod tests {
     /// The exception to the workspace's `forbid(unsafe_code)` covers UniFFI's macros only.
     #[test]
     fn no_handwritten_unsafe_code() {
-        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
         let word = ["uns", "afe"].concat();
         let words = [" ", "(", "{"].map(|end| format!("{word}{end}"));
-        for file in [
-            "lib.rs",
-            "editor.rs",
-            "work.rs",
-            "terminal.rs",
-            "tests_report.rs",
-            "git.rs",
-            "debug.rs",
-            "history.rs",
-            "local.rs",
-            "local_editor.rs",
-            "bin/uniffi-bindgen.rs",
-        ] {
-            let text = std::fs::read_to_string(format!("{dir}/{file}")).unwrap();
-            let code: String = text
-                .lines()
-                .filter(|l| !l.trim_start().starts_with("//"))
-                .collect();
-            for w in &words {
-                assert!(!code.contains(w.as_str()), "{file}: {w}");
+        let mut folders = vec![std::path::PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/src"
+        ))];
+        let mut files = 0;
+        while let Some(folder) = folders.pop() {
+            for item in std::fs::read_dir(folder).unwrap() {
+                let path = item.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                    continue;
+                }
+                files += 1;
+                let code: String = std::fs::read_to_string(&path)
+                    .unwrap()
+                    .lines()
+                    .filter(|l| !l.trim_start().starts_with("//"))
+                    .collect();
+                for w in &words {
+                    assert!(!code.contains(w.as_str()), "{}: {w}", path.display());
+                }
             }
         }
+        assert!(files > 20, "only {files} files were read");
     }
 }

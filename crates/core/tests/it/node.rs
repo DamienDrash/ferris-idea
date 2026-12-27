@@ -16,6 +16,13 @@ fn skip(reason: &str) {
     eprintln!("skipped: {reason}");
 }
 
+/// Whether a missing Node fails the test instead of skipping it: the CI sets
+/// `FERRIS_IDEA_REQUIRE_NODE=1` (or `FERRIS_IDEA_REQUIRE_TOOLS` for every tool).
+fn node_required() -> bool {
+    std::env::var_os("FERRIS_IDEA_REQUIRE_NODE").is_some_and(|v| !v.is_empty() && v != "0")
+        || std::env::var_os("FERRIS_IDEA_REQUIRE_TOOLS").is_some()
+}
+
 struct Scratch(PathBuf);
 
 impl Scratch {
@@ -213,6 +220,7 @@ fn real_node_runtime() {
         .args(["-p", "process.versions.node"])
         .output()
     else {
+        assert!(!node_required(), "required tool missing: node");
         skip("node not installed");
         return;
     };

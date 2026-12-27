@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use ferris_idea_session::{Grants, Peer, Right, WorkspaceSet};
 use zeroize::Zeroizing;
 
+use crate::audit::REVOKED;
 use crate::channel::{Channel, Limits, Pipe};
 use crate::client::{NOT_STORED, STORED};
 use crate::code;
@@ -294,6 +295,8 @@ struct Inner {
     /// Set once the accept loop has ended and its socket is closed, so a stop returns only when
     /// nothing listens on the address any more.
     accept_ended: (Mutex<bool>, Condvar),
+    /// Set once the whole stop is done; whoever stops it meanwhile waits for this.
+    shut: (Mutex<bool>, Condvar),
 }
 
 /// How long a stop waits for the accept loop to close its socket, and for its last copy to go.
@@ -343,6 +346,31 @@ impl Running {
     pub fn pairing_open(&self) -> bool {
         let g = self.inner.pairing.lock().unwrap_or_else(|e| e.into_inner());
         g.as_ref().is_some_and(|p| p.deadline > Instant::now())
+    }
+
+    /// Opens a new pairing window with a new code or link on the same address (`SPEC-0323` v29 behaviour
+    /// 108); one that waits for a device ends. `false` while a device is being paired or after the
+    /// listener has ended.
+    pub fn open_pairing(&self, qr: bool) -> Result<bool, ListenError> {
+        let inner = &self.inner;
+        let mut window = inner.pairing.lock().unwrap_or_else(|e| e.into_inner());
+        if self.stopped() || window.as_ref().is_some_and(|w| w.busy) {
+            return Ok(false);
+        }
+        let limit = inner.timing.pairing_window;
+        *window = Some(open_window(
+            &*inner.console,
+            self.addr,
+            &inner.identity,
+            qr,
+            limit,
+        )?);
+        Ok(true)
+    }
+
+    /// The guests or devices this listener lets in.
+    pub fn store(&self) -> &Store {
+        &self.inner.store
     }
 
     /// The attached relay's status, `None` without one (`SPEC-0324` v7 behaviour 7i).
@@ -410,6 +438,8 @@ pub fn listen(
     }
     let identity = store.identity()?;
     let devices = store.devices()?;
+    // Read before anything is accepted: every later revocation is news.
+    let known: HashSet<String> = store.revoked()?.into_iter().collect();
     // An explicit start switches remote access on again (`SPEC-0324` behaviour 11).
     store.set_access_off(false)?;
     let listener = TcpListener::bind(options.addr)
@@ -428,32 +458,12 @@ pub fn listen(
         fingerprint(&identity.public),
         store.describe()
     ));
-    let mut pairing = None;
-    if devices.is_empty() || options.new_device {
-        let random = || ListenError::Bind(addr, "no random source for a pairing code".to_owned());
-        let minutes = options.timing.pairing_window.as_secs() / 60;
-        let shown = if options.qr {
-            let secret = code::secret().ok_or_else(random)?;
-            let link = code::format_link(&addr.to_string(), &identity.public, &secret);
-            console.show(&format!(
-                "Pair a device within {minutes} minutes: scan the QR image or use this link once"
-            ));
-            console.pairing_link(&link);
-            secret
-        } else {
-            let shown = code::generate().ok_or_else(random)?;
-            console.show(&format!(
-                "Pair a device within {minutes} minutes: enter address {addr} and code {shown} in the window"
-            ));
-            shown
-        };
-        pairing = Some(PairingWindow {
-            key: pairing_key(&shown),
-            deadline: Instant::now() + options.timing.pairing_window,
-            failures: 0,
-            busy: false,
-        });
-    }
+    let pairing = if devices.is_empty() || options.new_device {
+        let limit = options.timing.pairing_window;
+        Some(open_window(&*console, addr, &identity, options.qr, limit)?)
+    } else {
+        None
+    };
     let inner = Arc::new(Inner {
         backend,
         store,
@@ -470,6 +480,7 @@ pub fn listen(
         next_conn: AtomicU64::new(0),
         stop: AtomicBool::new(false),
         accept_ended: (Mutex::new(false), Condvar::new()),
+        shut: (Mutex::new(false), Condvar::new()),
     });
     {
         let inner = Arc::clone(&inner);
@@ -477,9 +488,42 @@ pub fn listen(
     }
     {
         let inner = Arc::clone(&inner);
-        std::thread::spawn(move || revocation_loop(inner));
+        std::thread::spawn(move || revocation_loop(inner, known));
     }
     Ok(Running { inner, addr })
+}
+
+/// A new pairing window; its code or link is only ever shown on `console`.
+fn open_window(
+    console: &dyn Console,
+    addr: SocketAddr,
+    identity: &Identity,
+    qr: bool,
+    limit: Duration,
+) -> Result<PairingWindow, ListenError> {
+    let random = || ListenError::Bind(addr, "no random source for a pairing code".to_owned());
+    let minutes = limit.as_secs() / 60;
+    let shown = if qr {
+        let secret = code::secret().ok_or_else(random)?;
+        let link = code::format_link(&addr.to_string(), &identity.public, &secret);
+        console.show(&format!(
+            "Pair a device within {minutes} minutes: scan the QR image; it works once"
+        ));
+        console.pairing_link(&link);
+        secret
+    } else {
+        let shown = code::generate().ok_or_else(random)?;
+        console.show(&format!(
+            "Pair a device within {minutes} minutes: enter address {addr} and code {shown} in the window"
+        ));
+        shown
+    };
+    Ok(PairingWindow {
+        key: pairing_key(&shown),
+        deadline: Instant::now() + limit,
+        failures: 0,
+        busy: false,
+    })
 }
 
 fn accept_loop(listener: TcpListener, inner: Arc<Inner>) {
@@ -558,8 +602,8 @@ fn accept_until_stopped(listener: &TcpListener, inner: &Arc<Inner>) {
     }
 }
 
-fn revocation_loop(inner: Arc<Inner>) {
-    let mut announced = HashSet::new();
+/// `announced`: the revocations from before the listener started, which are no news.
+fn revocation_loop(inner: Arc<Inner>, mut announced: HashSet<String>) {
     let mut unreadable = false;
     while !inner.stop.load(Ordering::SeqCst) {
         std::thread::sleep(inner.timing.poll);
@@ -578,6 +622,11 @@ fn revocation_loop(inner: Arc<Inner>) {
                 continue;
             }
         };
+        // Every time: a start that was under way at the revocation is recorded after it. Also for
+        // a device without a connection.
+        list.revoked
+            .iter()
+            .for_each(|fp| inner.backend.release_agents_of(fp));
         let live: Vec<(String, Vec<Closer>)> = {
             let map = inner.live.lock().unwrap_or_else(|e| e.into_inner());
             map.iter()
@@ -590,26 +639,26 @@ fn revocation_loop(inner: Arc<Inner>) {
                 })
                 .collect()
         };
-        let news: Vec<String> = live
+        let connected = |fp: &String| live.iter().any(|(l, _)| l == fp);
+        // Also of a device without a connection (`SPEC-0321` v14 behaviour 19).
+        let news: Vec<String> = list
+            .revoked
             .iter()
-            .map(|(fp, _)| fp.clone())
-            .filter(|fp| announced.insert(fp.clone()))
+            .filter(|fp| announced.insert((*fp).clone()))
+            .cloned()
             .collect();
         let conns: Vec<Closer> = live
             .iter()
             .flat_map(|(_, conns)| conns.iter().map(Arc::clone))
             .collect();
-        let lines: Vec<_> = news
-            .iter()
-            .map(|fp| ("device.revoked", Some(fp.as_str())))
-            .collect();
+        let lines: Vec<_> = news.iter().map(|fp| (REVOKED, Some(fp.as_str()))).collect();
         inner.record_first(&lines, conns.clone());
         // Every connection first: ending a session writes to the audit log too, which may hang.
         conns.iter().for_each(|close| close());
         for (fp, _) in &live {
             inner.backend.end_sessions_of(&peer_name_prefix(fp));
         }
-        for fp in news {
+        for fp in news.into_iter().filter(connected) {
             inner
                 .backend
                 .post_notice("device", &format!("Device revoked: {fp}"), None);
@@ -643,9 +692,14 @@ fn peer_name_prefix(fp: &str) -> String {
 }
 
 impl Inner {
-    /// Stops accepting and closes every session of a device (`SPEC-0324` behaviour 11).
+    /// Stops accepting and closes every session of a device (`SPEC-0324` behaviour 11). A second stop,
+    /// while the switch or the window is already stopping it, returns with the first: nothing listens after
+    /// either of them (`SPEC-0376` behaviour 12).
     fn shut_down(&self, why: &str) {
+        let (shut, cv) = &self.shut;
         if self.stop.swap(true, Ordering::SeqCst) {
+            let guard = shut.lock().unwrap_or_else(|e| e.into_inner());
+            let _ = cv.wait_timeout_while(guard, CLOSE_WAIT * 3, |shut| !*shut);
             return;
         }
         self.close_live();
@@ -661,13 +715,15 @@ impl Inner {
         let _ = TcpStream::connect_timeout(&self.wake_address(), Duration::from_secs(1));
         // The accept loop closes the socket when it wakes; return only once it has, so that
         // nothing listens on the address after a stop (`SPEC-0376` behaviour 12).
-        let (ended, cv) = &self.accept_ended;
+        let (ended, accepting) = &self.accept_ended;
         let guard = ended.lock().unwrap_or_else(|e| e.into_inner());
-        let _ = cv.wait_timeout_while(guard, CLOSE_WAIT, |ended| !*ended);
+        let _ = accepting.wait_timeout_while(guard, CLOSE_WAIT, |ended| !*ended);
         self.console.show(&format!("remote access closed: {why}"));
         if !refuses_connections(&self.wake_address()) {
             self.console.address_held(self.addr);
         }
+        *shut.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        cv.notify_all();
     }
 
     /// What closes the live device connections.
@@ -704,8 +760,18 @@ impl Inner {
             // Nothing would watch the log: the device goes first.
             conns.iter().for_each(|close| close());
         }
+        let sealed = self.backend.sealed_audit();
         for (method, target) in lines {
-            self.backend.audit_event(method, *target, "sessions_ended");
+            // Who revoked it wrote the line into the open log, unless it is an older version.
+            if let (false, REVOKED, Some(fp)) = (sealed, *method, target) {
+                if let Err(e) = crate::audit::record_revoked(self.store.dir(), fp, "unknown") {
+                    self.console.show(&format!(
+                        "the audit log does not say that {fp} was revoked: {e}"
+                    ));
+                }
+                continue;
+            }
+            self.backend.device_event(method, *target, "sessions_ended");
         }
         drop(writing);
     }
@@ -1039,7 +1105,7 @@ impl Inner {
             .add_device_with(&done.peer, &done.device, &rights, workspaces)
         {
             Ok(()) => {
-                self.backend.audit_event(
+                self.backend.device_event(
                     "device.pair",
                     Some(&format!("{fp} {} rights {}", done.device, rights.join(","))),
                     "ok",

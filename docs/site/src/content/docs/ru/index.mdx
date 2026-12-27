@@ -1,12 +1,13 @@
 ---
-# translation-of: docs/site/src/content/docs/index.mdx blob: b83569916c0e405754ea1bc1c872ecfb77cdd3d7 review: needed
+# translation-of: docs/site/src/content/docs/index.mdx blob: 872e757d1ab5f51aeaa5e858a0f36d1ae9ec2cc0 review: needed
 title: Документация Ferris IDEA
-description: Ferris IDEA — Rust-нативная IDE со встроенным SQL-клиентом, в которой ты и выбранный тобой ИИ вместе создаёте программы. Установи её, освой и найди любой инструмент и любое сочетание клавиш.
+seoTitle: "Ferris IDEA: открытая IDE на Rust с SQL-клиентом"
+description: "Ferris IDEA — IDE с открытым исходным кодом на Rust: редактор, отладчик, Git и SQL-клиент в одном окне, а её функции доступны ИИ-агентам через MCP."
 template: splash
 editUrl: false
 hero:
-  title: Твоя IDE. Твоя база данных. Твоя модель.
-  tagline: Rust-нативная IDE со встроенным SQL-клиентом, в которой ты и выбранный тобой ИИ вместе создаёте программы.
+  title: "Ferris IDEA: IDE с открытым исходным кодом на Rust"
+  tagline: Твоя IDE. Твоя база данных. Твоя модель. Rust-нативная IDE со встроенным SQL-клиентом, в которой ты и выбранный тобой ИИ вместе создаёте программы.
   actions:
     - text: Установить Ferris IDEA
       link: start/install/
@@ -21,12 +22,13 @@ hero:
 ---
 import { CardGrid, LinkCard } from '@astrojs/starlight/components';
 import Screenshot from '../../../components/Screenshot.astro';
-import hero from '../../../../../images/shot-1-hero-dark.png';
+import hero from '../../../assets/shots/java-debugger.webp';
 import tools from '../../../generated/mcp-tools.json';
 
 <Screenshot
   src={hero}
   wide
+  priority
   alt="Окно Ferris IDEA с небольшим Java-проектом: слева дерево Project, редактор остановлен на точке останова в Warehouse.java, рядом с кодом показаны значения переменных, ниже окно инструментов Debug с двумя кадрами стека и переменными batch, ordered, item, fresh, this и items"
   what="Java-программа, остановленная на точке останова, со значениями переменных в строке и окном инструментов Debug"
   how="демо-проект, тема Ferris IDEA Dark"
@@ -48,15 +50,20 @@ Ferris IDEA — десктопная IDE с открытым исходным к
 показываются на английском.
 :::
 
+Ferris IDEA распространяется по лицензии Apache 2.0: без цены, без учётной записи и без проверки лицензии. Окно проверено на macOS с Apple Silicon; есть пакеты для Linux и предварительная версия для Windows.
+
 ## С чего начать
 
 <CardGrid>
   <LinkCard title="Первые шаги" href="start/install/" description="Установка на macOS или Linux или сервер без окна в контейнере." />
   <LinkCard title="Подключить ИИ-агента" href="start/connect-an-agent/" description="Подключи Claude Code, Cursor или другой MCP-клиент к проекту и выдай первое право." />
+  <LinkCard title="SQL-клиент" href="guides/databases/sql-client/" description="Подключись к PostgreSQL, MySQL, MariaDB или SQLite, выполняй запросы, правь данные и сравнивай схемы (на английском)." />
+  <LinkCard title="MCP-сервер для ИИ-агентов" href="guides/ai/mcp-server/" description="Что агент может делать через IDE: переименовывать символы, отлаживать, выполнять SQL и работать с Git (на английском)." />
   <LinkCard title="Планирование на досках" href="guides/planning/boards/" description="Одни и те же тикеты списком, на Kanban, Scrum, Gantt или в матрице Эйзенхауэра (на английском)." />
   <LinkCard title="MCP-инструменты" href="reference/mcp-tools/" description={`Все ${tools.count || ''} инструменты, которые может вызвать агент, с их аргументами и нужными им правами (на английском).`} />
   <LinkCard title="Сочетания клавиш" href="reference/keyboard-shortcuts/" description="Найди сочетание по названию действия или нажми клавиши, чтобы найти действие (на английском)." />
   <LinkCard title="Как проверяется вызов агента" href="explanation/agent-calls/" description="Права, пробные запуски (dry run), доверие к проекту и журнал изменяющих вызовов (на английском)." />
   <LinkCard title="Стоимость и сравнение" href="explanation/comparison/" description="Сколько стоит лицензия каждой IDE для твоей команды, бок о бок (на английском)." />
   <LinkCard title="Вопросы и ответы" href="faq/" description="Безопасность, агенты и модели, работа без сети, стоимость и лицензия." />
+  <LinkCard title="Ferris IDEA и другие IDE" href="explanation/other-ides/" description="Чем она отличается от IntelliJ IDEA, DataGrip, Visual Studio Code и Zed (на английском)." />
 </CardGrid>

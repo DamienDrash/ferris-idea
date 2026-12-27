@@ -34,9 +34,12 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         # The paired channel is Noise (X25519, ChaCha20-Poly1305, BLAKE2s) implemented in the Rust
-        # core, not the system's TLS, so the app does use non-exempt encryption.
-        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: YES
+        # core, not the system's TLS. ITSAppUsesNonExemptEncryption stays out on purpose: without it App
+        # Store Connect asks the owner at each build, and YES without Apple's code is refused (90592).
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        # App Store Connect refuses an app without these (90474); iPad multitasking needs all four.
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: "Ferris IDEA connects to your paired computer on the local network."
         INFOPLIST_KEY_NSCameraUsageDescription: "Ferris IDEA reads the pairing QR code your computer shows. Nothing else is recorded."
         SWIFT_VERSION: "5.0"

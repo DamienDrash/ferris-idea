@@ -1,6 +1,6 @@
 # SPEC-0070: Diagnostics in the editor
 
-- **Version:** 13 · **Date:** 2026-11-14 (v13: the workbench's own status note goes after a fixed time, failures later, behaviour 4d); 2026-11-13 (v12: occurrence marks below problems, behaviour 14, SPEC-0295; v11: a tool's finding does not hide a fresh note, behaviour 4c, AK-11, OBS-0028 T6); 2026-11-11 (v10: a passing hint leaves with the caret, behaviour 4b — OBS-0027 second window re-check; v9: a failure the user just caused is held in front of the caret's problem, behaviour 4a — OBS-0034 L4; v8: the second view counts the same problems, the compact form follows a split at once, behaviour 13; v2: the problem under the caret wins over older notes; v3: diagnostics while typing through the server pool, SPEC-0090; v4: the counts move to a problem indicator in the editor's top right corner, behaviour 3; v5: grey unused code, one problem per place, error stripe,
+- **Version:** 14 · **Date:** 2026-12-26 (v14: with the server pool the published lists alone are shown, behaviour 1); 2026-11-14 (v13: the workbench's own status note goes after a fixed time, failures later, behaviour 4d); 2026-11-13 (v12: occurrence marks below problems, behaviour 14, SPEC-0295; v11: a tool's finding does not hide a fresh note, behaviour 4c, AK-11, OBS-0028 T6); 2026-11-11 (v10: a passing hint leaves with the caret, behaviour 4b — OBS-0027 second window re-check; v9: a failure the user just caused is held in front of the caret's problem, behaviour 4a — OBS-0034 L4; v8: the second view counts the same problems, the compact form follows a split at once, behaviour 13; v2: the problem under the caret wins over older notes; v3: diagnostics while typing through the server pool, SPEC-0090; v4: the counts move to a problem indicator in the editor's top right corner, behaviour 3; v5: grey unused code, one problem per place, error stripe,
   weak warnings and arrows at the indicator, problems inside folded text — OBS-0019 items 1–2; v6: the
   highlighting level per file at the indicator — defect F032-1; v7: a compact indicator in narrow
   editors and one per split view, behaviour 12 — OBS-0022 L27)
@@ -22,6 +22,8 @@ See the language server's errors and warnings where they are, while editing.
 1. **When:** when a file opens in a tab and after each successful save, its diagnostics are requested in
    the background from the language's server (SPEC-0023: open, wait for `publishDiagnostics`, stop; 30 s
    limit). The window never waits. A missing server or a timeout leaves the editor without problems. [STD]
+   v14: while the server pool runs (SPEC-0090, always in the application) nothing is requested here;
+   the editor shows what the server says as it comes (SPEC-0042 v32 behaviour 51).
 2. **Underlines:** each diagnostic is mapped onto the buffer (UTF-16 columns converted to chars; an empty
    range covers the next char, or the previous one at a line end) and drawn as a wavy underline in the
    effect colour of `ERRORS_ATTRIBUTES` (errors), `WARNING_ATTRIBUTES` (warnings) or

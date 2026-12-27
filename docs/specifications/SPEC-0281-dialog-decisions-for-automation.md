@@ -1,6 +1,10 @@
 # SPEC-0281: Dialog decisions for automation and assistive technology
 
-- **Version:** 5 · **Date:** 2026-11-24 (v5: a native alert reaches assistive technology as a plain alert of the platform does — the focus of behaviour 8 sits on an answer only while keyboard navigation is on — and when Ferris IDEA is not the active application it asks for attention once and has the question announced, behaviour 10; in hand test 206 of 2026-11-24 VoiceOver read nothing of the Delete question although its sheet was in the accessibility tree; v4: on Linux, where the toolkit draws the question,
+- **Version:** 6 · **Date:** 2026-12-26 (v6: in the question Ferris IDEA draws on Linux and Windows,
+  Return gives the answer with the focus ring, as every dialog there does; until v5 it gave the
+  first answer, so a user who had moved the ring to Trust Project stayed in safe mode without a word.
+  Its long text wraps and scrolls instead of being cut off, and it has the theme's colours,
+  behaviour 9, AK-9, AK-10, AK-12); 2026-11-24 (v5: a native alert reaches assistive technology as a plain alert of the platform does — the focus of behaviour 8 sits on an answer only while keyboard navigation is on — and when Ferris IDEA is not the active application it asks for attention once and has the question announced, behaviour 10; in hand test 206 of 2026-11-24 VoiceOver read nothing of the Delete question although its sheet was in the accessibility tree; v4: on Linux, where the toolkit draws the question,
   it answers the same keys as on macOS — Return the default, Escape the cancel answer, Space the
   focused answer, which starts on the safe answer; Tab and Shift+Tab move a visible focus ring —,
   keeps the keyboard focus and the pointer while it is shown, lets no held key and no typing
@@ -101,17 +105,21 @@ simple confirmations are native alerts that screen readers can read and press.
    Linux the toolkit draws the question and follows the same rule (behaviour 9). [STD (macOS:
    Return presses an alert's first button, Escape the button bound to it, Space the focused button
    when keyboard navigation is on), GEN, rule 12, coordinator's decision 2026-11-16]
-9. **The question the toolkit draws (v4).** Where the platform has no alert of its own (Linux,
-   X11 and Wayland), the toolkit draws the question of behaviour 6 over the window: the message,
+9. **The drawn question (v4, v6).** Where the platform has no alert of its own (Linux, X11 and
+   Wayland) or none that follows behaviour 8 (Windows), Ferris IDEA draws the question of behaviour 6
+   over the window: the message,
    the detail below it and one button per answer, top to bottom in the order the question lists
    them (the order of behaviour 8 and of each question's specification; nothing is moved). It
-   answers the keyboard as the macOS alert does with keyboard navigation on:
-   1. **Return** (also Enter on the keypad) gives the default, the first answer. **Escape** gives
+   answers the keyboard as a dialog of these platforms does:
+   1. **Return** (also Enter on the keypad) gives the answer with the focus ring (v6), so without
+      Tab the safe answer of behaviour 8: Return alone deletes nothing, closes no tab and pairs with
+      nothing, unlike in the macOS alert, where it gives the default. **Escape** gives
       the cancel answer; a question without one (an agent's request for a right, the trust
       question asked again from the safe-mode banner) stays open on Escape.
    2. **The focus** starts on the safe answer of behaviour 8 — the one the question names, else
-      the cancel answer, else the default — and a focus ring, a 2-pixel blue frame around the
-      button, shows it. **Space** gives the focused answer.
+      the cancel answer, else the default — and a focus ring, a 2-pixel frame
+      in the theme's focus colour around the button, shows it; the button is filled with the accent.
+      **Space** gives the focused answer too.
    3. **Tab** moves the focus to the next answer, **Shift+Tab** to the previous one; both wrap
       around. The ring follows.
    4. **No stray key grants (rule 12).** Only these keys answer or move the focus, and only
@@ -120,8 +128,10 @@ simple confirmations are native alerts that screen readers can read and press.
       press, see Out of scope) does nothing, so a key that was down before the question appeared
       does not answer it. A key that types a character moves the focus back to the safe answer and does
       nothing else: whoever types on into a question that appeared while they typed — Tab for an
-      indent, a word, then Space — gives at most the safe answer. No key reaches the window
-      behind the question.
+      indent, a word, then Space — gives at most the safe answer. For the first
+      half second of a question Tab does not move the focus (v6): Tab and Return typed into the
+      editor just as it appears, to accept a suggestion and start a line, give at most the safe
+      answer. No key reaches the window behind the question.
    5. **Modal.** While the question is shown it keeps the keyboard focus: a view that asks for
       the focus meanwhile gets it once the question is answered (instead of the view that had it
       before). The pointer reaches only the question; the window behind it is covered (clicks,
@@ -131,13 +141,18 @@ simple confirmations are native alerts that screen readers can read and press.
       window, a modal node of role `alertdialog` named by the message with the detail as its
       description (test id `native-prompt`), and per answer a `button` named by its label (test id
       `native-prompt-answer-<n>`, n from 0 in the order of the answers), the focused one marked
-      focused, the default with the keyboard shortcut `Enter`, the cancel answer with `Escape`.
+      focused and with the
+      keyboard shortcut `Enter`, the cancel answer with `Escape`.
       The question and its answers are **reserved for the user** (`reserved: decision`, SPEC-0319
       behaviour 35): an external client of the UI driver can read them but neither press, click
       nor type into them, and while such a question is open in a window the driver delivers no
       input of an external client into that window, checked again before each key. The decisions
       stay reachable through MCP and the command line (behaviour 3). A screen reader reaches the
       tree once the toolkit has a platform adapter (ADR-0019, ADR-0027 phase 3).
+   7. **Text and colours (v6).** The question is 440 pixels wide, or as wide as a narrow window
+      allows. Message, detail and answers wrap inside it, and it grows with them up to the window's
+      height; then the text scrolls (wheel, Up, Down, Page Up, Page Down) and the answers stay in
+      sight. Background, text, buttons and ring have the colours of the chosen theme.
    [STD (WAI-ARIA Authoring Practices, alert dialog pattern: the focus moves into the dialog and
    stays there, Tab and Shift+Tab cycle through its controls, Escape closes it; AccessKit roles
    and the `modal` and `keyboard_shortcut` properties), GEN, rule 12]
@@ -192,9 +207,10 @@ simple confirmations are native alerts that screen readers can read and press.
   window opens the ring is on Preview in Safe Mode and Space opens the project in safe mode.
   Hand test with keyboard navigation switched on in System Settings.
 
-- **AK-9 (v4)** The question the toolkit draws, on the toolkit's test platform: the focus starts
-  on the safe answer, else the cancel answer, else the default; Return gives the default, Escape
-  the cancel answer and nothing without one, Space the focused answer; Tab and Shift+Tab move the
+- **AK-9 (v4, v6)** The drawn question, on the toolkit's test platform: the focus starts
+  on the safe answer, else the cancel answer, else the default; Return and Space give the focused
+  answer, Escape the cancel answer and nothing without one; Tab and Return in the first half second
+  give at most the safe answer; Tab and Shift+Tab move the
   focus and wrap; a held key, a key with Control or the platform key and a typed character give
   nothing, and a typed character moves the focus back to the safe answer (Tab, a letter, Space
   in an agent's request for a right gives Deny); keys never reach the view behind; a view asking
@@ -207,10 +223,14 @@ simple confirmations are native alerts that screen readers can read and press.
 - **AK-10 (v4)** Window self-test on Linux (group `prompt-keys`, X11 on Xvfb in the VM of
   `docs/quality/QG-1-LINUX-WINDOW.md`): the platform's own path draws the question; keys sent
   inside the app — never through the X server — give in an agent's request for a right Deny for
-  Return and Space, nothing for Escape, Allow Once only after Tab; in the trust question Preview
+  Space, nothing for Escape, Allow Once for Return and for Space only after Tab; in the trust question Preview
   in Safe Mode for Return and Space, Don't Open for Escape on opening; in Delete in the project
-  tree Cancel for Space and Escape (the file stays) and Delete for Return; Tab and Shift+Tab move
+  tree Cancel for Return, Space and Escape (the file stays) and Delete for Return after Tab; Tab and Shift+Tab move
   the focus with the ring as behaviour 9 says.
+
+- **AK-12 (v6)** A detail wider than the question makes it higher and not wider; one longer than the
+  window scrolls to its end by keyboard while every answer stays inside the window
+  (`crates/workbench/tests/it/fallback_prompt_keys.rs`).
 
 - **AK-11 (v5)** The announcement of a native alert names the message, the detail and the
   answers in order, leaves out blank parts and closes an open sentence; for Delete in the project
@@ -232,8 +252,7 @@ could not be answered by keyboard; behaviour 9 specifies its keys, focus and tre
 screen reader on Linux (Orca over AT-SPI) reads the question only once the toolkit has a platform
 adapter for the tree (ADR-0019, ADR-0027 phase 4). On X11, gpui 0.2.2 reports a held key's
 repeats as new presses, so a key held down when a question appears there acts as pressed again:
-Return gives the default and Space the safe answer, which for an agent's request for a right and
-the trust question grant nothing; telling repeats apart on X11 (detectable auto-repeat) is a
+Return and Space give the safe answer, which grants, deletes and closes nothing; telling repeats apart on X11 (detectable auto-repeat) is a
 change of the toolkit's X11 backend.
 
 ## Known deviations from the reference

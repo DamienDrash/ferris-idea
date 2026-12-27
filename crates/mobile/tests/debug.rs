@@ -207,3 +207,45 @@ fn ak37_ak35_other_kinds_and_missing_rights_are_refused() {
     assert!(e.to_string().contains("debug"), "{e}");
     project.disconnect();
 }
+
+/// SPEC-0326 AK-77: a missing debug adapter is the host's answer, not a lost connection, and names
+/// the interpreter it was looked for in.
+#[test]
+fn ak77_a_missing_adapter_is_no_lost_connection() {
+    use std::os::unix::fs::PermissionsExt;
+    if has_debugpy() {
+        eprintln!("skipped: the host's own python3 has debugpy");
+        return;
+    }
+    let host = host(&[Right::View, Right::Debug]);
+    std::fs::create_dir_all(host.project.join("tools")).unwrap();
+    let python = host.project.join("tools/python");
+    std::fs::write(&python, "#!/bin/sh\nexit 1\n").unwrap();
+    std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(
+        host.project.join(".ferris-idea/run.toml"),
+        "[[run]]\nname = \"py\"\ncommand = [\"tools/python\", \"main.py\"]\n",
+    )
+    .unwrap();
+    let (_vault, core) = core();
+    pair(&core, &host);
+    let project = Arc::clone(&core)
+        .open_project(host.address(), String::new())
+        .unwrap();
+    let e = Arc::clone(&project)
+        .start_debug("py".to_owned(), Vec::new())
+        .err()
+        .unwrap();
+    assert!(matches!(e, MobileError::Remote(_)), "{e:?}");
+    let said = e.to_string();
+    assert!(
+        said.contains("tools/python") && !said.contains("lost"),
+        "{said}"
+    );
+    assert!(project.is_connected());
+    // A connection that is really gone is still called that.
+    project.drop_connection();
+    let e = project.run_configurations().unwrap_err();
+    assert!(matches!(e, MobileError::Disconnected(_)), "{e:?}");
+    project.disconnect();
+}

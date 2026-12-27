@@ -29,6 +29,43 @@ pub struct Meta {
     pub permissions: std::fs::Permissions,
 }
 
+/// What an entry of a listed folder is; links, pipes, sockets and devices are neither.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// A folder.
+    Folder,
+    /// A regular file.
+    File,
+    /// Anything else, which a walk leaves out.
+    Other,
+}
+
+/// A folder of the project held open, for a walk downwards: what lies in it is reached from the open
+/// folder, so nothing that is put in its way or in the way of a folder above leads out of the project.
+pub struct Folder(sys::Folder);
+
+impl Folder {
+    /// The project folder itself.
+    pub fn root(root: &Path) -> Result<Self> {
+        sys::root(root).map(Self)
+    }
+
+    /// The folder `rel` below this one (this one when empty), no part of it a link.
+    pub fn below(&self, rel: &Path) -> Result<Self> {
+        sys::folder(&self.0, rel).map(Self)
+    }
+
+    /// What lies in it, in no order; what goes meanwhile is left out.
+    pub fn entries(&self) -> Result<Vec<(OsString, Kind)>> {
+        sys::kinds(&self.0)
+    }
+
+    /// The contents of the regular file `name` in it, at most `max` bytes.
+    pub fn read(&self, name: &OsStr, max: u64) -> Result<Vec<u8>> {
+        limited(regular(sys::open(&self.0, name)?)?, max)
+    }
+}
+
 /// A name in a folder of the project that is held open.
 pub struct Entry {
     dir: sys::Folder,
@@ -105,13 +142,12 @@ impl Entry {
         regular(sys::open(&self.dir, &self.name)?)
     }
 
-    /// The contents, as [`Entry::open`].
-    pub fn read(&self) -> Result<(std::fs::Metadata, Vec<u8>)> {
-        let mut file = self.open()?;
+    /// The contents, as [`Entry::open`], of a file of at most `max` bytes: a program can make a file of any
+    /// size that takes no room on the disk, and one that grows meanwhile is not read further.
+    pub fn read(&self, max: u64) -> Result<(std::fs::Metadata, Vec<u8>)> {
+        let file = self.open()?;
         let meta = file.metadata()?;
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes)?;
-        Ok((meta, bytes))
+        Ok((meta, limited(file, max)?))
     }
 
     /// Writes `bytes` through a new file renamed into place, keeping the mode.
@@ -173,6 +209,70 @@ fn regular(file: std::fs::File) -> Result<std::fs::File> {
     } else {
         Err(not_regular())
     }
+}
+
+/// The contents of `file` when they are at most `max` bytes, else [`ErrorKind::FileTooLarge`].
+fn limited(file: std::fs::File, max: u64) -> Result<Vec<u8>> {
+    let too_large = || {
+        let text = format!("larger than {} MiB", max >> 20);
+        Error::new(ErrorKind::FileTooLarge, text)
+    };
+    if file.metadata()?.len() > max {
+        return Err(too_large());
+    }
+    let mut bytes = Vec::new();
+    file.take(max.saturating_add(1)).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > max {
+        return Err(too_large());
+    }
+    Ok(bytes)
+}
+
+/// Whether `e` says that a folder or file listed before is not there any more, or that something else has
+/// its name now, a link included.
+pub fn is_gone(e: &Error) -> bool {
+    #[cfg(unix)]
+    if e.raw_os_error() == Some(nix::errno::Errno::ELOOP as i32) {
+        return true;
+    }
+    matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
+}
+
+/// The contents of the file `relative` of the project at `root`, at most `max` bytes. A link
+/// inside the project is looked up once, and what it names is opened as any other place.
+pub fn read_file(root: &Path, relative: &Path, max: u64) -> Result<(std::fs::Metadata, Vec<u8>)> {
+    let read = |place: &Path| Entry::inside(root, place, false)?.read(max);
+    match read(relative) {
+        Err(e)
+            if !matches!(
+                e.kind(),
+                ErrorKind::NotFound
+                    | ErrorKind::PermissionDenied
+                    | ErrorKind::FileTooLarge
+                    | ErrorKind::InvalidInput
+            ) =>
+        {
+            let real = root.join(relative).canonicalize()?;
+            let place = real
+                .strip_prefix(root.canonicalize()?)
+                .map_err(|_| Error::new(ErrorKind::InvalidInput, "outside the project"))?;
+            read(place)
+        }
+        other => other,
+    }
+}
+
+/// The contents of the regular file at `path`, for a file that lies outside the project or that a link
+/// may stand for: nothing here waits for a pipe, and at most `max` bytes are read.
+pub fn read_regular(path: &Path, max: u64) -> Result<Vec<u8>> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.custom_flags(nix::libc::O_NONBLOCK | nix::libc::O_NOCTTY);
+    }
+    limited(regular(options.open(path)?)?, max)
 }
 
 fn not_regular() -> Error {
@@ -296,7 +396,7 @@ mod sys {
         })
     }
 
-    pub fn names(at: &Folder) -> Result<Vec<OsString>> {
+    fn listed(at: &Folder) -> Result<Vec<(OsString, Option<nix::dir::Type>)>> {
         let flags = OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC;
         let dir = nix::dir::Dir::from_fd(openat(at, ".", flags, Mode::empty())?)?;
         let mut names = Vec::new();
@@ -304,10 +404,33 @@ mod sys {
             let entry = entry?;
             let name = entry.file_name().to_bytes();
             if name != b"." && name != b".." {
-                names.push(OsStr::from_bytes(name).to_owned());
+                names.push((OsStr::from_bytes(name).to_owned(), entry.file_type()));
             }
         }
         Ok(names)
+    }
+
+    pub fn names(at: &Folder) -> Result<Vec<OsString>> {
+        Ok(listed(at)?.into_iter().map(|(name, _)| name).collect())
+    }
+
+    pub fn kinds(at: &Folder) -> Result<Vec<(OsString, Kind)>> {
+        use nix::dir::Type;
+        let kind = |name: &OsString, listed| match listed {
+            Some(Type::Directory) => Some(Kind::Folder),
+            Some(Type::File) => Some(Kind::File),
+            Some(_) => Some(Kind::Other),
+            // A disk that does not say it in the listing.
+            None => stat(at, name).ok().map(|m| match (m.kind, m.regular) {
+                ("dir", _) => Kind::Folder,
+                (_, true) => Kind::File,
+                _ => Kind::Other,
+            }),
+        };
+        let all = listed(at)?.into_iter();
+        Ok(all
+            .filter_map(|(name, listed)| kind(&name, listed).map(|k| (name, k)))
+            .collect())
     }
 
     pub fn rename(from: &Folder, a: &OsStr, to: &Folder, b: &OsStr) -> Result<()> {
@@ -395,6 +518,23 @@ mod sys {
 
     pub fn names(at: &Folder) -> Result<Vec<OsString>> {
         fs::read_dir(at)?.map(|e| Ok(e?.file_name())).collect()
+    }
+
+    pub fn kinds(at: &Folder) -> Result<Vec<(OsString, Kind)>> {
+        let mut found = Vec::new();
+        for entry in fs::read_dir(at)? {
+            let entry = entry?;
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            let kind = match kind {
+                k if k.is_dir() => Kind::Folder,
+                k if k.is_file() => Kind::File,
+                _ => Kind::Other,
+            };
+            found.push((entry.file_name(), kind));
+        }
+        Ok(found)
     }
 
     pub fn rename(from: &Folder, a: &OsStr, to: &Folder, b: &OsStr) -> Result<()> {

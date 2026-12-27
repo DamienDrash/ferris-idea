@@ -3,6 +3,7 @@ import SwiftUI
 /// Debugging a run configuration on the host (SPEC-0326 v5 behaviours 34 to 37 and 39).
 struct DebugView: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var shell: Shell
     let project: RemoteProject
     @State private var configs: RunConfigurations?
     @State private var file = ""
@@ -16,7 +17,6 @@ struct DebugView: View {
 
     var body: some View {
         PanelList {
-            ErrorRow()
             if debug == nil {
                 Section("Breakpoints") {
                     TextField("File in the project, e.g. src/main.py", text: $file)
@@ -69,7 +69,7 @@ struct DebugView: View {
                 }
             }
         }
-        .navigationTitle("Debug")
+        .toolPage("Debug")
         .task {
             let project = self.project
             configs = await model.run { try project.runConfigurations() }
@@ -126,6 +126,7 @@ struct DebugView: View {
         guard let started = await model.run({ try project.startDebug(name: name, breakpoints: marks) })
         else { return }
         debug = started
+        shell.debugging = Running(name: name, tool: .debug, id: started.id(), since: .now) { try started.stop() }
         state = .starting
         output = ""
         scopes = []
@@ -146,7 +147,10 @@ struct DebugView: View {
                         await show(frame: top.id)
                     }
                 }
-                if case .ended = u.state { return }
+                if case .ended = u.state {
+                    shell.debugging = nil
+                    return
+                }
             } catch MobileError.Disconnected {
                 await model.reconnect()
                 try? await Task.sleep(for: .seconds(1))
@@ -169,6 +173,7 @@ struct DebugView: View {
 
     private func close() {
         follower?.cancel()
+        shell.debugging = nil
         debug = nil
         state = nil
         scopes = []

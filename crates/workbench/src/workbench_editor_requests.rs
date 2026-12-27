@@ -347,34 +347,16 @@ impl WorkbenchView {
         if is_library_source(path) {
             return;
         }
-        // Usage counts follow the saved text too (SPEC-0292 behaviour 3), so do the authors
-        // (SPEC-0292 v4 behaviour 7d).
-        self.request_usage_counts(path, cx);
-        self.request_declaration_marks(path, cx);
-        self.request_code_authors(path, cx);
-        // A Java file or the application configuration may change the bean model (SPEC-0115).
-        let spring_file = path.extension().is_some_and(|e| e == "java")
-            || path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with("application"));
-        if spring_file {
-            self.refresh_spring(cx);
-        }
-        // Python sources and declarations change what the environment must satisfy (SPEC-0117).
-        let python_file = path.extension().is_some_and(|e| e == "py")
-            || path.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
-                n == "pyproject.toml" || n.starts_with("requirements") || n == "setup.cfg"
-            });
-        if python_file && (self.python_env.is_none() || !self.python_project || self.show_python) {
-            self.refresh_python(cx);
-        }
+        self.request_from_files(path, cx);
         let Some(editor) = self.editors.get(path) else {
             return;
         };
         self.diag_saves
             .insert(path.to_path_buf(), editor.read(cx).saves());
-        if ferris_idea_languages::LanguageId::detect(path).is_none()
+        // The pool brings every list as it comes ([`Self::pool_tick`]); the answer to a question,
+        // one list of several, would replace newer ones (SPEC-0042 v32 behaviour 51e).
+        if ferris_idea_languages::pool::enabled()
+            || ferris_idea_languages::LanguageId::detect(path).is_none()
             || !self.diag_running.insert(path.to_path_buf())
         {
             return;
@@ -411,6 +393,38 @@ impl WorkbenchView {
             });
         })
         .detach();
+    }
+
+    /// What the editor of `path` shows from the project's files and its repository beside the
+    /// diagnostics, asked when a file of this machine opens and after each save: usage counts,
+    /// declaration marks, code authors and the models of Spring and Python. In a `local://` window
+    /// too (`SPEC-0317` v15.5 detail 8, v27 detail 34).
+    pub(super) fn request_from_files(&mut self, path: &Path, cx: &mut Context<Self>) {
+        if self.files_elsewhere() {
+            return;
+        }
+        // Usage counts follow the saved text too (SPEC-0292 behaviour 3), so do the authors
+        // (SPEC-0292 v4 behaviour 7d).
+        self.request_usage_counts(path, cx);
+        self.request_declaration_marks(path, cx);
+        self.request_code_authors(path, cx);
+        // A Java file or the application configuration may change the bean model (SPEC-0115).
+        let spring_file = path.extension().is_some_and(|e| e == "java")
+            || path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("application"));
+        if spring_file {
+            self.refresh_spring(cx);
+        }
+        // Python sources and declarations change what the environment must satisfy (SPEC-0117).
+        let python_file = path.extension().is_some_and(|e| e == "py")
+            || path.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+                n == "pyproject.toml" || n.starts_with("requirements") || n == "setup.cfg"
+            });
+        if python_file && (self.python_env.is_none() || !self.python_project || self.show_python) {
+            self.refresh_python(cx);
+        }
     }
 
     /// Asks the file's language server for semantic tokens of the editor's text in the background and

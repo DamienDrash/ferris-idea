@@ -2,14 +2,16 @@
 //! in it ([`run`], the server's `gateway` command), the engine's requests that make it with nothing
 //! it does not need, and the check of what the engine made.
 
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::time::Duration;
 
 use ferris_idea_operations::selfhost::parse_egress;
 pub use ferris_idea_operations::selfhost::{Egress, parse_gateway_image};
 use serde_json::{Value, json};
 
+use crate::connect;
 use crate::egress::{BadWorkspace, Gateway, LABEL, network_name};
+use crate::relay::gate;
 
 /// The port the gateway listens on in the private network.
 pub const PORT: u16 = 3128;
@@ -162,7 +164,7 @@ pub fn check_container(
     Ok(())
 }
 
-fn parse_subnet(s: &str) -> Option<(Ipv4Addr, u32)> {
+pub(crate) fn parse_subnet(s: &str) -> Option<(Ipv4Addr, u32)> {
     let (base, bits) = s.split_once('/')?;
     let base: Ipv4Addr = base.parse().ok()?;
     let bits: u32 = bits.parse().ok().filter(|b| (8..=30).contains(b))?;
@@ -206,14 +208,21 @@ fn refuses_metadata(addr: SocketAddr) -> Result<(), String> {
 }
 
 /// The `gateway` command: `--within <range> --port <port> [--allow <host:port>]…` serves until the
-/// container ends; with `--check` it asks a running gateway instead and ends. `args` are the
-/// arguments after `gateway`.
+/// container ends; with `--check` it asks a running gateway instead and ends; `--within <range> --to
+/// <address> --connect <port>` carries one connection into the workspace over standard input and
+/// output ([`connect`]); `--within <range> --relay` carries the workspace's requests to an AI provider to
+/// the server the same way ([`gate`]). `args` are the arguments after `gateway`.
 pub fn run(args: &[String]) -> Result<(), String> {
     let (mut within, mut port, mut entries, mut check) = (None, None, Vec::new(), false);
+    let (mut to, mut connect, mut relay) = (None, None, false);
     let mut args = args.iter();
     while let Some(a) = args.next() {
         if a == "--check" {
             check = true;
+            continue;
+        }
+        if a == "--relay" {
+            relay = true;
             continue;
         }
         let v = args.next().ok_or_else(|| format!("{a} needs a value"))?;
@@ -221,8 +230,34 @@ pub fn run(args: &[String]) -> Result<(), String> {
             "--within" => within = Some(v),
             "--port" => port = v.parse::<u16>().ok().filter(|p| *p != 0),
             "--allow" => entries.push(parse_egress(v).map_err(|e| format!("--allow {v}: {e}"))?),
+            "--to" => to = Some(v),
+            "--connect" => connect = Some(v),
             _ => return Err(format!("unknown option {a}")),
         }
+    }
+    if relay {
+        let (Some(within), None, None, None, true, false) =
+            (within, port, to, connect, entries.is_empty(), check)
+        else {
+            return Err("the relay takes --within only".into());
+        };
+        let addr = SocketAddr::new(own_address(within)?, gate::PORT);
+        let range = parse_subnet(within).ok_or("--within is no private IPv4 range")?;
+        let member =
+            move |ip| matches!(ip, IpAddr::V4(v4) if u32::from(v4) & range.1 == u32::from(range.0));
+        return TcpListener::bind(addr)
+            .and_then(|l| gate::listen(l, member, std::io::stdin(), std::io::stdout()))
+            .map_err(|e| format!("{addr}: {e}"));
+    }
+    if to.is_some() || connect.is_some() {
+        let (Some(within), Some(to), Some(at), None, true, false) =
+            (within, to, connect, port, entries.is_empty(), check)
+        else {
+            return Err("a connection takes --within, --to and --connect only".into());
+        };
+        let target = connect::target(within, own_address(within)?, to, at)?;
+        let mut out = std::io::stdout();
+        return connect::carry(target, std::io::stdin(), &mut out, connect::AFTER_INPUT);
     }
     let (Some(within), Some(port)) = (within, port) else {
         return Err("--within and --port are required".into());
@@ -331,6 +366,17 @@ mod tests {
             "--within 172.20.0.0/16 --port 3128 --allow 169.254.169.254:80",
             "--within 172.20.0.0/16 --port 3128 --allow *:443",
             "--listen 0.0.0.0",
+            "--within 172.20.0.0/16 --connect 3000",
+            "--within 172.20.0.0/16 --to 172.20.0.3",
+            "--within 8.8.8.0/24 --to 8.8.8.8 --connect 53",
+            "--within 172.20.0.0/16 --to 172.20.0.3 --connect 80 --port 3128",
+            "--within 172.20.0.0/16 --to 172.20.0.3 --connect 80 --check",
+            "--relay",
+            "--within 8.8.8.0/24 --relay",
+            "--within 172.20.0.0/16 --relay --port 3129",
+            "--within 172.20.0.0/16 --relay --allow crates.io:443",
+            "--within 172.20.0.0/16 --relay --check",
+            "--within 172.20.0.0/16 --to 172.20.0.3 --connect 80 --allow crates.io:443",
         ] {
             assert!(run(bad).is_err(), "{bad}");
         }

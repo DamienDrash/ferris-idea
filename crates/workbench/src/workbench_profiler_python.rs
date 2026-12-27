@@ -63,7 +63,7 @@ impl WorkbenchView {
         }
         let view = self.ensure_profiler(window, cx);
         self.show_profiler = true;
-        window.focus(&view.read(cx).focus());
+        window.focus(&view.read(cx).focus(), cx);
         cx.notify();
     }
 
@@ -83,7 +83,7 @@ impl WorkbenchView {
     pub fn profile_attach_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let view = self.ensure_profiler(window, cx);
         self.show_profiler = true;
-        window.focus(&view.read(cx).focus());
+        window.focus(&view.read(cx).focus(), cx);
         let task = cx
             .background_executor()
             .spawn(async move { ferris_idea_profiler::processes() });
@@ -171,7 +171,7 @@ impl WorkbenchView {
         };
         let view = self.ensure_profiler(window, cx);
         self.show_profiler = true;
-        window.focus(&view.read(cx).focus());
+        window.focus(&view.read(cx).focus(), cx);
         if self.profiling {
             self.status = Some("A profile is already being recorded".into());
             cx.notify();
@@ -227,7 +227,7 @@ impl WorkbenchView {
         view.update(cx, |v, cx| v.loading(cx));
         self.refresh_python(cx);
         self.show_python = true;
-        window.focus(&view.read(cx).focus());
+        window.focus(&view.read(cx).focus(), cx);
         cx.notify();
     }
 
@@ -328,7 +328,12 @@ impl WorkbenchView {
         let paths: Vec<String> = env.interpreters.iter().map(|i| i.path.clone()).collect();
         items.push("  Automatic choice".into());
         items.push("  New virtual environment in .venv".into());
-        let view = cx.new(|cx| crate::ChoiceView::new("Python Interpreter".into(), items, cx));
+        let view = cx.new(|cx| {
+            crate::ChoiceView::new("Python Interpreter".into(), items, cx).with_effects(&[
+                crate::semantics::Effect::Write,
+                crate::semantics::Effect::Run,
+            ])
+        });
         self._python_popup_events = Some(cx.subscribe_in(
             &view,
             window,
@@ -346,7 +351,7 @@ impl WorkbenchView {
             },
         ));
         let focus = view.read(cx).focus();
-        window.focus(&focus);
+        window.focus(&focus, cx);
         self.close_on_focus_out(Popup::Python, &view, &focus, window, cx);
         self.python_popup = Some(view);
         cx.notify();

@@ -1,6 +1,9 @@
 # SPEC-0042: Language server registry
 
-- **Version:** 30 · **Date:** 2026-12-22 (v30: which servers start in safe mode is SPEC-0278 v7
+- **Version:** 32 · **Date:** 2026-12-26 (v32: a server hears that a file was saved, and one that
+  hands out problems on request is asked while the user types, behaviours 50 and 51, AK-57 to AK-60;
+  rust-analyzer's type errors never reached the window); 2026-12-23 (v31: file URIs on Windows, behaviour 49, AK-56, for M21.1);
+  2026-12-22 (v30: which servers start in safe mode is SPEC-0278 v7
   behaviour 9; jdtls and rust-analyzer no longer do, behaviours 17 and 17a); 2026-12-09 (v29: bash-language-server gets the opened texts again
   only after its background read of the saved files has ended, which its log says and its
   diagnostics do not, behaviour 34, AK-34; found by the server CI, where completion after a
@@ -397,7 +400,8 @@ one — instead of failing with "command not found" in the middle of a feature.
     ended — a progress whose token starts with `rust-analyzer/flycheck` — waiting at most the
     request's time limit. When no check has begun within 3 seconds after the server said it was
     ready (the check is turned off in the project), the diagnostics published so far are the answer. The editor is unchanged:
-    it shows every publication as it comes. [OSS, STD]
+    it shows every publication as it comes. (v32: the check runs again after every save,
+    behaviour 50; the editor also shows the problems asked for, behaviour 51.) [OSS, STD]
 28. **A class or an id leads to its rules (v17, OBS-0039 W1):** in an HTML file (`.html`, `.htm`),
     Go to Declaration (SPEC-0071) and the MCP tool `find_symbol_locations` with kind `definition`
     answer from Ferris IDEA's own syntax trees when the caret stands in, directly before or directly
@@ -605,6 +609,7 @@ one — instead of failing with "command not found" in the middle of a feature.
     so `code_actions` on `helper(2)` without its import missed "Add import from "./util"" in one
     of four calls (OBS-0072). [OSS (typescript-language-server, Apache-2.0: one list per check
     kind, published 50 ms after the last change), STD (LSP `textDocument/publishDiagnostics`)]
+    (v32: this is about a question's answer; the editor takes every list, behaviour 51.)
 42. **What Ferris IDEA wrote reaches the servers at once (v24):** when Ferris IDEA itself writes files
     on disk that no editor holds — a rename, code action or other refactoring, `undo_refactoring`
     or `redo_refactoring` over MCP, also through `ferris-idea mcp` and `ferris-idea call`, where no
@@ -684,6 +689,42 @@ one — instead of failing with "command not found" in the middle of a feature.
     opaque); it reads only. [STD: CSS Color Level 4, LSP `textDocument/documentColor` (its shape
     of answer); OBS-0097 HC3: the reference shows a square in the gutter beside `color: red` and
     `color: blue`; ADR-0008]
+49. **File URIs on Windows (v31):** `C:\a b` is sent as `file:///C%3A/a%20b` and `\\server\share` as
+    `file://server/share`, with or without the prefix `\\?\` of a resolved path. A URI from a server
+    becomes the resolved form of the path (`\\?\C:\a b`), which the project folder has too, whether
+    the server writes the drive as `C:`, `c:` or `c%3A`; diagnostics are matched to the file the same
+    way. Before v31 the whole Windows path was one percent-encoded name and no server knew the file.
+    On other systems nothing changes. [STD: RFC 8089]
+50. **A saved file is told as saved (v32):** when a file that is open on a running server changed on
+    disk (behaviours 20 and 42: a save in the window, on the host of a remote project, by an agent),
+    the server gets `textDocument/didSave` after `workspace/didChangeWatchedFiles`, provided it
+    announced `textDocumentSync.save`; with the text when it asks for it (`includeText`). The client
+    announces `synchronization.didSave`. rust-analyzer runs `cargo check` only then, so before v32
+    what the compiler says appeared for the state at the start and never again. In safe mode
+    (SPEC-0278) no save is told, because servers start checks on it. [STD (LSP
+    `textDocument/didSave`), GEN (measured with rust-analyzer 1.99.1: watched files alone start no
+    check)]
+51. **The editor shows the newest problems, however late (v32):** the editor and the Problems window
+    show, for the text the server has, the list published last together with the list the server
+    hands out on request.
+    a. A server that announces `diagnosticProvider` is asked with `textDocument/diagnostic` for its
+       open files, once no text was sent for 300 ms, and again after a save, a change on disk and
+       when it says it has loaded the project. rust-analyzer publishes only syntax errors while the
+       user types and hands out unknown modules and wrong types only this way. Nothing waits for
+       this answer: published lists are shown at once as before, and questions (behaviours 27, 36,
+       41, 43) are answered as before.
+    b. An answer for a text that has changed since is dropped, and the question asked again for the
+       new one.
+    c. A problem in both lists (same start and severity, and same code or message) is shown once, as
+       published.
+    d. A published list that names an older version of the document than the server was last sent
+       adds nothing; it only removes problems it no longer contains. A list without a version counts
+       as one for the current text.
+    e. The window no longer asks a question for a file's diagnostics when it opens or saves the
+       file (SPEC-0070 behaviour 1) while the pool runs: the answer, one list of several, replaced
+       newer problems that were already shown.
+    [STD (LSP 3.17 `textDocument/diagnostic`, `PublishDiagnosticsParams.version`), GEN (measured
+    with rust-analyzer 1.99.1)]
 
 ## Acceptance criteria
 - **AK-1** With a crafted `PATH`: the first available candidate wins over later ones; a missing program is
@@ -972,6 +1013,19 @@ one — instead of failing with "command not found" in the middle of a feature.
   jar below the Maven repository; a missing jar, `$USER_HOME$` and a jar outside the project are
   left out; without the repository its jar is left out; in safe mode jdtls does not start (v30);
   with a `pom.xml` no libraries.
+- **AK-56 (v31, behaviour 49)** Unit tests `file_uris::tests`, with the rules of Windows on every
+  system: drive, network and resolved paths to URIs and back; the spellings of one file give one path
+  and one URI; paths of Unix as before, with a backslash as part of a name.
+- **AK-57 (v32, behaviour 51)** A scripted server publishes an empty list and a minute later the
+  errors of the same text: they reach `pool::diagnostics_since`; a list for an older version adds
+  nothing and removes what it no longer has.
+- **AK-58 (v32, behaviours 50, 51)** A scripted server that publishes only empty lists is asked for
+  the problems of the newest text once, an answer for an older text is not shown; a changed open file
+  is told as saved, not in safe mode and not to a server that did not ask for it.
+- **AK-59 (v32, behaviours 50, 51)** With the real rust-analyzer, a wrong return type and a missing
+  module are reported while the text is unsaved, and by the compiler after the save.
+- **AK-60 (v32, behaviour 51)** In a window, errors published long after an empty list for the same
+  text stand in the editor and in the Problems window; a fixed text clears them.
 
 ## Out of scope
 Installing servers automatically, per-project server settings, servers over TCP, version checks;

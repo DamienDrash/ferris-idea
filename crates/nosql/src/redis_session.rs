@@ -33,6 +33,9 @@ pub struct KeyValue {
     pub kind: String,
     /// Remaining TTL in seconds.
     pub ttl: Option<i64>,
+    /// When the key expires (milliseconds since 1970); `None` without TTL and on servers before
+    /// Redis 7.
+    pub expires_at: Option<i64>,
     /// Total length (`STRLEN`, `HLEN`, `LLEN`, `SCARD`, `ZCARD`, `XLEN`).
     pub total: u64,
     /// What was read (bounded).
@@ -40,6 +43,34 @@ pub struct KeyValue {
 }
 
 impl KeyValue {
+    /// The state "there is no such key", from which a new key is written.
+    pub fn absent(key: &[u8]) -> Self {
+        Self {
+            key: key.to_vec(),
+            kind: "none".into(),
+            ttl: None,
+            expires_at: None,
+            total: 0,
+            data: ValueData::None,
+        }
+    }
+
+    /// Whether the key exists.
+    pub fn exists(&self) -> bool {
+        self.kind != "none"
+    }
+
+    /// Whether type and value are the same, as far as they were read, and the number of elements.
+    fn same_value(&self, other: &Self) -> bool {
+        (&self.kind, self.total, &self.data) == (&other.kind, other.total, &other.data)
+    }
+
+    /// Whether the lifetime is the same: none, or ending at the same moment (before Redis 7 only
+    /// whether there is one).
+    fn same_lifetime(&self, other: &Self) -> bool {
+        (self.ttl.is_some(), self.expires_at) == (other.ttl.is_some(), other.expires_at)
+    }
+
     /// How many elements (or bytes for strings) are shown.
     pub fn shown(&self) -> u64 {
         match &self.data {
@@ -85,6 +116,9 @@ pub struct RedisSession {
 }
 
 fn io_error(e: redis::RedisError) -> StoreError {
+    if e.is_io_error() || e.is_timeout() || e.is_connection_dropped() {
+        return StoreError::Lost { write: false };
+    }
     StoreError::Server {
         code: e.code().map(str::to_owned),
         message: e.to_string(),
@@ -321,6 +355,15 @@ impl RedisSession {
             String::from_utf8_lossy(&bytes(&self.query(&[b"TYPE", key]).await?)).into_owned();
         let pttl = int(&self.query(&[b"PTTL", key]).await?);
         let ttl = (pttl >= 0).then(|| (pttl + 999) / 1000);
+        // `PEXPIRETIME` came with Redis 7; an older server answers with an error.
+        let expires_at = match ttl {
+            Some(_) => match self.raw(&[b"PEXPIRETIME".to_vec(), key.to_vec()]).await {
+                Ok(at) => Some(int(&at)).filter(|at| *at >= 0),
+                Err(e) if e.is_io_error() || e.is_connection_dropped() => return Err(io_error(e)),
+                Err(_) => None,
+            },
+            None => None,
+        };
         let limit = (ELEMENT_LIMIT - 1).to_string();
         let (total, data) = match kind.as_str() {
             "string" => {
@@ -397,10 +440,7 @@ impl RedisSession {
                 let v = self
                     .query(&[b"ZRANGE", key, b"0", limit.as_bytes(), b"WITHSCORES"])
                     .await?;
-                let scored = pairs(v)
-                    .into_iter()
-                    .map(|(m, s)| (m, String::from_utf8_lossy(&s).parse().unwrap_or(f64::NAN)))
-                    .collect();
+                let scored = pairs(v).into_iter().map(|(m, s)| (m, score(&s))).collect();
                 (len, ValueData::Scored(scored))
             }
             "stream" => {
@@ -428,6 +468,7 @@ impl RedisSession {
             key: key.to_vec(),
             kind,
             ttl,
+            expires_at,
             total,
             data,
         })
@@ -484,7 +525,11 @@ impl RedisSession {
             let reply = match self.raw(&args).await {
                 Ok(v) => Reply::from(v),
                 Err(e) if e.is_io_error() || e.is_timeout() || e.is_connection_dropped() => {
-                    return Err(io_error(e));
+                    let lost = io_error(e);
+                    return Err(match classify_redis(&args).is_read() {
+                        true => lost,
+                        false => lost.of_write(),
+                    });
                 }
                 Err(e) => Reply::Error(match (e.code(), e.detail()) {
                     (Some(c), Some(d)) => format!("{c} {d}"),
@@ -508,14 +553,77 @@ impl RedisSession {
         Ok(out)
     }
 
-    /// Applies an edit (behaviour 4); a rename onto an existing key is refused.
+    /// Applies an edit (behaviour 4) to a key as it was `seen`: the key is watched, compared with
+    /// `seen`, and the command runs in a transaction that the server drops when anybody touched the
+    /// key in between. Nothing is written when the key is not what was seen, and a rename onto an
+    /// existing key is refused.
     pub async fn apply(
         &mut self,
         edit: &RedisEdit,
+        seen: &KeyValue,
         rights: Option<&BTreeSet<Permission>>,
     ) -> Result<Reply, StoreError> {
         check_class(&self.profile, Class::ModifyData, rights, &edit.preview())?;
-        let reply: Reply = self.raw(&edit.args()).await.map_err(io_error)?.into();
+        if seen.key != edit.key() {
+            return Err(StoreError::Edit("the edit names another key".into()));
+        }
+        if !seen.exists() && !edit.creates() {
+            return Err(StoreError::Edit("the key does not exist".into()));
+        }
+        if matches!(edit, RedisEdit::SetString { .. })
+            && seen.kind == "string"
+            && seen.shown() < seen.total
+        {
+            return Err(StoreError::Edit(format!(
+                "only {} of {} bytes were read; the value cannot be set as a whole",
+                seen.shown(),
+                seen.total
+            )));
+        }
+        if let RedisEdit::ListRemove {
+            index, value, mark, ..
+        } = edit
+        {
+            // Another element than the seen one must never carry the mark.
+            let marks = match &seen.data {
+                ValueData::Items(items) => {
+                    items.get(*index) == Some(value) && !items[..*index].contains(mark)
+                }
+                _ => false,
+            };
+            if !marks {
+                return Err(StoreError::Edit(
+                    "the edit names another element than the one that was read".into(),
+                ));
+            }
+        }
+        self.query(&[b"WATCH", edit.key()]).await?;
+        match self.is_as_seen(edit, seen).await {
+            Ok(true) => {}
+            other => {
+                // Left watched, the key would only make a later edit fail.
+                let _ = self.query(&[b"UNWATCH"]).await;
+                return Err(other.err().unwrap_or_else(changed));
+            }
+        }
+        let mut transaction = redis::pipe();
+        transaction.atomic();
+        for command in edit.commands() {
+            let mut args = command.into_iter();
+            transaction.cmd(&String::from_utf8_lossy(&args.next().unwrap_or_default()));
+            for a in args {
+                transaction.arg(a);
+            }
+        }
+        let reply: Value = transaction
+            .query_async(&mut self.conn)
+            .await
+            .map_err(|e| io_error(e).of_write())?;
+        // `EXEC` answers nil when the watched key was touched.
+        let reply: Reply = match reply {
+            Value::Array(replies) => replies.into_iter().last().unwrap_or(Value::Nil).into(),
+            _ => return Err(changed()),
+        };
         if let RedisEdit::Rename { to, .. } = edit
             && reply == Reply::Int(0)
         {
@@ -526,6 +634,66 @@ impl RedisSession {
         }
         Ok(reply)
     }
+
+    /// Whether what `edit` changes is still what was `seen`. An edit of one field, member or score
+    /// compares only that one; adding compares only the type, since it overwrites nothing; every
+    /// other edit compares the whole value as far as it was read.
+    async fn is_as_seen(&mut self, edit: &RedisEdit, seen: &KeyValue) -> Result<bool, StoreError> {
+        let key = edit.key();
+        let kind = bytes(&self.query(&[b"TYPE", key]).await?);
+        if kind != seen.kind.as_bytes() {
+            return Ok(false);
+        }
+        if !seen.exists() {
+            return Ok(true);
+        }
+        Ok(match edit {
+            RedisEdit::ListAppend { .. } | RedisEdit::SetAdd { .. } => true,
+            RedisEdit::HashSet { field, .. } | RedisEdit::HashRemove { field, .. } => {
+                let now = self.query(&[b"HGET", key, field]).await?;
+                let old = match &seen.data {
+                    ValueData::Pairs(p) => p.iter().find(|(f, _)| f == field).map(|(_, v)| v),
+                    _ => None,
+                };
+                found(&now).as_ref() == old
+            }
+            RedisEdit::SetRemove { member, .. } => {
+                int(&self.query(&[b"SISMEMBER", key, member]).await?) == 1
+            }
+            RedisEdit::ZsetAdd { member, .. } | RedisEdit::ZsetRemove { member, .. } => {
+                let now = self.query(&[b"ZSCORE", key, member]).await?;
+                let old = match &seen.data {
+                    ValueData::Scored(s) => s.iter().find(|(m, _)| m == member).map(|(_, s)| *s),
+                    _ => None,
+                };
+                found(&now).map(|s| score(&s)) == old
+            }
+            RedisEdit::Ttl { .. } => {
+                let now = self.read(key).await?;
+                now.same_value(seen) && now.same_lifetime(seen)
+            }
+            RedisEdit::SetString { .. }
+            | RedisEdit::Rename { .. }
+            | RedisEdit::Delete { .. }
+            | RedisEdit::ListSet { .. }
+            | RedisEdit::ListRemove { .. } => self.read(key).await?.same_value(seen),
+        })
+    }
+}
+
+fn changed() -> StoreError {
+    StoreError::Edit(
+        "the key changed since it was read (or expired or was deleted); nothing was written".into(),
+    )
+}
+
+/// The bytes of a reply, `None` for nil.
+fn found(v: &Value) -> Option<Vec<u8>> {
+    (*v != Value::Nil).then(|| bytes(v))
+}
+
+fn score(text: &[u8]) -> f64 {
+    String::from_utf8_lossy(text).parse().unwrap_or(f64::NAN)
 }
 
 /// `INFO keyspace` → (database, keys).
@@ -550,6 +718,18 @@ fn parse_keyspace(text: &str) -> Vec<(u8, u64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SPEC-0310 v10 AK-21.
+    #[test]
+    fn a_lost_connection_is_told_in_a_plain_sentence() {
+        let broken = || {
+            let io = std::io::Error::from(std::io::ErrorKind::BrokenPipe);
+            io_error(redis::RedisError::from(io))
+        };
+        assert!(matches!(broken(), StoreError::Lost { write: false }));
+        let text = broken().of_write().to_string();
+        assert!(text.contains("may or may not have been made"), "{text}");
+    }
 
     #[test]
     fn keyspace_lines() {

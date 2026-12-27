@@ -1,7 +1,25 @@
 # SPEC-0353: Internal vault for agents, phase 1
 
-- **Version:** 10 · **Date:** 2026-12-14 (v10 2026-12-14, v9.1 2026-12-13, v9 2026-12-10, v8 2026-12-10, v7 2026-12-10, v6 2026-12-10, v5
+- **Version:** 13 · **Date:** 2026-12-25 (v13 2026-12-25, v12 2026-12-25, v11 2026-12-24, v10 2026-12-14, v9.1 2026-12-13, v9 2026-12-10, v8 2026-12-10, v7 2026-12-10, v6 2026-12-10, v5
   2026-12-09, v4 2026-12-09, v3 2026-12-09, v2 2026-12-04, v1 2026-11-18)
+- **Changes in v13:** the private local channel of Windows is lifted out of the refusal: AK-17's tests
+  have passed on a real Windows 11, so Git, SSH and KeePassXC take a vault value there (behaviours
+  12g, 12h and 16b step 1, AK-17). The OpenSSH client that comes with Windows 11 knows no post-quantum
+  key exchange, so for a vault key Ferris IDEA first looks for Win32-OpenSSH in the program folder. The
+  folders come from Windows itself, not from an environment variable, and a client that anybody but the
+  administrators can change is not started. Without a client that fits, SSH with a vault key is refused
+  before anybody is asked, with the reason and what to install; the window shows that too (behaviour 12h
+  step 3). Named is a fault of KeePassXC up to 2.8.0 with entries that have no URL (behaviour 16b step 5).
+- **Changes in v12** (review of v11): the SSH relay signs only a login with its key, on every system,
+  and on Windows only for the Git command and what it starts; the key on Windows stays in one place
+  of memory until it is wiped; Git asks the OpenSSH client it starts for its key exchanges and gives
+  it no configuration file there; on the other systems the limit is named that key files of
+  `~/.ssh/config` may be offered after the vault's key (behaviours 12f and 12h, AK-14, AK-17, T-W4).
+- **Changes in v11:** the private local channel on Windows (ROADMAP M21.2, the Project Owner's
+  decision D-6): a named pipe only the user can open for the Git helper, an SSH relay that signs
+  once itself, and KeePassXC's pipe as a source (behaviours 12h and 16b step 1, AK-17, D12, threat
+  model T-W1 to T-W4). Behaviour 12g's refusal stays on Windows until the tests of AK-17 have passed
+  on a real Windows.
 - **Changes in v10:** KeePassXC becomes the second read-only password manager source, through
   its browser-integration protocol (a local socket of the running KeePassXC, messages sealed with
   NaCl `crypto_box`): the person unlocks KeePassXC, names the association and allows the entry in
@@ -11,7 +29,7 @@
   its environment (behaviour 16c, open point).
 - **Changes in v9.1:** the single-purpose paste field of the D10 exception moves from SPEC-0368
   v2.4's card into its v2.5 Connect the Claude Agent sheet, without the Name field (the entry is
-  named "Claude Agent sign-in token"); nothing else changes.
+  named `claude-agent-sign-in-token`); nothing else changes.
 - **Changes in v9:** an agent can propose an entry of the user's password manager as a read-only
   reference (`vault_reference`, 1Password first), stored only after the person confirms it in
   the window: the vault keeps only the reference, the value is
@@ -257,23 +275,73 @@ listed under "Out of scope".
       never in a file, an argument or an environment variable;
     - listens on a socket of a second private folder (0700) as a **relay**: it passes on to the
       agent the list of keys, the host binding extension and **one** signature request of the Git
-      command; a second signature, adding, removing or locking keys and every other request get a
+      command. It signs only a login (v12): SSH's user authentication request for the service
+      `ssh-connection` with this key, plain or bound to the host's key; asking for anything else (a
+      file, a commit) is refused and uses nothing up. A second signature, adding, removing or locking keys and every other request get a
       failure answer;
     - starts that one Git command with its shared `ssh` options (strict host keys, the
       post-quantum key exchange, SPEC-0055) plus `IdentityAgent=<relay>`, `IdentitiesOnly=yes` and
-      `IdentityFile=<the public key in the relay's folder>`, so neither the user's own agent nor
-      another key is offered;
+      `IdentityFile=<the public key in the relay's folder>`, so the user's own agent is not asked
+      and the vault's key is offered first. Limit (v12): key files that `~/.ssh/config` names with
+      `IdentityFile` for the host are still tried after it if the host refuses it, since `ssh` adds
+      them to the one on its command line; the question to the person says so. Windows reads no
+      configuration file (behaviour 12h);
     - ends the relay and the agent and removes both folders when Git exits.
     The result's `vault` says `given` once the one signature was made, else `not asked` or why it
     was refused. The audit, the redaction of the value and the window's question are those of
     behaviours 17, 20 and 9. [GEN, ADR-0033 D2 form 2, D5]
 
 12g. **Systems without a private local channel (v7).** Where neither the helper's socket nor the
-    relay can be private to the user (Windows until the named pipes of ADR-0036 phase W2, ROADMAP
-    M21.2), every Git URL with `vault` is refused with that reason **before** the vault is asked,
+    relay can be private to the user (no system Ferris IDEA is built for since v13; Windows until
+    then), every Git URL with `vault` is refused with that reason **before** the vault is asked,
     in a dry run too, and the window's Git actions offer no entry; the person is never asked for a
     use that cannot happen. No weaker channel (a TCP port on the own machine) is used. [rule 12;
     the Project Owner's decision D-6 of 2026-12-10]
+
+12h. **Windows (v11, in use since v13).** Git, SSH and KeePassXC take a vault value over the named
+    pipe below. AK-17's tests passed on Windows 11 on 2026-12-25, at commit 1766b823d; until then one
+    constant kept all three behind the refusal of behaviour 12g. No setting and no environment
+    variable switches the channel or its checks.
+    1. **Channel.** A named pipe of this machine with a random name of 128 bits. Its access list has
+       one entry, the current user, from the moment it is made, and inherits nothing; it takes no
+       client of another machine; making it fails if the name exists already; there is always one
+       free end, so nobody else can take the name. The server refuses a client that does not run as
+       the current user; the client refuses a pipe that does not belong to the current user, before
+       it sends anything, and does not let the server act in its name. Every wait has a limit. A
+       pipe that cannot be made this way refuses the use; there is no other channel.
+    2. **Git helper.** As behaviour 12c, with the pipe in place of the socket. The environment of
+       the Git command names the pipe without a path, and the helper refuses a name with a path
+       separator, so the token never goes to another machine.
+    3. **SSH keys.** As behaviour 12f with one difference: no `ssh-agent` is started. The one of
+       Windows is a service for all sessions that keeps its keys on disk. The relay holds the key in
+       memory, answers the list of keys with that one key and makes **one** signature itself; every
+       other request, extensions included, gets a failure answer. It answers only the Git command
+       and the programs that command starts (v12): Ferris IDEA puts Git into a job object right
+       after its start, and the relay looks up which process is at the other end of the pipe; Git is
+       ended if that fails, and a program outside gets no answer and uses nothing up. The key is gone from memory after
+       300 seconds or when Git exits, whichever is first. It takes an Ed25519 key in the OpenSSH
+       format without a passphrase; another kind is refused with that reason and Git is not started.
+       **Client (v13).** The `ssh` inside Git for Windows opens no named pipe, so Git runs the first of
+       these that fits, and never one from `PATH`: `OpenSSH\ssh.exe` in the program folder, where
+       Win32-OpenSSH installs itself, then `OpenSSH\ssh.exe` in the system folder, which comes with
+       Windows. Both folders are asked of Windows (the known folder call); no environment variable and
+       no setting takes part, since a project or the program that started Ferris IDEA could set one. A
+       client fits if
+       - the folder above, its `OpenSSH` folder and everything directly in that (`ssh.exe` loads its
+         libraries from there) belong to SYSTEM, the administrators or TrustedInstaller, give nobody
+         else a right beyond reading and running, and are no links. An entry of an unknown kind or a
+         missing access list counts as a no, and such a client is not started, not even to ask it;
+       - it offers a post-quantum key exchange that ADR-0025 section 1a allows. It is asked itself
+         (v12), once while Ferris IDEA runs. The client of Windows 11 (9.5p2, seen on 2026-12-25) knows
+         none; Win32-OpenSSH 10.4 does.
+       If none fits, an SSH address with `vault` is refused **before** the vault or the person is asked,
+       in a dry run of `clone_repository` too. The refusal names each place with its reason and what to
+       install. In the window an entry that would fit asks nothing; the action runs without the vault
+       and the status line says why. The classical key exchanges are never a way out.
+       The client gets `-F none`: no other key is offered, and it connects to the host of the URL
+       itself, so an alias, user, port or jump host of `~/.ssh/config` does not work with a vault key
+       there.
+    [ADR-0036 rule 3.3, ADR-0033 D2 form 2, rule 12]
 
 12a. **Hosted agent's environment (v2).** The agent host's `env_from_vault` (SPEC-0348 v5
     behaviour 43) is a `process-env` use per handle and start, with the destination "agent `<id>`
@@ -327,8 +395,9 @@ listed under "Out of scope".
        in `$XDG_RUNTIME_DIR/app/org.keepassxc.KeePassXC/`, else in `$XDG_RUNTIME_DIR`. It is
        taken only if it is a socket owned by the owner of the home folder, in a folder of that
        user that neither group nor others may write; otherwise the use is refused before
-       anything is sent. Windows (a named pipe) comes with the Windows port (ROADMAP M21.2) and
-       is refused with that reason until then. No switch points the vault at another socket
+       anything is sent. On Windows (v11) it is the named pipe
+       `org.keepassxc.KeePassXC.BrowserServer_<USERNAME>` of this machine, taken only if it belongs
+       to the current user. No switch points the vault at another socket
        outside the crate's own tests.
     2. **Keys.** Each use makes a new X25519 key pair and a new random client ID, exchanges public
        keys (`change-public-keys`) and seals every further message with `crypto_box` under a new
@@ -363,6 +432,10 @@ listed under "Out of scope".
        allowed it before. Exactly one entry with that UUID must come back; the named field is the
        value for that one use, checked against behaviour 2, registered for redaction (behaviour 17)
        and never stored. The decrypted answer is wiped from memory after the use.
+       **Limit (v13):** KeePassXC 2.7.0 to 2.8.0 crashes on every system when an entry that has no URL
+       is read by its UUID (its public issue 13865; a fix is planned for 2.8.1), after the person allowed
+       it. The use is then refused after the 120 seconds of step 6. Until then the entry needs a URL in
+       KeePassXC; any will do, it takes no part in the check of the scope.
     6. The whole conversation, the person's answers in KeePassXC included, has 120 seconds; at
        most 4 MiB are read. A missing socket, a denied association or entry, a missing entry or a
        value out of bounds refuses the use with the reason and records `refused`; KeePassXC's own
@@ -490,8 +563,8 @@ listed under "Out of scope".
   it denies (behaviours 8, 9, 12e, 20).
 
 - **AK-14** (v7) Given a private key made for the test, when an SSH session starts with it,
-  then the relay lists exactly that key, refuses to remove keys, makes the first signature and
-  refuses a second, no file of its folders holds the private key, the folder has mode 0700 and
+  then the relay lists exactly that key, refuses to remove keys and to sign a file, lets OpenSSH log
+  in once and refuses a second login, no file of its folders holds the private key, the folder has mode 0700 and
   is gone afterwards; a key with a passphrase and a value that is no key are refused; SSH URLs
   name `host:port` (default 22) and other transports are no SSH remote; the vault key's options
   follow Git's shared `ssh` command, each quoted; through MCP an SSH remote or address outside the
@@ -508,6 +581,21 @@ listed under "Out of scope".
   four is ever sent; a socket in a folder others may write to and a missing socket are refused;
   the box matches NaCl's own test vector byte for byte and refuses a changed or truncated box, a
   wrong nonce or key and a low-order public key (behaviour 16b).
+- **AK-17** (v11) Given a private Ed25519 key made for the test, when the relay that signs itself
+  starts with it, then `ssh-add` lists exactly that key, `ssh` logs in to a `sshd` with it once, and a
+  second login, a signature of anything but a login with this key, removing keys and an extension
+  are refused, no file of its folder
+  holds the private key, and after the key's time it signs nothing; an RSA key, a key with a
+  passphrase and a damaged key are refused with the reason. These run on every system. Given Windows,
+  then the pipe has the owner-only list, is made only once per name, ends its waits at their limit and
+  keeps an answer after the server's end; the relay answers nobody before Git runs and nobody outside
+  its job; the Git session answers once for its token and remote over
+  it; a name with a path separator is refused; and Git takes a vault value for HTTPS and SSH addresses, as
+  on macOS and Linux (v13). Given an OpenSSH client in the program folder and the one of Windows, then
+  the first that only administrators can change and that offers a post-quantum key exchange is taken;
+  one the user can change is refused without being started, changed environment variables move neither
+  folder, and without a client that fits the use is refused before anybody is asked, with what to install
+  (v13; behaviours 12g, 12h, 16b step 1).
 - **AK-15** (v9) Given a stand-in for 1Password's program, when an agent proposes a reference,
   then the window asks, naming the manager and the reference, and without the person's
   confirmation nothing is stored; once confirmed, adding it runs nothing and stores no value, the entry is not `seen_by_agent` and lists its
@@ -523,7 +611,7 @@ listed under "Out of scope".
 - **A separate vault process** (ADR-0033 D8): the vault runs in the IDE process in this phase; the
   value is in its memory during a use.
 - **Local forwarder** (ADR-0033 D2 form 3): next phase. Of form 2 (v4 to v7): Windows
-  (behaviour 12g) comes with ADR-0036 phase W2; the window does not offer a choice between several
+  (behaviour 12h) takes Ed25519 keys only (RSA and ECDSA keys come later); the window does not offer a choice between several
   fitting entries (v6); a key with a passphrase and generating SSH keys inside the vault come
   later (v7). The HTTP
   client's body and form fields (ADR-0033 D2 form 1 names "a header or field") take no vault
@@ -531,7 +619,7 @@ listed under "Out of scope".
 - **Capture** of credentials from responses (ADR-0033 D4) and replacing a value.
 - **Password managers** other than 1Password and KeePassXC as a source (a copy mode is never
   offered): Bitwarden needs the Project Owner's decision (behaviour 16c, open point); fields of
-  KeePassXC other than password and username, and KeePassXC on Windows (M21.2), come later; the
+  KeePassXC other than password and username come later; the
   composed `crypto_box` of behaviour 16b step 2 is replaced by RustCrypto's `crypto_box` once a
   stable release on `curve25519-dalek` 5.1 or newer exists (open point); **rotation** and kept older versions (D6),
   **revocation lists** of running processes, **presence on every use** (Touch ID, polkit).
@@ -575,6 +663,24 @@ purpose:
   (`keepassxc-cli`) take the database password on their input: the person unlocks KeePassXC, names
   each association and allows each entry in KeePassXC's own windows, and each vault entry has its
   own association, where a browser extension keeps one for all sites (behaviour 16b).
+
+- **D12** (v11) On Windows the vault signs for SSH itself instead of handing the key to an agent
+  (behaviour 12h step 3): the system's agent would write the key to disk and outlive Git.
+
+## Threat model of the named pipes on Windows (v11)
+- **T-W1 A program of another user, or of another machine,** opens the pipe: the access list and the
+  check of the client's user refuse it, and remote clients are never taken.
+- **T-W2 A program makes the pipe first** to receive the token or KeePassXC's traffic: a random name
+  that must be new for our own pipes, and the owner check before anything is sent for both.
+- **T-W3 A server acts in the client's name:** the client lets it learn who it is, nothing more.
+- **T-W4 A program of the same user** can open the pipe, as it can the socket on the other systems
+  (ADR-0033 V4 limit). *Git helper:* it needs the one-time token, which is in the environment of the
+  Git command and what it starts. *SSH relay* (corrected in v12; it has no token): on Windows a
+  program outside the Git command's job gets nothing. A hook or helper that Git itself starts is
+  inside, and on macOS and Linux any program of the user can reach the relay; the first one that asks
+  gets the one signature, for one login with this key and nothing else, and Git's own login then
+  fails visibly. A program that can read or change the memory of other programs of the user is not
+  stopped.
 
 ## Threat model of the password manager sources (v10)
 Additions to ADR-0033's threat model for behaviours 16a to 16c:

@@ -6,6 +6,14 @@
 <title>Ferris IDEA</title>
 <link rel="stylesheet" href="{{client.css}}" integrity="{{client.css.integrity}}">
 <script src="{{ot.js}}" integrity="{{ot.js.integrity}}" defer></script>
+<script src="{{share.js}}" integrity="{{share.js.integrity}}" defer></script>
+<script src="{{workspace.js}}" integrity="{{workspace.js.integrity}}" defer></script>
+<script src="{{screen.js}}" integrity="{{screen.js.integrity}}" defer></script>
+<script src="{{cells.js}}" integrity="{{cells.js.integrity}}" defer></script>
+<script src="{{keys.js}}" integrity="{{keys.js.integrity}}" defer></script>
+<script src="{{terminal.js}}" integrity="{{terminal.js.integrity}}" defer></script>
+<script src="{{runs.js}}" integrity="{{runs.js.integrity}}" defer></script>
+<script src="{{agents.js}}" integrity="{{agents.js.integrity}}" defer></script>
 <script src="{{client.js}}" integrity="{{client.js.integrity}}" defer></script>
 </head>
 <body>
@@ -24,15 +32,150 @@
 <label>Name of this passkey <input id="passkey-name" type="text" autocomplete="off" maxlength="64" placeholder="Laptop"></label>
 <button type="submit">Register a passkey</button>
 </form>
+<form id="join" aria-labelledby="join-title" hidden>
+<h1 id="join-title">Join the project room</h1>
+<p>You are signed in and have no place in this project's room yet. An administrator of the room gives you a link.</p>
+<label>Room link <input id="room-link" type="password" autocomplete="off" required></label>
+<button type="submit" id="join-room">Join</button>
+<button type="button" id="join-signout">Sign out</button>
+</form>
 <div id="ide" hidden>
-<header id="bar"><span id="project"></span> <span id="room"></span> <button type="button" id="signout" hidden>Sign out</button></header>
+<header id="bar"><span id="project"></span> <span id="room"></span> <button type="button" id="space-state" aria-expanded="false" aria-controls="space" hidden></button> <button type="button" id="term-open" aria-expanded="false" aria-controls="terminal" hidden>Terminal</button> <button type="button" id="run-open" aria-expanded="false" aria-controls="runs" hidden>Run</button> <button type="button" id="agents-open" aria-expanded="false" aria-controls="agents" hidden>Agents</button> <button type="button" id="share" hidden>Share</button> <button type="button" id="signout" hidden>Sign out</button></header>
 <nav id="files" aria-label="Project"><ul id="tree" role="tree" aria-label="Project files"></ul></nav>
 <main id="editor-area" aria-label="Editor">
 <div id="tabs" role="tablist" aria-label="Open files"></div>
 <textarea id="doc" spellcheck="false" readonly aria-readonly="true" aria-roledescription="editor" aria-label="Editor"></textarea>
 </main>
-<aside id="people-area" aria-label="People"><h2>People</h2><ul id="people"></ul></aside>
+<aside id="people-area" aria-label="People"><h2>People</h2><ul id="people"></ul>
+<section id="commands-area" aria-labelledby="commands-title" hidden>
+<h2 id="commands-title">Commands</h2>
+<p id="commands-why">Commands are off on this device. You manage the room here; programs, terminals and debugging need your passkey.</p>
+<button type="button" id="allow-commands" aria-describedby="commands-why">Allow Commands on This Device</button>
+<p id="commands-error" role="alert"></p>
+</section>
+<section id="previews-area" aria-labelledby="previews-title" hidden>
+<h2 id="previews-title">Previews</h2>
+<ul id="previews"></ul>
+<form id="publish">
+<label>Port of a running program <input id="publish-port" type="text" inputmode="numeric" autocomplete="off" required></label>
+<button type="submit">Publish for me</button>
+</form>
+<p id="preview-error" role="alert"></p>
+</section></aside>
+<section id="space" aria-labelledby="space-title" hidden>
+<h2 id="space-title" tabindex="-1"></h2>
+<p id="space-about"></p>
+<p id="space-role"></p>
+<p id="space-plan"></p>
+<ul id="space-changes" aria-label="Changes since the last start"></ul>
+<p id="space-error" role="alert"></p>
+<ul id="space-notices" aria-label="Notices"></ul>
+<div class="buttons">
+<button type="button" id="space-start" hidden>Start Workspace</button>
+<button type="button" id="space-again" hidden>Check Again</button>
+<button type="button" id="space-stop" hidden>Stop…</button>
+<button type="button" id="space-hide">Hide</button>
 </div>
+<div id="space-ask" class="question" role="group" aria-label="Stop the workspace?" hidden>
+<p>Stop the workspace for everyone? Its programs end, with their output and everything installed or written outside the project. Files and unsaved text stay.</p>
+<button type="button" id="space-end">Stop Workspace</button>
+<button type="button" id="space-keep">Keep It Running</button>
+</div>
+<dl id="space-facts"></dl>
+</section>
+<section id="terminal" aria-labelledby="term-title" hidden>
+<div class="buttons">
+<h2 id="term-title" tabindex="-1">Terminal</h2>
+<div id="term-tabs" role="group" aria-label="Terminals"></div>
+<button type="button" id="term-new">New Terminal</button>
+<button type="button" id="term-hide" aria-label="Hide Terminal">Hide</button>
+<span id="term-leave">Ctrl+Shift+E leaves the terminal for the editor.</span>
+</div>
+<p id="term-error" role="alert"></p>
+<div id="term-rest"><p>No workspace runs. Terminals need one.</p><button type="button" id="term-workspace">Show Workspace</button></div>
+<p id="term-end"></p>
+<div id="term-area" hidden>
+<div id="term-drawn" aria-hidden="true"><div id="term-back"></div><div id="term-screen"></div><span id="term-cell">0000000000</span></div>
+<textarea id="term-input" tabindex="-1" aria-label="Terminal input" aria-describedby="term-leave" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" rows="1"></textarea>
+</div>
+<div id="term-text" role="region" aria-label="Text of the terminal"></div>
+</section>
+<section id="runs" aria-labelledby="run-title" hidden>
+<div class="buttons">
+<h2 id="run-title" tabindex="-1">Run</h2>
+<div id="run-tabs" role="group" aria-label="Runs"></div>
+<button type="button" id="run-hide" aria-label="Hide Run">Hide</button>
+</div>
+<p id="run-error" role="alert"></p>
+<div id="run-rest"><p>No workspace runs. The project's programs need one.</p><button type="button" id="run-workspace">Show Workspace</button></div>
+<div id="run-columns">
+<div id="run-start">
+<h3>Configurations</h3>
+<ul id="run-configs" aria-label="Run configurations"></ul>
+<p id="run-none" hidden>The project has none.</p>
+<ul id="run-problems" aria-label="Problems of the configurations"></ul>
+<button type="button" id="run-reload">Read Again</button>
+</div>
+<div id="run-shown" hidden>
+<div class="buttons"><span id="run-about"></span> <button type="button" id="run-stop">Stop</button> <button type="button" id="run-again">Run Again</button></div>
+<p id="run-cut">The beginning is gone: the page keeps 1 MiB of a run.</p>
+<div id="run-output" role="region" aria-label="Output" tabindex="0"></div>
+</div>
+</div>
+</section>
+<section id="agents" aria-labelledby="agent-title" hidden>
+<div class="buttons">
+<h2 id="agent-title" tabindex="-1">Agents</h2>
+<div id="agent-tabs" role="group" aria-label="Started agents"></div>
+<button type="button" id="agent-hide" aria-label="Hide Agents">Hide</button>
+</div>
+<p id="agent-error" role="alert"></p>
+<div id="agent-columns">
+<div id="agent-setup">
+<p id="agent-ai"></p>
+<ul id="agent-keys" aria-label="Your keys"></ul>
+<div id="agent-rest"><p>No workspace runs. An agent works beside one.</p><button type="button" id="agent-workspace">Show Workspace</button></div>
+<div id="agent-start">
+<h3>Agents of this server</h3>
+<ul id="agent-list" aria-label="Agents of this server"></ul>
+<p id="agent-none" hidden>The server has none. Its operator defines them.</p>
+<p id="agent-starting"></p>
+<button type="button" id="agent-reload">Read Again</button>
+</div>
+</div>
+<div id="agent-shown" hidden>
+<div class="buttons"><span id="agent-about"></span> <button type="button" id="agent-stop">Stop</button></div>
+<p id="agent-cut">The beginning is gone: the page keeps 2000 entries of an agent.</p>
+<div id="agent-output" role="log" aria-live="off" aria-label="What the agent says" tabindex="0"></div>
+<div id="agent-ask" role="group" aria-label="Question of the agent" hidden></div>
+<div id="agent-say"><label for="agent-text">Message to the agent</label> <textarea id="agent-text" rows="2"></textarea> <button type="button" id="agent-send" title="Ctrl+Enter or ⌘Enter">Send</button></div>
+</div>
+</div>
+</section>
+</div>
+<dialog id="share-dialog" aria-labelledby="share-title">
+<h2 id="share-title" tabindex="-1">Share Project</h2>
+<p id="share-about"></p>
+<p id="share-error" role="alert"></p>
+<button type="button" id="start-room" data-key="start" hidden>Start Room</button>
+<ul id="share-people" aria-label="People in the room"></ul>
+<section id="share-links" aria-label="Links" hidden>
+<form id="make-link">
+<label>Role <select id="link-role"><option value="viewer" selected>Viewer</option><option value="editor">Editor</option></select></label>
+<label>Works for <select id="link-time"><option value="3600">1 hour</option><option value="86400" selected>1 day</option><option value="604800">7 days</option><option value="2592000">30 days</option></select></label>
+<button type="submit">Create Link</button>
+</form>
+<div id="new-link" hidden>
+<label>New link <input id="link-text" type="text" readonly autocomplete="off"></label>
+<button type="button" id="copy-link">Copy</button>
+<p id="link-note"></p>
+</div>
+<h3>Links in force</h3>
+<p id="no-links">None.</p>
+<ul id="links"></ul>
+</section>
+<button type="button" id="share-close">Close</button>
+</dialog>
 <script type="application/json" id="keymap">{{keymap}}</script>
 <div id="live" role="status" aria-live="polite"></div>
 </body>

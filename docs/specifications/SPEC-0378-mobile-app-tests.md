@@ -123,8 +123,9 @@ readers, rotation, the app being suspended, and a full disk.
 
 ## Out of scope
 
-- **Distribution** through TestFlight and Google Play Internal Testing (ROADMAP M17.4 part (b)):
-  waits for the project owner (developer accounts, sign-in, and his release for any upload).
+- **Distribution** (ROADMAP M17.4 part (b)): iOS through TestFlight, Android as a signed APK outside
+  the store. Google Play follows in 2027 (ROADMAP M30.2, project owner, 2026-12-23). Any upload
+  needs the project owner's release.
 - Booting and shutting down simulators and emulators from the script, and running on real phones
   through the script.
 - Measuring performance or battery use.

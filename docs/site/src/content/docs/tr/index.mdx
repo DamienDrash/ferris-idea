@@ -1,12 +1,13 @@
 ---
-# translation-of: docs/site/src/content/docs/index.mdx blob: b83569916c0e405754ea1bc1c872ecfb77cdd3d7 review: needed
+# translation-of: docs/site/src/content/docs/index.mdx blob: 872e757d1ab5f51aeaa5e858a0f36d1ae9ec2cc0 review: needed
 title: Ferris IDEA belgeleri
-description: Ferris IDEA, yerleşik SQL istemcisi olan, Rust ile yazılmış yerel bir IDE; sen ve seçtiğin yapay zekâ birlikte yazılım geliştirirsiniz. Onu kur, öğren, her aracı ve her kısayolu bul.
+seoTitle: "Ferris IDEA: SQL istemcili, Rust ile açık kaynaklı IDE"
+description: "Ferris IDEA, Rust ile yazılmış açık kaynaklı bir IDE: düzenleyici, hata ayıklayıcı, Git ve SQL istemcisi tek pencerede; işlevleri MCP ile yapay zekâ ajanlarına açık."
 template: splash
 editUrl: false
 hero:
-  title: Senin IDE'n. Senin veritabanın. Senin modelin.
-  tagline: Yerleşik SQL istemcisi olan, Rust ile yazılmış yerel bir IDE; sen ve seçtiğin yapay zekâ birlikte yazılım geliştirirsiniz.
+  title: "Ferris IDEA: Rust ile yazılmış açık kaynaklı IDE"
+  tagline: Senin IDE'n. Senin veritabanın. Senin modelin. Yerleşik SQL istemcisi olan, Rust ile yazılmış yerel bir IDE; sen ve seçtiğin yapay zekâ birlikte yazılım geliştirirsiniz.
   actions:
     - text: Ferris IDEA'yı kur
       link: start/install/
@@ -21,12 +22,13 @@ hero:
 ---
 import { CardGrid, LinkCard } from '@astrojs/starlight/components';
 import Screenshot from '../../../components/Screenshot.astro';
-import hero from '../../../../../images/shot-1-hero-dark.png';
+import hero from '../../../assets/shots/java-debugger.webp';
 import tools from '../../../generated/mcp-tools.json';
 
 <Screenshot
   src={hero}
   wide
+  priority
   alt="Küçük bir Java projesi açık Ferris IDEA penceresi: solda Project ağacı, editör Warehouse.java içindeki bir kesme noktasında durmuş ve değişken değerleri kodun yanında görünüyor; altında iki yığın çerçevesi (stack frame) ve batch, ordered, item, fresh, this ve items değişkenleriyle Debug araç penceresi"
   what="Bir kesme noktasında duran Java programı, satır içi değerler ve Debug araç penceresiyle"
   how="demo projesi, Ferris IDEA Dark teması"
@@ -43,15 +45,20 @@ anadili Türkçe olan biri tarafından gözden geçirilmeleri gerekiyor. İngili
 olduklarında İngilizce sürüm geçerlidir; çevrilmemiş sayfalar İngilizce görünür.
 :::
 
+Ferris IDEA, Apache Lisansı 2.0 altındadır: ücret, hesap ve lisans denetimi yoktur. Pencere, Apple Silicon'lu macOS'ta doğrulandı; Linux paketleri ve bir Windows önizlemesi vardır.
+
 ## Nereden başlamalı
 
 <CardGrid>
   <LinkCard title="Başlarken" href="start/install/" description="macOS'a veya Linux'a kur, ya da başsız (headless) sunucuyu bir konteynerde çalıştır." />
   <LinkCard title="Bir yapay zekâ ajanı bağla" href="start/connect-an-agent/" description="Claude Code'u, Cursor'u veya başka bir MCP istemcisini bir projeye bağla ve ilk yetkiyi ver." />
+  <LinkCard title="SQL istemcisi" href="guides/databases/sql-client/" description="PostgreSQL, MySQL, MariaDB veya SQLite'a bağlan, sorgula, veriyi düzenle ve şemaları karşılaştır (İngilizce)." />
+  <LinkCard title="Kodlama ajanları için MCP sunucusu" href="guides/ai/mcp-server/" description="Bir ajanın IDE üzerinden yapabildikleri: sembolleri yeniden adlandırmak, hata ayıklamak, SQL çalıştırmak ve Git kullanmak (İngilizce)." />
   <LinkCard title="İşi panolarda planla" href="guides/planning/boards/" description="Aynı biletler liste, Kanban, Scrum, Gantt veya Eisenhower matrisi olarak (İngilizce)." />
   <LinkCard title="MCP araçları" href="reference/mcp-tools/" description={`Bir ajanın çağırabildiği ${tools.count || 'tüm'} araç, argümanları ve gerektirdikleri yetkilerle (İngilizce).`} />
   <LinkCard title="Klavye kısayolları" href="reference/keyboard-shortcuts/" description="Herhangi bir kısayolu adıyla bul, ya da eylemi bulmak için tuşlara bas (İngilizce)." />
   <LinkCard title="Bir ajanın çağrısı nasıl denetlenir" href="explanation/agent-calls/" description="Yetkiler, dry run'lar, proje güveni ve değiştiren çağrıların günlüğü (İngilizce)." />
   <LinkCard title="Maliyetler ve karşılaştırma" href="explanation/comparison/" description="Her IDE'nin lisansının ekibine maliyeti, yan yana (İngilizce)." />
   <LinkCard title="Sorular ve yanıtlar" href="faq/" description="Güvenlik, ajanlar ve modeller, çevrimdışı çalışma, maliyet ve lisans." />
+  <LinkCard title="Ferris IDEA ve diğer IDE'ler" href="explanation/other-ides/" description="IntelliJ IDEA, DataGrip, Visual Studio Code ve Zed'den farkları (İngilizce)." />
 </CardGrid>

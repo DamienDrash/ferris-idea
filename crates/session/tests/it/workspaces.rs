@@ -125,7 +125,10 @@ fn a_session_of_one_workspace_reaches_nothing_of_another() {
         );
         // The answer may repeat the path the caller wrote, nothing more about it.
         let asked = params["path"].as_str().unwrap_or_default();
-        let text = format!("{e} {}", e.hint.clone().unwrap_or_default()).replace(asked, "");
+        // It quotes the path, on Windows with each `\\` written twice.
+        let text = format!("{e} {}", e.hint.clone().unwrap_or_default())
+            .replace(&format!("{asked:?}"), "")
+            .replace(asked, "");
         assert!(
             !text.contains("alpha"),
             "{method} {params} names alpha: {text}"
@@ -156,8 +159,10 @@ fn hello_chooses_one_workspace_and_refuses_alike_what_it_may_not_open() {
     let alpha = dir.join("alpha").display().to_string();
     let by_path = open(all(&dir, &Right::ALL), json!({"project": alpha})).unwrap();
     assert_eq!(by_path["workspace"], "alpha");
-    // A path that only resolves to the folder.
-    let dotted = format!("{}/../alpha", dir.join("beta").display());
+    // A path that only resolves to the folder, as a person writes it (on Windows without `\\?\`,
+    // after which `..` is a name).
+    let beta = ferris_idea_core::verbatim::shown(&dir.join("beta"));
+    let dotted = format!("{beta}/../alpha");
     assert_eq!(
         open(all(&dir, &Right::ALL), json!({"project": dotted})).unwrap()["workspace"],
         "alpha"

@@ -31,6 +31,20 @@ use crate::{
     WorkbenchView,
 };
 
+/// The items of the main menu that this window can carry out without a project (`SPEC-0124` v23
+/// behaviour 26).
+const MENU_ACTIONS: &[&str] = &[
+    "OpenFile",
+    "Remote.OpenProject",
+    "ShowSettings",
+    "FerrisIDEA.SettingsPlugins",
+    "ImportSettings",
+    crate::menu_bar::EXIT,
+    "ToggleFullScreen",
+    "MinimizeCurrentWindow",
+    "ZoomCurrentWindow",
+];
+
 /// The Welcome window of this process, if it is open (behaviour 3).
 #[derive(Default)]
 struct WelcomeWindow(Option<WindowHandle<WelcomeView>>);
@@ -70,25 +84,44 @@ pub fn show(cx: &mut App) {
         }),
         window_min_size: Some(size(px(MIN_SIZE.0), px(MIN_SIZE.1))),
         app_id: Some(ferris_idea_ui::brand::APP_ID.to_owned()),
-        ..Default::default()
+        ..ferris_idea_ui::window_defaults()
     };
-    let opened = cx.open_window(options, |window, cx| {
+    let opened = cx.open_window_sync(options, |window, cx| {
         crate::x11_wake::until_first_frame(window);
         window.set_window_title(&t!("welcome-title"));
         crate::appearance::watch_os_appearance(window);
         // Closing it while no project window is open quits (behaviour 4).
-        window.on_window_should_close(cx, |_, cx| {
+        crate::window_buttons::on_should_close(window, cx, |_, cx| {
             closed_by_user(cx);
             true
         });
         let view = cx.new(WelcomeView::new);
-        window.focus(&view.read(cx).focus.clone());
+        window.focus(&view.read(cx).focus.clone(), cx);
         view
     });
     match opened {
         Ok(handle) => cx.set_global(WelcomeWindow(Some(handle))),
         Err(e) => eprintln!("error: the Welcome window could not open: {e}"),
     }
+}
+
+/// Shows the Welcome window saying that `path` could not be opened and why, for a start whose
+/// project did not open (`SPEC-0317` v27 detail 32). Whether the window is there.
+pub fn show_not_opened(path: &Path, error: &str, cx: &mut App) -> bool {
+    show(cx);
+    let note = t!(
+        "welcome-note-cannot-open",
+        path = path.display().to_string(),
+        error = error.to_owned()
+    );
+    welcome_window(cx).is_some_and(|handle| {
+        handle
+            .update(cx, |view, _, cx| {
+                view.note = Some(note);
+                cx.notify();
+            })
+            .is_ok()
+    })
 }
 
 /// Closes the Welcome window if it is open: a project window opened (behaviour 4).
@@ -115,12 +148,16 @@ const PATH_CHAR_WIDTH: f32 = 7.;
 
 /// The Welcome window's view.
 pub struct WelcomeView {
+    /// The main menu where the system has no menu bar (`SPEC-0124` v23 behaviour 26).
+    window_menu: Option<Entity<crate::window_menu::WindowMenu>>,
     /// Room for a row's path in points, from the window's width (`SPEC-0355` v4 behaviour 24).
     path_width: f32,
     section: Section,
     entries: Vec<RecentEntry>,
     rows: Vec<ProjectRow>,
     query: String,
+    /// The whole search text is selected (⌘A, Ctrl+A): the next character or ⌫ replaces it.
+    all: bool,
     /// The selected row among the shown ones.
     selected: usize,
     /// The line under the list: why something did not happen, or a clone's progress.
@@ -143,7 +180,10 @@ pub struct WelcomeView {
     refocus: bool,
     /// The window title as last set: it follows the language (`SPEC-0369` behaviour 11).
     shown_title: String,
+    /// The search field's, and the window's while no control has the keys.
     focus: FocusHandle,
+    /// The project list's: arrows, Enter and Space act on the selected project (v6).
+    list_focus: FocusHandle,
     _ssh_events: Subscription,
     _form_events: Option<Subscription>,
     _settings_events: Option<Subscription>,
@@ -172,6 +212,7 @@ impl WelcomeView {
             entries: Vec::new(),
             rows: Vec::new(),
             query: String::new(),
+            all: false,
             selected: 0,
             note: None,
             form: None,
@@ -183,14 +224,22 @@ impl WelcomeView {
             plugins: Vec::new(),
             ssh,
             refocus: false,
+            window_menu: crate::window_menu::WindowMenu::create(
+                Some(MENU_ACTIONS),
+                |v: &Self| v.settings.is_some() || v.import.is_some() || v.gear.is_some(),
+                cx,
+            ),
             shown_title: t!("welcome-title"),
             focus: cx.focus_handle(),
+            list_focus: cx.focus_handle(),
             _ssh_events: ssh_events,
             _form_events: None,
             _settings_events: None,
             _import_events: None,
         };
         view.reload(cx);
+        // What somebody else changes in the settings file (SPEC-0129 v10 behaviour 13).
+        crate::settings_outside::watch(|this: &mut Self, note, _| this.note = Some(note), cx);
         view
     }
 
@@ -429,7 +478,7 @@ impl WelcomeView {
             }
             ProjectsEvent::Close => {
                 self.form = None;
-                window.focus(&self.focus);
+                window.focus(&self.focus, cx);
             }
             ProjectsEvent::Browse | ProjectsEvent::Open(_) | ProjectsEvent::RemoteDevelopment => {}
         }
@@ -503,13 +552,28 @@ impl WelcomeView {
         }
     }
 
+    /// Carries out an item of the main menu in the window; [`MENU_ACTIONS`] lists them.
+    fn menu_action(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        match id {
+            "OpenFile" => self.browse(cx),
+            "ShowSettings" => self.open_settings(Page::Appearance, window, cx),
+            "FerrisIDEA.SettingsPlugins" => self.open_settings(Page::Plugins, window, cx),
+            "ImportSettings" => self.import_settings(cx),
+            "Remote.OpenProject" => self.set_section(Section::Ssh, cx),
+            "MinimizeCurrentWindow" => window.minimize_window(),
+            "ZoomCurrentWindow" => window.zoom_window(),
+            "ToggleFullScreen" => window.toggle_fullscreen(),
+            _ => {}
+        }
+    }
+
     /// Opens the Settings dialog on `page` over the window (behaviours 16 to 18).
     pub fn open_settings(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         let extra = ferris_idea_languages::everywhere::UNBOUND_ACTIONS.to_vec();
         let dir = self.plugins_dir.clone();
         let view = cx.new(|cx| SettingsView::with_plugins_dir(page, extra, dir, cx));
         self._settings_events = Some(cx.subscribe_in(&view, window, Self::on_settings));
-        window.focus(&view.read(cx).focus());
+        window.focus(&view.read(cx).focus(), cx);
         self.gear = None;
         self.settings = Some(view);
         cx.notify();
@@ -543,7 +607,7 @@ impl WelcomeView {
             SettingsEvent::SearchActions(_) => {}
             SettingsEvent::Close => {
                 self.settings = None;
-                window.focus(&self.focus);
+                window.focus(&self.focus, cx);
             }
             SettingsEvent::RunInTerminal(_)
             | SettingsEvent::TypeInTerminal(_)
@@ -573,7 +637,7 @@ impl WelcomeView {
         cx.spawn(async move |_, cx| {
             if let Ok(Ok(Some(paths))) = chosen.await
                 && let Some(path) = paths.into_iter().next()
-                && let Some(window) = cx.update(|cx| welcome_window(cx)).ok().flatten()
+                && let Some(window) = cx.update(|cx| welcome_window(cx))
             {
                 let _ = window.update(cx, |_, window, cx| {
                     let _ = handle.update(cx, |this, cx| this.preview_import(&path, window, cx));
@@ -604,7 +668,7 @@ impl WelcomeView {
         }
         let view = cx.new(|cx| ImportPreview::new(preview, cx));
         self._import_events = Some(cx.subscribe_in(&view, window, Self::on_import));
-        window.focus(&view.read(cx).focus());
+        window.focus(&view.read(cx).focus(), cx);
         self.import = Some(view);
         cx.notify();
     }
@@ -630,7 +694,7 @@ impl WelcomeView {
                         Ok(written) => {
                             crate::keymaps::load(cx);
                             crate::appearance::apply_saved_theme(cx);
-                            crate::appearance::apply_saved_settings(cx);
+                            crate::settings_outside::take_import(cx);
                             cx.refresh_windows();
                             t!(
                                 "welcome-note-imported",
@@ -647,7 +711,7 @@ impl WelcomeView {
             }
         }
         self.import = None;
-        window.focus(&self.focus);
+        window.focus(&self.focus, cx);
         cx.notify();
     }
 
@@ -720,6 +784,15 @@ impl WelcomeView {
         }
     }
 
+    /// Whether the section shows a search field, which then has the keys at first.
+    fn has_search(&self, cx: &App) -> bool {
+        match self.section {
+            Section::Projects => self.form.is_none(),
+            Section::Ssh => self.ssh.read(cx).stage() == crate::welcome_ssh_view::Stage::List,
+            _ => false,
+        }
+    }
+
     /// The user closed the window with ⌘W (behaviour 4).
     fn close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.remove_window();
@@ -727,13 +800,55 @@ impl WelcomeView {
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // The keys belong to Settings while it is open (SPEC-0388 behaviour 1a).
+        if let Some(view) = self.settings.clone()
+            && !view.read(cx).focus().contains_focused(window, cx)
+        {
+            view.update(cx, |v, cx| v.take_key(event, window, cx));
+            cx.stop_propagation();
+            return;
+        }
         // Keys of the form, the Settings dialog and the preview stay theirs.
-        if !self.focus.is_focused(window) {
+        let in_form = self
+            .form
+            .as_ref()
+            .is_some_and(|f| f.read(cx).focus().contains_focused(window, cx));
+        if self.settings.is_some() || self.import.is_some() || in_form {
             return;
         }
         let k = &event.keystroke;
         let key = k.key.as_str();
         let m = &k.modifiers;
+        // Tab goes through the search field, the content and the column (behaviour 11, v6).
+        if key == "tab" && !m.control && !m.alt && !m.platform {
+            self.gear = None;
+            if m.shift {
+                window.focus_prev(cx);
+            } else {
+                window.focus_next(cx);
+            }
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        // Keys of the SSH section's form and folder chooser stay theirs.
+        let in_search = self.focus.is_focused(window);
+        if !in_search && self.section == Section::Ssh && !self.has_search(cx) {
+            return;
+        }
+        let in_list = self.list_focus.is_focused(window);
+        let key = match key {
+            "space" if in_list && !m.modified() => "enter",
+            // The focused control's own press.
+            "space" | "enter" if !in_search && !in_list => return,
+            "escape" if !in_search && self.gear.is_none() && self.has_search(cx) => {
+                window.focus(&self.focus, cx);
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+            key => key,
+        };
         if let Some(i) = self.gear {
             let n = GearItem::ALL.len();
             match key {
@@ -747,9 +862,27 @@ impl WelcomeView {
             cx.notify();
             return;
         }
-        if m.platform && !m.control && !m.alt {
+        // ⌘ on macOS, Ctrl elsewhere.
+        if m.secondary(cx) && m.number_of_modifiers() == 1 {
             match key {
                 "w" => self.close_window(window, cx),
+                "a" if self.section == Section::Projects => {
+                    self.all = !self.query.is_empty();
+                    window.focus(&self.focus, cx);
+                }
+                "a" if self.section == Section::Ssh => {
+                    self.ssh.update(cx, |s, cx| s.select_all(cx));
+                    window.focus(&self.focus, cx);
+                }
+                // Ctrl+Backspace edits the text off macOS; without text it removes the project.
+                "backspace"
+                    if !cfg!(target_os = "macos")
+                        && self.section == Section::Projects
+                        && !self.query.is_empty() =>
+                {
+                    self.query.clear();
+                    self.selected = 0;
+                }
                 "n" if self.section == Section::Ssh => {
                     self.ssh.update(cx, |s, cx| s.show_form("", window, cx))
                 }
@@ -772,6 +905,8 @@ impl WelcomeView {
             return;
         }
         if self.section == Section::Ssh {
+            // The list's keys are the search field's; the form it may open takes them over.
+            window.focus(&self.focus, cx);
             if self.ssh.update(cx, |s, cx| s.list_key(k, window, cx)) {
                 cx.stop_propagation();
                 cx.notify();
@@ -781,32 +916,48 @@ impl WelcomeView {
         if self.section != Section::Projects {
             return;
         }
+        let all = std::mem::take(&mut self.all);
         let n = self.shown().len();
         let field_empty = self.query.is_empty();
         if let Some(to) =
             crate::list_nav::edge_with(k, n, crate::list_nav::Keys::beside_field(field_empty))
         {
             self.selected = to;
+            if !in_search {
+                window.focus(&self.list_focus, cx);
+            }
             cx.stop_propagation();
             cx.notify();
             return;
         }
         match key {
-            "down" => self.selected = step(self.selected, n, true),
-            "up" => self.selected = step(self.selected, n, false),
+            "down" | "up" => {
+                self.selected = step(self.selected, n, key == "down");
+                if !in_search {
+                    window.focus(&self.list_focus, cx);
+                }
+            }
             "enter" => self.open_shown(self.selected, cx),
             "escape" => {
                 self.query.clear();
                 self.selected = 0;
             }
             "backspace" => {
+                if all {
+                    self.query.clear();
+                }
                 self.query.pop();
                 self.selected = 0;
+                window.focus(&self.focus, cx);
             }
             _ => match k.key_char.as_deref() {
                 Some(ch) if !m.control && !ch.chars().any(char::is_control) => {
+                    if all {
+                        self.query.clear();
+                    }
                     self.query.push_str(ch);
                     self.selected = 0;
+                    window.focus(&self.focus, cx);
                 }
                 _ => return,
             },
@@ -816,6 +967,36 @@ impl WelcomeView {
     }
 }
 
+/// `control` as a stop of Tab: Enter and Space press it, and a ring shows it while the keyboard is
+/// in use (behaviour 11, v6).
+pub(crate) fn stop(control: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
+    control.tab_index(0).focus_visible(ring)
+}
+
+/// The focus ring, a little outside the control.
+fn ring(style: gpui::StyleRefinement) -> gpui::StyleRefinement {
+    let p = Palette::current();
+    let frame =
+        |color, spread| gpui::BoxShadow::new(px(0.), px(0.), c(color)).spread_radius(px(spread));
+    style.shadow(vec![frame(p.focus, 3.), frame(p.window, 1.)])
+}
+
+/// The caret of a search field with the keys.
+pub(crate) fn search_caret() -> gpui::Div {
+    div()
+        .flex_none()
+        .w(px(1.5))
+        .h(px(16.))
+        .bg(c(Palette::current().ui_text))
+}
+
+/// The text of a search field, marked while all of it is selected.
+pub(crate) fn search_text(text: &str, selected: bool) -> gpui::Div {
+    div()
+        .when(selected, |d| d.bg(c(Palette::current().tree_selection)))
+        .child(text.to_owned())
+}
+
 /// A plain button of the window.
 fn button(
     id: impl Into<gpui::ElementId>,
@@ -823,8 +1004,7 @@ fn button(
     primary: bool,
 ) -> gpui::Stateful<gpui::Div> {
     let p = Palette::current();
-    div()
-        .id(id)
+    stop(div().id(id))
         .px_3()
         .py_1()
         .rounded(px(4.))
@@ -891,8 +1071,7 @@ fn learn_id(i: usize) -> &'static str {
 /// A choice among several, the chosen one marked.
 fn chip(id: impl Into<gpui::ElementId>, text: String, chosen: bool) -> gpui::Stateful<gpui::Div> {
     let p = Palette::current();
-    div()
-        .id(id)
+    stop(div().id(id))
         .px_2()
         .py_1()
         .rounded(px(4.))
@@ -914,6 +1093,11 @@ impl WelcomeView {
             .flex_col()
             .border_r_1()
             .border_color(c(p.separator))
+            .children(
+                self.window_menu
+                    .clone()
+                    .map(|menu| div().px_2().pt_2().child(menu)),
+            )
             .child(
                 div()
                     .flex()
@@ -958,8 +1142,7 @@ impl WelcomeView {
             let badge = (section == Section::Plugins && !self.plugins.is_empty())
                 .then(|| self.plugins.len().to_string());
             column = column.child(
-                div()
-                    .id(("welcome-section", section as usize))
+                stop(div().id(("welcome-section", section as usize)))
                     .mx_2()
                     .px_2()
                     .h(px(30.))
@@ -985,7 +1168,9 @@ impl WelcomeView {
                     })
                     .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
                         this.set_section(section, cx);
-                        window.focus(&this.focus);
+                        if this.has_search(cx) {
+                            window.focus(&this.focus, cx);
+                        }
                     })),
             );
         }
@@ -1029,8 +1214,7 @@ impl WelcomeView {
                     .px_3()
                     .py_2()
                     .child(
-                        div()
-                            .id("welcome-gear")
+                        stop(div().id("welcome-gear"))
                             .size(px(26.))
                             .flex()
                             .items_center()
@@ -1043,7 +1227,7 @@ impl WelcomeView {
                                     Some(_) => None,
                                     None => Some(0),
                                 };
-                                window.focus(&this.focus);
+                                window.focus(&this.focus, cx);
                                 cx.notify();
                             })),
                     )
@@ -1052,8 +1236,9 @@ impl WelcomeView {
             .into_any_element()
     }
 
-    fn render_projects(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn render_projects(&mut self, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let p = Palette::current();
+        let typing = self.focus.is_focused(window);
         let search = div()
             .id("welcome-search")
             .flex_1()
@@ -1065,22 +1250,27 @@ impl WelcomeView {
             .gap_2()
             .rounded(px(4.))
             .border_1()
-            .border_color(c(p.focus))
+            .border_color(c(if typing { p.focus } else { p.ui_dim }))
             .child(icon("general/search"))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
+                    .flex()
+                    .items_center()
                     .overflow_hidden()
                     .whitespace_nowrap()
+                    .when(!self.query.is_empty(), |d| {
+                        d.child(search_text(&self.query, typing && self.all))
+                    })
+                    .when(typing, |d| d.child(search_caret()))
                     .when(self.query.is_empty(), |d| {
                         d.text_color(c(p.ui_dim))
                             .child(t!("welcome-search-placeholder"))
-                    })
-                    .when(!self.query.is_empty(), |d| d.child(self.query.clone())),
+                    }),
             )
             .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
-                window.focus(&this.focus);
+                window.focus(&this.focus, cx);
                 cx.notify();
             }));
         let actions = div()
@@ -1121,6 +1311,15 @@ impl WelcomeView {
         let shown = self.shown();
         let mut list = div()
             .id("welcome-recent")
+            .track_focus(
+                &self
+                    .list_focus
+                    .clone()
+                    .tab_index(0)
+                    .tab_stop(!shown.is_empty()),
+            )
+            .focus_visible(ring)
+            .rounded(px(6.))
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
@@ -1221,6 +1420,7 @@ impl WelcomeView {
                     .child(
                         div()
                             .id(("welcome-remove", n))
+                            .when(selected, stop)
                             .flex_none()
                             .px_2()
                             .rounded(px(4.))
@@ -1236,13 +1436,16 @@ impl WelcomeView {
                             } else {
                                 t!("welcome-remove-from-list")
                             })
-                            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                                cx.stop_propagation();
-                                this.remove_shown(n, cx)
-                            })),
+                            .on_click(cx.listener(
+                                move |this, _: &gpui::ClickEvent, window, cx| {
+                                    cx.stop_propagation();
+                                    window.focus(&this.focus, cx);
+                                    this.remove_shown(n, cx)
+                                },
+                            )),
                     )
                     .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
-                        window.focus(&this.focus);
+                        window.focus(&this.focus, cx);
                         this.open_shown(n, cx)
                     })),
             );
@@ -1251,7 +1454,19 @@ impl WelcomeView {
         if let Some(note) = self.note.clone() {
             content = content.child(div().text_xs().text_color(c(p.ui_muted)).child(note));
         }
-        content.into_any_element()
+        let open = if cfg!(target_os = "macos") {
+            "⌘O"
+        } else {
+            "Ctrl+O"
+        };
+        content
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(c(p.ui_muted))
+                    .child(t!("welcome-keys-hint", open = open)),
+            )
+            .into_any_element()
     }
 
     fn render_customize(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -1290,8 +1505,7 @@ impl WelcomeView {
             );
         }
         let check = |id: &'static str, on: bool, text: String| {
-            div()
-                .id(id)
+            stop(div().id(id))
                 .flex()
                 .items_center()
                 .gap_2()
@@ -1362,8 +1576,7 @@ impl WelcomeView {
                     .flex()
                     .gap_4()
                     .child(
-                        div()
-                            .id("welcome-import")
+                        stop(div().id("welcome-import"))
                             .text_color(c(p.link))
                             .child(t!("welcome-import-settings"))
                             .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
@@ -1371,8 +1584,7 @@ impl WelcomeView {
                             })),
                     )
                     .child(
-                        div()
-                            .id("welcome-all-settings")
+                        stop(div().id("welcome-all-settings"))
                             .text_color(c(p.link))
                             .child(t!("welcome-all-settings"))
                             .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
@@ -1461,8 +1673,7 @@ impl WelcomeView {
                 LearnTarget::Address(a) => a.to_owned(),
             };
             list = list.child(
-                div()
-                    .id(("welcome-learn", i))
+                stop(div().id(("welcome-learn", i)))
                     .flex()
                     .flex_col()
                     .px_2()
@@ -1483,20 +1694,23 @@ impl WelcomeView {
 
 impl Render for WelcomeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::semantics::begin_frame(window);
         let p = Palette::current();
         // The row's path gets what the column, the padding, the initials and the Remove button
         // leave of the window's width (SPEC-0355 v4 behaviour 24).
         self.path_width = (f32::from(window.viewport_size().width) - PATH_CHROME).max(80.);
         if std::mem::take(&mut self.refocus) {
-            window.focus(&self.focus);
+            window.focus(&self.focus, cx);
         }
+        let typing = self.focus.is_focused(window);
+        self.ssh.update(cx, |s, _| s.typing = typing);
         let title = t!("welcome-title");
         if title != self.shown_title {
             window.set_window_title(&title);
             self.shown_title = title;
         }
         let content = match self.section {
-            Section::Projects => self.render_projects(cx),
+            Section::Projects => self.render_projects(window, cx),
             Section::Ssh => self.ssh.clone().into_any_element(),
             Section::Customize => self.render_customize(cx),
             Section::Plugins => self.render_plugins(cx),
@@ -1504,27 +1718,57 @@ impl Render for WelcomeView {
         };
         div()
             .id("welcome")
-            .track_focus(&self.focus)
+            .track_focus(
+                &self
+                    .focus
+                    .clone()
+                    .tab_index(0)
+                    .tab_stop(self.has_search(cx)),
+            )
             .on_key_down(cx.listener(Self::on_key))
+            .map(|d| crate::window_buttons::with_title_bar(d, &self.shown_title, window, cx))
+            .map(|d| crate::window_menu::with_keys(d, self.window_menu.as_ref()))
+            // Only for the menu in the window: elsewhere the system's menu bar stays as it is.
+            .when(self.window_menu.is_some(), |d| {
+                d.on_action(
+                    cx.listener(|this, a: &crate::menu_bar::IdeAction, window, cx| {
+                        this.menu_action(&a.id, window, cx)
+                    }),
+                )
+            })
             .relative()
             .size_full()
             .flex()
             .bg(c(p.window))
             .text_color(c(p.ui_text))
             .text_sm()
-            .child(self.render_column(cx))
-            .child(div().flex_1().min_w_0().h_full().child(content))
+            // Tab goes through the content first: Open is two stops after the search field.
+            .child(
+                div()
+                    .tab_index(2)
+                    .tab_group()
+                    .flex_none()
+                    .h_full()
+                    .child(self.render_column(cx)),
+            )
+            .child(
+                div()
+                    .tab_index(1)
+                    .tab_group()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(content),
+            )
             .when_some(self.settings.clone(), |d, dialog| {
-                d.child(
-                    div()
-                        .absolute()
-                        .top(px(crate::settings_view::dialog_top()))
-                        .left_0()
-                        .right_0()
-                        .flex()
-                        .justify_center()
-                        .child(dialog),
-                )
+                let focus = dialog.read(cx).focus();
+                let top = crate::settings_view::dialog_top();
+                d.child(crate::modal_layer::modal_layer(
+                    "settings-layer",
+                    top,
+                    &focus,
+                    dialog,
+                ))
             })
             .when_some(self.import.clone(), |d, preview| {
                 d.child(
@@ -1538,5 +1782,7 @@ impl Render for WelcomeView {
                         .child(preview),
                 )
             })
+            // Last: the frame's semantic tree is complete when this paints.
+            .children(crate::semantics::frame_end(false))
     }
 }

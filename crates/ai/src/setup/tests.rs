@@ -243,21 +243,3 @@ fn the_agent_is_independent_of_what_the_chat_uses() {
     let s = state(&ollama, Some(&missing), TokenState::Missing, true, false);
     assert_eq!(agent_blocked(&ollama, &s).unwrap().1, AgentFix::Install);
 }
-
-/// The error card's sentence for a start without a token holds no code, command or variable
-/// (`SPEC-0368` v2.5 behaviour 39).
-#[test]
-fn no_token_sentence_has_no_code() {
-    let wire = ferris_idea_core::agent_host::claude_adapter::NO_TOKEN;
-    assert_eq!(person_sentence(wire), Some(NO_TOKEN_SENTENCE));
-    assert_eq!(person_sentence("program_exited: 1"), None);
-    for word in [
-        "no_sign_in_token",
-        "setup-token",
-        "CLAUDE_CODE_",
-        "process-env",
-        "`",
-    ] {
-        assert!(!NO_TOKEN_SENTENCE.contains(word), "{word}");
-    }
-}

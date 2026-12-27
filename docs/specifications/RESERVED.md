@@ -42,3 +42,4 @@ decision 6).
 | SPEC-0388 | Settings dialog rebuilt: page tree, search that lands on the control, filters such as "Lowers security", agent rights table per project (M25.2, M25.3) | m25-2-settings-spec | 2026-12-21 |
 | SPEC-0389 | Git workspace: one view for branches, graph and changes, staging of single lines, undo of Git operations, repeatable flows with a preview, pipelines, pull requests (M28) | m28-1-git-workspace-spec | 2026-12-22 |
 | ADR-0046 | Version 2.0: what it stands for, its conditions, beta and release candidate, compatibility and removals, upgrade (M29) | version-2-0-plan | 2026-12-22 |
+| SPEC-0390 | Try it in the browser: a static page with a sample project, the desktop's own editor code compiled to WebAssembly, no server, nothing leaves the page (M31) | try-engine, try-page, try-in-browser | 2026-12-26 |

@@ -93,6 +93,26 @@ fn refused<T>(why: impl Into<String>) -> Result<T, ExportError> {
     Err(ExportError::Refused(why.into()))
 }
 
+/// Reads rooms that are encrypted at rest (SPEC-0385 behaviours 46a to 46g), so that the archive holds
+/// them readable (behaviour 32a). The server implements it; this crate has no key.
+pub trait Rooms {
+    /// The files of the room folder `dir` in the clear, in path order; none when no room is in it.
+    fn files(&self, dir: &Path) -> io::Result<Vec<String>>;
+    /// The content of one of them.
+    fn read(&self, dir: &Path, file: &str) -> io::Result<Vec<u8>>;
+}
+
+/// The room folder a path of the data folder lies in, and the rest of the path.
+fn room_of(path: &str) -> Option<(&str, &str)> {
+    let at = ["rooms/", "audit/rooms/"]
+        .iter()
+        .find(|p| path.starts_with(**p))?
+        .len();
+    let end = path[at..].find('/').map_or(path.len(), |n| at + n);
+    let hex = path[at..end].bytes().all(|b| b.is_ascii_hexdigit());
+    (end - at == 32 && hex).then(|| (&path[..end], path[end..].trim_start_matches('/')))
+}
+
 /// Exports the data folder of `organisation` to the new owner-only file `out` (behaviours 30–34).
 /// Takes no budget, policy or account state: nothing can block it.
 pub fn export(
@@ -101,10 +121,11 @@ pub fn export(
     product_version: &str,
     now: u64,
     out: &Path,
+    rooms: &dyn Rooms,
 ) -> Result<Manifest, ExportError> {
     let mut entries = Vec::new();
     let mut excluded = Vec::new();
-    walk(data_dir, "", &mut entries, &mut excluded)?;
+    walk(data_dir, "", rooms, &mut entries, &mut excluded)?;
     let manifest = Manifest {
         format: FORMAT,
         organisation: organisation.to_owned(),
@@ -114,7 +135,7 @@ pub fn export(
         excluded,
     };
     let file = create_owner_only(out)?;
-    let written = write_archive(data_dir, &manifest, file);
+    let written = write_archive(data_dir, &manifest, file, rooms);
     if written.is_err() {
         let _ = fs::remove_file(out);
     }
@@ -141,6 +162,7 @@ fn create_owner_only(_: &Path) -> io::Result<fs::File> {
 fn walk(
     root: &Path,
     rel: &str,
+    rooms: &dyn Rooms,
     entries: &mut Vec<Entry>,
     excluded: &mut Vec<Excluded>,
 ) -> io::Result<()> {
@@ -159,6 +181,12 @@ fn walk(
             excluded.push(Excluded {
                 path,
                 reason: "secret".into(),
+            });
+        } else if rel.is_empty() && name == "runtime" {
+            // The server's build for its workspaces and its own id on the engine (behaviours 71, 72).
+            excluded.push(Excluded {
+                path,
+                reason: "this server's own".into(),
             });
         } else if let Found::Link(target) = &found {
             let target = target.to_string_lossy().into_owned();
@@ -184,7 +212,18 @@ fn walk(
                 sha256: None,
                 target: None,
             });
-            walk(root, &format!("{path}/"), entries, excluded)?;
+            if room_of(&path).is_some() {
+                if let Err(e) = room(root, &path, rooms, entries) {
+                    // The rest of the data is not held back by one damaged room (behaviour 30).
+                    entries.retain(|e| !e.path.starts_with(&format!("{path}/")));
+                    excluded.push(Excluded {
+                        path,
+                        reason: format!("the room cannot be opened: {e}"),
+                    });
+                }
+                continue;
+            }
+            walk(root, &format!("{path}/"), rooms, entries, excluded)?;
         } else if matches!(found, Found::File) {
             let mut hasher = Sha256::new();
             let mut file = beneath::file(root, Path::new(&path))?;
@@ -202,6 +241,34 @@ fn walk(
                 reason: "special file".into(),
             });
         }
+    }
+    Ok(())
+}
+
+/// The entries of the room folder `path`, as a plain room has them.
+fn room(root: &Path, path: &str, rooms: &dyn Rooms, entries: &mut Vec<Entry>) -> io::Result<()> {
+    let dir = root.join(path);
+    for file in rooms.files(&dir)? {
+        let bytes = rooms.read(&dir, &file)?;
+        if let Some((parent, _)) = file.rsplit_once('/') {
+            let parent = format!("{path}/{parent}");
+            if entries.last().is_some_and(|e| e.path == path) {
+                entries.push(Entry {
+                    path: parent,
+                    kind: Kind::Dir,
+                    size: 0,
+                    sha256: None,
+                    target: None,
+                });
+            }
+        }
+        entries.push(Entry {
+            path: format!("{path}/{file}"),
+            kind: Kind::File,
+            size: bytes.len() as u64,
+            sha256: Some(hex(&Sha256::digest(&bytes))),
+            target: None,
+        });
     }
     Ok(())
 }
@@ -231,7 +298,12 @@ fn header(kind: tar::EntryType, size: u64, mode: u32) -> tar::Header {
     h
 }
 
-fn write_archive(root: &Path, manifest: &Manifest, file: fs::File) -> Result<(), ExportError> {
+fn write_archive(
+    root: &Path,
+    manifest: &Manifest,
+    file: fs::File,
+    rooms: &dyn Rooms,
+) -> Result<(), ExportError> {
     let mut b = tar::Builder::new(io::BufWriter::new(file));
     let json = serde_json::to_vec_pretty(manifest).map_err(io::Error::other)?;
     b.append_data(
@@ -257,7 +329,13 @@ fn write_archive(root: &Path, manifest: &Manifest, file: fs::File) -> Result<(),
             Kind::File => {
                 // The file is read again: hash and size must still match what the manifest says.
                 let mut hasher = Sha256::new();
-                let src = beneath::file(root, Path::new(&e.path))?.take(e.size);
+                let src: Box<dyn Read> = match room_of(&e.path) {
+                    Some((dir, file)) => {
+                        Box::new(io::Cursor::new(rooms.read(&root.join(dir), file)?))
+                    }
+                    None => Box::new(beneath::file(root, Path::new(&e.path))?),
+                };
+                let src = src.take(e.size);
                 let mut reader = HashReader {
                     inner: src,
                     hasher: &mut hasher,
@@ -441,7 +519,14 @@ pub fn import(archive: &Path, data_dir: &Path) -> Result<Manifest, ExportError> 
     if fs::read_dir(data_dir)?.next().is_some() {
         return refused("the data folder is not empty");
     }
-    read_archive(archive, Some(data_dir))
+    let manifest = read_archive(archive, Some(data_dir))?;
+    // Only the old server's key store opens its people and audit log. Kept beside, so that the new
+    // server starts with its own instead of refusing files whose key it lacks (behaviour 36).
+    let identity = data_dir.join("identity");
+    if identity.exists() {
+        fs::rename(&identity, data_dir.join("identity-imported"))?;
+    }
+    Ok(manifest)
 }
 
 #[cfg(unix)]

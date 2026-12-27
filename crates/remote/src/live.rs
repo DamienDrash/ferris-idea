@@ -58,6 +58,18 @@ pub trait ProjectLink: Send {
     /// Stops accepting devices and ends their sessions within a second, with `why` in the
     /// audit log (`SPEC-0376` behaviours 11, 12).
     fn stop_access(&mut self, _why: &str) {}
+    /// Shares this project with guests, let in one by one (`SPEC-0323` v29 behaviours 107, 108); only a
+    /// project served by a backend in this process can be. The person at the machine has asked for it.
+    fn share(
+        &mut self,
+        _access: crate::accept::Access,
+    ) -> Result<std::net::SocketAddr, crate::share::ShareError> {
+        Err(crate::share::ShareError::NotLocal(self.host()))
+    }
+    /// The sharing while it goes on; [`Self::stop_access`] ends it.
+    fn sharing(&self) -> Option<&crate::share::Sharing> {
+        None
+    }
     /// Ends the session; refuses while files are unsaved unless told to save or discard them.
     fn close(&mut self, unsaved: Unsaved) -> Result<Vec<String>, RemoteError>;
     /// State for agents and the status bar (never the resume token).
@@ -321,6 +333,8 @@ pub struct DocState {
     pub disk_changed: bool,
     /// A save waits for the connection.
     pub save_requested: bool,
+    /// The host refuses the edits: the typed text is in this window only.
+    pub refused: bool,
     /// The backend's revision the window knows.
     pub revision: u64,
     /// The replica's [`ferris_idea_session::RemoteDoc::stamp`].
@@ -790,6 +804,38 @@ impl LiveProject {
         self.with(|l| l.session().save(doc, overwrite))
     }
 
+    /// Saves exactly what the editor shows (`SPEC-0317` v31 detail 38): meets its text as
+    /// [`Self::sync_doc`] and saves under the same lock, so nothing typed is left out of a save that
+    /// counts as one. A busy session is tried again until `until`, then nothing is saved. `sync` is
+    /// unmodified afterwards only when the host's file has the text both agree on.
+    pub fn save_editor(
+        &self,
+        sync: &mut DocSync,
+        editor: &str,
+        overwrite: bool,
+        until: Instant,
+    ) -> Result<Synced, RpcError> {
+        loop {
+            let done = self.try_with(|l| {
+                let s = l.session();
+                let met = meet(s, sync, editor)?;
+                let saved = s.save(&sync.doc, overwrite).is_ok();
+                // Another client's edit while it was saved is met by the next look.
+                if saved && s.doc(&sync.doc).is_some_and(|d| d.text() == sync.synced) {
+                    agreed(s, sync);
+                }
+                Ok(met)
+            });
+            if let Some(met) = done {
+                return met;
+            }
+            if Instant::now() >= until {
+                return self.sync_doc(sync, editor);
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
     /// Why the last save is missing in the host's local history; answers once.
     pub fn take_history_gap(&self) -> Option<String> {
         self.with(|l| l.session().history_gap.take())
@@ -872,6 +918,18 @@ impl LiveProject {
         }
     }
 
+    /// Forgets the unsaved text of `docs` and removes their recovery copies: the person chose not to
+    /// save them (`SPEC-0317` v30 detail 37). Waits for the session, whose late answers would write
+    /// a copy again, and until the copies are gone from the disk.
+    pub fn discard_docs(&self, docs: &[String]) {
+        self.with(|l| {
+            for doc in docs {
+                l.session().discard_doc(doc);
+            }
+        });
+        Recovery::flush();
+    }
+
     /// The document states for the window, if the lock is free.
     pub fn doc_states(&self) -> Option<HashMap<String, DocState>> {
         self.try_with(|l| {
@@ -885,6 +943,7 @@ impl LiveProject {
                             pending: d.pending(),
                             disk_changed: d.disk_changed,
                             save_requested: d.save_requested,
+                            refused: d.refused,
                             revision: d.server_rev,
                             stamp: d.stamp,
                         },
@@ -1059,6 +1118,12 @@ fn meet(s: &mut ClientSession, sync: &mut DocSync, editor: &str) -> Result<Synce
             out = Synced::Apply(op.to_ops());
         }
     }
+    agreed(s, sync);
+    Ok(out)
+}
+
+/// Notes the replica's text and state as what editor and replica agree on.
+fn agreed(s: &ClientSession, sync: &mut DocSync) {
     if let Some(d) = s.doc(&sync.doc) {
         sync.synced = d.text();
         sync.modified = d.modified || d.pending() > 0;
@@ -1066,7 +1131,6 @@ fn meet(s: &mut ClientSession, sync: &mut DocSync, editor: &str) -> Result<Synce
         sync.stamp = d.stamp;
         sync.base_hash = d.saved_hash.clone();
     }
-    Ok(out)
 }
 
 /// One look of the supervisor: pump, heartbeat, and reconnecting on the schedule.

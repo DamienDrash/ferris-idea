@@ -558,9 +558,7 @@ pub fn on_path(program: &str) -> Option<PathBuf> {
 
 /// `program` in the folders of `paths` (a `PATH` value).
 pub fn on_path_in(paths: &std::ffi::OsStr, program: &str) -> Option<PathBuf> {
-    std::env::split_paths(paths)
-        .map(|d| d.join(program))
-        .find(|p| p.is_file())
+    crate::program_path::find_in(paths, program)
 }
 
 /// `program` in `paths` when given, else on the process's `PATH`: the lookup the Packages

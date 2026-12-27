@@ -14,12 +14,14 @@ pub mod keyfile;
 pub mod keys;
 #[cfg(test)]
 mod leak_tests;
+pub mod log;
 pub mod oidc;
 pub mod passkeys;
 pub mod people;
 pub mod platform;
 mod private;
 pub mod provider;
+pub mod rooms;
 pub mod service;
 pub mod sessions;
 #[cfg(test)]

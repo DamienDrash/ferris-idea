@@ -1,6 +1,10 @@
 # SPEC-0319: UI driver and semantic interface tree
 
-- **Version:** 13 · **Date:** 2026-12-02 (v13: key events the UI driver makes are tagged synthetic;
+- **Version:** 15 · **Date:** 2026-12-25 (v15: a key in a dialog or popup has the effect of the
+  control it triggers, and each key of a call is judged when it goes — behaviours 56f to 56h, section
+  "Keys in dialogs and popups (v15)", UISEC-23) · 2026-12-25 (v14: screen readers get the driver's tree; what only the
+  person may answer is shown there without actions, a deviation from AK-13 — behaviour 45a,
+  section "Screen readers (v14)") · 2026-12-02 (v13: key events the UI driver makes are tagged synthetic;
   a control with the effect `trust` takes no synthetic key, as it takes no click of the driver, and a
   key the platform marks as posted by a program is refused there too — behaviour 56e, section
   "Synthetic keys and decisions of the person (v13)", AK-28; SPEC-0363 behaviour 30) · 2026-11-26 (v12: window check of the two open points of phases 1–2,
@@ -217,11 +221,22 @@ Ferris IDEA can use it unless the user switches it on and grants the right.
     SPEC-0313 behaviour 6 masks it; without the right the terminal's text node has no value and its
     area is filled. Editors showing a file outside the workspace root expose no value to external
     clients. [SPEC-0313, ADR-0007]
+    **33a (2026-12-25).** Secret in the real views: the password and the URL field of the connection
+    dialog and the whole Environment field of a run configuration, since no rule can tell which
+    variable holds a secret. A terminal that shows something SPEC-0313 masks is filled in every
+    screenshot, also with `terminal-read`. Limit: the terminal keeps no mark of where it wrapped a
+    line. Rows filled to the last column are therefore also read joined to the next one; a secret of
+    a form SPEC-0313 does not know, or one of which only a part is on the screen, is not recognised.
 34. **Right `ui`:** external clients need the workspace right `ui` ("operate the Ferris IDEA window:
     read its interface, click, type and press keys in it"), granted as SPEC-0053 describes (grant
     file in the user folder; a client of the window's HTTP server is asked in the window). Every
     call is checked once; a missing right answers `not_granted` naming `ui`. A client of one
     project's route reaches only windows of that project. [SPEC-0053]
+34a. **Dialogs that are the person's (2026-12-25):** the question before a command suggested by a
+    plugin starts (SPEC-0276), the one before a connector plugin first connects (SPEC-0314), and the
+    dialogs that change a database (copy a table, rename or change in the database) are modal and
+    reserved: while one is open, no external client acts in the window. The two plugin questions and
+    the review before a plugin is installed take no key sent by a program (behaviour 56e).
 35. **Effects:** every actionable node declares the effects of its action, derived from the shared
     action ids (`none`, `write`, `vcs-write`, `run`, `debug`, `remote`, `ssh`, `http`, `trust`,
     `quit`, `ports`, …). For an external client the driver checks each effect's right before
@@ -241,6 +256,9 @@ Ferris IDEA can use it unless the user switches it on and grants the right.
     when its input is planned and again before each key is delivered, so a question that opens
     meanwhile, also one the client's own call caused, is never answered by it. [ADR-0027 section
     5, rule 12]
+    A pointer action is checked against the element that receives it, with that element's own
+    effects and reservation, when it is planned and again just before the delivery; its point lies
+    inside the shown part of the named element (UISEC-22).
 36. **Visible marking:** while an external client drives a window, that window shows a 2-pixel
     frame in the accent colour, a status-bar chip "Automated by <client name>" with a Stop button,
     a highlight of each target element for 300 ms before input is delivered, and a pointer marker
@@ -289,6 +307,9 @@ Ferris IDEA can use it unless the user switches it on and grants the right.
 45. **Conformance (phase 3):** `ci-window` dumps the platform accessibility tree of the self-test
     window (`scripts/ax-tree.swift` on macOS) and compares role, name, test id and actions of every
     node with a test id against the driver's tree; a difference fails the run. [ADR-0027 section 1]
+45a. **Held back (v14):** an element that is reserved (behaviour 35) or has the effect `trust` is in
+    the tree of the system with role, name and state, but offers no action there. Section "Screen
+    readers (v14)" gives the reason and says who can answer it how.
 
 ## Acceptance criteria
 - **AK-1** *Locators:* given a fixture tree with two buttons "Commit" and "Commit and Push", when
@@ -332,7 +353,8 @@ Ferris IDEA can use it unless the user switches it on and grants the right.
   first implementation and fails on an added `Step::Act` stand-in or `hit_targets::mark` site.
 - **AK-12** *Budgets:* behaviour 41 holds in the window bench.
 - **AK-13** *Conformance (phase 3):* the `ax-tree` dump of the self-test window and the driver's
-  tree agree for every node with a test id (role, name, id, actions); the safe-mode banner, the
+  tree agree for every node with a test id (role, name, id, actions; no action where behaviour 45a
+  holds it back, v14); the safe-mode banner, the
   drawn Delete confirmation and the Project tree of #277 are among them.
 
 ### Security tests (mandatory)
@@ -352,6 +374,8 @@ Ferris IDEA can use it unless the user switches it on and grants the right.
 | UISEC-12 | **Marking:** an external client drives | frame, chip with the client's name and Stop, target highlight and pointer marker present (read through the tree and the painted frame); no layout change (bounds of all nodes equal with and without marking) |
 | UISEC-13 | **Audit without content:** `type` of a known text | log entry with length only; the text appears in no log or trace |
 | UISEC-14 (v6) | **Drawn question open:** external `press("enter")`, `press("tab space")` and a click on an answer while the toolkit's question (Linux, SPEC-0281 v4 behaviour 9) is in the tree; a question that appears while a press waits for its highlight | `reserved`; no key delivered, the question stays open; an in-process actor (the self-test) is not refused |
+| UISEC-22 | **The receiver answers:** a pointer action of an external client whose point belongs to another element than the named one, before and during the highlight | the receiving element's own answer (`reserved`, `not_granted`, `undeclared`); nothing delivered |
+| UISEC-23 | **The dialog answers:** a key of an external client in a dialog, popup or menu, in a view that declares nothing, and after a key that opened something | the answer of the control the key triggers (`reserved`, `not_granted`, `undeclared`); that key is not delivered |
 
 ## Out of scope
 - Driving native alerts, system dialogs (open/save panels, keychain) and other applications.
@@ -496,7 +520,9 @@ pointer input. Behaviours 32-39 apply to every command unchanged: the user's swi
 audit, no listener. [GEN, rule 12]
 
 46. **`open_file`** (`path`, optional 1-based `line` and `column`) opens a file in an editor tab and
-    puts the caret there, as choosing it in Search Everywhere does. Effect `none`. The path is
+    puts the caret there, as choosing it in Search Everywhere does. It answers when the file is
+    open, with the active file and the caret, also where a backend sends the text; a file that is
+    not opened is an error with the reason. Effect `none`. The path is
     relative to the project root or absolute inside it; `..` is refused, links are followed and the
     real path must lie inside the real project root (`denied` otherwise, UISEC-15), be a regular
     file, and not be **secret-like**: anything below `.ferris-idea/`, `.git/`, `.ssh/`, `.gnupg/`,
@@ -732,7 +758,8 @@ PNG on the window's thread with the PNG crates unoptimised. [GEN, rule 12]
     console's field declares Enter itself, behaviour 56d), so Enter needs `write`. `Console.Execute.Multiline` (⌘↩), which runs the statement at
     the caret against a database or sends the request at the caret, is reserved (`database`);
     `invoke` refuses it. A view that takes F4 or Enter itself declares those keys on its element
-    (behaviour 56 and 56b).
+    (behaviour 56 and 56b). **(v15)** Enter needs `write` in the editor of an open file only (behaviour
+    56g).
 - **AK-22** v10 *Background window (macOS):* the `ferris-idea` debug window started with
   `FERRIS_IDEA_UI_BACKGROUND=1`, external driving on and `ui` granted, left idle for five minutes:
   `drive status`, `drive tool-window database` and `drive screenshot` of the whole window answer
@@ -830,6 +857,92 @@ person's in the window itself, not only in the driver's check before delivery. [
   in the AI Chat window, a Space delivered as synthesised on an armed Allow once does nothing
   under every keyboard setting (window test `ai_window::keyboard_approval_settings`).
 
+## Keys in dialogs and popups (v15)
+
+The dialogs and popups of the window declare what their keys do; until v14 only some of them did, and
+the keymap action of the same key answered for the others.
+
+56f. **The control answers:** a dialog, popup or menu declares its keys with what each does: the
+    effects of the control it triggers, a reservation, or that nobody knows. A `press` of an external
+    client that such a dialog receives is judged by that, not by the keymap action on the key: Enter in
+    Push needs `vcs-write` and `remote`, in Attach to Process `debug`, in Run… `run` and `debug`, on
+    the item of a context menu what that item needs. A key the dialog does not name may do anything
+    one of its named keys does, besides its keymap action. Enter and Space on a button in the dialog
+    that has the focus also have that button's effects and reservation. Keys that choose a row or
+    close (arrows, Home, End, Tab, Escape) are `none` where they do no more than that. A list opened
+    without a word about its choices is `undeclared`. The dialog that receives a key is the one with
+    the window's focus in it; a menu or name field that takes the keys wherever the focus is says so.
+    A field whose Enter does more than edit says so the same way: the AI Chat's message field `http`,
+    as Send, the reason for a refused request `trust`.
+    Reserved (`decision`): joining a project by link, sending a comment into a shared project, and
+    importing settings.
+56g. **An editor's keys only in an editor:** a keymap action that writes through the editor with the
+    focus (`EditorEnter`, `EditorBackSpace`, `$Delete`, …) gives a key its effect only while the focus
+    is in the editor of an open file. Where a view has the focus that declares neither keys nor
+    effects, such a key is `undeclared`, and so are Enter, Space, Delete and Backspace with any modifier:
+    views act on them whatever is held. Other actions of the whole window keep their effects everywhere.
+56h. **Each key when it goes:** the keys of one `press` are delivered one per frame. Before each, the
+    driver judges it again by the window as it is then; so a dialog that opened meanwhile, also by an
+    earlier key of the same call, answers for the next one. An element named as the target answers only
+    while the focus is on it, in it or around it. When a later key is refused, the answer names it,
+    and what came before it was delivered; the user is not asked for a missing right then, because the
+    call would go once more from its first key.
+
+A new dialog cannot be left out: the window draws dialogs and popups through one function each that
+takes the declared entry, a test fails for one drawn past them, and 56g refuses what remains.
+
+## Screen readers (v14)
+
+While the system's accessibility is in use, each finished frame's tree (behaviour 1) goes to the
+toolkit as it is: role, name, description, value, state, bounds, test id and actions. A view is
+described once; nothing is described for screen readers alone. Without a reader no tree is built
+(behaviour 7).
+
+- **Secrets:** a node marked secret and every password field has no value in the tree.
+- **Presses:** an action asked for by the system becomes a click in the middle of the visible part.
+  It is dropped when the element is gone, disabled or held back by then, or when something else
+  would get the click. The click goes to the window's own input handler through `native_click.rs`,
+  the one place that calls it (UISEC-9).
+- **Focus:** announced is the innermost described element around the window's focus, or the row in it
+  on which the arrow keys stand. This is apart from "focused" of behaviour 35: the rules for the
+  driver's keys do not change.
+- **Deviation from AK-13 (behaviour 45a).** AK-13 asked for the same actions on both sides. Every
+  program with the system's accessibility right can ask for an action, and the system does not say
+  whether a screen reader or another program asks. An action on Trust Project…, Allow once, a
+  secret, a database or the clipboard would let such a program answer for the person, which
+  behaviours 35 and 56e forbid. The person answers with the keyboard or the pointer.
+
+**Who can answer by keyboard alone.** Read from the code; "tested" names what a test proves.
+
+| Held back | Keyboard | Announced |
+|---|---|---|
+| Pairing and the device list; the question the toolkit draws | yes, tested | yes, tested |
+| Settings › AI: Claude, MCP over HTTP | yes, tested | yes, tested |
+| The other option rows only the person switches (window driving, Version Control, Dev Containers) | yes, same code | yes, same code |
+| Secret fields (AI key, Claude token), the private terminal | yes | the field, by its name |
+| Claude's configuration question | yes | yes |
+| Database tree: open, read, expand | yes | the row |
+| Settings: installing a plugin, removing the AI key | yes (Enter, Space, Escape) | no: the focus stays on the dialog |
+| AI Chat: Continue, Run once, Start in a confined terminal; Agents: Add, Start in terminal | yes, tested (SPEC-0363 v1.14, AK-51, AK-52, AK-54) | yes, same code |
+| AI Chat: Allow once, sign-in | **no** as delivered: the approval setting is *Pointer only*, and changing it needs a click | yes |
+| Trust Project… in the safe-mode banner (own and remote project) | **no** | no |
+| HTTP Client: Approve and Run | **no** | no |
+| Change Sets: the writing buttons and the hybrid switches | **no** | no |
+| Knowledge and Memory: Confirm, Retract, Purge, Edit, Save | **no** | no |
+| Agents: Switch to No questions (by decision, SPEC-0363 behaviour 37) | **no** | no |
+| AI Chat: Dismiss error in the session switcher | **no** | no |
+| Settings: Claude sign-in, sign-out and Remove Token, the chat's Sign in…, the approval setting | **no** | no |
+
+The rows with **no** were unreachable by keyboard before v14 too. Until they have a key, a person
+who cannot use a pointer cannot answer them. In particular, **a person without a pointer cannot
+approve an agent's request today**: no key presses Allow once until the keyboard approval setting
+is changed, and that setting itself needs a click.
+
+**Not described yet.** A screen reader hears nothing of the views without a description, among them
+the editor and its tabs, Welcome, Commit, the Git log and branches, Find in Files, Search
+Everywhere, Structure, Find Usages and the refactoring previews. In views that are described, an
+element known only by its test id has neither role nor name.
+
 ## Known deviations from the reference
 - **IMP-0382:** the reference platform's UI test tool (Remote Robot) serves an HTTP endpoint on a
   local port without authentication that executes scripts inside the IDE, addresses components by
@@ -841,6 +954,16 @@ person's in the window itself, not only in the driver's check before delivery. [
   (ADR-0008).
 
 ## Open points
+- **Known limit of behaviour 41, all nodes moving (2026-12-26):** the 1 ms of the tree holds for a frame in
+  which the nodes stay where they are (0.46 to 0.75 ms p95 at 5 000 nodes). When every node moves,
+  as in a scrolled list of that size, building takes 2.7 to 3.2 ms p95 with the driver and 5.5 to
+  6.9 ms with a screen reader.
+- **Known limit of behaviour 41, no consumer at 5 000 elements (2026-12-26):** typing to frame is
+  unchanged within 0.1 ms in the project window (53 nodes: +0.008 ms p95). A frame of 5 000
+  described elements that nobody reads takes 0.7 to 1.2 ms p95 longer than one of 5 000 undescribed
+  ones (two runs under load): no tree and no description is kept (`Annotated::semantics` returns at
+  once), but each call site has already built the value it passes, names included. The promise
+  stays as it is and is not met at that size.
 - Frame read-back for screenshots in the upstream GPUI pin (phase 3) and on Linux (Blade); macOS
   on GPUI 0.2.2 has it since v7 (behaviour 53).
 - Whether GPUI 0.2.2's test platform lays out text well enough for AK-10 on macOS and Linux.

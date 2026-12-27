@@ -7,9 +7,12 @@ use gpui::{Context, Modifiers, Window, prelude::*, px};
 
 use super::{
     AI_COMPLETION_ENDPOINT, AI_COMPLETION_MODEL, AI_COMPLETION_USES_ROW, AI_ENDPOINT, AI_KEY,
-    AI_MODEL, AI_OPTION_ROWS, AI_SERVICE_ROW, SettingsView,
+    AI_MODEL, AI_OPTION_ROWS, AI_SERVICE_ROW, SettingsEvent, SettingsView,
 };
+use crate::palette::Palette;
+use crate::semantics::{Annotated, Role, Semantics};
 use crate::settings_model::{Page, label_matches};
+use crate::workbench_view::c;
 use ferris_idea_i18n::t;
 use ferris_idea_ui::theme::ThemeId;
 
@@ -24,7 +27,13 @@ pub enum KeyZone {
     Page,
     /// A button of the page's header.
     Header(usize),
+    /// The close button in the title row (behaviour 1).
+    Close,
 }
+
+/// `header_at` while the close button has the keys: it goes with the header's buttons, so whatever
+/// takes the keys from them takes them from it too.
+const CLOSE_AT: usize = usize::MAX;
 
 /// The rows of Editor › General in their order.
 const EDITOR_ROWS: [&str; 12] = [
@@ -75,7 +84,9 @@ const AI_ROWS: [(usize, &[&str]); 15] = [
 impl SettingsView {
     /// The part of the dialog that has the keys. A dialog just opened gives them to the page.
     pub fn key_zone(&self) -> KeyZone {
-        if let Some(i) = self.header_at {
+        if self.header_at == Some(CLOSE_AT) {
+            KeyZone::Close
+        } else if let Some(i) = self.header_at {
             KeyZone::Header(i)
         } else if self.list_has_keys {
             KeyZone::List
@@ -89,11 +100,12 @@ impl SettingsView {
     fn take_zone(&mut self, zone: KeyZone) {
         self.header_at = match zone {
             KeyZone::Header(i) => Some(i),
+            KeyZone::Close => Some(CLOSE_AT),
             _ => None,
         };
         self.list_has_keys = zone == KeyZone::List;
         self.search_keys = zone == KeyZone::Search;
-        self.list_keys = matches!(zone, KeyZone::Page | KeyZone::Header(_));
+        self.list_keys = matches!(zone, KeyZone::Page | KeyZone::Header(_) | KeyZone::Close);
         self.query_marked = false;
         self.ai_list = None;
         match zone {
@@ -135,6 +147,7 @@ impl SettingsView {
         if !self.misses() {
             all.extend((0..self.header_buttons().len()).map(KeyZone::Header));
         }
+        all.push(KeyZone::Close);
         all
     }
 
@@ -199,8 +212,12 @@ impl SettingsView {
                 }
                 Some(true)
             }
-            (KeyZone::Header(_), "escape") => None,
-            (KeyZone::Header(_), _) => Some(true),
+            (KeyZone::Close, "enter" | "space") => {
+                cx.emit(SettingsEvent::Close);
+                Some(true)
+            }
+            (KeyZone::Header(_) | KeyZone::Close, "escape") => None,
+            (KeyZone::Header(_) | KeyZone::Close, _) => Some(true),
             _ => None,
         }
     }
@@ -274,7 +291,12 @@ impl SettingsView {
 
     /// [`row_in_view`] with this dialog's roll.
     pub(super) fn row_in_view(&self) -> impl IntoElement + use<> {
-        row_in_view(self.reveal_row.clone(), self.page_scroll.clone())
+        row_in_view(
+            self.reveal_row.clone(),
+            self.page_scroll.clone(),
+            self.key_zone() == KeyZone::Page,
+            px(2.),
+        )
     }
 
     /// The same for the lists that Keymap, Inspections and Grammar roll themselves.
@@ -293,12 +315,16 @@ impl SettingsView {
     }
 }
 
-/// Measures the selected row it is a child of and rolls the page until the row is in view.
+/// Measures the selected row it is a child of and rolls the page until the row is in view; with
+/// `focused` the row carries the focus outline, `outside` the row, or the segments and buttons of a
+/// row would cover it (a list cuts what is outside its rows: 0 there).
 pub(super) fn row_in_view(
     reveal: std::rc::Rc<std::cell::Cell<bool>>,
     page: gpui::ScrollHandle,
+    focused: bool,
+    outside: gpui::Pixels,
 ) -> impl IntoElement {
-    gpui::canvas(
+    let measure = gpui::canvas(
         move |row, window, cx| {
             if !reveal.take() {
                 return;
@@ -326,5 +352,45 @@ pub(super) fn row_in_view(
     .absolute()
     .top_0()
     .left_0()
-    .size_full()
+    .size_full();
+    gpui::div()
+        .absolute()
+        .inset_0()
+        .child(measure)
+        .when(focused, |d| {
+            d.child(
+                gpui::div()
+                    .absolute()
+                    .top(-outside)
+                    .bottom(-outside)
+                    .left(-outside)
+                    .right(-outside)
+                    .child(focus_outline()),
+            )
+        })
+}
+
+/// The outline of the one control that has the keys (`SPEC-0388` behaviour 70): 2 px in the
+/// theme's focus colour, over the control it is a child of. A line of the dialog's ground inside it
+/// keeps it apart from the fill of a selected list row, whose colour is near the focus colour.
+pub(super) fn focus_outline() -> impl IntoElement {
+    let p = Palette::current();
+    gpui::div()
+        .absolute()
+        .inset_0()
+        .rounded(px(4.))
+        .border_2()
+        .border_color(c(p.focus))
+        .child(
+            gpui::div()
+                .size_full()
+                .rounded(px(2.))
+                .border_1()
+                .border_color(c(p.dialog)),
+        )
+        .semantics(
+            Semantics::new(Role::Group)
+                .name("Focus")
+                .test_id("settings-focus"),
+        )
 }

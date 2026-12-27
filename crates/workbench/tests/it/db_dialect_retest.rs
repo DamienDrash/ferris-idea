@@ -74,7 +74,7 @@ fn hand_test_68_oracle_through_the_instant_client(cx: &mut gpui::TestAppContext)
 
     // Test Connection (F4 on the connection, then Test): version and encryption.
     let db = bench.read_with(cx, |b, _| b.database_view()).unwrap();
-    cx.update(|window, cx| window.focus(&db.read(cx).focus()));
+    cx.update(|window, cx| window.focus(&db.read(cx).focus(), cx));
     cx.simulate_keystrokes("f4");
     until(cx, "the connection dialog", |cx| {
         bench.read_with(cx, |b, _| b.connection_dialog().is_some())

@@ -137,6 +137,12 @@ impl Session {
             }
         };
         let mut cmd = CommandBuilder::new(program);
+        // The library reads the variables of the registry over those of this process, so the shell
+        // lost the PATH Ferris IDEA was started with (`SPEC-0321` v16 behaviour 8b).
+        #[cfg(windows)]
+        for (k, v) in std::env::vars_os() {
+            cmd.env(k, v);
+        }
         // A shell started without arguments gets the integration (not an SSH login or `-c`).
         if args.is_empty()
             && let Some(dir) = &options.integration

@@ -10,6 +10,7 @@ use std::process::{Command, Stdio};
 use serde::Serialize;
 
 use super::{BRANCH_PREFIX, NO_HOOKS, check_name, locate};
+use crate::verbatim::for_program;
 
 /// At most this many files are integrated at once (a change set's limit).
 pub const MAX_FILES: usize = 500;
@@ -50,7 +51,7 @@ fn run(dir: &Path, args: &[&str]) -> Result<(i32, Vec<u8>, String), String> {
         .args(["-c", &format!("core.hooksPath={NO_HOOKS}")])
         .args(["-c", "core.fsmonitor=false"])
         .arg("-C")
-        .arg(dir)
+        .arg(for_program(dir))
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null())

@@ -168,6 +168,9 @@ struct Channel {
     owner: String,
     /// The adapter's name, as `dap.start` got it.
     adapter: String,
+    /// A further connection to the adapter of another session (`dap.connect`), not a session more.
+    child: bool,
+    started: Instant,
     group: Arc<Group>,
     output: Output,
     input: mpsc::SyncSender<room::In>,
@@ -220,6 +223,8 @@ fn relay(
     let channel = Arc::new(Channel {
         owner: call.session.id().to_owned(),
         adapter: adapter.to_owned(),
+        child: exit.is_none(),
+        started: Instant::now(),
         group: Arc::clone(group),
         output: output.clone(),
         input: tx,
@@ -297,9 +302,8 @@ fn start_stdio(command: &[String], root: &Path) -> Result<(Child, Link), RpcErro
     let (program, args) = command
         .split_first()
         .ok_or_else(|| internal("the adapter has no command"))?;
-    let mut child = Command::new(program)
+    let mut child = ferris_idea_core::program_path::command(program, root)
         .args(args)
-        .current_dir(root)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -344,10 +348,9 @@ fn spawn_listening(command: &[String], extra: &[String], root: &Path) -> Result<
     let (program, args) = command
         .split_first()
         .ok_or_else(|| internal("the adapter has no command"))?;
-    Command::new(program)
+    ferris_idea_core::program_path::command(program, root)
         .args(args)
         .args(extra)
-        .current_dir(root)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -789,20 +792,36 @@ fn start(call: &Call, options: &HostOptions, channels: &Arc<Channels>) -> Result
     {
         return Err(crate::run::trust_refusal(&root));
     }
-    let known = adapters(options)
+    let mut known = adapters(options)
         .into_iter()
         .find(|a| a.name == name)
         .ok_or_else(|| RpcError::new(ErrorCode::NotFound, format!("no adapter {name:?}")))?;
+    let mut why = format!("{name} is not installed on the host");
+    // The program's own interpreter has the project's debugpy (behaviour 5, v17). Below the trust
+    // question above: asking it runs it. The path comes from the host's plan, never from the call.
+    if !attach
+        && name == "debugpy"
+        && !options.extra_adapters.iter().any(|(id, _)| *id == name)
+        && call.params["name"].is_string()
+        && let Some(python) = plan(call)?["interpreter"].as_str()
+    {
+        match ferris_idea_debugger::debugpy_of(python) {
+            Some(command) => known.command = Some(command),
+            None => {
+                why = format!(
+                    "debugpy is not installed on the host, neither for {python} nor for its \
+                     python3; install it with: {python} -m pip install debugpy"
+                );
+            }
+        }
+    }
     // `debugpy --listen` and a headless Delve server are the adapter themselves: nothing has to
     // run besides them, the backend talks to them directly (behaviour 10).
     let direct = attach
         && matches!(name.as_str(), "debugpy" | "dlv")
         && call.params["attach"]["kind"] != "pid";
     if known.command.is_none() && !direct {
-        return Err(RpcError::new(
-            ErrorCode::Unavailable,
-            format!("{name} is not installed on the host"),
-        ));
+        return Err(RpcError::new(ErrorCode::Unavailable, why));
     }
     let mut prepared = None;
     if let Some(cmd) = prepare {

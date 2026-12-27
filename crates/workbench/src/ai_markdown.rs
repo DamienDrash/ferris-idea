@@ -39,6 +39,11 @@ pub enum Block {
 
 /// The blocks of `text`.
 pub fn parse(text: &str) -> Vec<Block> {
+    parse_lines(text, false)
+}
+
+/// The blocks of `text`; with `keep_lines` each line of a paragraph is a paragraph of its own.
+fn parse_lines(text: &str, keep_lines: bool) -> Vec<Block> {
     let lines: Vec<&str> = text.lines().collect();
     let mut out = Vec::new();
     let mut paragraph: Vec<&str> = Vec::new();
@@ -130,6 +135,9 @@ pub fn parse(text: &str) -> Vec<Block> {
             continue;
         }
         paragraph.push(line);
+        if keep_lines {
+            flush(&mut paragraph, &mut out);
+        }
         i += 1;
     }
     flush(&mut paragraph, &mut out);
@@ -464,6 +472,72 @@ pub fn agent_runs(line: &str, root: &std::path::Path) -> Vec<Run> {
     out
 }
 
+/// The blocks of an agent's message (`SPEC-0363` v1.10 behaviour 43): its lines stay lines, a
+/// link opens only a file of the project at `root` (any other is its label with the address), and
+/// words that `mask` takes for a secret only once the marks between them are gone are masked too.
+pub fn agent_blocks(
+    text: &str,
+    root: &std::path::Path,
+    mask: impl Fn(&str) -> String,
+) -> Vec<Block> {
+    let safe = |runs: &mut Vec<Run>| {
+        for r in runs.iter_mut() {
+            let Some(url) = r.link.take() else { continue };
+            if r.text.trim().is_empty() {
+                r.text = url.clone();
+            }
+            if project_file(&url, root).is_some() {
+                r.link = Some(url);
+            } else if r.text != url {
+                r.text = format!("{} ({url})", r.text);
+            }
+        }
+        if runs.len() > 1 {
+            let whole = plain(runs);
+            let masked = mask(&whole);
+            if masked != whole {
+                *runs = vec![Run {
+                    text: masked,
+                    ..Run::default()
+                }];
+            }
+        }
+    };
+    let mut blocks = parse_lines(text, true);
+    for block in &mut blocks {
+        match block {
+            Block::Heading(_, runs)
+            | Block::Paragraph(runs)
+            | Block::Item(_, _, runs)
+            | Block::Quote(runs) => safe(runs),
+            Block::Table(header, rows) => {
+                std::iter::once(header).chain(rows).flatten().for_each(safe)
+            }
+            Block::Code(..) | Block::Rule => {}
+        }
+    }
+    blocks
+}
+
+/// `text` without its fenced blocks.
+pub fn outside_fences(text: &str) -> String {
+    let mut out = String::new();
+    let mut open: Option<&str> = None;
+    for line in text.lines() {
+        let fence = fence_of(line.trim_start());
+        match (open, fence) {
+            (None, Some(f)) => open = Some(f),
+            (Some(o), Some(f)) if f.starts_with(o) => open = None,
+            (None, None) => {
+                out.push_str(line);
+                out.push('\n');
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 /// The file name the editors' highlighter takes for a fenced block's language, so the block is
 /// coloured as a file of that language (`SPEC-0138` v4 behaviour 8); `None` when unknown.
 pub fn file_for_language(language: &str) -> Option<&'static str> {
@@ -651,6 +725,39 @@ mod tests {
             "**not bold** `x`"
         );
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// `SPEC-0363` AK-46: an agent's message is formatted, its lines stay lines; no web link, no
+    /// picture; a secret split by marks is masked.
+    #[test]
+    fn an_agents_message_is_formatted_and_brings_no_link() {
+        let root = std::path::Path::new("/nonexistent-project");
+        let mask = |t: &str| t.replace("sk-secret", "***");
+        let blocks = agent_blocks(
+            "# Done\nfirst line\nsecond **bold** `x`\n- [docs](https://example.com) ![i](https://e.com/p.png)\nkey sk-**secret**\n<b>raw</b> <https://a.b>\n```sh\nrm [a](b)\n```",
+            root,
+            mask,
+        );
+        let runs = |b: &Block| match b {
+            Block::Heading(_, r) | Block::Paragraph(r) | Block::Item(_, _, r) => r.clone(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(blocks.len(), 7, "{blocks:?}");
+        assert_eq!(blocks[0], Block::Heading(1, vec![r("Done")]));
+        assert_eq!(blocks[1], Block::Paragraph(vec![r("first line")]));
+        let second = runs(&blocks[2]);
+        assert!(second[1].bold && second[1].text == "bold" && second[3].code);
+        assert_eq!(
+            plain(&runs(&blocks[3])),
+            "docs (https://example.com) !i (https://e.com/p.png)"
+        );
+        assert_eq!(blocks[4], Block::Paragraph(vec![r("key ***")]));
+        assert_eq!(plain(&runs(&blocks[5])), "<b>raw</b> https://a.b");
+        assert_eq!(blocks[6], Block::Code("sh".into(), "rm [a](b)".into()));
+        for b in &blocks[..6] {
+            assert!(runs(b).iter().all(|r| r.link.is_none()), "{b:?}");
+        }
+        assert_eq!(outside_fences("a\n```json\n{\"k\": 1}\n```\nb"), "a\nb\n");
     }
 
     #[test]

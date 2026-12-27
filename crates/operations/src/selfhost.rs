@@ -13,13 +13,15 @@ use toml::{Table, Value};
 
 use crate::org::{AiMode, Budgets, OrgId, Organisation, PublicUrls, Role, SecretRef};
 
+mod agents;
+mod audiences;
+pub use agents::AgentSettings;
+pub use audiences::Audience;
+
 /// The largest configuration file read (behaviour 1).
 pub const MAX_BYTES: u64 = 64 * 1024;
 /// The default listening address (behaviour 4).
 pub const DEFAULT_LISTEN: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 7443);
-/// Whether this build runs workspaces with every rule of behaviour 75. Until then a `max_role`
-/// above `viewer` is a problem of the file, and the summary names the size settings as unused.
-const WORKSPACES_ENFORCED: bool = false;
 /// Beginnings of credentials that must never stand in the file (behaviour 7).
 const CREDENTIAL_PREFIXES: [&str; 10] = [
     "sk-",
@@ -75,6 +77,17 @@ pub struct Egress {
     pub host: String,
     /// Port, never 0.
     pub port: u16,
+}
+
+/// Where previews are served (SPEC-0387 behaviour 41), `[previews]`: a site of its own beside the IDE's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreviewSettings {
+    /// `previews.domain`; the server checks it against its origin before it listens.
+    pub domain: String,
+    /// `previews.tls_cert`, for `*.<domain>`.
+    pub tls_cert: PathBuf,
+    /// `previews.tls_key`.
+    pub tls_key: PathBuf,
 }
 
 /// Whom a provider's sign-ins admit (SPEC-0385 behaviour 28); any one rule is enough.
@@ -137,6 +150,8 @@ pub struct SelfHostConfig {
     pub egress_allow: Vec<Egress>,
     /// `workspaces.gateway_image`; without it the server starts no workspace (behaviour 8a).
     pub gateway_image: Option<String>,
+    /// `workspaces.builder_image`; without it no Dockerfile is built (SPEC-0387 behaviour 36b).
+    pub builder_image: Option<String>,
     /// `workspaces.default_image`, for a project without a `devcontainer.json` (behaviour 49).
     pub default_image: Option<String>,
     /// `workspaces.engine`: the engine's Unix socket (behaviour 49).
@@ -147,10 +162,14 @@ pub struct SelfHostConfig {
     pub memory_mib: u64,
     /// `workspaces.max_running`: workspaces at the same time.
     pub max_running: u64,
+    /// `workspaces.max_agents`: AI agents of one workspace at the same time (behaviour 67a).
+    pub max_agents: u64,
     /// `workspaces.idle_minutes`.
     pub idle_minutes: u64,
     /// `workspaces.max_hours`.
     pub max_hours: u64,
+    /// `[workspaces.oidc_audiences]`; without one no workspace gets a token (SPEC-0387 behaviour 24).
+    pub oidc_audiences: Vec<Audience>,
     /// `[organisation]`.
     pub organisation: Organisation,
     /// `organisation.max_role`: caps every session of the server (behaviour 50).
@@ -158,8 +177,12 @@ pub struct SelfHostConfig {
     /// `identity.allow_key_file` (SPEC-0385 behaviour 40 v2): the keys of identity and audit
     /// may lie in an owner-only file where the machine has no key store. Off by default.
     pub allow_key_file: bool,
+    /// `[previews]`; without it no port of a workspace is reachable.
+    pub previews: Option<PreviewSettings>,
     /// `[identity.provider.<id>]`, in id order; none by default.
     pub providers: Vec<ProviderSettings>,
+    /// `[[agents]]`, in the file's order; without one no agent starts (behaviour 67a).
+    pub agents: Vec<AgentSettings>,
     set: BTreeSet<String>,
 }
 
@@ -167,6 +190,12 @@ impl SelfHostConfig {
     /// The owner secret's file of SPEC-0325 behaviour 12 (behaviour 6).
     pub fn owner_secret_file(&self) -> PathBuf {
         self.data_dir.join("secrets").join("owner-secret")
+    }
+
+    /// Whether anybody can start a workspace: the highest role runs programs, and this system can
+    /// hold them. Otherwise the server only reads the projects (behaviour 10b).
+    pub fn starts_workspaces(&self) -> bool {
+        cfg!(unix) && self.max_role >= Role::Runner
     }
 
     /// The start summary (behaviour 10): one line per setting, marked `default`, `set` or
@@ -225,19 +254,27 @@ impl SelfHostConfig {
                 true,
             );
         }
+        let unused = if self.starts_workspaces() {
+            ""
+        } else {
+            ", not used: organisation.max_role lets nobody start a workspace"
+        };
         line(
             "workspaces.gateway_image",
             match &self.gateway_image {
-                Some(i) => format!("{i}, not used yet: this version starts no workspace"),
+                Some(i) => format!("{i}{unused}"),
                 None => "none: no workspace is started".into(),
             },
             false,
         );
-        let unused = if WORKSPACES_ENFORCED {
-            ""
-        } else {
-            ", not used yet: this version starts no workspace"
-        };
+        line(
+            "workspaces.builder_image",
+            match &self.builder_image {
+                Some(i) => format!("{i}{unused}"),
+                None => "none: a project that needs a Dockerfile build is not started".into(),
+            },
+            false,
+        );
         line(
             "workspaces.default_image",
             match &self.default_image {
@@ -255,6 +292,7 @@ impl SelfHostConfig {
             ("workspaces.vcpus", self.vcpus),
             ("workspaces.memory_mib", self.memory_mib),
             ("workspaces.max_running", self.max_running),
+            ("workspaces.max_agents", self.max_agents),
         ] {
             line(key, format!("{v}{unused}"), false);
         }
@@ -264,6 +302,31 @@ impl SelfHostConfig {
             false,
         );
         line("workspaces.max_hours", self.max_hours.to_string(), false);
+        let audiences = self.oidc_audiences.iter();
+        let audiences: Vec<_> = audiences
+            .map(|a| format!("{} for {}", a.file, a.audience))
+            .collect();
+        line(
+            "workspaces.oidc_audiences",
+            if audiences.is_empty() {
+                "none: no workspace gets an OIDC token".into()
+            } else {
+                format!("{}{unused}", audiences.join(", "))
+            },
+            false,
+        );
+        match &self.previews {
+            None => line(
+                "previews.domain",
+                "none: no port of a workspace is reachable".into(),
+                false,
+            ),
+            Some(p) => {
+                line("previews.domain", format!("{}{unused}", p.domain), false);
+                line("previews.tls_cert", p.tls_cert.display().to_string(), false);
+                line("previews.tls_key", p.tls_key.display().to_string(), false);
+            }
+        }
         let org = &self.organisation;
         line("organisation.id", org.id.to_string(), false);
         line(
@@ -322,6 +385,14 @@ impl SelfHostConfig {
             self.allow_key_file.to_string(),
             self.allow_key_file,
         );
+        if self.agents.is_empty() {
+            line("agents", "none: no AI agent starts".into(), false);
+        }
+        for a in &self.agents {
+            let hosts = a.hosts.len();
+            let what = format!("{}, provider {}, {hosts} hosts", a.image, a.provider);
+            line(&format!("agents.{}", a.id), what, false);
+        }
         if self.providers.is_empty() {
             line(
                 "identity.provider",
@@ -355,6 +426,11 @@ pub fn load(path: &Path) -> Result<SelfHostConfig, Vec<Problem>> {
     if let Err(m) = owner_only_file(&config.tls_key) {
         problems.push(Problem::new("server.tls_key", m));
     }
+    if let Some(p) = &config.previews
+        && let Err(m) = owner_only_file(&p.tls_key)
+    {
+        problems.push(Problem::new("previews.tls_key", m));
+    }
     if let AiMode::Capped {
         key: SecretRef::File(p),
         ..
@@ -385,11 +461,6 @@ pub fn load(path: &Path) -> Result<SelfHostConfig, Vec<Problem>> {
 
 /// Checks the text of a configuration without touching the disk (behaviours 1, 3–18).
 pub fn parse(text: &str) -> Result<SelfHostConfig, Vec<Problem>> {
-    parse_for(text, WORKSPACES_ENFORCED)
-}
-
-/// [`parse`] for a build that does (`enforced`) or does not run workspaces as behaviour 75 says.
-fn parse_for(text: &str, enforced: bool) -> Result<SelfHostConfig, Vec<Problem>> {
     let table: Table = text.parse().map_err(|e: toml::de::Error| {
         let at = e.span().map(|s| line_col(text, s.start)).unwrap_or((1, 1));
         vec![Problem::new(
@@ -401,6 +472,7 @@ fn parse_for(text: &str, enforced: bool) -> Result<SelfHostConfig, Vec<Problem>>
     credentials(&table, "", &mut problems);
     let mut set = BTreeSet::new();
     let mut sections = table;
+    let agents = sections.remove("agents");
     let mut take = |name: &'static str, problems: &mut Vec<Problem>| match sections.remove(name) {
         None => Table::new(),
         Some(Value::Table(t)) => t,
@@ -411,6 +483,7 @@ fn parse_for(text: &str, enforced: bool) -> Result<SelfHostConfig, Vec<Problem>>
     };
     let server = take("server", &mut problems);
     let workspaces = take("workspaces", &mut problems);
+    let previews = take("previews", &mut problems);
     let organisation = take("organisation", &mut problems);
     let identity = take("identity", &mut problems);
     for key in sections.keys() {
@@ -479,7 +552,8 @@ fn parse_for(text: &str, enforced: bool) -> Result<SelfHostConfig, Vec<Problem>>
             Err(m) => w.problem(&format!("egress_allow[{i}]"), m),
         }
     }
-    let [gateway_image, default_image] = ["gateway_image", "default_image"].map(|key| {
+    let images = ["gateway_image", "builder_image", "default_image"];
+    let [gateway_image, builder_image, default_image] = images.map(|key| {
         let v = w.string(key)?;
         parse_gateway_image(&v).map_err(|m| w.problem(key, m)).ok()
     });
@@ -499,11 +573,45 @@ fn parse_for(text: &str, enforced: bool) -> Result<SelfHostConfig, Vec<Problem>>
     let vcpus = w.int("vcpus", 1, 64).unwrap_or(2);
     let memory_mib = w.int("memory_mib", 512, 1_048_576).unwrap_or(4096);
     let max_running = w.int("max_running", 1, 16).unwrap_or(4);
+    let max_agents = w.int("max_agents", 1, 8).unwrap_or(2);
     let idle_minutes = w.int("idle_minutes", 5, 240).unwrap_or(30);
     let max_hours = w.int("max_hours", 1, 72).unwrap_or(12);
+    let oidc_audiences = audiences::parse(&mut w, origin.is_some());
     w.finish();
 
-    let organisation = parse_organisation(organisation, enforced, &mut problems, &mut set);
+    let mut p = Section {
+        name: "previews",
+        table: previews,
+        problems: &mut problems,
+        set: &mut set,
+    };
+    let previews = if p.table.is_empty() {
+        None
+    } else {
+        // Half of it would look like previews and be none.
+        let domain = p.required("domain");
+        let plain = |b: u8| b.is_ascii_alphanumeric() || b".-".contains(&b);
+        if domain.as_ref().is_some_and(|d| !d.bytes().all(plain)) {
+            p.problem("domain", "must be a DNS name");
+        }
+        let (cert, key) = (p.path("tls_cert"), p.path("tls_key"));
+        if origin.is_none() {
+            p.problem(
+                "domain",
+                "needs server.origin, from which the preview domain must be separate",
+            );
+        }
+        domain
+            .zip(cert.zip(key))
+            .map(|(domain, (tls_cert, tls_key))| PreviewSettings {
+                domain,
+                tls_cert,
+                tls_key,
+            })
+    };
+    p.finish();
+
+    let organisation = parse_organisation(organisation, &mut problems, &mut set);
     let mut i = Section {
         name: "identity",
         table: identity,
@@ -522,6 +630,15 @@ fn parse_for(text: &str, enforced: bool) -> Result<SelfHostConfig, Vec<Problem>>
     i.finish();
     let providers = parse_providers(providers, &mut problems, &mut set);
 
+    let allowed = organisation.as_ref().map(|(o, _)| &o.ai_providers[..]);
+    let bounds = agents::Bounds {
+        egress: &egress_allow,
+        providers: allowed.unwrap_or_default(),
+        vcpus,
+        memory_mib,
+    };
+    let agents = agents::parse(agents, &bounds, &mut problems, &mut set);
+
     match (tls_cert, tls_key, data_dir, organisation) {
         (Some(tls_cert), Some(tls_key), Some(data_dir), Some((organisation, max_role)))
             if problems.is_empty() =>
@@ -536,17 +653,22 @@ fn parse_for(text: &str, enforced: bool) -> Result<SelfHostConfig, Vec<Problem>>
                 isolation,
                 egress_allow,
                 gateway_image,
+                builder_image,
                 default_image,
                 engine,
                 vcpus,
                 memory_mib,
                 max_running,
+                max_agents,
                 idle_minutes,
                 max_hours,
+                oidc_audiences,
                 organisation,
                 max_role,
                 allow_key_file,
+                previews,
                 providers,
+                agents,
                 set,
             })
         }
@@ -556,7 +678,6 @@ fn parse_for(text: &str, enforced: bool) -> Result<SelfHostConfig, Vec<Problem>>
 
 fn parse_organisation(
     table: Table,
-    enforced: bool,
     problems: &mut Vec<Problem>,
     set: &mut BTreeSet<String>,
 ) -> Option<(Organisation, Role)> {
@@ -579,12 +700,6 @@ fn parse_organisation(
             o.problem(
                 "max_role",
                 "must be \"viewer\", \"editor\", \"runner\" or \"admin\"",
-            );
-        } else if role > Some(Role::Viewer) && !enforced {
-            o.problem(
-                "max_role",
-                "must be \"viewer\": this version does not run workspaces yet, so nobody may \
-                 change or run anything",
             );
         }
         role.unwrap_or_default()

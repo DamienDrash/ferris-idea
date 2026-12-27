@@ -134,7 +134,7 @@ fn until(
 
 fn spot(id: &str, cx: &mut VisualTestContext) -> Option<gpui::Point<gpui::Pixels>> {
     cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
     cx.update(|window, _| {
         let tree = semantics::tree(semantics::window_id(window))?;
         let n = tree.iter().find(|n| n.test_id() == Some(id))?;

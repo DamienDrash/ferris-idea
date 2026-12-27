@@ -6,6 +6,7 @@ use gpui::{Context, EventEmitter, FocusHandle, KeyDownEvent, Window, div, font, 
 
 use crate::palette::Palette;
 use crate::plugin_run_model::{ConfirmChoice, Confirmation, PluginRunEntry};
+use crate::semantics::{Annotated, AxAction, Reserved, Role, Semantics};
 use crate::workbench_view::c;
 
 /// What the confirmation asks the workbench to do.
@@ -20,6 +21,8 @@ pub struct PluginRunDialog {
     entry: PluginRunEntry,
     confirmation: Confirmation,
     focus: FocusHandle,
+    /// A program pressed a key: the dialog says that it counts for nothing.
+    program_key: bool,
 }
 
 impl EventEmitter<PluginRunDialogEvent> for PluginRunDialog {}
@@ -32,6 +35,7 @@ impl PluginRunDialog {
             entry,
             confirmation,
             focus: cx.focus_handle(),
+            program_key: false,
         }
     }
 
@@ -59,6 +63,15 @@ impl PluginRunDialog {
         if !known {
             return;
         }
+        // The person decides whether a plugin's command runs: a key of the UI driver or of another
+        // program neither chooses nor confirms (SPEC-0319 behaviours 35 and 56e); Escape starts
+        // nothing.
+        self.program_key = k.key != "escape" && crate::semantics::key_of_a_program();
+        if self.program_key {
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         if let Some(choice) = self.confirmation.key(&k.key, k.modifiers.shift) {
             cx.emit(PluginRunDialogEvent::Chosen(choice));
         }
@@ -73,6 +86,13 @@ impl Render for PluginRunDialog {
         let selected = self.confirmation.choice();
         div()
             .id("plugin-run-dialog")
+            .relative()
+            // The person's decision (SPEC-0319 UISEC-4).
+            .semantics(crate::semantics::for_the_person(
+                "plugin-run-dialog",
+                self.confirmation.title.clone(),
+                Reserved::Decision,
+            ))
             .track_focus(&self.focus)
             .occlude()
             .on_key_down(cx.listener(Self::on_key))
@@ -128,6 +148,15 @@ impl Render for PluginRunDialog {
                         choice.label(),
                         choice == selected,
                     )
+                    .relative()
+                    .semantics(
+                        Semantics::new(Role::Button)
+                            .name(choice.label())
+                            .test_id(format!("plugin-run-choice-{}", choice as usize))
+                            .action(AxAction::Click)
+                            .focused(choice == selected)
+                            .reserved(Reserved::Decision),
+                    )
                     .on_click(cx.listener(
                         move |_, _: &gpui::ClickEvent, _, cx| {
                             cx.emit(PluginRunDialogEvent::Chosen(choice))
@@ -139,7 +168,11 @@ impl Render for PluginRunDialog {
                 div()
                     .text_xs()
                     .text_color(c(p.ui_dim))
-                    .child("↑↓ or Tab choose · Enter confirms · Escape cancels"),
+                    .child(if self.program_key {
+                        "Keys sent by a program do not decide this: press the key yourself"
+                    } else {
+                        "↑↓ or Tab choose · Enter confirms · Escape cancels"
+                    }),
             )
     }
 }

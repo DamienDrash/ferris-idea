@@ -336,7 +336,7 @@ impl WorkbenchView {
             window,
             |this, _, event: &BookmarkEvent, window, cx| this.bookmark_event(event, window, cx),
         ));
-        window.focus(&view.read(cx).focus(cx));
+        window.focus(&view.read(cx).focus(cx), cx);
         self.bookmarks_popup = Some(view);
         cx.notify();
     }
@@ -352,7 +352,7 @@ impl WorkbenchView {
         self.close_popup(Popup::Bookmarks);
         match self.bookmarks_tool.as_ref() {
             Some(tool) if to_tool && self.show_bookmarks_tool => {
-                window.focus(&tool.read(cx).focus())
+                window.focus(&tool.read(cx).focus(), cx)
             }
             _ => self.focus_active(window, cx),
         }
@@ -530,7 +530,7 @@ impl WorkbenchView {
             }
         };
         self.show_bookmarks_tool = true;
-        window.focus(&tool.read(cx).focus());
+        window.focus(&tool.read(cx).focus(), cx);
         cx.notify();
     }
 }

@@ -651,7 +651,7 @@ pub struct LspClient {
     messages: Arc<StdMutex<Vec<String>>>,
     /// Settings handed out for `workspace/configuration` (`SPEC-0170`; null: none).
     settings: Arc<StdMutex<Value>>,
-    child: Option<Child>,
+    child: std::sync::Mutex<Option<Process>>,
     /// The server's program name, for messages.
     pub(crate) name: String,
     /// Time allowed for each request, stretched by [`time_scale`].
@@ -717,7 +717,16 @@ impl LspClient {
                 let id = message.get("id").cloned();
                 match (message.get("method").and_then(Value::as_str), id) {
                     (Some(method), Some(id)) => {
-                        let params = message.get("params").cloned().unwrap_or(Value::Null);
+                        let mut params = message.get("params").cloned().unwrap_or(Value::Null);
+                        // Answers are matched by the URI, which a server on Windows spells its own
+                        // way (behaviour 49).
+                        if let Some(uri) = params.get_mut("uri")
+                            && let Some(own) = uri
+                                .as_str()
+                                .and_then(|u| crate::file_uris::as_sent(u, cfg!(windows)))
+                        {
+                            *uri = Value::String(own);
+                        }
                         if let Some(text) = user_message(method, &params) {
                             keep_message(&said, text);
                         }
@@ -802,7 +811,7 @@ impl LspClient {
             applied_edits,
             messages,
             settings,
-            child: None,
+            child: std::sync::Mutex::default(),
             name: "the language server".to_owned(),
             timeout: Duration::from_secs(30),
             init_options: Value::Null,
@@ -832,14 +841,18 @@ impl LspClient {
         path: Option<&std::ffi::OsStr>,
         env: &[(&str, String)],
     ) -> Result<Self, LspError> {
-        let mut command_line = Command::new(command);
+        let mut command_line = Command::new(ferris_idea_core::verbatim::word_for_program(command));
         if let Some(path) = path {
             command_line.env("PATH", path);
         }
         command_line.envs(env.iter().map(|(k, v)| (*k, v)));
+        // A group of its own, so what the server starts (`cargo`, a `java` behind a script) ends
+        // with it (`SPEC-0090` v4 behaviour 8).
+        #[cfg(unix)]
+        command_line.process_group(0);
         let mut child = command_line
             .args(args)
-            .current_dir(root)
+            .current_dir(ferris_idea_core::program_path::Rules::here().working_folder(root))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -853,7 +866,7 @@ impl LspClient {
         let stdout = child.stdout.take().expect("piped");
         let stderr = child.stderr.take();
         let mut client = Self::new(stdout, stdin, stderr);
-        client.child = Some(child);
+        client.child = std::sync::Mutex::new(Some(Process(child)));
         if let Some(name) = Path::new(command).file_name() {
             client.name = name.to_string_lossy().into_owned();
         }
@@ -1334,18 +1347,59 @@ impl LspClient {
     }
 
     /// `shutdown` and `exit`; kills the server if it does not exit within 2 s.
-    pub async fn shutdown(mut self) {
-        self.timeout = Duration::from_secs(5);
-        let _ = self.request("shutdown", Value::Null).await;
-        let _ = self.notify("exit", Value::Null).await;
-        if let Some(mut child) = self.child.take()
-            && tokio::time::timeout(Duration::from_secs(2), child.wait())
-                .await
-                .is_err()
-        {
-            let _ = child.kill().await;
+    pub async fn shutdown(self) {
+        self.stop(SHUTDOWN_ANSWER * time_scale(), EXIT_WAIT).await;
+    }
+
+    /// [`Self::shutdown`] of a client others may still hold (`SPEC-0090` v4 behaviour 8): waits
+    /// `answer` for the answer to `shutdown`, then `exit` for the process to end, and kills what
+    /// is left of it and of the processes it started. Questions still waiting fail as closed.
+    pub(crate) async fn stop(&self, answer: Duration, exit: Duration) {
+        let _ = tokio::time::timeout(answer, self.request_once("shutdown", Value::Null)).await;
+        let process = self.child.lock().unwrap_or_else(|e| e.into_inner()).take();
+        // Bounded too: a server that reads nothing may leave its pipe full.
+        let _ = tokio::time::timeout(exit, self.notify("exit", Value::Null)).await;
+        if let Some(mut process) = process {
+            process.ended(exit).await;
         }
     }
+}
+
+/// How long a server may take to answer `shutdown`, and then to end.
+pub(crate) const SHUTDOWN_ANSWER: Duration = Duration::from_secs(5);
+pub(crate) const EXIT_WAIT: Duration = Duration::from_secs(2);
+
+/// A server's process. Dropped before it has ended, it is killed with its process group; tokio
+/// (`kill_on_drop`) reaps it.
+struct Process(Child);
+
+impl Process {
+    /// Waits `exit` for the process to end by itself, else kills it; what it started goes too.
+    async fn ended(&mut self, exit: Duration) {
+        let id = self.0.id();
+        let in_time = tokio::time::timeout(exit, self.0.wait()).await.is_ok();
+        if let Some(id) = id {
+            kill_group(id);
+        }
+        if !in_time {
+            let _ = self.0.kill().await;
+        }
+    }
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        if let Some(id) = self.0.id() {
+            kill_group(id);
+        }
+    }
+}
+
+fn kill_group(leader: u32) {
+    #[cfg(unix)]
+    ferris_idea_core::kill_process_group(leader);
+    #[cfg(not(unix))]
+    let _ = leader;
 }
 
 pub(crate) fn diagnostic(v: &Value) -> Diagnostic {
@@ -1387,15 +1441,7 @@ pub(crate) fn diagnostic(v: &Value) -> Diagnostic {
 /// `file://` URI of an absolute path (RFC 8089), percent-encoding everything
 /// outside the unreserved set and `/`.
 pub fn file_uri(path: &Path) -> String {
-    let mut out = String::from("file://");
-    for b in path.to_string_lossy().bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~' | b'/') {
-            out.push(char::from(b));
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
+    crate::file_uris::uri_of(path, cfg!(windows))
 }
 
 /// Diagnostics of `file` (inside `root`) from its language's default server.
@@ -1532,7 +1578,7 @@ pub(crate) fn client_capabilities() -> Value {
     json!({
         "general": {"positionEncodings": ["utf-8", "utf-16", "utf-32"]},
         "textDocument": {
-            "synchronization": {"didSave": false},
+            "synchronization": {"didSave": true},
             "publishDiagnostics": {"relatedInformation": false, "tagSupport": {"valueSet": [1, 2]}},
             "hover": {"contentFormat": ["markdown", "plaintext"]},
             "signatureHelp": {"signatureInformation": {

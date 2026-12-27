@@ -44,13 +44,13 @@ ferris-idea-ui = { workspace = true, features = ["view"] }
 
 # UI toolkit (ADR-0003), same features as the app.
 [target.'cfg(target_os = "macos")'.dependencies]
-gpui = { version = "0.2.2", default-features = false, features = ["font-kit", "runtime_shaders"] }
+gpui = { version = "=0.3.0", default-features = false, features = ["font-kit"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-gpui = { version = "0.2.2", default-features = false, features = ["font-kit"] }
+gpui = { version = "=0.3.0", default-features = false, features = ["font-kit"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-gpui = { version = "0.2.2", default-features = false, features = ["font-kit", "x11", "wayland"] }
+gpui = { version = "=0.3.0", default-features = false, features = ["font-kit", "x11", "wayland"] }
 # Own X connection that wakes gpui's event loop until a new window's first frame (x11_wake).
 x11rb = { version = "0.14", default-features = false }
 
@@ -73,4 +73,8 @@ base64 = "0.23"
 ferris-idea-http-script = { workspace = true, features = ["in-process"] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
-gpui = { version = "0.2.2", default-features = false, features = ["font-kit", "runtime_shaders", "test-support"] }
+gpui = { version = "=0.3.0", default-features = false, features = ["font-kit", "test-support"] }
+
+# `font_last_resort`: the toolkit's own Linux text system in an application without a window.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit", "x11", "wayland"] }

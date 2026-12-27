@@ -25,7 +25,7 @@ fn window<V: Render + 'static>(
     let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
     cx.simulate_resize(gpui::size(px(800.), px(600.)));
     let handle = view.read_with(cx, |v, _| focus(v));
-    cx.update(|window, _| window.focus(&handle));
+    cx.update(|window, cx| window.focus(&handle, cx));
     cx.run_until_parked();
     (view, cx)
 }
@@ -43,6 +43,7 @@ fn key_a_then_commit<V: EntityInputHandler + Render>(
             key_char: Some("a".into()),
         },
         is_held: false,
+        prefer_character_input: false,
     });
     view.update_in(cx, |v, window, cx| {
         v.replace_text_in_range(None, committed, window, cx)

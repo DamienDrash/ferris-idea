@@ -97,6 +97,11 @@ impl SessionRef {
     pub fn of(cookie: &str) -> Self {
         Self(digest(cookie))
     }
+
+    /// What tells it from every other session; for comparing, not for showing or logging.
+    pub fn id(&self) -> &str {
+        &self.0
+    }
 }
 
 fn digest(cookie: &str) -> String {
@@ -189,6 +194,21 @@ impl Sessions {
             s.last_seen = now;
         }
         true
+    }
+
+    /// What `session` is while it lives at `now`; asking is no use of it.
+    pub fn look(&self, session: &SessionRef, now: u64) -> Option<Session> {
+        let live = self.live.lock().unwrap_or_else(|e| e.into_inner());
+        let s = live.get(&session.0)?;
+        self.alive(s, now).then(|| s.clone())
+    }
+
+    /// Whether `person` has a live session at `now` that may use `right` (behaviour 24). Asking is no
+    /// use of the session.
+    pub fn may(&self, person: &str, right: &str, now: u64) -> bool {
+        let live = self.live.lock().unwrap_or_else(|e| e.into_inner());
+        let mut own = live.values().filter(|s| s.person == person);
+        own.any(|s| self.alive(s, now) && s.check_right(right, now).is_ok())
     }
 
     /// Sign-out (behaviour 22).

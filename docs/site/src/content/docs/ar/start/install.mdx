@@ -1,6 +1,7 @@
 ---
 # translation-of: docs/site/src/content/docs/start/install.mdx blob: b2327226d12ddbd7bdb622658c6d1ae160cfa585 review: needed
 title: تثبيت Ferris IDEA
+seoTitle: "تثبيت Ferris IDEA على macOS أو Linux"
 description: ثبّت تطبيق macOS الموقّع، أو حزم Linux، أو خادم MCP دون واجهة كحاوية، وتحقق مما نزّلته.
 sidebar:
   order: 1
@@ -15,9 +16,11 @@ import Status from '../../../../components/Status.astro';
 | المنصة | ما تحصل عليه | الحالة |
 |---|---|---|
 | macOS على Apple Silicon | النافذة والأمر `ferris-idea`، موقّعان وموثّقان (notarized) | <Status is="works" /> |
+| iPhone, iOS 17+ | تطبيق الهاتف كملف IPA غير موقّع توقّعه بنفسك، أو مبنيًّا من الشيفرة، منذ v1.16.0؛ اختُبر في المحاكي فقط | <Status is="experimental" /> |
 | Linux ‏x86_64 وaarch64 | ‏AppImage أو حزمة Debian أو أرشيف محمول؛ النافذة متحقَّق منها على macOS فقط | <Status is="works" /> |
 | حاوية (Linux ‏x86_64 وaarch64) | خادم MCP دون واجهة لمجلد مركّب، دون نافذة | <Status is="works" /> |
-| Windows | لا يوجد بعد بناء لـ Windows لتحزيمه | <Status is="planned" /> |
+| Android 9 أو أحدث، arm64 | تطبيق الهاتف كملف APK، منذ v1.16.0؛ شُغّل على محاكٍ فقط | <Status is="experimental" /> |
+| Windows 11 x64 | نسخة معاينة غير موقّعة بصيغة ZIP، منذ v1.16.0؛ جُرّبت في آلات افتراضية فقط؛ بلا مثبّت | <Status is="experimental" /> |
 
 ## التثبيت
 
@@ -61,6 +64,24 @@ import Status from '../../../../components/Status.astro';
 />
 
 تذكر الإجابة الإصدار والمرحلة، مثل `ferris-idea 1.6.0 (stable)`.
+
+## iPhone
+
+يحتاج تطبيق iPhone إلى iOS 17 أو أحدث، وليس في App Store. منذ v1.16.0 يتضمّنه الإصدار باسم `ferris-idea-<version>-ios-unsigned.ipa` مع ملف `.sha256`. **لا يثبّت iPhone هذا الملف كما هو:** فهو غير موقّع ويجب توقيعه أولًا بحساب Apple الخاص بك. لم يُجرَّب تثبيت هذا الملف على iPhone.
+
+**البناء والتثبيت باستخدام Xcode** (طريق Apple للحساب المجاني) على Mac فيه Xcode وXcodeGen وRust وPython 3:
+
+```sh
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+scripts/build-mobile.sh ios
+(cd mobile/ios && xcodegen)
+```
+
+افتح `mobile/ios/FerrisIDEA.xcodeproj`، وفي الهدف `FerrisIDEAMobile` تحت **Signing & Capabilities** فعّل التوقيع التلقائي واختر فريقك ومعرّف حزمة خاصًّا بك (معرّف المشروع محجوز)، ثم اختر iPhone واضغط **Run**. إذا أبلغ Xcode عن تعارض في هوية التوقيع فاضبط **Code Signing Identity** في **Build Settings** على `Apple Development`. فعّل [وضع المطوّر](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device) على iPhone.
+
+**حدود الحساب المجاني** ([وفق Apple](https://developer.apple.com/support/compare-memberships/)، قُرئت في 2026-12-26): تنتهي صلاحية التوقيع بعد 7 أيام؛ وبحد أقصى 3 تطبيقات و3 أجهزة و10 معرّفات تطبيقات تنتهي بعد 7 أيام.
+
+**توقيع ملف الإصدار بنفسك:** يستطيع أعضاء Apple Developer Program ذلك باستخدام `codesign` وملف تعريف خاص بهم. أدوات الأطراف الثالثة تطلب تسجيل دخولك إلى Apple فتحصل بذلك على حق الوصول إلى حسابك. لا يوصي المشروع بأي منها ولا يرتبط بأي منها.
 
 ## البناء من الشيفرة المصدرية
 

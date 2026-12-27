@@ -1,6 +1,7 @@
 # SPEC-0044: Local history
 
-- **Version:** 2 · **Date:** 2026-11-05 (v2: bounded size and stable revision ids, behaviours 8 and 9;
+- **Version:** 3 · **Date:** 2026-12-26 (v3: a holder sees a compacted log on every system, behaviour 8a);
+  2026-11-05 (v2: bounded size and stable revision ids, behaviours 8 and 9;
   found by the M8.2 soak, where an unbounded log made `ferris-idea mcp` grow from 89 to 309 MiB in two hours)
 - **Sources:** GEN (IDEs keep earlier versions of files independent of version control, with labels, and
   let the user view and restore them; F-019), DOC (the reference keeps local history for a limited number
@@ -37,6 +38,12 @@ Get back any earlier state of a file — also one never committed — without de
    the log, the memory needed to read it and the time of every history request stay bounded by the
    number of recorded files, not by how long the workspace has been worked on. Opening reads the log line
    by line instead of copying it whole. [GEN, ADR-0015]
+8a. **Several holders (v3):** windows, agents and the MCP server of one project each hold the history and
+   read only what was added since they last looked. A holder knows by the last line it read, which
+   stands in the same place as long as nobody rewrote the log, that it may read on; else it reads the
+   whole log again. The number a file has on its disk is not asked: Windows gives none here, and
+   other systems use numbers again. Before v3 a holder on Windows read on in the middle of a compacted
+   log, missed entries, and dropped them for everybody with its own next compaction. [GEN]
 9. Revision ids are sequence numbers written into the log; they never change, not even when pruning or
    compaction removes older entries. An id that was removed answers "no revision" instead of naming a
    different revision. Logs written before v2 (without ids) number their lines from 0 as before. [GEN]
@@ -53,8 +60,16 @@ Get back any earlier state of a file — also one never committed — without de
 - **AK-6** (v2) Recording one file 3,000 times leaves at most 1,250 of its entries in the log and in
   memory, keeps the newest ones, keeps other files' entries, and removes unreferenced contents; ids
   listed before a compaction still return the same content afterwards, removed ids return an error.
+- **AK-8** (v3) After a compaction whose log has the old file's number and is longer than what a second
+  holder has read, that holder lists the same revisions as the first, and its own compaction removes
+  none of the newest 1,000 entries of a file.
 - **AK-7** (v2) The soak test (M8.2, `docs/testing/HARDENING.md`) keeps the resident memory of
   `ferris-idea mcp` within its growth budget for at least 20 minutes.
+
+## Known limits
+Holders take no turns. An entry another process adds during the few milliseconds of a compaction, or in the
+same moment as one's own, can be lost, and contents stored just before a compaction can be removed before
+their entry is written. The project's files are never affected. A lock beside the log is the way to close this.
 
 ## Out of scope
 The history UI with diff view (M3.7), recording directory moves as such, history of non-workspace files,

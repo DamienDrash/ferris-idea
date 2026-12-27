@@ -2077,6 +2077,7 @@ impl DebugView {
 
 impl Render for DebugView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_room_keys(window, cx);
         let p = Palette::current();
         let console_focused = self.console_input.read(cx).focus().is_focused(window);
         let paused = matches!(self.state, DebugState::Paused(_));
@@ -2312,7 +2313,7 @@ impl Render for DebugView {
                             .child(div().flex_none().text_color(c(p.ui_dim)).child(" = "))
                             .child(
                                 div()
-                                    .flex_shrink()
+                                    .flex_shrink_1()
                                     .min_w_0()
                                     .text_ellipsis()
                                     .font(mono.clone())
@@ -2550,8 +2551,10 @@ impl Render for DebugView {
                                     ))
                                     // Reset Frame and Copy Stack (v11 behaviour 19).
                                     .map(|d| {
-                                        crate::mouse::on_secondary_click(
+                                        crate::mouse::on_row_menu(
                                             d,
+                                            i == selected,
+                                            &self.focus,
                                             cx.listener(
                                                 move |this, e: &gpui::MouseDownEvent, _, cx| {
                                                     this.select_frame(i, cx);
@@ -2633,7 +2636,7 @@ impl Render for DebugView {
                                                 .on_click(cx.listener(
                                                     move |this, _: &gpui::ClickEvent, window, cx| {
                                                         this.set_mark_color(k, cx);
-                                                        window.focus(&this.expression_focus(cx));
+                                                        window.focus(&this.expression_focus(cx), cx);
                                                     },
                                                 ))
                                         }))
@@ -2716,7 +2719,7 @@ impl Render for DebugView {
                                     )
                                     .child(
                                         div()
-                                            .flex_shrink()
+                                            .flex_shrink_1()
                                             .min_w_0()
                                             .text_ellipsis()
                                             .font(mono.clone())
@@ -2814,7 +2817,7 @@ impl Render for DebugView {
                                     .child(div().flex_none().text_color(c(p.ui_dim)).child(" = "))
                                     .child(
                                         div()
-                                            .flex_shrink()
+                                            .flex_shrink_1()
                                             .min_w_0()
                                             .text_ellipsis()
                                             .font(mono.clone())
@@ -2832,8 +2835,10 @@ impl Render for DebugView {
                                     ))
                                     // Set Value, Copy, Watch, Mark Object (v11 behaviour 23).
                                     .map(|d| {
-                                        crate::mouse::on_secondary_click(
+                                        crate::mouse::on_row_menu(
                                             d,
+                                            selected_var == Some(i),
+                                            &self.focus,
                                             cx.listener(
                                                 move |this, e: &gpui::MouseDownEvent, _, cx| {
                                                     this.select_variable_row(i, cx);
@@ -2853,6 +2858,7 @@ impl Render for DebugView {
         div()
             .id("debug-panel")
             .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_room_key))
             .size_full()
             .flex()
             .flex_col()

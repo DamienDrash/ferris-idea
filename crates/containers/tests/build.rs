@@ -12,7 +12,7 @@ use std::time::Duration;
 use ferris_idea_containers::DockerHost;
 use ferris_idea_containers::devcontainer::builder::RESULT_LIMIT;
 use ferris_idea_containers::devcontainer::context::append_file;
-use ferris_idea_containers::devcontainer::private::{Network, Private};
+use ferris_idea_containers::devcontainer::private::{Network, Private, SERVER_LABEL};
 use ferris_idea_containers::devcontainer::up::{Isolation, Started, UpError, down, up};
 use ferris_idea_containers::devcontainer::{CAPABILITIES, Plan, plan};
 use ferris_idea_containers::fake::FakeEngine;
@@ -162,6 +162,8 @@ fn a_build_runs_in_the_workspaces_lock_and_its_image_starts_by_id() {
     let made = s.engine.created();
     let (builder, ws) = (&made[1], &made[2]);
     assert_eq!(made.len(), 3);
+    // A server that starts again finds what it left of a build by its own id.
+    assert_eq!(builder["Labels"][SERVER_LABEL], common::SERVER);
 
     // The same lock as the workspace's, but no secret, no folder of the server and no cache.
     for field in [

@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::backend::{Backend, BackendConfig, Call, Peer, Right};
+use crate::backend::{Backend, BackendConfig, Call, Peer, Right, SignIn};
 use crate::frame::{Frame, read_frame};
 use crate::rpc::{ErrorCode, Message, RpcError};
 use crate::transport::Transport;
@@ -417,6 +417,12 @@ impl WorkspaceSet {
         }
     }
 
+    /// Takes from the revoked device with `fingerprint` the hosted agents it started in any project
+    /// of this process (`SPEC-0324` v12 behaviour 9b).
+    pub fn release_agents_of(&self, fingerprint: &str) {
+        ferris_idea_core::agent_host::release_device(fingerprint);
+    }
+
     /// Ends those sessions with `why` in the log.
     pub fn end_sessions_why(&self, prefix: &str, why: &str) {
         for ws in &self.workspaces() {
@@ -462,7 +468,13 @@ impl WorkspaceSet {
     /// (`SPEC-0364` behaviours 4–7); the workspace's backend serves the rest with the device's
     /// rights there. A refused hello is answered and the connection closed.
     pub fn serve_device(&self, transport: Transport, peer: Peer, grants: Grants) {
-        self.serve_routed(transport, peer, grants, false);
+        self.serve_routed(transport, peer, None, grants, false);
+    }
+
+    /// As [`WorkspaceSet::serve_device`] for a person signed in on the server, whose connection came
+    /// with `sign_in` (`SPEC-0323` v26 behaviour 102).
+    pub fn serve_person(&self, transport: Transport, peer: Peer, sign_in: SignIn, grants: Grants) {
+        self.serve_routed(transport, peer, Some(sign_in), grants, false);
     }
 
     /// Serves one connection of the process owner (`serve --stdio`, `SPEC-0364` v2 behaviour 17):
@@ -475,7 +487,7 @@ impl WorkspaceSet {
                 .map_or_else(|| "local".to_owned(), |w| w.backend.config().peer.clone()),
             rights: Right::ALL.to_vec(),
         };
-        self.serve_routed(transport, peer, Grants::All, true);
+        self.serve_routed(transport, peer, None, Grants::All, true);
     }
 
     /// The canonical folder of the workspace whose project room has `link` as a live anonymous
@@ -508,6 +520,13 @@ impl WorkspaceSet {
         }
     }
 
+    /// Whether the audit lines go to a sealed log (`SPEC-0385` behaviour 52).
+    pub fn sealed_audit(&self) -> bool {
+        self.workspaces()
+            .first()
+            .is_some_and(|w| w.backend.config().audit.is_some())
+    }
+
     /// Writes one line to the shared audit log (through the first workspace's backend).
     pub fn audit_event(&self, method: &str, target: Option<&str>, outcome: &str) {
         if let Some(w) = self.workspaces().first() {
@@ -515,9 +534,23 @@ impl WorkspaceSet {
         }
     }
 
+    /// The same for something done to a device ([`Backend::device_event`]).
+    pub fn device_event(&self, method: &str, target: Option<&str>, outcome: &str) {
+        if let Some(w) = self.workspaces().first() {
+            w.backend.device_event(method, target, outcome);
+        }
+    }
+
     /// Serves a connection routed by its first message; `owner` sessions run as the backend's
     /// own peer (no device), the others as `peer`.
-    fn serve_routed(&self, transport: Transport, peer: Peer, grants: Grants, owner: bool) {
+    fn serve_routed(
+        &self,
+        transport: Transport,
+        peer: Peer,
+        sign_in: Option<SignIn>,
+        grants: Grants,
+        owner: bool,
+    ) {
         let Transport {
             mut reader,
             mut writer,
@@ -567,7 +600,9 @@ impl WorkspaceSet {
                     writer,
                     closer,
                 };
-                all[i].backend.serve_opened(transport, frame, peer);
+                all[i]
+                    .backend
+                    .serve_signed_in(transport, frame, peer, sign_in);
             }
             Err(refused) => {
                 let (id, e, reason, asked) = *refused;

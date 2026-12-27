@@ -101,6 +101,13 @@ pub fn open(state: &Path, allow_key_file: bool) -> Result<Opened, IdentityError>
     Ok(Opened { keys, warning })
 }
 
+/// Whether a server ever kept data under keys in the state folder `state` (behaviour 46f).
+pub fn in_use(state: &Path) -> bool {
+    [DIR, "identity-keys"]
+        .iter()
+        .any(|d| std::fs::symlink_metadata(state.join(d)).is_ok())
+}
+
 /// Refuses anyone but the owner of the state folder `state`, root included (behaviour 53), and a
 /// folder that is not there. On Windows the folder's owner-only access list decides instead.
 pub fn check_owner(state: &Path) -> Result<(), IdentityError> {

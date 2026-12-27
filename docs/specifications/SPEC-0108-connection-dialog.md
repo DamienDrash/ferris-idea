@@ -1,6 +1,6 @@
 # SPEC-0108: Connection dialog
 
-- **Version:** 14 · **Date:** 2026-12-04 (v14: a SQLite or DuckDB connection is saved without an SSL mode, behaviour 24, AK-27; found while writing the documentation site); 2026-11-17 (v13: Create File makes the empty SQLite or DuckDB database only when asked, in the dialog and as `create_file` of `save_connection`, agents only inside the workspace, behaviour 23, AK-24 to AK-26 — OBS-0083 L8, rule 12); 2026-11-17 (v12: a MariaDB server's version is its number, without the product's name
+- **Version:** 18 · **Date:** 2026-12-26 (v18: Create File works on Windows, behaviour 23, AK-24); 2026-12-26 (v17: a database file opened from the project is offered as a connection, behaviour 29, AK-32; a button chooses the file, behaviour 30, AK-33 — usability runs of 2026-12-26); 2026-12-25 (v16: the warning of a weaker SSL mode wraps, the saved connection has the cursor, behaviours 27 and 28, AK-30 and AK-31); 2026-12-24 (v15: every button and checkbox of the dialog is used with the keyboard alone, behaviour 25, AK-28; in a low window the space above the dialog gives way, behaviour 26, AK-29); 2026-12-04 (v14: a SQLite or DuckDB connection is saved without an SSL mode, behaviour 24, AK-27; found while writing the documentation site); 2026-11-17 (v13: Create File makes the empty SQLite or DuckDB database only when asked, in the dialog and as `create_file` of `save_connection`, agents only inside the workspace, behaviour 23, AK-24 to AK-26 — OBS-0083 L8, rule 12); 2026-11-17 (v12: a MariaDB server's version is its number, without the product's name
   and build suffix the server appends, behaviour 22, AK-23 — OBS-0076 C2); 2026-11-16 (v11: `test_connection` and `remove_connection` take the connection as `connection` too, behaviour 21, AK-22, OBS-0071 G6); 2026-11-14 (v10: the result of a test has its area from the start, so the buttons stay where they are, behaviour 20, AK-21; second window check of 2026-11-14; v9: the SSL button goes to the stricter modes first, a changed form marks the test result outdated, the labels keep to one line, behaviours 17 to 19); 2026-11-13 (v8: testing a SQLite file reads it and names what is wrong with it in
   words — not a database, locked, not readable, a folder; a relative file is found from the workspace; v7 2026-11-12: the SSH tunnel counts as open once ssh reports its listening socket, not when it names the forward, found by the server CI; v6: a long value stays inside its field; v5: the tunnel comes from the one start point of `ssh`, every
   jump host with the post-quantum key exchange, ADR-0025 v5; v4: pages General, SSH/SSL and Options; SSH tunnel through the
@@ -26,8 +26,8 @@ The user adds, changes, tests and removes database connections in the window ins
 
 ## Behaviour
 1. **Opening:** in the Database tool window "+" or ⌘N (Ctrl+N) opens the dialog for a new connection,
-   "✎" or F4 for the selected one. Tab and Shift+Tab move between the fields, Enter saves, Escape
-   closes without saving. [GEN]
+   "✎" or F4 for the selected one. Tab and Shift+Tab move between the fields (v15: and the buttons,
+   behaviour 25), Enter saves, Escape closes without saving. [GEN]
 2. **Fields:** database system (PostgreSQL, MySQL, SQLite), name, and for servers host (default
    `localhost`), port (empty means the system's default), database, user and password, for SQLite the
    database file; SSL mode (`disable`, `prefer`, `require`, `verify-full`) and read-only. [GEN,
@@ -180,13 +180,42 @@ The user adds, changes, tests and removes database connections in the window ins
       refused — checked before the file is made and again after it, and a file made outside after all
       is removed. A file outside the workspace is the user's to create in the dialog. The result names
       the file as `created_file`. `create_file` for a server dialect is an error.
-    - **The file:** created empty and readable and writable by its owner only (Unix mode 600); SQLite
+    - **The file:** created empty and readable and writable by its owner only (Unix mode 600; v18: on Windows an access list
+      with this one entry, refused where neither is possible); SQLite
       takes an empty file as an empty database, a DuckDB file is initialised by DuckDB (no extension
       loaded). [GEN, STD: SQLite and DuckDB file formats; rule 12]
 24. **v14 – No SSL mode for a database file:** a SQLite or DuckDB connection, saved in the dialog or
     with `save_connection`, is written to `connections.toml` without `ssl` (before: `ssl = "prefer"`):
     a file has no transport to secure, and the key suggested otherwise. A hand-written `ssl` of such a
     connection is ignored when it is read. Server connections keep their mode. [GEN]
+25. **v15 – Keyboard alone:** Tab and Shift+Tab also stop at every button, link and checkbox that is
+    shown, in the order they are seen: system, its links, the pages, the fields, colour, SSL mode,
+    Read-only, "Use verify-full", Copy, Test Connection, Create File, the problem report, Cancel and
+    Save; after the last one Tab goes on with the first. The one with the focus has a frame.
+    - Space presses it, Enter too; on a checkbox Enter saves, as in a field. A held key presses once,
+      so nothing runs through the SSL modes unseen.
+    - Choosing a page puts the focus into its first field.
+    - A click does not take the focus from the field: Enter still saves after it and never presses the
+      button that was clicked last.
+    - Where the focused button goes away, the keys stay with the dialog.
+    [GEN, rule 12]
+26. **v15 – A low window:** the dialog stands 60 px below the toolbar; where the window is too low for
+    that, this space gives way first, so Test Connection, Cancel and Save are not cut off. [GEN]
+27. **v16 – SSL warning:** the text of the warning (SPEC-0016 behaviour 16) wraps inside the dialog, so
+    "Use verify-full" beside it is always seen, with its frame while it has the focus. [GEN]
+28. **v16 – After saving** the Database window has the focus and the saved connection or store is its
+    selected row. Where it is not shown (the window is closed or filtered), the focus goes back to the
+    editor or the project tree. [GEN]
+29. **v17 – A database file of the project:** opening a file that is not text and whose first bytes are those
+    of a SQLite or DuckDB database (its name does not matter) opens this dialog for a new connection
+    instead of the message that it is not a text file: system, name and path are filled in, the path
+    relative to the project where the file is inside it. The note says that nothing connects before
+    Save. "Add as Data Source…" in the file's context menu does the same. A file that has a connection
+    already is selected in the Database window. Only the first 16 bytes are read; nothing connects,
+    runs or is written by itself, in safe mode as elsewhere. With the preview tab on, a single click
+    only says that the file is a database. [GEN]
+30. **v17 – Choosing the file:** beside File stands "Choose…", which opens the system's file dialog; the
+    chosen file's name fills an empty Name. It is a stop of Tab after its field. [GEN]
 
 ## Acceptance criteria
 - **AK-1** Form to profile and back; port, host and name checks; SQLite drops server fields and
@@ -283,6 +312,22 @@ The user adds, changes, tests and removes database connections in the window ins
 - **AK-27 (v14, behaviour 24)** Unit test `profile::tests::save_and_load_keep_fields_atomically`: a
   PostgreSQL and a SQLite connection saved together come back equal; the file names an SSL mode once,
   for the server connection.
+- **AK-28 (v15, behaviour 25)** Window test
+  `nosql_stores_window.rs::the_connection_dialog_is_used_with_keys_alone`: a Redis connection is
+  chosen, filled in, set to another SSL mode and to read-only, tested and saved without the mouse;
+  Tab comes back to where it began; after a click on Read-only Enter saves.
+- **AK-29 (v15, behaviour 26)** Window test
+  `nosql_stores_window.rs::the_buttons_of_the_dialog_are_reached_in_a_low_window`.
+- **AK-30 (v16, behaviour 27)** Window test: with SSL `prefer` the button "Use verify-full" ends left of
+  the dialog's right edge.
+- **AK-31 (v16, behaviour 28)** Window test: after Save the new store is selected and the Database
+  window has the focus.
+- **AK-32 (v17, behaviour 29)** `crates/workbench/tests/it/database_file_opens.rs`
+  `ak32_enter_on_a_database_file`: Enter in the project tree opens the filled dialog; Escape writes nothing; a
+  file named `.db` that is no database is not offered; after Save nothing is connected, and opening the
+  file again selects its connection.
+- **AK-33 (v17, behaviours 29 and 30)** Same file, `ak33_a_database_file_with_the_mouse`: the context menu's
+  entry, "Choose…" and the place of SQLite in the list of systems.
 
 ## Out of scope
 Driver properties, other database systems (F-060), importing data sources of the reference, a choice of

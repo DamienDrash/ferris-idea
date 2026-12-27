@@ -19,6 +19,8 @@ pub const MAX_LIFETIME: u64 = 15 * 60;
 pub const DEFAULT_LIFETIME: u64 = 5 * 60;
 /// How long the previous key stays in the JWKS after a rotation, in seconds.
 pub const OVERLAP: u64 = 24 * 60 * 60;
+/// How long a key signs before [`Issuer::rotate_when_old`] makes the next one, in seconds.
+pub const KEY_AGE: u64 = 90 * 24 * 60 * 60;
 /// The key file in the server's `keys/` folder.
 pub const KEY_FILE: &str = "oidc-signing.json";
 
@@ -197,7 +199,17 @@ impl Issuer {
         Ok(SigningKey { kid, pair, stored })
     }
 
-    /// A new current key; the previous one stays published for [`OVERLAP`] (behaviour 26).
+    /// Rotates when the current key signed for [`KEY_AGE`]; answers whether it did (behaviour 26).
+    pub fn rotate_when_old(&mut self, now: u64) -> Result<bool, OidcError> {
+        let old = now >= self.keys[0].stored.created.saturating_add(KEY_AGE);
+        if old {
+            self.rotate(now)?;
+        }
+        Ok(old)
+    }
+
+    /// A new current key; the previous one stays published for [`OVERLAP`] (behaviour 26). When the
+    /// new one cannot be written, the previous one goes on signing.
     pub fn rotate(&mut self, now: u64) -> Result<(), OidcError> {
         let doc = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &self.rng)
             .map_err(|_| OidcError::KeyFile("no key could be made".into()))?;
@@ -212,7 +224,13 @@ impl Issuer {
         self.keys
             .retain(|k| k.stored.retired.is_none_or(|r| now < r + OVERLAP));
         self.keys.insert(0, key);
-        self.save()
+        self.save().inspect_err(|_| {
+            // A key that is on no disk must sign nothing: after a restart nobody could verify it.
+            self.keys.remove(0);
+            if let Some(k) = self.keys.first_mut() {
+                k.stored.retired = None;
+            }
+        })
     }
 
     fn save(&self) -> Result<(), OidcError> {
@@ -436,6 +454,34 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    /// SPEC-0387 AK-21: a key signs for 90 days, and goes on when the next one cannot be written.
+    #[test]
+    fn an_old_key_is_replaced_or_goes_on_signing() {
+        let dir = keys_dir();
+        let auds = vec!["aws".to_string()];
+        let mut issuer =
+            Issuer::open("https://ide.example.org", auds.clone(), dir.path(), 1000).unwrap();
+        let first = issuer.current_kid().to_string();
+        let late = 1000 + KEY_AGE;
+        assert!(!issuer.rotate_when_old(late - 1).unwrap());
+        // A folder in the way of the new file.
+        let way = dir.path().join(KEY_FILE).with_extension("tmp");
+        fs::create_dir(&way).unwrap();
+        assert!(issuer.rotate_when_old(late).is_err());
+        assert_eq!(issuer.current_kid(), first);
+        // It still signs, stays published beyond the overlap of a retired key, and is the stored one.
+        let later = late + 2 * OVERLAP;
+        let t = issuer.token(&ws(), "aws", 60, later).unwrap();
+        verify(&t, &issuer.jwks(later));
+        let stored = Issuer::open("https://ide.example.org", auds, dir.path(), later).unwrap();
+        assert_eq!(stored.current_kid(), first);
+        fs::remove_dir(&way).unwrap();
+        assert!(issuer.rotate_when_old(late).unwrap());
+        assert_ne!(issuer.current_kid(), first);
+        assert!(!issuer.rotate_when_old(late).unwrap());
+        verify(&t, &issuer.jwks(late));
     }
 
     /// SPEC-0387 AK-10: a key file or folder others can read is refused; a missing folder is made 0700.

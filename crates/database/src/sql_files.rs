@@ -45,8 +45,12 @@ pub fn bound_connection(
     file: &Path,
     profiles: &[ConnectionProfile],
 ) -> Option<String> {
+    bound_id(root, file, &|id| profiles.iter().any(|p| p.id == id))
+}
+
+/// [`bound_connection`] for any kind of data source: only ids that `exists` accepts count.
+pub fn bound_id(root: &Path, file: &Path, exists: &dyn Fn(&str) -> bool) -> Option<String> {
     let rel = relative(root, file)?;
-    let exists = |id: &str| profiles.iter().any(|p| p.id == id);
     if let Some(id) = read(root).files.get(&rel).filter(|id| exists(id)) {
         return Some(id.clone());
     }
@@ -90,13 +94,17 @@ pub fn bind_file(root: &Path, file: &Path, id: Option<&str>) -> io::Result<()> {
 
 /// The next free console file of connection `id`: `console.sql`, then `console_2.sql`, …
 pub fn next_console(root: &Path, id: &str) -> PathBuf {
+    next_file(root, id, "sql")
+}
+
+fn next_file(root: &Path, id: &str, extension: &str) -> PathBuf {
     let dir = root.join(CONSOLES_DIR).join(id);
     (1..)
         .map(|n| {
             dir.join(if n == 1 {
-                "console.sql".to_owned()
+                format!("console.{extension}")
             } else {
-                format!("console_{n}.sql")
+                format!("console_{n}.{extension}")
             })
         })
         .find(|p| !p.exists())
@@ -105,7 +113,12 @@ pub fn next_console(root: &Path, id: &str) -> PathBuf {
 
 /// Creates the next console of `id` (empty) and returns its path.
 pub fn create_console(root: &Path, id: &str) -> io::Result<PathBuf> {
-    let path = next_console(root, id);
+    create_console_file(root, id, "sql")
+}
+
+/// [`create_console`] for a console with another ending than `.sql` (`SPEC-0310` behaviour 11).
+pub fn create_console_file(root: &Path, id: &str, extension: &str) -> io::Result<PathBuf> {
+    let path = next_file(root, id, extension);
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }

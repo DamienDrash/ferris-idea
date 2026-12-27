@@ -1,6 +1,26 @@
 # SPEC-0323: Project room on the server (first slice of M6.15)
 
-- **Version:** 24 · **Date:** 2026-12-21 (v24: no link hands out more than `editor`, links that
+- **Version:** 34 · **Date:** 2026-12-25 (v34: a removed person is told; behaviour 117, AK-93); 2026-12-25 (v33: a window takes no typing from a viewer and says why, and an
+  edit refused for lack of rights is asked once; behaviour 116, AK-92); 2026-12-24 (v32: where a server runs no programs nothing is released, and Git's own
+  files are out of everybody's reach; behaviour 104, AK-79); 2026-12-24 (v31: which runs and debug sessions of the owner go through the
+  backend, what was shared ends with the sharing, a window that may only watch opens the Terminal tool
+  window without a shell, and where undo by group ends; behaviours 111, 112, 114, 115, AK-86, AK-88 to
+  AK-91);
+  2026-12-23 (v30: what the window says while a project is shared: who can
+  reach it before the start, somebody who waits while no dialog is open, and how letting in went;
+  behaviours 107, 108, 111, 113);
+  2026-12-23 (v29: a project of this computer is shared from its
+  window, with one guest at a time let in by code, digits and the role the person at the machine
+  gives, and nothing of it stays when it ends; behaviours 107 to 113, AK-83 to AK-89; a button
+  shares a terminal and the window's Undo takes a rename back, behaviours 114 and 115, AK-90 and AK-91); 2026-12-23 (v28: the Share dialog and the room's strip in the Debug tool
+  window work with the keyboard alone and with the mouse alone; behaviours 105 and 106, AK-81 and
+  AK-82); 2026-12-23 (v27: an account's `admin` manages from every sign-in and runs
+  only in the one it released with a passkey of its own; behaviours 102 and 104, AK-79 and AK-80); 2026-12-23 (v26: how `runner` belongs to one sign-in of a person signed in
+  by account, and what ends it; behaviour 102, AK-75; a refactoring the host carries out is one change
+  of its person, behaviour 4, AK-76; a real `git pull`, AK-77); 2026-12-22 (v25: a server's keeper holds the files of a room, sealed
+  (SPEC-0385), and a room that cannot be read is refused instead of passing for none; behaviours
+  26, 27 and 103, AK-73 and AK-74); 2026-12-22 (v24.1: the comments use the role the window knows from
+  the room and keep it while the connection changes, behaviour 60, AK-34); 2026-12-21 (v24: no link hands out more than `editor`, links that
   exist already included; `runner` is given only to a person, and for people signed in by account
   only to one signed-in session; behaviours 78, 84, 101 and 102, AK-72); 2026-12-21 (v23: an admin gives and takes a person's role in the
   Share dialog, `runner` only after a sentence that says what it allows; a change is saved before
@@ -125,7 +145,15 @@ comes from a role, and a link hands out a role.
    (create, rename, delete). All are validated first; if one is invalid nothing changes. A failure
    of the file system midway undoes what was already done. The whole set is one journal group and
    one undo step. A text edit carries the revision it was computed on and is transformed against
-   later edits, so a concurrent keystroke is never overwritten. [GEN]
+   later edits, so a concurrent keystroke is never overwritten. [GEN] (v26) A rename or quick fix
+   that the host carries out for a person (`lsp.rename`, `lsp.apply_action`) is such a change set of
+   that person, also in files nobody has open: one group, taken back by their own undo, and nothing
+   changes when one file is no longer as it was planned.
+   *In a workspace* (SPEC-0386 behaviour 65) the language server runs beside the room, not in it. The
+   open documents are still one group of the person, made by the server. A file nobody has open is
+   written inside the workspace and comes in as any program's write does (behaviour 5), so it is in
+   the history but not in that group: the server changes only what is open for a workspace, because
+   whatever runs there could ask for more. [rule 12, SPEC-0386]
 5. With a room, a change from outside to an open document never asks anyone. The backend merges it
    three-way: the difference between the text it last synchronised with the disk and the new file
    is transformed over the edits since then and applied as an edit with the author `disk`. The
@@ -158,7 +186,8 @@ comes from a role, and a link hands out a role.
     back within the reattach period and its edits still merge. (v4) The others learn each change
     as it happens, not only from `room.status`: going away and coming back arrive as
     `room.presence` with the away flag, being shown as gone as `room.left`, and coming back after
-    that as `room.joined`. [GEN]
+    that as `room.joined`. (v26) A window that says goodbye (`session.bye`) has left the room before
+    it gets its answer, so nobody who acts after that still finds it there. [GEN]
 11. `room.since` returns the journal after a sequence number, so a client can catch up on what it
     missed without a snapshot. [GEN]
 
@@ -244,7 +273,9 @@ comes from a role, and a link hands out a role.
     outside the room's sight (while no backend ran), a restore across that gap is refused with a
     reason rather than guessed. [GEN]
 26. The journal is kept for 30 days and at most 200 000 entries, whichever is shorter; contents are
-    stored below the state folder in files only the owner can read. [GEN]
+    stored below the state folder in files only the owner can read. (v25) A journal written anew
+    after old entries went ends with a line end, so the next entry is a line of its own; two entries
+    that earlier versions wrote on one line are both read. [GEN]
 
 ### Honest encryption statement
 
@@ -258,14 +289,17 @@ comes from a role, and a link hands out a role.
     so it must read every change in plain text; a browser reaches it over TLS 1.3 with the hybrid
     post-quantum exchange `X25519MLKEM768` (ADR-0025 §1, SPEC-0325), which protects the way to the
     server and not against the server. No text, button or document calls a room end-to-end
-    encrypted. [GEN, ADR-0025]
+    encrypted. (v25) A server that listens keeps the room's files encrypted at rest under its own key
+    (SPEC-0385 behaviours 46a to 46g); a host reached over SSH alone keeps them in plain,
+    owner-only files. `room.status` says which: `at_rest` is `sealed` or `plain`. [GEN, ADR-0025]
 
 ### Protocol and tools
 
 28. The family is `room`: `room.create`, `room.status`, `room.join`, `room.leave`, `room.share`,
     `room.links`, `room.revoke_link`, `room.set_role`, `room.remove`, `room.apply`, `room.undo`,
     `room.redo`, `room.since`, `room.history`, `room.version`, `room.restore`, `room.presence`,
-    `room.comment`, `room.comments`, `room.resolve_comment`, (v9) `room.diff`. Notifications: `room.changed`,
+    `room.comment`, `room.comments`, `room.resolve_comment`, (v9) `room.diff`,
+    (v27) `room.release_challenge`, `room.release`. Notifications: `room.changed`,
     `room.presence`, `room.joined`, `room.left`. Bound by `ferris-idea serve` in every mode. Each call
     that changes something is written to the audit log with the person's name. [GEN]
 29. MCP tools (`ADR-0008`): `room_create`, `room_status`, `room_join`, `room_share`, `room_links`,
@@ -338,9 +372,8 @@ comes from a role, and a link hands out a role.
 37. **Opening the Share dialog.** File › Share Project… (`Remote.ShareProject`, also found by Find
     Action) and a Share button at the left of the avatars in the main toolbar open the dialog over
     a remote project's window; the button is there on every remote project window, also before a
-    room exists. On a local project the action opens nothing and the status bar says that sharing
-    needs a project opened from a host (File › Remote Development…). The dialog asks the backend
-    for `room.status`, and for an admin `room.links`, when it opens and after each of its own
+    room exists. On a local project it opens the dialog of behaviour 107 (v29;
+    until v28 it opened nothing). The dialog asks the backend for `room.status`, and for an admin `room.links`, when it opens and after each of its own
     actions, and again when someone joins or leaves while it is open. Escape and Close close it.
     [GEN]
 38. **Starting the room.** Without a room the dialog explains in one sentence that a room lets
@@ -542,7 +575,10 @@ comes from a role, and a link hands out a role.
     every reconnection. An open popover follows its thread to its new line. [GEN]
 60. **Roles and tool.** Commenting, replying, resolving, reopening and deleting need the role
     `commenter` or higher (behaviour 12); the window reads its own role from `room.status` once per
-    connection. A viewer or a guest reads every thread but gets no field, Reply, Resolve or Delete,
+    connection; **v24.1:** it is the role the window knows from the room, so a change the room tells
+    counts at once, and it is kept while the connection is away or its state changes (a heartbeat
+    with another round trip is such a change) until the room answers again: before, the popover lost
+    its field, Reply, Resolve and Delete for that time. The room decides either way. A viewer or a guest reads every thread but gets no field, Reply, Resolve or Delete,
     only "Commenting needs the role commenter or higher in this room." The MCP tool
     `room_comment` (`ADR-0008`; host, folder, `action` `list` (default), `add`, `reply`,
     `resolve`, `reopen` or `delete`, `doc`, `at`, `text`, `id`) works on a remote project opened
@@ -917,16 +953,280 @@ comes from a role, and a link hands out a role.
     Editor, also when the link's own text says Runner. A person who became a `runner` through such
     a link before keeps the role until an admin changes it: the member list and the dialog show
     it. [GEN, PO decision 2026-12-21]
-102. **People signed in by account** (`person:` identities, SPEC-0385; the code comes with the Web
-    and OIDC part of M18, where this is a condition of its release). The identity of such a person
+102. **People signed in by account** (`person:` identities, SPEC-0385). The identity of such a person
     is the account and not the device, so behaviour 98's "another device is another person" does not
     hold for them. `runner` is therefore granted to one signed-in session and never to the
     account: it is not stored with the member, a second device or a new sign-in of the same
     account starts without it, and it ends with that session's sign-in. The step-up of SPEC-0385
-    behaviour 24 applies on top. [GEN, PO decision 2026-12-21]
+    behaviour 24 applies on top. [GEN, PO decision 2026-12-21] **v26:**
+    - The sign-in is the server's session of SPEC-0385 behaviour 19, known to the room by the hash the
+      server keeps, never by the cookie. Windows and agents of one sign-in share it. A connection
+      without a sign-in never gets `runner` for such a person.
+    - `room.set_role` with `runner` needs exactly one sign-in of the person in the room. With several
+      it is refused as `invalid` and says that the others are to be closed first: which device may
+      run commands is never guessed. A new grant takes the place of the one before.
+    - The room keeps the grant in memory only. `room.json` holds the role the account has elsewhere,
+      which an `admin` made a `runner` loses for `editor`. `runner` found stored for an account, from
+      an earlier version or a changed file, counts as `editor`. After a restart nobody has a grant.
+    - Any other role an admin sets, and a removal, ends the grant for good; the role given back
+      later comes without it. A link neither gives nor ends it.
+    - When the sign-in ends (signed out, ended by the server, past a limit), its sessions leave the
+      room and end within one second instead of waiting for a reattachment, and what they had
+      started ends with them (behaviour 99). A session is resumed only by the sign-in that opened it,
+      so its resume token is worth nothing to a later sign-in of the same account.
+    - What a person may run while no session of theirs is connected (their previews, SPEC-0387)
+      follows the same grant.
+    - `admin` stays with the account, since a room always has an admin who can come back (behaviour
+      16); each session needs the passkey sign-in for it (SPEC-0385 behaviour 24). **v27:** it is the
+      right to manage; running needs behaviour 104. No account gives `runner` to itself, which would
+      be the way around it: `room.set_role` refuses that as `not_granted` and names `room.release`.
+103. **(v25) A room that cannot be read.** When `room.json` is damaged, encrypted without the key
+    being there, or gone while a history is left, the project counts as one with a room: no
+    session is let in (`unavailable`), since without the room its roles would limit nobody,
+    `room.create` makes no new room, and no file changes. The server's log names the file and the
+    reason; the session, which may be a guest's, learns only that the room cannot be opened. A
+    room is created only once `room.json` is on the disk. A process whose plain room another
+    server sealed meanwhile writes nothing any more and says so in its log. A write that fails is
+    said there, once until another failure. [GEN, rule 12]
+
+### An admin's commands belong to one sign-in (v27)
+
+104. **Released with a passkey.** For a person signed in by account, `admin` is the role of the account
+    for managing: members, roles, links, history, editing, and what else needs no right of the
+    step-up. `run`, `debug`, `agents` and `ports` (SPEC-0385 behaviour 24) are withheld from every
+    session of that person until they release the sign-in it belongs to, on that device, with a check
+    of a passkey of their own. A device taken over with its sign-in open can then manage the room, as
+    before, and start nothing on the host. No second person is needed: a server with one admin would
+    lock itself out. Devices, SSH users and the owner credential are no accounts and stay as they
+    are. [GEN, PO decision 2026-12-23, rule 12]
+    - **Asking.** `room.release_challenge` answers the options of a WebAuthn check (32 random bytes,
+      5 minutes, user verification required). They are bound to this sign-in and to this room.
+      Only an admin's own session gets them, no agent and no session without a passkey sign-in; at
+      most 10 a minute for one sign-in.
+    - **Answering.** `room.release {answer}` checks the passkey as SPEC-0385 behaviours 15 and 16 do,
+      its counter included, and that it belongs to the person who is signed in. The first
+      answer with a registered passkey uses the challenge up, whether it passes or not. So an answer sent
+      again, one that came too late, one for another sign-in, another room or the sign-in itself,
+      and one of another person's passkey release nothing. The page learns only that the check
+      failed; the server's audit log has the reason, a failure counts for the address
+      (SPEC-0385 behaviour 25), and nothing is released without its audit record.
+    - **What it gives.** The sign-in is the one of behaviour 102, and so is the grant: kept in memory
+      only, one per person and room, for all windows of the sign-in. Sessions opened from then on
+      have the rights back. The session that asked stays narrowed (behaviour 14) and the page opens a
+      new one by itself. Releasing another device takes the place of the one before, whose sessions
+      with commands end at once, with what they had started (behaviour 99).
+    - **What ends it.** Every change of the person's role, also when the role is given back later; a
+      removal; the end of the sign-in for any reason of SPEC-0385 behaviour 22, a removed passkey
+      included; a restart. What runs for the person while no session is connected (their previews,
+      SPEC-0387) follows the same grant.
+    - **Agents.** An agent of an admin's session without the release is an `editor` at most.
+    - **Shown.** `room.status` and `room.join` tell a member `commands` (this session has the right
+      `run`) and `release` (this session could be released). The page shows an admin without
+      commands the sentence "Commands are off on this device. You manage the room here; programs,
+      terminals and debugging need your passkey." with the button "Allow Commands on This Device", in the
+      People column, reached with the mouse and with Tab. When it fails the page says so beside it.
+    - **No tool.** `room_status` shows both fields; there is no MCP tool for the release, because an
+      agent must not be able to release anything: the check needs the person and their passkey.
+    - **v32: Where nobody runs anything** (SPEC-0386 behaviour 10b), a release would start no program and still
+      give the rights to, and with them Git's own files, which name programs that run as soon as somebody uses
+      Git in that folder. So both functions are `unavailable` there, `release` is `false`, and those files
+      (SPEC-0386 behaviour 63) are refused to every session, whatever its rights. [rule 12]
+    - **What stays.** An admin can still make another person a `runner`. That is managing, it is
+      audited with both roles, and it needs that person to be here.
+
+### Keyboard and mouse (v28)
+
+105. **The Share dialog: each alone is enough.** Every control of the dialog (Start Room, the roles and
+    lifetimes, Create Link, Copy, Revoke, the role and Remove at a person, History, Close) can be
+    pressed with the mouse and with keys, by the rules of SPEC-0376 behaviour 14a: Tab and Shift+Tab go
+    through them as they are seen and around the end, a frame shows the focus, Space and Enter press,
+    key repeat presses nothing. Before v28 only Escape worked. [GEN, SPEC-0376 behaviour 14a]
+    - The dialog opens with the focus on Close, and the focus goes there when its control goes.
+    - Remove opens on Keep and Runner on Cancel, which stand last and are drawn as the default; the
+      refusing answer puts the focus back on the control that asked. For one second after a question
+      opens or closes, Space and Enter do nothing.
+    - Copy stays the only way to the clipboard, by click or by key (behaviour 39).
+    - A person's row acts for exactly that person, also when two ids differ only in characters that a
+      test id does not carry; when that is not clear, nothing happens.
+106. **The room's strip in the Debug tool window** (behaviours 95 and 96). With the focus in the tool
+    window Tab goes to Off, Watch, Watch and control and to Open at every shared session, Shift+Tab
+    back, Space and Enter press. The strip never takes the focus by itself; when the focused control
+    goes, the tool window keeps the focus. Escape leaves the tool window as before, and a click
+    anywhere else leaves the strip. [GEN, SPEC-0376 behaviour 14a]
+
+### Sharing a project of this computer (v29)
+
+A project open in the desktop window can be shared without a server: the window's own backend
+(`local://`, SPEC-0317 v14) gets a room, and guests come in over the paired channel of SPEC-0321. Until
+v28 the Share dialog refused such a project (behaviour 37). [PO decision 2026-12-23]
+
+107. **Sharing is a room and a listener that begin and end together.** The Share dialog of a local
+    project says that nobody else is in it, what a guest can do (behaviour 110), that changes are saved
+    by themselves while it is shared (behaviour 6), and offers *Share This Project…*. That opens the
+    set-up of SPEC-0376 behaviour 3 under the title "Share This Project": *Reachable from the network*,
+    off, with its warning, the QR choice, *Start Sharing* and *Cancel*. Before *Start Sharing* there is no
+    room and nothing listens. The set-up says in one sentence who will be able to reach the project, this
+    computer alone or the network at which address, and that only a guest the person lets in can open it
+    (v30). *Start Sharing* makes the room, with the window's session as its admin under the name of
+    the computer's account, and then the listener. When the listener cannot start, the room ends again
+    and the dialog gives the reason. [GEN, ADR-0025 §5, SPEC-0376 behaviours 3, 12]
+    - **Only a person starts it.** *Start Sharing*, ticking the network, the digits, the choice of a role
+      and *Let In* have the effect `trust` (SPEC-0319 behaviour 56e, SPEC-0376 behaviour 14a). No MCP tool,
+      command or request on the wire does any of them: `room.create` on a window's backend is
+      `not_granted` for every session and names the Share dialog, before, during and after a sharing.
+      This is the deviation from ADR-0008 that SPEC-0376 behaviour 13 makes for the same reason.
+    - **One listener.** Remote access for the person's own devices (SPEC-0376) and sharing are never on
+      together. *Share This Project…* says that remote access will be turned off and does it with
+      *Start Sharing*; while the project is shared, *Pair a Device…* says so and starts nothing.
+108. **A guest comes in by code, digits and role.** The dialog shows the short code or the QR symbol and the
+    address (SPEC-0376 behaviour 5). The guest types it under File › Remote Development… as for any
+    paired host and needs no path: the backend has one folder. Both sides compare the six digits
+    (SPEC-0376 behaviour 6). After *They match* the person at the machine picks a role: **Viewer, which
+    is ticked**, Editor or Runner, and *Let In*. Runner shows the sentence of behaviour 97 before it can be
+    confirmed. *They don't match*, *Cancel* and closing the dialog let nobody in and store nothing.
+    [ADR-0025 §2, §4; PO decision 2026-12-23]
+    - The device gets exactly the rights of the role (behaviour 12) and with *Let In* a place in the room
+      with that role. `ui`, `push` and `ports` are never among them.
+    - A code lets one guest in. *Invite Someone…* in the Share dialog opens a new one, with a new code, on
+      the same address while the others go on working.
+    - **The code outlives the dialog (v30).** Closing the dialog that shows it goes back to the Share
+      dialog and ends nothing. When somebody enters the code while no dialog is open, the status bar and
+      the Share dialog say that somebody wants to come in, and *Compare Digits…* stands in the place of
+      *Invite Someone…*. The digits never open by themselves over what the person is doing.
+    - **After *Let In*** the dialog says that the guest can open the project only once the listener has
+      the device on its list, and otherwise why not (v30).
+    - No link is made for such a room: the dialog shows no links, because a link would not spare the
+      pairing (behaviour 84).
+109. **Paired for this sharing only.** The listener has a key pair and a list of guests of its own, made
+    at *Start Sharing* and gone at the end. The key is kept in memory only. So a guest's key opens
+    nothing later: no other project, no later sharing, no `serve --pair`. A device paired with this
+    computer before cannot connect to the sharing either; it is let in by a code like anybody. The log
+    of devices (`remote/audit.jsonl`) keeps who was let in, with which role, and when it ended.
+    [ADR-0025 §4, rule 12]
+110. **What the dialog says before anybody is in.** "A guest can read every file of this project,
+    also ones Git ignores. An Editor can change and delete them. A Runner can run any command on
+    this computer as you. What a guest has read stays with them." [GEN, behaviour 27]
+111. **While it is shared** the window is in the room like any other member's: names and carets, following,
+    comments, the history, each person's own undo (behaviours 8, 30 to 67).
+    - The Share dialog lists who is here with their roles. A changed role changes the device's
+      rights with it, in the same step and by behaviour 99; more rights than before have the effect
+      `trust`. *Remove* also takes the device off the list of guests, so that it needs a new code.
+      `room.set_role` from an agent never gives more than the rights the person gave (behaviour 98).
+    - What the window changes without the backend (its own file operations and refactorings of files that
+      are not open, SPEC-0317 v16 and v21) enters the room as a change from outside (behaviour 5). The
+      window's own Undo takes it back.
+    - **Runs, terminals and debugging** the person starts while it is shared run through the backend, so
+      that behaviours 68 to 73, 94 to 96 and 114 hold for them: the members see the runs, and a
+      terminal or a debug session only once it is shared. What ran before the sharing began stays the
+      window's alone. The window goes on showing what it started after the sharing has ended.
+      (v31) The window hands the backend the run configurations it has planned itself (`run.start` with
+      `configs`); only the window in the backend's own process may, everybody else names a
+      configuration and gets `not_granted` for this. Debugging in a browser, and attaching to what
+      the backend refuses to attach to, stay the window's alone.
+    - What a guest starts shows in the window's Run and Terminal tool windows, named after the guest,
+      and can be ended there (SPEC-0376 behaviour 9b).
+    - The status bar shows the room's widget and the remote access item, "Shared: 1 guest" or "Shared:
+      nobody is here yet", or that somebody wants to come in (v30); both open the Share dialog.
+112. **The end.** *Stop Sharing* in the Share dialog, *Turn Remote Access Off*, `serve --access-off`, the
+    MCP tool `remote_access_off`, closing the window, switching its project and quitting each end the
+    sharing at once and without a question. First the listener closes and every guest's
+    session ends, with the runs, terminals and debug sessions it had started; only then the room ends,
+    so there is no moment with a guest and without the room's rules. Within one second nobody else is in
+    the project. Edits of guests that had arrived are saved. The room was never on the disk: members,
+    history, comments and the kept contents of deleted files end with it, also when the
+    process is killed, and no later start brings a sharing back. The project stays open in the window
+    as before, where changes on disk are asked about again (behaviour 7). (v31) The person's own
+    terminals and debug sessions go on and are shared with nobody, so the next sharing begins with
+    `off` for each of them.
+    [SPEC-0376 behaviours 12, 12a, SPEC-0324 behaviour 11]
+    - The contents of files deleted through the room are kept in memory for Undo and the history, 64 MiB
+      together. Past that a deletion through the room is refused with this reason and the file stays.
+    - A project whose folder has a room of `ferris-idea serve` can be shared; the two rooms do not know
+      each other, and the server's room is not read or changed.
+113. **Each way alone is enough.** Sharing, inviting, a role, removing and stopping are done with the mouse
+    alone and with the keyboard alone, by SPEC-0376 behaviour 14a and behaviour 105. The digits open
+    on *They don't match*, the role step on *Cancel*, *Remove* on *Keep*; *Stop Sharing* asks nothing.
+    Every step has a button that leaves it. The key that opened the set-up from the Share dialog presses
+    nothing in it for one second (v30). [GEN]
+
+**Threats of behaviours 107 to 113** (ADR-0025 §9)
+
+| Threat | What stands against it | Test |
+|---|---|---|
+| An agent, a tool, the UI driver or a posted key shares the project | no tool, `room.create` refused, effect `trust` (107) | AK-83, AK-87 |
+| A stranger on the network finds the address | loopback unless ticked; only the code or a guest's key gets past the handshake; 5 minutes, three attempts, the rate limit of SPEC-0321 behaviour 21 | AK-84 |
+| Somebody sits between the two machines | six digits on both sides before anything is stored (108) | AK-84 |
+| A guest comes back later, or reaches another project | key pair and list of guests end with the sharing (109) | AK-85 |
+| A device paired earlier uses the sharing to get in | it is not on the list of guests (109) | AK-85 |
+| A guest does more than was meant | role and device rights are the same set, checked by both; Viewer unless changed (108, 111) | AK-84, AK-86 |
+| A guest acts in the moment the sharing ends | listener and sessions end before the room (112) | AK-86 |
+| A sharing lives on after a crash | nothing of it is on the disk but the log; the key was in memory (109, 112) | AK-85 |
+| A guest's name imitates somebody or carries markup | shown as text, at most 40 characters, with the fingerprint at the digits (SPEC-0376 behaviours 6, 9b) | AK-87 |
+| A guest fills the memory | limits of the channel (SPEC-0321), of the journal (26) and of kept contents (112) | AK-83 |
+
+**What stays.** A guest keeps what they have read. A Runner has the person's account while they are in,
+which can leave something behind that outlives the sharing, such as a file outside the project; the
+sentence of behaviour 97 says what the role is, and Viewer is the default. The project's owner sees every
+guest's text, and the guest trusts the owner's computer with what they type (behaviour 27).
+
+### A terminal shared with a button, and a rename taken back in the window (v29)
+
+114. **The room's strip in the Terminal tool window.** In a room a strip above the shell in front offers
+    "Others in the room may": Off (the default), Watch, Watch and type, for the person's own terminal
+    (`term.share`, behaviour 71), and beneath it every terminal others share, with who shares it, what it
+    allows and *Open*. The strip is there only while the window is in a room; a shell that
+    runs in the window and not on the host says "This terminal is yours alone; a new one can be shared"
+    instead of the choice. [GEN, ADR-0008: the host's methods are there since v11]
+    - *Open* adds a tab "Terminal (<name>)", the name shown as SPEC-0376 behaviour 9b shows a device's. Its
+      size stays the owner's. Closing it only stops watching and never ends the shell. When the owner
+      stops sharing or the shell ends, the tab says so and keeps what it showed. (v31) *Open* for a
+      terminal that has a tab already goes to that tab. What is typed while the terminal may only be
+      watched, or while the connection is broken, is dropped and never sent later. A program that
+      draws the whole screen can look shifted while the two windows have different sizes.
+    - The list follows `room.term`; a terminal that is `off` disappears from it at once, and (v31) so does
+      one whose shell ended or whose owner left.
+    - (v31) A window whose role may not start a terminal opens the tool window with the strip alone when
+      somebody shares one, and no shell is tried. Its last control is then *Back to Editor*.
+    - **Keys.** The shell takes Tab, so *Share Terminal in Room…*, in the shell's context menu and in Find
+      Action, moves the focus into the strip. There Tab, Shift+Tab, Space and Enter work as behaviour 106
+      says; its last control is *Back to Terminal*, and Escape does the same.
+115. **Undo takes a rename back.** After a rename or a quick fix that the host carried out for this window in
+    a room (behaviour 4), Undo in the editor of any of its files takes back the whole change, and
+    Redo brings it again, as for a refactoring in a local window (SPEC-0193): as long as the person has not
+    typed in that editor since; what they typed later is taken back first. `room.undo` and `room.redo` take the
+    change's `group` for this and then act on exactly that group of the person's own, or refuse
+    (`conflict`) when it is not theirs, already taken back or gone from the journal. What others typed since
+    stays (behaviour 8). The status bar says what was taken back or why not. Without a room nothing
+    changes here. (v31) In a workspace of several folders (SPEC-0386) the host's answer names no group, so
+    Undo there does not take a rename back as a whole. [GEN]
+116. **Nobody types into nothing.** (v33) While the window's own role in the room is viewer or commenter,
+    also because the role was capped by the rights of the connection (behaviour 13), every editor of a
+    document of the room is read-only: it takes no typing and does not save, and what others type still
+    arrives. The status bar and the editor say the role, that nothing typed is shared and, when the
+    connection lacks a right an editor needs, which. Joining through a link of a higher role says so
+    too. With a higher role the same editors take typing again without being reopened. An edit that
+    the host refuses for lack of rights (typed before the role was known or taken away) is not asked
+    again in that session: the text stays in the window and in its recovery copy, the status bar says
+    that it is not shared, and Save refuses. A later session sends once what was typed here, merged
+    with what others typed meanwhile. [GEN]
+117. **Nobody stays in a room unawares.** (v34) A window whose person the room no longer admits (removed,
+    or the access ended) says so in the status bar, its connection mark is not green but reads
+    *Removed from the room*, and its editors of the room's documents are read-only with the same
+    sentence (behaviour 116). *Remove* in the Share dialog asks on a line of its own under the person,
+    whose name stays in view. A list of what others share says *watch only* to a role that runs no
+    programs, whatever the owner allows others. A device whose name another member's device already
+    carries is shown with the first four characters of its key's fingerprint; no other fact about its
+    owner is added. [GEN]
 
 ## Acceptance criteria
 
+- **AK-73** (v25) `crates/session/tests/it/room_files.rs`: with a `room.json` cut off, empty, encrypted or
+  gone, no session opens the project, `room.create` is refused and no file changes; a process with a
+  plain room writes nothing once the files are encrypted; a server's keeper gets every file of a
+  room, deleted ones included, and none lies beside it. (behaviours 27, 103)
+- **AK-74** (v25) `crates/session/tests/it/room_files.rs`: after old entries went, the next entry and the
+  last kept one are both there after a restart, also from a journal that has them on one line.
+  (behaviour 26)
 - **AK-1** Given two clients and an agent editing concurrently, with disk changes and a change set in between, then all replicas and the server have the same text and hash, and the journal lists every change in one order.
 - **AK-2** Given a change set with one invalid member, nothing changes; given a valid one over several files, it is one journal group and one undo step.
 - **AK-3** Given an edit and a concurrent change set on the same file, neither is lost.
@@ -951,7 +1251,7 @@ comes from a role, and a link hands out a role.
 - **AK-31** (v8) Given a room with an owner, a commenter and a viewer: a thread, a reply and a reply to the reply form one thread at the first comment's place; the commenter is told `room.comments_changed`; an edit moves every comment of the thread; resolving through a reply resolves the thread and `resolved: false` reopens it; the viewer reads but every change is `not_granted`; only the author deletes, a first comment with others' replies is refused as a conflict, without them it takes its replies along; a path leaving the project, an empty or blank text, a control character, a text over 16 384 bytes, a malformed position or `reply_to` are `invalid`; replies survive a restart.
 - **AK-32** (v8) Given the room's comments of a document, the window's model groups threads per line with replies oldest first, leaves out malformed entries, replies without their thread and paths leaving the project, counts per line with the open state, label ("9+") and tooltip as in behaviour 53; edits move the marks with the room's rule, also for deleted lines, counted in characters.
 - **AK-33** (v8) Given roles, only commenter and above may comment; typed text is unified, cleaned and refused when empty or too long; shown text is plain with control characters replaced; times read as in behaviour 55; the editor's menu gets Add Comment after Find Usages only in a room, disabled without the role.
-- **AK-34** (v8) Given a real remote project window in a room and a second participant on the same backend: the second's comment appears as a mark on its line; a click opens the popover with the thread; a reply typed in the window reaches the room as a reply of that thread and the mark counts two; Resolve turns the mark grey for both; Reopen opens it again; Add Comment from the editor's menu starts a new thread on the caret's line; lines inserted above move the marks before the room answers; an open popover follows its thread to the new line; an empty reply is not sent and says why; deleting one's own comment takes two clicks; a new comment of the other reaches the window without a reload.
+- **AK-34** (v8) Given a real remote project window in a room and a second participant on the same backend: the second's comment appears as a mark on its line; a click opens the popover with the thread; a reply typed in the window reaches the room as a reply of that thread and the mark counts two; Resolve turns the mark grey for both; Reopen opens it again; Add Comment from the editor's menu starts a new thread on the caret's line; lines inserted above move the marks before the room answers; an open popover follows its thread to the new line; an empty reply is not sent and says why; deleting one's own comment takes two clicks; a new comment of the other reaches the window without a reload; **v24.1:** while the connection is broken and made again the window may comment at every look.
 - **AK-35** (v8) `room_comment` maps every action to the room's method and refuses an unknown action and missing `id` or `text`; against a real session `list` works without rights and `add` without the `write` right is refused.
 - **AK-36** (v9) Given a room with an owner and a viewer, edits in two files, a rename and a deletion: `room.diff` gives the text before and after an entry, also for an entry made before the file was renamed when asked with the name it has now; a missing document is `not_found`, `from` after `to` and `to` beyond the journal are `invalid`; the viewer reads diffs and history but `room.restore` is `not_granted`; `room.restore` with `docs` restores two files as one group that one undo takes back, brings a deleted file back, and changes nothing when one path is not in the history.
 - **AK-37** (v9) Given `room.history` answers, the history model forms rows per group and joins typing into editing phases only for one person in one document within 60 seconds with nobody else in between; rows are newest first with author ("Outside the room" for disk), time, files ("and N more") and summaries as in behaviour 62; malformed entries are left out; names follow later renames; a version restores every file changed after it except those created after it.
@@ -1040,6 +1340,87 @@ comes from a role, and a link hands out a role.
   `runner` after an admin says so. `room_join_model`: a link whose text says `runner` is shown as
   Editor. `room_debug_window`: a real window whose person is made a runner comes back into the room
   as runner by itself (behaviours 78, 99 and 101).
+- **AK-75** (v26) `crates/session/tests/it/room.rs` and `crates/web/tests/wss.rs`: a person signed in by
+  account is made `runner` in one sign-in; that one runs, a second sign-in of the account edits and
+  does not, and cannot resume the first one's session with its token; with two sign-ins in the room
+  the grant is refused; `room.json` never holds `runner` for an account, and one written there counts
+  as `editor`; after a lowered role, a removal, the end of the sign-in and a restart nobody runs,
+  also not the same sign-in again (behaviour 102).
+- **AK-78** (v26) `crates/session/tests/it/room.rs`: with the room's own upkeep held up, a person is out
+  of `room.status` as soon as their `session.bye` is answered (behaviour 10).
+- **AK-79** (v27) `crates/session/tests/it/room.rs`: an account made `admin` shares links and changes
+  roles in two sign-ins and runs in none; released in one it runs there and not in the other; the
+  other released, the first one's session ends and starts again without; a refused check, a role taken
+  and given back, a sign-out and a restart leave nobody running; an unreleased admin's agent is an
+  editor; no account makes itself a runner; a device that is an admin runs as before (behaviour 104).
+  **v32:** on a server that runs no programs both functions are refused, no release is offered, and neither the admin
+  nor the owner changes Git's own files, while both change another file.
+- **AK-80** (v27) `crates/identity/src/passkeys/tests.rs` and `crates/web/tests/wss.rs`: an answer sent a
+  second time, one after 5 minutes, one of another sign-in, another room or of the sign-in ceremony, one
+  of another person's passkey and one after the sign-in ended are refused; over the wire the right
+  one releases exactly the sign-in that asked, and `crates/web/tests/passkey_page.rs`: the button asks
+  the passkey, sends the answer and opens the new session (behaviour 104).
+- **AK-81** (v28) `crates/workbench/tests/it/room_share_window.rs`: with keys alone a window starts a room,
+  makes an editor link for an hour, copies it, refuses and then confirms a removal, revokes the link
+  and closes the dialog; Enter pressed as soon as a question opens answers nothing; the same steps with
+  clicks alone are AK-23 to AK-25. `room_share_model`: a row names one person (behaviour 105).
+- **AK-82** (v28) `crates/workbench/tests/it/room_debug_window.rs`: with keys alone the owner lets others
+  watch and stops it, and the other window opens the session; when it ends the focus stays in the
+  tool window (behaviour 106).
+- **AK-83** (v29) `crates/session/tests/it/window_room.rs`: a window's backend refuses `room.create` to every
+  session before, during and after a sharing; a room begun by the window writes no file below the
+  state folder; two people and a change on disk come to one order; a deletion past 64 MiB of kept
+  contents is refused and the file stays; after the end the window's documents are saved, open and
+  free of the room, and a second sharing starts with no member and no history of the first
+  (behaviours 107, 112).
+- **AK-84** (v29) `crates/remote/tests/it/share_local.rs`, over the real listener on loopback with the Noise
+  handshake: nothing listens before the start; a guest let in without a choice is a viewer whose edit,
+  run and terminal are refused; an editor edits and cannot run; declined digits and a cancelled role
+  store nothing and let nobody in; a second code lets a second guest in while the first goes on
+  working; a listener that cannot start leaves no room (behaviours 107, 108).
+- **AK-85** (v29) the same file: after the end a guest's key is refused by a second sharing and by a
+  listener on the computer's own device list, that list is unchanged, and a device from it is refused
+  by the sharing; a sharing that is dropped without its end leaves nothing a later one takes up
+  (behaviour 109).
+- **AK-86** (v29) the same file: a role raised and lowered changes the device's rights and the place in the
+  room together; a removed guest needs a new code; an agent's `room.set_role` gives no more than the
+  person gave; the stop, the shared off switch and the window's end each end the guest's sessions and
+  what they had started within one second, and a guest who writes without a break changes nothing
+  after the end (behaviours 111, 112). (v31) A terminal shared for typing in one sharing is `off` and not
+  in the guest's list in the next one, and still runs.
+- **AK-87** (v29) `crates/workbench/tests/it/share_local_window.rs`: with clicks alone and once more with keys
+  alone a person shares a project, lets a viewer in, makes them an editor, invites a second one, removes
+  one and stops; Enter on the freshly opened digits and roles lets nobody in; a key and a click of the UI
+  driver on *Start Sharing*, *They match* and *Let In* are refused; the words of behaviour 110 are
+  shown before the start (behaviours 107, 108, 110, 113).
+- **AK-88** (v29) `crates/workbench/tests/it/share_local_runs_window.rs`, with a second window as the guest: typing goes both ways, each one's undo
+  takes back their own, and the owner's window shows the guest's run and ends it (behaviour 111).
+- **AK-89** (v29) the same file: a run, a terminal and a debug session the owner starts while sharing are in
+  the room by the rules of behaviours 68 to 73 and 94; a terminal from before is not (behaviour 111).
+- **AK-90** (v29) `crates/workbench/tests/it/room_term_window.rs`: with clicks alone and with keys alone the owner
+  shares a terminal for watching, then for typing, and stops; the other window lists it, opens it, sees the
+  output, types only while it may, and closing its tab leaves the shell running; the shell's own
+  Tab still completes (behaviour 114). (v31) What was typed before typing was allowed never arrives; an
+  ended shell leaves the list; a viewer's window opens the shared terminal without a shell of its own,
+  and what the viewer types runs nothing.
+- **AK-91** (v29) `crates/session/tests/it/room.rs` and `crates/workbench/tests/it/room_undo_window.rs`:
+  `room.undo` with a group acts on that one alone and refuses another person's and one taken back before;
+  a rename over two files is taken back by Undo and brought again by Redo in the window, while another
+  person's typing in both files stays (behaviour 115).
+- **AK-92** (v33) `crates/session/tests/it/room.rs` and `crates/workbench/tests/it/room_viewer_window.rs`:
+  a refused edit is asked once, the text stays and goes over with a higher role without undoing what
+  others typed; in two windows a viewer cannot type, still sees the other's typing, and types after
+  the role rose (behaviour 116).
+- **AK-93** (v34) `crates/session/tests/it/room.rs` and `crates/workbench/tests/it/room_viewer_window.rs`:
+  a second device of one name is told apart; in the window an editor's list says watch only, and a
+  removed person's window says so and takes no typing (behaviour 117). The place of the Remove question
+  is checked on screen only.
+- **AK-76** (v26) `crates/host/src/lsp.rs`: a rename over an open and a closed file is one group of the
+  person who asked for it; with one file changed since the plan nothing changes; that person's undo
+  takes back all of it and keeps what somebody else typed since (behaviour 4).
+- **AK-77** (v26) `crates/session/tests/it/room.rs`: a real `git pull` that changes, adds and deletes
+  files while two people type in one of them: both see the same merged text, nobody is asked, and the
+  history has every change of the pull in the one order (behaviours 3 and 5).
 - **AK-68** (v23) `crates/session/tests/it/room.rs`: an editor's and a runner's `room.set_role` is
   `not_granted`; `runner` for an absent member is `invalid` and for a device without `run`
   `not_granted`; after a change to `runner` the person rejoins as runner and everybody's
@@ -1114,8 +1495,7 @@ A long-running or on-demand-woken room service: a room survives on disk and is l
 person beyond v11, v17, v21 and v22 (JavaScript debug sessions of others, variables of a session shared
 for watching only, following someone into their terminal tab in the window, forwarded ports of
 others), chat, separate branch working states, restoring a range rather
-than a whole file, commits crediting every author (`Co-authored-by`), the peer session from a
-desktop window (after M16), latency over a real network and in the window (v12 budgets the room's
+than a whole file, commits crediting every author (`Co-authored-by`), latency over a real network and in the window (v12 budgets the room's
 own part), audio and video.
 
 ## Known deviations from the reference

@@ -963,10 +963,9 @@ impl ContainersView {
             cx.stop_propagation();
             return;
         }
-        // ⇧F10 and the context-menu key open the row's menu (behaviour 22).
-        if (event.keystroke.key == "f10" && event.keystroke.modifiers.shift)
-            || event.keystroke.key == "menu"
-        {
+        // ⇧F10 opens the row's menu, as the context menu key does in every list (behaviour 22,
+        // `SPEC-0275` v27 behaviour 50).
+        if event.keystroke.key == "f10" && event.keystroke.modifiers.shift {
             cx.emit(ContainersEvent::More(MoreEvent::ContextMenu(None)));
             cx.stop_propagation();
             return;
@@ -1091,7 +1090,7 @@ impl ContainersView {
                     .collect::<Vec<_>>()
             }),
         )
-        .track_scroll(pane.scroll.clone())
+        .track_scroll(&pane.scroll)
         .font_family(mono)
         .text_xs()
         .flex_1();
@@ -1112,7 +1111,7 @@ impl ContainersView {
                 .border_l_1()
                 .border_color(if focused { c(p.focus) } else { c(p.separator) })
                 // Scrolling up with the wheel or the trackpad stops following.
-                .on_scroll_wheel(cx.listener(|this, ev: &gpui::ScrollWheelEvent, _, cx| {
+                .on_scroll(cx.listener(|this, ev: &gpui::ScrollEvent, _, cx| {
                     if f32::from(ev.delta.pixel_delta(px(ROW_H)).y) > 0.
                         && let Some(p) = this.pane.as_mut()
                         && p.follow
@@ -1485,7 +1484,7 @@ impl Render for ContainersView {
                                         "enter", "escape", "tab", "delete", "backspace", "f5",
                                         "c", "d", "e", "f", "i", "l", "n", "o", "p", "r", "s",
                                         "u", "x", "b", "g", "k", "t", "y", "z", "+", "left",
-                                        "right", "f4", "f10", "menu",
+                                        "right", "f4", "f10",
                                     ]),
                             )
                             .flex_1()
@@ -1535,16 +1534,17 @@ impl Render for ContainersView {
                                         }
                                         cx.notify();
                                     }))
-                                    .on_mouse_down(
-                                        gpui::MouseButton::Right,
+                                    .map(|d| crate::mouse::on_row_menu(
+                                        d,
+                                        on,
+                                        &self.focus,
                                         cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
                                             this.selected = i;
                                             this.removing = None;
                                             cx.emit(ContainersEvent::More(MoreEvent::ContextMenu(Some(ev.position))));
-                                            cx.stop_propagation();
                                             cx.notify();
                                         }),
-                                    );
+                                    ));
                                 let fold = match &row {
                                     Row::Section(id, _) => Some(self.folded.contains(id)),
                                     Row::Compose(_) => Some(self.folded.contains("compose")),

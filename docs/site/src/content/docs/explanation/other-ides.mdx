@@ -1,0 +1,48 @@
+---
+title: Ferris IDEA and other IDEs
+seoTitle: Compared with IntelliJ IDEA, VS Code and Zed
+description: How Ferris IDEA differs from IntelliJ IDEA, DataGrip, Visual Studio Code and Zed in license, AI, database tools and platforms, and what it does not have.
+sidebar:
+  order: 6
+---
+
+This page says where Ferris IDEA differs from IDEs and editors you may know, and when one of them is
+the better choice. Facts about other products were read from their vendors' pages on 3 December 2026;
+the sources are in
+[docs/COMPARISON.md](https://github.com/DamienDrash/ferris-idea/blob/main/docs/COMPARISON.md).
+
+## At a glance
+
+| | Ferris IDEA | IntelliJ IDEA Ultimate | DataGrip | Visual Studio Code | Zed |
+|---|---|---|---|---|---|
+| **License** | open source, Apache-2.0 | proprietary; the community platform is Apache-2.0 | proprietary | Microsoft product license; source MIT | open source, GPL-3.0-or-later with Apache-2.0 parts |
+| **AI** | none of its own; the agent you bring uses the IDE's MCP tools | JetBrains AI, your own keys, or agents over ACP | as IntelliJ IDEA | Copilot or other extensions | hosted, your own keys, or external agents |
+| **Database tools** | built in | built in | the product's purpose | *not checked* | *not checked* |
+| **Platforms** | macOS on Apple Silicon; Linux packages and a Windows preview, both unsigned | Windows, macOS, Linux | Windows, macOS, Linux | Windows, macOS, Linux | Windows, macOS (Apple Silicon), Linux |
+
+What the licenses cost for a team: [Costs and comparison](/explanation/comparison/).
+
+## What is different by design
+
+- **The IDE is the agent's instrument.** Refactorings, the debugger, SQL and Git are typed tools for
+  an external agent, under rights you grant ([MCP server](/guides/ai/mcp-server/)). Whether this makes
+  agents measurably better is not shown yet.
+- **Code and databases in one open-source program.** The [SQL client](/guides/databases/sql-client/)
+  is part of the IDE.
+- **Language tools are yours.** Code insight comes from language servers you install, not from an
+  analysis engine of the IDE ([Languages](/guides/languages/overview/)).
+
+## When another IDE is the better choice
+
+- You need a signed Windows build, or a window verified on Linux desktops.
+- You depend on a plugin or an extension: Ferris IDEA has no plugin ecosystem.
+- You use a screen reader: only parts of the window are covered so far.
+- You need private support, an independent security review, or years of use by many developers behind
+  the program. Ferris IDEA's first commit is from 2026-10-30, its code was written almost entirely by AI
+  agents, and no person has read all of it.
+
+## Coming from an IntelliJ-based IDE
+
+Ferris IDEA targets the functional scope of IntelliJ IDEA Ultimate, database tools included, and
+reads its project files. [Coming from another IDE](/guides/settings/import-from-other-ides/) says what
+carries over and what does not.

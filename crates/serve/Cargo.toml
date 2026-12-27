@@ -36,19 +36,22 @@ ferris-idea-web.workspace = true
 # QR codes for pairing (SPEC-0324 behaviour 3; MIT or Apache-2.0).
 qrcode = { version = "0.15", default-features = false }
 serde_json = "1"
-tokio = { workspace = true, features = ["rt-multi-thread"], optional = true }
+# `signal`: a self-hosted server stops its workspaces when it is told to end (SPEC-0386 behaviour 69a).
+tokio = { workspace = true, features = ["rt-multi-thread", "signal"] }
 
 [features]
 # The host's MCP tools (`mcp.*`, `ferris-idea-serve mcp`), on every target including Windows
 # (SPEC-0321 behaviour 2); `--no-default-features` builds a backend without them.
 default = ["mcp"]
-mcp = ["dep:ferris-idea-mcp", "dep:tokio"]
+mcp = ["dep:ferris-idea-mcp"]
 
 [lints]
 workspace = true
 
 [dev-dependencies]
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
+# The AI provider that the relay's tests imitate (SPEC-0386 AK-30).
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 tempfile = "3"
 
 # The backend is copied to hosts that may have no libssl (SPEC-0321 behaviour 6): OpenSSL is

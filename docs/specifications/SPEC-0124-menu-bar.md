@@ -1,6 +1,11 @@
 # SPEC-0124: Menu bar
 
-- **Version:** 21 · **Date:** 2026-12-04 (v21: the items of Extract/Introduce read Extract Variable…,
+- **Version:** 25 · **Date:** 2026-12-26 (v25: a list of the menu in the window starts under the names and
+  scrolls, behaviour 24a, AK-30); 2026-12-26 (v24: no question, dialog or popup shares the keyboard with the
+  menu in the window, and what counts as a tap of Alt, behaviour 25, AK-28 and AK-29); 2026-12-26 (v23: Linux and Windows get the menus in the window: a button at
+  the left end of the header, and Alt, behaviours 24 to 26, AK-24 to AK-27); 2026-12-25 (v22: the Edit menu acts on the text that has the focus and
+  never on an editor behind a dialog, a right click in a text field opens a menu, behaviours 22 and 23,
+  AK-22 and AK-23); 2026-12-04 (v21: the items of Extract/Introduce read Extract Variable…,
   Extract Constant…, Extract Field… as in the context menu, Refactor This and SPEC-0095, so one
   refactoring has one name in the menu bar, Find Action, the context menu and the status bar; they
   read Introduce … until v20); 2026-11-26 (v20: the menu item of the thirteenth keymap package,
@@ -212,6 +217,54 @@ reference.
     `ZoomOutIdeAction`, `ResetIdeScaleAction`, SPEC-0061 v20 behaviour 69). [OSS: title from
     `ActionsBundle.properties`; the place beside Surround With… and the Zoom IDE labels are
     Ferris IDEA's]
+22. **v22 – The Edit menu acts on the text that has the focus:** Undo, Redo, Cut, Copy, Paste, Paste from
+    History…, Delete, Select All and every other item that edits or selects text go to the text field or
+    editor that has the focus. While a dialog, a popup or a tool window has the focus and nothing in it
+    can take the item, the item does nothing; it never reaches the editor behind. Copy and Select All
+    act on a result grid as their keys do. The list of Paste from History… lies over a dialog, and
+    afterwards the focus is in the field again. [GEN, rule 12]
+23. **v22 – Menu of a text field:** a right click in a text field opens Undo, Redo, Cut, Copy, Paste,
+    Delete and Select All; what cannot be done is grey, and a password is neither copied nor cut. The
+    caret goes to the click unless a selection is there. ↑, ↓ and Enter choose; every other key and a
+    press beside the menu close only the menu, never the dialog. [GEN]
+24. **v23 – The menus in the window (Linux, Windows):** these systems show no menu bar outside the
+    window, so until v22 the menus were nowhere to be seen there. The project window's toolbar begins
+    with the button Main Menu. A click unfolds the names of the menus of behaviour 2 in the header,
+    beside the button, and opens File; with a menu open, the pointer on another name opens that one. The
+    menus hold the same entries with their submenus, the shortcuts of the keymap in use, the titles of
+    Undo and Redo and the saved layouts; a layout action that cannot be chosen is grey, the layout in
+    use has a tick. What macOS keeps in the application menu is there as well: Settings… stands in File
+    already, File ends with Exit (which quits as ⌘Q does) and Help with About Ferris IDEA. A chosen item
+    runs exactly as from the macOS menu bar. A press beside the menu only closes it. In a window too
+    narrow for all names they take a second line; a menu higher than the window scrolls, and a submenu
+    without room on the right opens on the left: nothing leaves the window. macOS is unchanged. [GEN]
+24a. **v25 – Lists in a low window:** a list and its submenus start under the names and end at the
+    window's edge; they never cover a name. A list with more entries than fit scrolls with the wheel,
+    follows the entry chosen by keys, and shows an arrow over or under it while there is more that way;
+    a press on the arrow scrolls. Until v24 such a list moved up over the names: the press meant for the
+    name under the pointer ran the first entry (Undo). Where a submenu has no room beside its list and
+    opens over the pointer, a press without moving the pointer first runs nothing. Where the names take
+    a second line, a press and not the pointer alone changes the menu, because the way into the list
+    crosses other names. [GEN]
+25. **v23 – Its keys:** Alt pressed and released alone
+    unfolds the names with File chosen and closes them again. A key, a mouse press, the wheel or
+    another modifier between pressing and releasing Alt makes it part of that gesture and opens nothing
+    (Alt combinations of the keymap, AltGr, switching windows). ← and → choose the menu, or leave and
+    enter a submenu; ↓, ↑, Home and End choose an entry; Enter and Space open or run it; Escape closes
+    one step. The menu takes every key while it is open but never the focus: the text, tree or terminal
+    that had it keeps it, and the item acts there. F10, the other usual key of these systems, stays with Header/Source as in the keymap.
+    Screen readers and the UI driver get the menu, the chosen entry, its state and its shortcut; while
+    a menu is open the screen reader reads its chosen entry, not the place of the focus (SPEC-0319). [GEN, STD]
+    **v24:** while a question, dialog, popup or menu of the window is open, the main menu does not open:
+    not by Alt, not by its button. When one appears, an open menu closes and the keyboard is the
+    question's; an item chosen in that moment does not run. This is asked when the key or the press
+    comes, not when the window was last drawn. Not counted are the short lists inside a tool window
+    (a filter, a page size), which any press closes. Alt counts as a tap only when it is pressed and released in
+    the active window with the same focus: switching windows, a press from before the window came to
+    the front and a question that appears in between open nothing. [GEN]
+26. **v23 – Welcome window (Linux, Windows):** it has the same button above its name, with only the
+    items it carries out without a project: Open…, Remote Development…, Settings…, Plugins…, Import
+    Settings…, Exit, full screen, Minimize and Zoom. Menus left empty are not shown. [GEN]
 
 ## Acceptance criteria
 - **AK-1** Keystroke conversion; every menu action has a handler; v2: data export is in the menu,
@@ -290,6 +343,30 @@ reference.
   holds its three items (`menus::tests::zoom_ide_is_in_view_appearance`); the effects
   are declared (`security::tests::thirteenth_package_actions_declare_their_effects`); the item is
   carried out (`menu_bar::tests::every_menu_action_is_carried_out_somewhere`).
+- **AK-22 (v22, behaviour 22)** Window tests: with the connection dialog open, a password pasted from
+  the Edit menu is in the Password field and the editor behind is unchanged; no text item changes the
+  editor from a field, a button or a popup; Paste from History… fills the field.
+- **AK-23 (v22, behaviour 23)** Window test: a right click in the Password field and a click on Paste
+  fill it; Escape closes only the menu.
+- **AK-24 (v23, behaviour 24)** Window test: with the mouse alone the button shows every menu name and
+  File › Save All writes the changed file; a press beside an open submenu only closes the menu; the
+  editor keeps the focus. macOS has no button.
+- **AK-25 (v23, behaviour 25)** Window test: Alt and the arrow keys reach Edit › Undo, which acts in the
+  editor; submenus and Escape step by step; Alt with a key or a press in between, and Alt under
+  Settings, open nothing. Unit test: AltGr is no tap of Alt.
+- **AK-26 (v23, behaviour 24)** Window tests: at 480 × 360 every name, every menu, its last entry and a
+  submenu of a submenu lie inside the window; the layouts show their tick and what cannot be chosen.
+- **AK-27 (v23, behaviour 26)** Window test: the Welcome window's menu holds Open… and Exit, not Save All,
+  and opens Settings with the keyboard alone.
+- **AK-28 (v24, behaviour 25)** Window tests: under the trust question Alt, Alt with F and the button open
+  nothing, an open menu closes, Tab, Tab and Enter answer the question, and an item chosen as a
+  question appears does not run; the same under eight dialogs and popups. Unit test: every dialog and
+  popup the window declares counts.
+- **AK-29 (v24, behaviour 25)** Window test: Alt+Tab away and back, Alt in a window behind, and a focus
+  that moves between press and release open nothing.
+- **AK-30 (v25, behaviour 24a)** Window tests: at 1024 × 700 the Edit list opened by the pointer starts
+  under the names, a press on Edit runs nothing and the text stays; its last entry comes into sight by
+  keys, wheel and arrow. At 480 × 360 a press on Tool Windows runs nothing in its submenu.
 
 ## Not offered (v11, v12)
 Functions that have a main-menu item in the open platform's groups or, by OBS-0041, in the reference, and that Ferris IDEA does not have. They get no menu item until an action exists; none is shown disabled.
@@ -303,12 +380,15 @@ Functions that have a main-menu item in the open platform's groups or, by OBS-00
 - **Tools:** generating API documentation; installing a command line launcher; consoles and packaging helpers for Python, Groovy and Kotlin; scaffolding a plugin project; security and code quality analysis services.
 
 ## Out of scope
-Hide/Show All in the application menu, enabling and disabling items by context, the in-window main
-menu of Windows and Linux. A VCS menu for projects without a repository, Rebuild and a menu item
+Hide/Show All in the application menu, enabling and disabling items by context, underlined letters
+in the menus of Linux and Windows. A VCS menu for projects without a repository, Rebuild and a menu item
 per build task, switching to the next or previous project window from the keyboard, storing and
 restoring a window layout: no specification defines them yet.
 
 ## Known deviations from the reference
+v23: how the reference shows its main menu on Linux and Windows is not observed (every observation was
+made on macOS); behaviours 24 to 26 follow the habits of these systems and are to be compared there.
+
 Menus list only what Ferris IDEA can do; items that do not apply are not greyed out but answer in the
 status bar. Exporting result data is in the menu bar, not only in the grid's context menu and a
 shortcut (IMP-0013).

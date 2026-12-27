@@ -44,7 +44,7 @@ impl TicketsToolView {
             })
             .collect();
         self.stages_form = Some(rows);
-        window.focus(&self.focus);
+        window.focus(&self.focus, cx);
         cx.notify();
     }
 

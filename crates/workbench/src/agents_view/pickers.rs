@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use ferris_idea_core::agent_host::{AgentSnapshot, Offer};
 use ferris_idea_core::ai_sessions::modes;
-use gpui::{ClipboardItem, Context, Div, div, prelude::*};
+use gpui::{ClipboardItem, Context, Div, FocusHandle, KeyDownEvent, Window, div, prelude::*};
 
 use super::{AgentsEvent, AgentsView, button, button_node, masked, text_block};
 use crate::palette::{Palette, Status as Tone};
@@ -21,6 +21,67 @@ use crate::workbench_view::c;
 pub(super) enum Picker {
     Mode,
     Model,
+}
+
+/// The keyboard's stops of the Mode or the Model control: its button, the rows of its list (or the
+/// buttons of the model explanation), and the button that leaves the confirmation or the refusal
+/// of a mode. Switch is none of them (`SPEC-0363` behaviour 37).
+pub(super) struct PickerKeys {
+    button: FocusHandle,
+    rows: Vec<FocusHandle>,
+    back: FocusHandle,
+}
+
+impl PickerKeys {
+    pub(super) fn new(cx: &mut Context<AgentsView>) -> Self {
+        Self {
+            button: cx.focus_handle(),
+            rows: Vec::new(),
+            back: cx.focus_handle(),
+        }
+    }
+
+    fn rows(&mut self, n: usize, cx: &mut Context<AgentsView>) {
+        while self.rows.len() < n {
+            self.rows.push(cx.focus_handle());
+        }
+    }
+}
+
+/// What the keys find on a control (`SPEC-0363` behaviours 36, 38, 39).
+struct Rows {
+    count: usize,
+    /// The row in force, which gets the focus when the list opens.
+    now: usize,
+    open: bool,
+}
+
+/// Why a Claude Agent without the edit right that has no tool to change files does not switch to
+/// a mode without questions (`SPEC-0368` v2.11 behaviour 19a).
+const NO_EDITS_AT_ALL: &str = "Claude can't edit without asking here, because agents don't have the right to change files in this project. It can't change files in this session at all.";
+/// The same when the person granted the right after the session started.
+const RIGHT_CAME_LATER: &str = "Claude can't edit without asking in this session, because agents didn't have the right to change files when it started. Start a new session to use that mode.";
+
+/// What a mode without questions does, for its confirmation (`SPEC-0363` behaviour 37): only one
+/// that runs commands unasked is said to.
+fn what_is_unasked(agent: &str, o: &Offer, folder: &str) -> String {
+    let (does, but) = if modes::label(o) == Some("Edits without asking") {
+        (
+            "change files",
+            " It may still ask before it runs a command.",
+        )
+    } else {
+        ("change files and run commands", "")
+    };
+    format!(
+        "{agent} will {does} in {folder} without asking you, until you switch back or this \
+         session ends.{but}"
+    )
+}
+
+/// The pointer uses the Mode and Model controls without taking the keyboard focus from the composer.
+fn keeps_focus(_: &gpui::MouseDownEvent, window: &mut Window, _: &mut gpui::App) {
+    window.prevent_default();
 }
 
 /// The settings file of an agent known by name, as the person writes it and as a path
@@ -87,11 +148,26 @@ fn list_row(id: String, label: String, chosen: bool, effect: Effect) -> gpui::St
         .child(label)
 }
 
+/// The name of the model in force among `models`: "Default" when the agent reports an empty id,
+/// so none is chosen (`SPEC-0368` v2.13 behaviour 30).
+fn model_name(models: &[Offer], current: Option<&str>) -> String {
+    match current {
+        None => "—".to_owned(),
+        Some(id) => match models.iter().find(|o| o.id == id) {
+            Some(o) => masked(&o.name),
+            None if id.trim().is_empty() => "Default".to_owned(),
+            None => masked(id),
+        },
+    }
+}
+
 impl AgentsView {
     /// Mode, model, IDE tools, the plan problem and the model explanation of the selected agent
     /// (behaviours 36–39).
-    pub(super) fn options_row(&self, s: &AgentSnapshot, cx: &mut Context<Self>) -> Div {
+    pub(super) fn options_row(&mut self, s: &AgentSnapshot, cx: &mut Context<Self>) -> Div {
         let pal = Palette::current();
+        self.mode_keys.rows(s.modes.len(), cx);
+        self.model_keys.rows(s.models.len().max(2), cx);
         let agent = self.agent_name(s);
         let mut row = div().flex().flex_wrap().items_center().gap_2().text_xs();
         let current_mode = s
@@ -119,6 +195,9 @@ impl AgentsView {
             row = row.child(
                 button("agents-mode", label)
                     .when(open, |b| b.text_color(c(pal.status_text(Tone::Warning))))
+                    .track_focus(&self.mode_keys.button)
+                    .focus(|b| b.border_color(c(pal.ui_text)))
+                    .on_mouse_down(gpui::MouseButton::Left, keeps_focus)
                     .relative()
                     .semantics(
                         Semantics::new(Role::ComboBox)
@@ -129,21 +208,17 @@ impl AgentsView {
                             .action(AxAction::Click)
                             .effects(&[Effect::None]),
                     )
-                    .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                        this.toggle_picker(Picker::Mode, cx)
+                    .on_click(cx.listener(|this, e: &gpui::ClickEvent, window, cx| {
+                        // Keys are judged when they go down (`picker_key`).
+                        if !matches!(e, gpui::ClickEvent::Keyboard(_)) {
+                            this.toggle_picker(Picker::Mode, cx);
+                            this.keep_picker_focus(window, cx);
+                        }
                     })),
             );
         }
         if !s.models.is_empty() {
-            let name = s.current_model.as_ref().map_or_else(
-                || "—".to_owned(),
-                |i| {
-                    s.models
-                        .iter()
-                        .find(|o| o.id == *i)
-                        .map_or_else(|| masked(i), |o| masked(&o.name))
-                },
-            );
+            let name = model_name(&s.models, s.current_model.as_deref());
             // What the agent reports as used wins over the offer's name (`SPEC-0368` behaviour 30).
             let (name, warning) = match &s.model_header {
                 Some((header, warning)) => (masked(header), *warning),
@@ -153,6 +228,9 @@ impl AgentsView {
             row = row.child(
                 button("agents-model", label.clone())
                     .when(warning, |b| b.text_color(c(pal.status_text(Tone::Warning))))
+                    .track_focus(&self.model_keys.button)
+                    .focus(|b| b.border_color(c(pal.ui_text)))
+                    .on_mouse_down(gpui::MouseButton::Left, keeps_focus)
                     .relative()
                     .semantics(with_warning(
                         Semantics::new(Role::Button)
@@ -164,8 +242,11 @@ impl AgentsView {
                             .effects(&[Effect::None]),
                         warning,
                     ))
-                    .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                        this.toggle_picker(Picker::Model, cx)
+                    .on_click(cx.listener(|this, e: &gpui::ClickEvent, window, cx| {
+                        if !matches!(e, gpui::ClickEvent::Keyboard(_)) {
+                            this.toggle_picker(Picker::Model, cx);
+                            this.keep_picker_focus(window, cx);
+                        }
                     })),
             );
         }
@@ -179,15 +260,21 @@ impl AgentsView {
             row = row.child(
                 button("agents-model-chosen", label.clone())
                     .when(warning, |b| b.text_color(c(pal.status_text(Tone::Warning))))
+                    .track_focus(&self.model_keys.button)
+                    .focus(|b| b.border_color(c(pal.ui_text)))
+                    .on_mouse_down(gpui::MouseButton::Left, keeps_focus)
                     .relative()
                     .semantics(with_warning(
                         button_node(&label, "agents-model-chosen".into(), Effect::None)
                             .expanded(self.model_help),
                         warning,
                     ))
-                    .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                        this.model_help = !this.model_help;
-                        cx.notify();
+                    .on_click(cx.listener(|this, e: &gpui::ClickEvent, window, cx| {
+                        if !matches!(e, gpui::ClickEvent::Keyboard(_)) {
+                            this.model_help = !this.model_help;
+                            this.keep_picker_focus(window, cx);
+                            cx.notify();
+                        }
                     })),
             );
         }
@@ -242,9 +329,251 @@ impl AgentsView {
     }
 
     fn toggle_picker(&mut self, which: Picker, cx: &mut Context<Self>) {
-        self.picker = (self.picker != Some(which)).then_some(which);
-        self.confirm_mode = None;
+        let open = self.picker != Some(which);
+        self.close_picker();
+        self.picker = open.then_some(which);
         cx.notify();
+    }
+
+    /// Closes the open list with its confirmation or refusal.
+    pub(super) fn close_picker(&mut self) {
+        self.picker = None;
+        self.confirm_mode = None;
+        self.refused_mode = None;
+    }
+
+    /// The focus handles of the Mode and the Model control, as far as the shown session has them:
+    /// the stops after the message field (`SPEC-0363` behaviour 69).
+    pub fn picker_stops(&self) -> Vec<FocusHandle> {
+        let Some(s) = self.selected_snapshot() else {
+            return Vec::new();
+        };
+        [Picker::Mode, Picker::Model]
+            .into_iter()
+            .filter(|which| self.rows_of(*which, &s).is_some())
+            .map(|which| self.keys_of(which).button.clone())
+            .collect()
+    }
+
+    fn keys_of(&self, which: Picker) -> &PickerKeys {
+        match which {
+            Picker::Mode => &self.mode_keys,
+            Picker::Model => &self.model_keys,
+        }
+    }
+
+    /// The rows of control `which` of session `s`, or `None` when it has no such control. Without
+    /// a list of models they are the buttons of the explanation (behaviour 39).
+    fn rows_of(&self, which: Picker, s: &AgentSnapshot) -> Option<Rows> {
+        let list = |offers: &[Offer], current: Option<&str>| Rows {
+            count: offers.len(),
+            now: offers
+                .iter()
+                .position(|o| Some(o.id.as_str()) == current)
+                .unwrap_or(0),
+            open: self.picker == Some(which),
+        };
+        match which {
+            Picker::Mode if s.modes.is_empty() => None,
+            Picker::Mode => Some(list(&s.modes, s.current_mode.as_deref())),
+            Picker::Model if !s.models.is_empty() => {
+                Some(list(&s.models, s.current_model.as_deref()))
+            }
+            Picker::Model => (s.session_ready && !s.exited).then(|| Rows {
+                count: self.model_settings_file(s).map_or(0, |_| 2),
+                now: 0,
+                open: self.model_help,
+            }),
+        }
+    }
+
+    /// Gives the focus back to a control when the part of its list that had it closed.
+    fn keep_picker_focus(&self, window: &mut Window, cx: &mut gpui::App) {
+        let step = self.confirm_mode.is_some() || self.refused_mode.is_some();
+        for which in [Picker::Mode, Picker::Model] {
+            let k = self.keys_of(which);
+            let open = self.picker == Some(which) || which == Picker::Model && self.model_help;
+            let row = k.rows.iter().any(|h| h.is_focused(window));
+            if (row && !open) || (k.back.is_focused(window) && !step) {
+                window.focus(&k.button, cx);
+            }
+        }
+    }
+
+    /// A key on the Mode or the Model control or in its list (behaviours 36–39): Return, Space or ↓
+    /// opens the list, ↑, ↓, Tab and ⇧Tab move in it, Return or Space chooses, Escape goes back one
+    /// step. Whether it was taken.
+    pub fn picker_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let m = &event.keystroke.modifiers;
+        if m.alt || m.control || m.platform {
+            return false;
+        }
+        let Some(s) = self.selected_snapshot() else {
+            return false;
+        };
+        [Picker::Mode, Picker::Model]
+            .into_iter()
+            .any(|which| self.key_on(which, &s, event, window, cx))
+    }
+
+    fn key_on(
+        &mut self,
+        which: Picker,
+        s: &AgentSnapshot,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let k = &event.keystroke;
+        let Some(Rows { count, now, open }) = self.rows_of(which, s) else {
+            return false;
+        };
+        let keys = self.keys_of(which);
+        let rows: Vec<FocusHandle> = keys.rows.iter().take(count).cloned().collect();
+        let (button, back) = (keys.button.clone(), keys.back.clone());
+        // The explanation of a model the agent sets itself: its button closes it again.
+        let help = which == Picker::Model && s.models.is_empty();
+        let key = k.key.as_str();
+        let press = matches!(key, "enter" | "space");
+        if button.is_focused(window) {
+            match key {
+                "escape" if open => self.close_list(which),
+                "tab" if open && !k.modifiers.shift && !rows.is_empty() => {
+                    window.focus(&rows[0], cx)
+                }
+                "enter" | "space" if help => {
+                    if !event.is_held {
+                        self.model_help = !open;
+                    }
+                }
+                "enter" | "space" | "down" => {
+                    if !event.is_held {
+                        if help {
+                            self.model_help = true;
+                        } else if !open {
+                            self.toggle_picker(which, cx);
+                        }
+                        if let Some(row) = rows.get(now) {
+                            window.focus(row, cx);
+                        }
+                    }
+                }
+                _ => return false,
+            }
+            cx.notify();
+            return true;
+        }
+        let step =
+            which == Picker::Mode && (self.confirm_mode.is_some() || self.refused_mode.is_some());
+        let mut stops = rows.clone();
+        if step {
+            stops.push(back.clone());
+        }
+        let Some(at) = stops
+            .iter()
+            .position(|h| h.is_focused(window))
+            .filter(|_| open)
+        else {
+            return false;
+        };
+        match key {
+            "escape" if step => {
+                (self.confirm_mode, self.refused_mode) = (None, None);
+                window.focus(&rows[at.min(rows.len() - 1)], cx);
+            }
+            "escape" => {
+                self.close_list(which);
+                window.focus(&button, cx);
+            }
+            "up" | "tab" if key == "up" || k.modifiers.shift => {
+                window.focus(if at == 0 { &button } else { &stops[at - 1] }, cx)
+            }
+            "down" | "tab" => window.focus(stops.get(at + 1).unwrap_or(&button), cx),
+            _ if press && event.is_held => {}
+            _ if press && at == rows.len() => {
+                (self.confirm_mode, self.refused_mode) = (None, None);
+                window.focus(&rows[0], cx);
+            }
+            _ if press && help => self.press_help(at, s, cx),
+            _ if press && which == Picker::Model => {
+                self.choose_model(&s.models[at].id, cx);
+                window.focus(&button, cx);
+            }
+            _ if press => {
+                self.choose_mode(&s.modes[at].id, cx);
+                let step = self.confirm_mode.is_some() || self.refused_mode.is_some();
+                window.focus(if step { &back } else { &button }, cx);
+            }
+            _ => return false,
+        }
+        cx.notify();
+        true
+    }
+
+    fn close_list(&mut self, which: Picker) {
+        self.close_picker();
+        if which == Picker::Model {
+            self.model_help = false;
+        }
+    }
+
+    /// The settings file of session `s`'s agent, when it is known by name.
+    fn model_settings_file(&self, s: &AgentSnapshot) -> Option<(&'static str, PathBuf)> {
+        agent_settings_file(&s.agent).or_else(|| agent_settings_file(&self.agent_name(s)))
+    }
+
+    /// The buttons of the model explanation (behaviour 39): Open settings, Copy path.
+    fn press_help(&mut self, at: usize, s: &AgentSnapshot, cx: &mut Context<Self>) {
+        match self.model_settings_file(s) {
+            Some((_, path)) if at == 0 => cx.emit(AgentsEvent::OpenFile(path)),
+            Some((_, path)) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(path.display().to_string()))
+            }
+            None => {}
+        }
+    }
+
+    /// Why session `s` cannot be switched to mode `o`, as far as it is known before asking the
+    /// agent: a Claude Agent started without the edit right never edits unasked (`SPEC-0368`
+    /// v2.11 behaviour 19a). The sentence says what holds in this session.
+    fn mode_refusal(&self, s: &AgentSnapshot, o: &Offer) -> Option<&'static str> {
+        let asks = *self.without_edit_right.get(&s.id)?;
+        modes::without_questions(o).then(|| {
+            if self.agents_may().allows(ferris_idea_core::Grant::Write) {
+                RIGHT_CAME_LATER
+            } else if asks {
+                ferris_idea_ai::claude_session::NO_UNASKED_EDITS
+            } else {
+                NO_EDITS_AT_ALL
+            }
+        })
+    }
+
+    /// The button that leaves the confirmation or the refusal, by pointer and by key.
+    fn back_button(&self, label: &'static str, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+        let pal = Palette::current();
+        button("agents-mode-cancel", label)
+            .track_focus(&self.mode_keys.back)
+            .focus(|b| b.border_color(c(pal.ui_text)))
+            .on_mouse_down(gpui::MouseButton::Left, keeps_focus)
+            .relative()
+            .semantics(button_node(
+                label,
+                "agents-mode-cancel".into(),
+                Effect::None,
+            ))
+            .on_click(cx.listener(|this, e: &gpui::ClickEvent, window, cx| {
+                if !matches!(e, gpui::ClickEvent::Keyboard(_)) {
+                    (this.confirm_mode, this.refused_mode) = (None, None);
+                    this.keep_picker_focus(window, cx);
+                    cx.notify();
+                }
+            }))
     }
 
     /// The Mode list: each mode with our label, the agent's name and one line; a mode without
@@ -277,35 +606,60 @@ impl AgentsView {
                     chosen,
                     Effect::None,
                 )
-                .on_click(
-                    cx.listener(move |this, _: &gpui::ClickEvent, _, cx| this.choose_mode(&id, cx)),
-                ),
+                .border_1()
+                .border_color(gpui::transparent_black())
+                .when_some(self.mode_keys.rows.get(i), |d, h| {
+                    d.track_focus(h).focus(|r| r.border_color(c(pal.ui_text)))
+                })
+                .on_mouse_down(gpui::MouseButton::Left, keeps_focus)
+                .on_click(cx.listener(
+                    move |this, e: &gpui::ClickEvent, window, cx| {
+                        if !matches!(e, gpui::ClickEvent::Keyboard(_)) {
+                            this.choose_mode(&id, cx);
+                            this.keep_picker_focus(window, cx);
+                        }
+                    },
+                )),
             );
             if !description.is_empty() {
                 let first = description.lines().next().unwrap_or("").to_owned();
                 list = list.child(div().px_3().text_color(c(pal.ui_muted)).child(first));
             }
         }
-        if let Some(mode) = self.confirm_mode.clone() {
-            let folder = self.root.display().to_string();
-            let folder = std::env::var("HOME")
-                .ok()
-                .and_then(|h| folder.strip_prefix(&h).map(|r| format!("~{r}")))
-                .unwrap_or(folder);
-            let text = format!(
-                "{agent} will change files and run commands in {folder} without asking you, until \
-                 you switch back or this session ends."
-            );
+        let boxed = || {
+            div()
+                .mt_1()
+                .p_1()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .border_1()
+                .border_color(c(pal.status_text(Tone::Warning)))
+                .rounded(gpui::px(4.))
+        };
+        if let Some(why) = self.refused_mode.clone() {
             list = list.child(
-                div()
-                    .mt_1()
-                    .p_1()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .border_1()
-                    .border_color(c(pal.status_text(Tone::Warning)))
-                    .rounded(gpui::px(4.))
+                boxed()
+                    .child(
+                        text_block(why.clone()).relative().semantics(
+                            Semantics::new(Role::Status)
+                                .name(why)
+                                .test_id("agents-mode-refused"),
+                        ),
+                    )
+                    .child(div().flex().child(self.back_button("Close", cx))),
+            );
+        }
+        let confirm = self.confirm_mode.clone();
+        if let Some((mode, o)) =
+            confirm.and_then(|m| s.modes.iter().find(|o| o.id == m).map(|o| (m, o)))
+        {
+            let home = std::env::var_os("HOME").map(PathBuf::from);
+            // Where it works: a Claude Agent has a worktree of its own.
+            let folder = crate::chrome::tilde(&s.cwd, home.as_deref());
+            let text = what_is_unasked(agent, o, &folder);
+            list = list.child(
+                boxed()
                     .child(
                         text_block(text.clone()).relative().semantics(
                             Semantics::new(Role::Label)
@@ -333,19 +687,7 @@ impl AgentsView {
                                         },
                                     )),
                             )
-                            .child(
-                                button("agents-mode-cancel", "Cancel")
-                                    .relative()
-                                    .semantics(button_node(
-                                        "Cancel",
-                                        "agents-mode-cancel".into(),
-                                        Effect::None,
-                                    ))
-                                    .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                                        this.confirm_mode = None;
-                                        cx.notify();
-                                    })),
-                            ),
+                            .child(self.back_button("Cancel", cx)),
                     ),
             );
         }
@@ -379,11 +721,19 @@ impl AgentsView {
                 label = format!("{label} — {first}");
             }
             list = list.child(
-                list_row(format!("agents-model-{i}"), label, chosen, Effect::None).on_click(
-                    cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                        this.choose_model(&id, cx)
-                    }),
-                ),
+                list_row(format!("agents-model-{i}"), label, chosen, Effect::None)
+                    .border_1()
+                    .border_color(gpui::transparent_black())
+                    .when_some(self.model_keys.rows.get(i), |d, h| {
+                        d.track_focus(h).focus(|r| r.border_color(c(pal.ui_text)))
+                    })
+                    .on_mouse_down(gpui::MouseButton::Left, keeps_focus)
+                    .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
+                        if !matches!(e, gpui::ClickEvent::Keyboard(_)) {
+                            this.choose_model(&id, cx);
+                            this.keep_picker_focus(window, cx);
+                        }
+                    })),
             );
         }
         list
@@ -392,7 +742,7 @@ impl AgentsView {
     /// The explanation behind "Model: set by …" (behaviour 39).
     fn model_help_block(&self, s: &AgentSnapshot, agent: &str, cx: &mut Context<Self>) -> Div {
         let pal = Palette::current();
-        let file = agent_settings_file(&s.agent).or_else(|| agent_settings_file(agent));
+        let file = self.model_settings_file(s);
         let place = file
             .as_ref()
             .map_or_else(String::new, |(shown, _)| format!(" ({shown})"));
@@ -413,39 +763,48 @@ impl AgentsView {
                 )
                 .text_color(c(pal.ui_muted)),
         );
-        if let Some((_, path)) = file {
-            let open = path.clone();
-            let copy = path.display().to_string();
+        if file.is_some() {
             let name = agent.split_whitespace().next().unwrap_or(agent).to_owned();
             let open_label = format!("Open {name} settings");
+            let press = |at: usize| {
+                let s = s.clone();
+                cx.listener(move |this: &mut Self, e: &gpui::ClickEvent, _, cx| {
+                    if !matches!(e, gpui::ClickEvent::Keyboard(_)) {
+                        this.press_help(at, &s, cx)
+                    }
+                })
+            };
+            let stop = |b: gpui::Stateful<Div>, at: usize| {
+                b.when_some(self.model_keys.rows.get(at), |b, h| {
+                    b.track_focus(h).focus(|b| b.border_color(c(pal.ui_text)))
+                })
+                .on_mouse_down(gpui::MouseButton::Left, keeps_focus)
+                .on_click(press(at))
+            };
             block = block.child(
                 div()
                     .flex()
                     .gap_2()
-                    .child(
+                    .child(stop(
                         button("agents-model-open-settings", open_label.clone())
                             .relative()
                             .semantics(button_node(
                                 &open_label,
                                 "agents-model-open-settings".into(),
                                 Effect::None,
-                            ))
-                            .on_click(cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
-                                cx.emit(AgentsEvent::OpenFile(open.clone()))
-                            })),
-                    )
-                    .child(
+                            )),
+                        0,
+                    ))
+                    .child(stop(
                         button("agents-model-copy-path", "Copy path")
                             .relative()
                             .semantics(button_node(
                                 "Copy path",
                                 "agents-model-copy-path".into(),
                                 Effect::None,
-                            ))
-                            .on_click(cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
-                            })),
-                    ),
+                            )),
+                        1,
+                    )),
             );
         }
         block
@@ -457,28 +816,38 @@ impl AgentsView {
         let Some(s) = self.selected_snapshot() else {
             return;
         };
-        if s.modes
+        (self.confirm_mode, self.refused_mode) = (None, None);
+        let Some(o) = s
+            .modes
             .iter()
-            .any(|o| o.id == mode && modes::without_questions(o))
-        {
-            self.confirm_mode = Some(mode.to_owned());
-            cx.notify();
+            .find(|o| o.id == mode && modes::without_questions(o))
+        else {
+            self.switch_mode(mode, cx);
             return;
+        };
+        // Whether the switch is possible first: a question about a switch that is then refused
+        // would say what does not hold.
+        match self.mode_refusal(&s, o) {
+            Some(why) => self.refused_mode = Some(why.to_owned()),
+            None => self.confirm_mode = Some(mode.to_owned()),
         }
-        self.switch_mode(mode, cx);
+        cx.notify();
     }
 
     /// Switches the selected session to `mode` (after the confirmation for one without questions).
     /// Nothing remembers it: the next session starts in the safest mode again.
     fn switch_mode(&mut self, mode: &str, cx: &mut Context<Self>) {
+        // A session chosen right after it opened may not have been looked at yet: a start mode that
+        // does not ask is left first, so the later look never takes this choice back (`SPEC-0357`
+        // v4 behaviour 30), and an agent that refuses the choice stays in a mode that asks.
+        self.check_start_modes(cx);
         let Some(s) = self.selected_snapshot() else {
             return;
         };
         if let Err(e) = self.host.set_mode(&s.id, mode) {
             self.note = Some(e);
         }
-        self.picker = None;
-        self.confirm_mode = None;
+        self.close_picker();
         cx.notify();
     }
 
@@ -502,5 +871,25 @@ impl AgentsView {
                 .and_then(|m| s.modes.iter().find(|o| o.id == *m))
                 .is_some_and(modes::without_questions)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// SPEC-0368 AK-22 (v2.13): no empty name when no model is chosen.
+    #[test]
+    fn no_chosen_model_is_the_default() {
+        let models = [Offer {
+            id: "sonnet".into(),
+            name: "Sonnet".into(),
+            description: String::new(),
+        }];
+        let name = |current| model_name(&models, current);
+        assert_eq!(name(Some("")), "Default");
+        assert_eq!(name(Some("sonnet")), "Sonnet");
+        assert_eq!(name(Some("other")), "other");
+        assert_eq!(name(None), "—");
     }
 }

@@ -19,6 +19,11 @@ pub(crate) struct Certs {
 }
 
 pub(crate) fn certs(dir: &Path) -> Certs {
+    certs_for(dir, "localhost")
+}
+
+/// A certificate for `name` and the authority that signed it, in `dir`.
+pub(crate) fn certs_for(dir: &Path, name: &str) -> Certs {
     let ca_key = KeyPair::generate().unwrap();
     let mut ca_params = CertificateParams::new(Vec::<String>::new()).unwrap();
     ca_params
@@ -28,7 +33,7 @@ pub(crate) fn certs(dir: &Path) -> Certs {
     let ca_cert = ca_params.self_signed(&ca_key).unwrap();
     let issuer = Issuer::from_params(&ca_params, &ca_key);
     let leaf_key = KeyPair::generate().unwrap();
-    let leaf = CertificateParams::new(vec!["localhost".to_owned()])
+    let leaf = CertificateParams::new(vec![name.to_owned()])
         .unwrap()
         .signed_by(&leaf_key, &issuer)
         .unwrap();

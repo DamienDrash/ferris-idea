@@ -34,6 +34,10 @@ fn now_ms() -> u64 {
 pub(crate) struct RoomState {
     /// The room as the window sees it; `None` without a room (or without a place in it).
     pub view: Option<RoomView>,
+    /// This window had a place in the room.
+    member: bool,
+    /// Why it has none any more (`SPEC-0323` behaviour 117).
+    pub removed: Option<String>,
     /// The connection generation the window last asked for the room's state in.
     asked_generation: Option<u64>,
     asking: bool,
@@ -46,12 +50,18 @@ pub(crate) struct RoomState {
     published: Option<Value>,
     /// The Share dialog while it is open (`SPEC-0323` v6 behaviour 37).
     pub share: Option<super::room_share::ShareDialog>,
+    /// The sharing of this computer's project, as the window follows it (v29 behaviour 107).
+    pub sharing: super::share_local::SharingSeen,
     /// The Room History dialog while it is open (`SPEC-0323` v9 behaviour 61).
     pub history: Option<super::room_history::HistoryDialog>,
     /// The debug sessions others share (`SPEC-0323` v21 behaviour 95).
     pub debugs: Vec<crate::room_debug::SharedDebug>,
+    /// The terminals of the room (`SPEC-0323` v29 behaviour 114).
+    pub terms: super::room_term::TermStrip,
     /// The room's comments (`SPEC-0323` v8).
     pub comments: super::room_comments::CommentsState,
+    /// The renames and quick fixes the host made for this window (`SPEC-0323` v29 behaviour 115).
+    pub changes: crate::room_undo_model::RoomChanges,
 }
 
 impl WorkbenchView {
@@ -81,6 +91,13 @@ impl WorkbenchView {
             return;
         };
         let generation = r.live.generation();
+        let local = r.live.host() == ferris_idea_remote::local::LOCAL;
+        if local {
+            self.follow_sharing(cx);
+        }
+        let Some(r) = self.remote_project.as_mut() else {
+            return;
+        };
         let connected = matches!(
             r.live.state(),
             ferris_idea_remote::ConnState::Connected { .. }
@@ -112,6 +129,41 @@ impl WorkbenchView {
         self.room_comments_tick(cx);
         self.room_history_tick(cx);
         self.room_publish();
+        self.room_lock_editors(cx);
+    }
+
+    /// Whether this window's role runs programs: an editor only watches what others share.
+    pub(super) fn may_run_in_room(&self) -> bool {
+        self.room_view()
+            .and_then(|v| v.own_role())
+            .is_some_and(|r| matches!(r, "runner" | "admin"))
+    }
+
+    /// The editors of a viewer are read-only, and editable again with a higher role
+    /// (`SPEC-0323` behaviour 116).
+    fn room_lock_editors(&mut self, cx: &mut Context<Self>) {
+        let Some(r) = self.remote_project.as_ref() else {
+            return;
+        };
+        let Some(held) = r.live.try_with(|l| l.session_ref().info.rights.clone()) else {
+            return;
+        };
+        let role = self.room_view().and_then(|v| v.own_role());
+        let why =
+            r.room.removed.clone().or_else(|| {
+                role.and_then(|role| crate::room_model::read_only_sentence(role, &held))
+            });
+        let paths = self.remote_doc_paths();
+        for path in paths {
+            for editor in self.views_of(&path) {
+                if editor.read(cx).room_lock() != why.as_deref() {
+                    if let Some(why) = &why {
+                        self.status = Some(why.clone());
+                    }
+                    editor.update(cx, |e, cx| e.set_room_lock(why.clone(), cx));
+                }
+            }
+        }
     }
 
     fn room_status_arrived(
@@ -125,6 +177,22 @@ impl WorkbenchView {
         };
         r.room.asking = false;
         let now = now_ms();
+        if let Err(e) = &status
+            && e.code == ErrorCode::NotGranted
+            && r.room.member
+        {
+            let why = format!(
+                "You are no longer in this room ({}): files are read-only and nothing you type is shared",
+                e.message
+            );
+            if r.room.removed.is_none() {
+                self.status = Some(why.clone());
+            }
+            r.room.removed = Some(why);
+        } else if status.is_ok() {
+            r.room.member = true;
+            r.room.removed = None;
+        }
         match (status, own) {
             (Ok(status), Some(own)) => match r.room.view.as_mut() {
                 Some(view) => {
@@ -142,12 +210,15 @@ impl WorkbenchView {
                 if let Some(note) = r.room.view.take().and_then(|mut v| v.stop()) {
                     self.status = Some(note.text());
                 }
+                self.room_changes_end(cx);
             }
         }
         if self.room_view().is_some() {
             self.room_debug_load(cx);
+            self.room_term_load(cx);
         } else {
             self.room_debug_show(cx);
+            self.room_term_end();
         }
         cx.notify();
     }

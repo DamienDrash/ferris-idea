@@ -215,4 +215,8 @@ impl KeyRing {
     pub(crate) fn put_item(&self, name: &str, value: &[u8]) -> Result<(), IdentityError> {
         self.provider.put(name, value).map_err(store_err)
     }
+
+    pub(crate) fn delete_item(&self, name: &str) -> Result<(), IdentityError> {
+        self.provider.delete(name).map_err(store_err)
+    }
 }

@@ -19,3 +19,6 @@ data_dir = "/var/lib/ferris-idea"
 [organisation]
 # 1 to 63 characters of a-z, 0-9 and "-".
 id = "my-organisation"
+# The highest role anybody can have here. "viewer" is the default: people read. "editor" lets them change files,
+# "runner" lets them start a workspace in a container; read docs/SELF_HOSTING.md of the project first.
+# max_role = "viewer"

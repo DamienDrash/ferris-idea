@@ -1,0 +1,599 @@
+Subject: Change 18: what a view told screen readers is kept, and only changes go to the system
+
+With change 16 a view gave its whole subtree in every frame, and gpui built, checked, copied and
+sent every node of it again. The window now keeps the subtree: a view says that nothing changed,
+which nodes did, or everything, and the system gets the changed nodes only, as AccessKit allows.
+A system that starts anew (a reader came, left, or came back between two frames) gets every node.
+One function of the view answers the actions of all nodes, instead of one listener for each. The
+debug dump shows the kept nodes, too, and the test platform holds the tree as the system does, from
+the updates it was sent, so that tests can compare it.
+
+Modifies files of gpui 0.3.0 (Apache-2.0, Zed Industries); this header and the comments
+"Ferris IDEA change" in the code are the notice of section 4(b) of the licence.
+
+diff --git a/gpui/src/app/test_context.rs b/gpui/src/app/test_context.rs
+--- a/gpui/src/app/test_context.rs
++++ b/gpui/src/app/test_context.rs
+@@ -1111,6 +1111,20 @@
+         self.background_executor.run_until_parked();
+     }
+ 
++    /// Simulates the last screen reader leaving this window. No frame is drawn before the caller
++    /// lets one be.
++    // Ferris IDEA change 18.
++    pub fn simulate_accessibility_deactivation(&mut self) {
++        self.test_window(self.window)
++            .simulate_accessibility_deactivation();
++    }
++
++    /// The tree the system holds after every update sent to it, from the window's own node on.
++    // Ferris IDEA change 18.
++    pub fn accessibility_tree(&mut self) -> Vec<(accesskit::NodeId, accesskit::Node)> {
++        self.test_window(self.window).accessibility_tree()
++    }
++
+     /// Simulates a screen reader asking for `action` on the node `node_id`.
+     // Ferris IDEA change 16.
+     pub fn simulate_accessibility_action(
+diff --git a/gpui/src/platform/test/window.rs b/gpui/src/platform/test/window.rs
+--- a/gpui/src/platform/test/window.rs
++++ b/gpui/src/platform/test/window.rs
+@@ -14,6 +14,7 @@
+ use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
+ use std::{
+     cell::Cell,
++    collections::HashMap,
+     path::PathBuf,
+     rc::{Rc, Weak},
+     sync::{self, Arc},
+@@ -21,6 +22,9 @@
+ 
+ pub(crate) struct TestWindowState {
+     a11y_callbacks: Option<crate::A11yCallbacks>,
++    /// The tree as the system holds it: every update applied to it.
++    // Ferris IDEA change 18.
++    a11y_tree: HashMap<accesskit::NodeId, accesskit::Node>,
+     pub(crate) bounds: Bounds<Pixels>,
+     pub(crate) handle: AnyWindowHandle,
+     display: Rc<dyn PlatformDisplay>,
+@@ -104,11 +108,40 @@
+     pub(crate) fn simulate_accessibility_activation(&self) {
+         let callbacks = self.0.lock().a11y_callbacks.take();
+         if let Some(callbacks) = callbacks {
+-            (callbacks.activation)();
++            // Ferris IDEA change 18: an adapter starts with the tree it gets here.
++            let tree = (callbacks.activation)().map(|tree| tree.nodes);
++            let mut state = self.0.lock();
++            state.a11y_tree = tree.into_iter().flatten().collect();
++            state.a11y_callbacks = Some(callbacks);
++        }
++    }
++
++    /// Simulates the last screen reader leaving.
++    // Ferris IDEA change 18.
++    #[cfg(any(test, feature = "test-support"))]
++    pub(crate) fn simulate_accessibility_deactivation(&self) {
++        let callbacks = self.0.lock().a11y_callbacks.take();
++        if let Some(callbacks) = callbacks {
++            (callbacks.deactivation)();
+             self.0.lock().a11y_callbacks = Some(callbacks);
+         }
+     }
+ 
++    /// The nodes the system can reach from the window's own.
++    // Ferris IDEA change 18.
++    #[cfg(any(test, feature = "test-support"))]
++    pub(crate) fn accessibility_tree(&self) -> Vec<(accesskit::NodeId, accesskit::Node)> {
++        let state = self.0.lock();
++        let mut found = Vec::new();
++        let mut next = vec![crate::window::a11y::ROOT_NODE_ID];
++        while let Some(id) = next.pop() {
++            let node = state.a11y_tree.get(&id).expect("a child the system never got");
++            next.extend(node.children());
++            found.push((id, node.clone()));
++        }
++        found
++    }
++
+     pub(crate) fn new(
+         handle: AnyWindowHandle,
+         params: WindowParams,
+@@ -122,6 +155,7 @@
+         };
+         Self(Rc::new(Mutex::new(TestWindowState {
+             a11y_callbacks: None,
++            a11y_tree: HashMap::new(),
+             bounds: params.bounds,
+             display,
+             platform,
+@@ -403,6 +437,11 @@
+ impl PlatformWindow for TestWindow {
+     fn a11y_init(&self, callbacks: crate::A11yCallbacks) {
+         self.0.lock().a11y_callbacks = Some(callbacks);
++    }
++
++    // Ferris IDEA change 18.
++    fn a11y_tree_update(&self, update: accesskit::TreeUpdate) {
++        self.0.lock().a11y_tree.extend(update.nodes);
+     }
+ 
+     fn visual_viewport_bounds(&self) -> Bounds<Pixels> {
+diff --git a/gpui/src/window/a11y/debug.rs b/gpui/src/window/a11y/debug.rs
+--- a/gpui/src/window/a11y/debug.rs
++++ b/gpui/src/window/a11y/debug.rs
+@@ -71,6 +71,8 @@
+     pub(crate) fn capture(
+         &mut self,
+         update: &TreeUpdate,
++        // Ferris IDEA change 18.
++        kept_nodes: usize,
+         gpui_focus: Option<NodeId>,
+         active_descendant: Option<NodeId>,
+         window_title: Option<&SharedString>,
+@@ -86,7 +88,7 @@
+                 .to_string(),
+             frame_number: self.frame_number,
+             window_title: window_title.cloned(),
+-            node_count: update.nodes.len(),
++            node_count: update.nodes.len() + kept_nodes,
+             tab_stop_count: frame.tab_stop_count,
+             viewport_size: frame.viewport_size,
+             scale_factor: frame.scale_factor,
+@@ -100,16 +102,19 @@
+ 
+     /// Serialize the last tree update to a readable JSON string. Node ids are
+     /// replaced with short ephemeral ids (`a`, `b`, ..., `z`, `aa`, ...).
+-    pub(crate) fn to_json(&self) -> Option<String> {
++    /// `kept` are the nodes the last update left out as they are kept elsewhere.
++    pub(crate) fn to_json(&self, kept: &[(NodeId, accesskit::Node)]) -> Option<String> {
+         let update = self.last_tree_update.as_ref()?;
++        // Ferris IDEA change 18.
++        let all = || kept.iter().chain(&update.nodes);
+ 
+         let mut ephemeral: FxHashMap<NodeId, String> = FxHashMap::default();
+-        for (index, (id, _)) in update.nodes.iter().enumerate() {
++        for (index, (id, _)) in all().enumerate() {
+             ephemeral.insert(*id, ephemeral_id(index));
+         }
+ 
+         let mut nodes = serde_json::Map::new();
+-        for (id, node) in &update.nodes {
++        for (id, node) in all() {
+             let key = ephemeral
+                 .get(id)
+                 .cloned()
+diff --git a/gpui/src/window/a11y.rs b/gpui/src/window/a11y.rs
+--- a/gpui/src/window/a11y.rs
++++ b/gpui/src/window/a11y.rs
+@@ -111,9 +111,20 @@
+ use std::hash::{Hash, Hasher};
+ use std::sync::{
+     Arc,
+-    atomic::{AtomicBool, Ordering},
++    atomic::{AtomicBool, AtomicUsize, Ordering},
+ };
+ 
++/// How often accessibility was activated in any window: each time an adapter starts with the
++/// window's own node alone, so the next frame has to say everything.
++// Ferris IDEA change 18.
++static ACTIVATIONS: AtomicUsize = AtomicUsize::new(0);
++
++/// Counts an activation, before the window's flag tells of it.
++// Ferris IDEA change 18.
++pub(crate) fn count_activation() {
++    ACTIVATIONS.fetch_add(1, Ordering::SeqCst);
++}
++
+ /// The fixed AccessKit node ID used for the root of every window's a11y tree.
+ pub(crate) const ROOT_NODE_ID: NodeId = NodeId(0);
+ 
+@@ -121,6 +132,42 @@
+ pub(crate) type A11yActionListener =
+     Box<dyn FnMut(Option<&accesskit::ActionData>, &mut Window, &mut App) + 'static>;
+ 
++/// What a view that describes itself in one place says of its nodes in a frame
++/// ([`Window::a11y_subtree`]).
++// Ferris IDEA change 18.
++pub enum A11ySubtree {
++    /// These nodes replace those with the same ids; all others, the roots and which node is the
++    /// child of which are as in the last frame.
++    Changed(Vec<(NodeId, accesskit::Node)>),
++    /// Every node, each with its children set, and those that stand under the window's own node.
++    Whole {
++        /// The nodes under the window's own.
++        roots: Vec<NodeId>,
++        /// All nodes; each is a root or the child of exactly one other.
++        nodes: Vec<(NodeId, accesskit::Node)>,
++    },
++}
++
++/// Answers an action a node of the subtree offers.
++// Ferris IDEA change 18.
++pub type A11ySubtreeAction = fn(NodeId, Action, &mut Window, &mut App);
++
++/// The subtree a view described last, kept so that a frame sends only what changed in it.
++// Ferris IDEA change 18.
++pub(crate) struct KeptSubtree {
++    roots: Vec<NodeId>,
++    nodes: Vec<(NodeId, accesskit::Node)>,
++    places: FxHashMap<NodeId, usize>,
++    /// Where the nodes are that the system has not got yet.
++    changed: Vec<usize>,
++    /// The activation whose adapter holds every node but those of `changed`.
++    held_by: Option<usize>,
++    focus: Option<NodeId>,
++    answer: A11ySubtreeAction,
++    /// Whether the view described itself in this frame.
++    said: bool,
++}
++
+ /// Per-window accessibility state.
+ ///
+ /// Manages the AccessKit tree that is built each frame and the mappings
+@@ -148,6 +195,8 @@
+     /// determine whether we should actually send the finished [`TreeUpdate`].
+     active_this_frame: bool,
+     pub(crate) nodes: A11yNodeBuilder,
++    // Ferris IDEA change 18.
++    pub(crate) subtree: Option<KeptSubtree>,
+     pub(crate) focus_ids: FxHashMap<NodeId, FocusId>,
+     pub(crate) node_bounds: FxHashMap<NodeId, Bounds<Pixels>>,
+     pub(crate) action_listeners: FxHashMap<NodeId, Vec<(Action, A11yActionListener)>>,
+@@ -176,6 +225,7 @@
+             active_flag,
+             active_this_frame: false,
+             nodes: A11yNodeBuilder::new(),
++            subtree: None,
+             focus_ids: FxHashMap::default(),
+             node_bounds: FxHashMap::default(),
+             action_listeners: FxHashMap::default(),
+@@ -213,6 +263,10 @@
+     /// for more commentary.
+     pub(crate) fn sync_active_flag(&mut self) {
+         self.active_this_frame = self.is_enabled() && self.active_flag.load(Ordering::SeqCst);
++        // Ferris IDEA change 18: the system gets no frame now, so the next one says everything.
++        if !self.active_this_frame {
++            self.subtree = None;
++        }
+     }
+ 
+     pub(crate) fn is_enabled(&self) -> bool {
+@@ -279,13 +333,79 @@
+         self.node_bounds.clear();
+         self.action_listeners.clear();
+         self.nodes.begin_frame(self.window_title.as_ref());
++        // Ferris IDEA change 18.
++        if let Some(subtree) = &mut self.subtree {
++            subtree.said = false;
++        }
+     }
+ 
++    /// Takes what a view says of itself; `say` is told whether what it said last is still kept.
++    // Ferris IDEA change 18.
++    pub(crate) fn describe(
++        &mut self,
++        focus: Option<NodeId>,
++        answer: A11ySubtreeAction,
++        say: impl FnOnce(bool) -> A11ySubtree,
++    ) {
++        match (say(self.subtree.is_some()), &mut self.subtree) {
++            (A11ySubtree::Changed(nodes), Some(kept)) => {
++                for (id, node) in nodes {
++                    if let Some(at) = kept.places.get(&id).copied() {
++                        kept.nodes[at].1 = node;
++                        kept.changed.push(at);
++                    }
++                }
++            }
++            (A11ySubtree::Changed(_), None) => {
++                debug_assert!(false, "a subtree that is not kept cannot change");
++                return;
++            }
++            (A11ySubtree::Whole { roots, nodes }, kept) => {
++                let places = nodes.iter().enumerate();
++                *kept = Some(KeptSubtree {
++                    roots,
++                    places: places.map(|(at, (id, _))| (*id, at)).collect(),
++                    nodes,
++                    changed: Vec::new(),
++                    held_by: None,
++                    focus,
++                    answer,
++                    said: true,
++                });
++            }
++        }
++        if let Some(kept) = &mut self.subtree {
++            (kept.focus, kept.answer, kept.said) = (focus, answer, true);
++        }
++    }
++
++    /// What answers `action` on `id`, if that is a node of the subtree that offers it.
++    // Ferris IDEA change 18.
++    pub(crate) fn subtree_answer(&self, id: NodeId, action: Action) -> Option<A11ySubtreeAction> {
++        let kept = self.subtree.as_ref()?;
++        let (_, node) = &kept.nodes[*kept.places.get(&id)?];
++        node.supports_action(action).then_some(kept.answer)
++    }
++
+     /// Finalize the tree and produce a [`TreeUpdate`] for the platform adapter.
+     pub(crate) fn end_frame(&mut self, frame: debug::FrameDebugInfo) -> TreeUpdate {
+-        let update = self.nodes.finalize();
++        // Ferris IDEA change 18: the subtree's roots stand under the window's node, its nodes are
++        // sent when the adapter has not got them. The debug dump takes them from `self.subtree`.
++        self.subtree.take_if(|kept| !kept.said);
++        if let Some(kept) = &self.subtree {
++            for root in &kept.roots {
++                self.nodes.push_root_child(*root);
++            }
++            // A focus an element reported itself stays.
++            if self.nodes.focus.is_none() {
++                self.nodes.focus = kept.focus.filter(|id| kept.places.contains_key(id));
++            }
++        }
++        let kept_nodes = self.subtree.as_ref().map(|kept| &kept.places);
++        let mut update = self.nodes.finalize(kept_nodes);
+         self.debug.capture(
+             &update,
++            kept_nodes.map_or(0, |nodes| nodes.len()),
+             self.nodes.focus,
+             self.nodes.active_descendant,
+             self.window_title.as_ref(),
+@@ -293,11 +413,23 @@
+         );
+         #[cfg(debug_assertions)]
+         self.debug.capture_node_info(&self.nodes.node_info);
++        if let Some(kept) = &mut self.subtree {
++            let activation = Some(ACTIVATIONS.load(Ordering::SeqCst));
++            if kept.held_by == activation {
++                let changed = kept.changed.iter().map(|at| kept.nodes[*at].clone());
++                update.nodes.extend(changed);
++            } else {
++                update.nodes.extend(kept.nodes.iter().cloned());
++                kept.held_by = activation;
++            }
++            kept.changed.clear();
++        }
+         update
+     }
+ 
+     pub(crate) fn debug_tree_json(&self) -> Option<String> {
+-        self.debug.to_json()
++        let kept = self.subtree.as_ref().map_or(&[][..], |kept| &kept.nodes);
++        self.debug.to_json(kept)
+     }
+ }
+ 
+@@ -341,28 +473,6 @@
+         NodeId(hasher.finish())
+     }
+ 
+-    /// Begins a node with children: the nodes up to the matching [`Self::end_child`] are its own.
+-    /// Returns `false`, and begins nothing, if a node with this id is already in the tree.
+-    // Ferris IDEA change 16.
+-    pub fn begin_child(&mut self, id: NodeId, node: accesskit::Node) -> bool {
+-        self.nodes.push(id, node)
+-    }
+-
+-    /// Ends the node of the last [`Self::begin_child`] that returned `true`.
+-    // Ferris IDEA change 16.
+-    pub fn end_child(&mut self) {
+-        self.nodes.pop();
+-    }
+-
+-    /// Reports the node `id`, already in the tree, as the focused one. A focus an element
+-    /// reported itself stays.
+-    // Ferris IDEA change 16.
+-    pub fn report_focus(&mut self, id: NodeId) {
+-        if self.nodes.focus.is_none() && self.nodes.has_node(id) {
+-            self.nodes.set_focus(id);
+-        }
+-    }
+-
+     /// Append a synthetic leaf node as a child of this element's node.
+     ///
+     /// Returns `false` if a node with this id is already present in the tree,
+@@ -565,7 +675,16 @@
+         self.focus = Some(id);
+     }
+ 
+-    fn finalize(&mut self) -> TreeUpdate {
++    /// Makes a node that is not built here a child of the window's own node.
++    // Ferris IDEA change 18.
++    fn push_root_child(&mut self, id: NodeId) {
++        if let Some(root) = self.nodes_stack.first_mut() {
++            root.push_child(id);
++        }
++    }
++
++    /// `kept`: the nodes the update may name although it does not hold them.
++    fn finalize(&mut self, kept: Option<&FxHashMap<NodeId, usize>>) -> TreeUpdate {
+         // Stack should contain only the root node
+         debug_assert_eq!(self.ids_stack.len(), 1);
+         debug_assert_eq!(self.ids_stack[0], ROOT_NODE_ID);
+@@ -607,16 +726,21 @@
+             focus,
+         };
+ 
+-        Self::repair_tree_update(update)
++        Self::repair_tree_update(update, kept)
+     }
+ 
+     /// Accesskit panics on invalid [`TreeUpdate`]s. This function defensively
+     /// checks invariants that accesskit panics on, and tries to fix them.
+-    fn repair_tree_update(mut update: TreeUpdate) -> TreeUpdate {
+-        let node_ids: FxHashSet<NodeId> = update.nodes.iter().map(|(id, _)| *id).collect();
++    fn repair_tree_update(
++        mut update: TreeUpdate,
++        kept: Option<&FxHashMap<NodeId, usize>>,
++    ) -> TreeUpdate {
++        let own: FxHashSet<NodeId> = update.nodes.iter().map(|(id, _)| *id).collect();
++        // Ferris IDEA change 18.
++        let known = |id: &NodeId| own.contains(id) || kept.is_some_and(|k| k.contains_key(id));
+ 
+         // Focus must point to a node in the tree.
+-        if !node_ids.contains(&update.focus) {
++        if !known(&update.focus) {
+             log::error!(
+                 "a11y: Focused node {:?} is not in the tree ({} nodes). \
+                  Falling back to root. This is a bug in the a11y tree builder.",
+@@ -631,12 +755,12 @@
+             let has_invalid_child = node
+                 .children()
+                 .iter()
+-                .any(|child_id| !node_ids.contains(child_id));
++                .any(|child_id| !known(child_id));
+             if has_invalid_child {
+                 let children = node.children();
+                 let invalid_count = children
+                     .iter()
+-                    .filter(|child_id| !node_ids.contains(child_id))
++                    .filter(|child_id| !known(child_id))
+                     .count();
+                 log::error!(
+                     "a11y: Node {:?} references {} children not present in the tree. \
+@@ -647,7 +771,7 @@
+                 let valid: Vec<NodeId> = children
+                     .iter()
+                     .copied()
+-                    .filter(|child_id| node_ids.contains(child_id))
++                    .filter(known)
+                     .collect();
+                 node.set_children(valid);
+             }
+@@ -712,7 +836,7 @@
+ 
+         builder.pop(); // item
+         builder.pop(); // container
+-        let update = builder.finalize();
++        let update = builder.finalize(None);
+         assert_eq!(update.focus, item);
+     }
+ 
+@@ -736,7 +860,7 @@
+         builder.pop(); // item
+         builder.pop(); // group
+         builder.pop(); // container
+-        let update = builder.finalize();
++        let update = builder.finalize(None);
+         assert_eq!(update.focus, item);
+     }
+ 
+@@ -763,7 +887,7 @@
+         builder.pop(); // other_item
+         builder.pop(); // other_container
+ 
+-        let update = builder.finalize();
++        let update = builder.finalize(None);
+         assert_eq!(update.focus, focused_leaf);
+     }
+ 
+@@ -782,7 +906,7 @@
+         builder.pop();
+         builder.pop();
+ 
+-        let update = builder.finalize();
++        let update = builder.finalize(None);
+         assert_eq!(update.focus, ROOT_NODE_ID);
+     }
+ 
+@@ -795,7 +919,7 @@
+         builder.set_focus(focused);
+         builder.pop();
+ 
+-        let update = builder.finalize();
++        let update = builder.finalize(None);
+         assert_eq!(update.focus, focused);
+     }
+ 
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -75,7 +75,7 @@
+ mod native_view;
+ mod prompts;
+ 
+-pub use a11y::A11ySubtreeBuilder;
++pub use a11y::{A11ySubtree, A11ySubtreeAction, A11ySubtreeBuilder};
+ use native_view::NativeViewState;
+ pub use native_view::{NativeView, NativeViewId};
+ 
+@@ -1929,6 +1929,7 @@
+ }
+ 
+ impl Window {
++    // Ferris IDEA change 18: counts the activations of accessibility.
+     pub(crate) fn new(
+         handle: AnyWindowHandle,
+         options: WindowOptions,
+@@ -2070,6 +2071,7 @@
+                     let active_flag = a11y_active_flag.clone();
+                     Box::new(move || {
+                         log::info!("Accessibility activated");
++                        a11y::count_activation();
+                         active_flag.store(true, SeqCst);
+                         activation_sender
+                             .send_blocking(())
+@@ -8262,18 +8264,22 @@
+         self.a11y.debug_tree_json()
+     }
+ 
+-    /// Adds the nodes of `build` under the window's own node, for a view that describes itself in
+-    /// one place instead of element by element. Called while the frame is painted, when every
+-    /// element has its bounds; [`Self::on_a11y_action`] takes the ids given there. Does nothing
+-    /// unless accessibility is active in this frame.
+-    // Ferris IDEA change 16.
+-    pub fn a11y_subtree(&mut self, build: impl FnOnce(&mut A11ySubtreeBuilder)) {
++    /// Describes a view in one place instead of element by element: its nodes stand under the
++    /// window's own, `focus` is the focused one unless an element reported its own focus, and
++    /// `answer` is called for the actions the nodes offer. `say` is told whether what was said in
++    /// the last frame is still kept, so that only the difference needs saying. Called while the
++    /// frame is painted, when every element has its bounds, and in every frame: a view that says
++    /// nothing in a frame is gone. Does nothing unless accessibility is active in this frame.
++    // Ferris IDEA change 16, since change 18 with a kept subtree.
++    pub fn a11y_subtree(
++        &mut self,
++        focus: Option<accesskit::NodeId>,
++        answer: A11ySubtreeAction,
++        say: impl FnOnce(bool) -> A11ySubtree,
++    ) {
+         self.invalidator.debug_assert_paint();
+         if self.a11y.is_active() {
+-            build(&mut A11ySubtreeBuilder::new(
+-                a11y::ROOT_NODE_ID,
+-                &mut self.a11y.nodes,
+-            ));
++            self.a11y.describe(focus, answer, say);
+         }
+     }
+ 
+@@ -8313,6 +8319,18 @@
+             .push((action, Box::new(listener)));
+     }
+ 
++    /// Whether `request` was for a node of the view's subtree that offers the action; answers it.
++    // Ferris IDEA change 18.
++    fn answer_from_subtree(&mut self, request: &accesskit::ActionRequest, cx: &mut App) -> bool {
++        let (id, action) = (request.target_node, request.action);
++        let answer = self.a11y.subtree_answer(id, action);
++        if let Some(answer) = answer {
++            answer(id, action, self, cx);
++        }
++        answer.is_some()
++    }
++
++    // Ferris IDEA change 18: asks the view's subtree, too.
+     #[cfg(not(target_family = "wasm"))]
+     pub(crate) fn handle_a11y_action(&mut self, request: accesskit::ActionRequest, cx: &mut App) {
+         // Take listeners out temporarily so the closures can borrow Window
+@@ -8332,6 +8350,10 @@
+             if matched {
+                 return;
+             }
++        }
++
++        if self.answer_from_subtree(&request, cx) {
++            return;
+         }
+ 
+         // Fall back to built-in action handling.

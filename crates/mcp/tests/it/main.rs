@@ -20,6 +20,8 @@ mod cockpit;
 mod containers_g;
 mod context_for;
 mod devcontainer;
+#[cfg(unix)]
+mod device_rights;
 mod device_window;
 mod effects;
 mod emergency_stop;
@@ -45,10 +47,13 @@ mod room_comment;
 mod room_history;
 mod room_runs;
 mod safe_mode_git;
+// Its stand-ins for the servers are shell scripts, which Windows never starts as programs.
+#[cfg(unix)]
 mod safe_mode_servers;
 mod sandbox;
 mod scheduler;
 mod session_history;
+mod store_change;
 mod task_graph;
 mod task_runs;
 mod ticket_messages;

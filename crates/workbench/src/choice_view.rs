@@ -9,6 +9,7 @@ use gpui::{Context, EventEmitter, FocusHandle, KeyDownEvent, Window, div, prelud
 
 use crate::metrics::{MENU_ITEM_HEIGHT, MENU_ITEM_MARGIN_X, MENU_ITEM_PADDING_X, MENU_PADDING_Y};
 use crate::palette::Palette;
+use crate::semantics::{Annotated, Effect, Role, Semantics};
 use crate::workbench_view::c;
 
 /// Width of the popup.
@@ -94,6 +95,9 @@ pub struct ChoiceView {
     /// Enter with no row checked takes none instead of the selected one (a list of options,
     /// `SPEC-0075` v6 behaviour 8).
     none_allowed: bool,
+    /// What a choice does, for the UI driver (`SPEC-0319` v15 behaviour 56f); `None`: nobody
+    /// said, and no external client may press Enter here.
+    effects: Option<Vec<Effect>>,
     focus: FocusHandle,
 }
 
@@ -138,8 +142,20 @@ impl ChoiceView {
             details: Vec::new(),
             width: WIDTH,
             none_allowed: false,
+            effects: None,
             focus: cx.focus_handle(),
         }
+    }
+
+    /// The same popup, a choice in it having these effects (`SPEC-0319` v15 behaviour 56f).
+    pub fn with_effects(mut self, effects: &[Effect]) -> Self {
+        self.effects = Some(effects.to_vec());
+        self
+    }
+
+    /// What a choice does, if it was said.
+    pub fn effects(&self) -> Option<Vec<Effect>> {
+        self.effects.clone()
     }
 
     /// Gives each row a dimmed detail after its label and sizes the popup to its content, at
@@ -493,7 +509,7 @@ impl Render for ChoiceView {
                     .child(crate::committed_text::input_area(&self.focus, cx.entity()))
             })
             .w(px(self.width))
-            .on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, _, cx| {
+            .on_scroll(cx.listener(|this, e: &gpui::ScrollEvent, _, cx| {
                 if this.limit.is_none() {
                     return;
                 }
@@ -546,6 +562,14 @@ impl Render for ChoiceView {
                             .flatten()
                             .map(|on| if on { "☑" } else { "☐" });
                         crate::metrics::menu_item(("choice-row", i), i == selected && !heading)
+                            // Named for assistive tools; without an action, since what a row does
+                            // belongs to whoever asked.
+                            .relative()
+                            .semantics(
+                                Semantics::new(Role::MenuItem)
+                                    .name(text.clone())
+                                    .test_id(format!("choice-row-{i}")),
+                            )
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .when(heading, |d| d.text_color(c(p.ui_dim)))

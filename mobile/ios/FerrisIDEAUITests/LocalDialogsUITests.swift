@@ -58,6 +58,11 @@ final class LocalDialogsUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 5), .completed, "the dialog stayed open")
     }
 
+    /// Opens Project; beside a tablet's code it is open already.
+    private func openProject() {
+        if !app.buttons["New"].exists { tool("project") }
+    }
+
     /// A button of the tool-window bar.
     private func tool(_ name: String) {
         let button = app.buttons["tool \(name)"]
@@ -71,16 +76,9 @@ final class LocalDialogsUITests: XCTestCase {
     }
 
     func testDialogsChangeTheFilesOnThePhone() {
-        app.launch()
-        let project = "uitest\(Int(Date().timeIntervalSince1970))"
-        let field = app.textFields["new-local-project"]
-        XCTAssertTrue(field.waitForExistence(timeout: 30))
-        field.tap()
-        field.typeText(project)
-        app.buttons["Create"].tap()
-        XCTAssertTrue(app.buttons["New"].waitForExistence(timeout: 10))
+        let project = app.openNewProject("uitest")
         XCTAssertTrue(app.buttons["project-widget"].exists, "no project widget in the header")
-        XCTAssertTrue(app.staticTexts["On this iPhone"].exists, "no status line")
+        XCTAssertEqual(app.buttons["status-host"].label, "On this iPhone", "no status line")
 
         new("New file", "main.py")
         expect("main.py")
@@ -107,7 +105,7 @@ final class LocalDialogsUITests: XCTestCase {
         XCTAssertEqual(app.keyboards.count, 0, "the keyboard stayed over the result")
         XCTAssertTrue(summary.isHittable, "the result is covered")
         XCTAssertTrue(app.buttons["tab data.db"].exists, "the database has no tab")
-        tool("project")
+        openProject()
 
         swipe("main.py", "Rename")
         answer("app.py", clear: true)
@@ -137,15 +135,19 @@ final class LocalDialogsUITests: XCTestCase {
         shot.name = "shell-editor"
         shot.lifetime = .keepAlways
         add(shot)
+        // Hiding the keyboard brings the bars back; Save is in the menu of the tab.
+        app.buttons["hide-keyboard"].tap()
+        app.buttons["tab app.py"].tap()
         app.buttons["Save"].tap()
-        // Hiding the keyboard brings the bars back.
-        app.buttons["Hide keyboard"].tap()
-        tool("search")
+        app.buttons["Search in files"].tap()
         let query = app.textFields["Text to find"]
         XCTAssertTrue(query.waitForExistence(timeout: 5))
         query.tap()
         query.typeText("hello\n")
+        XCTAssertTrue(app.staticTexts["1 matches"].waitForExistence(timeout: 10), "the text is not found")
+        // Below the matches: at half height a phone's Search window has no room for it.
         let with = app.textFields["Replace with"]
+        if !with.exists { app.buttons["Larger tool window"].tap() }
         XCTAssertTrue(with.waitForExistence(timeout: 10))
         with.tap()
         with.typeText("bye")
@@ -159,7 +161,7 @@ final class LocalDialogsUITests: XCTestCase {
         bars.lifetime = .keepAlways
         add(bars)
         // The open editor shows the replaced text, not the one it had loaded (SPEC-0382 P1).
-        tool("search")
+        app.buttons["Hide tool window"].tap()
         let shown = NSPredicate(format: "value CONTAINS %@", "print('bye')")
         let fresh = expectation(for: shown, evaluatedWith: editor)
         XCTAssertEqual(XCTWaiter().wait(for: [fresh], timeout: 10), .completed, "the editor still shows the old text")
@@ -168,7 +170,8 @@ final class LocalDialogsUITests: XCTestCase {
         app.terminate()
         app.launch()
         let listed = app.buttons[project]
-        XCTAssertTrue(listed.waitForExistence(timeout: 30))
+        XCTAssertTrue(app.staticTexts["On this iPhone"].waitForExistence(timeout: 30), "no start page")
+        for _ in 0..<10 where !(listed.exists && listed.isHittable) { app.swipeUp() }
         listed.tap()
         expect("app.py")
         expect("src, folder")

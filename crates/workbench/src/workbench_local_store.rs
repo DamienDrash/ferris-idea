@@ -43,7 +43,16 @@ pub fn open_local_in_process(
             (LiveProject::start(link, Timing::default()), true)
         }
     };
-    let handle = open_live_window(live, cx)?;
+    let handle = match open_live_window(live.clone(), cx) {
+        Ok(handle) => handle,
+        Err(e) => {
+            // No window shows it: its backend goes too.
+            if new {
+                let _ = live.close(ferris_idea_remote::Unsaved::Discard);
+            }
+            return Err(e);
+        }
+    };
     // The folder is an open project of this computer: it is in the recent projects and served to
     // agents as a local window is (`SPEC-0317` v17 detail 17).
     if crate::project_windows::project_window(&folder, cx) != Some(handle) {

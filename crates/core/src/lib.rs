@@ -63,6 +63,8 @@ pub mod notifications;
 mod own_sources;
 mod permissions;
 pub mod private_fs;
+/// The file a program's name stands for, also on Windows (SPEC-0047 v8 behaviour 19).
+pub mod program_path;
 mod project;
 pub mod project_code_style;
 pub mod project_root;
@@ -82,6 +84,7 @@ pub mod scheduler;
 mod search;
 pub mod session_history;
 mod settings_file;
+mod settings_outside;
 pub mod shell_env;
 pub mod source_roots;
 pub mod spawn;
@@ -90,6 +93,7 @@ pub mod terminal_agents;
 mod test_history;
 mod test_rerun;
 mod testreport;
+pub mod thread_cpu;
 pub mod tickets;
 pub mod trust;
 /// Paths without Windows' `\\?\` prefix where they mean the same (SPEC-0207 v2 behaviour 3b).
@@ -149,7 +153,7 @@ pub use own_sources::{
 pub use permissions::{
     AGENT_LOG, AgentPermissions, CONNECTION_PERMISSIONS, ConnectionGrant, ConnectionGrants,
     GRANT_FILE, Grant, add_connection_grant, add_grant, agent_permissions, connection_grant_entry,
-    connection_grants, connection_target, load_agent_permissions, log_agent_action,
+    connection_grants, connection_target, load_agent_permissions, log_agent_action, refused_right,
     user_config_dir,
 };
 pub use project::{
@@ -182,12 +186,14 @@ pub use ruby::{
     Bundle, RubyEnvironment, RubyRequest, RubyRuntime, RubySearch, find_ruby_runtimes, read_bundle,
     ruby_environment, ruby_version_matches,
 };
+#[cfg(unix)]
+pub use run::kill_process_group;
 pub use run::{
     DEFAULT_TIMEOUT_SECS, HttpRun, PlannedRun, RUN_FILE, RunConfig, RunConfigs, RunEvent,
     RunHandle, RunKind, RunOutcome, STOP_GRACE, add_detected, append_run_config, effective_command,
     end_all_runs, expand_vars, launch_command, live_runs, load_run_configs, parse_run_configs,
     run_config, run_config_until, run_one, run_one_until, run_plan, sends_http, start_host_run,
-    start_run,
+    start_run, start_window_run,
 };
 pub use run_context::{
     JavaModule, context_config, context_config_in, is_js_test_file, java_module,
@@ -209,9 +215,10 @@ pub use run_tasks::{
 pub use search::{
     FileMatches, Finder, MAX_SEARCH_BYTES, Match, Query, Replacement, SearchError, SearchPlace,
     SearchScope, WorkspaceSearch, left_out_line, matches_mask, not_replaceable, not_searched_line,
-    search_candidates, search_scope, search_workspace, searchable_text,
+    search_candidates, search_scope, search_workspace, searchable_text, searchable_text_below,
 };
-pub use settings_file::{save_ide_changes, save_ide_settings};
+pub use settings_file::{save_ide_changes, save_ide_settings, with_changes};
+pub use settings_outside::{changed_setting_keys, hold_back, read_ide_settings};
 pub use takeover::{product_var, product_var_os};
 pub use test_history::{
     HISTORY_LENGTH, HistoryEntry, history_dir, history_file, load_history, record_history,

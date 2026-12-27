@@ -60,6 +60,10 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           FERRIS_IDEA_RELEASE: ${{ github.event_name == 'release' && github.event.release.tag_name || '' }}
           ASTRO_TELEMETRY_DISABLED: "1"
+          # Public proofs of ownership for the search engines' consoles (repository variables, no
+          # secrets: they end up in the page). Empty: no tag.
+          SITE_GOOGLE_VERIFICATION: ${{ vars.SITE_GOOGLE_VERIFICATION }}
+          SITE_BING_VERIFICATION: ${{ vars.SITE_BING_VERIFICATION }}
         run: docs/site/scripts/check.sh
       - if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0

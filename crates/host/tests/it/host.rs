@@ -616,6 +616,23 @@ fn a_host_terminal_echoes_resizes_survives_a_break_and_ends_with_the_session() {
     assert!(out.contains("after-the-break"), "{out}");
     let list = h.call("term.list", json!({})).unwrap();
     assert_eq!(list["terminals"][0]["running"], true, "{list}");
+    // SPEC-0382 AK-8: a shell that waits is no program; what it started is.
+    let program = |h: &mut Host, want: bool| {
+        let end = Instant::now() + Duration::from_secs(10);
+        loop {
+            let list = h.call("term.list", json!({})).unwrap();
+            if list["terminals"][0]["program"] == want {
+                return assert_eq!(list["terminals"][0]["stop"], true, "{list}");
+            }
+            assert!(Instant::now() < end, "program {want}: {list}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    program(&mut h, false);
+    conn.send_data(s2, b"sleep 3\n", Duration::from_secs(5))
+        .unwrap();
+    program(&mut h, true);
+    program(&mut h, false);
     conn.send_data(s2, b"exit 3\n", Duration::from_secs(5))
         .unwrap();
     let ex = h.event(
@@ -653,6 +670,48 @@ fn a_host_terminal_echoes_resizes_survives_a_break_and_ends_with_the_session() {
         marker.exists(),
         "the shell did not get SIGHUP when the session ended"
     );
+}
+
+/// `SPEC-0386` behaviour 60: in a workspace's backend closing a terminal ends the jobs its shell
+/// put in the background, `nohup` or not; on any other host they stay, as `nohup` promises.
+#[cfg(target_os = "linux")]
+#[test]
+fn closing_a_workspaces_terminal_ends_its_background_jobs() {
+    for end_jobs in [true, false] {
+        let dir = scratch(if end_jobs { "jobs-end" } else { "jobs-stay" });
+        let options = HostOptions {
+            end_jobs,
+            ..options()
+        };
+        let h = host(&dir, Right::ALL.to_vec(), options);
+        let t = h.call("term.open", json!({})).unwrap();
+        let stream = t["stream"].as_u64().unwrap() as u32;
+        let conn = h.conn();
+        conn.open_sending(stream);
+        let line = b"set -m; nohup sleep 300 & echo $! > job\n";
+        conn.send_data(stream, line, Duration::from_secs(5))
+            .unwrap();
+        let read = || std::fs::read_to_string(dir.join("p/job")).unwrap_or_default();
+        let t0 = Instant::now();
+        while !read().ends_with('\n') {
+            if t0.elapsed() > Duration::from_secs(10) {
+                let out = read_until(&conn, stream, "never", Duration::from_secs(1));
+                panic!("the job did not start: {out}");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let job = read().trim().to_owned();
+        let stat = std::fs::read_to_string(format!("/proc/{job}/stat")).unwrap();
+        // After the name in brackets: state, parent, process group.
+        let group = stat.rsplit(')').next().unwrap().split_whitespace().nth(2);
+        assert_eq!(group, Some(job.as_str()), "a process group of its own");
+        h.call("term.close", json!({ "term": t["term"] })).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        let stat = std::fs::read_to_string(format!("/proc/{job}/stat")).unwrap_or_default();
+        let runs = !stat.is_empty() && !stat.contains(") Z ");
+        let _ = Command::new("kill").arg(&job).status();
+        assert_eq!(runs, !end_jobs, "end_jobs {end_jobs}: {stat}");
+    }
 }
 
 #[test]
@@ -990,6 +1049,39 @@ fn has_python() -> bool {
     Command::new("python3").arg("-V").output().is_ok()
 }
 
+/// SPEC-0322 AK-28: a Python configuration is debugged with the debugpy of its own interpreter, here
+/// a stand-in in the project's `.venv` that nothing else on this machine has.
+#[cfg(unix)]
+#[test]
+fn a_launch_takes_the_debugpy_of_the_configurations_interpreter() {
+    let dir = scratch("dap-venv");
+    let p = dir.join("p");
+    ferris_idea_core::trust::trust_for_process(&p);
+    std::fs::create_dir_all(p.join(".venv/bin")).unwrap();
+    std::fs::create_dir_all(p.join(".ferris-idea")).unwrap();
+    std::fs::write(p.join(".venv/pyvenv.cfg"), "home = /usr/bin\n").unwrap();
+    std::fs::write(p.join("main.py"), "print(1)\n").unwrap();
+    let run = |python: &str| {
+        let text = format!("[[run]]\nname = \"py\"\ncommand = [{python:?}, \"main.py\"]\n");
+        std::fs::write(p.join(".ferris-idea/run.toml"), text).unwrap();
+    };
+    run(".venv/bin/python");
+    let start = json!({ "adapter": "debugpy", "mode": "launch", "name": "py" });
+    let h = host(&dir, Right::ALL.to_vec(), options());
+
+    fake_program(
+        &p.join(".venv/bin"),
+        "python",
+        "#!/bin/sh\n[ \"$1 $2\" = \"-m debugpy.adapter\" ] || exit 0\necho venv-adapter\nexec cat\n",
+    );
+    let s = h.call("dap.start", start.clone()).unwrap();
+    let stream = s["stream"].as_u64().unwrap() as u32;
+    let said = read_until(&h.conn(), stream, "venv-adapter", Duration::from_secs(10));
+    assert!(said.contains("venv-adapter"), "{said}");
+    h.call("dap.stop", json!({ "session": s["session"] }))
+        .unwrap();
+}
+
 const FAKE_DLV: &str = r#"#!/usr/bin/env python3
 import socket, sys
 assert sys.argv[1] == "--listen=127.0.0.1:0"
@@ -1273,7 +1365,7 @@ fn reattaching_at_an_offset_search_offsets_and_git_show() {
 /// What a window may call changed: raise `ferris_idea_session::hello::MINOR` so that a backend without
 /// it is refused when connecting, then put the new minor and hash here (`ADR-0026` §4). A new `mcp.*`
 /// family is left out: it is bound only with the MCP feature.
-const METHOD_SURFACE: (u32, &str) = (4, "91035b1266ca0137");
+const METHOD_SURFACE: (u32, &str) = (6, "9580bb51a5e88045");
 
 #[test]
 fn a_changed_method_surface_raises_the_minor() {

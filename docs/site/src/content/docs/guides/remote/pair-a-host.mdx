@@ -1,5 +1,6 @@
 ---
 title: Pair a host without SSH
+seoTitle: Pair a remote host without SSH
 description: Start the headless backend with ferris-idea serve --pair, pair a window or device with a short code and six digits, give each device its rights, and revoke it.
 sidebar:
   order: 4
@@ -195,9 +196,9 @@ Hand the code over in person or over a channel you trust. The person types it in
 passkey** on the sign-in page and signs in with the passkey from then on. **Sign out** ends the
 session and its connection within a second.
 
-- **Without a project room a signed-in person may only look.** In a folder that has a room they join
-  it with a room link, and their role in the room limits what they may do, within `--wss-rights`
-  (`view` by default). The owner's web access secret keeps the rights of `--wss-rights` in both
+- **Without a project room a signed-in person may only look.** In a folder that has a room the page
+  asks them once for a room link, before it shows anything of the project. Their role in the room
+  limits what they may do, within `--wss-rights` (`view` by default). The owner's web access secret keeps the rights of `--wss-rights` in both
   cases. Signed-in people also need a passkey sign-in of the last 12 hours for terminals, runs, the
   debugger, agents, ports and administering the room.
 - **A further passkey:** make the person a new code with `--enrol`; the sign-in page always asks for

@@ -412,7 +412,7 @@ pub fn expand_vars(text: &str, root: &Path) -> String {
         };
         let name = &after[..end];
         if name == "workspace" {
-            out.push_str(&root.to_string_lossy());
+            out.push_str(&crate::verbatim::for_program(root).to_string_lossy());
         } else if let Some(var) = name.strip_prefix("env:") {
             out.push_str(&std::env::var(var).unwrap_or_default());
         } else {
@@ -585,6 +585,16 @@ pub fn end_all_runs(grace: Duration) -> usize {
     count
 }
 
+/// Kills every process of the group the process `leader` was started to lead (`process_group(0)`),
+/// also when the leader itself has ended and left some behind. The number stays taken while the
+/// group has a member; a group without one gets nothing. Never the caller's own group or `init`'s.
+#[cfg(unix)]
+pub fn kill_process_group(leader: u32) {
+    if leader > 1 {
+        signal_group(leader, nix::sys::signal::Signal::SIGKILL);
+    }
+}
+
 #[cfg(unix)]
 fn signal_group(id: u32, signal: nix::sys::signal::Signal) {
     if let Ok(pid) = i32::try_from(id) {
@@ -650,13 +660,24 @@ impl RunHandle {
 /// Starts configuration `name` with its before-launch chain in the background (`SPEC-0087`
 /// behaviour 3).
 pub fn start_run(root: &Path, configs: &RunConfigs, name: &str) -> Result<RunHandle, String> {
-    start_run_on(root, configs, name, true)
+    start_run_on(root, configs, name, true, true)
 }
 
 /// [`start_run`] on the host of a remote project (`SPEC-0318`): "Open browser" opens nothing
 /// there and says so in the output.
 pub fn start_host_run(root: &Path, configs: &RunConfigs, name: &str) -> Result<RunHandle, String> {
-    start_run_on(root, configs, name, false)
+    start_run_on(root, configs, name, false, false)
+}
+
+/// [`start_run`] by the backend of a window for the person at this computer (`SPEC-0323` v29
+/// behaviour 111): "Open browser" opens here, but nobody can close the program's input, so it gets
+/// none.
+pub fn start_window_run(
+    root: &Path,
+    configs: &RunConfigs,
+    name: &str,
+) -> Result<RunHandle, String> {
+    start_run_on(root, configs, name, true, false)
 }
 
 fn start_run_on(
@@ -664,6 +685,7 @@ fn start_run_on(
     configs: &RunConfigs,
     name: &str,
     here: bool,
+    input: bool,
 ) -> Result<RunHandle, String> {
     crate::trust::require_trusted(root)?;
     if !configs.problems.is_empty() {
@@ -678,9 +700,9 @@ fn start_run_on(
     let instance = crate::run_tasks::register_instance(root, name, stop.clone());
     let root = root.to_path_buf();
     let flag = stop.clone();
-    // A run on this machine keeps its program's standard input open for `send_eof`; a run on
+    // A run the window starts itself keeps its program's standard input open for `send_eof`; a run on
     // the host of a remote project has nobody who could close it and gets none, as before.
-    let stdin: Option<StdinSlot> = here.then(|| Arc::new(Mutex::new(None)));
+    let stdin: Option<StdinSlot> = input.then(|| Arc::new(Mutex::new(None)));
     let slot = stdin.clone();
     std::thread::spawn(move || {
         // Listed as a running instance until the chain ended (v3 behaviour 10).
@@ -807,9 +829,11 @@ fn run_one_with(
             let _ = std::fs::create_dir_all(parent);
         }
     }
-    let mut cmd = Command::new(&args[0]);
+    // The file the check before the start found, in a folder every program takes (v8 behaviour 19).
+    let rules = crate::program_path::Rules::here();
+    let mut cmd = Command::new(rules.to_start(&args[0], &cwd, program_folders(root, c)));
     cmd.args(&args[1..])
-        .current_dir(&cwd)
+        .current_dir(rules.working_folder(&cwd))
         // With a slot the input stays open until the end of input is sent (`send_eof`);
         // without one the program reads nothing.
         .stdin(if stdin.is_some() {
@@ -819,6 +843,9 @@ fn run_one_with(
         })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    if cfg!(windows) && !names_python_encoding(c, |name| std::env::var_os(name).is_some()) {
+        cmd.env(PYTHON_ENCODING[0], "utf-8");
+    }
     for (k, v) in &c.env {
         cmd.env(k, c.expand(v, root));
     }
@@ -1184,6 +1211,26 @@ pub fn sends_http(root: &Path, configs: &RunConfigs, name: &str) -> bool {
     launch_steps(root, configs, name).is_ok_and(|(steps, _)| steps.iter().any(|c| c.http.is_some()))
 }
 
+/// What tells Python the encoding of its output: that of the three standard streams, and UTF-8 for
+/// everything it reads and writes.
+const PYTHON_ENCODING: [&str; 2] = ["PYTHONIOENCODING", "PYTHONUTF8"];
+
+/// Whether configuration `c` or, asked through `set`, the environment of this process names an
+/// encoding for Python itself (v9 behaviour 20). Windows knows no upper and lower case in these names.
+fn names_python_encoding(c: &RunConfig, set: impl Fn(&str) -> bool) -> bool {
+    PYTHON_ENCODING
+        .iter()
+        .any(|name| set(name) || c.env.keys().any(|k| k.eq_ignore_ascii_case(name)))
+}
+
+/// The folders in which the program of configuration `c` is looked up: those of its own `PATH`,
+/// else of this process's.
+pub(crate) fn program_folders(root: &Path, c: &RunConfig) -> Vec<PathBuf> {
+    let own = c.env.get("PATH").map(|p| c.expand(p, root).into());
+    let path = own.or_else(|| std::env::var_os("PATH"));
+    path.iter().flat_map(std::env::split_paths).collect()
+}
+
 /// The command a configuration runs: its own, or for a page without one the system's way of
 /// opening a URL in the default browser (`SPEC-0133` behaviour 1).
 pub fn effective_command(c: &RunConfig) -> Vec<String> {
@@ -1360,4 +1407,28 @@ fn collect(
     }
     steps.push(c.clone());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// SPEC-0047 AK-19: the encoding a configuration or the person's environment names for Python
+    /// is not replaced.
+    #[test]
+    fn python_keeps_an_encoding_somebody_chose() {
+        let with = |name: &str| {
+            let mut c: RunConfig = toml::from_str("name = \"a\"\ncommand = [\"python\"]").unwrap();
+            c.env.insert(name.to_owned(), "latin-1".to_owned());
+            c
+        };
+        let unset = |_: &str| false;
+        for own in ["PYTHONIOENCODING", "PYTHONUTF8", "PythonIoEncoding"] {
+            assert!(names_python_encoding(&with(own), unset), "{own}");
+        }
+        assert!(!names_python_encoding(&with("PYTHONPATH"), unset));
+        for inherited in PYTHON_ENCODING {
+            assert!(names_python_encoding(&with("PYTHONPATH"), |n| n == inherited));
+        }
+    }
 }

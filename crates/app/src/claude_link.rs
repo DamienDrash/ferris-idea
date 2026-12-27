@@ -120,13 +120,11 @@ pub fn install(selftest: bool, cx: &mut App) {
                 .timer(Duration::from_millis(50))
                 .await;
             while let Some(request) = bridge.next() {
-                if cx.update(|cx| handle(request, cx)).is_err() {
-                    return;
-                }
+                cx.update(|cx| handle(request, cx));
             }
             ticks = ticks.wrapping_add(1);
-            if ticks.is_multiple_of(4) && cx.update(follow).is_err() {
-                return;
+            if ticks.is_multiple_of(4) {
+                cx.update(follow);
             }
         }
     })

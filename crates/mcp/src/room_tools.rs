@@ -133,6 +133,9 @@ pub struct RoomUndoArgs {
     /// Redo instead.
     #[serde(default)]
     pub redo: Option<bool>,
+    /// Exactly this change of this session's, by its `group`, instead of the newest one.
+    #[serde(default)]
+    pub group: Option<u64>,
 }
 
 /// Arguments of `room_history`.
@@ -500,7 +503,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Undo or redo this session's last change in a room (SPEC-0323, Experimental); other participants' later work stays. Needs the `write` right."
+        description = "Undo or redo this session's last change in a room, or with `group` exactly that one (SPEC-0323, Experimental); other participants' later work stays. Needs the `write` right."
     )]
     pub(crate) async fn room_undo(
         &self,
@@ -517,7 +520,7 @@ impl IdeServer {
             &args.folder,
             "room_undo",
             method,
-            serde_json::json!({}),
+            serde_json::json!({ "group": args.group }),
         )
         .await
     }

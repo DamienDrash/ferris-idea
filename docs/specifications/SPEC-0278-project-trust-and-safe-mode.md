@@ -1,6 +1,7 @@
 # SPEC-0278: Project trust and safe mode
 
-- **Version:** 8 · **Date:** 2026-12-22 (v8: one change of the trusted locations at a time across
+- **Version:** 9 · **Date:** 2026-12-26 (v9: Trust Project… is an action, so a project in safe mode can
+  be trusted later by keyboard, behaviour 7a, AK-16); 2026-12-22 (v8: one change of the trusted locations at a time across
   processes, behaviour 6a, AK-15); 2026-12-22 (v7: a language server starts in safe mode only when it is
   known to run nothing of the project, behaviours 9 to 9b, AK-13, AK-14; until v6 rust-analyzer,
   jdtls, the Vue and Svelte servers and basedpyright started and could run a program the project
@@ -103,6 +104,11 @@ until then opens it in safe mode: files open and can be edited, nothing of the p
    mode, what it would run (behaviour 3) and a *Trust Project…* button, which asks behaviour 2's
    question again without *Don't Open*. Trusting removes the banner at once and restarts the
    project's language servers with full options. [DOC]
+7a. **(v9) By keyboard.** *Trust Project…* is also an action (`TrustProject`) in the File menu and in
+   Find Action; the banner names Find Action's key in the keymap in use. It asks the banner's
+   question, for a project on another machine that one's; nothing is trusted before the person
+   answers. In a trusted project it only says so. Its effect is `trust`, so no client of the UI
+   driver can run it (SPEC-0319 behaviour 49). [GEN, rule 12]
 8. **Managing trust.** Settings › Appearance & Behavior › Trusted Locations (v3; until v2 under
    Build, Execution, Deployment) lists the
    entries (path, project or folder) and whether the current project is trusted and through which
@@ -229,6 +235,9 @@ until then opens it in safe mode: files open and can be edited, nothing of the p
 - **AK-15 (v8, behaviour 6a)** While one side adds 60 locations and another removes 60, no removed
   one is back and no added one is missing
   (`trust::tests::a_removal_beside_other_changes_holds`).
+- **AK-16 (v9, behaviour 7a)** In a window in safe mode the action asks the question and trusts nothing
+  on its own; it is in the File menu and in Find Action's list, and `invoke` refuses it
+  (`crates/workbench/tests/local_window_safe_mode.rs`).
 
 ## Out of scope
 v6: Git hooks (SPEC-0230) run in trusted projects only; until v5 they ran in untrusted ones too,

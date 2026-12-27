@@ -228,7 +228,7 @@ fn git_shim(azure: bool) -> Option<PathBuf> {
 pub(crate) fn git_ssh_command_with(setting: bool, policy: KexPolicy) -> String {
     match git_shim(azure_exception_active(setting, policy)) {
         Some(shim) => crate::ssh::quote(&shim.display().to_string()),
-        None => crate::pq::strict_git_ssh_command(),
+        None => crate::pq::strict_git_ssh_command("ssh"),
     }
 }
 
@@ -459,7 +459,6 @@ mod tests {
     /// arguments of the connection.
     #[test]
     fn the_stand_in_adds_ferris_ideas_file_for_its_own_aliases_only() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!(
             "ferris-idea-git-own-{}/a dir's",
             std::process::id()
@@ -474,7 +473,12 @@ mod tests {
              printf '%s\\n' \"$@\" > \"$FAKE_ARGS\"\n",
         )
         .unwrap();
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o700)).unwrap();
+        // Windows has no such bit: `sh` starts every script there.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
         let own = dir.join("config");
         let hosts = |aliases: &[&str]| {
             let list: Vec<crate::OwnHost> = aliases
@@ -598,7 +602,7 @@ mod tests {
 
     #[test]
     fn the_command_is_a_stand_in_or_strict_and_pinned() {
-        let strict = crate::pq::strict_git_ssh_command();
+        let strict = crate::pq::strict_git_ssh_command("ssh");
         assert!(strict.starts_with("ssh -o BatchMode=yes "), "{strict}");
         assert!(strict.ends_with(" -o ProxyCommand=none"), "{strict}");
         let off = git_ssh_command_with(false, KexPolicy::Hybrid);

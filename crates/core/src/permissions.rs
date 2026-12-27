@@ -418,6 +418,14 @@ impl AgentPermissions {
     }
 }
 
+/// The right an [`AgentPermissions::refusal`] in `text` names, for a caller that cannot use its
+/// advice about the grant file (`SPEC-0368` v2.10 behaviour 20).
+pub fn refused_right(text: &str) -> Option<&str> {
+    text.strip_prefix("not granted: this workspace does not grant agents the `")?
+        .split_once('`')
+        .map(|(right, _)| right)
+}
+
 /// The user's Ferris IDEA settings folder: `$FERRIS_IDEA_CONFIG_DIR`, else `$XDG_CONFIG_HOME/ferris-idea`,
 /// else `~/.config/ferris-idea`.
 /// The variable's former name is read while it is not set (`SPEC-0356` behaviour 6).

@@ -567,7 +567,7 @@ fn ak9_sec3_revocation_closes_the_session_and_blocks_new_ones() {
     assert!(s.connected());
     let fp = fingerprint(&id.public);
     let host_store = Store::open_file(Side::Serve, &h.state.join("remote")).unwrap();
-    assert!(host_store.revoke(&fp).unwrap());
+    assert!(host_store.revoke(&fp, "test").unwrap());
     let mut s = s;
     assert!(wait(Duration::from_millis(1000), || {
         s.pump(Duration::from_millis(10));
@@ -595,6 +595,181 @@ fn ak9_sec3_revocation_closes_the_session_and_blocks_new_ones() {
     );
 }
 
+/// The lines of `device.revoked` in the host's open log: the fingerprint and who revoked it.
+fn revocations(state: &std::path::Path) -> Vec<(String, String)> {
+    ferris_idea_pairing::audit::read_log(state, None, 1000)
+        .iter()
+        .filter(|l| l["method"] == "device.revoked")
+        .map(|l| {
+            let of = |key: &str| l[key].as_str().unwrap_or_default().to_owned();
+            (of("path"), of("peer"))
+        })
+        .collect()
+}
+
+/// `SPEC-0321` v14 behaviour 19, AK-37 and AK-38: a revocation is in the log once with who made it,
+/// also of a device without a connection, and its first call says what happened, in the words a
+/// device gets that was never paired.
+#[test]
+fn ak37_ak38_every_revocation_is_logged_once_and_the_first_call_says_so() {
+    // Two refused calls follow each other here; the wait after a failure is AK-11's.
+    let timing = Timing {
+        backoff: Duration::ZERO,
+        ..Timing::default()
+    };
+    let h = start(true, vec![Right::View], timing, false);
+    let (_t, store, id) = window_store();
+    pair(&h, &store, &id);
+    let fp = fingerprint(&id.public);
+    let host_store = Store::open_file(Side::Serve, &h.state.join("remote")).unwrap();
+    assert!(host_store.revoke(&fp, "window").unwrap());
+    assert!(!host_store.revoke(&fp, "command line").unwrap());
+    let said = |id: &Identity| {
+        let t = connect_known(&h.addr.to_string(), &store, id, "laptop").unwrap();
+        let project = h.project.to_str().unwrap();
+        let e = ClientSession::open(t, project, "test", "paired", None).err();
+        e.expect("refused").to_string()
+    };
+    let first = said(&id);
+    assert!(
+        first.contains("probably revoked this device") && first.contains("pair again"),
+        "{first}"
+    );
+    assert_eq!(first, said(&Identity::generate().unwrap()));
+    // The listener has seen the revocation by now and adds no line of its own.
+    std::thread::sleep(Duration::from_millis(500));
+    let once = vec![(fp.clone(), "window".to_owned())];
+    assert_eq!(revocations(&h.state), once);
+    let of_it = ferris_idea_pairing::audit::read_log(&h.state, Some(&fp), 1000);
+    assert!(of_it.iter().any(|l| l["method"] == "device.revoked"));
+}
+
+/// `SPEC-0321` behaviour 19, AK-38, in the other order: the host has refused the device before it
+/// makes its first call, as on a busy machine. The call says the same.
+#[test]
+fn ak38_a_first_call_after_the_refusal_says_so_too() {
+    let h = start(true, vec![Right::View], Timing::default(), false);
+    let (_t, store, id) = window_store();
+    pair(&h, &store, &id);
+    let host_store = Store::open_file(Side::Serve, &h.state.join("remote")).unwrap();
+    assert!(
+        host_store
+            .revoke(&fingerprint(&id.public), "window")
+            .unwrap()
+    );
+    let t = connect_known(&h.addr.to_string(), &store, &id, "laptop").unwrap();
+    let (conn, _inbox) = Connection::start(t);
+    assert!(wait(Duration::from_secs(5), || !conn.alive()));
+    let e = conn.call("session.hello", json!({}), Duration::from_secs(5));
+    let said = e.expect_err("refused").to_string();
+    assert!(
+        said.contains("probably revoked this device") && said.contains("pair again"),
+        "{said}"
+    );
+}
+
+/// `SPEC-0321` behaviours 21 and 22: a host that lets an address wait closes without a byte, and
+/// without reading. What the window sent makes that close a reset, which says the same as a plain
+/// close: the host refused. Both orders: the reset after message 1, and before it.
+#[test]
+fn a_refusal_that_arrives_as_a_reset_is_named_like_a_close() {
+    let id = Identity::generate().unwrap();
+    let host = Identity::generate().unwrap();
+    for already in [false, true] {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let refusing = std::thread::spawn(move || {
+            let (s, _) = listener.accept().unwrap();
+            // Bytes are there, unread, when the socket closes.
+            assert!(s.peek(&mut [0u8; 1]).unwrap() > 0);
+        });
+        let mut s = TcpStream::connect(addr).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let mut refusing = Some(refusing);
+        if already {
+            s.write_all(b"x").unwrap();
+            refusing.take().unwrap().join().unwrap();
+            let gone = s
+                .peek(&mut [0u8; 1])
+                .expect_err("the host reset the connection");
+            assert_eq!(gone.kind(), std::io::ErrorKind::ConnectionReset);
+        }
+        let e = connect_known_on(s, "studio:7341", &host.public, &id, "laptop")
+            .err()
+            .expect("refused");
+        assert!(matches!(e, PairError::ChangedKey(_)), "{already}: {e}");
+        if let Some(t) = refusing {
+            t.join().unwrap();
+        }
+    }
+}
+
+/// AK-37 with a connection: one line, also when a program hangs with the lock of the log, which
+/// keeps the device connected no longer than the second.
+#[test]
+fn ak37_a_hanging_log_keeps_no_revoked_session() {
+    let h = start(true, vec![Right::View], Timing::default(), false);
+    let (_t, store, id) = window_store();
+    pair(&h, &store, &id);
+    let mut s = open(&h, &store, &id);
+    let fp = fingerprint(&id.public);
+    let host_store = Store::open_file(Side::Serve, &h.state.join("remote")).unwrap();
+    let log = h.state.join("remote/audit.jsonl");
+    let held = ferris_idea_core::file_lock::beside(&log).unwrap();
+    let revoking = {
+        let fp = fp.clone();
+        std::thread::spawn(move || host_store.revoke(&fp, "mcp:x").unwrap())
+    };
+    assert!(wait(Duration::from_millis(1000), || {
+        s.pump(Duration::from_millis(10));
+        !s.connected()
+    }));
+    drop(held);
+    assert!(revoking.join().unwrap());
+    std::thread::sleep(Duration::from_millis(500));
+    let lines = revocations(&h.state);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(lines[0].0, fp);
+}
+
+/// AK-37 with a sealed log: it has the line of a device without a connection, once, and the open
+/// log says who revoked it.
+#[test]
+fn ak37_a_sealed_log_has_a_device_without_a_connection() {
+    #[derive(Default)]
+    struct Lines(Mutex<Vec<String>>);
+    impl AuditSink for Lines {
+        fn record(&self, line: &AuditLine<'_>) -> bool {
+            if line.method == "device.revoked" {
+                let fp = line.path.unwrap_or_default().to_owned();
+                self.0.lock().unwrap().push(fp);
+            }
+            true
+        }
+    }
+    let audit = Arc::new(Lines::default());
+    let h = start_audited(
+        true,
+        vec![Right::View],
+        Timing::default(),
+        false,
+        Duration::ZERO,
+        Some(audit.clone()),
+    );
+    let (_t, store, id) = window_store();
+    pair(&h, &store, &id);
+    let fp = fingerprint(&id.public);
+    let host_store = Store::open_file(Side::Serve, &h.state.join("remote")).unwrap();
+    assert!(host_store.revoke(&fp, "command line").unwrap());
+    assert!(wait(Duration::from_secs(5), || {
+        !audit.0.lock().unwrap().is_empty()
+    }));
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(*audit.0.lock().unwrap(), std::slice::from_ref(&fp));
+    let open = revocations(&h.state);
+    assert_eq!(open, [(fp, "command line".to_owned())]);
+}
+
 /// SPEC-0321/AK-35: another process hangs with the lock of the list; the revoked device's session
 /// ends within the second all the same.
 #[test]
@@ -607,7 +782,7 @@ fn ak35_a_held_lock_keeps_no_revoked_session() {
     let host_store = Store::open_file(Side::Serve, &h.state.join("remote")).unwrap();
     let held = ferris_idea_core::file_lock::beside(&host_store.list_path()).unwrap();
     let fp = fingerprint(&id.public);
-    let revoking = std::thread::spawn(move || host_store.revoke(&fp).unwrap());
+    let revoking = std::thread::spawn(move || host_store.revoke(&fp, "test").unwrap());
     assert!(wait(Duration::from_millis(1000), || {
         s.pump(Duration::from_millis(10));
         !s.connected()
@@ -625,14 +800,15 @@ struct LookingAudit {
 }
 
 impl AuditSink for LookingAudit {
-    fn record(&self, line: &AuditLine<'_>) {
+    fn record(&self, line: &AuditLine<'_>) -> bool {
         if line.method != "device.revoked" {
-            return;
+            return true;
         }
         if let Some(s) = self.session.lock().unwrap().as_mut() {
             s.pump(Duration::from_millis(100));
             *self.connected_when_asked.lock().unwrap() = Some(s.connected());
         }
+        true
     }
 }
 
@@ -660,7 +836,7 @@ fn ak33_a_revocation_is_recorded_before_the_session_ends() {
     assert!(s.connected());
     *audit.session.lock().unwrap() = Some(s);
     let host_store = Store::open_file(Side::Serve, &h.state.join("remote")).unwrap();
-    assert!(host_store.revoke(&fingerprint(&id.public)).unwrap());
+    assert!(host_store.revoke(&fingerprint(&id.public), "test").unwrap());
     assert!(wait(Duration::from_secs(10), || {
         audit.connected_when_asked.lock().unwrap().is_some()
     }));
@@ -679,11 +855,12 @@ struct HangingAudit {
 }
 
 impl AuditSink for HangingAudit {
-    fn record(&self, line: &AuditLine<'_>) {
+    fn record(&self, line: &AuditLine<'_>) -> bool {
         if line.method == "device.revoked" {
             wait(Duration::from_secs(20), || self.go.load(Ordering::SeqCst));
             self.written.store(true, Ordering::SeqCst);
         }
+        true
     }
 }
 
@@ -705,7 +882,7 @@ fn ak33_an_audit_log_that_hangs_keeps_no_revoked_device() {
     let mut s = open(&h, &store, &id);
     assert!(s.connected());
     let host_store = Store::open_file(Side::Serve, &h.state.join("remote")).unwrap();
-    assert!(host_store.revoke(&fingerprint(&id.public)).unwrap());
+    assert!(host_store.revoke(&fingerprint(&id.public), "test").unwrap());
     assert!(wait(Duration::from_millis(1000), || {
         s.pump(Duration::from_millis(10));
         !s.connected()
@@ -760,6 +937,59 @@ fn ak31_an_unreadable_device_list_ends_the_device_sessions() {
         }
     };
     assert!(refused);
+}
+
+/// SPEC-0324 v12 AK-30, behaviour 9b: a revocation takes the device's agents from it within a second,
+/// also while it has no connection; they run on for the person.
+#[test]
+fn v12_a_revoked_device_loses_its_agents() {
+    use ferris_idea_core::agent_control::{Caller, ControlLimits};
+    use ferris_idea_core::agent_host::{AgentDef, plan, sandbox_ready, shared};
+    if let Err(why) = sandbox_ready() {
+        if cfg!(target_os = "macos") {
+            panic!("macOS always has a sandbox: {why}");
+        }
+        eprintln!("no agent is started here: {why}");
+        return;
+    }
+    let h = start(true, vec![Right::View], Timing::default(), false);
+    let (_t, store, id) = window_store();
+    pair(&h, &store, &id);
+    let fp = fingerprint(&id.public);
+    let host = shared(&h.project);
+    let def = AgentDef {
+        id: "fake".into(),
+        name: None,
+        command: "/bin/sh".into(),
+        args: vec!["-c".into(), "cat >/dev/null".into()],
+        env: Vec::new(),
+        sandbox: Default::default(),
+        env_from_vault: Default::default(),
+        worktree: false,
+        adapter: Default::default(),
+    };
+    let start_by = |peer: &str| {
+        let caller = Caller::peer(peer);
+        let p = plan(&def, &h.project, |n| std::env::var_os(n)).unwrap();
+        let origin = host
+            .conductors()
+            .check_start(&caller, &ControlLimits::default(), &host.list())
+            .unwrap();
+        let id = host.start_for(&def, p, 4, None, origin).unwrap();
+        (caller, id)
+    };
+    let (device, its) = start_by(&format!("device:{fp}:laptop"));
+    let (other, others) = start_by("device:0123456789abcdef:phone");
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(host.conductors().check_conductor(&device, &its).is_ok());
+    let host_store = Store::open_file(Side::Serve, &h.state.join("remote")).unwrap();
+    assert!(host_store.revoke(&fp, "test").unwrap());
+    assert!(wait(Duration::from_millis(1000), || {
+        host.conductors().check_conductor(&device, &its).is_err()
+    }));
+    assert!(host.conductors().check_conductor(&other, &its).is_err());
+    assert!(host.conductors().check_conductor(&other, &others).is_ok());
+    assert!(!host.snapshot(&its).unwrap().exited);
 }
 
 #[test]
@@ -1236,4 +1466,26 @@ fn nothing_listens_after_a_stop_while_other_processes_start() {
         left_open
     });
     assert_eq!(left_open, 0, "of 60 stopped listeners");
+}
+
+/// A stop while the shared switch is already stopping the listener returns only with that one, so nothing
+/// listens after it either (SPEC-0376 behaviour 12).
+#[test]
+fn a_second_stop_returns_with_the_first() {
+    let h = start(true, vec![Right::View], Timing::default(), true);
+    // The first stop says that it closed the listener, and waits here before it can.
+    let held = h.console.lines.lock().unwrap();
+    let own = Store::open_file(Side::Serve, &h.state.join("remote")).unwrap();
+    own.set_access_off(true).unwrap();
+    while !h.running.stopped() {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    std::thread::scope(|s| {
+        let second = s.spawn(|| h.running.stop());
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!second.is_finished(), "the first is not done");
+        drop(held);
+        second.join().unwrap();
+        assert!(TcpStream::connect(h.addr).is_err());
+    });
 }

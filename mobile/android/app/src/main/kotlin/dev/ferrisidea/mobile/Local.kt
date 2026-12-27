@@ -55,6 +55,7 @@ internal fun LocalProjectsSection(model: AppModel) {
     LaunchedEffect(Unit) { model.refreshLocal() }
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("On this phone", style = MaterialTheme.typography.titleMedium)
+        CloneButton(model)
         for (project in model.phoneProjects) {
             Text(
                 project,
@@ -99,6 +100,7 @@ internal fun LocalProjectScreen(model: AppModel, s: Screen.Local) =
         when (tool) {
             Tool.PROJECT -> LocalFolderScreen(model, s)
             Tool.SEARCH -> LocalSearchScreen(model, s)
+            Tool.COMMIT -> LocalGitScreen(model, s)
             else -> LocalRunScreen(model, s.shell)
         }
     }

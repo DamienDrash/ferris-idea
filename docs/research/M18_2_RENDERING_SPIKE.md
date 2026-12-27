@@ -26,16 +26,16 @@ Until M18.1 serves assets, a local static server on `127.0.0.1` stands in and th
 | # | Criterion | Limit | Measured as | Status after stage 1 |
 |---|---|---|---|---|
 | K1 | Bundle size | real client ≤ 15 MB compressed (brotli, else gzip -9); toolkit floor ≤ 4 MB | `.wasm` after `wasm-bindgen` and `wasm-opt -Oz`, plus JS glue and fonts | see section 3 |
-| K2 | First frame | ≤ 3 s cold, ≤ 1 s warm (cached) | `performance.now()` from navigation start to the first `requestAnimationFrame` after GPUI's first render | see section 3 |
-| K3 | Typing | key to next frame median ≤ 16 ms, p95 ≤ 33 ms, 200 keys | capture-phase `keydown` to the frame after GPUI's render | see section 3 |
-| K4 | WebGL2 fallback | same code draws and types correctly with WebGPU hidden; K2 and K3 hold | `?backend=webgl2` hides `navigator.gpu`; the page records which canvas context was created | see section 3 |
-| K5 | Memory with 50 files | ≤ 600 MB for the tab with 50 open files of 2000 lines each; ≤ 1.5× the same view with 1 file | wasm linear memory + JS heap on the page; tab total from the browser's task manager | see section 3 (floor only: no syntax trees, no LSP) |
-| K6 | IME, German | dead keys `´`+`e` → `é`, `^`+`a` → `â`, `"`+`u` → `ü` on a German layout; AltGr characters `@ € { [ ] } \ ~` | person types into the editor, the buffer shows the result, no stray dead-key characters | not run |
-| K7 | IME, Japanese | romaji `nihongo` → preedit shown at the caret → `日本語` committed; candidate window at the caret; Escape cancels the preedit | same, macOS Japanese input and Windows Microsoft IME | not run |
-| K8 | IME, Chinese | pinyin `zhongwen` → `中文`, candidate selection with digits; Shift switches to Latin | same, macOS Pinyin and Windows Microsoft Pinyin | not run |
-| K9 | Screen reader, VoiceOver | Safari + VoiceOver reads: the current line and the character at the caret when moving, the selected tree item and its level, the focused button's name | person, against the ADR-0027 tree mirrored as ARIA | not run (no mirror exists yet) |
+| K2 | First frame | ≤ 3 s cold, ≤ 1 s warm (cached) | `performance.now()` from navigation start to the first `requestAnimationFrame` after GPUI's first render | passed 2026-12-23 (Chrome, macOS, WebGPU, visible window): cold with a new profile 172 ms, warm 94–127 ms; one first call in a used profile took 8.0 s, cause open; 2026-12-25, headless: also held in Firefox 162 and WebKit 27.2 and with WebGL2 (section "Three browsers"); Safari itself not run |
+| K3 | Typing | key to next frame median ≤ 16 ms, p95 ≤ 33 ms, 200 keys | capture-phase `keydown` to the frame after GPUI's render | passed 2026-12-23 (Chrome, macOS, WebGPU): 200 keys, median 6.9 ms, p95 9.4 ms; 2026-12-25, headless: held in Firefox 162 and with WebGL2 in Chrome and Firefox; **WebKit 27.2 misses the median by 0.5 to 3 ms** (p95 holds); Safari itself not run |
+| K4 | WebGL2 fallback | same code draws and types correctly with WebGPU hidden; K2 and K3 hold | `?backend=webgl2` hides `navigator.gpu`; the page records which canvas context was created | passed 2026-12-25 headless in Chrome 159 and Firefox 162 (Firefox has no WebGPU adapter here and takes WebGL2 by itself); WebKit as K3 |
+| K5 | Memory with 50 files | ≤ 600 MB for the tab with 50 open files of 2000 lines each; ≤ 1.5× the same view with 1 file | wasm linear memory + JS heap on the page; tab total from the browser's task manager | passed 2026-12-25 for the prototype: 96 MB in Chrome, 196 MB in Firefox, 110 MB in WebKit with 50 files, at most 1.4× one file (section "Three browsers"); the prototype has no syntax trees and no LSP state |
+| K6 | IME, German | dead keys `´`+`e` → `é`, `^`+`a` → `â`, `"`+`u` → `ü` on a German layout; AltGr characters `@ € { [ ] } \ ~` | person types into the editor, the buffer shows the result, no stray dead-key characters | passed 2026-12-23 by a person (Chrome, macOS): `éâü@€[]`; `{ } \ ~` and Windows not run |
+| K7 | IME, Japanese | romaji `nihongo` → preedit shown at the caret → `日本語` committed; candidate window at the caret; Escape cancels the preedit | same, macOS Japanese input and Windows Microsoft IME | passed 2026-12-23 by a person (Chrome, macOS), after a fix: the first run left `n日本語` (see "Hand test"); Escape and Windows not run |
+| K8 | IME, Chinese | pinyin `zhongwen` → `中文`, candidate selection with digits; Shift switches to Latin | same, macOS Pinyin and Windows Microsoft Pinyin | passed 2026-12-23 by a person (Chrome, macOS), after the same fix (`z中文` before); Shift and Windows not run |
+| K9 | Screen reader, VoiceOver | Safari + VoiceOver reads: the current line and the character at the caret when moving, the selected tree item and its level, the focused button's name | person, against the ADR-0027 tree mirrored as ARIA | passed 2026-12-24 by a person (Safari 27.0.1, macOS 27.0.1, spike build `ebef96b4c`): the editor's name and the current line on focus, the character at the caret with →, the new line with ↓, the list "Open files" with 50 items and its current one, the button "Next file", and "file_2.rs open, file 2 of 50" after pressing it; **not covered:** a tree item's level, because that build shows a flat list; since 2026-12-25 the spike has a tree whose levels reach Chrome's accessibility tree, to be heard by a person |
 | K10 | Screen reader, NVDA | Firefox and Chrome + NVDA, the same three cases as K9, browse and focus mode | person on Windows | not run |
-| K11 | Clipboard | copy and paste of text in both directions with the system, on HTTPS from the server's origin | person; the page asks for no permission beyond the browser's user-gesture rule | not run |
+| K11 | Clipboard | copy and paste of text in both directions with the system, on HTTPS from the server's origin | person; the page asks for no permission beyond the browser's user-gesture rule | 2026-12-25, automated over HTTPS in Chrome and Firefox: both directions, no permission asked; with the system's own clipboard not run (a person) |
 
 K9 and K10 decide alone (ADR-0028): canvas drawing without a working ARIA mirror is not acceptable.
 
@@ -193,6 +193,58 @@ K1's 15 MB for the real client and leaving about 10 MB for the IDE code.
 
 **No abort reason in stage 2.** Nothing failed; K6–K10 can now be tested by a person.
 
+## Hand test of 2026-12-23 (Chrome on macOS)
+
+- **A fault in the published web platform.** `gpui_platform_web` 0.3.0 left the first letter of every
+  Japanese and Chinese composition in the text (`n日本語`, `z中文`). The browser sends the first key with
+  key code 229 (the input method takes it) before `compositionstart`, so `isComposing` is still false,
+  and the platform inserted the letter as ordinary text. The spike branch now returns on key code 229;
+  the same events gave `日本語` and `中文` afterwards, and a person confirmed both with the real input
+  methods. A client built on this platform needs the change until the crate has it.
+- **K3 must be typed key by key.** 218 characters sent at once gave a median of 214 ms, because the
+  keys wait for each other; that is not typing and does not count.
+- **K9 passed on 2026-12-24** in Safari, except for the level of a tree item, which the spike does not have.
+- **Open after 2026-12-25:** K10 (decides alone, as K9 does), the tree level of K9 by ear, K11 with the system's clipboard, K3 in a visible Safari, Windows.
+
+## Three browsers, memory, tree and clipboard (2026-12-25)
+
+Agent run, no person. All browsers **headless**, on an Apple M1 Max at a load average of 40 to 150 from other
+work, served by a local HTTPS server on `localhost` with COOP/COEP. Google Chrome 159.0.8154.113; Firefox
+162.0.2 (Mozilla's release, checksum checked); **WebKit 27.2, Playwright's build 2413: the engine, not
+Safari**. Headless pages draw 60 frames a second, so a key waits up to 16.7 ms for its frame; the visible
+Chrome of 2026-12-23 was faster. Page: the build of the hand tests; keys as trusted input events, one every
+60 ms.
+
+| | Chrome, WebGPU | Chrome, WebGL2 | Firefox, automatic (WebGL2) | WebKit, WebGPU | WebKit, WebGL2 |
+|---|---|---|---|---|---|
+| K2 cold, new profile, 5 runs (ms) | 149–185 | 297–1557 | 371–396 | 333–653 | 436–2847 |
+| K2 warm, 10 loads (ms) | 39–253 | 109–258 | 193–312 | 72–192 | 166–247 |
+| K3 median / p95, 200 keys (ms) | 10.4 / 17.3 | 9.8 / 17.6 | 7.4 / 17.9 | **16.5** / 24.1 | **16.8** / 25.8 |
+| K5 page's process, 1 → 50 files (MB) | 97 → 96 | 105 → 126 | 140 → 196 | 97 → 110 | 76 → 95 |
+| K5 graphics process, 50 files (MB) | 56 | 77 | in the browser's process | 77 | 58 |
+
+- **K4.** Pictures of the page with `?backend=webgl2` in all three show the same text, umlauts, CJK characters and
+  the typed word; every one of the 200 keys arrived.
+- **K2** holds in all of them. Not in the table: in trial runs before the series one Chrome load from the cache took
+  1490 ms and the first Firefox start of all 8133 ms, then 1498 ms from the cache; neither came back.
+- **K3** holds in Chrome and Firefox. In WebKit four more runs with the build of the tree below gave medians of
+  19.1, 16.8, 17.6 and 17.2 ms (p95 27 to 32 ms; Chrome in turn with it 10.5 to 12.5 ms): the median misses the
+  limit of 16 ms by up to 3 ms. Whether Safari in a visible window does, only a run there tells.
+- **K5** is the physical footprint of the process (`proc_pid_rusage`), the figure macOS shows as a process's memory
+  and Chrome's task manager as its footprint. 50 files of 2000 lines, each shown once, against the same view with one file: the
+  largest page is 196 MB (limit 600 MB), the largest ratio 1.40 (limit 1.5, Firefox). All processes of Firefox
+  together, with its interface, took 980 MB, of Chrome 330 MB. The buffers are the prototype's: text without
+  syntax trees or language servers, so the real client has to be measured again.
+- **K9, level of a tree item.** The spike branch (`spike/m18-2-tree`, 6321f37ea) mirrors a project tree
+  (AccessKit `Tree` and `TreeItem`, whose level counts from 0, `aria-level` from 1). Chrome's accessibility tree
+  has the items with level 1, 2 and 3, "expanded" and "selected"; a click on `file_3.rs` opens it, moves the
+  selection and leaves the focus in the text; Tab reaches the selected item. What VoiceOver says is a person's to hear.
+  Bundle: 6 898 072 B, 2 653 856 B gzip.
+- **K11.** In Chrome and Firefox a line copied with ⌘C in the page arrived in another page, and
+  `Grüße 日本語 😀` copied there arrived with ⌘V as one commit. The permission to read the clipboard was still
+  "prompt" afterwards in Chrome: the page never asked. This went through the browser's own clipboard; the run was
+  cut off from the Mac's, so the way through the system is left to a person.
+
 ## Next stages
 
 1. **Hand-test round** (the Project Owner's): K2/K3 in a visible window in Chrome, Safari and Firefox,
@@ -247,3 +299,14 @@ Decided by the Project Owner on 2026-12-14 (relayed by the coordinator):
 
 The measurements in a visible window and the IME and screen-reader tests go into the Project
 Owner's hand-test round.
+
+Decided by the Project Owner on 2026-12-25 (relayed by the coordinator): the spike is done and M18.2 may be
+ticked, although two criteria do not hold as written. Neither counts as passed:
+
+- **K3 is not met in WebKit:** median 16.5 to 19.1 ms against the limit of 16 ms (WebKit 27.2, headless, loaded
+  Mac). The limit stays as it is.
+- **K10 is not done:** no person has tested with NVDA. K10 decides alone; if it fails later, the rule of section 1
+  applies then.
+
+Also still without a person, and not part of that decision: the tree level of K9 by ear, K11 with the system's
+clipboard, K3 in a visible Safari, input methods on Windows.

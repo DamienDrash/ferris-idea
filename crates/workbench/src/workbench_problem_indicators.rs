@@ -21,7 +21,7 @@ impl WorkbenchView {
             .position(|l| *l == level)
             .unwrap_or(3);
         self.level_popup = Some(at);
-        window.focus(&self.level_popup_focus);
+        window.focus(&self.level_popup_focus, cx);
         cx.notify();
         true
     }

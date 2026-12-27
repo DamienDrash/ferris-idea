@@ -19,8 +19,8 @@ use ferris_idea_core::KeyboardApproval;
 use ferris_idea_core::agent_host::{AgentSnapshot, Choice, PendingPermission};
 use ferris_idea_core::ai_sessions::{Kind, Status, command_warnings};
 use gpui::{
-    AnyElement, ClipboardItem, Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent,
-    Stateful, Window, div, prelude::*, px,
+    AnyElement, BackgroundExecutor, ClipboardItem, Context, Div, Entity, FocusHandle, FontWeight,
+    KeyDownEvent, Stateful, Window, div, prelude::*, px,
 };
 
 use super::sessions::CLAUDE_START;
@@ -28,7 +28,7 @@ use super::{AiChatEvent, AiChatView};
 use crate::agents_view::{AgentsEvent, CARD_LINES, clean, readable};
 use crate::editor_view::EditorView;
 use crate::palette::{Palette, Status as Tone};
-use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
+use crate::semantics::{Annotated, AxAction, EDITING, Effect, KeyDoes, Role, Semantics};
 use crate::tips::Tipped;
 use crate::workbench_view::c;
 
@@ -46,6 +46,10 @@ pub(super) struct Dock {
     /// What the dock showed when last drawn, and since when (behaviour 28).
     key: String,
     armed_at: Instant,
+    /// The one source of the time that the delays of behaviours 28 and 30 are measured with: the
+    /// system's clock in the product. Only gpui's test platform has a clock that can be moved, and
+    /// it is compiled for tests alone (its feature `test-support` is a dev-dependency).
+    clock: BackgroundExecutor,
     /// The request whose "Tell why" field is open, and the field.
     why: Option<(String, u64)>,
     why_field: Entity<EditorView>,
@@ -65,6 +69,10 @@ pub(super) struct Dock {
     /// one focused and since when, and the one armed by Space and when (behaviour 30).
     trust_keys: HashMap<String, FocusHandle>,
     trust_targets: HashMap<String, TrustTarget>,
+    /// The other buttons of a waiting request, by test id, and all of them in Tab order as drawn
+    /// (behaviour 69).
+    plain_keys: HashMap<String, FocusHandle>,
+    stops: Vec<FocusHandle>,
     key_focus: Option<(String, Instant)>,
     key_armed: Option<(String, Instant)>,
     /// The operating system's presence check (tests put a scripted one in), and whether it is
@@ -107,7 +115,8 @@ impl Dock {
         Self {
             shown: HashMap::new(),
             key: String::new(),
-            armed_at: Instant::now(),
+            armed_at: cx.background_executor().now(),
+            clock: cx.background_executor().clone(),
             why: None,
             why_field: cx.new(EditorView::field),
             noted: HashMap::new(),
@@ -119,6 +128,8 @@ impl Dock {
             focus: cx.focus_handle(),
             trust_keys: HashMap::new(),
             trust_targets: HashMap::new(),
+            plain_keys: HashMap::new(),
+            stops: Vec::new(),
             key_focus: None,
             key_armed: None,
             presence: presence_check::system(),
@@ -134,16 +145,39 @@ impl Dock {
             .clone()
     }
 
+    /// The next Tab stop of the waiting request: a button that Space or Enter presses.
+    fn plain_stop<T>(&mut self, id: &str, cx: &mut Context<T>) -> FocusHandle {
+        let handle = self
+            .plain_keys
+            .entry(id.to_owned())
+            .or_insert_with(|| cx.focus_handle().tab_stop(true))
+            .clone();
+        self.stops.push(handle.clone());
+        handle
+    }
+
     /// Whether Space armed control `id` (its label asks for the second Space).
     fn key_armed(&self, id: &str) -> bool {
         self.key_armed
             .as_ref()
-            .is_some_and(|(i, at)| i == id && at.elapsed() < super::keyboard_approval::ARMED_FOR)
+            .is_some_and(|(i, at)| i == id && self.since(*at) < super::keyboard_approval::ARMED_FOR)
     }
 
     fn armed(&self) -> bool {
-        self.armed_at.elapsed() >= ARMING
+        self.since(self.armed_at) >= ARMING
     }
+
+    /// The time passed since `at` by the dock's clock.
+    fn since(&self, at: Instant) -> Duration {
+        self.clock.now().saturating_duration_since(at)
+    }
+}
+
+/// Whether a click on a Trust control came from the pointer. The toolkit also makes one when Space
+/// or Enter is released on a focused button; that key was judged by [`AiChatView::trust_key`]
+/// already, and its release must not approve what the setting refuses (behaviour 30).
+fn by_pointer(event: &gpui::ClickEvent) -> bool {
+    !matches!(event, gpui::ClickEvent::Keyboard(_))
 }
 
 /// What the shown session asks of the person.
@@ -329,17 +363,17 @@ impl AiChatView {
     }
 
     /// Moves the focus to the dock (F2, a needs-you row; never to Allow, behaviour 30).
-    pub fn focus_dock(&self, window: &mut Window) {
-        window.focus(&self.dock.focus);
+    pub fn focus_dock(&self, window: &mut Window, cx: &mut gpui::App) {
+        window.focus(&self.dock.focus, cx);
     }
 
     /// Moves the keyboard focus to the Trust control `id` (Allow once, a sign-in method), as Tab
     /// does; whether it is drawn (tests, assistive technology).
-    pub fn focus_trust_control(&self, id: &str, window: &mut Window) -> bool {
+    pub fn focus_trust_control(&self, id: &str, window: &mut Window, cx: &mut gpui::App) -> bool {
         self.dock
             .trust_keys
             .get(id)
-            .map(|h| window.focus(h))
+            .map(|h| window.focus(h, cx))
             .is_some()
     }
 
@@ -365,6 +399,32 @@ impl AiChatView {
         cx.notify();
     }
 
+    /// The stops of Tab, the message field first and the buttons of a waiting request last
+    /// (behaviour 69).
+    pub(super) fn tab_stops(&self, cx: &gpui::App) -> Vec<FocusHandle> {
+        let mut stops = vec![self.home(cx)];
+        // Show at the refusal of one more plan session (`SPEC-0368` behaviour 32).
+        stops.extend(self.plan_limit_stop(cx));
+        if self.shown != self.chat_id
+            && let Some(a) = &self.agents
+        {
+            stops.extend(if self.shown == CLAUDE_START {
+                a.read(cx).card_stops(cx)
+            } else {
+                a.read(cx).picker_stops()
+            });
+        }
+        let m = &self.menu;
+        stops.extend([m.switcher.clone(), m.new.clone(), m.more.clone()]);
+        if self.can_attach(cx) {
+            stops.push(self.menu.attach.clone());
+        }
+        if self.shown != self.chat_id {
+            stops.extend(self.dock.stops.iter().cloned());
+        }
+        stops
+    }
+
     /// The dock's keys with the focus in it: ⌥← / ⌥→ page; in the reason field Enter sends and
     /// Escape cancels. Whether the key was taken.
     pub(super) fn dock_key(
@@ -374,6 +434,33 @@ impl AiChatView {
         cx: &mut Context<Self>,
     ) -> bool {
         let k = &event.keystroke;
+        let other = k.modifiers.alt || k.modifiers.control || k.modifiers.platform;
+        let chat = self.shown == self.chat_id;
+        if k.key == "tab" && !other {
+            // Round the message field, the controls that follow it and the header's buttons;
+            // between those and the field are a waiting request's buttons or, with nothing
+            // waiting, the transcript's rows (behaviour 69).
+            let stops = self.tab_stops(cx);
+            let last = stops.len() - 1;
+            let waiting = if chat { 0 } else { self.dock.stops.len() };
+            let to = match stops.iter().position(|h| h.is_focused(window)) {
+                // From the dock itself or the transcript: the request's buttons.
+                None if waiting == 0 => return false,
+                None if k.modifiers.shift => last,
+                None => stops.len() - waiting,
+                Some(at) => {
+                    let to_rows = if k.modifiers.shift { 0 } else { last };
+                    if at == to_rows && !chat && waiting == 0 && self.enter_rows(window, cx) {
+                        return true;
+                    }
+                    let step = if k.modifiers.shift { last } else { 1 };
+                    (at + step) % stops.len()
+                }
+            };
+            window.focus(&stops[to], cx);
+            cx.notify();
+            return true;
+        }
         if self.dock.why.is_some() && self.dock.why_field.read(cx).focus().is_focused(window) {
             match k.key.as_str() {
                 "enter" if !k.modifiers.shift => self.send_reason(cx),
@@ -413,7 +500,7 @@ impl AiChatView {
         if self.dock.why.take().is_none() {
             return false;
         }
-        window.focus(&self.dock.focus);
+        window.focus(&self.dock.focus, cx);
         cx.notify();
         true
     }
@@ -435,7 +522,7 @@ impl AiChatView {
     /// A key on the focused Trust control `id` (behaviour 30). Whether it was taken.
     fn trust_key(&mut self, id: &str, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
         use super::keyboard_approval::{ARMED_FOR, Key, Verdict, verdict};
-        let now = Instant::now();
+        let now = self.dock.clock.now();
         let since = match &self.dock.key_focus {
             Some((i, t)) if i == id => (*t).max(self.dock.armed_at),
             _ => now,
@@ -632,12 +719,25 @@ impl AiChatView {
         cx.notify();
     }
 
-    /// The dock of the shown session, or nothing (it then takes no space, behaviour 23).
+    /// The dock as drawn now ([`Self::draw_dock`]). A button that had the keys and is gone, since its
+    /// request was answered, hands them back to the composer.
     pub(super) fn dock(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let on_button = |v: &Self, w: &Window| v.dock.stops.iter().any(|h| h.is_focused(w));
+        let had = on_button(self, window);
+        self.dock.stops.clear();
+        let drawn = self.draw_dock(window, cx);
+        if had && !on_button(self, window) {
+            window.focus(&self.focus(cx), cx);
+        }
+        drawn
+    }
+
+    /// The dock of the shown session, or nothing (it then takes no space, behaviour 23).
+    fn draw_dock(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let ask = self.dock_ask();
         let size = window.viewport_size();
         let key = match &ask {
@@ -662,7 +762,7 @@ impl AiChatView {
         );
         if key != self.dock.key {
             self.dock.key = key;
-            self.dock.armed_at = Instant::now();
+            self.dock.armed_at = self.dock.clock.now();
             self.dock.note = None;
             self.dock.details = false;
             self.dock.more_ways = false;
@@ -687,7 +787,7 @@ impl AiChatView {
             .find(|(_, h)| h.is_focused(window))
             .map(|(i, _)| i.clone());
         if focused.as_ref() != self.dock.key_focus.as_ref().map(|(i, _)| i) {
-            self.dock.key_focus = focused.map(|i| (i, Instant::now()));
+            self.dock.key_focus = focused.map(|i| (i, self.dock.clock.now()));
         }
         let ask = ask?;
         let name = self
@@ -888,7 +988,7 @@ impl AiChatView {
 
     /// The filling bar under a button that is not active yet (behaviour 28).
     fn arming_bar(&self) -> Option<Div> {
-        let spent = self.dock.armed_at.elapsed();
+        let spent = self.dock.since(self.dock.armed_at);
         (spent < ARMING).then(|| {
             let part = spent.as_secs_f32() / ARMING.as_secs_f32();
             div()
@@ -1115,6 +1215,7 @@ impl AiChatView {
         let mut buttons = div().flex().flex_wrap().items_start().gap_2();
         if let Some((option, _, label)) = reject.clone() {
             let id = format!("ai-dont-allow-{request}");
+            let handle = self.dock.plain_stop(&id, cx);
             buttons = buttons
                 .child(
                     crate::metrics::button(
@@ -1122,6 +1223,8 @@ impl AiChatView {
                         "Don't allow",
                         false,
                     )
+                    .track_focus(&handle)
+                    .focus(|s| s.border_color(c(p.ui_text)))
                     .relative()
                     .semantics(button_node("Don't allow", &id, Effect::None))
                     .tip_text(
@@ -1136,19 +1239,22 @@ impl AiChatView {
                 )
                 .child({
                     let id = format!("ai-dont-allow-why-{request}");
+                    let handle = self.dock.plain_stop(&id, cx);
                     let session = s.id.clone();
                     crate::metrics::button(
                         gpui::SharedString::from(id.clone()),
                         "Don't allow, tell why…",
                         false,
                     )
+                    .track_focus(&handle)
+                    .focus(|s| s.border_color(c(p.ui_text)))
                     .relative()
                     .semantics(button_node("Don't allow, tell why…", &id, Effect::None))
                     .on_click(cx.listener(
                         move |this, _: &gpui::ClickEvent, window, cx| {
                             this.dock.why = Some((session.clone(), request));
                             let f = this.dock.why_field.read(cx).focus();
-                            window.focus(&f);
+                            window.focus(&f, cx);
                             cx.notify();
                         },
                     ))
@@ -1175,6 +1281,7 @@ impl AiChatView {
                 },
             );
             let handle = self.dock.trust_handle(&id, cx);
+            self.dock.stops.push(handle.clone());
             let key_armed = self.dock.key_armed(&id);
             let label = if key_armed {
                 "Press Space again to allow"
@@ -1198,6 +1305,7 @@ impl AiChatView {
                     .child(
                         crate::metrics::button(gpui::SharedString::from(id.clone()), label, true)
                             .track_focus(&handle)
+                            .focus(|s| s.border_color(c(p.ui_text)))
                             .when(!armed, |b| b.opacity(0.6))
                             .relative()
                             .semantics(
@@ -1211,8 +1319,10 @@ impl AiChatView {
                                 format!("{id}-tip"),
                                 ferris_idea_ui::tooltip::Tip::plain(label_tip(&a.name)),
                             )
-                            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                                this.allow(request, option.clone(), cx)
+                            .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
+                                if by_pointer(e) {
+                                    this.allow(request, option.clone(), cx)
+                                }
                             })),
                     )
                     .children(self.arming_bar()),
@@ -1269,7 +1379,10 @@ impl AiChatView {
                             .name(placeholder.clone())
                             .test_id("ai-dont-allow-reason")
                             .action(AxAction::Click)
-                            .effects(&[Effect::None]),
+                            .effects(&[Effect::None])
+                            // Enter answers the agent's request (SPEC-0319 behaviour 56f).
+                            .takes(EDITING, KeyDoes::Effects(vec![Effect::None]))
+                            .takes(&["enter"], KeyDoes::Effects(vec![Effect::Trust])),
                     )
                     .child(self.dock.why_field.clone())
                     .when(empty, |d| {
@@ -1402,8 +1515,10 @@ impl AiChatView {
                                     "not yet active"
                                 }),
                             )
-                            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                                this.open_sign_in_page(url.clone(), cx)
+                            .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
+                                if by_pointer(e) {
+                                    this.open_sign_in_page(url.clone(), cx)
+                                }
                             })),
                     )
                     .child(
@@ -1526,8 +1641,10 @@ impl AiChatView {
                                 }),
                             )
                             .on_click(cx.listener(
-                                move |this, _: &gpui::ClickEvent, _, cx| {
-                                    this.sign_in(method.clone(), cx)
+                                move |this, e: &gpui::ClickEvent, _, cx| {
+                                    if by_pointer(e) {
+                                        this.sign_in(method.clone(), cx)
+                                    }
                                 },
                             )),
                         ),

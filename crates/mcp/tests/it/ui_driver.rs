@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use ferris_idea_core::Workspace;
 use ferris_idea_mcp::IdeServer;
-use ferris_idea_mcp::window::{UiCall, UiCallKind, Window};
+use ferris_idea_mcp::window::{PermissionAnswer, UiCall, UiCallKind, Window};
 use ferris_idea_uidriver::engine::{Engine, Keys};
 use ferris_idea_uidriver::trace::AuditFacts;
 use ferris_idea_uidriver::{
@@ -138,6 +138,9 @@ fn fixture(frame: u64) -> Tree {
     b.finish(frame)
 }
 
+/// The emergency stop counts for the whole process, so the tests that give one run one at a time.
+static STOPS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 struct FakeKeys;
 
 impl Keys for FakeKeys {
@@ -157,17 +160,22 @@ struct DriverWindow {
     calls: Mutex<Vec<(PathBuf, String)>>,
     delivered: Arc<Mutex<usize>>,
     asked: Mutex<usize>,
+    /// What the person answers to a question for a right; `None`: nobody answers.
+    answer: Mutex<Option<PermissionAnswer>>,
 }
 
 impl Window for DriverWindow {
     fn ask(
         &self,
         _request: ferris_idea_mcp::window::PermissionRequest,
-        reply: tokio::sync::oneshot::Sender<ferris_idea_mcp::window::PermissionAnswer>,
+        reply: tokio::sync::oneshot::Sender<PermissionAnswer>,
     ) {
-        // Nobody answers: the call is refused as not granted.
         *self.asked.lock().unwrap() += 1;
-        drop(reply);
+        match *self.answer.lock().unwrap() {
+            Some(answer) => drop(reply.send(answer)),
+            // Nobody answers: the call is refused as not granted.
+            None => drop(reply),
+        }
     }
     fn pending_work(
         &self,
@@ -279,11 +287,21 @@ async fn connect(
     grants: &[ferris_idea_core::Grant],
     window: Option<Arc<DriverWindow>>,
 ) -> (Client, PathBuf) {
+    connect_with(grants, window, true).await
+}
+
+/// Like [`connect`]; without `keeps` there is no grant file, so what the person allows holds for
+/// this session only.
+async fn connect_with(
+    grants: &[ferris_idea_core::Grant],
+    window: Option<Arc<DriverWindow>>,
+    keeps: bool,
+) -> (Client, PathBuf) {
     let root = temp_workspace();
     let (client_io, server_io) = tokio::io::duplex(256 * 1024);
     let permissions = ferris_idea_core::AgentPermissions {
         allow: grants.iter().copied().collect(),
-        file: Some(root.with_extension("agent-permissions.toml")),
+        file: keeps.then(|| root.with_extension("agent-permissions.toml")),
         problem: None,
     };
     let mut server = IdeServer::with_permissions(Workspace::open(&root).unwrap(), permissions)
@@ -351,6 +369,7 @@ fn log_of(root: &Path) -> String {
 /// hint, and the window is never asked; the stdio server answers `unavailable` too.
 #[tokio::test]
 async fn uisec1_off_by_default() {
+    let _one = STOPS.lock().await;
     let window = Arc::new(DriverWindow::default());
     let all = [
         ferris_idea_core::Grant::Ui,
@@ -565,6 +584,7 @@ async fn uisec6_and_13_no_secret_and_no_typed_text_leaves() {
 /// `unavailable`.
 #[tokio::test]
 async fn uisec10_stop_switches_driving_off() {
+    let _one = STOPS.lock().await;
     let window = Arc::new(DriverWindow::default());
     let (mut client, root) = connect(&[ferris_idea_core::Grant::Ui], Some(window.clone())).await;
     set_external(&root, true);
@@ -588,6 +608,30 @@ async fn uisec10_stop_switches_driving_off() {
     );
     assert!(e.starts_with("unavailable:"), "{e}");
     assert!(log_of(&root).contains("ui_driver_stop"));
+}
+
+/// UISEC-10: `ui` allowed for this session only is gone after the emergency stop: when the person
+/// switches driving on again, the same client is asked for anew and gets nothing unanswered.
+#[tokio::test]
+async fn uisec10_stop_withdraws_ui_of_this_session() {
+    let _one = STOPS.lock().await;
+    let window = Arc::new(DriverWindow::default());
+    *window.answer.lock().unwrap() = Some(PermissionAnswer::Always);
+    let (mut client, root) = connect_with(&[], Some(window.clone()), false).await;
+    set_external(&root, true);
+    let find = json!({"locator": "id=commit-button"});
+    ok(&client.call("ui_find", find.clone()).await);
+    ok(&client.call("ui_find", find.clone()).await);
+    assert_eq!(*window.asked.lock().unwrap(), 1, "allowed for the session");
+
+    ok(&client.call("ui_driver_stop", json!({})).await);
+    set_external(&root, true);
+    *window.answer.lock().unwrap() = None;
+    let served = window.calls.lock().unwrap().len();
+    let e = error(&client.call("ui_find", find).await);
+    assert!(e.starts_with("not_granted:"), "{e}");
+    assert_eq!(*window.asked.lock().unwrap(), 2, "asked again");
+    assert_eq!(window.calls.lock().unwrap().len(), served, "nothing served");
 }
 
 /// SPEC-0319 v7, UISEC-16 and UISEC-17 at the MCP server: a command passes the switch and the

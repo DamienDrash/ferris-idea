@@ -158,9 +158,13 @@ impl Helper {
     }
 
     /// The value of `credential.helper`: `!` and a shell command, every word quoted; Git appends
-    /// the action.
+    /// the action. Git for Windows runs it in its own shell, where a path has forward slashes.
     fn config_value(&self) -> String {
-        let words: Vec<String> = std::iter::once(self.program.to_string_lossy().into_owned())
+        let mut program = self.program.to_string_lossy().into_owned();
+        if cfg!(windows) {
+            program = program.replace('\\', "/");
+        }
+        let words: Vec<String> = std::iter::once(program)
             .chain(self.args.iter().cloned())
             .map(|w| format!("'{}'", w.replace('\'', r"'\''")))
             .collect();
@@ -242,19 +246,17 @@ fn same_token(a: &str, b: &str) -> bool {
             == 0
 }
 
-#[cfg(unix)]
-pub use unix::Session;
+pub use session::Session;
 
-#[cfg(unix)]
-mod unix {
-    use std::os::unix::fs::DirBuilderExt;
-    use std::os::unix::net::{UnixListener, UnixStream};
-    use std::sync::atomic::{AtomicBool, Ordering};
+mod session {
+    use std::ffi::{OsStr, OsString};
+    use std::sync::atomic::AtomicBool;
     use std::sync::{Arc, Mutex};
     use std::thread::JoinHandle;
     use std::time::Duration;
 
     use super::*;
+    use crate::channel::{self, Listener, Stream, random_hex};
 
     struct Shared {
         remote: Remote,
@@ -266,11 +268,11 @@ mod unix {
     }
 
     /// The credential of one Git command (`SPEC-0353` v4 behaviour 12c). Dropping it ends the
-    /// listener and removes the socket and its folder.
+    /// listener and removes the socket and its folder (a named pipe on Windows, behaviour 12h).
     pub struct Session {
         shared: Arc<Shared>,
         dir: PathBuf,
-        socket: PathBuf,
+        address: OsString,
         helper: Helper,
         thread: Option<JoinHandle<()>>,
     }
@@ -282,6 +284,7 @@ mod unix {
             value: Zeroizing<String>,
             helper: Helper,
         ) -> Result<Self, VaultError> {
+            channel::check_offered()?;
             if value.contains(['\r', '\n', '\0']) {
                 return Err(VaultError::Refused(
                     "the vault entry holds a line break and cannot go to Git; Git was not started"
@@ -289,13 +292,8 @@ mod unix {
                 ));
             }
             let io = |e: std::io::Error| VaultError::Io(e.to_string());
-            let dir = std::env::temp_dir().join(format!("ferris-idea-git-{}", random_hex(8)?));
-            std::fs::DirBuilder::new()
-                .mode(0o700)
-                .create(&dir)
-                .map_err(io)?;
-            let socket = dir.join("s");
-            let listener = match UnixListener::bind(&socket) {
+            let dir = channel::private_dir("git")?;
+            let (listener, address) = match Listener::bind(&dir) {
                 Ok(l) => l,
                 Err(e) => {
                     let _ = std::fs::remove_dir_all(&dir);
@@ -313,20 +311,13 @@ mod unix {
             let thread = std::thread::Builder::new()
                 .name("vault-git-credential".into())
                 .spawn(move || {
-                    for stream in listener.incoming() {
-                        if serving.stop.load(Ordering::SeqCst) {
-                            break;
-                        }
-                        if let Ok(stream) = stream {
-                            answer(&serving, stream);
-                        }
-                    }
+                    channel::serve(listener, &serving.stop, |stream| answer(&serving, stream));
                 })
                 .map_err(io)?;
             Ok(Self {
                 shared,
                 dir,
-                socket,
+                address,
                 helper,
                 thread: Some(thread),
             })
@@ -354,7 +345,7 @@ mod unix {
             vec![
                 (
                     SOCKET_ENV.to_owned(),
-                    self.socket.to_string_lossy().into_owned(),
+                    self.address.to_string_lossy().into_owned(),
                 ),
                 (TOKEN_ENV.to_owned(), self.shared.token.to_string()),
                 ("GIT_TRACE_REDACT".to_owned(), "1".to_owned()),
@@ -378,9 +369,7 @@ mod unix {
 
     impl Drop for Session {
         fn drop(&mut self) {
-            self.shared.stop.store(true, Ordering::SeqCst);
-            // Wakes the listener so it sees the stop.
-            let _ = UnixStream::connect(&self.socket);
+            channel::wake(&self.shared.stop, &self.address);
             if let Some(t) = self.thread.take() {
                 let _ = t.join();
             }
@@ -395,7 +384,7 @@ mod unix {
 
     /// Answers one connection: the value once, for the token and the remote only; anything else
     /// gets an empty answer.
-    fn answer(shared: &Shared, mut stream: UnixStream) {
+    fn answer(shared: &Shared, mut stream: Stream) {
         let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
         let request = parse_request(&read_message(&mut stream));
         let note = |why: String| {
@@ -437,15 +426,9 @@ mod unix {
         let _ = stream.write_all(reply.as_bytes());
     }
 
-    fn random_hex(bytes: usize) -> Result<String, VaultError> {
-        let mut buf = Zeroizing::new(vec![0u8; bytes]);
-        getrandom::fill(&mut buf).map_err(|e| VaultError::Io(format!("no random source: {e}")))?;
-        Ok(data_encoding::HEXLOWER.encode(&buf))
-    }
-
-    /// Sends `request` with `token` to the session at `socket` and returns its answer.
-    pub(super) fn ask(socket: &Path, token: &str, request: &str) -> std::io::Result<String> {
-        let mut stream = UnixStream::connect(socket)?;
+    /// Sends `request` with `token` to the session at `address` and returns its answer.
+    pub(super) fn ask(address: &OsStr, token: &str, request: &str) -> std::io::Result<String> {
+        let mut stream = channel::connect(address)?;
         stream.set_read_timeout(Some(Duration::from_secs(30)))?;
         let body: String = request
             .lines()
@@ -456,53 +439,6 @@ mod unix {
         let message = Zeroizing::new(format!("token={token}\n{body}\n"));
         stream.write_all(message.as_bytes())?;
         Ok(read_message(stream))
-    }
-}
-
-#[cfg(not(unix))]
-pub use other::Session;
-
-/// No local socket on this system yet: Git takes no vault credential here.
-#[cfg(not(unix))]
-mod other {
-    use super::*;
-
-    /// Never made on this system.
-    pub struct Session {
-        never: std::convert::Infallible,
-    }
-
-    impl Session {
-        /// Refused: Windows has no local socket for the helper yet.
-        pub fn start(
-            _remote: Remote,
-            _value: Zeroizing<String>,
-            _helper: Helper,
-        ) -> Result<Self, VaultError> {
-            Err(VaultError::Refused(
-                "Git credentials from the vault are not available on this system yet".into(),
-            ))
-        }
-
-        /// Never called.
-        pub fn config(&self) -> Vec<String> {
-            match self.never {}
-        }
-
-        /// Never called.
-        pub fn env(&self) -> Vec<(String, String)> {
-            match self.never {}
-        }
-
-        /// Never called.
-        pub fn dir(&self) -> &Path {
-            match self.never {}
-        }
-
-        /// Never called.
-        pub fn outcome(&self) -> Outcome {
-            match self.never {}
-        }
     }
 }
 
@@ -522,31 +458,22 @@ pub fn helper_main(args: &[String], input: impl Read, mut output: impl Write) ->
         );
         return 0;
     };
-    #[cfg(unix)]
-    {
-        match unix::ask(Path::new(&socket), &token, &request) {
-            Ok(answer) => {
-                let answer = Zeroizing::new(answer);
-                if output.write_all(answer.as_bytes()).is_err() {
-                    return 1;
-                }
-                0
+    match session::ask(&socket, &token, &request) {
+        Ok(answer) => {
+            let answer = Zeroizing::new(answer);
+            if output.write_all(answer.as_bytes()).is_err() {
+                return 1;
             }
-            Err(e) => {
-                eprintln!("ferris-idea vault git-credential: the session is gone ({e})");
-                0
-            }
+            0
         }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (socket, token, &mut output);
-        eprintln!("ferris-idea vault git-credential: not available on this system yet");
-        1
+        Err(e) => {
+            eprintln!("ferris-idea vault git-credential: the session is gone ({e})");
+            0
+        }
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -555,7 +482,7 @@ mod tests {
         ["fixture", "value", &std::process::id().to_string()].join("-")
     }
 
-    fn session(remote: &str) -> Session {
+    fn session_for(remote: &str) -> Session {
         Session::start(
             Remote::from_url(remote).unwrap(),
             Zeroizing::new(value()),
@@ -594,14 +521,14 @@ mod tests {
     /// session.
     #[test]
     fn the_session_answers_once_for_its_token_and_remote() {
-        let s = session("http://127.0.0.1:8123/r.git");
-        let socket = PathBuf::from(env_of(&s, SOCKET_ENV));
+        let s = session_for("http://127.0.0.1:8123/r.git");
+        let socket = std::ffi::OsString::from(env_of(&s, SOCKET_ENV));
         let token = env_of(&s, TOKEN_ENV);
         let config = s.config().join(" ");
         assert!(config.contains("credential.helper= ") && config.contains("http.proxy="));
         assert!(!config.contains(&value()) && !format!("{:?}", s.env()).contains(&value()));
         let ask = |token: &str, host: &str| {
-            unix::ask(&socket, token, &format!("protocol=http\nhost={host}\n\n")).unwrap()
+            session::ask(&socket, token, &format!("protocol=http\nhost={host}\n\n")).unwrap()
         };
         assert_eq!(ask("0000", "127.0.0.1:8123"), "\n");
         assert!(matches!(s.outcome(), Outcome::Refused(w) if w.contains("wrong token")));

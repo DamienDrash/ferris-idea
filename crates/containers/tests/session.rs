@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use ferris_idea_containers::DockerHost;
 use ferris_idea_containers::devcontainer::private::{Network, Private};
-use ferris_idea_containers::devcontainer::session::{BACKEND, Backend, Inner};
+use ferris_idea_containers::devcontainer::session::{BACKEND, Backend, Ended, Inner, ended};
 use ferris_idea_containers::devcontainer::up::{Isolation, Started, UpError, up};
 use ferris_idea_containers::devcontainer::{PIDS_LIMIT, plan};
 use ferris_idea_containers::fake::FakeEngine;
@@ -189,6 +189,7 @@ fn a_wrong_answer_about_the_session_ends_the_start() {
         ("the size was left out", "another MemorySwap"),
         ("the backend is writable", "another mount at"),
         ("the engine's socket is mounted", "which nobody planned"),
+        ("a volume of somebody else is mounted", "which has a name"),
         ("no limit holds", "does not enforce the limit of its memory"),
         (
             "the processes are not limited",
@@ -229,8 +230,10 @@ fn a_wrong_answer_about_the_session_ends_the_start() {
     s.engine.misbehave("no limit holds");
     assert!(start(&s, "", common::inner()).is_err());
     assert_eq!(s.engine.secrets().len(), before);
-    s.engine.misbehave("");
-    start(&s, "", common::inner()).unwrap();
+    for fault in ["", "the image has a volume of its own"] {
+        s.engine.misbehave(fault);
+        start(&s, "", common::inner()).unwrap();
+    }
 }
 
 /// AK-20: what is refused before any request that makes something.
@@ -265,6 +268,22 @@ fn a_session_that_cannot_hold_is_refused_before_anything_is_made() {
         let more = format!(r#", "mounts": ["source=c,target={at},type=volume"]"#);
         refused(&more, common::inner(), "home folder");
     }
+    // SPEC-0386 behaviour 53: any project could name the volume of another one, or of another application.
+    for mount in [
+        r#""type=volume,source=other-app-data,target=/other""#,
+        r#"{"type": "volume", "source": "other-app-data", "target": "/other"}"#,
+        r#""type=volume,source=other-app-data,target=/other,readonly""#,
+    ] {
+        let more = format!(r#", "mounts": [{mount}]"#);
+        refused(
+            &more,
+            common::inner(),
+            "the volume other-app-data at /other",
+        );
+    }
+    let whole = r#", "workspaceMount": "source=other-app-data,target=/w,type=volume",
+        "workspaceFolder": "/w""#;
+    refused(whole, common::inner(), "must bind a folder of the project");
     let part = r#", "workspaceMount": "source=${localWorkspaceFolder}/.devcontainer,target=/w,type=bind",
         "workspaceFolder": "/w""#;
     refused(part, common::inner(), "project folder the server opens");
@@ -344,4 +363,30 @@ fn a_changed_backend_file_starts_nothing() {
     assert!(e.contains("was changed"), "{e}");
     assert_eq!(s.engine.created().len(), made, "nothing was made");
     std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// Behaviours 70 and 71: how a container ended is its own, with code, reason and time by the engine's
+/// word; the gateway beside it did not end, and nothing of the end is said while it runs again.
+#[test]
+fn an_end_is_reported_for_its_container_with_code_reason_and_time() {
+    let s = setup("end");
+    let started = start(&s, "", common::inner()).unwrap();
+    let host = DockerHost::Unix(s.engine.socket.clone());
+    let end = |of: &str| ended(&host, of).unwrap();
+    let running = s.engine.running_made();
+    let gateway = running.iter().find(|n| **n != started.name).unwrap();
+    assert!(end(&started.container).is_none() && end(gateway).is_none());
+
+    s.engine.workspaces_end("2026-12-22T10:00:00Z", true);
+    let Ended { why, at } = end(&started.container).unwrap();
+    assert!(why.contains("out of memory"), "{why}");
+    assert_eq!(at, "2026-12-22T10:00:00Z");
+    assert!(end(gateway).is_none());
+
+    s.engine.outside_set(&started.name, true);
+    assert!(end(&started.container).is_none());
+    s.engine.workspaces_end("2026-12-22T11:00:00Z", false);
+    let Ended { why, at } = end(&started.container).unwrap();
+    assert!(why.contains("exit code 0"), "{why}");
+    assert_eq!(at, "2026-12-22T11:00:00Z");
 }

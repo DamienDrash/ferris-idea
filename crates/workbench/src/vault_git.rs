@@ -40,6 +40,15 @@ impl VaultTarget {
 /// The question's buttons, in the order of [`answer_of`]: Deny first, the default and safe one.
 pub(crate) const ANSWERS: [&str; 3] = ["Deny", "Allow Once", "Allow for This Session"];
 
+/// The question's buttons: Deny is the named safe answer, so it holds the keyboard focus and Space
+/// never lets the vault's token go (`SPEC-0281` v3 behaviour 8).
+pub(crate) fn question_buttons() -> Vec<gpui::PromptButton> {
+    let [deny, grants @ ..] = ANSWERS;
+    std::iter::once(gpui::PromptButton::safe(deny))
+        .chain(grants.map(gpui::PromptButton::new))
+        .collect()
+}
+
 /// The answer of button `index`; closing the question without one denies.
 pub(crate) fn answer_of(index: Option<usize>) -> CredentialAnswer {
     match index {
@@ -57,10 +66,16 @@ pub(crate) fn question(offer: &CredentialOffer, action: &str) -> (String, String
             offer.name
         ),
         format!(
-            "Ferris IDEA gives its value to this one Git command for {} only: a password once through its credential helper, an SSH key through a private agent that signs once. Your own credential helpers and SSH agent are not asked during this command. Deny runs {action} without it.",
+            "Ferris IDEA gives its value to this one Git command for {} only: a password once through its credential helper, an SSH key through a private agent that signs once. Key files your SSH settings name for the host may be tried after it. Your own credential helpers and SSH agent are not asked during this command. Deny runs {action} without it.",
             offer.destination
         ),
     )
+}
+
+/// The note for an entry that fits but cannot be used here, instead of the question.
+fn refusal(offer: &CredentialOffer) -> Option<String> {
+    let why = offer.refused.as_ref()?;
+    Some(format!("vault not used: {why}"))
 }
 
 /// The credential of the Git action `action` of the project `root` towards `target`, after the
@@ -86,22 +101,15 @@ pub(crate) async fn lease(
     let Some(offer) = offer else {
         return (None, None);
     };
+    if let Some(note) = refusal(&offer) {
+        return (None, Some(note));
+    }
     let answer = if offer.ask {
         let (message, detail) = question(&offer, &action);
         let shown = cx.update(|cx| {
             let target =
                 crate::project_windows::project_window(&root, cx).or_else(|| cx.active_window())?;
-            let buttons: Vec<gpui::PromptButton> = ANSWERS
-                .iter()
-                .enumerate()
-                .map(|(i, label)| {
-                    if i == 0 {
-                        gpui::PromptButton::safe(*label)
-                    } else {
-                        gpui::PromptButton::new(*label)
-                    }
-                })
-                .collect();
+            let buttons = question_buttons();
             target
                 .update(cx, |_, window, cx| {
                     window.activate_window();
@@ -116,9 +124,9 @@ pub(crate) async fn lease(
                 .ok()
         });
         match shown {
-            Ok(Some(prompt)) => answer_of(prompt.await.ok()),
+            Some(prompt) => answer_of(prompt.await.ok()),
             // Nobody can be asked: Git runs without the vault, and nothing is recorded as denied.
-            _ => return (None, None),
+            None => return (None, None),
         }
     } else {
         CredentialAnswer::Once
@@ -150,6 +158,22 @@ pub(crate) fn with_note(
 mod tests {
     use super::*;
 
+    /// `SPEC-0281` v3 behaviour 8, AK-7: the focused answer, the one Space gives, denies; the two
+    /// answers that let the token go are neither focused nor named safe.
+    #[test]
+    fn the_vault_question_focuses_deny() {
+        let buttons = question_buttons();
+        assert_eq!(buttons.len(), ANSWERS.len());
+        let focused = gpui::prompt_focused_answer(&buttons);
+        assert_eq!(answer_of(focused), CredentialAnswer::Deny);
+        assert_eq!(focused, Some(0));
+        assert!(
+            buttons[1..]
+                .iter()
+                .all(|b| !b.is_safe() && !matches!(b, gpui::PromptButton::Cancel(_)))
+        );
+    }
+
     /// SPEC-0353 v6 behaviour 12e: the question names the entry, the action and the remote,
     /// never a value; Deny is first and closing the question denies.
     #[test]
@@ -160,7 +184,9 @@ mod tests {
             url: "https://git.example.test/a.git".into(),
             destination: "git.example.test:443".into(),
             ask: true,
+            refused: None,
         };
+        assert_eq!(refusal(&offer), None);
         let (message, detail) = question(&offer, "Push");
         assert_eq!(
             message,
@@ -178,6 +204,16 @@ mod tests {
         assert_eq!(
             with_note("Pushed".into(), None, Some("vault not used: x".into())),
             "Pushed · vault not used: x"
+        );
+        // SPEC-0353 v13 behaviour 12h: no question for a use that cannot happen, its reason instead.
+        let cannot = CredentialOffer {
+            ask: false,
+            refused: Some("install a newer client".into()),
+            ..offer
+        };
+        assert_eq!(
+            refusal(&cannot).as_deref(),
+            Some("vault not used: install a newer client")
         );
     }
 }

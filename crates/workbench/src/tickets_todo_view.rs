@@ -192,7 +192,7 @@ impl TicketsToolView {
                             )
                             .on_click(cx.listener(
                                 move |this, _: &gpui::ClickEvent, window, cx| {
-                                    window.focus(&this.focus);
+                                    window.focus(&this.focus, cx);
                                     this.tick_todo(&tick_id, cx);
                                 },
                             )),

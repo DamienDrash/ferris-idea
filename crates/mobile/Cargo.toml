@@ -25,6 +25,8 @@ required-features = ["bindgen"]
 # Highlighting with the desktop's tree-sitter highlighter and the scheme keys of its captures
 # (SPEC-0382 behaviour 11): the same grammars and queries as the desktop, offline.
 ferris-idea-languages.workspace = true
+# Git over HTTPS offers the hybrid post-quantum key exchange first (SPEC-0326 behaviour 89).
+ferris-idea-hybrid-kx.workspace = true
 ferris-idea-pairing.workspace = true
 ferris-idea-session.workspace = true
 ferris-idea-ui.workspace = true
@@ -42,9 +44,20 @@ regex = "1"
 thiserror.workspace = true
 uniffi = "0.33"
 zeroize = "1"
+# Git over HTTPS in the local mode (SPEC-0326 v15 behaviours 87 to 97), all in the tree already
+# with these versions. gix is Rust only (MIT or Apache-2.0) and used without its transports, its
+# status and its filters, so no program a repository's configuration names can start; gix-pack
+# checks and indexes a received pack while it streams, with a limit for one object. rustls carries
+# the connection, and the platform decides about the certificate (behaviour 89), so no list of
+# roots comes along.
+gix = { version = "0.90", default-features = false, features = ["excludes", "revision", "sha1"] }
+gix-pack = { version = "0.77", default-features = false, features = ["sha1", "streaming-input"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
 [dev-dependencies]
 tempfile = "3"
+# The certificates of the local HTTPS server the Git tests talk to.
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
 
 # The host functions for tests/work.rs; not built for the Android test program.
 [target.'cfg(not(target_os = "android"))'.dev-dependencies]

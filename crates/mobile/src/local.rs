@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::history::{HistoryEntry, HistoryReason, LocalHistory};
 use crate::local_editor::LocalEditor;
+use crate::local_git::is_git_folder;
 use crate::local_ops::same_char;
 use crate::{
     EntryKind, MAX_FILE_BYTES, MobileError, RemoteEntry, RemoteFile, SearchFile, SearchMatch,
@@ -104,7 +105,14 @@ impl LocalProject {
         let mut full = self.root.clone();
         for c in Path::new(path).components() {
             match c {
-                Component::Normal(part) => full.push(part),
+                Component::Normal(part) => {
+                    if part.to_str().is_some_and(is_git_folder) {
+                        return Err(refused(
+                            "Git's own files are left alone; use the Git functions",
+                        ));
+                    }
+                    full.push(part);
+                }
                 Component::CurDir => {}
                 _ => return Err(refused("only paths inside the project are allowed")),
             }
@@ -170,6 +178,9 @@ impl LocalProject {
                 EntryKind::File
             };
             let name = item.file_name().to_string_lossy().into_owned();
+            if name.eq_ignore_ascii_case(".git") {
+                continue;
+            }
             let path = if base.is_empty() {
                 name.clone()
             } else {

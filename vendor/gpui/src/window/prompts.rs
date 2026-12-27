@@ -49,7 +49,7 @@ impl PromptHandle {
             if let Some(sender) = sender.take() {
                 sender.send(e.0).ok();
                 window_handle
-                    .update(cx, |_, window, _cx| {
+                    .update(cx, |_, window, cx| {
                         // Ferris IDEA change: the focus goes where a view asked for it while the
                         // prompt was shown, else back to where it was before.
                         let asked = match window.prompt.take() {
@@ -60,11 +60,11 @@ impl PromptHandle {
                             }
                         };
                         match asked {
-                            Some(Some(handle)) => window.focus(&handle),
-                            Some(None) => window.blur(),
+                            Some(Some(handle)) => window.focus(&handle, cx),
+                            Some(None) => window.blur(cx),
                             None => {
                                 if let Some(previous_focus) = &previous_focus {
-                                    window.focus(previous_focus);
+                                    window.focus(previous_focus, cx);
                                 }
                             }
                         }

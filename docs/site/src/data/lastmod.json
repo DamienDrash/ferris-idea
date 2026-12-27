@@ -1,0 +1,486 @@
+{
+ "CHANGELOG.md": {
+  "date": "2026-12-26",
+  "sha256": "27300d6f7ae91d864785cacce6306e1b1a1917c136f3af45bfb39962d013b5bf"
+ },
+ "docs/site/src/content/docs/ar/faq.mdx": {
+  "date": "2026-12-26",
+  "sha256": "f7d1339cc0fb02b054c14a4eff27000a0826a7670f1a03657c22703122d24768"
+ },
+ "docs/site/src/content/docs/ar/index.mdx": {
+  "date": "2026-12-26",
+  "sha256": "e3f9b7cc7f21d321efd9f60c38242c87ea62d958d5c5f4dbec02c9e2cd40f063"
+ },
+ "docs/site/src/content/docs/ar/start/connect-an-agent.mdx": {
+  "date": "2026-12-26",
+  "sha256": "e2ba57bc6dbb4c8b4867ebecd566405968b6eecd961b9dc5e77e666f603f2526"
+ },
+ "docs/site/src/content/docs/ar/start/install.mdx": {
+  "date": "2026-12-26",
+  "sha256": "097a9ff676d8cee46bd7a4813630848fca8f5a078480841f14b3dc5a71329041"
+ },
+ "docs/site/src/content/docs/bg/faq.mdx": {
+  "date": "2026-12-26",
+  "sha256": "601dc71beb492da3b716b23ae05da4ce61f8d6941ca29a0056669dc461813687"
+ },
+ "docs/site/src/content/docs/bg/index.mdx": {
+  "date": "2026-12-26",
+  "sha256": "5a3b898af7e7212c37a946045fb812f57b7480f852136338acb9830041e7367e"
+ },
+ "docs/site/src/content/docs/bg/start/connect-an-agent.mdx": {
+  "date": "2026-12-26",
+  "sha256": "f2e1e0222784df89798168c26280952295362f3289ec63ec8726dd4f1f0109c5"
+ },
+ "docs/site/src/content/docs/bg/start/install.mdx": {
+  "date": "2026-12-26",
+  "sha256": "d4198aace0d9ee20a494f3b79e2b54f4848b384c12cb72bacbaad8fe46ae7166"
+ },
+ "docs/site/src/content/docs/de/faq.mdx": {
+  "date": "2026-12-26",
+  "sha256": "d8ca07f6003f09fd38797ab47f513bfc1f68fc156531064b8c0525661aa2e04a"
+ },
+ "docs/site/src/content/docs/de/index.mdx": {
+  "date": "2026-12-26",
+  "sha256": "8085bfda4b4762a8f08bfbe5138234098cb58734c91ca0809657de2e17121d1e"
+ },
+ "docs/site/src/content/docs/de/start/connect-an-agent.mdx": {
+  "date": "2026-12-26",
+  "sha256": "d4b7872426479d66c2bea338513a51bfa989e1b02f968acce96a124c035cb84e"
+ },
+ "docs/site/src/content/docs/de/start/install.mdx": {
+  "date": "2026-12-26",
+  "sha256": "7bce6bcb0e05455238d955e3b77c09ed860621ce47b3222726c1034b7c0cf8fc"
+ },
+ "docs/site/src/content/docs/es/faq.mdx": {
+  "date": "2026-12-26",
+  "sha256": "687fd97dc4ecf1fe35aacb24b42da95657de37b0f0267f0906c4f1553e739698"
+ },
+ "docs/site/src/content/docs/es/index.mdx": {
+  "date": "2026-12-26",
+  "sha256": "44ca1b6896a4d205e978e84b18abc0b3c4513c8aff395a476dc9cd675642fedf"
+ },
+ "docs/site/src/content/docs/es/start/connect-an-agent.mdx": {
+  "date": "2026-12-26",
+  "sha256": "f6cdf22c18ec1160ee531797aae0d316a6404a9ada7a769c745917ea5c796c9e"
+ },
+ "docs/site/src/content/docs/es/start/install.mdx": {
+  "date": "2026-12-26",
+  "sha256": "31d7fb61c6c3e680511d17232a91af10aff04f35c35fba765566176769ce3ebb"
+ },
+ "docs/site/src/content/docs/explanation/agent-calls.mdx": {
+  "date": "2026-12-26",
+  "sha256": "d8416482c6b9eb0c39efd9cc42f6c65d66c4c3c776cbf72f5f171bc48c3725a0"
+ },
+ "docs/site/src/content/docs/explanation/ai-providers.mdx": {
+  "date": "2026-12-03",
+  "sha256": "1a7f1bd20f76f33a1a8da86dae863b609248e43bd2b3316b10c29438e31d06d5"
+ },
+ "docs/site/src/content/docs/explanation/architecture.mdx": {
+  "date": "2026-12-03",
+  "sha256": "4489a2ede131fcf487ecfee92b268e0ddd926ab90df771a7705f1bbd51ebc01f"
+ },
+ "docs/site/src/content/docs/explanation/comparison.mdx": {
+  "date": "2026-12-26",
+  "sha256": "dc019b3a14592c40e081eedd6a101f8e1c75d1bb532fcbe14d489cdcfaf9504a"
+ },
+ "docs/site/src/content/docs/explanation/other-ides.mdx": {
+  "date": "2026-12-26",
+  "sha256": "e5b73072bbc35ad8d67911aa642aa03df848e18f2afc0ccc77758dc3c1cec4b7"
+ },
+ "docs/site/src/content/docs/explanation/privacy.mdx": {
+  "date": "2026-12-26",
+  "sha256": "679cab95e902bdfb1d7d8d25874aa0aaa15f514b54e25810614f35bbc5762621"
+ },
+ "docs/site/src/content/docs/explanation/remote-model.mdx": {
+  "date": "2026-12-03",
+  "sha256": "920843dad4818195beb752f231615356a5421bf1718787c9f838c2b7867799df"
+ },
+ "docs/site/src/content/docs/explanation/security-and-privacy.mdx": {
+  "date": "2026-12-03",
+  "sha256": "8c56ce9d1c6e8a5c278c67f5300f8f2d7a348637047a34eefd9890b4f4ba1eb2"
+ },
+ "docs/site/src/content/docs/faq.mdx": {
+  "date": "2026-12-26",
+  "sha256": "7dd723189631cbc3b340446b88e2d28b7692c94d4c6f0ea02d6490556e2fb13b"
+ },
+ "docs/site/src/content/docs/fr/faq.mdx": {
+  "date": "2026-12-26",
+  "sha256": "3c291feeb8e8fdce6ce724859b10e05aafd1e93f01367c63e0e95ca9a83e27d4"
+ },
+ "docs/site/src/content/docs/fr/index.mdx": {
+  "date": "2026-12-26",
+  "sha256": "37f9a2e46d94c65029081c15da8ce480f0512a970c7a179e2238399235e00c62"
+ },
+ "docs/site/src/content/docs/fr/start/connect-an-agent.mdx": {
+  "date": "2026-12-26",
+  "sha256": "9c0ba28daa9e4b31dc323eaea49bb8dba0cc415cfa7e884657d1c032dc63ba21"
+ },
+ "docs/site/src/content/docs/fr/start/install.mdx": {
+  "date": "2026-12-26",
+  "sha256": "1a654c69daaa7d9af6e64cfad3f52ecbb4140d1bf89c81e1544cd22b9b99c1fa"
+ },
+ "docs/site/src/content/docs/guides/ai/agents.mdx": {
+  "date": "2026-12-03",
+  "sha256": "4be08fb55615159bf082d88e842aa79b0ca6ea88f2881b9bf86dce137967c2ad"
+ },
+ "docs/site/src/content/docs/guides/ai/ai-chat.mdx": {
+  "date": "2026-12-03",
+  "sha256": "bd592c39686e34aca4fc2055670759778e93607715934711649ef5c60b7192a6"
+ },
+ "docs/site/src/content/docs/guides/ai/mcp-server.mdx": {
+  "date": "2026-12-26",
+  "sha256": "c648e11609ac23d2b608c1ad2d2479420845281eb213d2e9f055c7b04161d935"
+ },
+ "docs/site/src/content/docs/guides/ai/rights.mdx": {
+  "date": "2026-12-03",
+  "sha256": "b07192203ce8f3116debdc6e3803c80c58c86ad8b85b1d7f5b352b5bf4b8b5cc"
+ },
+ "docs/site/src/content/docs/guides/databases/agents.mdx": {
+  "date": "2026-12-26",
+  "sha256": "c917578859584f35e25796ad4efd624ee09e52f9b04de4ee497fdb27c195fe19"
+ },
+ "docs/site/src/content/docs/guides/databases/compare-and-plan.mdx": {
+  "date": "2026-12-26",
+  "sha256": "1cc8e88d6444d6e1c059cd489c28d689cc7bd8216e8fbb3959749d1932a003a2"
+ },
+ "docs/site/src/content/docs/guides/databases/connect.mdx": {
+  "date": "2026-12-26",
+  "sha256": "bf8233f24e454ea4af62fbe2b3a3b982b20d498627a9daa4ace4a9d612052e90"
+ },
+ "docs/site/src/content/docs/guides/databases/er-diagram.mdx": {
+  "date": "2026-12-26",
+  "sha256": "10aa3f6e843a224bb07b238e02ba163fc984b0f6f61d7ae6827e419e64857f35"
+ },
+ "docs/site/src/content/docs/guides/databases/export.mdx": {
+  "date": "2026-12-26",
+  "sha256": "5044797e254a649cfc007e0d171fdb9f10c6078c1189f89528d0ac50f50d6b84"
+ },
+ "docs/site/src/content/docs/guides/databases/query-and-edit.mdx": {
+  "date": "2026-12-26",
+  "sha256": "500207c3c1f1d53471afe044c3ec4d1a07e624f067325a65664422a97576a17b"
+ },
+ "docs/site/src/content/docs/guides/databases/schema.mdx": {
+  "date": "2026-12-26",
+  "sha256": "bc8943341c69d00d14c9732c99094d9a14c840b05c10d728c654a28391dad363"
+ },
+ "docs/site/src/content/docs/guides/databases/sql-client.mdx": {
+  "date": "2026-12-26",
+  "sha256": "c88f6c838f7ce01cc594a5cf037fafb889212e520c3c48464ad77a541910effd"
+ },
+ "docs/site/src/content/docs/guides/databases/systems.mdx": {
+  "date": "2026-12-26",
+  "sha256": "30ed86538d1f6b9826826b777d3b6dab9de50786c187e0003cf455bc933fad8a"
+ },
+ "docs/site/src/content/docs/guides/databases/write-sql.mdx": {
+  "date": "2026-12-26",
+  "sha256": "c2365822b70f653d5861d2cb43d92d35430c0386477740ca2daec7cd8dcb280f"
+ },
+ "docs/site/src/content/docs/guides/http/endpoints.mdx": {
+  "date": "2026-12-26",
+  "sha256": "91eda943caa756d5fd3a44e9488fd72f0ffb23af3560de6dd9d7ca03ebbf01be"
+ },
+ "docs/site/src/content/docs/guides/http/environments.mdx": {
+  "date": "2026-12-26",
+  "sha256": "c810c2a13e33c60bd79a916be3aa18a24c162154d8df17481de99e976f964bdc"
+ },
+ "docs/site/src/content/docs/guides/http/http-client.mdx": {
+  "date": "2026-12-26",
+  "sha256": "0131535af44fc5ef0e40b9159d8f86f28ed13105269d3a75c840cb574816edc5"
+ },
+ "docs/site/src/content/docs/guides/http/scripts.mdx": {
+  "date": "2026-12-26",
+  "sha256": "c7824acf274a01e72b07c87de2cebc182444d3b5ed35298e155de2f1596592ae"
+ },
+ "docs/site/src/content/docs/guides/languages/go.mdx": {
+  "date": "2026-12-26",
+  "sha256": "7c02b78d55f1eada35db76de99ddfc0e1335497eca05976aa1c8a8d4a793b15d"
+ },
+ "docs/site/src/content/docs/guides/languages/java-kotlin.mdx": {
+  "date": "2026-12-26",
+  "sha256": "cb86bae976df2882425b369da395f3538bcee24c999b31262dbba5ba889e837a"
+ },
+ "docs/site/src/content/docs/guides/languages/javascript-typescript.mdx": {
+  "date": "2026-12-26",
+  "sha256": "fe9f1eb76f495a39c2938c04204edcfc16a042c9ea7466f0bfc1d7191afd0503"
+ },
+ "docs/site/src/content/docs/guides/languages/more-languages.mdx": {
+  "date": "2026-12-26",
+  "sha256": "ff1bf89e90d66b5f6eaaa580e292b5b1b33058da1a12214cf91d438b14e3d9e8"
+ },
+ "docs/site/src/content/docs/guides/languages/overview.mdx": {
+  "date": "2026-12-26",
+  "sha256": "c36bf9c952fc2a62d9335a6f77061e531c4f21e6ef9146aac22c7ca96657051c"
+ },
+ "docs/site/src/content/docs/guides/languages/python.mdx": {
+  "date": "2026-12-26",
+  "sha256": "b5a00d335fdc7f8a140979b7f37b50ba0bf451539839d4b7b0de5859095ca51d"
+ },
+ "docs/site/src/content/docs/guides/languages/rust.mdx": {
+  "date": "2026-12-26",
+  "sha256": "6b61aadb362a5825fea49155c70d424bccb37066dae5e4fb4c1b04b8fd6cb139"
+ },
+ "docs/site/src/content/docs/guides/planning/boards.mdx": {
+  "date": "2026-12-26",
+  "sha256": "3c5a226eeec148da613dd55afb4da3e249240760bb451cfd2a782a176fc31502"
+ },
+ "docs/site/src/content/docs/guides/planning/cockpit.mdx": {
+  "date": "2026-12-03",
+  "sha256": "deea2e7b14ea90841c4b4f37a71a7eca45ebb36530af307e34a5dec0ebfa739c"
+ },
+ "docs/site/src/content/docs/guides/planning/tickets.mdx": {
+  "date": "2026-12-03",
+  "sha256": "a94404ab14ab771f4dd37de68b89f160b0bb8dcaabbe661452b2714d7fccfade"
+ },
+ "docs/site/src/content/docs/guides/plugins/plugins.mdx": {
+  "date": "2026-12-26",
+  "sha256": "bc061d92e86db7d23f4c8b5239814fbb1b96813160f5149ba5d4cc4d4810e53f"
+ },
+ "docs/site/src/content/docs/guides/plugins/write-a-plugin.mdx": {
+  "date": "2026-12-26",
+  "sha256": "7e5acd752a0f4b564abf539927609b8dce83afad3ec87f3dc0c4ac28fe8c9531"
+ },
+ "docs/site/src/content/docs/guides/profiling/profile.mdx": {
+  "date": "2026-12-26",
+  "sha256": "99ff1adff4d86be878655f40a3a2064453ba91d2e7ff0072ff1ce48db78a8c89"
+ },
+ "docs/site/src/content/docs/guides/project/bookmarks-and-todo.mdx": {
+  "date": "2026-12-26",
+  "sha256": "9cb5edba0aa5620bad050c58bdf3000d954b4e181aeb7ae529ac24e71393245d"
+ },
+ "docs/site/src/content/docs/guides/project/code-completion.mdx": {
+  "date": "2026-12-26",
+  "sha256": "123e8b7d46a0872889a3ec2aed51f03d4c680182e162a0bcef65d67ea6e9f527"
+ },
+ "docs/site/src/content/docs/guides/project/edit-and-refactor.mdx": {
+  "date": "2026-12-26",
+  "sha256": "4e63b48589647e7ac0bb4f92333fbc215c0e980348f04a0318cc71eafc75d3d5"
+ },
+ "docs/site/src/content/docs/guides/project/edit-code.mdx": {
+  "date": "2026-12-26",
+  "sha256": "44b62e4c6915896df241d84848221916ebc1508ed18e3b5a72e35ab5210c61ca"
+ },
+ "docs/site/src/content/docs/guides/project/files-and-structure.mdx": {
+  "date": "2026-12-26",
+  "sha256": "88de9d08e8a1507605424d40e01092194558ad2602d33cc26ce7416979645091"
+ },
+ "docs/site/src/content/docs/guides/project/find-and-replace.mdx": {
+  "date": "2026-12-26",
+  "sha256": "12913d78abd7831e9c21c312da4a7c92aef7bfd854ce7ae19c6cd9e6479e4f47"
+ },
+ "docs/site/src/content/docs/guides/project/inspections.mdx": {
+  "date": "2026-12-26",
+  "sha256": "46458067b2ec5d01923c02f93a30642a989f2d58894affa12e1150f3606ae9d8"
+ },
+ "docs/site/src/content/docs/guides/project/local-history.mdx": {
+  "date": "2026-12-26",
+  "sha256": "94d11d36f346501e7e65283c818bee2fa84209efdebac254ce398792f4174f37"
+ },
+ "docs/site/src/content/docs/guides/project/navigate-and-search.mdx": {
+  "date": "2026-12-26",
+  "sha256": "97524234b3cfaf1868f00bff75db68173e0191ec5612ec785094121a1a041ec7"
+ },
+ "docs/site/src/content/docs/guides/remote/containers.mdx": {
+  "date": "2026-12-26",
+  "sha256": "b1a463779fd845257af67377f781086aebcb25ba5d0f8dfaec8a8199dda4b529"
+ },
+ "docs/site/src/content/docs/guides/remote/debug-and-ports.mdx": {
+  "date": "2026-12-26",
+  "sha256": "58e1dff42c9c2563cd22a89bfa399478065e8469a89d475eee61a7ab21fb6100"
+ },
+ "docs/site/src/content/docs/guides/remote/pair-a-host.mdx": {
+  "date": "2026-12-26",
+  "sha256": "f1dac66aa5b398604506a808660a06b602bfad8270ff97e5ce382e8a0f0a536b"
+ },
+ "docs/site/src/content/docs/guides/remote/security.mdx": {
+  "date": "2026-12-26",
+  "sha256": "3c5143e3406b8793c94d8ec3f26b47f89acaac58812712af67d1a4a75b32926d"
+ },
+ "docs/site/src/content/docs/guides/remote/self-host.mdx": {
+  "date": "2026-12-26",
+  "sha256": "b4228d73c091b78e4ba097f4646cf77dc9c7a653e850e660af134400e0d22875"
+ },
+ "docs/site/src/content/docs/guides/remote/ssh.mdx": {
+  "date": "2026-12-26",
+  "sha256": "661eb9287e976e4db443da142b48560807e14ea15b35be4a21b8906eece66748"
+ },
+ "docs/site/src/content/docs/guides/remote/windows-and-wsl.mdx": {
+  "date": "2026-12-26",
+  "sha256": "d310298ed94f66d14f4c6bf04cbc016e9e455f7dc43e228a00aa7af177b83362"
+ },
+ "docs/site/src/content/docs/guides/run-debug/attach-and-hot-swap.mdx": {
+  "date": "2026-12-26",
+  "sha256": "d52bb959f6b84bc3efedff1212b1677c40695220c3cf3a3a3e79bc03d5343a1e"
+ },
+ "docs/site/src/content/docs/guides/run-debug/debug.mdx": {
+  "date": "2026-12-26",
+  "sha256": "22b27ba8b3de139b784a087faf66aff7ede6ade6a05a1c3010b0c88cba830a44"
+ },
+ "docs/site/src/content/docs/guides/run-debug/run-configurations.mdx": {
+  "date": "2026-12-26",
+  "sha256": "ca084f84d009929dda3f8a8ab25c056f2e4b685dda0ad12b761714b642d38cb7"
+ },
+ "docs/site/src/content/docs/guides/run-debug/tests.mdx": {
+  "date": "2026-12-26",
+  "sha256": "191fa7c18291af0f8f6cb877f00ed4a3ad4340aea64bd6102314db195aeb5acc"
+ },
+ "docs/site/src/content/docs/guides/settings/code-style.mdx": {
+  "date": "2026-12-26",
+  "sha256": "e0d6260067c31b99c24add5266198982286d2ac6a1c1a9bf1ade8ed4fb13bb38"
+ },
+ "docs/site/src/content/docs/guides/settings/import-from-other-ides.mdx": {
+  "date": "2026-12-26",
+  "sha256": "4565dc2aa3577e2eaa5528acb4d6ec2aa06135661bf4eb9e975c5f00a6d7323a"
+ },
+ "docs/site/src/content/docs/guides/settings/keymaps.mdx": {
+  "date": "2026-12-26",
+  "sha256": "7a08494082f1037750e62ad1498280f336d59bb9ec3337ae265a094bcb4e9cc5"
+ },
+ "docs/site/src/content/docs/guides/settings/settings.mdx": {
+  "date": "2026-12-26",
+  "sha256": "f6484ba20de403289d259bd597434732c01143a6170b25d1572937b4b793dc04"
+ },
+ "docs/site/src/content/docs/guides/settings/themes-and-fonts.mdx": {
+  "date": "2026-12-26",
+  "sha256": "5c8bb80fa842bcef35a42f3bdf8a3762d3d3d959f12e0e55b03aec20b76b299c"
+ },
+ "docs/site/src/content/docs/guides/team/share-a-project.mdx": {
+  "date": "2026-12-26",
+  "sha256": "7541f911e2b2c15a84ed5db076011144ac612df66b0c1afea5ebb6c234863a37"
+ },
+ "docs/site/src/content/docs/guides/team/work-together.mdx": {
+  "date": "2026-12-26",
+  "sha256": "31f96ab5ea816ca674eeef6e007ea0d7dc558edd418aa5c05d65b40ba6feb7bb"
+ },
+ "docs/site/src/content/docs/guides/terminal/terminal.mdx": {
+  "date": "2026-12-26",
+  "sha256": "866d19554242776bed6876b22c69f13b7e41329ce879600259cacec2ec29a1a5"
+ },
+ "docs/site/src/content/docs/guides/vcs/branches.mdx": {
+  "date": "2026-12-26",
+  "sha256": "2dbb0f67a51ac4bc38f6226464d3d3f1fb41f45265f4ef4e60ec0803bd00620b"
+ },
+ "docs/site/src/content/docs/guides/vcs/git.mdx": {
+  "date": "2026-12-26",
+  "sha256": "148b60f8ce078e9d59247a40c2baf2e82676d872ea712ff9e37490e0d7da8f96"
+ },
+ "docs/site/src/content/docs/guides/vcs/history.mdx": {
+  "date": "2026-12-26",
+  "sha256": "98e100c814d93ed40ec51069d9ee7e20f8d16a68eef268d2348733b87ca11668"
+ },
+ "docs/site/src/content/docs/guides/vcs/merge-and-rebase.mdx": {
+  "date": "2026-12-26",
+  "sha256": "f11ccf66e0ab1aa0936e02da5cfa5bd2f5c47867408c0d987000d004b21baac5"
+ },
+ "docs/site/src/content/docs/guides/vcs/remotes.mdx": {
+  "date": "2026-12-26",
+  "sha256": "f5341d93f216e0df72b55fe442c819858d307f7f5f81257864a818bd122696ac"
+ },
+ "docs/site/src/content/docs/index.mdx": {
+  "date": "2026-12-26",
+  "sha256": "4de4dad169092ad5392b4d2a70592e1eb418585bccb88e709e055797900b0b35"
+ },
+ "docs/site/src/content/docs/it/faq.mdx": {
+  "date": "2026-12-26",
+  "sha256": "e0ebac1751a37baad7f13452b83647f32c0d2f10f530ce25bc97e92a0c610747"
+ },
+ "docs/site/src/content/docs/it/index.mdx": {
+  "date": "2026-12-26",
+  "sha256": "d61ebf8fa403cf7df701c89d167cc8405b485e6582de3cb037d5b6cb942b01e5"
+ },
+ "docs/site/src/content/docs/it/start/connect-an-agent.mdx": {
+  "date": "2026-12-26",
+  "sha256": "51a01b71e727666821e5d4669c399d41f73d56001c9b224cc09d31e8fd14a3cc"
+ },
+ "docs/site/src/content/docs/it/start/install.mdx": {
+  "date": "2026-12-26",
+  "sha256": "390581d4966a4b685bdb5d92067d8b30c9f4f00d11b16f2e1a03a589a7b6e0b2"
+ },
+ "docs/site/src/content/docs/reference/cli.mdx": {
+  "date": "2026-12-26",
+  "sha256": "5775811f6366f2329556c56657341892d1464471e85c7942acb40572acf02085"
+ },
+ "docs/site/src/content/docs/reference/commands-and-sdk.mdx": {
+  "date": "2026-12-26",
+  "sha256": "f5ed21e5679d3d0fd46b1f9fee012cff8be86954328780fd84a9bb5c9351ed6e"
+ },
+ "docs/site/src/content/docs/reference/file-formats.mdx": {
+  "date": "2026-12-26",
+  "sha256": "ff692dfdb6cd112884af8f88e78630a24aa3b5476258a3b7381c618e6456e1d8"
+ },
+ "docs/site/src/content/docs/reference/keyboard-shortcuts.mdx": {
+  "date": "2026-12-26",
+  "sha256": "354830c4f689a023f5e6af63df6f5c010371190cbe9907f6488983fd3b638c92"
+ },
+ "docs/site/src/content/docs/reference/mcp-tools.mdx": {
+  "date": "2026-12-26",
+  "sha256": "87651427b520b75742326feedce930ee16c4ee5d2f8dc9a2ccb100c7884eccde"
+ },
+ "docs/site/src/content/docs/ru/faq.mdx": {
+  "date": "2026-12-26",
+  "sha256": "97dabe8c56cfdd1ed4131277d08d1bc5b11ab430c9eb59edac9155cbd4a86ebd"
+ },
+ "docs/site/src/content/docs/ru/index.mdx": {
+  "date": "2026-12-26",
+  "sha256": "d45735ccc53d5cbfcdccbb6164701f9f265099ce689e9479041d6b504799d7cb"
+ },
+ "docs/site/src/content/docs/ru/start/connect-an-agent.mdx": {
+  "date": "2026-12-26",
+  "sha256": "12969559b1524e65c6eacb6c1d1a3efb3776a40fd919fea6cdc20211c2511ea8"
+ },
+ "docs/site/src/content/docs/ru/start/install.mdx": {
+  "date": "2026-12-26",
+  "sha256": "1017b37c4f7702f1dabb22044a031a777eaba47283f35656d975a40fe2ca6744"
+ },
+ "docs/site/src/content/docs/start/connect-an-agent.mdx": {
+  "date": "2026-12-26",
+  "sha256": "ba6faada11ff72f87d260495fec40f9a9bece15cfc5a4a94e589dc086cf2b1c0"
+ },
+ "docs/site/src/content/docs/start/first-project.mdx": {
+  "date": "2026-12-26",
+  "sha256": "428b81f3b1b6ba4254c87df8604fb9c3416eebf3c7cfa25745d9bb60408631f9"
+ },
+ "docs/site/src/content/docs/start/install.mdx": {
+  "date": "2026-12-26",
+  "sha256": "7e2c9435eb64972c353fa8ce8426a3589da8cf4aab932fbf40b2a070ffa235b2"
+ },
+ "docs/site/src/content/docs/start/window-tour.mdx": {
+  "date": "2026-12-26",
+  "sha256": "9dd64b0eb54b0c0b466147300f745715cfd9823cfc6ef00b66923025ecc7ec2b"
+ },
+ "docs/site/src/content/docs/tr/faq.mdx": {
+  "date": "2026-12-26",
+  "sha256": "4cd9148bdc666e4eabefcbe41d7edf827edce54fc61f0d7c647a44d4920bc250"
+ },
+ "docs/site/src/content/docs/tr/index.mdx": {
+  "date": "2026-12-26",
+  "sha256": "33021f1cdef7227a4d05f430e8b4f68add2c1d02464ebfae8067034ba07e9540"
+ },
+ "docs/site/src/content/docs/tr/start/connect-an-agent.mdx": {
+  "date": "2026-12-26",
+  "sha256": "57a12084f9a95accaa19ecbc8b5b1b35a1d716c09fc824d9f5fd49ab5a0344c7"
+ },
+ "docs/site/src/content/docs/tr/start/install.mdx": {
+  "date": "2026-12-26",
+  "sha256": "0c42974e01f0d63c50d974efaa37813014aa330e41debd2cc9eb2bdc71455c7b"
+ },
+ "docs/site/src/content/docs/translate.mdx": {
+  "date": "2026-12-26",
+  "sha256": "8770df387221cad5090446d126522b9fcaa68bc3dc107ab07fff1f4ccd3ce348"
+ },
+ "docs/site/src/content/docs/zh-cn/faq.mdx": {
+  "date": "2026-12-26",
+  "sha256": "5208629207bb4bceb4ac35cd3d8b44e46ccaa85780a340f5adacd40d0c7ae7f1"
+ },
+ "docs/site/src/content/docs/zh-cn/index.mdx": {
+  "date": "2026-12-26",
+  "sha256": "cb0096a01cd1133515f3d84b7433a12fe07434c00948897811039b5f30b07531"
+ },
+ "docs/site/src/content/docs/zh-cn/start/connect-an-agent.mdx": {
+  "date": "2026-12-26",
+  "sha256": "318dbacdc2e38273647c92bbc38bb9c1b3ec40eba8a4acda406200a5a66ebad2"
+ },
+ "docs/site/src/content/docs/zh-cn/start/install.mdx": {
+  "date": "2026-12-26",
+  "sha256": "3e6edb987902849960dd26d2603d3550ecc15ce5941942ea7ea7815cba476335"
+ }
+}

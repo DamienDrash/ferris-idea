@@ -56,6 +56,24 @@ codesign --verify --deep --strict --verbose=2 /Applications/FerrisIDEA.app
 spctl --assess --type execute --verbose /Applications/FerrisIDEA.app
 ```
 
+The Android APK is signed with the project's own key. Print its certificate with `apksigner` from the
+Android SDK's build tools before you install it:
+
+```sh
+apksigner verify --print-certs ferris-idea-<version>-android-arm64.apk
+```
+
+The command must succeed, and the certificate's SHA-256 digest must be this one (`apksigner` prints it
+in the second form):
+
+```text
+62:DD:27:C8:A9:15:4B:11:1D:54:63:B5:77:85:55:02:05:2D:64:00:6F:55:90:D8:6B:9D:E7:AC:23:F6:7C:D0
+62dd27c8a9154b111d5463b577855502052d64006f5590d86b9de7ac23f67cd0
+```
+
+The Windows preview is not signed, and its name says `-unsigned`. Compare its checksum before you unpack
+it ([how](docs/PACKAGING.md#windows-preview)); Windows may show a warning at the first start.
+
 Files that the release workflow of this repository builds also carry GitHub build provenance,
 listed in `SHA256SUMS`. Check one with the GitHub CLI:
 

@@ -16,6 +16,17 @@ pub fn starts(method: &str) -> bool {
     )
 }
 
+/// User and group this process acts as; `None` on a system without them, where no workspace starts.
+pub fn own_user() -> Option<(u32, u32)> {
+    #[cfg(unix)]
+    {
+        use nix::unistd::{getegid, geteuid};
+        Some((geteuid().as_raw(), getegid().as_raw()))
+    }
+    #[cfg(not(unix))]
+    None
+}
+
 /// What was found out before a start. The default is "not known", which refuses.
 #[derive(Clone, Debug, Default)]
 pub struct Checks {

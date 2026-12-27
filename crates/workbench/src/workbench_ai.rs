@@ -321,7 +321,7 @@ impl WorkbenchView {
                 v
             }
         };
-        window.focus(&inbox.read(cx).focus());
+        window.focus(&inbox.read(cx).focus(), cx);
         cx.notify();
     }
 
@@ -556,7 +556,7 @@ impl WorkbenchView {
                         )
                     }),
                 }
-                window.focus(&chat.read(cx).focus(cx));
+                window.focus(&chat.read(cx).focus(cx), cx);
             }
             AttachKind::Files | AttachKind::Symbol => {
                 let filter = if kind == AttachKind::Files {
@@ -596,7 +596,7 @@ impl WorkbenchView {
                 } else {
                     chat.update(cx, |c, cx| c.note(Self::ai_off_note().into(), cx));
                 }
-                window.focus(&chat.read(cx).focus(cx));
+                window.focus(&chat.read(cx).focus(cx), cx);
             }
             AttachKind::Problems | AttachKind::Terminal | AttachKind::GitDiff => {
                 self.status = None;
@@ -637,7 +637,7 @@ impl WorkbenchView {
             }
         });
         self.show_ai_chat = true;
-        window.focus(&view.read(cx).focus(cx));
+        window.focus(&view.read(cx).focus(cx), cx);
         cx.notify();
     }
 
@@ -717,7 +717,7 @@ impl WorkbenchView {
                 )
             });
             self.show_ai_chat = true;
-            window.focus(&view.read(cx).focus(cx));
+            window.focus(&view.read(cx).focus(cx), cx);
             cx.notify();
             return;
         };
@@ -751,7 +751,7 @@ impl WorkbenchView {
             c.attach(a, cx);
         });
         self.show_ai_chat = true;
-        window.focus(&view.read(cx).focus(cx));
+        window.focus(&view.read(cx).focus(cx), cx);
         cx.notify();
     }
 
@@ -780,7 +780,7 @@ impl WorkbenchView {
             }
             None => chat.update(cx, |c, cx| c.note(format!("Git has no commit {hash}"), cx)),
         }
-        window.focus(&chat.read(cx).focus(cx));
+        window.focus(&chat.read(cx).focus(cx), cx);
         cx.notify();
     }
 
@@ -838,6 +838,13 @@ impl WorkbenchView {
         let Some(view) = self.terminal() else {
             return;
         };
+        // No reader of the terminals gets a device's (`SPEC-0376` behaviour 9b).
+        if view.read(cx).is_watched() {
+            self.status =
+                Some("Another person's or device's terminal is not shared with the chat".into());
+            cx.notify();
+            return;
+        }
         let on = !view.read(cx).shared();
         if on && (self.ai_refuse_when_off(cx) || self.ai_refuse_private(&view, cx)) {
             return;
@@ -1251,7 +1258,7 @@ impl WorkbenchView {
                 if let Some(chat) = this.ai_chat.clone() {
                     chat.update(cx, |v, cx| {
                         v.show_session(&session, None, cx);
-                        v.focus_dock(window);
+                        v.focus_dock(window, cx);
                     });
                 }
                 cx.notify();

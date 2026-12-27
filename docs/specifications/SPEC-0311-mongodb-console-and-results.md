@@ -1,6 +1,7 @@
 # SPEC-0311: MongoDB console, completion, result views and editing
 
-- **Version:** 2 · **Date:** 2026-11-05 (v2: pages are read with skip/limit)
+- **Version:** 3 · **Date:** 2026-12-23 (v2: pages are read with skip/limit; v3: an edit compares
+  the stored value exactly, type included)
 - **Sources:** GEN (MongoDB tools offer a shell-like console with `db.collection.find(...)`, show
   documents as a tree, a table or JSON, and edit one document at a time), STD (MongoDB Extended JSON
   v2 relaxed and canonical forms; JSON RFC 8259), DOC (MongoDB manual: CRUD methods, query and update
@@ -56,6 +57,23 @@ field names, sees the documents as a tree, grid or JSON, edits them safely and e
    it was read (compared field by field on the edited paths) is not overwritten: the update filters on
    the old values and reports "changed since it was read" when it matches nothing. Deleting asks with
    the number of documents. [GEN, IMP-0291]
+   **v3 – Exactly the value read.** A query filter compares loosely (`null` also matches a missing
+   field, a scalar a list that contains it, `1` also `1.0`, a regular expression any text it finds),
+   so it cannot carry this promise. The condition is an aggregation expression in the same filter;
+   comparing and writing stay one step on the server:
+   - The stored value is the one read in value, type and order, at every depth: int32, int64, double
+     and decimal differ, as do the decimals `1.0` and `1.00`, and `null` and a missing field.
+   - A field that was missing is still missing, and every document around a changed field is still a
+     document (not removed, not a list of documents).
+   - A whole document is replaced only while it is the one read as a whole; a field added by someone
+     else is a change too.
+   - Text is compared by its characters, whatever the collation of the collection. On a collection
+     with a collation of its own the server then cannot use the index of a text `_id`; the edit
+     reads the collection instead and stays correct.
+   - A path names a field only through documents: a change inside a list replaces the list, and a
+     changed field whose name is empty, contains a dot or starts with `$` is refused with the hint to
+     edit the whole document.
+   [DOC: aggregation `$eq`, `$type`, `$expr`, collation]
 8. **Completion** in the console: after `db.` the collections of the current database and
    `getCollection`; after `db.<coll>.` the methods of behaviour 1; inside a filter or projection object
    the field paths sampled for that collection (SPEC-0310 behaviour 5) and, after `$`, query operators
@@ -84,11 +102,18 @@ field names, sees the documents as a tree, grid or JSON, edits them safely and e
 - **AK-3** Views: tree with types, grid column union with `_id` first, JSON relaxed (unit tests
   `view::tests`).
 - **AK-4** Edit plans: `$set`/`$unset` from changed paths with the old values in the filter;
-  replace; no `_id` refused (unit tests `edit::tests`).
+  replace; no `_id` refused (unit tests `edit::tests`; v3: `exact::tests`).
 - **AK-5** Completion contexts of behaviour 8 (unit tests `completion::tests`).
 - **AK-6** Live (MongoDB container): insert, find with sort/limit and paging, aggregate, count,
   distinct, updateOne by edit plan, a concurrent change detected, deleteMany, createIndex, and
   read-only refusal (`crates/nosql/tests/live.rs`).
+- **AK-7 (v3, behaviour 7)** Live: with a document that somebody else changed after it was read, none
+  of these edits writes anything: `null` that was removed or became a list with `null` in it, a value
+  that became a list containing it, the same number in another type (also inside a list), a decimal
+  with another number of places, a document that became a list or was removed, a regular expression
+  replaced by a text it matches, a text that differs only for the collation, a field added before the
+  whole document is replaced. Unchanged documents with the same kinds of values are written
+  (`mongo_edit_never_overwrites_somebody_elses_change`).
 
 ## Out of scope
 JavaScript execution; transactions across commands; schema validation editing; GridFS; explain

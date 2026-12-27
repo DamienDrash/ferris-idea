@@ -15,12 +15,17 @@ use std::time::Duration;
 use ferris_idea_session::{Backend, Call, ErrorCode, Handler, Right, RpcError};
 use serde_json::Value;
 
+pub mod agent_outside;
+pub mod agent_way;
 mod agents;
 pub mod dap;
+mod device_runs;
 pub mod git;
+mod git_journal;
 pub mod git_ops;
 pub mod lsp;
 pub mod mcp;
+pub mod mirror;
 pub mod paths;
 pub mod port;
 mod ring;
@@ -44,6 +49,9 @@ pub struct HostOptions {
     pub kubectl_program: Option<String>,
     /// How often listening ports and Git state are checked (1 s).
     pub poll: Duration,
+    /// After such a look at least this many times its length passes, and while no document is open
+    /// the language servers' copies are looked at no more often than that (0: always the same).
+    pub rest: u32,
     /// Runs the host's MCP tools for `mcp.*` (`ferris-idea serve` passes Ferris IDEA's MCP server).
     pub mcp: Option<Arc<dyn McpBridge>>,
     /// The MCP server of the window this backend runs in, for the `ui` family of its paired
@@ -60,6 +68,9 @@ pub struct HostOptions {
     /// How long a debug adapter outlives the connection of its session (`SPEC-0322` v9
     /// behaviour 8): the window's link waits that long for the session to come back (5 min).
     pub debug_hold: Duration,
+    /// Closing a terminal also ends the jobs its shell put in the background, `nohup` or not
+    /// (Linux; a workspace's backend, `SPEC-0386` behaviour 60). Off, they stay, as on any host.
+    pub end_jobs: bool,
 }
 
 impl Default for HostOptions {
@@ -70,12 +81,14 @@ impl Default for HostOptions {
             docker_program: None,
             kubectl_program: None,
             poll: Duration::from_secs(1),
+            rest: 0,
             mcp: None,
             window_ui: None,
             language_servers: true,
             shell: None,
             trust_file: None,
             debug_hold: Duration::from_secs(300),
+            end_jobs: false,
         }
     }
 }
@@ -85,7 +98,9 @@ pub fn bind(backend: &Backend, options: HostOptions) {
     lsp::bind(backend, &options);
     search::bind(backend);
     git::bind(backend, &options);
+    backend.guard_git(Box::new(ferris_idea_vcs::own_places));
     git_ops::bind(backend);
+    git_journal::bind(backend);
     term::bind(backend, &options);
     run::bind(backend, &options);
     port::bind(backend, &options);
@@ -94,15 +109,10 @@ pub fn bind(backend: &Backend, options: HostOptions) {
     mcp::bind_window_ui(backend, &options);
 }
 
-/// The rights that run something by themselves: programs, debug adapters, Git hooks, agents. Only a
-/// session with one of them starts a program of any kind (`SPEC-0318` v12 behaviour 48).
-pub(crate) const PROGRAM_RIGHTS: [Right; 5] = [
-    Right::Run,
-    Right::Debug,
-    Right::VcsWrite,
-    Right::Push,
-    Right::Agents,
-];
+/// The rights that run something by themselves: programs, debug adapters, agents. Only a session with
+/// one of them starts a language server or reads a repository with the programs it names; `vcs-write`
+/// and `push` start `git` for their own methods only (`SPEC-0318` v13 behaviour 48).
+pub(crate) const PROGRAM_RIGHTS: [Right; 3] = ferris_idea_session::gitfiles::RUNS;
 
 /// Whether the call may start a program: the session's rights say so, and the server is not one
 /// that starts none ([`bind_without_programs`]).
@@ -113,7 +123,8 @@ pub(crate) fn may_start_programs(call: &Call) -> bool {
 
 /// The methods [`bind_without_programs`] leaves on: they read files, the repository (without the
 /// programs it names) and the room, and start nothing. A method that is not listed is refused, so a
-/// new one is off here until someone has checked it and added it.
+/// new one is off here until someone has checked it and added it. `room.release` is off for good: it
+/// gives rights to run programs, which nobody has here (`SPEC-0323` v32 behaviour 104).
 pub const WITHOUT_PROGRAMS: &[&str] = &[
     "dap.list",
     "git.base",
@@ -121,10 +132,12 @@ pub const WITHOUT_PROGRAMS: &[&str] = &[
     "git.commit_diff",
     "git.commits_touching",
     "git.diff",
+    "git.journal",
     "git.log",
     "git.show",
     "git.status",
     "git.text_at",
+    "git.workspace",
     "git.worktree_text",
     "lsp.inspect",
     "port.list",
@@ -242,6 +255,8 @@ pub(crate) fn backend_of(call: &Call) -> Result<Backend, RpcError> {
 pub(crate) enum Whose {
     Own,
     Member(ferris_idea_session::RoomSeat),
+    /// A paired device's, asked for by the window it is paired with (`SPEC-0376` behaviour 9b).
+    Device(device_runs::Device),
 }
 
 pub(crate) fn whose(call: &Call, owner: &str, what: &str, id: &str) -> Result<Whose, RpcError> {

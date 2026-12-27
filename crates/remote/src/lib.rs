@@ -35,6 +35,7 @@ mod recent;
 pub mod room_link;
 pub mod room_paired;
 pub mod route;
+pub mod share;
 mod ssh;
 #[cfg(feature = "test-host")]
 mod test_host;
@@ -53,7 +54,7 @@ pub use live::{
 pub use local::LocalProject;
 pub use paired::PairedProject;
 pub use recent::{
-    MAX_RECENT, RecentRemote, forget_remote, load_recent_remote, recent_remote_file,
+    MAX_RECENT, RecentRemote, folder_name, forget_remote, load_recent_remote, recent_remote_file,
     remember_remote,
 };
 pub use room_link::{LinkError, RoomLink};

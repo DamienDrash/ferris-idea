@@ -19,6 +19,8 @@ use crate::claude_session::{Event, MAX_LINE, Mismatch, Start, control_line, pars
 
 /// Lines of standard error kept (behaviour 26).
 pub const LOG_LINES: usize = 200;
+/// The variable that names Claude Code's folder for temporary files.
+pub const TMPDIR_VAR: &str = "CLAUDE_CODE_TMPDIR";
 
 /// What the reader thread reports.
 #[derive(Debug, Clone, PartialEq)]
@@ -173,12 +175,17 @@ impl Process {
         folder: &Path,
     ) -> std::io::Result<(Process, Receiver<Output>)> {
         let args = start.arguments().map_err(std::io::Error::other)?;
-        let mut child = Command::new(program)
+        // Claude Code's temporary files lie in the session folder: its own default, one folder for
+        // all sessions of the account below `/tmp`, is outside the sandbox (behaviour 13).
+        let session = Path::new(&start.mcp_config)
+            .parent()
+            .filter(|f| f.is_absolute());
+        let mut child = ferris_idea_core::program_path::command(program, folder)
             .args(args)
-            .current_dir(folder)
             .env_clear()
             .envs(crate::claude_plan::own_environment())
             .envs(crate::claude_plan::own_sign_in_environment())
+            .envs(session.map(|f| (TMPDIR_VAR, f)))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -296,6 +303,14 @@ impl Process {
             .arg(self.pid.to_string())
             .stderr(Stdio::null())
             .status();
+    }
+
+    /// Ends the process at once, before its next step (v2.10 behaviour 27).
+    pub fn kill(&self) {
+        if let Ok(mut c) = self.child.lock() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
     }
 
     /// Stop without an answer to `interrupt` (behaviour 28): waits `escalation.step` for
@@ -432,6 +447,7 @@ mod tests {
             project_mcp: None,
             model: None,
             effort: None,
+            ask_edits: false,
         }
     }
 
@@ -533,6 +549,10 @@ done
         );
         let env = std::fs::read_to_string(seen.with_extension("env")).unwrap();
         assert!(!env.contains("ANTHROPIC_API_KEY") && env.contains("TERM=dumb"));
+        assert!(
+            env.lines().any(|l| l == "CLAUDE_CODE_TMPDIR=/s"),
+            "temporary files in the session folder: {env}"
+        );
         let log = p.log().join("\n");
         assert!(
             log.contains("log line") && !log.contains("AAAAAAAAAAAAAAAA"),

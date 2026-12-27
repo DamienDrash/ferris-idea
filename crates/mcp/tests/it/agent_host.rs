@@ -797,6 +797,8 @@ async fn agents_cannot_prompt_answer_or_queue_into_a_plan_session() {
 /// stand-in `claude` now and answers without the account's email address or organisation,
 /// `claude_plan_stop` needs `agents` and refuses an unknown session and one that is no plan
 /// session.
+// The stand-in `claude` is a shell script, which Windows never starts as a program.
+#[cfg(unix)]
 #[tokio::test]
 async fn claude_plan_tools_answer_and_refuse() {
     use std::os::unix::fs::PermissionsExt;
@@ -920,6 +922,8 @@ async fn claude_plan_tools_answer_and_refuse() {
 
 /// SPEC-0368 AK-33 (v2.5, behaviour 35): `claude_plan` answers `agent_sign_in`, `features` and
 /// `next_step` from the function of behaviour 3, and never the assigned entry's handle or name.
+// The stand-in `claude` is a shell script, which Windows never starts as a program.
+#[cfg(unix)]
 #[tokio::test]
 async fn claude_plan_reports_agent_sign_in() {
     use std::os::unix::fs::PermissionsExt;
@@ -1341,7 +1345,8 @@ async fn v11_a_device_answers_the_request_it_saw() {
     if !hostable() {
         return;
     }
-    let (mut client, root) = connect_exact(&[Grant::Agents], |s, _| s).await;
+    let peer = "device:ab12:phone";
+    let (mut client, root) = connect_exact(&[Grant::Agents], |s, _| s.for_peer(peer)).await;
     configure(&root);
     let started = json_text(
         &client
@@ -1370,7 +1375,6 @@ async fn v11_a_device_answers_the_request_it_saw() {
     permissions.allow.insert(Grant::Agents);
     let ws = ferris_idea_core::Workspace::open(&root).unwrap();
     let server = ferris_idea_mcp::IdeServer::with_permissions(ws, permissions);
-    let peer = "device:ab12:phone";
     let wrong = server
         .answer_for_device(peer, &id, number, "0", true)
         .await

@@ -63,11 +63,16 @@ impl WorkbenchView {
         let Some(r) = self.remote_project.as_ref() else {
             return;
         };
-        let list = if in_room {
+        let mut list = if in_room {
             r.room.debugs.clone()
         } else {
             Vec::new()
         };
+        // The owner's "watch and control" counts only for a role that runs programs.
+        let may_run = self.may_run_in_room();
+        for s in &mut list {
+            s.control &= may_run;
+        }
         if let Some(v) = &self.debug_view {
             v.update(cx, |v, cx| v.set_room(in_room, list, cx));
         }

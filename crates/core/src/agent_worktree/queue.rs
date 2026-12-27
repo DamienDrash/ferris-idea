@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{BRANCH_PREFIX, NO_HOOKS, check_name, integrate};
 use crate::check_gates::{self, GateStatus, Gates};
+use crate::verbatim::for_program;
 
 /// The queue's record, workspace-relative, beside the change sets.
 pub const QUEUE_FILE: &str = ".ferris-idea/merge-queue.json";
@@ -375,12 +376,12 @@ fn git(dir: &Path, index: Option<&Path>, args: &[&str]) -> Result<String, String
     cmd.args(["-c", &format!("core.hooksPath={NO_HOOKS}")])
         .args(["-c", "core.fsmonitor=false"])
         .arg("-C")
-        .arg(dir)
+        .arg(for_program(dir))
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null());
     if let Some(index) = index {
-        cmd.env("GIT_INDEX_FILE", index);
+        cmd.env("GIT_INDEX_FILE", for_program(index));
     }
     let out = cmd
         .output()
@@ -450,7 +451,7 @@ pub fn materialize(
     let index = dir.join("index");
     let done = (|| {
         git(&ws, Some(&index), &["read-tree", &integration.tree])?;
-        let prefix = format!("{}/", tree.display());
+        let prefix = format!("{}/", for_program(&tree).display());
         git(
             &top,
             Some(&index),

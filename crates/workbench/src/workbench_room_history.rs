@@ -95,7 +95,7 @@ impl WorkbenchView {
             });
         }
         if let Some(d) = &r.room.history {
-            window.focus(&d.focus);
+            window.focus(&d.focus, cx);
         }
         self.history_load(cx);
         cx.notify();

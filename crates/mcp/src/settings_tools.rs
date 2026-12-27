@@ -177,7 +177,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Change the user's IDE settings, which hold for every project. Dry run by default: returns the settings as they would be saved; dry_run=false needs the `settings` right, `shell` also the `run` right. Covers editor, terminal shell, Git (update method, force push, protected branches), SSH security switches (only back to false), project view, start-up and quit, and `advanced` keys as `ide_settings` lists them (null resets; `ai.*` refused). `mcp_http` can only be switched off. Out-of-range values are clamped; AI Assistant settings cannot be changed here. Open windows read the file at their next start. Editor settings: font, spacing, folding, hints, usage counts, spelling, grammar, colour scheme, `editor_tabs`."
+        description = "Change the user's IDE settings, which hold for every project. Dry run by default: returns the settings as they would be saved; dry_run=false needs the `settings` right, `shell` also the `run` right. Covers editor, terminal shell, Git (update method, force push, protected branches), SSH security switches (only back to false), project view, start-up and quit, and `advanced` keys as `ide_settings` lists them (null resets; `ai.*` refused). `mcp_http` can only be switched off. Out-of-range values are clamped; AI Assistant settings cannot be changed here. Open windows take it over within a second, except what lowers security. Editor settings: font, spacing, folding, hints, usage counts, spelling, grammar, colour scheme, `editor_tabs`."
     )]
     async fn set_ide_settings(
         &self,

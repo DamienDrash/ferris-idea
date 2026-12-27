@@ -11,17 +11,21 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::action::{
-    Action, Button, Check, Input, KeyPress, Level, parse_keys, pointer_inputs, primary,
+    Action, Button, Check, Input, KeyPress, Level, Point, parse_keys, pointer_inputs, primary,
 };
 use crate::error::{ErrorCode, UiError};
 use crate::expect::{Matcher, Outcome, evaluate};
 use crate::locator::Locator;
 use crate::security::{
-    self, Actor, Driving, Grants, HIGHLIGHT, StopSource, Supervisor, acts_only_in_its_view,
-    authorize, effects_of_action, reserved_action,
+    self, Actor, Driving, Grants, HIGHLIGHT, StopSource, Supervisor, acts_only_in_an_editor,
+    acts_only_in_its_view, authorize, authorize_receivers, effects_of_action, reserved_action,
 };
 use crate::trace::{AuditFacts, CheckWait, Trace, TraceEntry};
-use crate::tree::{Effect, ElementId, ElementInfo, Rect, Reserved, Tree, UiNode, View};
+use crate::tree::{
+    Effect, ElementId, ElementInfo, KeyDoes, KeysAt, Rect, Reserved, Tree, UiNode, View,
+    is_text_input,
+};
+use accesskit::Action as AxAction;
 
 /// Id of a call.
 pub type OpId = u64;
@@ -257,6 +261,16 @@ enum Phase {
         until: Instant,
         inputs: Vec<Input>,
         level: Level,
+        /// The element the pointer goes to, and the point in the window.
+        lands: Option<(ElementId, (f32, f32))>,
+    },
+    /// The keys of a client's `press`, one per frame: each is judged by the window that key
+    /// reaches, not by the one the first key found (`SPEC-0319` v15 behaviour 56h).
+    Keys {
+        left: Vec<KeyPress>,
+        level: Level,
+        /// The frame the input before was delivered in; `None` before the first.
+        after: Option<u64>,
     },
     Delivered {
         frame: u64,
@@ -740,15 +754,23 @@ fn key_facts(
     target: Option<&UiNode>,
 ) -> Result<KeyFacts, UiError> {
     // The keys reach the target once it has the focus (the plan moves it there first), else the
-    // focused element.
-    let receiver = target.or_else(|| tree.focused());
+    // element or the dialog with the focus.
+    let receiver = target.or_else(|| tree.key_receiver());
     // A view that handles keys itself — the letters of the Containers list, Enter in the Remote
     // Host field, ⌘⌫ in its list — declares their effects on its element or an element around it
     // (`SPEC-0319` v7 behaviour 56): every key that reaches it may have them, besides its keymap
     // action's own.
     let own = receiver.and_then(|r| declared_around(tree, r));
+    // A view that says nothing about itself has the keyboard, and it is no editor.
+    let unnamed = own.is_none() && tree.keys_at() == KeysAt::Elsewhere;
     let mut out = Vec::new();
     for k in parse_keys(keys_text)? {
+        if let Some((effects, reserved)) =
+            receiver.and_then(|r| dialog_key(tree, r, &k, &keys.actions_for(&k)))
+        {
+            out.push((k, effects, reserved));
+            continue;
+        }
         // An action that only its view carries out (Enter's `Console.Execute`) is not the key's
         // elsewhere; that view declares the key itself (`SPEC-0319` v11 behaviour 56d).
         let actions: Vec<String> = keys
@@ -757,6 +779,9 @@ fn key_facts(
             .filter(|a| !acts_only_in_its_view(a))
             .collect();
         let handled_by_view = receiver.is_some_and(|r| handles_key(tree, r, &k));
+        // Views act on these with and without modifiers: ⌥Enter chooses as Enter does.
+        let acts = matches!(k.key.as_str(), "enter" | "space" | "delete" | "backspace");
+        let unnamed_acts = unnamed && !handled_by_view && acts;
         let (effects, reserved) = if handled_by_view {
             // Its view takes the key before the keymap: the view's effects, not the action's.
             match &own {
@@ -772,9 +797,11 @@ fn key_facts(
             }
         } else {
             let reserved = actions.iter().find_map(|a| reserved_action(a));
-            let mut all: Option<Vec<Effect>> = Some(Vec::new());
+            let mut all: Option<Vec<Effect>> = (!unnamed_acts).then(Vec::new);
             for a in &actions {
                 match (effects_of_action(a), &mut all) {
+                    // The key does that view's own thing, which nobody declared.
+                    _ if unnamed && acts_only_in_an_editor(a) => all = None,
                     (Some(e), Some(list)) => list.extend(e),
                     _ => all = None,
                 }
@@ -790,24 +817,88 @@ fn key_facts(
     Ok(out)
 }
 
+/// What `key` does in the dialog or popup around `node` (`SPEC-0319` v15 behaviour 56f): what the
+/// dialog says of it, with the effects of the keymap actions on the same key that run before the
+/// dialog sees it; of a key it does not name, everything one of its keys may do. `None` when no
+/// dialog is around it or an element in the dialog handles the key itself.
+fn dialog_key(
+    tree: &Tree,
+    node: &UiNode,
+    key: &KeyPress,
+    actions: &[String],
+) -> Option<(Option<Vec<Effect>>, Option<Reserved>)> {
+    let dialog = tree.dialog_around(node)?;
+    let mut effects = Some(Vec::new());
+    let mut reserved = actions.iter().find_map(|a| reserved_action(a));
+    let mut at = Some(node);
+    while let Some(n) = at.filter(|n| n.id != dialog.id) {
+        // Enter and Space on a button with the focus press it.
+        if matches!(key.key.as_str(), "enter" | "space")
+            && n.node.supports_action(AxAction::Click)
+            && !is_text_input(n.role())
+        {
+            reserved = reserved.or(n.reserved);
+            match (&n.effects, &mut effects) {
+                (Some(more), Some(list)) => list.extend(more.iter().copied()),
+                _ => effects = None,
+            }
+        }
+        // Typing a secret stays reserved.
+        if n.secret && actions.is_empty() || n.own_keys.iter().any(|k| same_key(k, key)) {
+            return None;
+        }
+        at = n.parent.and_then(|p| tree.get(p));
+    }
+    let named: Vec<&KeyDoes> = (dialog.takes.iter())
+        .filter(|(k, _)| same_key(k, key))
+        .map(|(_, does)| does)
+        .collect();
+    // The dialog takes a plain key it names before any keymap action could.
+    let first = !named.is_empty() && key.modifiers.is_empty();
+    let does = match named.is_empty() {
+        false => named,
+        true => dialog.takes.iter().map(|(_, does)| does).collect(),
+    };
+    for one in does {
+        match (one, &mut effects) {
+            (KeyDoes::Effects(more), Some(list)) => list.extend(more.iter().copied()),
+            (KeyDoes::Reserved(why), _) => reserved = reserved.or(Some(*why)),
+            (KeyDoes::Unknown, _) => effects = None,
+            (_, None) => {}
+        }
+    }
+    for a in actions
+        .iter()
+        .filter(|a| !first && !acts_only_in_an_editor(a) && !acts_only_in_its_view(a))
+    {
+        match (effects_of_action(a), &mut effects) {
+            (Some(more), Some(list)) => list.extend(more),
+            _ => effects = None,
+        }
+    }
+    Some((effects, reserved))
+}
+
+/// Whether `text`, as a view writes a key, is `key`.
+fn same_key(text: &str, key: &KeyPress) -> bool {
+    parse_keys(text).ok().is_some_and(|parsed| {
+        parsed.len() == 1 && {
+            let mut a = parsed[0].modifiers.clone();
+            let mut b = key.modifiers.clone();
+            a.sort();
+            b.sort();
+            a == b && parsed[0].key == key.key
+        }
+    })
+}
+
 /// Whether `node` or an element around it handles `key` itself before the keymap: the nearest
 /// one that names keys decides (a field names the keys it takes from the window around it).
 fn handles_key(tree: &Tree, node: &UiNode, key: &KeyPress) -> bool {
-    let same = |text: &str| {
-        parse_keys(text).ok().is_some_and(|parsed| {
-            parsed.len() == 1 && {
-                let mut a = parsed[0].modifiers.clone();
-                let mut b = key.modifiers.clone();
-                a.sort();
-                b.sort();
-                a == b && parsed[0].key == key.key
-            }
-        })
-    };
     let mut at = Some(node);
     while let Some(n) = at {
         if !n.own_keys.is_empty() {
-            return n.own_keys.iter().any(|k| same(k));
+            return n.own_keys.iter().any(|k| same_key(k, key));
         }
         at = n.parent.and_then(|p| tree.get(p));
     }
@@ -922,6 +1013,74 @@ fn drop_effects(
     }
 }
 
+/// Delivers the next key of a client's `press` once the frame after the last input is there, if
+/// the client may press it in the window as it is now (`SPEC-0319` v15 behaviour 56h).
+fn next_key(
+    p: &mut Pending,
+    tree: &Tree,
+    keys: &dyn Keys,
+    commands: &mut Vec<Command>,
+    target: &Target,
+    action: &Action,
+) -> Progress {
+    let Phase::Keys { left, level, after } = &mut p.phase else {
+        unreachable!("called for the keys of a press");
+    };
+    if after.is_some_and(|f| tree.frame <= f) {
+        return Progress::Wait;
+    }
+    let (level, first) = (*level, after.is_none());
+    let key = left.remove(0);
+    let last = left.is_empty();
+    *after = Some(tree.frame);
+    let view = p.request.view();
+    let aimed = match target {
+        Target::Window => None,
+        Target::Element(id) => tree.get(*id),
+        Target::Locator(l) => (l.resolve(tree, &view).ok())
+            .and_then(|ids| ids.first().copied())
+            .and_then(|id| tree.get(id)),
+    };
+    // The target counts while the focus is on it, in it or around it.
+    let aimed = aimed.filter(|n| match tree.around_focus() {
+        Some(a) => tree.is_ancestor_or_self(a.id, n.id) || tree.is_ancestor_or_self(n.id, a.id),
+        None => tree.keys_at() == KeysAt::Unknown,
+    });
+    let (actor, grants) = (&p.request.actor, &p.request.grants);
+    let judged = security::refuse_while_reserved_modal(actor, tree)
+        .and_then(|()| key_facts(&key.to_text(), keys, tree, aimed))
+        .and_then(|facts| authorize(actor, action, aimed, &facts, grants));
+    match judged {
+        Ok(more) => {
+            p.effects.extend(more);
+            p.effects.sort();
+            p.effects.dedup();
+        }
+        Err(mut e) => {
+            if !first {
+                // No question about the right: a yes would send the whole call once more.
+                e.right = None;
+                e.hint = format!(
+                    "`{}` was not delivered, what came before it was; press it in a call of its own",
+                    key.to_text()
+                );
+            }
+            return Progress::Done(Err(e));
+        }
+    }
+    if last {
+        p.phase = Phase::Delivered { frame: tree.frame };
+    }
+    commands.push(Command::Deliver {
+        op: p.id,
+        window: p.window,
+        inputs: vec![Input::Key(key)],
+        level,
+        origin: p.request.actor.origin(),
+    });
+    Progress::Wait
+}
+
 #[allow(clippy::too_many_arguments)]
 fn act(
     p: &mut Pending,
@@ -962,12 +1121,50 @@ fn act(
             if let Err(e) = security::refuse_while_reserved_modal(&p.request.actor, tree) {
                 return Progress::Done(Err(e));
             }
+            // So does what came under the action point meanwhile (behaviour 35).
+            if let Phase::Highlight {
+                lands: Some((id, at)),
+                ..
+            } = p.phase
+            {
+                let Some(n) = tree.get(id) else {
+                    return Progress::Done(Err(UiError::new(
+                        ErrorCode::Stale,
+                        "stale: the element went before the input was delivered",
+                        "take a snapshot; nothing was delivered",
+                    )));
+                };
+                let chosen = force || chosen_point(action).is_some();
+                let (actor, grants) = (&p.request.actor, &p.request.grants);
+                if let Err(e) =
+                    authorize_receivers(actor, &pressed(action), tree, n, at, chosen, grants)
+                {
+                    return Progress::Done(Err(e));
+                }
+            }
             let Phase::Highlight { inputs, level, .. } =
                 std::mem::replace(&mut p.phase, Phase::Delivered { frame: tree.frame })
             else {
                 unreachable!("checked above");
             };
             p.before = Some(tree.clone());
+            let mut inputs = inputs;
+            if matches!(action, Action::Press { .. }) {
+                // The click that moves the focus goes first, alone.
+                let mut left = Vec::new();
+                inputs.retain(|i| match i {
+                    Input::Key(k) => {
+                        left.push(k.clone());
+                        false
+                    }
+                    _ => true,
+                });
+                let after = (!inputs.is_empty()).then_some(tree.frame);
+                p.phase = Phase::Keys { left, level, after };
+                if inputs.is_empty() {
+                    return next_key(p, tree, keys, commands, target, action);
+                }
+            }
             commands.push(Command::Deliver {
                 op: p.id,
                 window: p.window,
@@ -977,6 +1174,7 @@ fn act(
             });
             return Progress::Wait;
         }
+        Phase::Keys { .. } => return next_key(p, tree, keys, commands, target, action),
         Phase::Waiting => {}
     }
     let dt = p
@@ -1139,6 +1337,33 @@ fn act(
         }
         p.waits.entry(check).or_default();
     }
+    // The rights of what receives the pointer (behaviour 35). `press` and `type` click an element
+    // first that does not have the focus.
+    let clicks = action.is_pointer() || node.is_some_and(|n| !tree.is_focused(n.id));
+    let lands = match (node, point) {
+        (Some(n), Some(at)) if clicks && level != Level::Semantic => Some((n.id, at)),
+        _ => None,
+    };
+    if let (Some(n), Some((_, at))) = (node, lands)
+        && p.request.actor.is_external()
+    {
+        let chosen = chosen_point(action);
+        if chosen.is_some() && !n.visible_bounds.is_some_and(|b| b.contains(at.0, at.1)) {
+            return Progress::Done(Err(UiError::invalid(
+                "invalid: `position` lies outside the shown part of the element",
+            )));
+        }
+        let (actor, grants) = (&p.request.actor, &p.request.grants);
+        let chosen = force || chosen.is_some();
+        match authorize_receivers(actor, &pressed(action), tree, n, at, chosen, grants) {
+            Ok(more) => {
+                p.effects.extend(more);
+                p.effects.sort();
+                p.effects.dedup();
+            }
+            Err(e) => return Progress::Done(Err(e)),
+        }
+    }
     let inputs = match plan(action, level, node, point, tree, &view) {
         Ok(i) => i,
         Err(e) => return Progress::Done(Err(e)),
@@ -1155,6 +1380,7 @@ fn act(
             until: now + HIGHLIGHT,
             inputs,
             level,
+            lands,
         };
         return Progress::Wait;
     }
@@ -1181,16 +1407,33 @@ fn describe(n: &UiNode) -> String {
     s
 }
 
-/// The centre of the visible part, or `position` relative to the top left.
-fn action_point(n: &UiNode, action: &Action) -> (f32, f32) {
-    let position = match action {
+/// The point the client chose for the action, relative to the element's top left.
+fn chosen_point(action: &Action) -> Option<Point> {
+    match action {
         Action::Click { position, .. }
         | Action::ContextClick { position, .. }
         | Action::Hover { position } => *position,
         _ => None,
-    };
+    }
+}
+
+/// What the pointer does for `action`: `press` and `type` click the element once to focus it.
+fn pressed(action: &Action) -> Action {
+    if action.is_pointer() {
+        return action.clone();
+    }
+    Action::Click {
+        button: Button::Left,
+        count: 1,
+        modifiers: Vec::new(),
+        position: None,
+    }
+}
+
+/// The centre of the visible part, or `position` relative to the top left.
+fn action_point(n: &UiNode, action: &Action) -> (f32, f32) {
     let b = n.bounds();
-    match position {
+    match chosen_point(action) {
         Some(p) => (b.x + p.x, b.y + p.y),
         None => n.visible_bounds.unwrap_or(b).centre(),
     }

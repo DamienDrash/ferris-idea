@@ -259,7 +259,7 @@ impl WorkbenchView {
             selected.as_deref(),
         );
         match target {
-            Some(path) => self.reveal_in_file_manager(&path),
+            Some(path) => self.reveal_in_file_manager(&path, cx),
             None => self.status = Some(keymap_actions::NO_FILE_TO_SHOW.into()),
         }
         cx.notify();
@@ -676,7 +676,7 @@ impl WorkbenchView {
             move |this, _, event: &crate::ChoiceEvent, window, cx| {
                 this.compare_targets = None;
                 match &before {
-                    Some(focus) => window.focus(focus),
+                    Some(focus) => window.focus(focus, cx),
                     None => this.focus_active(window, cx),
                 }
                 if let crate::ChoiceEvent::Chosen(i) = *event {
@@ -686,7 +686,7 @@ impl WorkbenchView {
             },
         ));
         let focus = view.read(cx).focus();
-        window.focus(&focus);
+        window.focus(&focus, cx);
         self.close_on_focus_out(super::Popup::CompareTargets, &view, &focus, window, cx);
         self.compare_targets = Some(view);
         cx.notify();
@@ -774,7 +774,7 @@ impl WorkbenchView {
             Some(place) => {
                 self.remember_place(cx);
                 self.show_place(&place, window, cx);
-                window.focus(&view.read(cx).focus());
+                window.focus(&view.read(cx).focus(), cx);
             }
             None => self.status = Some(keymap_actions::NOTHING_TO_SHOW_SOURCE_OF.into()),
         }
@@ -1640,7 +1640,7 @@ impl WorkbenchView {
                         cx.notify();
                     },
                 ));
-                window.focus(&view.read(cx).focus());
+                window.focus(&view.read(cx).focus(), cx);
                 self.usages = Some(view);
             }
         }

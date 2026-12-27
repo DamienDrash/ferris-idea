@@ -3,7 +3,7 @@
 //! `.ferris-idea/deps/` until the build file changes, and read into a [`DepNode`] tree.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::deptree::DepNode;
@@ -381,9 +381,8 @@ pub fn resolve(root: &Path, m: &Module) -> Result<(), String> {
         .unwrap_or_default();
     let profiles = crate::buildtools::project_profiles(&crate::read_project(root, &files));
     let command = crate::buildtools::BuildOptions::load(root).apply(&command, &profiles);
-    let mut cmd = Command::new(&command[0]);
+    let mut cmd = crate::program_path::command(&command[0], &dir);
     cmd.args(&command[1..])
-        .current_dir(&dir)
         .stdin(Stdio::null())
         .stderr(Stdio::piped());
     if m.kind == ModuleKind::Maven {
@@ -465,9 +464,8 @@ fn list_gradle_tasks(root: &Path, m: &Module, dir: &Path, runner: &str) {
     if crate::buildtools::BuildOptions::load(root).offline {
         args.insert(0, "--offline");
     }
-    let Ok(output) = Command::new(runner)
+    let Ok(output) = crate::program_path::command(runner, dir)
         .args(&args)
-        .current_dir(dir)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()

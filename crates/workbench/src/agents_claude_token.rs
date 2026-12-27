@@ -58,18 +58,6 @@ impl TokenCard {
     }
 }
 
-/// The entry name for a new token: [`token::DEFAULT_NAME`], with " 2", " 3" … when taken.
-pub fn new_entry_name(taken: &[TokenEntry]) -> String {
-    let free = |n: &str| !taken.iter().any(|e| e.name == n);
-    if free(token::DEFAULT_NAME) {
-        return token::DEFAULT_NAME.to_owned();
-    }
-    (2..)
-        .map(|i| format!("{} {i}", token::DEFAULT_NAME))
-        .find(|n| free(n))
-        .unwrap_or_default()
-}
-
 impl AgentsView {
     fn token_file(&self) -> Option<PathBuf> {
         self.settings_file(token::ASSIGNMENT_FILE)
@@ -163,7 +151,7 @@ impl AgentsView {
         if card.saving {
             return;
         }
-        let value = crate::claude_token::Secret::new(card.paste.read(cx).state.buffer.text());
+        let value = token::pasted(token::Secret::new(card.paste.read(cx).state.buffer.text()));
         // The old field, with its history, goes; the next paste starts empty.
         card.paste = cx.new(EditorView::password_field);
         if value.expose().trim().is_empty() {
@@ -182,7 +170,7 @@ impl AgentsView {
             .and_then(|e| e.as_ref().ok())
             .cloned()
             .unwrap_or_default();
-        let name = new_entry_name(&taken);
+        let name = token::new_entry_name(&taken);
         card.saving = true;
         card.error = None;
         let root = self.root.clone();
@@ -626,33 +614,5 @@ impl AgentsView {
                         ),
                 ),
         )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn entry(name: &str) -> TokenEntry {
-        TokenEntry {
-            handle: "vlt_a".into(),
-            name: name.into(),
-        }
-    }
-
-    #[test]
-    fn a_new_entry_gets_the_first_free_name() {
-        assert_eq!(new_entry_name(&[]), "Claude Agent sign-in token");
-        assert_eq!(
-            new_entry_name(&[entry("Claude Agent sign-in token"), entry("other")]),
-            "Claude Agent sign-in token 2"
-        );
-        assert_eq!(
-            new_entry_name(&[
-                entry("Claude Agent sign-in token"),
-                entry("Claude Agent sign-in token 2")
-            ]),
-            "Claude Agent sign-in token 3"
-        );
     }
 }

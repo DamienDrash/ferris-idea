@@ -1,3 +1,4 @@
+// Modified by Ferris IDEA: names and forms of gpui 0.3.0 ahead of the switch (see ../../FERRIS_IDEA.md).
 //! A scrollable list of elements with uniform height, optimized for large lists.
 //! Rather than use the full taffy layout system, uniform_list simply measures
 //! the first element and then lays out all remaining elements in a line based on that
@@ -672,9 +673,11 @@ impl UniformList {
     }
 
     /// Track and render scroll state of this list with reference to the given scroll handle.
-    pub fn track_scroll(mut self, handle: UniformListScrollHandle) -> Self {
+    ///
+    /// Ferris IDEA change (FERRIS_IDEA.md, change 14): the handle by reference, as in gpui 0.3.0.
+    pub fn track_scroll(mut self, handle: &UniformListScrollHandle) -> Self {
         self.interactivity.tracked_scroll_handle = Some(handle.0.borrow().base_handle.clone());
-        self.scroll_handle = Some(handle);
+        self.scroll_handle = Some(handle.clone());
         self
     }
 

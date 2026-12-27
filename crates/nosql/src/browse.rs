@@ -5,6 +5,8 @@
 //! "fields", `[db, coll, "indexes"|"fields"]` their entries. Redis `[]` databases, `[db]` keys
 //! and groups of the first page, `[db, prefix]` (prefix ending in `:`) the keys under it.
 
+use std::collections::BTreeMap;
+
 use serde::Serialize;
 
 use crate::{
@@ -37,6 +39,31 @@ pub struct BrowseLevel {
     pub items: Vec<BrowseItem>,
     /// `SCAN` cursor to continue with; 0 when everything was listed.
     pub cursor: u64,
+    /// The keys read for this level by full name, with type and remaining TTL (Redis): what a
+    /// further page is joined with.
+    #[serde(skip)]
+    pub keys: BTreeMap<String, (String, Option<i64>)>,
+}
+
+impl BrowseLevel {
+    fn complete(items: Vec<BrowseItem>) -> Self {
+        Self {
+            items,
+            cursor: 0,
+            keys: BTreeMap::new(),
+        }
+    }
+
+    /// This level of `path` with the page read from its cursor (`SPEC-0310` v5 behaviour 9):
+    /// groups of both pages become one row, and a key `SCAN` returned twice counts once.
+    pub fn followed_by(mut self, path: &[String], next: BrowseLevel) -> BrowseLevel {
+        self.keys.extend(next.keys);
+        BrowseLevel {
+            items: key_items(path, &self.keys, next.cursor),
+            cursor: next.cursor,
+            keys: self.keys,
+        }
+    }
 }
 
 fn size(bytes: u64) -> String {
@@ -71,9 +98,7 @@ pub async fn browse(
     match profile.system {
         System::Mongodb => {
             let s = MongoSession::connect(profile, password).await?;
-            browse_mongo(&s, path)
-                .await
-                .map(|items| BrowseLevel { items, cursor: 0 })
+            browse_mongo(&s, path).await.map(BrowseLevel::complete)
         }
         System::Redis => {
             let mut s = RedisSession::connect(profile, password).await?;
@@ -197,7 +222,7 @@ pub async fn browse_redis(
                     kind: "database",
                 })
                 .collect();
-            return Ok(BrowseLevel { items, cursor: 0 });
+            return Ok(BrowseLevel::complete(items));
         }
         [db] => (db, String::new()),
         [db, prefix] => (db, prefix.clone()),
@@ -225,16 +250,30 @@ pub async fn browse_redis(
             break;
         }
     }
-    let infos: std::collections::HashMap<String, (String, Option<i64>)> = keys
-        .iter()
+    let keys = keys
+        .into_iter()
         .map(|k| {
-            (
-                String::from_utf8_lossy(&k.name).into_owned(),
-                (k.kind.clone(), k.ttl),
-            )
+            let name = String::from_utf8_lossy(&k.name).into_owned();
+            (name, (k.kind, k.ttl))
         })
         .collect();
-    let names: Vec<String> = infos
+    Ok(BrowseLevel {
+        items: key_items(path, &keys, next),
+        cursor: next,
+        keys,
+    })
+}
+
+/// The rows of a level of keys: groups before keys, both sorted, then "more…" while `cursor` says
+/// that keys are left.
+fn key_items(
+    path: &[String],
+    keys: &BTreeMap<String, (String, Option<i64>)>,
+    cursor: u64,
+) -> Vec<BrowseItem> {
+    let db = path.first().cloned().unwrap_or_default();
+    let prefix = path.get(1).cloned().unwrap_or_default();
+    let names: Vec<String> = keys
         .keys()
         .filter_map(|k| k.strip_prefix(&prefix).map(str::to_owned))
         .collect();
@@ -245,36 +284,33 @@ pub async fn browse_redis(
             items.push(BrowseItem {
                 label: format!("{}:", node.label),
                 detail: format!("{} keys", node.keys - usize::from(node.key.is_some())),
-                path: vec![db.to_string(), group],
+                path: vec![db.clone(), group],
                 expandable: true,
                 kind: "group",
             });
         }
         if let Some(rest) = &node.key {
             let full = format!("{prefix}{rest}");
-            let (kind, ttl) = infos.get(&full).cloned().unwrap_or_default();
+            let (kind, ttl) = keys.get(&full).cloned().unwrap_or_default();
             items.push(BrowseItem {
                 label: node.label.clone(),
                 detail: format!("{kind}{}", ttl_text(ttl)),
-                path: vec![db.to_string(), full],
+                path: vec![db.clone(), full],
                 expandable: false,
                 kind: "key",
             });
         }
     }
-    if next != 0 {
+    if cursor != 0 {
         items.push(BrowseItem {
             label: "more…".into(),
-            detail: format!("cursor {next}"),
+            detail: format!("cursor {cursor}"),
             path: path.to_vec(),
             expandable: false,
             kind: "more",
         });
     }
-    Ok(BrowseLevel {
-        items,
-        cursor: next,
-    })
+    items
 }
 
 #[cfg(test)]
@@ -287,5 +323,56 @@ mod tests {
         assert_eq!(size(73_728), "72.0 KB");
         assert_eq!(ttl_text(Some(5)), " · TTL 5 s");
         assert_eq!(ttl_text(None), "");
+    }
+
+    /// SPEC-0310 v5 AK-11.
+    #[test]
+    fn a_next_page_joins_groups_and_counts_each_key_once() {
+        let path = ["0".to_owned()];
+        let page = |names: &[&str], cursor: u64| {
+            let keys: BTreeMap<_, _> = names
+                .iter()
+                .map(|n| ((*n).to_owned(), ("string".to_owned(), None)))
+                .collect();
+            BrowseLevel {
+                items: key_items(&path, &keys, cursor),
+                cursor,
+                keys,
+            }
+        };
+        let shown = |l: &BrowseLevel| -> Vec<String> {
+            l.items
+                .iter()
+                .map(|i| format!("{} {}", i.label, i.detail))
+                .collect()
+        };
+        let first = page(&["user:1", "user:2", "zeta"], 7);
+        assert_eq!(
+            shown(&first),
+            ["user: 2 keys", "zeta string", "more… cursor 7"]
+        );
+        let two = first.followed_by(&path, page(&["user:2", "user:3", "cart:1", "alpha"], 9));
+        assert_eq!(
+            shown(&two),
+            [
+                "cart: 1 keys",
+                "user: 3 keys",
+                "alpha string",
+                "zeta string",
+                "more… cursor 9"
+            ]
+        );
+        // A page without a new key still moves the cursor; the last page takes "more…" away.
+        let all = two.followed_by(&path, page(&["user:1"], 0));
+        assert_eq!(all.cursor, 0);
+        assert_eq!(
+            shown(&all),
+            [
+                "cart: 1 keys",
+                "user: 3 keys",
+                "alpha string",
+                "zeta string"
+            ]
+        );
     }
 }

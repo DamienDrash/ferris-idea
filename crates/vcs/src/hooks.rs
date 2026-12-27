@@ -43,8 +43,7 @@ impl Repo {
     /// is executable.
     pub fn hook_path(&self, name: &str) -> Option<PathBuf> {
         let dir = self.for_git().ok()?;
-        let out = Command::new("git")
-            .current_dir(&*dir)
+        let out = ferris_idea_core::program_path::command("git", &dir)
             .args(["rev-parse", "--git-path", &format!("hooks/{name}")])
             .stdin(Stdio::null())
             .stderr(Stdio::null())
@@ -59,7 +58,12 @@ impl Repo {
         } else {
             dir.join(path)
         };
-        is_executable_file(&path).then_some(path)
+        if is_executable_file(&path) {
+            return Some(path);
+        }
+        // Git for Windows takes `pre-commit.exe` as well.
+        let program = path.with_file_name(format!("{name}.exe"));
+        (cfg!(windows) && is_executable_file(&program)).then_some(program)
     }
 
     /// The commit hooks a commit would run (behaviour 1); without `verify` the blocking ones are left
@@ -107,7 +111,7 @@ fn run_program(
 ) -> HookRun {
     // One pipe for both streams keeps their order, as a terminal shows it.
     #[cfg(unix)]
-    let mut cmd = {
+    let cmd = {
         let mut cmd = Command::new("/bin/sh");
         cmd.arg("-c")
             .arg("exec \"$0\" \"$@\" 2>&1")
@@ -118,18 +122,39 @@ fn run_program(
         cmd
     };
     #[cfg(not(unix))]
-    let mut cmd = {
-        let mut cmd = Command::new(program);
-        cmd.args(args);
-        cmd
+    let cmd = {
+        let _ = program;
+        through_git(name, args)
     };
-    cmd.current_dir(dir)
+    run_command(cmd, program, name, env, dir, timeout)
+}
+
+/// `git hook run` (Git 2.36), which starts the hook with the shell Git brings along: Windows itself
+/// cannot start a script. It passes on the exit code and writes both streams of the hook to its
+/// standard error, in order.
+#[cfg(any(not(unix), test))]
+fn through_git(name: &str, args: &[&str]) -> Command {
+    let mut cmd = Command::new("git");
+    cmd.args(["hook", "run", name, "--"]).args(args);
+    cmd
+}
+
+/// Runs `cmd`, which starts the hook `program`.
+fn run_command(
+    mut cmd: Command,
+    program: &Path,
+    name: &str,
+    env: &[(&str, &Path)],
+    dir: &Path,
+    timeout: Duration,
+) -> HookRun {
+    cmd.current_dir(ferris_idea_core::program_path::Rules::here().working_folder(dir))
         .env("GIT_EDITOR", ":")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     for (key, value) in env {
-        cmd.env(key, value);
+        cmd.env(key, ferris_idea_core::verbatim::for_program(value));
     }
     let failed = |output: String| HookRun {
         hook: name.to_owned(),
@@ -234,6 +259,40 @@ pub(crate) fn clean_message(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The way hooks run on Windows, checked where the tests run: arguments, environment, output in
+    /// order and the exit code arrive as when the hook is started directly.
+    #[cfg(unix)]
+    #[test]
+    fn a_hook_run_through_git_answers_as_one_started_directly() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("ferris-idea-hook-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&dir)
+            .status();
+        assert!(git.unwrap().success());
+        let hook = dir.join(".git/hooks/commit-msg");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        let script = "#!/bin/sh\necho \"one $1 $2\"\necho \"two $GIT_INDEX_FILE\" >&2\n\
+                      echo \"three $GIT_EDITOR\"\nexit 3\n";
+        std::fs::write(&hook, script).unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let args = ["a file", "--message"];
+        let index = dir.join("index of the commit");
+        let env = [("GIT_INDEX_FILE", index.as_path())];
+        let limit = Duration::from_secs(60);
+        let direct = run_program(&hook, "commit-msg", &args, &env, &dir, limit);
+        let cmd = through_git("commit-msg", &args);
+        let by_git = run_command(cmd, &hook, "commit-msg", &env, &dir, limit);
+        assert_eq!(by_git, direct);
+        assert_eq!(by_git.exit, Some(3));
+        let expected = format!("one a file --message\ntwo {}\nthree :", index.display());
+        assert_eq!(by_git.output, expected);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn message_cleaning_and_output_tail() {

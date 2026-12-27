@@ -68,6 +68,18 @@ path = "vendor/gpui/FERRIS_IDEA.md"
 SPDX-FileCopyrightText = "2026 Damien Frigewski"
 SPDX-License-Identifier = "Apache-2.0"
 
+# gpui 0.3.0's patched crates, made by scripts/gpui-vendor.sh, and the patches (they quote gpui's
+# lines). A file with its own SPDX header (the arboard one again) keeps it.
+[[annotations]]
+path = ["vendor/gpui-0.3/**", "vendor/gpui-patches/**"]
+SPDX-FileCopyrightText = "Zed Industries, Inc."
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = "vendor/gpui-0.3/FERRIS_IDEA.md"
+SPDX-FileCopyrightText = "2026 Damien Frigewski"
+SPDX-License-Identifier = "Apache-2.0"
+
 # Documents that quote SPDX tags as examples, and the generated list of third-party notices (which
 # quotes the dependencies' own tags): the quotes are text, not the licence of the document.
 [[annotations]]

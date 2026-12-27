@@ -6,6 +6,7 @@
 //! Layout: `FIAR\x01`, the header length (u32, big endian), the header as JSON, then per chunk
 //! its length (u32) and its ciphertext with tag.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
@@ -22,6 +23,8 @@ const TAG: usize = 16;
 const MAX_HEADER: usize = 4096;
 const ALG: &str = "xchacha20poly1305";
 const JOURNAL: &str = "rotation.json";
+/// A rekey runs, or was cut short (behaviour 45).
+const REKEY: &str = "rekey.json";
 
 /// The KEK is rotated when it is this many days old (behaviour 44).
 pub const ROTATE_DAYS: u64 = 90;
@@ -50,7 +53,7 @@ pub struct Header {
     pub counter: u64,
 }
 
-fn corrupt(what: &str) -> IdentityError {
+pub(crate) fn corrupt(what: &str) -> IdentityError {
     IdentityError::Corrupt(format!(
         "{what}: the file was changed, cut off or is not ours"
     ))
@@ -76,11 +79,11 @@ fn chunk_nonce(prefix: &[u8], index: u32, last: bool) -> XNonce {
     XNonce::from(n)
 }
 
-fn cipher(key: &[u8; 32]) -> XChaCha20Poly1305 {
+pub(crate) fn cipher(key: &[u8; 32]) -> XChaCha20Poly1305 {
     XChaCha20Poly1305::new(&Key::from(*key))
 }
 
-fn unwrap_key(keys: &KeyRing, h: &Header) -> Result<Zeroizing<[u8; 32]>, IdentityError> {
+pub(crate) fn unwrap_key(keys: &KeyRing, h: &Header) -> Result<Zeroizing<[u8; 32]>, IdentityError> {
     let kek = keys.kek(h.kek)?;
     let nonce = HEXLOWER
         .decode(h.wrap_nonce.as_bytes())
@@ -98,7 +101,14 @@ fn unwrap_key(keys: &KeyRing, h: &Header) -> Result<Zeroizing<[u8; 32]>, Identit
             },
         )
         .map(Zeroizing::new)
-        .map_err(|_| corrupt("the data key"))?;
+        .map_err(|_| {
+            IdentityError::KeyStore(format!(
+                "a file's data key does not open with key version {} of {}: this is another key \
+                 store than the one it was sealed with, or the file was changed",
+                h.kek,
+                keys.provider_name()
+            ))
+        })?;
     let key: [u8; 32] = dk[..].try_into().map_err(|_| corrupt("the data key"))?;
     Ok(Zeroizing::new(key))
 }
@@ -121,7 +131,7 @@ fn wrap_key(keys: &KeyRing, h: &mut Header, dk: &[u8; 32]) -> Result<(), Identit
     Ok(())
 }
 
-fn with_header(h: &Header, body: &[u8]) -> Result<Vec<u8>, IdentityError> {
+pub(crate) fn with_header(h: &Header, body: &[u8]) -> Result<Vec<u8>, IdentityError> {
     let header = serde_json::to_vec(h).map_err(|e| IdentityError::Io(e.to_string()))?;
     let mut out = Vec::with_capacity(9 + header.len() + body.len());
     out.extend_from_slice(MAGIC);
@@ -148,13 +158,12 @@ pub fn split(bytes: &[u8]) -> Result<(Header, &[u8]), IdentityError> {
     Ok((h, &rest[4 + len..]))
 }
 
-/// `plaintext` sealed as a file of `kind` under a new data key and the current KEK.
-pub fn seal(
+/// A new header of `kind` and its data key, wrapped under the current KEK.
+pub(crate) fn fresh(
     keys: &KeyRing,
     kind: &str,
     counter: u64,
-    plaintext: &[u8],
-) -> Result<Vec<u8>, IdentityError> {
+) -> Result<(Header, Zeroizing<[u8; 32]>), IdentityError> {
     let dk = random::<32>()?;
     let mut h = Header {
         kind: kind.into(),
@@ -168,6 +177,17 @@ pub fn seal(
         counter,
     };
     wrap_key(keys, &mut h, &dk)?;
+    Ok((h, dk))
+}
+
+/// `plaintext` sealed as a file of `kind` under a new data key and the current KEK.
+pub fn seal(
+    keys: &KeyRing,
+    kind: &str,
+    counter: u64,
+    plaintext: &[u8],
+) -> Result<Vec<u8>, IdentityError> {
+    let (h, dk) = fresh(keys, kind, counter)?;
     let prefix = HEXLOWER
         .decode(h.nonce.as_bytes())
         .map_err(|_| corrupt("header"))?;
@@ -306,31 +326,80 @@ struct Journal {
     to: u32,
 }
 
-fn protected_files(root: &Path, out: &mut Vec<PathBuf>) -> Result<(), IdentityError> {
-    let Ok(entries) = std::fs::read_dir(root) else {
-        return Ok(());
-    };
-    for e in entries {
-        let e = e.map_err(io)?;
+/// The KEK version of the protected file `path`; `None` when it is not a protected file.
+pub(crate) fn kek_of(path: &Path) -> Result<Option<u32>, IdentityError> {
+    let named = |e: std::io::Error| IdentityError::Io(format!("{}: {e}", path.display()));
+    let mut head = Vec::new();
+    let f = std::fs::File::open(path).map_err(named)?;
+    // The upkeep holds lock files in the folders it looks through, and Windows lets no second
+    // handle read a locked file. They are empty; the length says so without a read. A locked file
+    // that is not empty stays an error: what it holds is never left out (behaviour 44).
+    if f.metadata().map_err(named)?.len() == 0 {
+        return Ok(None);
+    }
+    private::readable(&f).map_err(named)?;
+    f.take(9 + MAX_HEADER as u64)
+        .read_to_end(&mut head)
+        .map_err(named)?;
+    if !head.starts_with(MAGIC) {
+        return Ok(None);
+    }
+    split(&head).map(|(h, _)| Some(h.kek))
+}
+
+/// Hands every protected file of the identity folder `dir` to `f`, after the unfinished copies of
+/// a crash are gone. The caller holds the locks of the people store and the audit log.
+fn protected_files(
+    dir: &Path,
+    f: &mut dyn FnMut(&Path) -> Result<(), IdentityError>,
+) -> Result<(), IdentityError> {
+    private::sweep(dir).map_err(io)?;
+    for e in private::list(dir).map_err(io)? {
         let t = e.file_type().map_err(io)?;
         if t.is_dir() {
-            protected_files(&e.path(), out)?;
-        } else if t.is_file() {
-            let mut head = [0u8; 5];
-            let n = std::io::Read::read(&mut std::fs::File::open(e.path()).map_err(io)?, &mut head)
-                .map_err(io)?;
-            if n == 5 && &head == MAGIC {
-                out.push(e.path());
-            }
+            protected_files(&e.path(), f)?;
+        } else if t.is_file() && kek_of(&e.path())?.is_some() {
+            f(&e.path())?;
         }
     }
     Ok(())
 }
 
+/// Hands every protected file to `f`: those of the identity folder `root` and those of the rooms in
+/// the folders `rooms`, each room under its lock.
+fn all_files(
+    root: &Path,
+    rooms: &[PathBuf],
+    f: &mut dyn FnMut(&Path) -> Result<(), IdentityError>,
+) -> Result<(), IdentityError> {
+    protected_files(root, f)?;
+    crate::rooms::each_sealed(rooms, f)
+}
+
+/// Rewraps every protected file not under the KEK `to`; answers how many.
+fn rewrap_to(
+    keys: &KeyRing,
+    root: &Path,
+    rooms: &[PathBuf],
+    to: u32,
+) -> Result<usize, IdentityError> {
+    let mut done = 0;
+    all_files(root, rooms, &mut |f| {
+        if kek_of(f)? != Some(to) {
+            let bytes = std::fs::read(f).map_err(io)?;
+            private::replace(f, &rewrap(keys, &bytes)?).map_err(io)?;
+            done += 1;
+        }
+        Ok(())
+    })?;
+    Ok(done)
+}
+
 /// Rotates the KEK (behaviour 44): creates the next version, rewraps every protected file below
 /// `root`, then deletes the old version. A journal in `root` lets the next call finish a rotation
-/// that was cut short. Answers the new version.
-pub fn rotate(keys: &KeyRing, root: &Path) -> Result<u32, IdentityError> {
+/// that was cut short. Answers the new version. `rooms` are the folders of rooms that belong to
+/// these keys ([`crate::rooms::places`]): a folder left out loses its files with the old key.
+pub fn rotate(keys: &KeyRing, root: &Path, rooms: &[PathBuf]) -> Result<u32, IdentityError> {
     if !keys.makes_keys() {
         return Err(IdentityError::Refused(format!(
             "{} cannot make keys; the administrator supplies the next one",
@@ -350,16 +419,9 @@ pub fn rotate(keys: &KeyRing, root: &Path) -> Result<u32, IdentityError> {
     };
     keys.create(job.to)?;
     keys.set_current(job.to)?;
-    let mut files = Vec::new();
-    protected_files(root, &mut files)?;
-    for f in files {
-        let bytes = std::fs::read(&f).map_err(io)?;
-        if split(&bytes)?.0.kek != job.to {
-            private::replace(&f, &rewrap(keys, &bytes)?).map_err(io)?;
-        }
-    }
+    rewrap_to(keys, root, rooms, job.to)?;
     keys.delete(job.from)?;
-    std::fs::remove_file(&journal).map_err(io)?;
+    private::remove(&journal).map_err(io)?;
     Ok(job.to)
 }
 
@@ -376,62 +438,78 @@ pub struct Upkeep {
     pub waiting_for_key: bool,
 }
 
-/// The upkeep at a start and once a day (behaviour 44): finishes a rotation cut short, moves files
-/// still under an older KEK to the current one (the systemd provider's next key), and rotates when
-/// the current KEK is [`ROTATE_DAYS`] old and the provider makes keys.
-pub fn maintain(keys: &KeyRing, root: &Path, now: u64) -> Result<Upkeep, IdentityError> {
-    if root.join(JOURNAL).exists() {
-        let version = rotate(keys, root)?;
-        keys.created(version, now)?;
-        return Ok(Upkeep {
-            version,
-            rotated: true,
-            rewrapped: 0,
-            waiting_for_key: false,
-        });
-    }
-    let (current, _) = keys.current()?;
-    let mut files = Vec::new();
-    protected_files(root, &mut files)?;
-    let mut rewrapped = 0;
-    for f in files {
-        let bytes = std::fs::read(&f).map_err(io)?;
-        if split(&bytes)?.0.kek != current {
-            private::replace(&f, &rewrap(keys, &bytes)?).map_err(io)?;
-            rewrapped += 1;
+/// The upkeep at a start and once a day (behaviour 44): finishes a rotation or a rekey cut short,
+/// moves files still under an older KEK to the current one (the systemd provider's next key), and
+/// rotates when the current KEK is [`ROTATE_DAYS`] old and the provider makes keys. Protected files
+/// without any key are an error: a first key made for them would only hide that theirs is missing.
+pub fn maintain(
+    keys: &KeyRing,
+    root: &Path,
+    rooms: &[PathBuf],
+    now: u64,
+) -> Result<Upkeep, IdentityError> {
+    if keys.current_version()?.is_none() {
+        let mut files = 0;
+        all_files(root, rooms, &mut |_| {
+            files += 1;
+            Ok(())
+        })?;
+        if files > 0 {
+            return Err(IdentityError::KeyStore(format!(
+                "{} holds no key, but {files} files are sealed with one; was the state folder \
+                 copied without its key store?",
+                keys.provider_name()
+            )));
         }
     }
-    let due = now >= keys.created(current, now)? + ROTATE_DAYS * 86_400;
-    if due && keys.makes_keys() {
-        let version = rotate(keys, root)?;
-        keys.created(version, now)?;
-        return Ok(Upkeep {
-            version,
-            rotated: true,
-            rewrapped,
-            waiting_for_key: false,
-        });
+    if root.join(REKEY).exists() {
+        rekey(keys, root, rooms)?;
     }
-    Ok(Upkeep {
-        version: current,
-        rotated: false,
-        rewrapped,
-        waiting_for_key: due,
-    })
+    let mut done = Upkeep {
+        version: 0,
+        rotated: root.join(JOURNAL).exists(),
+        rewrapped: 0,
+        waiting_for_key: false,
+    };
+    if !done.rotated {
+        let (current, _) = keys.current()?;
+        done.version = current;
+        done.rewrapped = rewrap_to(keys, root, rooms, current)?;
+        let due = now >= keys.created(current, now)? + ROTATE_DAYS * 86_400;
+        done.rotated = due && keys.makes_keys();
+        done.waiting_for_key = due && !done.rotated;
+    }
+    if done.rotated {
+        done.version = rotate(keys, root, rooms)?;
+        keys.created(done.version, now)?;
+    }
+    Ok(done)
 }
 
-/// Re-encrypts every protected file below `root` under a new data key (behaviour 45), keeping
-/// its kind and counter; only on request. Answers how many files it rewrote.
-pub fn rekey(keys: &KeyRing, root: &Path) -> Result<usize, IdentityError> {
-    let mut files = Vec::new();
-    protected_files(root, &mut files)?;
-    for f in &files {
-        let bytes = std::fs::read(f).map_err(io)?;
-        let kind = split(&bytes)?.0.kind;
-        let (h, plain) = open(keys, &kind, &bytes)?;
-        private::replace(f, &seal(keys, &h.kind, h.counter, &plain)?).map_err(io)?;
+/// Rotates the KEK where the provider makes keys, then re-encrypts every protected file under a new
+/// data key (behaviour 45), keeping its kind and counter; only on request. Each file is replaced as a whole; [`REKEY`] lets the next upkeep
+/// finish what was cut short. Answers how many files it rewrote.
+pub fn rekey(keys: &KeyRing, root: &Path, rooms: &[PathBuf]) -> Result<usize, IdentityError> {
+    let mark = root.join(REKEY);
+    private::replace(&mark, b"{}").map_err(io)?;
+    if keys.makes_keys() {
+        rotate(keys, root, rooms)?;
     }
-    Ok(files.len())
+    let mut done = 0;
+    all_files(root, rooms, &mut |f| {
+        let bytes = std::fs::read(f).map_err(io)?;
+        let h = split(&bytes)?.0;
+        if crate::log::is_log(&h.kind) {
+            crate::log::Log::rekey(keys, f, &h.kind)?;
+        } else {
+            let (_, plain) = open(keys, &h.kind, &bytes)?;
+            private::replace(f, &seal(keys, &h.kind, h.counter, &plain)?).map_err(io)?;
+        }
+        done += 1;
+        Ok(())
+    })?;
+    private::remove(&mark).map_err(io)?;
+    Ok(done)
 }
 
 #[cfg(test)]

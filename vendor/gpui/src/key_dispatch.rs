@@ -1,3 +1,4 @@
+// Modified by Ferris IDEA: the focus functions take `cx`, as in gpui 0.3.0 (see ../FERRIS_IDEA.md).
 //! KeyDispatch is where GPUI deals with binding actions to key events.
 //!
 //! The key pieces to making a key binding work are to define an action,
@@ -834,7 +835,7 @@ mod tests {
         });
         let (test, cx) = cx.add_window_view(|_, cx| CustomElement::new(cx));
         cx.update(|window, cx| {
-            window.focus(&test.read(cx).focus_handle);
+            window.focus(&test.read(cx).focus_handle.clone(), cx);
             window.activate_window();
         });
         cx.simulate_keystrokes("ctrl-b [");

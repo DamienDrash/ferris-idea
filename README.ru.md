@@ -59,6 +59,7 @@
   <a href="docs/COMPARISON.md">Сравнение (англ.)</a> ·
   <a href="#the-story">История</a> ·
   <a href="#build-from-source">Сборка</a> ·
+  <a href="https://damiendrash.github.io/ferris-idea/">Сайт</a> ·
   <a href="docs/README.md">Документация (англ.)</a> ·
   <a href="#support-ferris-idea"><b>Поддержать</b></a>
 </p>
@@ -705,8 +706,8 @@ shell, а IDE рядом с ними уже знает символы, граф 
 
 **О Rust:**
 
-- Edition 2024, стабильный тулчейн, Rust 1.89 или новее; 34 крейта в рабочем пространстве.
-- Окно использует GPUI 0.2.2. Языковой анализ идёт через LSP, отладка — через DAP, агенты — через MCP.
+- Edition 2024, стабильный тулчейн, Rust 1.100 или новее; 34 крейта в рабочем пространстве.
+- Окно использует GPUI 0.3.0. Языковой анализ идёт через LSP, отладка — через DAP, агенты — через MCP.
 - `unsafe` запрещён линтом рабочего пространства в 31 из 34 крейтов. Исключения: `crates/mobile`
   (сгенерированные привязки UniFFI), бинарный крейт `crates/app`, который не применяет линты рабочего
   пространства и использует `unsafe` для запуска процесса и вызовов macOS AppKit, и `crates/win-acl`
@@ -889,7 +890,7 @@ MCP-клиент запускает её как `ferris-idea mcp <project folder
 <a id="build-from-source"></a>
 ## Сборка из исходников
 
-Требования: `git` и стабильный тулчейн Rust с `rustfmt` и `clippy`, Rust 1.89 или новее, установленный
+Требования: `git` и стабильный тулчейн Rust с `rustfmt` и `clippy`, Rust 1.100 или новее, установленный
 через [rustup](https://rustup.rs). Файл `rust-toolchain.toml` в рабочей копии называет этот тулчейн;
 `rustup toolchain install` в рабочей копии устанавливает или обновляет его. На macOS — Xcode Command
 Line Tools (`xcode-select --install`). На Linux (имена пакетов для Debian и Ubuntu): компилятор C и

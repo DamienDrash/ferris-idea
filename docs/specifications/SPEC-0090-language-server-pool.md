@@ -1,6 +1,7 @@
 # SPEC-0090: Language server pool
 
-- **Version:** 3 · **Date:** 2026-12-09 (v3: only read-only requests are asked again, bounded ones
+- **Version:** 4 · **Date:** 2026-12-22 (v4: a project's servers end when its last window is closed,
+  with every process they started; v3: only read-only requests are asked again, bounded ones
   too, and a `RequestCancelled` the client did not send counts as well; v2: a request the server
   rejects because the document changed meanwhile is asked again)
 - **Sources:** GEN (IDEs keep their code analysis running for an open project: errors appear while
@@ -53,6 +54,19 @@ only after saving.
    once. A request bounded by a wait (Find Usages, navigation) is asked again the same way while its
    wait lasts, and `RequestCancelled` (−32800) the client did not ask for is treated like
    `ServerCancelled`. [STD: LSP 3.17 §ContentModified; found in CI on main, 2026-12-09]
+8. **End with the project (v4):** a project is in use while a window has it open or a session of the
+   host functions (SPEC-0318) serves it. When the last user of a project goes — its window is closed, by
+   the close button, Close Project, Close All or a switch to another project — its servers are stopped:
+   `shutdown`, at most 5 s for the answer, `exit`, at most 2 s for the end, then kill. A server leads a
+   process group of its own, and what it started (a compiler run, a `java` behind a script) is ended with
+   it; on Windows only the server's own process is. A server that is still starting is ended at once and
+   the question that started it fails as closed. Closing never waits for any of this. While another
+   window or session uses the same project, or a folder around it, nothing is stopped. A question that
+   comes after the close (one a window left behind, or an agent's) is answered by a server started again,
+   which ends when nothing has asked it for 30 s. A project that nobody ever had open in the process
+   (`ferris-idea mcp` without a window) keeps its servers until the end of the session (behaviour 6).
+   Until v3 the servers of every project opened since the start ran until Ferris IDEA quit, about 1 GB
+   each for jdtls. [GEN: found on 2026-12-22 in the window tests; STD: LSP 3.17 `shutdown`/`exit`]
 
 ## Acceptance criteria
 - **AK-v2** Unit test with a fake server: a request answered twice with −32801 and then with a result
@@ -71,6 +85,17 @@ only after saving.
   pass with the pool on.
 - **AK-4** By hand: typing an error in a C++ file underlines it within about a second without saving;
   fixing it removes the underline.
+- **AK-5 (v4)** With a script as server: of two users of a project one goes and nothing ends; the last
+  goes and the server gets `shutdown` and ends within 5 s together with its child process; one that
+  answers nothing and ignores SIGTERM is killed with its child; the servers of another open project and of
+  one nobody ever opened stay; opened again, the project gets a new server; dropping does not wait.
+- **AK-6 (v4)** A server that never answers `initialize` ends when its project closes, and the question
+  fails as closed within 5 s.
+- **AK-7 (v4)** A question after the close is answered; the server ends 30 s after the last question.
+- **AK-8 (v4)** Window test: closing a project window leaves no process of its servers within 8 s, with
+  a script as server and with clangd.
+- **AK-9 (v4)** Window test: two windows on one project; closing one keeps the server, which answers the
+  other; closing that one ends it.
 
 ## Out of scope
 Incremental `didChange` ranges (whole text is sent; fine for files of normal size), pull diagnostics

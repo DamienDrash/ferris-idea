@@ -379,6 +379,7 @@ impl WorkbenchView {
                     EditorEvent::AltClickBreakpoint(line) => {
                         this.alt_click_breakpoint(&path, *line, cx)
                     }
+                    EditorEvent::RoomUndo(redo) => this.room_undo(&path, *redo, cx),
                     EditorEvent::Edited(edits) => {
                         this.keep_preview(&path);
                         this.mirror(&path, Some(editor), edits, cx)
@@ -448,6 +449,7 @@ impl WorkbenchView {
             g.editors.insert(path.to_path_buf(), twin);
             g._events.insert(path.to_path_buf(), sub);
         }
+        self.room_changes_opened(path, cx);
     }
 
     /// Any view of `path`: the main group's first.
@@ -808,7 +810,7 @@ impl WorkbenchView {
         }
         // Take it out of its group; the main group keeps the document for the other views.
         if from == MAIN {
-            let _ = self.tabs.close_active(false);
+            let _ = self.tabs.close_active();
         } else if let Some(g) = self.group_mut(from) {
             if let Some(i) = g.tabs.position(&path) {
                 g.tabs.close(i);
@@ -915,7 +917,42 @@ impl WorkbenchView {
             .push(ClosedTab::new(path, caret, gid, index, pinned));
     }
 
-    /// Closes tab `index` of group `gid` unconditionally (its close button, a middle click): the
+    /// Whether closing one tab of `path` would lose unsaved changes: no other tab shows the file.
+    fn loses_changes(&self, path: &Path, cx: &gpui::App) -> bool {
+        let shown = std::iter::once(&self.tabs)
+            .chain(self.groups.iter().map(|g| &g.tabs))
+            .filter(|t| t.position(path).is_some())
+            .count();
+        shown <= 1 && self.doc_modified(path, cx)
+    }
+
+    /// Closes tab `index` of group `gid` for the user (its close button, a middle click, Close
+    /// in its menu, `CloseContent`): unsaved changes that would be lost are asked about first
+    /// (`SPEC-0059` v9.13 behaviour 5).
+    fn close_tab_asking(
+        &mut self,
+        gid: GroupId,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Closing again neither answers the open question nor closes behind it.
+        if self.close_question {
+            return;
+        }
+        let path = self
+            .group_tabs(gid)
+            .and_then(|t| t.paths().get(index).cloned());
+        match path {
+            Some(path) if self.loses_changes(&path, cx) => {
+                self.ask_to_close(gid, vec![path], window, cx)
+            }
+            Some(_) => self.close_tab(gid, index, window, cx),
+            None => {}
+        }
+    }
+
+    /// Closes tab `index` of group `gid` unconditionally (its file is gone or shown anew): the
     /// next active tab follows the setting, the file can be reopened, an emptied group closes.
     pub(super) fn close_tab(
         &mut self,
@@ -948,51 +985,18 @@ impl WorkbenchView {
         cx.notify();
     }
 
-    /// `CloseContent` on the focused group's active tab: a tab whose unsaved changes would be
-    /// lost closes only on the second try (behaviour 5).
+    /// `CloseContent` on the focused group's active tab, by its key or from the menu bar: asks as the
+    /// close button does (`SPEC-0059` v9.13 behaviour 5).
     pub(super) fn close_active_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let gid = self.focused_group;
-        let Some(path) = self.active_path() else {
-            return;
-        };
-        // Another view keeping the document: nothing is lost.
-        let others = self.views_of(&path).len() > 1;
-        let modified = !others && self.doc_modified(&path, cx);
-        let then = Self::tab_settings(cx).activate_on_close;
-        let caret = self.active_editor().map_or(0, |e| e.read(cx).caret());
-        let (index, pinned) = self
-            .group_tabs(gid)
-            .and_then(|t| t.active().map(|i| (i, t.is_pinned(i))))
-            .unwrap_or((usize::MAX, false));
-        let closed = if gid == MAIN {
-            self.tabs.close_active_with(modified, then)
-        } else {
-            self.group_mut(gid)
-                .and_then(|g| g.tabs.close_active_with(modified, then))
-        };
-        match closed {
-            Some(path) => {
-                self.closed_tabs
-                    .push(ClosedTab::new(&path, caret, gid, index, pinned));
-                if gid == MAIN {
-                    self.editors.remove(&path);
-                } else if let Some(g) = self.group_mut(gid) {
-                    g.editors.remove(&path);
-                    g._events.remove(&path);
-                }
-                self.status = None;
-                self.close_emptied(gid, window, cx);
-                if !self.layout.contains(self.focused_group) {
-                    self.focused_group = MAIN;
-                }
-            }
-            None if modified => {
-                self.status = Some("Unsaved changes: save, or close again to discard them.".into());
-            }
-            None => {}
+        if let Some(index) = self.group_tabs(gid).and_then(|t| t.active()) {
+            self.close_tab_asking(gid, index, window, cx);
         }
-        self.focus_active(window, cx);
-        cx.notify();
+    }
+
+    /// Whether the question about unsaved changes of closing tabs is open.
+    pub fn close_question_open(&self) -> bool {
+        self.close_question
     }
 
     /// Closes the tabs of `scope` around the focused group's active tab; tabs with unsaved
@@ -1004,19 +1008,30 @@ impl WorkbenchView {
         cx: &mut Context<Self>,
     ) {
         let gid = self.focused_group;
+        if self.close_question {
+            return;
+        }
         let Some(tabs) = self.group_tabs(gid) else {
             return;
         };
         let index = tabs.active().unwrap_or(0);
         // A file another group still shows loses nothing when this tab closes.
-        let plan = tabs.plan_close(scope, index, |p| {
-            self.views_of(p).len() <= 1 && self.doc_modified(p, cx)
-        });
+        let plan = tabs.plan_close(scope, index, |p| self.loses_changes(p, cx));
         self.close_in_group(gid, &plan.close, window, cx);
-        if plan.ask.is_empty() {
-            return;
+        if !plan.ask.is_empty() {
+            self.ask_to_close(gid, plan.ask, window, cx);
         }
-        let names: Vec<String> = plan.ask.iter().map(|p| file_name(p)).collect();
+    }
+
+    /// Asks once whether to save the unsaved files `ask`, whose tabs in group `gid` close.
+    fn ask_to_close(
+        &mut self,
+        gid: GroupId,
+        ask: Vec<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let names: Vec<String> = ask.iter().map(|p| file_name(p)).collect();
         let message = format!(
             "Save changes to {} before closing?",
             if names.len() == 1 {
@@ -1027,7 +1042,7 @@ impl WorkbenchView {
         );
         let detail = names.join("\n");
         let buttons = [
-            gpui::PromptButton::ok("Save All"),
+            gpui::PromptButton::ok(if names.len() == 1 { "Save" } else { "Save All" }),
             gpui::PromptButton::new("Don't Save"),
             gpui::PromptButton::cancel("Cancel"),
         ];
@@ -1038,14 +1053,16 @@ impl WorkbenchView {
             &buttons,
             cx,
         );
-        let ask = plan.ask;
+        self.close_question = true;
         cx.spawn_in(window, async move |this, cx| {
             let chosen = answer.await.ok();
+            let _ = this.update(cx, |this, _| this.close_question = false);
             let _ = this.update_in(cx, |this, window, cx| match chosen {
                 Some(0) => {
                     let mut left = Vec::new();
+                    let until = std::time::Instant::now() + super::remote_project::BUSY;
                     for p in &ask {
-                        if !this.save_doc(p, cx) {
+                        if !this.save_doc(p, until, cx) {
                             left.push(p.clone());
                         }
                     }
@@ -1062,15 +1079,34 @@ impl WorkbenchView {
                         ));
                     }
                 }
-                Some(1) => this.close_in_group(gid, &ask, window, cx),
+                Some(1) => {
+                    this.close_in_group(gid, &ask, window, cx);
+                    this.drop_unsaved(&ask);
+                }
                 _ => {}
             });
         })
         .detach();
     }
 
+    /// Forgets the changed text of `paths`, whose last tabs were closed without saving: neither a
+    /// hidden view nor the backend of a `local://` or remote project keeps it, so the file opens
+    /// again as it was saved, and no recovery copy offers it again (`SPEC-0317` v30 detail 37).
+    fn drop_unsaved(&mut self, paths: &[PathBuf]) {
+        for path in paths {
+            self.editors.remove(path);
+        }
+        self.remote_drop_docs(paths);
+    }
+
     /// Saves the document of `path`; whether it has no unsaved changes afterwards.
-    fn save_doc(&mut self, path: &Path, cx: &mut Context<Self>) -> bool {
+    /// A busy backend is tried again until `until`.
+    fn save_doc(&mut self, path: &Path, until: std::time::Instant, cx: &mut Context<Self>) -> bool {
+        // The backend of a `local://` or remote project saves in the background; the tab closes only
+        // once the text is on the disk, and not while a busy session has not taken what was typed.
+        if let Some(saved) = self.remote_save_now(path, until, cx) {
+            return saved;
+        }
         let Some(view) = self.any_view(path) else {
             return true;
         };
@@ -1230,6 +1266,12 @@ impl WorkbenchView {
         cx.notify();
     }
 
+    /// Whether `path` is the preview tab of the main group (`SPEC-0059` v9 behaviour 17).
+    pub fn tab_is_preview(&self, path: &Path) -> bool {
+        let at = self.tabs.paths().iter().position(|p| p == path);
+        at.is_some_and(|i| self.tabs.is_preview(i))
+    }
+
     /// Whether the main group's tab of `path` is pinned (checks).
     pub fn tab_pinned(&self, path: &Path) -> bool {
         self.tabs
@@ -1280,7 +1322,7 @@ impl WorkbenchView {
         self.tab_scrolls
             .borrow()
             .get(&gid)
-            .is_some_and(|s| f32::from(s.handle.max_offset().width) > 0.5)
+            .is_some_and(|s| f32::from(s.handle.max_offset().x) > 0.5)
     }
 
     /// How many closed files `ReopenClosedTab` can bring back.
@@ -1602,7 +1644,7 @@ impl WorkbenchView {
                 }
             },
         );
-        window.focus(&view.read(cx).focus());
+        window.focus(&view.read(cx).focus(), cx);
         self.context_menu = None;
         self.tab_list = Some(TabListPopup {
             view,
@@ -1697,11 +1739,11 @@ impl WorkbenchView {
                 this.focus_active(window, cx);
                 cx.notify();
             }))
-            .child(view);
+            .child(self.dialog(super::dialog_keys::Dialog::TabList, view, cx));
         Some(match popup.at {
             Some(at) => gpui::deferred(
                 gpui::anchored()
-                    .anchor(gpui::Corner::TopRight)
+                    .anchor(gpui::Anchor::TopRight)
                     .position(at)
                     .snap_to_window()
                     .child(body),
@@ -1778,7 +1820,8 @@ impl WorkbenchView {
     /// Writes the editor area to `.ferris-idea/editor-tabs.json` (not for a remote project, whose
     /// files live on the host).
     pub(super) fn save_editors(&self) {
-        if self.editors_restored && !self.files_elsewhere() {
+        // Half of the tabs is never written over all of them.
+        if self.editors_restored && self.restoring.is_none() && !self.files_elsewhere() {
             let _ = self.saved_editors().save(&self.root);
         }
     }
@@ -1805,12 +1848,12 @@ impl WorkbenchView {
                 cx,
             );
         }
-        if !self.tabs.paths().is_empty() {
+        // A file the window was opened with may still be on its way from the backend.
+        if !self.tabs.paths().is_empty() || self.remote_opens_any() {
             return;
         }
         let exists = |p: &Path| p.is_file();
         // Every document first opens in the main group (its language services live there).
-        let main = saved.groups.iter().find(|g| g.id == MAIN);
         let mut wanted: Vec<PathBuf> = Vec::new();
         for g in &saved.groups {
             for p in g.tabs.paths.iter().filter(|p| exists(p)) {
@@ -1825,6 +1868,30 @@ impl WorkbenchView {
         for p in &wanted {
             self.open(p, window, cx);
         }
+        self.restoring = Some((saved, wanted));
+        self.arrange_restored(window, cx);
+    }
+
+    /// Puts the remembered tabs in their order with their pins, groups and active tab, once the
+    /// texts of all of them are here: at once for files read from disk, after the backend's last
+    /// answer for its documents (`SPEC-0317` v27 detail 33).
+    pub(super) fn arrange_restored(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match &self.restoring {
+            Some((_, wanted)) if !self.remote_opening(wanted) => {}
+            _ => return,
+        }
+        let Some((saved, wanted)) = self.restoring.take() else {
+            return;
+        };
+        // What the user opened meanwhile stays, in front.
+        let extra: Vec<PathBuf> = self
+            .tabs
+            .recent()
+            .into_iter()
+            .filter(|p| !wanted.contains(p))
+            .collect();
+        let exists = |p: &Path| p.is_file();
+        let main = saved.groups.iter().find(|g| g.id == MAIN);
         let opened: Vec<PathBuf> = self.editors.keys().cloned().collect();
         let in_main = |p: &Path| opened.iter().any(|o| o == p);
         self.tabs = main
@@ -1868,6 +1935,9 @@ impl WorkbenchView {
         } else {
             MAIN
         };
+        for p in extra.into_iter().rev() {
+            self.open(&p, window, cx);
+        }
         self.focus_active(window, cx);
         cx.notify();
     }
@@ -2009,7 +2079,7 @@ impl WorkbenchView {
                             }
                             cx.notify();
                         } else {
-                            this.close_tab(gid, i, window, cx);
+                            this.close_tab_asking(gid, i, window, cx);
                         }
                     }))
             });
@@ -2034,7 +2104,7 @@ impl WorkbenchView {
                 .relative()
                 .flex_none()
                 .when(settings.rows == TabRows::Squeeze, |d| {
-                    d.flex_shrink().min_w(px(48.)).overflow_hidden()
+                    d.flex_shrink_1().min_w(px(48.)).overflow_hidden()
                 });
             let tip = if settings.path_tooltip {
                 rel[i].clone()
@@ -2052,7 +2122,9 @@ impl WorkbenchView {
                 .children(close_right)
                 .on_mouse_up(
                     MouseButton::Middle,
-                    cx.listener(move |this, _, window, cx| this.close_tab(gid, i, window, cx)),
+                    cx.listener(move |this, _, window, cx| {
+                        this.close_tab_asking(gid, i, window, cx)
+                    }),
                 )
                 .map(|d| {
                     crate::mouse::on_secondary_click(
@@ -2215,7 +2287,7 @@ impl WorkbenchView {
             )
             .collect();
         let overflow =
-            crate::tabs::overflows(&widths, bar) || f32::from(s.handle.max_offset().width) > 0.5;
+            crate::tabs::overflows(&widths, bar) || f32::from(s.handle.max_offset().x) > 0.5;
         let active_shown = active.and_then(|a| shown.iter().position(|&i| i == a));
         let key = (
             active.and_then(|a| paths.get(a).cloned()),
@@ -2335,6 +2407,7 @@ impl WorkbenchView {
             | m::REVEAL
             | m::OPEN_IN_TERMINAL
             | m::RENAME_FILE => self.tree_item(action, path, window, cx),
+            "CloseContent" => self.close_tab_asking(gid, index, window, cx),
             _ => self.menu_action(action, window, cx),
         }
     }
@@ -2506,8 +2579,8 @@ impl WorkbenchView {
                 let side = |el: gpui::AnyElement, share: f32| {
                     div()
                         .flex_basis(gpui::relative(share))
-                        .flex_grow()
-                        .flex_shrink()
+                        .flex_grow_1()
+                        .flex_shrink_1()
                         .min_w_0()
                         .min_h_0()
                         .flex()
@@ -2669,7 +2742,7 @@ impl WorkbenchView {
                 let i = index.unwrap_or(0);
                 let p = self.group_tabs(gid).and_then(|t| t.paths().get(i).cloned());
                 if let Some(p) = p {
-                    if self.views_of(&p).len() <= 1 && self.doc_modified(&p, cx) {
+                    if self.loses_changes(&p, cx) {
                         kept.push(rel(&p, &self.root));
                     } else {
                         self.close_tab(gid, i, window, cx);
@@ -2683,9 +2756,7 @@ impl WorkbenchView {
                     CloseScope::Others
                 };
                 let plan = self.group_tabs(gid).map(|t| {
-                    t.plan_close(scope, index.unwrap_or(0), |p| {
-                        self.views_of(p).len() <= 1 && self.doc_modified(p, cx)
-                    })
+                    t.plan_close(scope, index.unwrap_or(0), |p| self.loses_changes(p, cx))
                 });
                 if let Some(plan) = plan {
                     kept = plan.ask.iter().map(|p| rel(p, &self.root)).collect();

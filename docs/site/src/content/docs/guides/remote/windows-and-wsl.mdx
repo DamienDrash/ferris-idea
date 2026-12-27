@@ -1,5 +1,6 @@
 ---
 title: Windows hosts and WSL
+seoTitle: Remote development on Windows and WSL
 description: Open a folder on a Windows machine over SSH, what works differently there, and the state of WSL distributions as project hosts.
 sidebar:
   order: 5
@@ -8,8 +9,8 @@ import Command from '../../../../components/Command.astro';
 import ToolExplorer from '../../../../components/ToolExplorer.astro';
 import Status from '../../../../components/Status.astro';
 
-Ferris IDEA's window runs on macOS and Linux; there is no Windows build of the window. A Windows
-machine can still be the **host** of a remote project: the window on your Mac or Linux computer
+Ferris IDEA's window runs on macOS and Linux; for Windows there is an
+[unsigned preview](/start/install/). A Windows machine can also be the **host** of a remote project: the window on your Mac or Linux computer
 connects over SSH and runs a Windows build of the backend there.
 
 **Preview.** Windows hosts are <Status is="in-progress" />: the backend is built for Windows on
@@ -77,7 +78,7 @@ written yet, such as the table of `Get-Location`. Write the value itself, for ex
 <Status is="in-progress" /> A WSL distribution is written as `wsl://<distribution>` followed by
 a folder, for example `wsl://Ubuntu /home/you/demo-shop`, and is reached through `wsl.exe` without
 SSH. WSL is a local channel of Windows, so this host string works only in a window that runs on
-Windows, and there is no Windows build of the window yet. On macOS and Linux a `wsl://` host is
+Windows; it has not been checked with the Windows preview yet. On macOS and Linux a `wsl://` host is
 refused with that reason.
 
 To work in a WSL distribution today, run OpenSSH Server inside the distribution and connect to it

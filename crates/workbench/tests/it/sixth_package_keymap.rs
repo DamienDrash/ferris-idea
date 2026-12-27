@@ -234,7 +234,7 @@ fn find_window_filters_groups_and_excludes(cx: &mut TestAppContext) {
         let view = b.find_tool_window().unwrap();
         let last = view.read(cx).tree().unwrap().rows().len() - 1;
         view.update(cx, |v, cx| v.select_row(last, cx));
-        window.focus(&view.read(cx).focus());
+        window.focus(&view.read(cx).focus(), cx);
     });
     cx.run_until_parked();
     act(&bench, "ViewSource", cx);

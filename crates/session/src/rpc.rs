@@ -87,6 +87,9 @@ pub struct RpcError {
     pub hint: Option<String>,
     /// The JSON-RPC number (`-32601` for an unknown method).
     pub number: i64,
+    /// Read from an answer of the other side, so the connection works. An error made on this side,
+    /// such as a broken connection, has `false`.
+    pub answered: bool,
 }
 
 impl RpcError {
@@ -103,6 +106,7 @@ impl RpcError {
             message: message.into(),
             hint: None,
             number,
+            answered: false,
         }
     }
 
@@ -140,6 +144,7 @@ impl RpcError {
             message: v["message"].as_str().unwrap_or("error").to_owned(),
             hint: v["data"]["hint"].as_str().map(str::to_owned),
             number: v["code"].as_i64().unwrap_or(-32000),
+            answered: true,
         }
     }
 }
@@ -272,7 +277,11 @@ mod tests {
             },
             Message::Response {
                 id: json!("x"),
-                result: Err(RpcError::new(ErrorCode::Conflict, "changed").hint("compare")),
+                // As it is read on the other side: an answer.
+                result: Err(RpcError {
+                    answered: true,
+                    ..RpcError::new(ErrorCode::Conflict, "changed").hint("compare")
+                }),
             },
         ] {
             assert_eq!(Message::parse(&m.to_text()).unwrap(), m);
@@ -280,7 +289,9 @@ mod tests {
         for c in ErrorCode::ALL {
             assert_eq!(ErrorCode::parse(c.as_str()), Some(c));
             let e = RpcError::new(c, "m");
-            assert_eq!(RpcError::from_json(&e.to_json()).code, c);
+            assert!(!e.answered);
+            let read = RpcError::from_json(&e.to_json());
+            assert_eq!((read.code, read.answered), (c, true));
         }
         let nf = RpcError::method_not_found("lsp.start");
         assert_eq!(nf.to_json()["code"], METHOD_NOT_FOUND);

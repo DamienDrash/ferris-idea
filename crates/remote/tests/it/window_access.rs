@@ -214,6 +214,10 @@ fn ak1_a_device_works_with_the_windows_unsaved_buffer() {
     let log = audit(&w);
     assert!(log.contains(&format!("device:{fp}")), "{log}");
     assert!(
+        log.contains("\"device.pair\"") && log.contains("rights view,edit"),
+        "who was let in, with which rights: {log}"
+    );
+    assert!(
         matches!(w.p.accept_devices(access(&w.config, &dialog)), Err(AcceptError::AlreadyOn(a)) if a == addr)
     );
 

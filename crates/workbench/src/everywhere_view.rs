@@ -1151,7 +1151,7 @@ impl Render for EverywhereView {
                     .collect::<Vec<_>>()
             }),
         )
-        .track_scroll(self.scroll.clone())
+        .track_scroll(&self.scroll)
         .h(px((row_count as f32 * ROW + 4.).min(360.)));
         let tab = |f: Filter, cx: &mut Context<Self>| {
             let on = self.filter == f;

@@ -239,7 +239,7 @@ impl WorkbenchView {
         }
         if let Some(log) = self.git_log.clone() {
             log.update(cx, |l, cx| l.select_commit(commit, cx));
-            window.focus(&log.read(cx).focus());
+            window.focus(&log.read(cx).focus(), cx);
         }
         cx.notify();
     }

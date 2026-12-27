@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ferris_idea_identity::sessions::SessionRef;
-use ferris_idea_session::{Grants, Peer, Right, Transport, WorkspaceSet};
+use ferris_idea_session::{Grants, Peer, Right, SignIn, Transport, WorkspaceSet};
 use futures_util::{SinkExt, StreamExt};
 use ring::digest;
 use ring::rand::{SecureRandom, SystemRandom};
@@ -29,6 +29,7 @@ use crate::assets;
 use crate::http::{self, Head, HeadError};
 use crate::oidc;
 use crate::passkey::{self, Answer};
+use crate::release::Release;
 use crate::ticket::{self, Tickets};
 use crate::tls::{normalize_authority, normalize_origin};
 
@@ -140,6 +141,9 @@ struct Inner {
     pre_auth: Arc<Semaphore>,
     live: Arc<Semaphore>,
     acceptor: TlsAcceptor,
+    #[cfg(unix)]
+    previews: Option<crate::previews::Previews>,
+    documents: Option<Documents>,
     tickets: Mutex<Tickets<Admitted>>,
     stop: Notify,
 }
@@ -215,7 +219,52 @@ fn loopback_authorities(port: u16) -> Vec<String> {
 /// Starts the endpoint (behaviours 1–3). Every workspace must have a fixed folder; a set of
 /// several is served behind the one endpoint (`SPEC-0364` v2 behaviour 18).
 pub fn listen(config: WebConfig, backend: impl Into<WorkspaceSet>) -> Result<Running, WebError> {
-    let backend = backend.into();
+    start(
+        config,
+        backend.into(),
+        #[cfg(unix)]
+        None,
+        None,
+    )
+}
+
+/// JSON that anybody may read, by its path: the documents of the server's OIDC issuer (`SPEC-0387`
+/// behaviour 24). `None` for any other path.
+pub type Documents = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
+/// [`listen`] with `previews` as [`listen_with_previews`] takes them, and `documents`.
+pub fn listen_beside(
+    config: WebConfig,
+    backend: impl Into<WorkspaceSet>,
+    #[cfg(unix)] previews: Option<crate::previews::Previews>,
+    documents: Option<Documents>,
+) -> Result<Running, WebError> {
+    start(
+        config,
+        backend.into(),
+        #[cfg(unix)]
+        previews,
+        documents,
+    )
+}
+
+/// [`listen`] that also takes the connections to preview hosts, on the same address and port
+/// (`SPEC-0387` behaviour 42).
+#[cfg(unix)]
+pub fn listen_with_previews(
+    config: WebConfig,
+    backend: impl Into<WorkspaceSet>,
+    previews: crate::previews::Previews,
+) -> Result<Running, WebError> {
+    start(config, backend.into(), Some(previews), None)
+}
+
+fn start(
+    config: WebConfig,
+    backend: WorkspaceSet,
+    #[cfg(unix)] previews: Option<crate::previews::Previews>,
+    documents: Option<Documents>,
+) -> Result<Running, WebError> {
     if backend.workspaces().iter().any(|w| w.root.is_none()) {
         return Err(WebError::NoFolder);
     }
@@ -246,6 +295,12 @@ pub fn listen(config: WebConfig, backend: impl Into<WorkspaceSet>) -> Result<Run
         allowed.extend(loopback_authorities(addr.port()));
     }
     let limits = config.limits;
+    #[cfg(unix)]
+    let tls = previews
+        .as_ref()
+        .map_or_else(|| config.tls.clone(), |p| Arc::new(p.beside(&config.tls)));
+    #[cfg(not(unix))]
+    let tls = config.tls;
     let inner = Arc::new(Inner {
         backend,
         allowed,
@@ -256,7 +311,10 @@ pub fn listen(config: WebConfig, backend: impl Into<WorkspaceSet>) -> Result<Run
         failures: Mutex::new(Failures::default()),
         pre_auth: Arc::new(Semaphore::new(limits.unauthenticated)),
         live: Arc::new(Semaphore::new(limits.authenticated)),
-        acceptor: TlsAcceptor::from(config.tls),
+        acceptor: TlsAcceptor::from(tls),
+        #[cfg(unix)]
+        previews,
+        documents,
         tickets: Mutex::new(Tickets::new(ticket::LIFETIME)),
         stop: Notify::new(),
         limits,
@@ -296,6 +354,21 @@ async fn accept_loop(listener: TcpListener, inner: Arc<Inner>) {
 }
 
 impl Inner {
+    /// Where the page at `path` may send forms: the web client to preview hosts, if there are any.
+    fn forms(&self, path: &str) -> Option<String> {
+        #[cfg(unix)]
+        return self
+            .previews
+            .as_ref()
+            .filter(|_| path == "/")
+            .map(crate::previews::Previews::forms);
+        #[cfg(not(unix))]
+        {
+            let _ = path;
+            None
+        }
+    }
+
     fn is_blocked(&self, ip: IpAddr) -> bool {
         let mut failures = self.failures.lock().unwrap_or_else(|e| e.into_inner());
         let Some(entry) = failures.map.get_mut(&ip) else {
@@ -597,6 +670,15 @@ async fn handle(
         Ok(Ok(tls)) => tls,
         _ => return,
     };
+    // The proxy limits its own connections; one that waits there keeps nobody from signing in here.
+    #[cfg(unix)]
+    if let Some(previews) = &inner.previews
+        && previews.holds(tls.get_ref().1.server_name())
+    {
+        drop(permit);
+        let _ = previews.pass(tls, peer).await;
+        return;
+    }
     let mut tls = tls;
     let (head, rest) =
         match tokio::time::timeout(limits.head, http::read_request_head(&mut tls)).await {
@@ -637,19 +719,25 @@ async fn handle(
             .filter(|(path, _)| *path == oidc::CALLBACK);
         let bytes = match (callback, assets::lookup(&head.path)) {
             (Some((_, query)), _) => inner.oidc_callback(&head, query, peer.ip()).await,
-            (None, Some(a)) => http::response_with(
+            (None, Some(a)) => http::response_for(
                 "200 OK",
                 a.content_type,
                 &[("ETag", &a.etag)],
                 &a.body,
                 inner.strict,
+                inner.forms(&head.path).as_deref(),
             ),
-            (None, None) => http::response(
-                "404 Not Found",
-                "text/plain; charset=utf-8",
-                b"not found",
-                inner.strict,
-            ),
+            (None, None) => match inner.documents.as_ref().and_then(|d| d(&head.path)) {
+                Some(json) => {
+                    http::response("200 OK", "application/json", json.as_bytes(), inner.strict)
+                }
+                None => http::response(
+                    "404 Not Found",
+                    "text/plain; charset=utf-8",
+                    b"not found",
+                    inner.strict,
+                ),
+            },
         };
         let _ = tls.write_all(&bytes).await;
         let _ = tls.shutdown().await;
@@ -716,6 +804,27 @@ async fn handle(
     drop(permit);
     let runtime = tokio::runtime::Handle::current();
     let (transport, link, pump) = bridge_linked(ws, limits.ping, limits.silence, &runtime);
+    // The room gives Runner to this sign-in, never to the account (`SPEC-0323` behaviour 102).
+    let door = inner.signed_in.as_ref();
+    let sign_in = admitted.session.clone().zip(door).map(|(session, door)| {
+        let (id, sessions) = (session.id().to_owned(), Arc::clone(&door.sessions));
+        let release = door.passkeys.clone().map(|passkeys| {
+            let (inner, ip) = (Arc::clone(&inner), peer.ip());
+            Arc::new(Release {
+                door: door.clone(),
+                passkeys,
+                session: session.clone(),
+                address: ip.to_string(),
+                failed: move || inner.record_failure(ip),
+            })
+        });
+        // Asked often, so without a look at the people store: the live connections take that.
+        let sign_in = SignIn::new(&id, move || sessions.keeps(&session, false, unix_now()));
+        match release {
+            Some(release) => sign_in.with_release(release),
+            None => sign_in,
+        }
+    });
     if let Some(session) = admitted.session {
         let (inner, ip) = (Arc::clone(&inner), peer.ip());
         tokio::spawn(async move {
@@ -726,7 +835,10 @@ async fn handle(
     }
     let backend = inner.backend.clone();
     std::thread::spawn(move || {
-        backend.serve_device(transport, admitted.peer, admitted.grants);
+        match sign_in {
+            Some(s) => backend.serve_person(transport, admitted.peer, s, admitted.grants),
+            None => backend.serve_device(transport, admitted.peer, admitted.grants),
+        }
         drop(live);
     });
 }

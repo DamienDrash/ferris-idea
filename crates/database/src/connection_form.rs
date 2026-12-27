@@ -1,6 +1,7 @@
 //! Adding and editing connections in the window (`SPEC-0108`): the text of a form becomes a checked
 //! profile, the password goes to the system keychain and never into the profile file.
 
+use ferris_idea_core::verbatim::shown;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -567,7 +568,7 @@ pub enum FileScope {
 /// With [`FileScope::Workspace`] a path with `..`, outside the workspace or through a link to a
 /// place outside is refused, checked before the file is made and again after it (a folder swapped
 /// for a link meanwhile); a file made outside after all is removed again. The file is readable and
-/// writable by its owner only (Unix). DuckDB files are initialised by DuckDB. Returns the file.
+/// writable by its owner only. DuckDB files are initialised by DuckDB. Returns the file.
 pub fn create_database_file(
     root: &Path,
     form: &ConnectionForm,
@@ -592,16 +593,16 @@ pub fn create_database_file(
     if file.symlink_metadata().is_ok() {
         return Err(format!(
             "{} already exists; nothing was created",
-            file.display()
+            shown(&file)
         ));
     }
     let Some(folder) = file.parent().filter(|f| !f.as_os_str().is_empty()) else {
-        return Err(format!("{} names no folder", file.display()));
+        return Err(format!("{} names no folder", shown(&file)));
     };
     if !folder.is_dir() {
         return Err(format!(
             "the folder {} does not exist; nothing was created",
-            folder.display()
+            shown(folder)
         ));
     }
     let inside = |what: &str| -> Result<(), String> {
@@ -612,7 +613,7 @@ pub fn create_database_file(
             format!(
                 "{} is outside the workspace{what}; an agent creates database files only inside it \
                  (the user can create one anywhere in the connection dialog)",
-                file.display()
+                shown(&file)
             )
         };
         if typed
@@ -630,21 +631,10 @@ pub fn create_database_file(
         }
     };
     inside("")?;
-    // Off Unix the file cannot be made readable by its owner only yet (`SPEC-0321` v6
-    // behaviour 8a).
-    if cfg!(not(unix)) {
-        return Err(format!(
-            "{}: a private database file is not supported on this platform yet; nothing was created",
-            file.display()
-        ));
-    }
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options
-        .open(&file)
-        .map_err(|e| format!("{}: {e}", file.display()))?;
+    // New and its owner's alone from the start, by mode or access list; refused where neither is
+    // possible (`SPEC-0321` behaviour 8a).
+    ferris_idea_core::private_fs::create_new(&file)
+        .map_err(|e| format!("{}: {e}", shown(&file)))?;
     // Checked again: a folder on the way may have become a link to outside meanwhile.
     if let Err(e) = inside(" (a folder on the way changed while the file was made)") {
         let _ = std::fs::remove_file(&file);
@@ -654,7 +644,7 @@ pub fn create_database_file(
         && let Err(e) = crate::duckdb::initialise(&file)
     {
         let _ = std::fs::remove_file(&file);
-        return Err(format!("{}: {e}", file.display()));
+        return Err(format!("{}: {e}", shown(&file)));
     }
     Ok(file)
 }
@@ -715,6 +705,21 @@ pub fn test_form(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SPEC-0207 AK-6: the message names the folder as people write it.
+    #[test]
+    fn a_refused_database_file_is_named_without_the_windows_prefix() {
+        let form = ConnectionForm {
+            path: "new.db".into(),
+            ..ConnectionForm::new(Dialect::Sqlite)
+        };
+        let root = Path::new("\\\\?\\C:\\ferris-idea-no-such-folder");
+        let e = create_database_file(root, &form, FileScope::Workspace).unwrap_err();
+        assert!(
+            e.starts_with("the folder C:\\ferris-idea-no-such-folder does"),
+            "{e}"
+        );
+    }
 
     /// SPEC-0108 v13 AK-24 (OBS-0083 L8): the file is made only when asked, never over an
     /// existing one, only in an existing folder, and for agents only inside the workspace.

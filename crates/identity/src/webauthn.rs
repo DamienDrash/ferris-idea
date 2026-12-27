@@ -77,6 +77,8 @@ pub struct Credential {
 enum Ceremony {
     Register(Vec<u8>),
     SignIn,
+    /// An admin releases the sign-in `.0` for commands in the room `.1` (`SPEC-0323` behaviour 104).
+    Release(String, String),
 }
 
 struct Challenge {
@@ -165,7 +167,29 @@ impl Challenges {
 
     /// Sign-in options (behaviour 14).
     pub fn sign_in_options(&self, rp: &RelyingParty, now: u64) -> Result<Value, IdentityError> {
-        let challenge = self.issue(Ceremony::SignIn, None, now)?;
+        self.assertion_options(rp, Ceremony::SignIn, now)
+    }
+
+    /// Options of the check that releases `sign_in` for commands in `room` (`SPEC-0323` behaviour
+    /// 104).
+    pub fn release_options(
+        &self,
+        rp: &RelyingParty,
+        sign_in: &SessionRef,
+        room: &str,
+        now: u64,
+    ) -> Result<Value, IdentityError> {
+        let ceremony = Ceremony::Release(sign_in.id().to_owned(), room.to_owned());
+        self.assertion_options(rp, ceremony, now)
+    }
+
+    fn assertion_options(
+        &self,
+        rp: &RelyingParty,
+        ceremony: Ceremony,
+        now: u64,
+    ) -> Result<Value, IdentityError> {
+        let challenge = self.issue(ceremony, None, now)?;
         Ok(
             json!({"challenge": challenge, "rpId": rp.id, "userVerification": "required",
                   "timeout": CHALLENGE_SECONDS * 1000}),
@@ -399,16 +423,69 @@ pub fn verify_sign_in(
     user_handle: Option<&[u8]>,
     now: u64,
 ) -> Result<u32, SignInRefused> {
+    let a = Assertion {
+        client_data_json,
+        authenticator_data,
+        signature: sig,
+        user_handle,
+    };
+    verify_assertion(
+        rp,
+        challenges,
+        credential,
+        owner_handle,
+        &a,
+        &Ceremony::SignIn,
+        now,
+    )
+}
+
+/// [`verify_sign_in`] for the options [`Challenges::release_options`] made for `sign_in` and `room`:
+/// any other challenge is refused.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn verify_release(
+    rp: &RelyingParty,
+    challenges: &Challenges,
+    credential: &Credential,
+    owner_handle: &[u8],
+    a: &Assertion<'_>,
+    sign_in: &SessionRef,
+    room: &str,
+    now: u64,
+) -> Result<u32, SignInRefused> {
+    let ceremony = Ceremony::Release(sign_in.id().to_owned(), room.to_owned());
+    verify_assertion(rp, challenges, credential, owner_handle, a, &ceremony, now)
+}
+
+/// What the browser hands over of a passkey check, beside the credential id.
+pub(crate) struct Assertion<'a> {
+    pub(crate) client_data_json: &'a [u8],
+    pub(crate) authenticator_data: &'a [u8],
+    pub(crate) signature: &'a [u8],
+    pub(crate) user_handle: Option<&'a [u8]>,
+}
+
+fn verify_assertion(
+    rp: &RelyingParty,
+    challenges: &Challenges,
+    credential: &Credential,
+    owner_handle: &[u8],
+    a: &Assertion<'_>,
+    ceremony: &Ceremony,
+    now: u64,
+) -> Result<u32, SignInRefused> {
+    let (client_data_json, authenticator_data, sig) =
+        (a.client_data_json, a.authenticator_data, a.signature);
     client_data(
         rp,
         challenges,
         client_data_json,
         "webauthn.get",
-        &Ceremony::SignIn,
+        ceremony,
         now,
     )?;
     let ad = auth_data(rp, authenticator_data, false)?;
-    if user_handle.is_some_and(|h| !eq_secret(h, owner_handle)) {
+    if a.user_handle.is_some_and(|h| !eq_secret(h, owner_handle)) {
         return Err(refused("the passkey belongs to another person").into());
     }
     let cd_hash = ring::digest::digest(&ring::digest::SHA256, client_data_json);

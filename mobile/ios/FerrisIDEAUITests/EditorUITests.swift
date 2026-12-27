@@ -29,16 +29,7 @@ final class EditorUITests: XCTestCase {
 
     /// A new local project with one file, open in the editor.
     private func openNewFile(_ name: String) {
-        app.launch()
-        let field = app.textFields["new-local-project"]
-        XCTAssertTrue(app.staticTexts["On this iPhone"].waitForExistence(timeout: 30), "no start page")
-        // Below the projects there are already, however many.
-        for _ in 0..<10 where !(field.exists && field.isHittable) { app.swipeUp() }
-        wait(field, "no field for a new project")
-        field.tap()
-        field.typeText("editor\(Int(Date().timeIntervalSince1970))")
-        app.buttons["Create"].tap()
-        wait(app.buttons["New"], "the project did not open")
+        app.openNewProject("editor")
         app.buttons["New"].tap()
         app.buttons["New file"].tap()
         let answer = app.alerts.textFields.firstMatch
@@ -49,7 +40,7 @@ final class EditorUITests: XCTestCase {
         app.staticTexts[name].tap()
         wait(editor, "no editor")
         editor.tap()
-        wait(app.keyboards.firstMatch, "the editor took no focus")
+        app.expectScreenKeyboard()
     }
 
     func testCaretKeyBarAndFind() {
@@ -67,7 +58,7 @@ final class EditorUITests: XCTestCase {
         editor.typeText("z")
         waitFor("NOT (value CONTAINS %@)", "r[0]", editor, "Ctrl+Z did not undo")
 
-        app.buttons["Hide keyboard"].tap()
+        app.buttons["hide-keyboard"].tap()
         // The caret's place in the status line (behaviour 5).
         let caret = app.staticTexts["status-caret"]
         wait(caret, "no caret in the status line")
@@ -75,12 +66,14 @@ final class EditorUITests: XCTestCase {
         shot("editor")
         // A tap beside a line, in the gutter, places the caret there too (behaviour 10).
         editor.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 20, dy: 20)).tap()
-        wait(app.keyboards.firstMatch, "a tap in the gutter did not reach the text")
-        app.buttons["Hide keyboard"].tap()  // the status line gives way to the keyboard
+        app.expectScreenKeyboard()  // the tap in the gutter reached the text
+        app.buttons["hide-keyboard"].tap()  // the status line gives way to the keyboard
         waitFor("label BEGINSWITH %@", "Line 1, column", caret, "a tap in the gutter did not place the caret")
 
         // Find and replace in the open file (behaviour 12).
-        app.buttons["find"].tap()
+        // In the menu of the selected tab (behaviour 51).
+        app.buttons["tab main.py"].tap()
+        app.buttons["Find and replace"].tap()
         let query = app.textFields["find-query"]
         wait(query, "no find bar")
         query.typeText("R")

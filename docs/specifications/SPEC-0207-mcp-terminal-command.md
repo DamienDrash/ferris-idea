@@ -1,6 +1,7 @@
 # SPEC-0207: Running a command in a terminal from MCP
 
-- **Version:** 3 · **Date:** 2026-12-09 (v3: the quiet pause of behaviour 3c counts only time the
+- **Version:** 4 · **Date:** 2026-12-26 (v4: messages of safe mode and Create File name paths without the
+  prefix, behaviour 3b, AK-6); 2026-12-09 (v3: the quiet pause of behaviour 3c counts only time the
   wait watched the output, after a test on a loaded build server took a stall of its own wait for
   silence of the program; AK-5 checks the timing with a clock of the test's own); 2026-12-04 (v2: `terminal_command` on a Windows host — the shell of
   SPEC-0318 behaviour 17a in its non-interactive form, folders without the `\\?\` prefix, the
@@ -43,7 +44,8 @@
     PowerShell or `run_command`) instead of running a changed command; a trailing `\` gets a space
     after it so it is not doubled. `dry_run` shows the program and its arguments as they would run.
     Unix is unchanged (`$SHELL -c`, else `/bin/sh -c`). [DOC, SPEC-0318]
-3b. **(v2) Folders without the verbatim prefix.** A folder Windows gives back with the `\\?\` prefix
+3b. **(v2) Folders without the verbatim prefix.** (v4) The messages of safe mode and of Create File name
+    paths the same way; only the text changes, never the path that is opened, compared or trusted. A folder Windows gives back with the `\\?\` prefix
     (`\\?\C:\src\probe`, `\\?\UNC\server\share`) is given to the shell and shown to tools and
     users without it (`C:\src\probe`, `\\server\share`) whenever the path means the same without
     it: a drive letter or UNC share, no `.` or `..` part, no empty part, no part ending in a dot or a
@@ -81,6 +83,8 @@
 - **AK-4 (v2)** `verbatim::tests` in `crates/core` check that `\\?\C:\…` and `\\?\UNC\…` lose the
   prefix only when the path means the same without it (dot parts, trailing dot or space, device
   names, forbidden characters, 260 characters keep it), and that other systems keep every path.
+- **AK-6 (v4)** On every system: the messages of safe mode name `\\?\C:\w` as `C:\w` and
+  `\\?\UNC\server\share` as `\\server\share`, and a refused Create File names its folder so.
 - **AK-5 (v2)** The window's wait for `mcp.call` of `terminal_command` is the tool's timeout plus
   60 s (unit test in `crates/mcp`, `remote_tools::tests`); the quiet pause that ends the output on
   Windows waits for output that keeps coming and (v3) does not take a stall of the wait for a pause,

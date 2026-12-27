@@ -1,7 +1,8 @@
 # Builds the standalone Windows archive of Ferris IDEA (ADR-0036 decision 6): release build for
 # x86_64-pc-windows-msvc, a ZIP that runs unpacked from any folder, its checks and a SHA-256 list.
-# State 2026-12-21: never run yet. No Windows build is published before this archive has started once
-# on a real Windows and the owner-only access lists have been tested there (rule 3.9).
+# First run 2026-12-25, in a Windows 11 virtual machine on Arm that translates x64. No Windows build is
+# published before its window has opened and the owner-only access lists have been tested (rule 3.9):
+# the Release workflow does both for every build.
 # It signs nothing, so every file name carries -unsigned (rule 3.9), and it uploads nothing.
 #
 #   release-windows.ps1 -Out DIR [-SkipStartTest]
@@ -43,6 +44,14 @@ $flags = @(
   "--remap-path-prefix=$cargoHome=/build/cargo"
 )
 $env:CARGO_ENCODED_RUSTFLAGS = $flags -join [char]0x1f
+# C through clang-cl: tree-sitter-scss passes -Wno-unused-parameter, which cl.exe refuses (D8021, seen on
+# Windows on 2026-11-25). C++ stays with cl.exe.
+if (-not $env:CC_x86_64_pc_windows_msvc) {
+  if (-not (Get-Command clang-cl -ErrorAction SilentlyContinue)) {
+    Fail 'clang-cl is not on the PATH (part of LLVM, or of the Visual Studio Build Tools as an option)'
+  }
+  $env:CC_x86_64_pc_windows_msvc = 'clang-cl'
+}
 Run cargo @('build', '--release', '--locked', '-p', 'ferris-idea', '--target', $triple)
 $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
 $exe = Join-Path $target "$triple/release/ferris-idea.exe"

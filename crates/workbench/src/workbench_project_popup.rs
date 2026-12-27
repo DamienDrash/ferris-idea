@@ -155,7 +155,7 @@ impl WorkbenchView {
                 cx.notify();
             },
         ));
-        window.focus(&view.read(cx).focus());
+        window.focus(&view.read(cx).focus(), cx);
         self.projects = Some(view);
         cx.notify();
     }

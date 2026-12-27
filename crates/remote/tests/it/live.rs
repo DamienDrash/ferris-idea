@@ -410,12 +410,49 @@ fn recovery_copies_survive_a_crash_of_the_window_and_restore_on_request() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// CPU time this thread has used.
+/// SPEC-0317 v30 AK-57: text the person chose not to save is gone although the backend's answers to
+/// its edits are still on their way, and another document's copy stays.
+#[test]
+fn a_discarded_document_leaves_no_recovery_copy() {
+    let dir = scratch("discard");
+    std::fs::write(dir.join("project/r.txt"), "base\n").unwrap();
+    std::fs::write(dir.join("project/s.txt"), "base s\n").unwrap();
+    let live = open(
+        &dir,
+        Duration::from_secs(600),
+        Duration::from_millis(100),
+        fast(),
+    );
+    let mut r = Editor::open(&live, "r.txt");
+    let mut s = Editor::open(&live, "s.txt");
+    r.type_at(4, " typed");
+    s.type_at(0, "S: ");
+    r.sync(&live);
+    s.sync(&live);
+    let kept = || -> Vec<String> { live.recovery_copies().into_iter().map(|c| c.path).collect() };
+    assert_eq!(kept(), ["r.txt", "s.txt"]);
+    live.discard_docs(&["r.txt".to_owned()]);
+    assert_eq!(kept(), ["s.txt"]);
+    // The answers arrive now; they write the copy of the document that is still open only.
+    s.settle(&live);
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(kept(), ["s.txt"]);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("project/r.txt")).unwrap(),
+        "base\n"
+    );
+    drop(live);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// CPU time this thread has used; the clock behind it is Unix'.
+#[cfg(unix)]
 fn thread_cpu() -> Duration {
     let t = nix::time::clock_gettime(nix::time::ClockId::CLOCK_THREAD_CPUTIME_ID).unwrap();
     Duration::new(t.tv_sec() as u64, t.tv_nsec() as u32)
 }
 
+#[cfg(unix)]
 fn percentile(v: &mut [Duration], p: f64) -> Duration {
     v.sort();
     v[((v.len() as f64 - 1.0) * p).round() as usize]
@@ -423,6 +460,7 @@ fn percentile(v: &mut [Duration], p: f64) -> Duration {
 
 /// AK-8: typing never waits for the backend, so its synchronous work stays within a local
 /// keystroke's budget with 50 and 300 ms of added round trip.
+#[cfg(unix)]
 #[test]
 fn typing_latency_does_not_follow_the_round_trip() {
     for delay_ms in [0u64, 50, 300] {

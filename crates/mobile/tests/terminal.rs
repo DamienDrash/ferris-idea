@@ -97,6 +97,24 @@ fn ak30_a_typed_command_runs_in_the_project_and_ctrl_c_interrupts() {
     project.disconnect();
 }
 
+/// The host names the exit code only in its list of terminals: what it really answers is read here.
+#[test]
+fn ak30_a_shell_that_ends_gives_its_exit_code() {
+    let (_host, _core, project) = opened(&[Right::View, Right::Run]);
+    let term = Arc::clone(&project).open_terminal(80, 24).unwrap();
+    command(&term, "exit 3");
+    let end = Instant::now() + Duration::from_secs(20);
+    let out = loop {
+        let out = term.read(200).unwrap();
+        if out.ended {
+            break out;
+        }
+        assert!(Instant::now() < end, "the shell did not end");
+    };
+    assert_eq!((out.exit_code, out.reason), (Some(3), None));
+    project.disconnect();
+}
+
 #[test]
 fn ak31_the_terminal_goes_on_after_a_resume_and_ends_with_a_new_session() {
     let (host, _core, project) = opened(&[Right::View, Right::Run]);

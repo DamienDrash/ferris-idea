@@ -12,9 +12,24 @@ use serde_json::{Value, json};
 
 use crate::devcontainer::PIDS_LIMIT;
 use crate::devcontainer::context::append_file;
-use crate::devcontainer::session::{BACKEND, HOME_SCRIPT, PROBE_SCRIPT};
+use crate::devcontainer::session::{BACKEND, HOME_SCRIPT, KILL_SCRIPT, PROBE_SCRIPT};
+use crate::devcontainer::usage::LIST_SCRIPT;
+use crate::logs::rfc3339;
 
 use super::{FakeEngine, State, frame, query, respond};
+
+/// The entrypoint of every image but a builder's.
+const GATEWAY: &str = "/usr/bin/ferris-idea-serve";
+
+/// One end of a container, as its inspection reports it.
+struct End {
+    id: String,
+    code: i64,
+    /// It ran out of memory.
+    memory: bool,
+    /// When (RFC 3339).
+    at: String,
+}
 
 /// What the fake keeps for workspaces; nothing of it answers before [`FakeEngine::workspaces`].
 #[derive(Default)]
@@ -22,8 +37,14 @@ pub(super) struct Workspaces {
     on: bool,
     fault: Option<&'static str>,
     rootless: bool,
+    /// Processor time each workspace has used, in milliseconds.
+    processor: u64,
+    /// Its processes beside the first one: id, parent, own time and that with its ended children's.
+    processes: Vec<(u32, u32, u64, u64)>,
     /// Id and `networks/create` body.
     networks: Vec<(String, Value)>,
+    /// `volumes/create` bodies.
+    volumes: Vec<Value>,
     /// Container id and network id joined after the create.
     joined: Vec<(String, String)>,
     /// References the engine has.
@@ -40,14 +61,16 @@ pub(super) struct Workspaces {
     result: Option<(u8, Vec<u8>)>,
     /// What builders got on their standard input.
     contexts: Vec<Vec<u8>>,
-    /// Container id, exit code and whether it ran out of memory.
-    ended: Vec<(String, i64, bool)>,
+    /// The ends of containers, oldest first.
+    ended: Vec<End>,
     /// Name and inspection of each image loaded.
     built: Vec<(String, Value)>,
     /// Loads that broke off.
     cut: usize,
     /// Connections nobody reads.
     held: Vec<UnixStream>,
+    /// Every process started for an exec.
+    started: Vec<u32>,
 }
 
 impl FakeEngine {
@@ -58,14 +81,51 @@ impl FakeEngine {
 
     /// From now on a program at or below `inside` runs as a process of this machine, with `inside`
     /// replaced by `outside` at the start of each argument: only with its exec's variables, its
-    /// input and output on the exec's connection.
+    /// input and output on the exec's connection. Its `HOME` is replaced the same way.
     pub fn run_locally(&self, inside: &str, outside: &str) {
         self.with(|st| st.ws.places.push((inside.to_owned(), outside.to_owned())));
+    }
+
+    /// The process ids of all programs run by [`FakeEngine::run_locally`], also the ended ones: a
+    /// real engine's would be no children of the process that asks for them.
+    pub fn started_locally(&self) -> Vec<u32> {
+        self.with(|st| st.ws.started.clone()).unwrap_or_default()
     }
 
     /// The engine says it is rootless.
     pub fn rootless(&self) {
         self.with(|st| st.ws.rootless = true);
+    }
+
+    /// Every workspace has used `ms` of processor time so far, all of it by its backend.
+    pub fn used_processor(&self, ms: u64) {
+        self.used_by(ms, &[(11, 0, ms, ms)]);
+    }
+
+    /// Every workspace has used `whole` ms so far and has these processes: id, parent (0 for what the
+    /// engine started), own time and that with its ended children's, in ms.
+    pub fn used_by(&self, whole: u64, processes: &[(u32, u32, u64, u64)]) {
+        self.with(|st| {
+            st.ws.processor = whole;
+            st.ws.processes = processes.to_vec();
+        });
+    }
+
+    /// The workspaces' containers end at `at` (RFC 3339), for lack of memory or by themselves.
+    pub fn workspaces_end(&self, at: &str, memory: bool) {
+        self.with(|st| {
+            let made = st.created.iter();
+            let made = made.filter(|(_, b)| !is_gateway(b) && !is_builder(b));
+            let names: Vec<String> = made.map(|(n, _)| n.clone()).collect();
+            for name in names {
+                let Some(id) = st.find(&name).filter(|c| c.running).map(|c| c.id.clone()) else {
+                    continue;
+                };
+                st.set_running(&name, false, false);
+                let code = if memory { 137 } else { 0 };
+                st.ws.end(&id, code, memory, at.to_owned());
+            }
+        });
     }
 
     /// Gives one wrong answer from now on, `""` none.
@@ -115,6 +175,15 @@ impl FakeEngine {
                 .networks
                 .iter()
                 .filter_map(|(_, b)| b["Name"].as_str());
+            names.map(str::to_owned).collect()
+        })
+        .unwrap_or_default()
+    }
+
+    /// Names of the volumes made and not removed.
+    pub fn volumes_made(&self) -> Vec<String> {
+        self.with(|st| {
+            let names = st.ws.volumes.iter().filter_map(|b| b["Name"].as_str());
             names.map(str::to_owned).collect()
         })
         .unwrap_or_default()
@@ -197,20 +266,45 @@ pub(super) struct Local {
 pub(super) fn local(st: &mut State, (method, path): (&str, &str), body: &Value) -> Option<Local> {
     let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     match (method, parts.as_slice()) {
-        ("POST", ["containers", _, "exec"]) => {
+        ("POST", ["containers", container, "exec"]) => {
             let id = format!("e{}", st.execs.len() + 1);
-            st.ws.execs.push((id, body.clone()));
+            let mut body = body.clone();
+            // An exec has the container's variables too, and its own ones win.
+            let known = st.containers.iter().find(|c| c.id == *container);
+            let name = known.map_or(*container, |c| c.name.as_str());
+            let made = st.created.iter().rfind(|(n, _)| n == name);
+            let vars = |b: Option<&Value>| b.and_then(|b| b["Env"].as_array().cloned());
+            let mut env = vars(made.map(|(_, b)| b)).unwrap_or_default();
+            env.extend(vars(Some(&body)).unwrap_or_default());
+            body["Env"] = env.into();
+            st.ws.execs.push((id, body));
             None
         }
         ("POST", ["exec", id, "start"]) => {
-            let body = st.ws.execs.iter().rfind(|(e, _)| e == id)?.1.clone();
+            let mut body = st.ws.execs.iter().rfind(|(e, _)| e == id)?.1.clone();
             let below = |a: &str| {
-                let mut places = st.ws.places.iter();
-                places.find_map(|(i, o)| Some(format!("{o}{}", a.strip_prefix(i.as_str())?)))
+                // The closest one, whatever was said first.
+                let places = st
+                    .ws
+                    .places
+                    .iter()
+                    .filter(|(i, _)| a.starts_with(i.as_str()));
+                let (inside, outside) = places.max_by_key(|(i, _)| i.len())?;
+                Some(format!("{outside}{}", &a[inside.len()..]))
             };
             let arguments: Vec<String> = serde_json::from_value(body["Cmd"].clone()).ok()?;
-            below(arguments.first()?)?;
+            // It ends only what holds its own mark, and does nothing where there is no `/proc`.
+            let ends = arguments.get(2).is_some_and(|a| a == KILL_SCRIPT);
+            if !ends {
+                below(arguments.first()?)?;
+            }
             let command = arguments.into_iter().map(|a| below(&a).unwrap_or(a));
+            for v in body["Env"].as_array_mut().into_iter().flatten() {
+                let home = v.as_str().and_then(|v| v.strip_prefix("HOME="));
+                if let Some(home) = home.and_then(below) {
+                    *v = format!("HOME={home}").into();
+                }
+            }
             Some(Local {
                 id: (*id).to_owned(),
                 command: command.collect(),
@@ -233,6 +327,8 @@ pub(super) fn run_local(stream: UnixStream, state: &Mutex<State>, run: Local) {
     };
     send(b"HTTP/1.1 101 UPGRADED\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n");
     let vars: Vec<String> = serde_json::from_value(run.body["Env"].clone()).unwrap_or_default();
+    // Under the lock, so that nobody sees the process before its id is noted.
+    let noted = state.lock();
     let child = Command::new(&run.command[0])
         .args(&run.command[1..])
         .env_clear()
@@ -241,6 +337,9 @@ pub(super) fn run_local(stream: UnixStream, state: &Mutex<State>, run: Local) {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn();
+    if let (Ok(mut st), Ok(child)) = (noted, &child) {
+        st.ws.started.push(child.id());
+    }
     let code = match child {
         Err(e) => {
             send(&frame(2, format!("exec failed: {e}").as_bytes()));
@@ -306,9 +405,22 @@ fn is_builder(body: &Value) -> bool {
     body["Labels"]["dev.ferris-idea.role"] == "builder"
 }
 
+impl Workspaces {
+    /// Container `id` ended at `at` (RFC 3339).
+    pub(super) fn end(&mut self, id: &str, code: i64, memory: bool, at: String) {
+        self.ended.push(End {
+            id: id.to_owned(),
+            code,
+            memory,
+            at,
+        });
+    }
+}
+
 /// Ends the builder `id`.
 fn end(st: &mut State, id: &str, code: i64, memory: bool) {
-    st.ws.ended.push((id.to_owned(), code, memory));
+    let at = rfc3339(st.tick());
+    st.ws.end(id, code, memory, at);
     if let Some(c) = st.find(id) {
         c.running = false;
     }
@@ -351,7 +463,12 @@ fn network_json(st: &State, at: usize) -> Value {
         .filter(|c| networks_of(st, &c.id).iter().any(|x| x.0 == *id))
         .enumerate()
     {
-        let ip = format!("172.20.0.{}/16", n + 2);
+        let from = if fault == Some("the gateway has another address") {
+            40
+        } else {
+            2
+        };
+        let ip = format!("172.20.0.{}/16", n + from);
         inside.insert(
             c.id.clone(),
             json!({"Name": c.name, "IPv4Address": ip, "IPv6Address": ""}),
@@ -373,6 +490,10 @@ fn container_json(st: &State, id: &str, name: &str, running: bool) -> Option<Val
         if host[own].is_null() {
             host[own] = json!("");
         }
+    }
+    if host.get("CapAdd").is_none() {
+        // As the engine answers where none was asked for (29.10.2, measured).
+        host["CapAdd"] = Value::Null;
     }
     let mut networks = serde_json::Map::new();
     for (net, name) in networks_of(st, id) {
@@ -403,6 +524,15 @@ fn container_json(st: &State, id: &str, name: &str, running: bool) -> Option<Val
                 host["PidMode"] = json!("host");
             }
             Some("the workspace runs in another runtime") => host["Runtime"] = json!("other"),
+            Some("the image can be written") => host["ReadonlyRootfs"] = json!(false),
+            Some("the whole volume is mounted") => {
+                for m in host["Mounts"].as_array_mut().into_iter().flatten() {
+                    if m["Type"] == "volume" {
+                        m["VolumeOptions"] = json!({"NoCopy": true});
+                    }
+                }
+            }
+            Some("the memory folders are left out") => host["Tmpfs"] = json!(null),
             Some("the size was left out") => host["MemorySwap"] = json!(-1),
             _ => {}
         }
@@ -411,19 +541,28 @@ fn container_json(st: &State, id: &str, name: &str, running: bool) -> Option<Val
         host["CapAdd"] = json!(["NET_ADMIN"]);
     }
     let running = running && !(gateway && fault == Some("the gateway ends at once"));
-    let ended = st.ws.ended.iter().rfind(|(e, ..)| e == id);
-    let (code, memory) = ended.map_or((0, false), |(_, code, memory)| (*code, *memory));
+    // A start clears the code and the memory mark; the time of the last end stays.
+    let ended = st.ws.ended.iter().rfind(|e| e.id == id);
+    let (code, memory) = ended
+        .filter(|_| !running)
+        .map_or((0, false), |e| (e.code, e.memory));
+    let at = ended.map_or("0001-01-01T00:00:00Z", |e| e.at.as_str());
     let other = !gateway && !is_builder(body) && fault == Some("another image was started");
     let image = if other {
         json!("sha256:00")
     } else {
         body["Image"].clone()
     };
+    // The image's own, where the request names none.
+    let program = match &body["Entrypoint"] {
+        Value::Null if gateway => json!([GATEWAY]),
+        own => own.clone(),
+    };
     Some(json!({
         "Id": id, "Name": format!("/{name}"), "Image": image,
-        "State": {"Running": running, "ExitCode": code, "OOMKilled": memory},
+        "State": {"Running": running, "ExitCode": code, "OOMKilled": memory, "FinishedAt": at},
         "Config": {"User": body["User"], "Env": body["Env"], "Labels": body["Labels"],
-            "Entrypoint": body["Entrypoint"]},
+            "Image": body["Image"], "Cmd": body["Cmd"], "Entrypoint": program},
         "Mounts": mounts_of(&host, fault.filter(|_| !gateway)), "HostConfig": host,
         "NetworkSettings": {"Networks": networks, "Ports": {}}
     }))
@@ -436,9 +575,28 @@ fn mounts_of(host: &Value, fault: Option<&str>) -> Value {
         .map(|m| {
             let own = m["Target"] == BACKEND;
             let rw = m["ReadOnly"] != true || (own && fault == Some("the backend is writable"));
-            json!({"Type": m["Type"], "Source": m["Source"], "Destination": m["Target"], "RW": rw})
+            let mut made =
+                json!({"Type": m["Type"], "Source": m["Source"], "Destination": m["Target"], "RW": rw});
+            if m["Type"] == "volume" {
+                // One without a name gets a random one of the engine.
+                made["Driver"] = json!("local");
+                made["Name"] = m["Source"].as_str().map_or(json!("d".repeat(64)), Value::from);
+            }
+            made
         })
         .collect();
+    if fault == Some("a volume of somebody else is mounted") {
+        list.push(
+            json!({"Type": "volume", "Name": "other-app-data", "Destination": "/other",
+            "Source": "/var/lib/docker/volumes/other-app-data/_data", "RW": true}),
+        );
+    }
+    if fault == Some("the image has a volume of its own") {
+        list.push(
+            json!({"Type": "volume", "Name": "e".repeat(64), "Destination": "/var/cache",
+            "Source": "/var/lib/docker/volumes/e/_data", "RW": true}),
+        );
+    }
     if fault == Some("the engine's socket is mounted") {
         list.push(json!({"Type": "bind", "Source": "/run/docker.sock",
             "Destination": "/run/docker.sock", "RW": false}));
@@ -468,14 +626,57 @@ fn stats_json(body: &Value, fault: &str) -> Value {
     v
 }
 
+/// The labels a request's `filters` name, each `<name>` or `<name>=<value>`.
+fn wanted_labels(path: &str) -> Vec<String> {
+    let mut text = Vec::new();
+    let mut raw = query(path, "filters")
+        .unwrap_or_default()
+        .as_bytes()
+        .to_vec();
+    raw.reverse();
+    while let Some(b) = raw.pop() {
+        let two = raw.len().checked_sub(2).map(|n| [raw[n + 1], raw[n]]);
+        let byte = two.filter(|_| b == b'%').and_then(|t| {
+            let digits = std::str::from_utf8(&t).ok()?;
+            u8::from_str_radix(digits, 16).ok()
+        });
+        if byte.is_some() {
+            raw.truncate(raw.len() - 2);
+        }
+        text.push(byte.unwrap_or(b));
+    }
+    let filters: Value = serde_json::from_slice(&text).unwrap_or_default();
+    serde_json::from_value(filters["label"].clone()).unwrap_or_default()
+}
+
+/// As the engine filters: every wanted label is there.
+fn has_labels(labels: &Value, wanted: &[String]) -> bool {
+    wanted.iter().all(|w| match w.split_once('=') {
+        Some((name, value)) => labels[name] == value,
+        None => !labels[w.as_str()].is_null(),
+    })
+}
+
 /// The file on this machine that a path in container `id` stands for.
 fn outside(st: &State, inside: &str) -> Option<String> {
     let (_, body) = st.created.last()?;
     let mut mounts = body["HostConfig"]["Mounts"].as_array()?.iter();
     mounts.find_map(|m| {
         let rest = inside.strip_prefix(m["Target"].as_str()?)?;
-        Some(format!("{}{rest}", m["Source"].as_str()?))
+        let source = m["Source"].as_str()?;
+        let Some(sub) = m["VolumeOptions"]["Subpath"].as_str() else {
+            return Some(format!("{source}{rest}"));
+        };
+        let volume = st.ws.volumes.iter().find(|v| v["Name"] == source)?;
+        let device = volume["DriverOpts"]["device"].as_str()?;
+        Some(format!("{device}/{sub}{rest}"))
     })
+}
+
+/// A volume as the engine describes it.
+fn volume_json(b: &Value) -> Value {
+    json!({"Name": b["Name"], "Driver": b["Driver"], "Options": b["DriverOpts"],
+        "Labels": b["Labels"], "Scope": "local"})
 }
 
 fn ok(stream: &mut UnixStream, status: &str, v: &Value) -> bool {
@@ -506,6 +707,61 @@ pub(super) fn answer(
             "200 OK",
             &json!({"Version": "24.0.9", "ApiVersion": "1.43"}),
         ),
+        ("POST", ["volumes", "create"]) => {
+            let taken = st.ws.volumes.iter().find(|v| v["Name"] == body["Name"]);
+            let mut made = volume_json(taken.unwrap_or(body));
+            if taken.is_none() {
+                st.ws.volumes.push(body.clone());
+            }
+            if fault == "the volume shows another folder" {
+                made["Options"]["device"] = json!("/");
+            }
+            ok(stream, "201 Created", &made)
+        }
+        ("GET", ["volumes"]) => {
+            let wanted = wanted_labels(path);
+            let all = st.ws.volumes.iter();
+            let list: Vec<Value> = all
+                .filter(|v| has_labels(&v["Labels"], &wanted))
+                .map(volume_json)
+                .collect();
+            // As the engine says that it has none.
+            let list = if list.is_empty() {
+                Value::Null
+            } else {
+                json!(list)
+            };
+            ok(
+                stream,
+                "200 OK",
+                &json!({"Volumes": list, "Warnings": null}),
+            )
+        }
+        (_, ["volumes", name]) => {
+            let Some(at) = st.ws.volumes.iter().position(|v| v["Name"] == *name) else {
+                return ok(stream, "404 Not Found", &error("no such volume"));
+            };
+            if method == "GET" {
+                let v = volume_json(&st.ws.volumes[at]);
+                return ok(stream, "200 OK", &v);
+            }
+            let used = st.containers.iter().any(|c| {
+                let body = body_of(st, &c.name);
+                let mounts = body.and_then(|b| b["HostConfig"]["Mounts"].as_array());
+                mounts.is_some_and(|m| m.iter().any(|m| m["Source"] == *name))
+            });
+            if used {
+                return ok(stream, "409 Conflict", &error("volume is in use"));
+            }
+            st.ws.volumes.remove(at);
+            respond(stream, "204 No Content", b"", false);
+            true
+        }
+        ("GET", ["version"]) if fault == "the engine knows no folder of a volume" => ok(
+            stream,
+            "200 OK",
+            &json!({"Version": "25.0.6", "ApiVersion": "1.44"}),
+        ),
         ("GET", ["info"]) => {
             let mut v = json!({"MemoryLimit": true, "SwapLimit": fault != "the engine has no swap limit",
                 "CpuCfsQuota": true, "PidsLimit": true, "DefaultRuntime": "runc",
@@ -521,10 +777,32 @@ pub(super) fn answer(
         }
         ("GET", ["containers", key, "stats"]) => {
             let name = st.find(key).map(|c| c.name.clone()).unwrap_or_default();
-            let Some(v) = body_of(st, &name).map(|b| stats_json(b, fault)) else {
+            let Some(mut v) = body_of(st, &name).map(|b| stats_json(b, fault)) else {
                 return false;
             };
+            v["cpu_stats"]["cpu_usage"] = json!({"total_usage": st.ws.processor * 1_000_000});
             ok(stream, "200 OK", &v)
+        }
+        ("GET", ["containers", _, "top"]) if path.contains("bsdtime%20--cumulative") => {
+            if fault == "the host has no ps" {
+                return ok(stream, "500 Internal Server Error", &error("no ps"));
+            }
+            // As the host sees them: other ids, and what the engine started has a parent of its own.
+            let row = |&(pid, parent, _, all): &(u32, u32, u64, u64)| {
+                let parent = if parent == 0 { 40_000 } else { 50_000 + parent };
+                let time = format!("{:3}:{:02}", all / 60_000, all / 1000 % 60);
+                json!([(50_000 + pid).to_string(), parent.to_string(), time])
+            };
+            let first = (1, 0, 0, 0);
+            let rows: Vec<Value> = std::iter::once(&first)
+                .chain(&st.ws.processes)
+                .map(row)
+                .collect();
+            ok(
+                stream,
+                "200 OK",
+                &json!({"Titles": ["PID", "PPID", "TIME"], "Processes": rows}),
+            )
         }
         ("POST", ["networks", "create"]) => {
             if fault == "the network cannot be made" {
@@ -585,19 +863,25 @@ pub(super) fn answer(
             }
         }
         ("GET", ["containers", "json"]) if path.contains("filters=") => {
-            let wanted = path.to_owned();
+            let wanted = wanted_labels(path);
             let mine: Vec<Value> = st
                 .containers
                 .iter()
                 .filter_map(|c| {
                     let labels = &body_of(st, &c.name)?["Labels"];
-                    let ws = labels["dev.ferris-idea.workspace"].as_str()?;
-                    wanted
-                        .contains(ws)
-                        .then(|| json!({"Id": c.id, "Labels": labels}))
+                    has_labels(labels, &wanted).then(|| json!({"Id": c.id, "Labels": labels}))
                 })
                 .collect();
             ok(stream, "200 OK", &json!(mine))
+        }
+        ("GET", ["networks"]) if path.contains("filters=") => {
+            let wanted = wanted_labels(path);
+            let made = st.ws.networks.iter();
+            let list: Vec<Value> = made
+                .filter(|(_, b)| has_labels(&b["Labels"], &wanted))
+                .map(|(id, b)| json!({"Id": id, "Name": b["Name"], "Labels": b["Labels"]}))
+                .collect();
+            ok(stream, "200 OK", &json!(list))
         }
         ("GET", ["containers", key, "json"]) => {
             let Some(c) = st.find(key).cloned() else {
@@ -719,13 +1003,14 @@ pub(super) fn answer(
             let program = if name.contains("kaniko") && fault != "the builder is another program" {
                 "/kaniko/executor"
             } else {
-                "/usr/bin/ferris-idea-serve"
+                GATEWAY
             };
             ok(
                 stream,
                 "200 OK",
                 &json!({"Id": "sha256:cc", "Config": {
-                    "Entrypoint": [program], "User": ""
+                    "Entrypoint": [program], "User": "",
+                    "Volumes": if name.contains("with-volume") { json!({"/data": {}}) } else { json!(null) }
                 }}),
             )
         }
@@ -747,6 +1032,17 @@ pub(super) fn answer(
                     "700"
                 };
                 (format!("{} {mode}\n", cmd[5]), 0)
+            } else if cmd.get(2).is_some_and(|s| s == LIST_SCRIPT) {
+                let line = |&(pid, parent, own, all): &(u32, u32, u64, u64)| {
+                    let (own, ended) = (own / 10, (all - own) / 10);
+                    format!(
+                        "{pid} (a) b) S {parent} 1 1 0 -1 0 0 0 0 0 {own} 0 {ended} 0 20 0 1 0 5\n"
+                    )
+                };
+                let first = (1, 0, 0, 0);
+                let all = std::iter::once(&first).chain(&st.ws.processes);
+                let code = i64::from(fault == "the sandbox gives no list");
+                (all.map(line).collect(), code)
             } else if cmd == [BACKEND, "--version"] {
                 match fault {
                     "the backend is another version" => ("ferris-idea-serve 0.0.1\n".into(), 0),

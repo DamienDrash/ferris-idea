@@ -41,7 +41,8 @@ pub use expect::Matcher;
 pub use locator::Locator;
 pub use security::{Actor, Grants, StopSource};
 pub use tree::{
-    Effect, ElementId, ElementInfo, Rect, Reserved, Semantics, TextClass, Tree, TreeBuilder, View,
+    Effect, ElementId, ElementInfo, KeyDoes, KeysAt, LastFrame, Rect, Reserved, Said, Semantics,
+    TextClass, Tree, TreeBuilder, View,
 };
 
 #[cfg(test)]

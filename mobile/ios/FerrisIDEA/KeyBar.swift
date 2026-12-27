@@ -1,98 +1,114 @@
 import SwiftUI
 import UIKit
 
-/// A key of the bar above the keyboard (SPEC-0382 behaviour 13).
+/// A key above the keyboard (SPEC-0382 behaviour 13).
 enum EditorKey: Hashable {
-    case escape, tab, control, left, right, up, down, actions
+    case tab, control, left, right, up, down
     case text(String, back: Int)
 
     var label: String {
         switch self {
-        case .escape: "Esc"
         case .tab: "Tab"
         case .control: "Ctrl"
         case .left: "←"
         case .right: "→"
         case .up: "↑"
         case .down: "↓"
-        case .actions: "⌥⏎"
         case .text(let s, _): s
         }
     }
 
-    var spoken: String {
-        switch self {
-        case .escape: "Escape, hides the keyboard"
-        case .tab: "Tab"
-        case .control: "Control, for the next key"
-        case .left: "Left"
-        case .right: "Right"
-        case .up: "Up"
-        case .down: "Down"
-        case .actions: "Actions"
-        case .text(let s, _): s
-        }
-    }
-
+    /// The first eight are the turned phone's.
     static let all: [EditorKey] = [
-        .escape, .tab, .control, .left, .right, .up, .down,
-        .text("{}", back: 1), .text("()", back: 1), .text("[]", back: 1),
-        .text(";", back: 0), .text("/", back: 0), .text("\"", back: 0), .actions,
+        .tab, .text("()", back: 1), .text(":", back: 0), .text("=", back: 0),
+        .control, .text("[]", back: 1), .text("{}", back: 1), .text("\"\"", back: 1),
+        .left, .right, .up, .down, .text("'", back: 0), .text("_", back: 0), .text(".", back: 0), .text(",", back: 0),
+        .text("<", back: 0), .text(">", back: 0), .text("/", back: 0), .text(";", back: 0), .text("#", back: 0),
     ]
 }
 
-/// The keys over the keyboard: Esc, Tab, a sticky Ctrl, the arrows, brackets and a few signs;
-/// a swipe along the bar moves the caret, so the bar does not scroll: its keys stand in two rows,
-/// each a finger high. ⌥⏎ waits for P3's actions.
-struct KeyBar: View {
-    static let height: CGFloat = 92
-    @ObservedObject var state: KeyBarState
-    let press: (EditorKey) -> Void
-    /// Moves the caret by characters, negative to the left.
-    let slide: (Int) -> Void
-    @State private var slid: CGFloat = 0
+let terminalKeys: [(key: TerminalKey, label: String)] = [
+    (.interrupt, "^C"), (.up, "↑"), (.down, "↓"), (.left, "←"), (.right, "→"), (.endOfInput, "^D"), (.tab, "Tab"),
+    (.escape, "Esc"),
+]
+
+/// What VoiceOver says instead of a sign it would skip.
+private let spokenKeys = [
+    "Ctrl": "Control, for the next key", "Esc": "Escape", "()": "Parentheses", "[]": "Brackets", "{}": "Braces",
+    "\"\"": "Quotes", ":": "Colon", "=": "Equals", "'": "Apostrophe", "_": "Underscore", ".": "Full stop",
+    ",": "Comma", "<": "Less than", ">": "Greater than", "/": "Slash", ";": "Semicolon", "#": "Number sign",
+    "^C": "Control C", "^D": "Control D", "↑": "Up", "↓": "Down", "←": "Left", "→": "Right",
+]
+
+/// The keys above the keyboard: those of code, or the terminal's. In one row to swipe through; on a turned
+/// phone eight of them in two rows beside the code (behaviours 25 and 51).
+struct KeyRow: View {
+    @EnvironmentObject private var shell: Shell
+    let turned: Bool
+    let focus: FrameFocus
 
     var body: some View {
-        VStack(spacing: 4) {
-            row(EditorKey.all.prefix(7))
-            row(EditorKey.all.suffix(7))
-        }
-        .padding(.horizontal, 6)
-        .frame(height: Self.height)
-        .background(Theme.window)
-        .overlay(alignment: .top) { Theme.border.frame(height: 1) }
-        .dynamicTypeSize(barSizes)
-        .highPriorityGesture(
-            DragGesture(minimumDistance: 12)
-                .onChanged { drag in
-                    let steps = Int((drag.translation.width - slid) / 10)
-                    if steps != 0 {
-                        slide(steps)
-                        slid += CGFloat(steps) * 10
-                    }
+        if turned {
+            Grid(horizontalSpacing: 0, verticalSpacing: 0) {
+                ForEach([0, 4], id: \.self) { start in
+                    GridRow { ForEach(keys.dropFirst(start).prefix(4), id: \.label) { KeyCap(key: $0, latch: shell.keys) } }
                 }
-                .onEnded { _ in slid = 0 })
-    }
-
-    private func row(_ keys: ArraySlice<EditorKey>) -> some View {
-        HStack(spacing: 4) {
-            ForEach(keys, id: \.self) { key in
-                Button { press(key) } label: {
-                    Text(key.label)
-                        .font(Theme.mono(.footnote))
-                        .foregroundStyle(key == .actions ? Theme.textMuted : Theme.text)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .background(
-                            key == .control && state.control ? Theme.selection : Theme.island,
-                            in: RoundedRectangle(cornerRadius: Tokens.radiusControl))
+            }
+        } else {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 0) {
+                    ForEach(keys, id: \.label) { KeyCap(key: $0, latch: shell.keys).frame(width: 46) }
                 }
-                .buttonStyle(.plain)
-                .disabled(key == .actions)
-                .accessibilityLabel(key.spoken)
-                .accessibilityAddTraits(key == .control && state.control ? .isSelected : [])
-                .accessibilityIdentifier("key \(key.label)")
+                .frame(maxHeight: .infinity)
             }
         }
+    }
+
+    private var keys: [KeyCap.Key] {
+        switch focus {
+        case .code: EditorKey.all.map { key in KeyCap.Key(label: key.label) { [latch = shell.keys] in Self.press(key, latch) } }
+        case .terminal:
+            shell.terminalKey.map { press in terminalKeys.map { key, label in KeyCap.Key(label: label) { press(key) } } } ?? []
+        case .toolField: []
+        }
+    }
+
+    /// The key goes where the keyboard's go: into the code, or into the find bar's field.
+    private static func press(_ key: EditorKey, _ latch: KeyBarState) {
+        let at = UIResponder.current
+        switch key {
+        case .control: latch.control.toggle()
+        case .left where !(at is CodeTextView): UIResponder.moveCaret(-1)
+        case .right where !(at is CodeTextView): UIResponder.moveCaret(1)
+        case .text(let s, let back) where !(at is CodeTextView):
+            (at as? UIKeyInput)?.insertText(s)
+            if back > 0 { UIResponder.moveCaret(-back) }
+        default: (at as? CodeTextView)?.press(key)
+        }
+    }
+}
+
+private struct KeyCap: View {
+    struct Key {
+        let label: String
+        let press: () -> Void
+    }
+
+    let key: Key
+    @ObservedObject var latch: KeyBarState
+
+    var body: some View {
+        let on = key.label == "Ctrl" && latch.control
+        Button(action: key.press) {
+            Text(key.label).font(Theme.mono(.footnote)).foregroundStyle(Theme.text).lineLimit(1).fixedSize()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(on ? Theme.selection : .clear, in: RoundedRectangle(cornerRadius: Tokens.radiusControl))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(spokenKeys[key.label] ?? key.label)
+        .accessibilityAddTraits(on ? .isSelected : [])
+        .accessibilityIdentifier("key \(key.label)")
     }
 }
 
@@ -102,39 +118,16 @@ final class KeyBarState: ObservableObject {
     @Published var control = false
 }
 
+/// An open file's text, for the keys that act on it from outside.
+@MainActor
+final class CodeHandle {
+    weak var view: CodeTextView?
+    func type() { _ = view?.becomeFirstResponder() }
+}
+
 extension CodeTextView {
-    /// The bar as the keyboard's accessory; hidden while a hardware keyboard is used, which shows
-    /// no software keyboard above the accessory.
-    func installKeyBar(command: @escaping (Character) -> Void) {
-        let state = KeyBarState()
-        controlState = state
-        self.command = command
-        let bar = UIHostingController(
-            rootView: KeyBar(state: state, press: { [weak self] in self?.press($0) }, slide: { [weak self] in self?.slide($0) }))
-        bar.view.frame = CGRect(x: 0, y: 0, width: 320, height: KeyBar.height)
-        bar.view.autoresizingMask = .flexibleWidth
-        keyBar = bar
-        inputAccessoryView = bar.view
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(keyboardFrame(_:)), name: UIResponder.keyboardWillShowNotification, object: nil)
-    }
-
-    @objc private func keyboardFrame(_ note: Notification) {
-        guard isFirstResponder, let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect,
-            let screen = window?.windowScene?.screen
-        else { return }
-        // Only the accessory (and the home indicator) under the text: a hardware keyboard.
-        let hardware = screen.bounds.height - end.minY <= KeyBar.height + 60
-        let bar = hardware ? nil : keyBar?.view
-        if inputAccessoryView !== bar {
-            inputAccessoryView = bar
-            reloadInputViews()
-        }
-    }
-
     func press(_ key: EditorKey) {
         switch key {
-        case .escape: resignFirstResponder()
         // A file indented with tabs gets one, any other four spaces.
         case .tab: insertText(textStorage.mutableString.contains("\n\t") ? "\t" : "    ")
         case .control: controlState?.control.toggle()
@@ -146,7 +139,6 @@ extension CodeTextView {
             {
                 selectedTextRange = textRange(from: to, to: to)
             }
-        case .actions: break
         case .text(let s, let back):
             insertText(s)
             if back > 0, let at = selectedTextRange?.start, let to = position(from: at, offset: -back) {

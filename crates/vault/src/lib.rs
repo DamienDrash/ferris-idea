@@ -8,6 +8,7 @@
 //! registered for redaction ([`redact`]).
 
 pub mod audit;
+mod channel;
 mod crypto;
 pub mod generate;
 pub mod git_auth;
@@ -17,7 +18,9 @@ mod nacl_box;
 pub mod password_manager;
 pub mod redact;
 pub mod rotation;
+pub mod ssh_client;
 pub mod ssh_key;
+mod ssh_sign;
 
 use std::fmt;
 use std::fs;
@@ -428,13 +431,17 @@ fn new_handle() -> Result<String, VaultError> {
     ))
 }
 
-fn check_name(name: &str) -> Result<(), VaultError> {
-    let ok = !name.is_empty()
+/// Whether `name` can name an entry: 1 to 64 characters of A-Z, a-z, 0-9, `.`, `_`, `-`.
+pub fn is_entry_name(name: &str) -> bool {
+    !name.is_empty()
         && name.chars().count() <= 64
         && name
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
-    if ok {
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+fn check_name(name: &str) -> Result<(), VaultError> {
+    if is_entry_name(name) {
         Ok(())
     } else {
         Err(VaultError::Invalid(format!(

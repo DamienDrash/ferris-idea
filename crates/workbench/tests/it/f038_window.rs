@@ -188,7 +188,7 @@ fn hand_test_110_bundle_lock_in_the_terminal_and_f1_through_bundle_exec(cx: &mut
         })
     });
     let terminal = bench.read_with(cx, |b, _| b.terminal()).unwrap();
-    cx.update(|window, cx| window.focus(&terminal.read(cx).focus()));
+    cx.update(|window, cx| window.focus(&terminal.read(cx).focus(), cx));
     let command = "bundle lock --local";
     cx.simulate_input(command);
     cx.simulate_keystrokes("enter");

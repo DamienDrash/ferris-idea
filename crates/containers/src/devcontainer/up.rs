@@ -42,6 +42,31 @@ pub enum Isolation {
     Container,
 }
 
+/// What a start does now, in this order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Progress {
+    /// It makes the private network and its gateway.
+    Network,
+    /// It fetches or builds the image.
+    Image,
+    /// It makes, starts and checks the container.
+    Container,
+    /// The lifecycle commands run.
+    Commands,
+}
+
+impl Progress {
+    /// Its name in `container.status` (`SPEC-0386` behaviour 52).
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Network => "network",
+            Self::Image => "image",
+            Self::Container => "container",
+            Self::Commands => "commands",
+        }
+    }
+}
+
 /// A lifecycle command that ran.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct StepRun {
@@ -190,6 +215,17 @@ pub fn up(
     up_with(host, plan, isolation, network, &Https)
 }
 
+/// [`up`] that says what it does now.
+pub fn up_told(
+    host: &DockerHost,
+    plan: &Plan,
+    isolation: Isolation,
+    network: &Network,
+    told: &dyn Fn(Progress),
+) -> Result<Started, UpError> {
+    up_all(host, plan, isolation, network, (&Https, told))
+}
+
 /// [`up`] with the transport that fetches features (behaviour 38).
 pub fn up_with(
     host: &DockerHost,
@@ -197,6 +233,16 @@ pub fn up_with(
     isolation: Isolation,
     network: &Network,
     transport: &dyn Transport,
+) -> Result<Started, UpError> {
+    up_all(host, plan, isolation, network, (transport, &|_| {}))
+}
+
+fn up_all(
+    host: &DockerHost,
+    plan: &Plan,
+    isolation: Isolation,
+    network: &Network,
+    (transport, told): (&dyn Transport, &dyn Fn(Progress)),
 ) -> Result<Started, UpError> {
     if !plan.can_start() {
         return Err(UpError::Refused(plan.refused.clone()));
@@ -242,8 +288,10 @@ pub fn up_with(
     let mut notes = Vec::new();
     let mut user_notes = Vec::new();
     let mut started = |ready: Option<&Ready>| {
+        told(Progress::Image);
         let image = image(host, plan, source, transport, (ready, &runtime), &mut notes)?;
-        start(host, plan, &image, asked.as_deref(), ready)
+        told(Progress::Container);
+        start(host, plan, &image, (asked.as_deref(), told), ready)
     };
     let ((container, steps, ports), private_network) = match network {
         Network::Open => (started(None)?, None),
@@ -251,6 +299,7 @@ pub fn up_with(
             if plan.container_user.is_some() || plan.remote_user.is_some() {
                 user_notes.push(OTHER_USER.to_owned());
             }
+            told(Progress::Network);
             let ready = private::open(host, p, &info)?;
             let done = started(Some(&ready));
             (done.map_err(|e| ready.abandon(e))?, Some(ready.report()))
@@ -343,7 +392,7 @@ fn start(
     host: &DockerHost,
     plan: &Plan,
     image: &str,
-    runtime: Option<&str>,
+    (runtime, told): (Option<&str>, &dyn Fn(Progress)),
     ready: Option<&Ready>,
 ) -> Result<Running, UpError> {
     let name = container_name(plan);
@@ -376,6 +425,9 @@ fn start(
         },
     };
     let mut steps = Vec::new();
+    if !plan.steps.is_empty() {
+        told(Progress::Commands);
+    }
     for step in &plan.steps {
         let command = match &step.run {
             Run::Shell(s) => vec!["/bin/sh".to_owned(), "-c".to_owned(), s.clone()],

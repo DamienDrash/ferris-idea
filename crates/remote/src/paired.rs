@@ -311,18 +311,24 @@ pub fn devices() -> Result<Vec<Value>, RemoteError> {
         .collect())
 }
 
-/// Narrows a device's rights; a widening is refused (`SPEC-0324` behaviour 16). `view` stays.
-pub fn device_restrict(fingerprint: &str, rights: &[String]) -> Result<Vec<String>, RemoteError> {
-    restrict(&serve_store()?.0, fingerprint, rights)
+/// Narrows a device's rights for `by`, which the audit log names; a widening is refused
+/// (`SPEC-0324` behaviour 16). `view` stays.
+pub fn device_restrict(
+    fingerprint: &str,
+    rights: &[String],
+    by: &str,
+) -> Result<Vec<String>, RemoteError> {
+    restrict(&serve_store()?.0, fingerprint, rights, by)
 }
 
 fn restrict(
     store: &Store,
     fingerprint: &str,
     rights: &[String],
+    by: &str,
 ) -> Result<Vec<String>, RemoteError> {
     // Checked against the rights it has now: one taken away meanwhile must not come back.
-    let kept = store.change_rights(fingerprint, |now| {
+    let kept = store.change_rights(fingerprint, by, |now| {
         if let Some(extra) = rights.iter().find(|r| !now.contains(r)) {
             return Err(KeyError(format!(
                 "`{extra}` is not among this device's rights; only the user can widen them with \
@@ -337,9 +343,10 @@ fn restrict(
         .ok_or_else(|| RemoteError::Failed(format!("device {fingerprint} is not paired")))
 }
 
-/// Revokes a device; a running listener closes its sessions within a second.
-pub fn device_revoke(fingerprint: &str) -> Result<bool, RemoteError> {
-    serve_store()?.0.revoke(fingerprint).map_err(key_error)
+/// Revokes a device for `by`, which the audit log names; a running listener closes its sessions
+/// within a second.
+pub fn device_revoke(fingerprint: &str, by: &str) -> Result<bool, RemoteError> {
+    serve_store()?.0.revoke(fingerprint, by).map_err(key_error)
 }
 
 /// The newest audit lines, for one device or all (`SPEC-0324` behaviour 10).
@@ -371,6 +378,8 @@ pub fn access_status() -> Result<Value, RemoteError> {
                 "network": w.network,
                 "pairing": w.pairing,
                 "connected": w.devices,
+                // The project is shared with guests (`SPEC-0323` behaviour 112).
+                "shared": w.shared,
             }))
             .collect::<Vec<_>>(),
     }))
@@ -629,14 +638,20 @@ mod tests {
             .add_device(&public, "phone", &["view".into(), "edit".into()])
             .unwrap();
         let fp = ferris_idea_pairing::fingerprint(&public);
-        let refused = restrict(&store, &fp, &["run".into()]).unwrap_err();
+        let refused = restrict(&store, &fp, &["run".into()], "mcp:x").unwrap_err();
         assert!(refused.to_string().contains("only the user"), "{refused}");
-        let kept = restrict(&store, &fp, &["edit".into()]).unwrap();
+        let kept = restrict(&store, &fp, &["edit".into()], "mcp:x").unwrap();
         assert_eq!(kept, ["view", "edit"]);
-        let kept = restrict(&store, &fp, &[]).unwrap();
+        let kept = restrict(&store, &fp, &[], "mcp:x").unwrap();
         assert_eq!(kept, ["view"]);
         assert_eq!(store.devices().unwrap()[0].rights, ["view"]);
-        assert!(restrict(&store, "nope", &[]).is_err());
+        assert!(restrict(&store, "nope", &[], "mcp:x").is_err());
+        // SPEC-0321 AK-39: one line, for the one change of the four calls.
+        let log = ferris_idea_pairing::audit::read_log(&root, Some(&fp), 9);
+        assert_eq!(log.len(), 1, "{log:?}");
+        assert_eq!(log[0]["peer"], "mcp:x");
+        assert_eq!(log[0]["before"], json!(["view", "edit"]));
+        assert_eq!(log[0]["after"], json!(["view"]));
     }
 
     #[test]

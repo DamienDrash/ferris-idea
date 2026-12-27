@@ -6,7 +6,8 @@ import starlight from '@astrojs/starlight';
 import { satteri } from '@astrojs/markdown-satteri';
 import { baseLinks } from './src/lib/base-links.mjs';
 import { cspIntegration } from './src/lib/csp.mjs';
-import { starlightLocales } from './src/lib/locales.mjs';
+import { LOCALES, starlightLocales } from './src/lib/locales.mjs';
+import { seoFiles } from './src/lib/seo-files.mjs';
 import { sidebar } from './src/sidebar.mjs';
 
 // GitHub Pages of the public repository serves the site under /ferris-idea/. A custom domain
@@ -53,6 +54,8 @@ export default defineConfig({
         ...starlightLocales,
       },
       lastUpdated: false,
+      // Canonical address, languages, titles and structured data of every page.
+      routeMiddleware: './src/route-data.ts',
       credits: false,
       customCss: [
         '@fontsource-variable/inter/index.css',
@@ -72,6 +75,8 @@ export default defineConfig({
       tableOfContents: { minHeadingLevel: 2, maxHeadingLevel: 3 },
       sidebar,
     }),
+    // After Starlight, whose sitemap it replaces.
+    seoFiles({ site, base, locales: Object.keys(LOCALES) }),
     // Last: a Content-Security-Policy per page with the hashes of exactly its inline scripts.
     cspIntegration(),
   ],

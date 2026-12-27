@@ -3,15 +3,16 @@
 //! collapsed to "Thought for 6 s", tool rows in our words by ACP kind with their running time, a
 //! check or "failed", the newest plan of a turn as a checklist, and one muted line for mode,
 //! decision and host lines. The agent's standard error is never drawn here. All agent text is
-//! plain text: control codes taken out, secrets masked, long text summarised with Show full text;
-//! a Markdown link is its label, and only one to a file of the project opens (v1.5 behaviour 43).
+//! cleaned: control codes taken out, secrets masked, long text summarised with Show full text; a
+//! message is drawn with its Markdown (`agent_markdown`), any other text plain; a Markdown link is
+//! its label, and only one to a file of the project opens (v1.5 behaviour 43).
 
 use ferris_idea_core::agent_host::{OutputEntry, ToolCall};
 use ferris_idea_core::ai_sessions::tool_rows;
-use gpui::{AnyElement, Context, Div, FontWeight, div, prelude::*, px};
+use gpui::{AnyElement, Context, Div, FontWeight, KeyDownEvent, Window, div, prelude::*, px};
 
 use super::AiChatView;
-use crate::agents_view::readable;
+use crate::agents_view::{full_text, readable};
 use crate::ai_markdown as md;
 use crate::palette::{Palette, Status as Tone};
 use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
@@ -32,18 +33,22 @@ pub(crate) enum Item {
     Plan(Vec<(bool, String)>),
     /// Mode, model, sign-in, decision and host lines.
     Line(String),
+    /// How the agent was started, a line each (v1.9 behaviour 40).
+    Start(Vec<String>),
     /// The end of a turn that changed files: its card (behaviour 46), by number and time.
     Turn { turn: u64, time: u64 },
 }
 
 /// The items of `entries` with the seq of their first entry; `now` counts a running call's
 /// time (behaviours 40–42). Updates of a call change its row; a newer plan of the same turn
-/// replaces the older one.
-pub(crate) fn items(entries: &[OutputEntry], now: u64) -> Vec<(u64, Item)> {
+/// replaces the older one. The entries numbered in `start` say how the agent was started and are
+/// one row.
+pub(crate) fn items(entries: &[OutputEntry], start: &[u64], now: u64) -> Vec<(u64, Item)> {
     let mut out: Vec<(u64, Item)> = Vec::new();
     // Where each call's row is, and when its first entry came.
     let mut calls: Vec<(String, usize, u64)> = Vec::new();
     let mut plan: Option<usize> = None;
+    let mut started: Option<usize> = None;
     let mut before = entries.first().map_or(now, |e| e.time);
     for e in entries {
         let item = match e.kind.as_str() {
@@ -123,6 +128,15 @@ pub(crate) fn items(entries: &[OutputEntry], now: u64) -> Vec<(u64, Item)> {
                     _ => continue,
                 }
             }
+            _ if start.contains(&e.seq) => {
+                before = e.time;
+                if let Some((_, Item::Start(lines))) = started.and_then(|at| out.get_mut(at)) {
+                    lines.push(e.text.clone());
+                    continue;
+                }
+                started = Some(out.len());
+                Item::Start(vec![e.text.clone()])
+            }
             _ => Item::Line(e.text.clone()),
         };
         before = e.time;
@@ -136,15 +150,35 @@ fn masked(text: &str) -> String {
     ferris_idea_ai::context::mask_secrets(&crate::agents_view::clean(text)).0
 }
 
-fn toggle(id: String, label: String, open: bool) -> gpui::Stateful<Div> {
+/// How a text entry is drawn: the words of the button that opens or closes the whole text, if it
+/// has one; whether it is open, is laid-out data in the editors' font, is a muted line.
+struct EntryLook {
+    label: Option<String>,
+    open: bool,
+    data: bool,
+    muted: bool,
+}
+
+/// The button that opens and closes a row; `keys` when the keyboard is on it.
+fn toggle(
+    id: String,
+    label: String,
+    open: bool,
+    keys: Option<&gpui::FocusHandle>,
+) -> gpui::Stateful<Div> {
     let p = Palette::current();
     div()
         .id(gpui::SharedString::from(id.clone()))
         .flex_none()
         .px_1()
         .rounded(px(4.))
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .when_some(keys, |d, h| {
+            d.track_focus(h).focus(|d| d.border_color(c(p.ui_text)))
+        })
         .text_xs()
-        .text_color(c(p.ui_dim))
+        .text_color(c(p.ui_muted))
         .cursor_pointer()
         .hover(|s| s.bg(c(p.tree_hover)))
         .relative()
@@ -181,6 +215,78 @@ impl AiChatView {
         cx.notify();
     }
 
+    /// The focus of the row `seq` when the keys are on it.
+    fn keys_on(&self, seq: u64) -> Option<&gpui::FocusHandle> {
+        (self.row_at == Some(seq)).then_some(&self.rows_focus)
+    }
+
+    /// Puts the keys on row `seq` and brings it into view.
+    fn go_to_row(&mut self, seq: u64, cx: &mut Context<Self>) {
+        self.row_at = Some(seq);
+        self.follow = false;
+        if let Some(ix) = self.keys.iter().position(|k| *k == seq) {
+            self.scroll.scroll_to_item(ix);
+        }
+        cx.notify();
+    }
+
+    /// ⇧Tab from the composer: the newest row that opens gets the keys. Whether there is one.
+    pub(super) fn enter_rows(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(seq) = self.rows.last().map(|(seq, _)| *seq) else {
+            return false;
+        };
+        self.go_to_row(seq, cx);
+        window.focus(&self.rows_focus, cx);
+        true
+    }
+
+    /// The keys on the transcript's rows that open (`SPEC-0363` v1.9 behaviour 69). Whether the
+    /// key was taken.
+    pub(super) fn rows_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let k = &event.keystroke;
+        let m = &k.modifiers;
+        if !self.rows_focus.is_focused(window) || m.alt || m.control || m.platform {
+            return false;
+        }
+        let at = self
+            .rows
+            .iter()
+            .position(|(seq, _)| Some(*seq) == self.row_at);
+        let last = self.rows.len().saturating_sub(1);
+        let to = match k.key.as_str() {
+            "up" => at.map_or(last, |i| i.saturating_sub(1)),
+            "down" => at.map_or(last, |i| (i + 1).min(last)),
+            "home" => 0,
+            "end" => last,
+            "enter" | "space" => {
+                if let Some((seq, full)) = at.map(|i| self.rows[i]) {
+                    self.flip(seq, full, cx);
+                }
+                return true;
+            }
+            "tab" => {
+                // Tab: the field; ⇧Tab: the header's last button.
+                let stops = self.tab_stops(cx);
+                window.focus(&stops[if m.shift { stops.len() - 1 } else { 0 }], cx);
+                self.row_at = None;
+                // Nothing is open to read: the transcript follows the newest entry again.
+                self.follow = !self.opened.iter().any(|(id, _)| *id == self.shown);
+                cx.notify();
+                return true;
+            }
+            _ => return false,
+        };
+        if let Some((seq, _)) = self.rows.get(to) {
+            self.go_to_row(*seq, cx);
+        }
+        true
+    }
+
     fn is_open(&self, seq: u64) -> bool {
         self.opened.contains(&(self.shown.clone(), seq))
     }
@@ -197,10 +303,16 @@ impl AiChatView {
         let mut out = Vec::new();
         let mut speaker = true;
         let mut counts = super::Counts::default();
-        for (seq, item) in items(entries, now) {
+        let start = self.sessions_registry.host().snapshot(&self.shown);
+        let start = start.map(|s| s.start_entries).unwrap_or_default();
+        self.rows.clear();
+        for (seq, item) in items(entries, &start, now) {
             // The speaker line goes with the item it introduces, so every drawn row has the seq
             // of its entry (the transcript keeps the reader's place by it).
-            let says = !matches!(item, Item::You(_) | Item::Line(_) | Item::Turn { .. }) && speaker;
+            let says = !matches!(
+                item,
+                Item::You(_) | Item::Line(_) | Item::Start(_) | Item::Turn { .. }
+            ) && speaker;
             if says {
                 speaker = false;
             }
@@ -212,46 +324,12 @@ impl AiChatView {
                 Item::Says(text) => self.text_entry(seq, &text, false, &mut counts, cx),
                 Item::Line(text) => self.text_entry(seq, &text, true, &mut counts, cx),
                 Item::Thought { text, secs } => {
-                    let open = self.is_open(seq);
-                    let id = format!("ai-thought-{seq}");
-                    div()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            div().flex().child(
-                                toggle(
-                                    id,
-                                    format!(
-                                        "{} Thought for {secs} s",
-                                        if open { "▾" } else { "▸" }
-                                    ),
-                                    open,
-                                )
-                                .on_click(cx.listener(
-                                    move |this, _: &gpui::ClickEvent, _, cx| {
-                                        this.flip(seq, false, cx)
-                                    },
-                                )),
-                            ),
-                        )
-                        .when(open, |d| {
-                            let text = readable(&masked(&text)).full;
-                            d.child(
-                                div()
-                                    .pl_3()
-                                    .text_sm()
-                                    .text_color(c(p.ui_muted))
-                                    .min_w_0()
-                                    .relative()
-                                    .semantics(
-                                        Semantics::new(Role::Label)
-                                            .name(text.clone())
-                                            .test_id(format!("ai-thought-text-{seq}")),
-                                    )
-                                    .child(text),
-                            )
-                        })
-                        .into_any_element()
+                    let text = readable(&masked(&text)).full;
+                    self.folded(seq, "ai-thought", format!("Thought for {secs} s"), text, cx)
+                }
+                Item::Start(lines) => {
+                    let text = masked(&lines.join("\n"));
+                    self.folded(seq, "ai-start", "Start details".into(), text, cx)
                 }
                 Item::Tool { call, secs } => Self::tool_row(seq, &call, secs),
                 Item::Turn { turn, time } => match self.turn_card(turn, time, cx) {
@@ -300,6 +378,50 @@ impl AiChatView {
         out
     }
 
+    /// A row that is closed at first: `label`, and below it `text` dimmed while it is open.
+    fn folded(
+        &mut self,
+        seq: u64,
+        id: &str,
+        label: String,
+        text: String,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = Palette::current();
+        let open = self.is_open(seq);
+        self.rows.push((seq, false));
+        let label = format!("{} {label}", if open { "▾" } else { "▸" });
+        let button = toggle(format!("{id}-{seq}"), label, open, self.keys_on(seq)).on_click(
+            cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
+                // Keys are judged when they go down (`rows_key`).
+                if !matches!(e, gpui::ClickEvent::Keyboard(_)) {
+                    this.flip(seq, false, cx)
+                }
+            }),
+        );
+        div()
+            .flex()
+            .flex_col()
+            .child(div().flex().child(button))
+            .when(open, |d| {
+                d.child(
+                    div()
+                        .pl_3()
+                        .text_sm()
+                        .text_color(c(p.ui_muted))
+                        .min_w_0()
+                        .relative()
+                        .semantics(
+                            Semantics::new(Role::Label)
+                                .name(text.clone())
+                                .test_id(format!("{id}-text-{seq}")),
+                        )
+                        .child(text),
+                )
+            })
+            .into_any_element()
+    }
+
     /// The person's prompt: the same bubble as a chat question (behaviour 40).
     fn you(seq: u64, text: &str) -> AnyElement {
         let p = Palette::current();
@@ -339,7 +461,6 @@ impl AiChatView {
         counts: &mut super::Counts,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let p = Palette::current();
         let r = readable(&masked(text));
         let open = r.shortened && self.is_open(seq);
         let label = if open {
@@ -351,7 +472,28 @@ impl AiChatView {
                 n => format!("Show full text ({n} more lines)"),
             }
         };
-        let shown = if open { r.full } else { r.summary };
+        // Data laid out on lines of its own is shown as it is; any other message with its
+        // Markdown, whole or shortened (v1.10 behaviour 43).
+        let whole = masked(text).trim().to_owned();
+        let prose = md::outside_fences(&whole);
+        let formatted = !muted && (!open || full_text(&prose) == prose.trim());
+        let shown = match (open, formatted) {
+            (true, true) => whole,
+            (true, false) => r.full,
+            (false, _) => r.summary,
+        };
+        if formatted {
+            let blocks = md::agent_blocks(&shown, &self.root, masked);
+            let words = super::agent_markdown::plain(&blocks);
+            let body = self.agent_blocks(&blocks, counts, cx).into_any_element();
+            let look = EntryLook {
+                label: r.shortened.then_some(label),
+                open,
+                data: false,
+                muted,
+            };
+            return self.entry_box(seq, words, body, look, cx);
+        }
         let lines: Vec<Vec<md::Run>> = shown
             .lines()
             .map(|l| md::agent_runs(l, &self.root))
@@ -384,13 +526,46 @@ impl AiChatView {
         } else {
             shown.clone().into_any_element()
         };
+        let look = EntryLook {
+            label: r.shortened.then_some(label),
+            open,
+            data: open,
+            muted,
+        };
+        self.entry_box(seq, shown, body, look, cx)
+    }
+
+    /// The drawn text of entry `seq` with the button that opens or closes the whole of it.
+    fn entry_box(
+        &mut self,
+        seq: u64,
+        words: String,
+        body: AnyElement,
+        look: EntryLook,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = Palette::current();
+        let EntryLook {
+            label,
+            open,
+            data,
+            muted,
+        } = look;
         // Show less stands above an open text, which comes to the top of the view, so it stays
         // reachable however long the text is; Show full text stands below the summary.
-        let switch = r.shortened.then(|| {
+        if label.is_some() {
+            self.rows.push((seq, true));
+        }
+        let switch = label.map(|label| {
+            let id = format!("agents-details-{seq}");
             div().flex().child(
-                toggle(format!("agents-details-{seq}"), label, open).on_click(
-                    cx.listener(move |this, _: &gpui::ClickEvent, _, cx| this.flip(seq, true, cx)),
-                ),
+                toggle(id, label, open, self.keys_on(seq)).on_click(cx.listener(
+                    move |this, e: &gpui::ClickEvent, _, cx| {
+                        if !matches!(e, gpui::ClickEvent::Keyboard(_)) {
+                            this.flip(seq, true, cx)
+                        }
+                    },
+                )),
             )
         });
         let (above, below) = if open { (switch, None) } else { (None, switch) };
@@ -408,13 +583,13 @@ impl AiChatView {
                     .relative()
                     .semantics(
                         Semantics::new(Role::Label)
-                            .name(shown.clone())
+                            .name(words)
                             .value(if open { "full text" } else { "summary" })
                             .test_id(format!("agents-entry-{seq}")),
                     )
                     .when(muted, |d| d.text_xs().text_color(c(p.ui_muted)))
                     .when(!muted, |d| d.text_sm())
-                    .when(open, |d| {
+                    .when(data, |d| {
                         d.p_1()
                             .rounded(px(4.))
                             .bg(c(p.island))
@@ -516,7 +691,7 @@ mod tests {
             entry(8, 111, "state", "idle"),
             entry(9, 112, "message", "done"),
         ];
-        let got = items(&entries, 200);
+        let got = items(&entries, &[], 200);
         let seqs: Vec<u64> = got.iter().map(|(s, _)| *s).collect();
         assert_eq!(seqs, vec![1, 2, 3, 5, 9]);
         assert_eq!(
@@ -538,7 +713,31 @@ mod tests {
             Item::Plan(vec![(true, "a".into()), (false, "b".into())])
         );
         // A running call counts on.
-        let running = items(&entries[..3], 130);
+        let running = items(&entries[..3], &[], 130);
         assert!(matches!(running[2].1, Item::Tool { secs: 23, .. }));
+    }
+
+    /// `SPEC-0363` AK-45: the lines of the start are one row, also when another entry came between
+    /// them; a refusal at the start and every later line stay lines.
+    #[test]
+    fn the_start_is_one_row_and_a_refusal_is_not() {
+        let entries = vec![
+            entry(1, 100, "host", "started `claude`"),
+            entry(2, 100, "host", "further prompts are refused: budget"),
+            entry(3, 101, "host", "session open"),
+            entry(4, 102, "prompt", "go"),
+            entry(5, 103, "host", "The mode was not changed"),
+        ];
+        let got = items(&entries, &[1, 3], 200);
+        let start = vec!["started `claude`".to_owned(), "session open".to_owned()];
+        assert_eq!(
+            got.into_iter().map(|(_, i)| i).collect::<Vec<_>>(),
+            [
+                Item::Start(start),
+                Item::Line("further prompts are refused: budget".into()),
+                Item::You("go".into()),
+                Item::Line("The mode was not changed".into()),
+            ]
+        );
     }
 }

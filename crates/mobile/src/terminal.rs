@@ -200,7 +200,13 @@ impl PlainText {
                 self.col = 0;
             }
             '\u{8}' => self.col = self.col.saturating_sub(1),
-            '\t' => self.put('\t'),
+            // To the next tab stop; text that is there stays.
+            '\t' => {
+                self.col = (self.col / 8 + 1) * 8;
+                if self.line.len() < self.col {
+                    self.line.resize(self.col, ' ');
+                }
+            }
             c if c.is_control() => {}
             c => self.put(c),
         }
@@ -480,7 +486,7 @@ impl RemoteTerminal {
 
     fn exit_code(&self) -> Result<Option<i32>, MobileError> {
         let v = self.project.session().call("term.list", json!({}))?;
-        Ok(v["terms"]
+        Ok(v["terminals"]
             .as_array()
             .and_then(|l| l.iter().find(|t| t["term"] == self.id.as_str()))
             .and_then(|t| t["exit_code"].as_i64())
@@ -517,6 +523,17 @@ mod tests {
         assert_eq!(plain(&[b"abc\x08\x08X\n"]), "aXc\n");
         assert_eq!(plain(&[b"long line\r\x1b[Kshort"]), "short");
         assert_eq!(plain(&[b"abc\x1b[2D\x1b[KZ"]), "aZ");
+    }
+
+    #[test]
+    fn a_tab_goes_to_the_next_column_of_eight() {
+        // As `ls` prints its columns; Android drew a tab without any width (walk of 2026-12-25).
+        assert_eq!(
+            plain(&[b"add.py\t\tgreet.py\tzoo.txt\n"]),
+            "add.py          greet.py        zoo.txt\n"
+        );
+        // Over text that is there it only moves.
+        assert_eq!(plain(&[b"0123456789\r\tX"]), "01234567X9");
     }
 
     #[test]

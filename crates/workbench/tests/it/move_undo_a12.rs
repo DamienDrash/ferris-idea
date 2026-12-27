@@ -70,7 +70,7 @@ fn status(bench: &Bench, cx: &mut VisualTestContext) -> String {
 
 /// A chord through the window's key dispatch; one nothing there took goes to the menu bar's
 /// action, as the macOS application does it.
-fn chord(bench: &Bench, cx: &mut VisualTestContext, keystroke: &str, action: &str) {
+fn chord(bench: &Bench, cx: &mut VisualTestContext, keystroke: &'static str, action: &str) {
     let key = gpui::Keystroke::parse(keystroke).unwrap();
     let taken = cx.update(|window, cx| window.dispatch_keystroke(key, cx));
     cx.run_until_parked();

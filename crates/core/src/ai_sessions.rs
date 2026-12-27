@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde::Serialize;
 
+use crate::agent_host::claude_adapter::{PLAN_AGENT, PLAN_NAME};
 use crate::agent_host::{self as host, AgentHost, AgentSnapshot, AgentState};
 use crate::terminal_agents::{self as terms, Resumable, SessionSnapshot};
 
@@ -261,6 +262,18 @@ pub struct Session {
 }
 
 impl Session {
+    /// Leaves out what the agent says and asks, for a caller that may only know that it runs
+    /// (`SPEC-0349` v4 behaviour 6d): nothing of it waits for that caller either.
+    pub fn withhold(&mut self) {
+        self.title = None;
+        self.step = None;
+        self.step_since = None;
+        self.problem = None;
+        self.approval = String::new();
+        self.needs_you = false;
+        self.unseen = false;
+    }
+
     /// The group of the switcher.
     pub fn group(&self) -> Group {
         if self.kind == Kind::ClaudeCodeEarlier {
@@ -830,7 +843,14 @@ impl Registry {
                 turns: s.turns,
             };
             let (status, since) = t.observe(&o, now, silence);
-            let mut name = names.get(&s.agent).cloned().unwrap_or(s.id.clone());
+            // The window's own plan agent is in no `agent-host.toml` (`SPEC-0368` behaviour 31).
+            let known = if s.agent == PLAN_AGENT {
+                Some(PLAN_NAME.to_owned())
+            } else {
+                names.get(&s.agent).cloned()
+            };
+            let numbered = known.is_some();
+            let mut name = known.unwrap_or_else(|| s.id.clone());
             // The second session of the same agent is "Name-2" (behaviour 9).
             let n = hosted
                 .iter()
@@ -838,7 +858,7 @@ impl Registry {
                 .filter(|o| o.agent == s.agent)
                 .count()
                 + 1;
-            if n > 1 && names.contains_key(&s.agent) {
+            if n > 1 && numbered {
                 name = format!("{name}-{n}");
             }
             let approval = match s.pending_approvals.first().map(|p| p.kind.as_str()) {
@@ -849,7 +869,7 @@ impl Registry {
             out.push(Session {
                 id: s.id.clone(),
                 // The host's id of plan sessions (`SPEC-0368` behaviour 36).
-                kind: if s.agent == "claude-plan" {
+                kind: if s.agent == PLAN_AGENT {
                     Kind::ClaudePlan
                 } else {
                     Kind::Agent
@@ -1113,6 +1133,8 @@ mod tests {
             models: Vec::new(),
             current_model: None,
             model_header: None,
+            reported: Default::default(),
+            start_entries: Vec::new(),
             auth_methods: Vec::new(),
             needs_sign_in: false,
             sign_in_retry: false,

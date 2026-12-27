@@ -266,7 +266,7 @@ fn type_field(bench: &Bench, cx: &mut VisualTestContext, text: &str) {
             .map(|v| v.read(cx).field_focus(cx))
             .expect("the Remote Host window is shown")
     });
-    cx.update(|window, _| window.focus(&field));
+    cx.update(|window, cx| window.focus(&field, cx));
     keys(cx, "cmd-a");
     cx.simulate_input(text);
     cx.run_until_parked();
@@ -317,7 +317,7 @@ fn drawn(cx: &mut VisualTestContext, name: &str) -> Option<ferris_idea_workbench
 /// Clicks the control `name` of the window where it was last drawn, with real mouse events.
 fn click(cx: &mut VisualTestContext, name: &str) {
     cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
     let r = drawn(cx, name).unwrap_or_else(|| {
         let shown: Vec<&str> = ["remote-terminal", "remote-hosts", "remote-backend"]
             .into_iter()

@@ -234,9 +234,10 @@ impl IdeServer {
             since: args.since.unwrap_or(0),
             limit: args.limit.unwrap_or(50),
         };
-        let conductors = self.agent_conductors.clone();
+        let who = self.conducting();
+        let conductors = self.agent_host.conductors();
         let (messages, more, unreadable) = store
-            .read(&caller, |id| conductors.conducts(&caller, id), &filter)
+            .read(&caller, |id| conductors.conducts(&who, id), &filter)
             .map_err(invalid)?;
         let next_since = messages.last().map_or(filter.since, |m| m.seq);
         let shown: Vec<Value> = messages

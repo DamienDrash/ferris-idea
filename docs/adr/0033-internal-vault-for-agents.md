@@ -368,7 +368,9 @@ decisions D-3 and D-6):
 - **D-6 (Windows):** the private local channel that Git credentials and SSH keys need (a named
   pipe owned by the user) comes with ADR-0036 phase W2 (ROADMAP M21.2). Until then Git and SSH
   refuse a vault value on Windows with that reason before anybody is asked; no weaker channel is
-  used (SPEC-0353 v7 behaviour 12g).
+  used (SPEC-0353 v7 behaviour 12g). Lifted by SPEC-0353 v13 after its tests passed on Windows; SSH
+  additionally needs an OpenSSH client there that offers a post-quantum key exchange and that only
+  administrators can change (SPEC-0353 v13 behaviour 12h).
 
 ## Questions for the Project Owner (defaults apply until answered)
 

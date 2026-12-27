@@ -321,9 +321,9 @@ impl BookmarksPopup {
             // Tab moves between the grid and the description.
             "tab" if plain && matches!(self.mode, Mode::Mnemonic { .. }) => {
                 if in_field {
-                    window.focus(&self.focus);
+                    window.focus(&self.focus, cx);
                 } else {
-                    window.focus(&self.field.read(cx).focus());
+                    window.focus(&self.field.read(cx).focus(), cx);
                 }
             }
             // Everything else in the field is typing.
@@ -437,7 +437,7 @@ impl BookmarksPopup {
                     if let Mode::Mnemonic { selected, .. } = &mut this.mode {
                         *selected = Some(i);
                     }
-                    window.focus(&this.focus);
+                    window.focus(&this.focus, cx);
                     // A double click sets the bookmark with the character.
                     if e.click_count() > 1 {
                         let description = this.description(cx);
@@ -616,7 +616,7 @@ impl BookmarksPopup {
                     .collect::<Vec<_>>()
             }),
         )
-        .track_scroll(self.scroll.clone())
+        .track_scroll(&self.scroll)
         .w_full()
         .h(px((count.clamp(1, 14) as f32) * 24.0));
         div()
@@ -963,7 +963,7 @@ impl Render for BookmarksToolView {
                             })
                             .semantics(semantics)
                             .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
-                                window.focus(&this.focus);
+                                window.focus(&this.focus, cx);
                                 this.select(i, cx);
                                 if e.click_count() > 1 {
                                     this.activate(cx);
@@ -973,7 +973,7 @@ impl Render for BookmarksToolView {
                     .collect::<Vec<_>>()
             }),
         )
-        .track_scroll(self.scroll.clone())
+        .track_scroll(&self.scroll)
         .px_1()
         .size_full();
         let hint = if self.toggle_shortcut.is_empty() {

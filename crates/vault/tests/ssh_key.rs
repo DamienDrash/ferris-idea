@@ -9,15 +9,19 @@ use ferris_idea_vault::git_credential::Outcome;
 use ferris_idea_vault::ssh_key::SshSession;
 use zeroize::Zeroizing;
 
-/// A key made for the test in `dir`; returns its private key text.
-fn test_key(dir: &Path) -> String {
-    let path = dir.join("k");
+fn test_key_at(path: &Path) {
     let made = Command::new("ssh-keygen")
         .args(["-q", "-t", "ed25519", "-N", "", "-C", "vault-test", "-f"])
-        .arg(&path)
+        .arg(path)
         .status()
         .unwrap();
     assert!(made.success());
+}
+
+/// A key made for the test in `dir`; returns its private key text.
+fn test_key(dir: &Path) -> String {
+    let path = dir.join("k");
+    test_key_at(&path);
     let text = std::fs::read_to_string(&path).unwrap();
     std::fs::remove_file(&path).unwrap();
     text
@@ -42,6 +46,39 @@ fn ssh_add(socket: &str, args: &[&str]) -> (bool, String) {
         out.status.success(),
         String::from_utf8_lossy(&out.stdout).into_owned(),
     )
+}
+
+/// Logs in to a `sshd` of this test, run by `ssh` itself on a pipe, with the options of the session as
+/// Git's `ssh` gets them; no port, no file of the user. Whether the login worked.
+fn login(work: &Path, options: &[String]) -> bool {
+    let host_key = work.join("host");
+    if !host_key.exists() {
+        test_key_at(&host_key);
+        std::fs::copy(option(options, "IdentityFile"), work.join("allowed")).unwrap();
+        std::fs::write(
+            work.join("sshd.conf"),
+            format!(
+                "HostKey {}\nAuthorizedKeysFile {}\nStrictModes no\nPidFile none\n",
+                host_key.display(),
+                work.join("allowed").display()
+            ),
+        )
+        .unwrap();
+    }
+    let server = format!("/usr/sbin/sshd -i -f {}", work.join("sshd.conf").display());
+    let mut ssh = Command::new("ssh");
+    ssh.args(["-v", "-F", "/dev/null", "-o", "BatchMode=yes"])
+        .args(["-o", "StrictHostKeyChecking=no", "-o"])
+        .arg("UserKnownHostsFile=/dev/null")
+        .args(["-o", &format!("ProxyCommand={server}")]);
+    for o in options {
+        ssh.args(["-o", o]);
+    }
+    let out = ssh.args(["vault.test", "true"]).output().unwrap();
+    // Not the exit code: macOS lets a `sshd` that is not root check the key but start no session.
+    let said = String::from_utf8_lossy(&out.stderr);
+    eprintln!("{said}");
+    said.contains("Authenticated to vault.test ") && said.contains("using \"publickey\"")
 }
 
 /// Signs `file` with the agent at `socket` and the public key `public`.
@@ -96,18 +133,36 @@ fn the_key_signs_once_and_never_lies_in_a_file() {
         "removing keys is not passed on"
     );
 
-    // One signature, then none.
+    // A file is not signed, and asking for it uses nothing up.
     let message = work.path().join("m");
     std::fs::write(&message, "one").unwrap();
-    assert!(sign(&relay, &public, &message), "the first signature");
+    assert!(!sign(&relay, &public, &message), "a signature of a file");
+    assert!(matches!(session.outcome(), Outcome::Refused(_)));
+
+    // One login, then none.
+    assert!(login(work.path(), &options), "the first login");
     assert_eq!(session.outcome(), Outcome::Given);
-    std::fs::remove_file(work.path().join("m.sig")).unwrap();
-    assert!(!sign(&relay, &public, &message), "a second signature");
+    assert!(!login(work.path(), &options), "a second login");
     assert_eq!(session.outcome(), Outcome::Given);
 
     drop(session);
     assert!(!dir.exists(), "the relay's folder is gone");
     assert!(!ssh_add(&relay, &["-L"]).0, "the relay is gone");
+}
+
+/// SPEC-0353 v12 AK-17: OpenSSH logs in with the signature of the relay that signs itself, once.
+#[test]
+fn openssh_logs_in_with_the_signature_of_the_relay() {
+    let work = tempfile::tempdir().unwrap();
+    let key = test_key(work.path());
+    let life = std::time::Duration::from_secs(60);
+    let session = SshSession::start_signing(&key, life).unwrap();
+    let options = session.identity_options();
+    let (listed, keys) = ssh_add(option(&options, "IdentityAgent"), &["-L"]);
+    assert!(listed && keys.lines().count() == 1, "{keys}");
+    assert!(login(work.path(), &options), "the first login");
+    assert_eq!(session.outcome(), Outcome::Given);
+    assert!(!login(work.path(), &options), "a second login");
 }
 
 #[test]

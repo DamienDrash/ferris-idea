@@ -19,15 +19,21 @@ ferris-idea-operations.workspace = true
 # The allowlist proxy and its address checks (SPEC-0347 behaviour 9).
 ferris-idea-sandbox.workspace = true
 ring = "=0.17.14"
+# TLS of the AI relay to a provider (SPEC-0386 behaviour 68c), as the web crate uses it.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 serde.workspace = true
 serde_json = "1"
 thiserror.workspace = true
+# Provider keys are overwritten when their person leaves (behaviour 68).
+zeroize = "1"
 
 # The owner check of the signing key file (ADR-0025 §3a).
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.32", default-features = false, features = ["user"] }
 
 [dev-dependencies]
+# The certificates of an imitated provider.
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
 tempfile = "3"
 
 [lints]

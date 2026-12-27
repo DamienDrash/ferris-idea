@@ -1,6 +1,7 @@
 # SPEC-0322: Remote debugging — debug adapters on the host, attach, containers and pods
 
-- **Version:** 16 · **Date:** 2026-12-20 (v16: window tests of Attach to Process in a remote project
+- **Version:** 17 · **Date:** 2026-12-22 (v17: a launch names its configuration, so that debugpy is taken
+  from the interpreter the program runs with, behaviour 5, AK-28; hand test of 2026-12-22); 2026-12-20 (v16: window tests of Attach to Process in a remote project
   for the JVM, Node.js, lldb and the container and pod targets, and of a break during an attach,
   AK-27; a Java attach waits for jdtls to import the project, behaviour 4; `remote_debug_start`
   through the agent tools, AK-13; M6.13); 2026-12-04 (v15: a Java source saved on the host during a remote Java
@@ -94,13 +95,17 @@ port is opened on the window's machine, ever.
    `dap.host {session, action: "settings"|"sources"|"exception_types", value}` passes debug settings,
    changed files (hot swap, SPEC-0091 v12) and exception type filters to that jdtls. The same applies
    to a local Java session (SPEC-0097). [SPEC-0097, SPEC-0091, ADR-0025 §5 and §6, PO-STATUS question 35]
-5. **Starting.** `dap.start {adapter, mode, attach?, main_class?, prepare?}` answers `{session,
+5. **Starting.** `dap.start {adapter, mode, name?, attach?, main_class?, prepare?}` answers `{session,
    stream, adapter}`. `mode` is `launch` (default) or `attach`. A launch runs project code and
    needs a trusted host project; an untrusted one gets the refusal of SPEC-0318 behaviour 5.
    Attaching needs no trust, like local attach (SPEC-0147), except for java-debug whose jdtls loads
    the project. `prepare` (Kotlin's build command, trusted only) runs first, in the host project,
    and its output comes back as `prepared`. All `dap.*` that change something are audited, under the
-   `debug` right. [SPEC-0278, SPEC-0318]
+   `debug` right. **(v17)** `name` is the run configuration of a launch. For `debugpy` the host then
+   plans it again and takes the adapter installed for the plan's interpreter, such as the project's
+   `.venv`, before that of its own `python3`. The interpreter's path is never taken from the call, and it
+   is asked for debugpy only after the trust question, since asking runs it. When neither has it, the
+   answer names the interpreter and the command that installs it. [SPEC-0278, SPEC-0318, SPEC-0050]
 6. **Planning.** `dap.plan {name | context: {doc, line}}` answers what a run configuration or the
    run marker at a line stands for, resolved on the host with the host's `PATH`: `{name, kind,
    adapter, interpreter, program, args, cwd, env, prepare}`, the same plan as a local Debug
@@ -317,6 +322,8 @@ port is opened on the window's machine, ever.
   the refusal (`crates/workbench/tests/it/remote_attach_window.rs`, macOS window tests; each skipped
   with its reason without its tool, no image is pulled). `kubectl` is a stand-in there that checks
   its arguments and relays to a container; a real cluster is hand test 231.
+- **AK-28** (v17) A Python configuration is launched with the debugpy of its own interpreter; in an
+  untrusted project the launch is refused and that interpreter is not run.
 
 ## Out of scope
 Containers and pods as attach targets of a local project (the same resolution would run locally;

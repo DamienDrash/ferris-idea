@@ -17,7 +17,9 @@
 //! no environment from the client.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::path::Path;
+use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
@@ -70,8 +72,8 @@ struct Login {
 }
 
 impl Server {
-    /// Starts a server on a free port of `127.0.0.1`; `None` when a key cannot be read or no port
-    /// can be bound.
+    /// Starts a server on a free port of `127.0.0.1`; `None` when a key cannot be read, no port
+    /// can be bound or the system has no POSIX shell.
     pub(crate) fn start(setup: Setup) -> Option<Self> {
         let host_key = russh::keys::load_secret_key(&setup.host_key, None).ok()?;
         let client = russh::keys::load_public_key(&setup.client_key).ok()?;
@@ -92,6 +94,10 @@ impl Server {
             .map(PathBuf::from)
             .filter(|s| s.is_absolute() && s.exists())
             .unwrap_or_else(|| PathBuf::from("/bin/sh"));
+        // Every command goes to a POSIX shell; a system without one (Windows) has no test host.
+        if !shell.exists() {
+            return None;
+        }
         let login = Arc::new(Login {
             client,
             user: setup.user,
@@ -422,6 +428,7 @@ fn environment(login: &Login, peer: SocketAddr, term: Option<&str>) -> Vec<(Stri
 }
 
 /// `-sh` for a login shell started for a shell request, as `sshd` names it.
+#[cfg(unix)]
 fn login_name(shell: &Path) -> String {
     format!(
         "-{}",
@@ -444,8 +451,14 @@ async fn run_with_pipes(
         Some(c) => {
             cmd.arg("-c").arg(c);
         }
+        // A login shell is told by its name, which only Unix programs can be given.
+        #[cfg(unix)]
         None => {
             cmd.arg0(login_name(&login.shell));
+        }
+        #[cfg(not(unix))]
+        None => {
+            cmd.arg("-l");
         }
     }
     cmd.env_clear()
@@ -453,9 +466,10 @@ async fn run_with_pipes(
         .current_dir(&login.home)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        // Its own process group, as a session of `sshd` gets its own session.
-        .process_group(0);
+        .stderr(Stdio::piped());
+    // Its own process group, as a session of `sshd` gets its own session; there are none on Windows.
+    #[cfg(unix)]
+    cmd.process_group(0);
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(_) => {
@@ -501,8 +515,12 @@ async fn run_with_pipes(
             status = &mut finished => {
                 let _ = channel.eof().await;
                 if let Ok(status) = status {
-                    use std::os::unix::process::ExitStatusExt;
-                    match (status.code(), status.signal()) {
+                    // Only Unix ends a program by a signal; elsewhere it always has a code.
+                    #[cfg(unix)]
+                    let signal = std::os::unix::process::ExitStatusExt::signal(&status);
+                    #[cfg(not(unix))]
+                    let signal = None;
+                    match (status.code(), signal) {
                         (Some(code), _) => {
                             let _ = channel.exit_status(u32::try_from(code).unwrap_or(255)).await;
                         }

@@ -3,7 +3,6 @@
 //! differently.
 
 use std::io::{self, Read, Write};
-use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
 /// Longest head.
@@ -53,10 +52,16 @@ fn is_tchar(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b)
 }
 
+/// A connection whose reads can be given a limit.
+pub trait Timed: Read {
+    /// Lets the next read wait at most `left`, or for as long as it takes.
+    fn limit(&mut self, left: Option<Duration>) -> io::Result<()>;
+}
+
 /// Reads a head, starting with the bytes `pre` already read, within `time` and `max` bytes;
 /// answers it and the bytes after it.
 pub fn read_head(
-    stream: &mut TcpStream,
+    stream: &mut impl Timed,
     pre: Vec<u8>,
     max: usize,
     time: Duration,
@@ -80,9 +85,7 @@ pub fn read_head(
         if left.is_zero() {
             return Err("head too slow".into());
         }
-        stream
-            .set_read_timeout(Some(left))
-            .map_err(|e| e.to_string())?;
+        stream.limit(Some(left)).map_err(|e| e.to_string())?;
         match stream.read(&mut chunk) {
             Ok(0) => return Err("closed before the head ended".into()),
             Ok(n) => buf.extend_from_slice(&chunk[..n]),
@@ -177,7 +180,7 @@ pub fn request_framing(head: &Head) -> Result<Framing, &'static str> {
 pub fn copy_body(
     framing: Framing,
     pre: &[u8],
-    from: &mut TcpStream,
+    from: &mut impl Read,
     to: &mut impl Write,
 ) -> io::Result<()> {
     let mut src = io::Cursor::new(pre.to_vec()).chain(from);

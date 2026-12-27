@@ -68,7 +68,7 @@ impl WorkbenchView {
                 }
             },
         ));
-        window.focus(&view.read(cx).focus());
+        window.focus(&view.read(cx).focus(), cx);
         self.import_preview = Some(view);
         cx.notify();
     }
@@ -159,7 +159,7 @@ impl WorkbenchView {
             Ok(written) => {
                 crate::keymaps::load(cx);
                 crate::appearance::apply_saved_theme(cx);
-                crate::appearance::apply_saved_settings(cx);
+                crate::settings_outside::take_import(cx);
                 cx.refresh_windows();
                 self.status = Some(format!(
                     "Imported {}: {} changed.",

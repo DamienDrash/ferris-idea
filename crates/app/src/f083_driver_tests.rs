@@ -48,7 +48,7 @@ fn effects(r: &Value) -> Vec<String> {
 
 /// One call whose right the window asks the user for: the question is answered with `answer`,
 /// as the user does; returns the question too.
-fn act_asked(
+pub(crate) fn act_asked(
     w: &mut Window,
     client: Client,
     args: Value,

@@ -115,7 +115,11 @@ pub(super) fn take(root: &Path, limits: BudgetLimits, host_file: &Path) {
     if limits.is_empty() {
         kept::make_if_missing(&sums);
     }
-    lock(&LIMITS).insert(canon(root), (limits, sums));
+    let root = canon(root);
+    if !limits.has_money() {
+        kept::accept_unpriced(&sums, &root);
+    }
+    lock(&LIMITS).insert(root, (limits, sums));
 }
 
 /// The reported use of one turn in millionths of a US dollar; `None` when it is not known
@@ -130,6 +134,14 @@ pub(super) fn cost(usage: Option<&Value>) -> Option<u64> {
     })
 }
 
+/// Whether a turn reported its use, but not all of it with a price in USD (v10.7 behaviour 69).
+pub(super) fn without_price(usage: Option<&Value>) -> bool {
+    cost(usage).is_none()
+        && usage
+            .and_then(Value::as_array)
+            .is_some_and(|a| !a.is_empty())
+}
+
 /// The sums of one host (behaviour 63): in the kept file once the settings folder is known,
 /// else in memory.
 pub struct Ledger {
@@ -142,6 +154,8 @@ pub struct Ledger {
 /// A change of the sums.
 enum Kept {
     Add(String, u64),
+    /// A turn without a price, and whether a cap was set (v10.7 behaviour 69).
+    Unpriced(String, bool),
     /// The caller started the agent; with the conductor's cap and the share percentage, the
     /// agent gets its share (`SPEC-0367` v2 behaviour 11).
     Record(String, String, Option<(u64, u64)>),
@@ -153,6 +167,7 @@ impl Kept {
     fn apply(&self, s: &mut kept::Sums) {
         match self {
             Kept::Add(id, cost) => s.add(id, *cost),
+            Kept::Unpriced(id, capped) => s.unpriced(id, *capped),
             Kept::Record(id, caller, split) => {
                 s.record(id, caller);
                 if let Some((cap, percent)) = split {
@@ -302,6 +317,12 @@ impl Ledger {
         None
     }
 
+    /// Counts a turn of `id` that reported its use without a price in USD (v10.7 behaviour 69).
+    pub(super) fn unpriced(&self, id: &str) {
+        let capped = self.limits().has_money();
+        self.change(id, Some(Kept::Unpriced(id.to_owned(), capped)));
+    }
+
     /// Why a start or prompt for `caller` is refused now, and the caller when its own budget is
     /// the reason (behaviour 64).
     fn over(&self, agent: &str, caller: Option<&str>) -> Option<(String, Option<String>)> {
@@ -328,6 +349,25 @@ impl Ledger {
                 ));
             }
         };
+        // v10.7 behaviour 69: what was spent is not known, so no cap can be judged by it.
+        let (unknown, by) = match (l.total_micros, caller) {
+            (Some(_), _) => (s.unjudged.values().sum(), None),
+            (None, Some(c)) => (s.unjudged.get(c).copied().unwrap_or(0), Some(c.to_owned())),
+            (None, None) => (0, None),
+        };
+        if unknown > 0 {
+            let turns = if unknown == 1 {
+                "1 turn".into()
+            } else {
+                format!("{unknown} turns")
+            };
+            return Some((
+                format!(
+                    "{turns} reported no price in USD, so it is not known what was spent and the budget across agents counts as used up, until agent-host.toml is read once without a budget (SPEC-0348 behaviour 69)"
+                ),
+                by,
+            ));
+        }
         if let Some(cap) = l.total_micros.filter(|cap| s.total_micros >= *cap) {
             return Some((
                 format!(
@@ -446,6 +486,15 @@ impl Ledger {
         };
         // SPEC-0367 v2 behaviour 13: the shares and the sessions' use.
         if let Ok(s) = self.sums() {
+            let unjudged: u64 = s.unjudged.values().sum();
+            for (name, n) in [
+                ("unpriced_turns", s.unpriced_turns),
+                ("unjudged_turns", unjudged),
+            ] {
+                if n > 0 {
+                    v[name] = json!(n);
+                }
+            }
             if !s.shares.is_empty() {
                 v["shares"] = json!(s.shares);
             }

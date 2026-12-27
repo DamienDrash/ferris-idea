@@ -8,15 +8,18 @@
 //! here is plain logic with tests, so the serve and identity crates call it rather than repeat it.
 
 pub mod activity;
+pub mod ai_use;
 mod beneath;
 pub mod budget;
 pub mod control_plane;
 pub mod deprecation;
 pub mod export;
+pub mod last_start;
 pub mod month;
 pub mod org;
 pub mod policy;
 pub mod running;
 pub mod selfhost;
 pub mod start_checks;
+pub mod usage;
 pub mod workspace;

@@ -104,7 +104,7 @@ impl WorkbenchView {
         if !found {
             self.status = Some(format!("{} is not in the profile shown", mark.function));
         }
-        window.focus(&view.read(cx).focus());
+        window.focus(&view.read(cx).focus(), cx);
         cx.notify();
     }
 

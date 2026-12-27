@@ -89,11 +89,26 @@ fn ak12_a_file_with_problems_does_not_start_and_never_echoes_a_value() {
 /// `selfhost` of `file` once it listens, with what it said until then; `env` for its environment.
 #[cfg(unix)]
 pub(crate) fn selfhost(file: &Path, env: &[(&str, &Path)]) -> (Kill, String) {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ferris-idea-serve"));
+    command.args(["selfhost", "--config"]).arg(file);
+    command.envs(env.iter().copied());
+    listening(command)
+}
+
+/// The same server for a file that lets people start workspaces, except that it keeps
+/// [`crate::kept_backend`] for them and not its own program.
+#[cfg(unix)]
+pub(crate) fn with_small_backend(file: &Path) -> (Kill, String) {
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command.args(["workspace_process::the_server", "--exact", "--nocapture"]);
+    command.env(crate::workspace_process::FILE, file);
+    listening(command)
+}
+
+#[cfg(unix)]
+fn listening(mut command: Command) -> (Kill, String) {
     let mut child = Kill(
-        Command::new(env!("CARGO_BIN_EXE_ferris-idea-serve"))
-            .args(["selfhost", "--config"])
-            .arg(file)
-            .envs(env.iter().copied())
+        command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
@@ -137,7 +152,9 @@ fn ak12_selfhost_serves_the_projects_of_the_data_folder() {
     assert!(said.contains("organisation.ai = off (default)"), "{said}");
     // What is checked but has no effect yet is named (behaviour 10a).
     assert!(
-        said.contains("not enforced yet: workspaces.isolation"),
+        said.contains(
+            "not enforced yet: organisation.ai_providers; organisation.max_role lets nobody"
+        ),
         "{said}"
     );
     // The owner secret lies in the data folder, owner-only (behaviour 6).
@@ -215,6 +232,144 @@ fn a_provider_the_server_cannot_offer_does_not_start() {
         );
         assert!(!err.contains("hunter2"), "{err}");
     }
+}
+
+/// `SPEC-0387` AK-18 (behaviours 41, 42) on the real process: a preview host gets the previews' own
+/// certificate and the proxy, which knows no port yet; the IDE stays where it was. A domain that is not
+/// a site of its own ends the start before anything listens.
+#[cfg(unix)]
+#[test]
+fn preview_hosts_are_answered_beside_the_ide() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let c = certs(&root);
+    std::fs::create_dir(root.join("p")).unwrap();
+    let own = crate::wss_serve::certs_for(&root.join("p"), "*.ferris-preview.test");
+    let with = |domain: &str| {
+        let port = free_port();
+        let section = format!(
+            "\n[previews]\ndomain = \"{domain}\"\ntls_cert = \"{}\"\ntls_key = \"{}\"\n",
+            own.cert.display(),
+            own.key.display()
+        );
+        let (_, file) = setup(&root, &c, port, &section);
+        let text = std::fs::read_to_string(&file).unwrap();
+        let origin = "[server]\norigin = \"https://ide.example.test\"\n";
+        std::fs::write(&file, text.replace("[server]\n", origin)).unwrap();
+        (file, std::net::SocketAddr::from(([127, 0, 0, 1], port)))
+    };
+    let (file, addr) = with("previews.example.test");
+    let out = serve(&["selfhost", "--config", file.to_str().unwrap()]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{err}");
+    assert!(err.contains("error: previews.domain"), "{err}");
+    assert!(std::net::TcpStream::connect(addr).is_err());
+
+    let (file, addr) = with("ferris-preview.test");
+    let (_server, _) = selfhost(&file, &[]);
+    let ask = |name: &str, host: &str, ca: &Path| {
+        let request = format!("GET / HTTP/1.1\r\nHost: {host}\r\n\r\n");
+        ferris_idea_web::client::exchange(addr, name, ca, &request)
+    };
+    let host = "p3000-k3x9q2m7ab.ferris-preview.test";
+    let answer = ask(host, host, &own.ca).unwrap();
+    assert!(answer.starts_with("HTTP/1.1 421"), "{answer}");
+    assert!(ask(host, host, &c.ca).is_err(), "not the IDE's certificate");
+    let ide = format!("localhost:{}", addr.port());
+    let answer = ask("localhost", &ide, &c.ca).unwrap();
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    let answer = ask("localhost", host, &c.ca).unwrap();
+    assert!(answer.starts_with("HTTP/1.1 421"), "{answer}");
+}
+
+/// `SPEC-0387` AK-18 (v5.14, behaviour 24) on the real process: with an audience and workspaces the
+/// issuer's documents answer without a sign-in and hold the public key only; else there is no issuer.
+#[cfg(unix)]
+#[test]
+fn the_issuers_documents_are_there_only_with_an_audience() {
+    use serde_json::Value;
+    let paths = ["/oidc/.well-known/openid-configuration", "/oidc/jwks"];
+    for (audience, role, there) in [
+        (true, "runner", true),
+        (false, "runner", false),
+        (true, "viewer", false),
+    ] {
+        // A socket's path must stay short.
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let c = certs(&root);
+        let port = free_port();
+        let entries = "\n[workspaces.oidc_audiences]\naws = \"sts.amazonaws.com\"\n";
+        let section = format!(
+            "\n[workspaces]\nengine = \"{}/nobody.sock\"\n{}",
+            root.display(),
+            if audience { entries } else { "" }
+        );
+        let (data, file) = setup(&root, &c, port, &section);
+        let text = std::fs::read_to_string(&file).unwrap();
+        let text = text
+            .replace(
+                "[server]\n",
+                "[server]\norigin = \"https://ide.example.test\"\n",
+            )
+            .replace(
+                "[organisation]\n",
+                &format!("[organisation]\nmax_role = \"{role}\"\n"),
+            );
+        assert!(text.contains(role) && text.contains("origin"), "{text}");
+        std::fs::write(&file, text).unwrap();
+        let (_server, _) = with_small_backend(&file);
+        let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+        let ask = |path: &str| {
+            let request = format!("GET {path} HTTP/1.1\r\nHost: ide.example.test\r\n\r\n");
+            let answer = ferris_idea_web::client::exchange(addr, "localhost", &c.ca, &request);
+            let answer = answer.unwrap();
+            let (head, body) = answer.split_once("\r\n\r\n").unwrap();
+            (head.to_owned(), body.to_owned())
+        };
+        let key = data.join("keys/oidc-signing.json");
+        if !there {
+            for path in paths {
+                assert!(ask(path).0.starts_with("HTTP/1.1 404"), "{path}");
+            }
+            assert!(!key.exists(), "a key nobody uses");
+            continue;
+        }
+        let read = |path: &str| -> Value {
+            let (head, body) = ask(path);
+            assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+            assert!(head.contains("application/json"), "{head}");
+            serde_json::from_str(&body).unwrap()
+        };
+        let about = read(paths[0]);
+        assert_eq!(about["issuer"], "https://ide.example.test/oidc");
+        assert_eq!(about["jwks_uri"], "https://ide.example.test/oidc/jwks");
+        let keys = read(paths[1]);
+        let keys = keys["keys"].as_array().unwrap();
+        assert_eq!(keys.len(), 1);
+        assert!(keys[0]["x"].is_string() && keys[0].get("d").is_none());
+        assert!(ask("/oidc/").0.starts_with("HTTP/1.1 404"));
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&key).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+}
+
+/// A server that lets people start workspaces keeps its own program for them before it listens, and does not
+/// start when it cannot (`SPEC-0386` behaviour 72).
+#[cfg(unix)]
+#[test]
+fn a_server_that_cannot_keep_its_program_does_not_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let c = certs(&root);
+    let (data, file) = setup(&root, &c, free_port(), "max_role = \"runner\"\n");
+    // Where its folder would be.
+    std::fs::write(data.join("runtime"), "").unwrap();
+    let out = serve(&["selfhost", "--config", file.to_str().unwrap()]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{err}");
+    assert!(err.contains("the backend cannot be kept"), "{err}");
 }
 
 /// Ends the server when the test ends, passed or failed.

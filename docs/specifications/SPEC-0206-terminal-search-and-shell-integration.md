@@ -1,6 +1,6 @@
 # SPEC-0206: Terminal search and shell integration
 
-- **Version:** 2 · **Date:** 2026-11-17 (v2: the search over MCP; found headless for F-076, OBS-0075)
+- **Version:** 3 · **Date:** 2026-12-26 (v3: Ctrl+Shift+F is Find in Files, the action `Terminal.Find`); 2026-11-17 (v2: the search over MCP; found headless for F-076, OBS-0075)
 - **Sources:** GEN (terminals find text in the scrollback; IDE terminals install shell integration
   themselves so that prompts and commands are known: marks for finished commands and their exit
   status, jumping between prompts; F-076), STD (OSC 133 `A`/`B`/`C`/`D[;status]` prompt marks as
@@ -13,7 +13,9 @@
 Long output needs a search, and the terminal should know where commands start and how they ended.
 
 ## Behaviour
-1. **Search:** ⌘F (Ctrl+Shift+F elsewhere) in the terminal opens a find field above it with the
+1. **Search:** ⌘F in the terminal or `Terminal.Find` ("Find in Terminal", Tools menu and Find Action;
+   v3: on Linux and Windows Ctrl+Shift+F is Find in Files, SPEC-0062 behaviour 8, and opens the
+   terminal's search only when the keymap gives that key to no search) opens a find field above it with the
    selected text, else the last query. Every occurrence in history and screen is highlighted (case
    insensitive unless "Cc" is on; a match may not span lines); the counter shows "n/m" or
    "0 results". Enter, ⌘G or ↓ goes to the next match upwards in time from the bottom, ⇧Enter, ⇧⌘G

@@ -35,7 +35,7 @@ impl SettingsView {
                     .gap_2()
                     .rounded(px(4.))
                     .cursor_pointer()
-                    .when(on, |d| d.bg(c(p.tree_selection)).child(self.row_in_view()))
+                    .when(on, |d| d.child(self.row_in_view()))
                     .when(!on, |d| d.hover(|s| s.bg(c(p.tree_hover))))
                     .child(
                         div()
@@ -46,7 +46,7 @@ impl SettingsView {
                     .child(
                         div()
                             .text_xs()
-                            .text_color(c(p.ui_dim))
+                            .text_color(c(p.ui_muted))
                             .child(t!("settings-appearance-language-hint")),
                     )
                     .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {

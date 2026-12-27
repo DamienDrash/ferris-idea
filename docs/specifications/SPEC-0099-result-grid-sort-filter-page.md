@@ -1,6 +1,7 @@
 # SPEC-0099: Result grid — sorting, filtering, paging
 
-- **Version:** 4 · **Date:** 2026-11-10 (v4: Submit keeps sort and filters — window check 2026-11-10;
+- **Version:** 5 · **Date:** 2026-12-25 (v5: the grid takes ⌘A, ⌘C and ⌘N only without Shift and Alt,
+  behaviour 13, AK-11); 2026-11-10 (v4: Submit keeps sort and filters — window check 2026-11-10;
   v1 2026-11-01; v2: page size, numbers aligned right, transposed
   view, column widths by dragging — side-by-side comparison OBS-0026; v3: a value filter with check
   boxes per column, Tree and Text views — OBS-0026 L5, L7)
@@ -69,6 +70,8 @@ Find the rows that matter in a result without writing another query.
 12. **v4 – Submit keeps the view:** after Submit (or Revert) reloads the result, the sort order, the
     value filters, the text filter, the page and the selected view (Table, Tree, Text) stay as they
     were; the row count line says how many rows the filters show. [GEN, window check 2026-11-10]
+13. **v5 – Keys with Shift or Alt:** the grid takes ⌘A, ⌘C and ⌘N (Ctrl elsewhere) only as they are;
+    ⇧⌘A finds an action and ⇧⌘N a file while the grid has the focus, too. [GEN]
 
 ## Acceptance criteria
 - **AK-1** Header clicks cycle and add keys; numeric, NULL-first, stable sorting; filter; page ranges
@@ -98,6 +101,7 @@ Find the rows that matter in a result without writing another query.
 - **AK-10 (v4)** After a reload of the same query, sort keys, value filters, text filter, page and view
   are restored (unit test of the grid state); in the window: filter, edit a value, Submit — the filter
   stays.
+- **AK-11 (v5, behaviour 13)** Window test: ⇧⌘A opens Find Action while a result has the focus.
 
 ## Out of scope
 Server-side sorting and filtering with `ORDER BY`/`WHERE` fields (SPEC-0190 has them for data

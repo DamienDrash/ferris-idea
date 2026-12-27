@@ -3,12 +3,13 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use ferris_idea_session::room::{self, RoomConfig, Rooms};
 use ferris_idea_session::{
-    Backend, BackendConfig, ClientSession, ErrorCode, Op, Peer, Recovery, Right, in_process,
+    Backend, BackendConfig, ClientSession, ErrorCode, Grants, Op, Peer, Recovery, Right, RpcError,
+    SignIn, SignInRelease, Transport, WorkspaceSet, in_process,
 };
 use serde_json::{Value, json};
 
@@ -366,6 +367,99 @@ fn undo_takes_back_only_ones_own_work() {
     assert_eq!(read(&dir, "a.txt"), "qhello mine\n");
 }
 
+/// `SPEC-0323/AK-91` (v29 behaviour 115): with a group, undo and redo act on that change of one's
+/// own alone, also when newer ones lie above it, and refuse another person's and one taken back.
+#[test]
+fn undo_with_a_group_takes_back_that_change_alone() {
+    let dir = scratch("undo-group");
+    write(&dir, "a.txt", "old a\n");
+    write(&dir, "b.txt", "old b\n");
+    let (clk, _) = clock();
+    let (b, _rooms) = make_backend(&dir, clk);
+    let (own, link) = room_with_link(&b, &dir, "editor");
+    let bob = device(&b, &dir, "bob", &editor_rights());
+    join(&bob, &link);
+    let put = |c: &ClientSession, edits: &[(&str, Op)]| {
+        let changes: Vec<Value> = edits
+            .iter()
+            .map(|(path, op)| json!({"kind": "edit", "path": path, "ops": [op]}))
+            .collect();
+        let done = c.call("room.apply", json!({ "changes": changes })).unwrap();
+        done["group"].as_u64().unwrap()
+    };
+    let texts = || ["a.txt", "b.txt"].map(|d| b.document(d).unwrap().text);
+    let refused = |c: &ClientSession, method: &str, group: Value| {
+        let before = texts();
+        let e = c.call(method, json!({ "group": group })).unwrap_err();
+        assert_eq!(texts(), before, "nothing changed");
+        (e.code, e.message)
+    };
+    let rename = put(
+        &own,
+        &[("a.txt", op(0, 3, "new")), ("b.txt", op(0, 3, "new"))],
+    );
+    let bobs = put(
+        &bob,
+        &[("a.txt", op(0, 0, "bob ")), ("b.txt", op(0, 0, "bob "))],
+    );
+    let later = put(&own, &[("b.txt", op(9, 0, "!"))]);
+    assert_eq!(texts(), ["bob new a\n", "bob new b!\n"]);
+
+    // Not somebody else's, not one that never was, not what is no number.
+    for group in [bobs, 9999] {
+        let (code, why) = refused(&own, "room.undo", json!(group));
+        assert_eq!(code, ErrorCode::Conflict);
+        assert!(why.contains("not one of yours"), "{why}");
+    }
+    assert_eq!(
+        refused(&bob, "room.undo", json!(rename)).0,
+        ErrorCode::Conflict
+    );
+    assert_eq!(refused(&own, "room.undo", json!("1")).0, ErrorCode::Invalid);
+    assert!(
+        refused(&own, "room.redo", json!(rename))
+            .1
+            .contains("was not taken back")
+    );
+
+    // The rename alone goes, with a newer change of the same person above it.
+    let undone = own.call("room.undo", json!({ "group": rename })).unwrap();
+    assert_eq!(undone["undid"], rename);
+    assert_eq!(texts(), ["bob old a\n", "bob old b!\n"]);
+    assert!(
+        refused(&own, "room.undo", json!(rename))
+            .1
+            .contains("already")
+    );
+
+    // Redo and undo go on by the number the change began with, and by the newest one.
+    own.call("room.redo", json!({ "group": rename })).unwrap();
+    assert_eq!(texts(), ["bob new a\n", "bob new b!\n"]);
+    assert_eq!(
+        refused(&own, "room.redo", json!(rename)).0,
+        ErrorCode::Conflict
+    );
+    let undone = own.call("room.undo", json!({ "group": rename })).unwrap();
+    assert_eq!(texts(), ["bob old a\n", "bob old b!\n"]);
+    own.call("room.redo", json!({ "group": undone["group"] }))
+        .unwrap();
+    assert_eq!(texts(), ["bob new a\n", "bob new b!\n"]);
+
+    // Without a group it stays the newest first: the redone rename, then the later change.
+    let undone = own.call("room.undo", json!({})).unwrap();
+    assert_eq!(texts(), ["bob old a\n", "bob old b!\n"]);
+    assert_ne!(undone["undid"], later);
+    assert_eq!(own.call("room.undo", json!({})).unwrap()["undid"], later);
+    assert_eq!(texts(), ["bob old a\n", "bob old b\n"]);
+
+    // A new change of one's own ends the redo without a group, and nothing else.
+    put(&own, &[("a.txt", op(0, 0, "> "))]);
+    let none = own.call("room.redo", json!({})).unwrap();
+    assert_eq!(none["changes"], 0);
+    own.call("room.redo", json!({ "group": rename })).unwrap();
+    assert_eq!(texts(), ["> bob new a\n", "bob new b\n"]);
+}
+
 #[test]
 fn a_change_on_disk_merges_without_a_dialog() {
     let dir = scratch("disk");
@@ -391,6 +485,81 @@ fn a_change_on_disk_merges_without_a_dialog() {
         !own.doc("a.txt").unwrap().disk_changed,
         "no dialog in a room"
     );
+}
+
+/// `SPEC-0323` AK-77: a real `git pull` while a person has unsaved text in a file it changes. Both
+/// people see one result without a question, and everything the pull did stands in the one order.
+#[test]
+fn a_git_pull_is_ordered_like_typing() {
+    let dir = scratch("git-pull");
+    let git = |at: &str, args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .current_dir(dir.join(at))
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+    };
+    write(&dir, "a.txt", "one\ntwo\nthree\n");
+    write(&dir, "gone.txt", "x\n");
+    git("project", &["init", "-q", "-b", "main"]);
+    git("project", &["add", "-A"]);
+    git("project", &["commit", "-qm", "first"]);
+    git(".", &["clone", "-q", "project", "colleague"]);
+    let theirs = dir.join("colleague");
+    std::fs::write(theirs.join("a.txt"), "one\ntwo\nthree\nfour\n").unwrap();
+    std::fs::write(theirs.join("new.txt"), "new\n").unwrap();
+    std::fs::remove_file(theirs.join("gone.txt")).unwrap();
+    git("colleague", &["add", "-A"]);
+    git("colleague", &["commit", "-qm", "second"]);
+
+    // Automatic saving is off so that the typing is really unsaved when the pull comes.
+    let (b, _rooms) = make_backend_with(&dir, clock().0, false);
+    let (mut own, link) = room_with_link(&b, &dir, "editor");
+    let mut bob = device(&b, &dir, "bob", &editor_rights());
+    join(&bob, &link);
+    own.open_doc("a.txt").unwrap();
+    bob.open_doc("a.txt").unwrap();
+    own.edit("a.txt", &[op(0, 0, "START ")]).unwrap();
+    settle(&mut [&mut own, &mut bob]);
+    git(
+        "project",
+        &["pull", "-q", "--ff-only", "../colleague", "main"],
+    );
+    bob.edit("a.txt", &[op(6, 0, "BOB ")]).unwrap();
+
+    let merged = "START BOB one\ntwo\nthree\nfour\n";
+    let paths = |own: &ClientSession| {
+        let all = entries(own, 0).into_iter();
+        let disk = all.filter(|e| e["actor"] == "disk");
+        disk.map(|e| e.to_string()).collect::<String>()
+    };
+    assert!(
+        wait(Duration::from_secs(10), || {
+            settle(&mut [&mut own, &mut bob]);
+            let told = paths(&own);
+            own.doc("a.txt").unwrap().text() == merged
+                && bob.doc("a.txt").unwrap().text() == merged
+                && ["a.txt", "new.txt", "gone.txt"]
+                    .iter()
+                    .all(|f| told.contains(f))
+        }),
+        "{:?} {}",
+        own.doc("a.txt").unwrap().text(),
+        paths(&own)
+    );
+    for s in [&own, &bob] {
+        assert!(!s.doc("a.txt").unwrap().disk_changed, "no dialog");
+    }
+    let order: Vec<u64> = entries(&own, 0)
+        .iter()
+        .map(|e| e["seq"].as_u64().unwrap())
+        .collect();
+    assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
 }
 
 /// The paths of `disk` entries a participant was told with `room.changed`, until `path` is there.
@@ -608,6 +777,37 @@ fn a_signed_in_person_only_looks_without_a_room() {
     let change = json!({"doc": "a.txt", "base": doc["revision"], "cseq": 1,
         "ops": [{"at": 0, "insert": "Ada: "}]});
     ada.call("doc.edit", change).unwrap();
+}
+
+/// `SPEC-0387` behaviour 43: what a person may do while no session of theirs is connected, or only one
+/// that is no member, is what the room says; their channel's own rights count for nothing then.
+#[test]
+fn a_right_of_a_person_who_is_away_is_the_rooms_to_say() {
+    let dir = scratch("person-may");
+    write(&dir, "a.txt", "hello\n");
+    let (b, _rooms) = make_backend(&dir, clock().0);
+    let run = |who: &str| b.person_may(who, Right::Run);
+    assert!(run("device:bob"), "without a room its own rights count");
+    assert!(!run("person:prs_ada") && b.person_may("person:prs_ada", Right::View));
+    let _looks = device(&b, &dir, "carl", &[Right::View]);
+    assert!(!run("device:carl") && run("device:car"));
+
+    let (own, link) = room_with_link(&b, &dir, "editor");
+    let bob = device(&b, &dir, "bob", &Right::ALL);
+    assert!(!run("device:bob"), "connected, and no member yet");
+    join(&bob, &link);
+    assert!(!run("device:bob") && b.person_may("device:bob", Right::Edit));
+    let to = |role: &str| json!({"person": "device:bob", "role": role});
+    own.call("room.set_role", to("runner")).unwrap();
+    assert!(run("device:bob"), "away, and a runner");
+    let again = device(&b, &dir, "bob", &Right::ALL);
+    join(&again, &link);
+    assert!(run("device:bob"));
+    own.call("room.remove", json!({"person": "device:bob"}))
+        .unwrap();
+    assert!(!run("device:bob"), "away, and removed");
+    let _back = device(&b, &dir, "bob", &Right::ALL);
+    assert!(!run("device:bob"), "connected again, and removed");
 }
 
 #[test]
@@ -1878,6 +2078,171 @@ fn an_admin_gives_and_takes_runner_and_no_link_or_restart_brings_it_back() {
     }
 }
 
+/// SPEC-0323 v26 AK-78: the room's upkeep is held up, so only the goodbye itself can take her out.
+#[test]
+fn a_goodbye_counts_in_the_room_before_it_is_answered() {
+    let dir = scratch("goodbye");
+    let (b, rooms) = make_backend(&dir, clock().0);
+    let (own, link) = room_with_link(&b, &dir, "editor");
+    let bob = device(&b, &dir, "bob", &editor_rights());
+    join(&bob, &link);
+    let here = || {
+        let status = own.call("room.status", json!({})).unwrap();
+        let all = status["participants"].as_array().unwrap().clone();
+        all.iter().any(|p| p["id"] == "device:bob")
+    };
+    assert!(here());
+    let busy = rooms.hold_flush();
+    bob.call("session.bye", json!({})).unwrap();
+    let still = here();
+    drop(busy);
+    assert!(!still, "answered, and still in the room");
+}
+
+/// Stands for the server's passkey check: takes the one answer made for its sign-in and the room.
+struct PasskeyOf(String);
+
+impl SignInRelease for PasskeyOf {
+    fn challenge(&self, room: &str) -> Result<Value, RpcError> {
+        Ok(json!({"challenge": format!("{} {room}", self.0)}))
+    }
+
+    fn check(&self, room: &str, answer: &Value) -> Result<String, RpcError> {
+        match *answer == json!(format!("{} {room}", self.0)) {
+            true => Ok("passkey:1".into()),
+            false => Err(RpcError::new(ErrorCode::NotGranted, "not accepted")),
+        }
+    }
+}
+
+fn ada_peer() -> Peer {
+    Peer {
+        name: "person:prs_ada:Ada".into(),
+        rights: Right::ALL.to_vec(),
+    }
+}
+
+/// The account Ada in the sign-in `id`, which holds as long as `live` says.
+fn ada_at(b: &Backend, id: &str, live: &Arc<AtomicBool>) -> Transport {
+    let (window, server) = in_process();
+    let (set, live) = (WorkspaceSet::from(b.clone()), Arc::clone(live));
+    let sign_in = SignIn::new(id, move || live.load(Ordering::SeqCst))
+        .with_release(Arc::new(PasskeyOf(id.to_owned())));
+    std::thread::spawn(move || set.serve_person(server, ada_peer(), sign_in, Grants::All));
+    window
+}
+
+/// SPEC-0323 v26 AK-75: `runner` belongs to one sign-in of an account and ends with it; no second
+/// device, resume token, returning role, changed file or restart brings it back.
+#[test]
+fn runner_belongs_to_one_sign_in_and_never_to_the_account() {
+    let dir = scratch("runner-sign-in");
+    write(&dir, "a.txt", "text\n");
+    let started = |b: &Backend| {
+        let ran = |_: &ferris_idea_session::Call| Ok(json!({}));
+        b.register("run", "run.start", Right::Run, Arc::new(ran));
+    };
+    let (b, rooms) = make_backend(&dir, clock().0);
+    started(&b);
+    let (own, link) = room_with_link(&b, &dir, "editor");
+    let (laptop, phone) = (
+        Arc::new(AtomicBool::new(true)),
+        Arc::new(AtomicBool::new(true)),
+    );
+    let at = |b: &Backend, id: &str, live: &Arc<AtomicBool>| {
+        let s = ClientSession::open(ada_at(b, id, live), &folder(&dir), "t", "h", None).unwrap();
+        join(&s, &link);
+        s
+    };
+    let ada = "person:prs_ada";
+    let set = |role: &str| own.call("room.set_role", json!({"person": ada, "role": role}));
+    let runs = |s: &ClientSession| match s.call("run.start", json!({})) {
+        Ok(_) => true,
+        Err(e) => {
+            assert_eq!(e.code, ErrorCode::NotGranted, "{e}");
+            false
+        }
+    };
+    let edits = |s: &ClientSession| {
+        let text = json!({"path": "b.txt", "text": "x"});
+        s.call("fs.write", text).is_ok()
+    };
+
+    // Two devices are here: which one is meant is not guessed. A connection that names no sign-in
+    // gets nothing either.
+    let (one, two) = (at(&b, "laptop", &laptop), at(&b, "phone", &phone));
+    let e = set("runner").unwrap_err();
+    assert_eq!(e.code, ErrorCode::Invalid, "{e}");
+    assert!(!runs(&one) && !runs(&two));
+    for s in [one, two] {
+        s.call("session.bye", json!({})).unwrap();
+    }
+    let (window, server) = in_process();
+    let (bb, peer) = (b.clone(), ada_peer());
+    std::thread::spawn(move || bb.serve_as(server, peer));
+    let bare = ClientSession::open(window, &folder(&dir), "t", "h", None).unwrap();
+    join(&bare, &link);
+    assert_eq!(set("runner").unwrap_err().code, ErrorCode::Invalid);
+    bare.call("session.bye", json!({})).unwrap();
+
+    // One device runs, in every window of its sign-in; the other edits and does not run.
+    let one = at(&b, "laptop", &laptop);
+    set("runner").unwrap();
+    assert!(one.call("session.ping", json!({})).is_err(), "ended");
+    let (mut one, window) = (at(&b, "laptop", &laptop), at(&b, "laptop", &laptop));
+    let two = at(&b, "phone", &phone);
+    assert!(runs(&one) && runs(&window) && !runs(&two) && edits(&two));
+    assert!(b.person_may(ada, Right::Run));
+    assert_eq!(saved_access(&dir)["members"][ada]["role"], "editor");
+    let lines = audit_of(&dir, "room.set_role");
+    let line = "ssh:owner@10.0.0.9 person:prs_ada role editor -> runner for one sign-in (ok)";
+    assert!(lines.iter().any(|l| l == line), "{lines:#?}");
+
+    // The other sign-in cannot take the running session over, though it has its token.
+    one.drop_connection();
+    let e = one.resume(ada_at(&b, "phone", &phone)).unwrap_err();
+    assert_eq!(e.code, ErrorCode::Denied, "{e}");
+    one.resume(ada_at(&b, "laptop", &laptop)).unwrap();
+    assert!(runs(&one));
+
+    // Lowered and raised again in between: the same sign-in comes back without it.
+    set("viewer").unwrap();
+    set("editor").unwrap();
+    let one = at(&b, "laptop", &laptop);
+    assert!(edits(&one) && !runs(&one) && !b.person_may(ada, Right::Run));
+
+    // Signed out: also a session whose connection is only lost ends at once.
+    set("runner").unwrap();
+    let mut one = at(&b, "laptop", &laptop);
+    assert!(runs(&one));
+    let sessions = b.sessions();
+    one.drop_connection();
+    laptop.store(false, Ordering::SeqCst);
+    assert!(!b.person_may(ada, Right::Run), "the moment it is over");
+    assert!(wait(Duration::from_secs(1), || b.sessions() < sessions));
+    let again = Arc::new(AtomicBool::new(true));
+    let next = at(&b, "laptop again", &again);
+    assert!(edits(&next) && !runs(&next));
+
+    // A restart keeps no grant, not for a sign-in with the same id and not from a changed file.
+    set("runner").unwrap();
+    let next = at(&b, "laptop again", &again);
+    assert!(runs(&next));
+    drop((next, window, one, two, own));
+    rooms.flush(&b);
+    drop((rooms, b));
+    let file = room_json(&dir);
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(!text.contains("runner"), "{text}");
+    let mut saved: Value = serde_json::from_str(&text).unwrap();
+    saved["access"]["members"][ada]["role"] = json!("runner");
+    std::fs::write(&file, saved.to_string()).unwrap();
+    let (b, _rooms) = make_backend(&dir, clock().0);
+    started(&b);
+    let next = at(&b, "laptop again", &again);
+    assert!(edits(&next) && !runs(&next) && !b.person_may(ada, Right::Run));
+}
+
 /// SPEC-0323 v23 AK-68: like a removal, a change of role is saved or refused.
 #[test]
 fn a_role_that_cannot_be_saved_is_refused_and_stays() {
@@ -1911,4 +2276,338 @@ fn a_role_that_cannot_be_saved_is_refused_and_stays() {
         saved_access(&dir)["members"]["device:bob"]["role"],
         "viewer"
     );
+}
+
+/// SPEC-0386 AK-24 v3.18 (behaviour 63): neither a change of the room nor taking one back reaches Git's own
+/// files for a member who may not run a program; the owner, who may, reaches them.
+#[test]
+fn a_member_who_runs_nothing_cannot_change_gits_own_files() {
+    let dir = scratch("git-files");
+    let (clk, _) = clock();
+    let (b, _rooms) = make_backend(&dir, clk);
+    for d in [".git/hooks", "sub/.git"] {
+        std::fs::create_dir_all(dir.join("project").join(d)).unwrap();
+    }
+    write(&dir, "a.txt", "a\n");
+    write(&dir, ".git/config", "[core]\n");
+    let (own, link) = room_with_link(&b, &dir, "editor");
+    let editor = device(&b, &dir, "e", &editor_rights());
+    join(&editor, &link);
+
+    let changes = [
+        json!({"kind": "create", "path": ".git/hooks/pre-commit", "text": "x"}),
+        json!({"kind": "create", "path": "sub/.GIT/config", "text": "x"}),
+        json!({"kind": "edit", "path": ".git/config", "ops": [{"at": 0, "insert": "x"}]}),
+        json!({"kind": "rename", "from": "a.txt", "to": ".git/hooks/pre-commit"}),
+        json!({"kind": "rename", "from": "sub", "to": "other"}),
+        json!({"kind": "delete", "path": "sub"}),
+        json!({"kind": "delete", "path": ".git"}),
+    ];
+    for change in &changes {
+        // Beside a change that is allowed: all or nothing.
+        let ours = json!({"kind": "create", "path": "new.txt", "text": "n"});
+        let e = editor
+            .call("room.apply", json!({"changes": [ours, change]}))
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::NotGranted, "{change}: {e}");
+        assert!(!dir.join("project/new.txt").exists(), "{change}");
+    }
+    let write_config = json!({"path": ".git/config", "text": "y"});
+    let e = editor.call("fs.write", write_config.clone()).unwrap_err();
+    assert_eq!(e.code, ErrorCode::NotGranted, "{e}");
+
+    // The owner's change is one the editor cannot take back to an earlier text.
+    own.call("room.apply", json!({"changes": [changes[2]]}))
+        .unwrap();
+    let back = json!({"doc": ".git/config", "seq": 0});
+    let e = editor.call("room.restore", back.clone()).unwrap_err();
+    assert_eq!(e.code, ErrorCode::NotGranted, "{e}");
+    own.call("room.restore", back).unwrap();
+    assert!(wait(Duration::from_secs(5), || read(&dir, ".git/config")
+        == "[core]\n"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// SPEC-0323 v27 AK-79: an account's `admin` manages in every sign-in and runs only in the one it
+/// released with its passkey; nothing but a new release brings that back.
+#[test]
+fn an_admins_commands_belong_to_the_sign_in_they_released() {
+    let dir = scratch("admin-release");
+    let started = |b: &Backend| {
+        let ran = |_: &ferris_idea_session::Call| Ok(json!({}));
+        b.register("run", "run.start", Right::Run, Arc::new(ran));
+        b.register("port", "port.open", Right::Ports, Arc::new(ran));
+    };
+    let (b, rooms) = make_backend(&dir, clock().0);
+    started(&b);
+    let (own, link) = room_with_link(&b, &dir, "editor");
+    let live = || Arc::new(AtomicBool::new(true));
+    let (laptop, phone) = (live(), live());
+    let at = |b: &Backend, id: &str, live: &Arc<AtomicBool>| {
+        let s = ClientSession::open(ada_at(b, id, live), &folder(&dir), "t", "h", None).unwrap();
+        let place = s.call("room.join", json!({"link": &link})).unwrap();
+        (s, place)
+    };
+    let ada = "person:prs_ada";
+    let set = |role: &str| own.call("room.set_role", json!({"person": ada, "role": role}));
+    let refused = |r: Result<Value, RpcError>, code: ErrorCode| {
+        let e = r.unwrap_err();
+        assert_eq!(e.code, code, "{e}");
+        e
+    };
+    let runs = |s: &ClientSession| {
+        let (run, port) = (
+            s.call("run.start", json!({})),
+            s.call("port.open", json!({})),
+        );
+        assert_eq!(run.is_ok(), port.is_ok(), "one rule for both");
+        for r in [run, port] {
+            if r.is_err() {
+                refused(r, ErrorCode::NotGranted);
+            } else {
+                return true;
+            }
+        }
+        false
+    };
+    let release = |s: &ClientSession| {
+        let options = s.call("room.release_challenge", json!({})).unwrap();
+        s.call("room.release", json!({"answer": options["challenge"]}))
+    };
+
+    // Whoever is no admin releases nothing, nor does somebody without an account.
+    let (one, place) = at(&b, "laptop", &laptop);
+    assert_eq!(
+        (&place["commands"], &place["release"]),
+        (&json!(false), &json!(false))
+    );
+    refused(release_raw(&one), ErrorCode::NotGranted);
+    refused(release_raw(&own), ErrorCode::Invalid);
+    assert!(runs(&own), "the owner over SSH is no account");
+
+    // An admin manages in both sign-ins and runs in none.
+    set("admin").unwrap();
+    let ((one, place), (two, _)) = (at(&b, "laptop", &laptop), at(&b, "phone", &phone));
+    assert_eq!(place["role"], "admin");
+    assert_eq!(
+        (&place["commands"], &place["release"]),
+        (&json!(false), &json!(true))
+    );
+    for s in [&one, &two] {
+        s.call("room.share", json!({})).unwrap();
+        s.call("fs.write", json!({"path": "b.txt", "text": "x"}))
+            .unwrap();
+        assert!(!runs(s));
+    }
+    assert!(!b.person_may(ada, Right::Run) && b.person_may(ada, Right::Edit));
+    let itself = json!({"person": ada, "role": "runner"});
+    let e = refused(one.call("room.set_role", itself), ErrorCode::NotGranted);
+    assert!(format!("{e:?}").contains("room.release"), "{e:?}");
+    let agent = at(&b, "laptop", &laptop).0;
+    let place = agent.call("room.join", json!({"agent": "Claude", "role": "runner"}));
+    assert_eq!(place.unwrap()["role"], "editor");
+    refused(release_raw(&agent), ErrorCode::NotGranted);
+
+    // A wrong answer changes nothing; the right one counts for this sign-in, in new sessions.
+    refused(release_raw(&one), ErrorCode::NotGranted);
+    assert!(!runs(&at(&b, "laptop", &laptop).0));
+    release(&one).unwrap();
+    assert!(!runs(&one), "the session stays as narrow as it is");
+    let (one, place) = at(&b, "laptop", &laptop);
+    assert_eq!(
+        (&place["commands"], &place["release"]),
+        (&json!(true), &json!(false))
+    );
+    assert!(runs(&one) && !runs(&two) && !runs(&at(&b, "phone", &phone).0));
+    assert!(b.person_may(ada, Right::Run));
+    let lines = audit_of(&dir, "room.release");
+    let line = "person:prs_ada:Ada - commands for one sign-in with passkey:1 (ok)";
+    assert!(lines.iter().any(|l| l == line), "{lines:#?}");
+
+    // The other device takes it over: what ran here ends, and the next session starts without.
+    release(&two).unwrap();
+    assert!(one.call("session.ping", json!({})).is_err(), "ended");
+    let (one, two) = (at(&b, "laptop", &laptop).0, at(&b, "phone", &phone).0);
+    assert!(!runs(&one) && runs(&two));
+
+    // Lowered and given back; signed out; restarted with the same sign-in.
+    set("editor").unwrap();
+    assert!(!b.person_may(ada, Right::Run));
+    set("admin").unwrap_err();
+    let two = at(&b, "phone", &phone).0;
+    set("admin").unwrap();
+    assert!(two.call("session.ping", json!({})).is_err(), "ended");
+    let two = at(&b, "phone", &phone).0;
+    assert!(!runs(&two));
+    release(&two).unwrap();
+    let two = at(&b, "phone", &phone).0;
+    assert!(runs(&two));
+    phone.store(false, Ordering::SeqCst);
+    assert!(!b.person_may(ada, Right::Run), "the moment it is over");
+    assert!(wait(Duration::from_secs(1), || two
+        .call("session.ping", json!({}))
+        .is_err()));
+    let one = at(&b, "laptop", &laptop).0;
+    release(&one).unwrap();
+    drop((one, two, agent, own));
+    rooms.flush(&b);
+    drop((rooms, b));
+    let (b, _rooms) = make_backend(&dir, clock().0);
+    started(&b);
+    let (one, place) = at(&b, "laptop", &laptop);
+    assert_eq!(place["role"], "admin");
+    assert!(!runs(&one) && !b.person_may(ada, Right::Run));
+}
+
+/// SPEC-0323 v32 AK-79: on a server that runs no programs an admin is offered no release and gets none,
+/// and Git's own files are out of everybody's reach, whatever their rights.
+#[test]
+fn nothing_is_released_where_nobody_runs_anything() {
+    let dir = scratch("no-release");
+    std::fs::create_dir_all(dir.join("project/.git")).unwrap();
+    write(&dir, ".git/config", "[core]\n");
+    let (b, _rooms) = make_backend(&dir, clock().0);
+    let on = &[
+        "room.create",
+        "room.join",
+        "room.share",
+        "room.set_role",
+        "room.status",
+        "room.apply",
+    ];
+    b.allow_only(on, "this server runs no programs");
+    let (own, link) = room_with_link(&b, &dir, "editor");
+    let live = Arc::new(AtomicBool::new(true));
+    let ada = || {
+        let s = ClientSession::open(ada_at(&b, "laptop", &live), &folder(&dir), "t", "h", None)
+            .unwrap();
+        let place = s.call("room.join", json!({"link": &link})).unwrap();
+        (s, place)
+    };
+    let _here = ada();
+    let admin = json!({"person": "person:prs_ada", "role": "admin"});
+    own.call("room.set_role", admin).unwrap();
+    let (s, place) = ada();
+    let status = s.call("room.status", json!({})).unwrap();
+    for told in [&place, &status] {
+        assert_eq!(
+            (&told["commands"], &told["release"]),
+            (&json!(false), &json!(false))
+        );
+    }
+    for e in [release_raw(&s), s.call("room.release_challenge", json!({}))] {
+        assert_eq!(e.unwrap_err().code, ErrorCode::Unavailable);
+    }
+
+    // The owner has every right, and still nobody runs a program here.
+    let text = |path: &str| json!({"path": path, "text": "x"});
+    let change = json!({"changes": [{"kind": "create", "path": ".git/hooks", "text": "x"}]});
+    for one in [&own, &s] {
+        let tries = [
+            one.call("fs.write", text(".git/config")),
+            one.call("room.apply", change.clone()),
+        ];
+        for e in tries {
+            assert_eq!(e.unwrap_err().code, ErrorCode::NotGranted);
+        }
+        one.call("fs.write", text("b.txt")).unwrap();
+    }
+    assert_eq!(read(&dir, ".git/config"), "[core]\n");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// `room.release` with an answer that belongs to nothing.
+fn release_raw(s: &ClientSession) -> Result<Value, RpcError> {
+    s.call("room.release", json!({"answer": "made up"}))
+}
+
+/// `SPEC-0323` behaviour 116: an edit the host refuses for lack of rights is asked once, the typed
+/// text stays, and with a higher role it goes over without undoing what others typed meanwhile.
+#[test]
+fn a_refused_edit_is_sent_once_and_goes_over_with_a_higher_role() {
+    let dir = scratch("refused");
+    write(&dir, "a.txt", "base\n");
+    let (clk, _) = clock();
+    let (b, _rooms) = make_backend(&dir, clk);
+    let (mut own, link) = room_with_link(&b, &dir, "viewer");
+    let mut bob = device(&b, &dir, "bob", &editor_rights());
+    join(&bob, &link);
+    own.open_doc("a.txt").unwrap();
+    bob.open_doc("a.txt").unwrap();
+    bob.edit("a.txt", &[op(0, 0, "typed ")]).unwrap();
+    for _ in 0..10 {
+        bob.pump(Duration::from_millis(20));
+        // What a window does with a text the replica gave up: it sends it again.
+        if bob.take_local_version("a.txt").is_some() {
+            bob.edit("a.txt", &[op(0, 0, "typed ")]).unwrap();
+        }
+    }
+    bob.edit("a.txt", &[op(6, 0, "more ")]).unwrap();
+    assert!(bob.settle(Duration::from_secs(5)), "nothing is waited for");
+    let refusals = bob.log.iter().filter(|l| l.contains("refused")).count();
+    assert_eq!(refusals, 1, "{:?}", bob.log);
+    assert_eq!(bob.doc("a.txt").unwrap().text(), "typed more base\n");
+    let saved = bob.save("a.txt", false).map_err(|e| e.code);
+    assert_eq!(saved, Err(ErrorCode::NotGranted));
+
+    own.edit("a.txt", &[op(4, 0, " owner")]).unwrap();
+    settle(&mut [&mut own]);
+    own.call(
+        "room.set_role",
+        json!({"person": "device:bob", "role": "editor"}),
+    )
+    .unwrap();
+    assert!(wait(Duration::from_secs(5), || {
+        bob.pump(Duration::from_millis(20));
+        !bob.connected()
+    }));
+    let (window, server) = in_process();
+    let (bb, peer) = (
+        b.clone(),
+        Peer {
+            name: "device:bob:bob".into(),
+            rights: editor_rights(),
+        },
+    );
+    std::thread::spawn(move || bb.serve_as(server, peer));
+    bob.replace_backend(window).unwrap();
+    settle(&mut [&mut bob, &mut own]);
+    let both = "typed more base owner\n";
+    assert_eq!(bob.doc("a.txt").unwrap().text(), both);
+    assert_eq!(own.doc("a.txt").unwrap().text(), both);
+}
+
+/// `SPEC-0323` behaviour 117: two devices of one name are told apart, without anything about their
+/// owners beyond the key's fingerprint.
+#[test]
+fn a_second_device_of_the_same_name_is_told_apart() {
+    let dir = scratch("same-name");
+    let (clk, _) = clock();
+    let (b, _rooms) = make_backend(&dir, clk);
+    let (own, link) = room_with_link(&b, &dir, "viewer");
+    let named = |key: &str| {
+        let (window, server) = in_process();
+        let (bb, peer) = (
+            b.clone(),
+            Peer {
+                name: format!("device:{key}:Laptop"),
+                rights: editor_rights(),
+            },
+        );
+        std::thread::spawn(move || bb.serve_as(server, peer));
+        ClientSession::open(window, &folder(&dir), "t", "h", None).unwrap()
+    };
+    let (one, two) = (named("aaaa1111"), named("bbbb2222"));
+    join(&one, &link);
+    join(&two, &link);
+    let status = own.call("room.status", json!({})).unwrap();
+    let mut names: Vec<&str> = status["participants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|p| p["name"].as_str())
+        .filter(|n| n.starts_with("Laptop"))
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names, ["Laptop", "Laptop (bbbb)"], "{status}");
 }

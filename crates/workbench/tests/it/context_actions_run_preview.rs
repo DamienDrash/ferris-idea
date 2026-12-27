@@ -139,7 +139,7 @@ fn run_rows_intention_submenus_and_the_preview_beside_the_list(cx: &mut TestAppC
             .any(|l| l.contains("$ sh -c") && l.contains("'shop.Inventory'")),
         "{lines:?}"
     );
-    cx.update(|window, cx| window.draw(cx).clear());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
 
     // AK-13: on the comparison of strings the own fix's preview stands beside the list, before
     // and after.
@@ -172,7 +172,7 @@ fn run_rows_intention_submenus_and_the_preview_beside_the_list(cx: &mut TestAppC
                     && after.iter().any(|l| l.contains("equals(s)")))),
         "{lines:?}"
     );
-    cx.update(|window, cx| window.draw(cx).clear());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
 
     // AK-12: an intention has Disable and the settings in its submenu; Disable writes the test's
     // settings file, and the intention is left out of the next list.
@@ -203,7 +203,7 @@ fn run_rows_intention_submenus_and_the_preview_beside_the_list(cx: &mut TestAppC
             .read_with(cx, |v, _| v.footer())
             .ends_with("→ options")
     );
-    cx.update(|window, cx| window.draw(cx).clear());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
     popup.update(cx, |v, cx| {
         v.choose_option(&format!("Disable '{javadoc}'"), cx)
     });
@@ -235,10 +235,10 @@ fn run_rows_intention_submenus_and_the_preview_beside_the_list(cx: &mut TestAppC
     });
     cx.run_until_parked();
     let dialog = bench.read_with(cx, |b, _| b.settings_dialog()).unwrap();
-    cx.update(|window, cx| window.draw(cx).clear());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
     dialog.update_in(cx, |v, window, cx| {
         v.select_row(12, cx);
-        window.focus(&v.focus());
+        window.focus(&v.focus(), cx);
     });
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
@@ -250,4 +250,93 @@ fn run_rows_intention_submenus_and_the_preview_beside_the_list(cx: &mut TestAppC
     );
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&settings);
+}
+
+/// `SPEC-0154` behaviour 3: the selection of a row spans the menu but for the frame and the margin
+/// of an item, and the arrow of a submenu stands at the right end of its row. A list lays a row out
+/// by its content unless the row is stretched.
+#[gpui::test]
+fn a_context_action_row_spans_the_menu(cx: &mut TestAppContext) {
+    use ferris_idea_ui::metrics::{MENU_ITEM_MARGIN_X, MENU_ITEM_PADDING_X, MENU_PADDING_X};
+
+    let settings = folder("row-width-settings");
+    let root = folder("row-width-project");
+    let file = root.join("a.txt");
+    std::fs::write(&file, "a\n").unwrap();
+    cx.update(|cx| {
+        cx.set_global(IdeSettingsFile(settings.join("settings.toml")));
+        cx.set_global(ThemeFile(settings.join("theme")));
+        cx.set_global(CurrentIdeSettings(ferris_idea_core::IdeSettings::default()));
+    });
+    let at = root.clone();
+    let window = cx.add_window(move |_, cx| WorkbenchView::new(&at, cx));
+    let bench = window.root(cx).unwrap();
+    let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
+    cx.simulate_resize(gpui::size(px(1372.), px(860.)));
+    open(&bench, cx, &file);
+    bench.update_in(cx, |b, window, cx| {
+        b.open_context_actions_with(vec![intention("Sort"), intention("Join lines")], window, cx)
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+
+    let popup = cx.debug_bounds("intentions-popup").expect("the menu");
+    let row = cx
+        .debug_bounds("intention-row-0")
+        .expect("the selected row");
+    let arrow = cx.debug_bounds("intention-arrow-0").expect("the arrow");
+    // The frame's border and padding, then the margin of an item, on both sides.
+    let inset = px(1. + MENU_PADDING_X + MENU_ITEM_MARGIN_X);
+    assert_eq!(row.left(), popup.left() + inset, "{row:?} in {popup:?}");
+    assert_eq!(row.right(), popup.right() - inset, "{row:?} in {popup:?}");
+    assert_eq!(
+        arrow.right(),
+        row.right() - px(MENU_ITEM_PADDING_X),
+        "{arrow:?} in {row:?}"
+    );
+    let _ = std::fs::remove_dir_all(&settings);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// One search for run markers per file at a time: what is typed while it runs is searched once more
+/// at its end, so the markers are those of the last text (SPEC-0045 behaviour 12, SPEC-0260).
+#[gpui::test]
+fn run_markers_follow_what_is_typed_during_a_search(cx: &mut TestAppContext) {
+    let settings = folder("marker-settings");
+    let root = folder("marker-project");
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    let main = root.join("src/main.rs");
+    std::fs::write(&main, "\nfn main() {}\n").unwrap();
+    cx.update(|cx| {
+        cx.set_global(IdeSettingsFile(settings.join("settings.toml")));
+        cx.set_global(ThemeFile(settings.join("theme")));
+        cx.set_global(CurrentIdeSettings(ferris_idea_core::IdeSettings::default()));
+    });
+    let at = root.clone();
+    let window = cx.add_window(move |_, cx| WorkbenchView::new(&at, cx));
+    let bench = window.root(cx).unwrap();
+    let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
+    cx.simulate_resize(gpui::size(px(1372.), px(860.)));
+    let editor = open(&bench, cx, &main);
+    let lines = |cx: &mut VisualTestContext| -> Vec<usize> {
+        let markers = bench.read_with(cx, |b, _| b.run_markers_of(&main));
+        markers.into_iter().map(|m| m.line).collect()
+    };
+    until(cx, "the run marker is read", |cx| lines(cx) == [1]);
+
+    // Three keys while nothing in the background gets its turn.
+    editor.update_in(cx, |e, window, cx| {
+        window.focus(&e.focus(), cx);
+        e.go_to(0, 0, cx);
+    });
+    for _ in 0..3 {
+        cx.update(|window, cx| {
+            window.dispatch_keystroke(gpui::Keystroke::parse("enter").unwrap(), cx)
+        });
+    }
+    assert_eq!(lines(cx), [1], "the search has not run yet");
+    until(cx, "the marker is where the last text has it", |cx| {
+        lines(cx) == [4]
+    });
+    assert_eq!(editor.read_with(cx, |e, _| e.run_markers().to_vec()), [4]);
 }

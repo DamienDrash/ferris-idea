@@ -56,7 +56,7 @@ pub fn page_click(y: f32, thumb: (f32, f32), viewport: f32, max: f32, rolled: f3
 fn state(handle: &ScrollHandle) -> (f32, f32, f32) {
     (
         f32::from(handle.bounds().size.height),
-        f32::from(handle.max_offset().height),
+        f32::from(handle.max_offset().y),
         -f32::from(handle.offset().y),
     )
 }

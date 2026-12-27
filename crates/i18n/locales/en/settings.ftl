@@ -20,3 +20,8 @@ settings-appearance-language-system = System ({ $name })
 settings-appearance-language-share = { $name } · { $share } % translated
 settings-appearance-language-review = { $name } · { $share } % translated, needs review
 settings-appearance-language-override = { $value } is set in the environment variable FERRIS_IDEA_LANG and is used instead of this setting
+
+## The frame of the dialog (SPEC-0388 behaviours 1, 1a).
+
+settings-close = Close
+settings-close-first = Close Settings first

@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::backend::Right;
+use crate::backend::{Right, SIGNED_IN, SignIn};
 use crate::hello::hex;
 use crate::rpc::{ErrorCode, RpcError};
 
@@ -84,6 +84,17 @@ impl Role {
             ],
             Self::Admin => Right::ALL.to_vec(),
         }
+    }
+
+    /// [`Role::rights`] without those of the step-up (`SPEC-0385` behaviour 24) when they are
+    /// `withheld` (`SPEC-0323` v27 behaviour 104).
+    pub(super) fn rights_with(self, withheld: bool) -> Vec<Right> {
+        let mut rights = self.rights();
+        if withheld {
+            rights
+                .retain(|r| !matches!(r, Right::Run | Right::Debug | Right::Agents | Right::Ports));
+        }
+        rights
     }
 
     /// The highest role whose rights all lie within `held` (`SPEC-0323` behaviour 13). Commenting
@@ -278,12 +289,90 @@ pub struct Access {
     pub removed: BTreeSet<String>,
     /// Every link not yet dropped.
     pub links: Vec<Link>,
+    /// The one sign-in of an account that may run commands, by person id: lent to a runner, released
+    /// by an admin (`SPEC-0323` behaviours 102, 104). Never written: a restart ends every sign-in too.
+    #[serde(skip)]
+    runners: BTreeMap<String, SignIn>,
 }
 
 impl Access {
     /// The person's role, if a member.
     pub fn role(&self, id: &str) -> Option<Role> {
         self.members.get(id).map(|m| m.role)
+    }
+
+    /// `runner` that `room.json` gives an account counts as `editor` (`SPEC-0323` v26 behaviour 102).
+    pub(super) fn bind_runners_to_sign_ins(&mut self) {
+        for (_, m) in self
+            .members
+            .iter_mut()
+            .filter(|(id, m)| id.starts_with(SIGNED_IN) && m.role == Role::Runner)
+        {
+            m.role = Role::Editor;
+        }
+    }
+
+    /// Lets the member `id`, a person signed in by account, run commands in `sign_in` alone.
+    pub fn lend_runner(&mut self, id: &str, sign_in: SignIn) -> Result<(), RpcError> {
+        match self.role(id) {
+            None => return Err(invalid(format!("{id} is not a member"))),
+            Some(Role::Admin) => self.set_role(id, Role::Editor)?,
+            Some(_) => {}
+        }
+        self.runners.insert(id.to_owned(), sign_in);
+        Ok(())
+    }
+
+    /// The most the person may do now in any of their sessions: the role, or `runner` while the
+    /// sign-in it was lent to lives.
+    pub fn role_now(&self, id: &str) -> Option<Role> {
+        let lent = self.runners.get(id).is_some_and(SignIn::live);
+        self.role(id)
+            .map(|role| if lent { role.max(Role::Runner) } else { role })
+    }
+
+    /// Lets the admin `id`, a person signed in by account, run commands in `sign_in` alone (`SPEC-0323`
+    /// v27 behaviour 104).
+    pub(super) fn release(&mut self, id: &str, sign_in: SignIn) -> Result<(), RpcError> {
+        if self.role(id) != Some(Role::Admin) {
+            return Err(not_granted(format!("{id} is no admin of this room")));
+        }
+        self.runners.insert(id.to_owned(), sign_in);
+        Ok(())
+    }
+
+    /// Whether `id` acts as an admin in `sign_in` without having released it for commands.
+    pub(super) fn withheld(&self, id: &str, role: Role, sign_in: Option<&SignIn>) -> bool {
+        let lent = self.runners.get(id);
+        role == Role::Admin && id.starts_with(SIGNED_IN) && (lent.is_none() || lent != sign_in)
+    }
+
+    /// What the person may do now in any of their sessions.
+    pub(super) fn rights_now(&self, id: &str) -> Vec<Right> {
+        let lent = self.runners.get(id).filter(|s| s.live());
+        self.role_now(id).map_or_else(Vec::new, |role| {
+            role.rights_with(self.withheld(id, role, lent))
+        })
+    }
+
+    /// `admission` as it counts for a session of `sign_in` whose channel has `rights`.
+    pub(super) fn with_sign_in(
+        &self,
+        mut admission: Admission,
+        sign_in: Option<&SignIn>,
+        rights: &[Right],
+    ) -> Admission {
+        let lent = self.runners.get(&admission.person.id);
+        if lent.is_some() && lent == sign_in {
+            let cap = Role::cap(rights).unwrap_or(Role::Viewer);
+            admission.role = admission.role.max(Role::Runner.min(cap));
+        }
+        admission
+    }
+
+    /// Forgets what was lent to sign-ins that are over.
+    pub(super) fn drop_ended_sign_ins(&mut self) {
+        self.runners.retain(|_, sign_in| sign_in.live());
     }
 
     /// Makes a link; returns it with its secret (shown once). `role` defaults to viewer,
@@ -468,8 +557,14 @@ impl Access {
         }
     }
 
-    /// An admin changes a role; from now on no link raises it.
+    /// An admin changes a role; from now on no link raises it. An account gets `runner` only for one
+    /// sign-in ([`Access::lend_runner`]).
     pub fn set_role(&mut self, id: &str, role: Role) -> Result<(), RpcError> {
+        if role == Role::Runner && id.starts_with(SIGNED_IN) {
+            return Err(invalid(format!(
+                "{id} is an account; runner is given to one sign-in of it"
+            )));
+        }
         let lowers_admin = self.role(id) == Some(Role::Admin) && role != Role::Admin;
         if lowers_admin && self.admins() <= 1 {
             return Err(invalid("the last admin keeps the role"));
@@ -480,6 +575,7 @@ impl Access {
             .ok_or_else(|| invalid(format!("{id} is not a member")))?;
         m.role = role;
         m.chosen = true;
+        self.runners.remove(id);
         Ok(())
     }
 
@@ -492,6 +588,7 @@ impl Access {
             return Err(invalid(format!("{id} is not a member")));
         }
         self.removed.insert(id.to_owned());
+        self.runners.remove(id);
         Ok(())
     }
 

@@ -101,7 +101,7 @@ fn keys_live_in_the_key_store_under_the_installation() {
     assert_eq!(*again.current().unwrap().1, *kek);
 
     at_rest::write(&again, &dir.join("people.bin"), "people", true, b"x").unwrap();
-    assert_eq!(at_rest::rotate(&again, &dir).unwrap(), 2);
+    assert_eq!(at_rest::rotate(&again, &dir, &[]).unwrap(), 2);
     assert!(!fake.accounts().contains(&format!("{id}/kek-1")));
     let plain = at_rest::read(&fake.store(&dir), &dir.join("people.bin"), "people", true);
     assert_eq!(plain.unwrap().unwrap().as_slice(), b"x");
@@ -119,7 +119,7 @@ fn state_folders_do_not_share_keys() {
         at_rest::write(&a, &file(&one), "people", true, text).unwrap();
     }
     at_rest::write(&b, &file(&two), "people", true, b"b1").unwrap();
-    at_rest::rotate(&a, one.path()).unwrap();
+    at_rest::rotate(&a, one.path(), &[]).unwrap();
     let read = |k: &KeyRing, d| at_rest::read(k, &file(d), "people", true);
     assert_eq!(read(&b, &two).unwrap().unwrap().as_slice(), b"b1");
     assert_ne!(*a.current().unwrap().1, *b.current().unwrap().1);

@@ -126,7 +126,7 @@ fn select(bench: &Bench, cx: &mut VisualTestContext, path: &str) {
 }
 
 /// A chord as the macOS application presses it: the window first, then the menu bar's action.
-fn chord(bench: &Bench, cx: &mut VisualTestContext, keystroke: &str, action: &str) {
+fn chord(bench: &Bench, cx: &mut VisualTestContext, keystroke: &'static str, action: &str) {
     let key = gpui::Keystroke::parse(keystroke).unwrap();
     let taken = cx.update(|window, cx| window.dispatch_keystroke(key, cx));
     cx.run_until_parked();

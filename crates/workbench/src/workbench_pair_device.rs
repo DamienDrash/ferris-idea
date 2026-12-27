@@ -1,23 +1,29 @@
 //! "Pair a Device…" and remote access of the window (`SPEC-0376`): the dialog that starts the
 //! window's listener for its local project, shows the code or the QR symbol, the digits and the
-//! rights, and Turn Remote Access Off. The decisions are in [`crate::pair_device_model`]; the
+//! rights, and Turn Remote Access Off. The same dialog shares the project with guests (`SPEC-0323`
+//! v29 behaviours 107, 108), with a role in place of the rights. The decisions are in [`crate::pair_device_model`]; the
 //! listener is `ferris_idea_remote::accept`.
 
 use std::sync::Arc;
 use std::time::Duration;
 
+use ferris_idea_i18n::t;
 use ferris_idea_remote::LiveProject;
 use ferris_idea_remote::accept::{self, ACCESS_OFF, Access};
 use ferris_idea_remote::local::LOCAL;
 use ferris_idea_session::Right;
+use ferris_idea_session::room::access::Role as GuestRole;
 use gpui::{AnyElement, Context, FocusHandle, KeyDownEvent, Window, div, prelude::*, px};
 
 use super::{WorkbenchView, c};
+use crate::ai_chat_view::NOT_FROM_KEYBOARD;
+use crate::dialog_keys::{Control, DialogKey, DialogKeys};
 use crate::pair_device_model::{
-    NETWORK_WARNING, PairBridge, PairModel, Step, network_address, right_line, take_held_note,
+    GUEST_ROLES, NETWORK_WARNING, PairBridge, PairModel, Step, network_address, right_line,
+    role_label, role_line, take_held_note,
 };
 use crate::palette::Palette;
-use crate::semantics::{Annotated, AxAction, Role, Semantics};
+use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
 
 /// Why the window offers no pairing for a project it does not serve itself (behaviour 1; v1.4:
 /// no longer the setting SPEC-0317 v19 removed).
@@ -27,11 +33,76 @@ pub const NOT_IN_PROCESS: &str = "This window has no project of this computer to
 pub const SERVED_ELSEWHERE: &str =
     "This project is served by another machine; pair with that machine.";
 
+/// Why no device is paired while guests may come in (`SPEC-0323` behaviour 107).
+const IS_SHARED: &str =
+    "This project is shared. Stop sharing it before you pair a device of your own.";
+
+/// The test id of a guest's role in the dialog.
+fn role_id(role: GuestRole) -> &'static str {
+    match role {
+        GuestRole::Runner | GuestRole::Admin => "pair-role-runner",
+        GuestRole::Editor => "pair-role-editor",
+        GuestRole::Viewer | GuestRole::Commenter => "pair-role-viewer",
+    }
+}
+
 /// The open dialog.
 pub(crate) struct PairDialog {
     pub model: PairModel,
     bridge: PairBridge,
     focus: FocusHandle,
+    keys: DialogKeys,
+}
+
+impl PairDialog {
+    /// The step's name, its controls as they are seen, and the one the focus starts on: never one
+    /// that decides (behaviour 14a).
+    fn controls(&self) -> (&'static str, Vec<Control>, &'static str) {
+        let button = |id: &str| Control::button(id);
+        let decides = |id: &str| Control::button(id).decides(true);
+        match &self.model.step {
+            Step::Setup => (
+                "setup",
+                vec![
+                    Control::check("pair-network").decides(true),
+                    Control::check("pair-use-qr"),
+                    button("pair-cancel"),
+                    decides("pair-start"),
+                ],
+                "pair-network",
+            ),
+            Step::Waiting => {
+                let copy = !self.model.qr && self.bridge.snapshot().0.is_some();
+                let mut list = vec![button("pair-close")];
+                if copy {
+                    list.insert(0, button("pair-copy"));
+                }
+                ("waiting", list, "pair-close")
+            }
+            Step::Digits { .. } => (
+                "digits",
+                vec![decides("pair-match"), button("pair-mismatch")],
+                "pair-mismatch",
+            ),
+            Step::Rights { .. } => {
+                let mut list: Vec<Control> = Right::ALL
+                    .into_iter()
+                    .filter(|r| *r != Right::View)
+                    .map(|r| Control::check(format!("pair-right-{}", r.name())).decides(true))
+                    .collect();
+                list.extend([decides("pair-confirm"), button("pair-rights-cancel")]);
+                ("rights", list, "pair-rights-cancel")
+            }
+            Step::Role { .. } => {
+                let mut list: Vec<Control> = GUEST_ROLES
+                    .map(|r| Control::check(role_id(r)).decides(true))
+                    .into();
+                list.extend([decides("pair-let-in"), button("pair-role-cancel")]);
+                ("role", list, "pair-role-cancel")
+            }
+            Step::Ended(_) => ("ended", vec![button("pair-close")], "pair-close"),
+        }
+    }
 }
 
 impl WorkbenchView {
@@ -50,19 +121,42 @@ impl WorkbenchView {
         if let Err(why) = self.pairing_project() {
             model.step = Step::Ended(why.into());
         } else if let Some(on) = self.remote_access_state() {
-            model.step = Step::Ended(format!(
-                "This project already accepts devices on {}. Turn remote access off to start \
+            model.step = Step::Ended(if on.shared {
+                IS_SHARED.into()
+            } else {
+                format!(
+                    "This project already accepts devices on {}. Turn remote access off to start \
                  again.",
-                on.addr
-            ));
+                    on.addr
+                )
+            });
         }
         model.network_ip = network_address();
+        self.show_pair_dialog(model, PairBridge::default(), window, cx);
+    }
+
+    /// Opens the dialog at the step of `model`, for the listener that talks to `bridge`.
+    pub(super) fn show_pair_dialog(
+        &mut self,
+        model: PairModel,
+        bridge: PairBridge,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // A button of the Share dialog opened the one for guests.
+        let keys = match model.guest {
+            true => DialogKeys::after_a_press(),
+            false => DialogKeys::default(),
+        };
         let dialog = PairDialog {
             model,
-            bridge: PairBridge::default(),
+            bridge,
             focus: cx.focus_handle(),
+            keys,
         };
-        window.focus(&dialog.focus);
+        // One of the two at a time (behaviour 14a).
+        self.devices_dialog = None;
+        window.focus(&dialog.focus, cx);
         self.pair_dialog = Some(dialog);
         cx.notify();
     }
@@ -72,12 +166,28 @@ impl WorkbenchView {
         self.pair_dialog.as_ref().map(|d| &d.model)
     }
 
+    /// The dialog that lets guests in, at its set-up (`SPEC-0323` behaviour 107). Nothing listens yet.
+    pub(super) fn open_guest_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut model = PairModel::for_guests();
+        if let Err(why) = self.pairing_project() {
+            model.step = Step::Ended(why.into());
+        }
+        model.network_ip = network_address();
+        self.show_pair_dialog(model, PairBridge::default(), window, cx);
+    }
+
     /// Closes the dialog; a question still open is declined. Remote access stays on.
     pub fn close_pair_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut guest = false;
         if let Some(mut d) = self.pair_dialog.take() {
             d.model.abandon();
+            guest = d.model.guest;
         }
         self.focus_active(window, cx);
+        // Back to who is here (`SPEC-0323` behaviour 107).
+        if guest {
+            self.open_share_dialog(window, cx);
+        }
         cx.notify();
     }
 
@@ -92,6 +202,8 @@ impl WorkbenchView {
         if let Ok(live) = self.pairing_project() {
             live.with(|l| l.stop_access(ACCESS_OFF));
             self.status = Some("Remote access is off; device sessions were closed.".into());
+            // The sharing went with it (`SPEC-0323` behaviour 112).
+            self.follow_sharing(cx);
         }
         self.tell_held_address(cx);
         cx.notify();
@@ -160,19 +272,42 @@ impl WorkbenchView {
             audit_dir: config,
             console: Arc::new(d.bridge.clone()),
         };
-        match live.with(|l| l.accept_devices(access)) {
+        let started = if d.model.guest {
+            live.with(|l| l.share(access)).map_err(|e| e.to_string())
+        } else {
+            live.with(|l| l.accept_devices(access))
+                .map_err(|e| e.to_string())
+        };
+        match started {
             Ok(bound) => {
                 d.model.listening = Some(bound);
                 d.model.step = Step::Waiting;
+                let sharing = d.model.guest.then(|| (d.bridge.clone(), d.model.qr));
+                if let Some((bridge, qr)) = sharing {
+                    self.sharing_began(bridge, qr);
+                }
                 self.pair_poll_loop(cx);
             }
-            Err(e) => d.model.step = Step::Ended(e.to_string()),
+            Err(e) => d.model.step = Step::Ended(e),
         }
         cx.notify();
     }
 
+    /// Whether a guest is being let in here right now.
+    pub(super) fn guest_dialog_open(&self) -> bool {
+        self.pair_dialog.as_ref().is_some_and(|d| d.model.guest)
+    }
+
+    /// The sharing ended while its dialog was open: a question is declined, and the dialog says so.
+    pub(super) fn end_guest_dialog(&mut self) {
+        if let Some(d) = self.pair_dialog.as_mut().filter(|d| d.model.guest) {
+            d.model.abandon();
+            d.model.step = Step::Ended(t!("share-over"));
+        }
+    }
+
     /// Reads the listener's questions while the dialog is open.
-    fn pair_poll_loop(&self, cx: &mut Context<Self>) {
+    pub(super) fn pair_poll_loop(&self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
@@ -184,6 +319,9 @@ impl WorkbenchView {
                     };
                     if let Some(q) = d.bridge.take_question() {
                         d.model.ask(q);
+                    }
+                    if let Some(line) = d.bridge.snapshot().2 {
+                        d.model.heard(&line);
                     }
                     cx.notify();
                     true
@@ -224,10 +362,85 @@ impl WorkbenchView {
         cx.notify();
     }
 
+    /// Picks a guest's role; *Let In* is a press of its own (`SPEC-0323` behaviour 108).
+    pub fn pair_pick_role(&mut self, role: GuestRole, cx: &mut Context<Self>) {
+        if let Some(d) = self.pair_dialog.as_mut() {
+            d.model.pick_role(role);
+        }
+        cx.notify();
+    }
+
+    /// *Let In* or *Cancel* at the role.
+    pub fn pair_let_in(&mut self, let_in: bool, cx: &mut Context<Self>) {
+        if let Some(d) = self.pair_dialog.as_mut() {
+            // What the listener says from here on is about this guest.
+            d.bridge.clear();
+            d.model.answer_role(let_in);
+        }
+        cx.notify();
+    }
+
     fn pair_key(&mut self, k: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if k.keystroke.key == "escape" {
-            self.close_pair_dialog(window, cx);
-            cx.stop_propagation();
+        self.sync_pair_keys(window, cx);
+        let Some(d) = self.pair_dialog.as_mut() else {
+            return;
+        };
+        let (_, controls, _) = d.controls();
+        match d.keys.key(k, &controls, window, cx) {
+            DialogKey::Pass => return,
+            DialogKey::Taken => {}
+            DialogKey::Close => self.close_pair_dialog(window, cx),
+            DialogKey::Press(id) => self.pair_press(&id, window, cx),
+            DialogKey::Refused => self.status = Some(NOT_FROM_KEYBOARD.into()),
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    /// Follows the dialog's step with the keyboard focus (behaviour 14a).
+    pub(super) fn sync_pair_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(d) = self.pair_dialog.as_mut() {
+            let (stage, controls, first) = d.controls();
+            d.keys.sync(stage, true, &controls, first, window, cx);
+        }
+    }
+
+    /// Presses the control `id` of the step shown, as a click on it does.
+    fn pair_press(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        match id {
+            "pair-network" => self.pair_toggle_network(cx),
+            "pair-use-qr" => self.pair_toggle_qr(cx),
+            "pair-start" => self.pair_start(cx),
+            "pair-copy" => self.pair_copy(cx),
+            "pair-match" => self.pair_digits(true, cx),
+            "pair-mismatch" => self.pair_digits(false, cx),
+            "pair-confirm" => self.pair_rights(true, cx),
+            "pair-rights-cancel" => self.pair_rights(false, cx),
+            "pair-cancel" | "pair-close" => self.close_pair_dialog(window, cx),
+            "pair-let-in" => self.pair_let_in(true, cx),
+            "pair-role-cancel" => self.pair_let_in(false, cx),
+            _ => {
+                if let Some(role) = GUEST_ROLES.into_iter().find(|r| role_id(*r) == id) {
+                    return self.pair_pick_role(role, cx);
+                }
+                let right = Right::ALL
+                    .into_iter()
+                    .find(|r| id.strip_prefix("pair-right-") == Some(r.name()));
+                if let Some(r) = right {
+                    self.pair_toggle_right(r, cx);
+                }
+            }
+        }
+    }
+
+    /// *Copy*: the short code, never the link (behaviour 5).
+    fn pair_copy(&self, cx: &mut Context<Self>) {
+        if let Some(code) = self
+            .pair_dialog
+            .as_ref()
+            .and_then(|d| d.bridge.snapshot().0)
+        {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(code));
         }
     }
 
@@ -236,38 +449,64 @@ impl WorkbenchView {
         let d = self.pair_dialog.as_ref()?;
         let m = &d.model;
         let p = Palette::current();
-        let button = |id: &'static str, label: &'static str, primary: bool| {
-            crate::metrics::button(id, label, primary)
-                .relative()
-                .semantics(
-                    Semantics::new(Role::Button)
-                        .name(label)
-                        .test_id(id)
-                        .action(AxAction::Click),
-                )
+        let (_, controls, _) = d.controls();
+        let node = |role: Role, id: &str, name: &str| {
+            let decides = controls.iter().any(|x| x.id == id && x.decides);
+            let effect = if decides { Effect::Trust } else { Effect::None };
+            Semantics::new(role)
+                .name(name)
+                .test_id(id)
+                .focused(d.keys.focused() == Some(id))
+                .effects(&[effect])
+                .action(AxAction::Click)
         };
-        let check = |id: String, label: String, on: bool| {
-            div()
+        let button = |id: &'static str, label: String, primary: bool| {
+            let control = crate::metrics::button(id, label.clone(), primary)
+                .relative()
+                .semantics(node(Role::Button, id, &label))
+                .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                    this.pair_press(id, window, cx)
+                }));
+            d.keys.framed(id, control)
+        };
+        let check = |id: String, label: String, on: bool, fixed: bool| {
+            let pressed = id.clone();
+            let control = div()
                 .id(gpui::SharedString::from(id.clone()))
                 .relative()
-                .semantics(
-                    Semantics::new(Role::CheckBox)
-                        .name(label.clone())
-                        .checked(on)
-                        .test_id(id)
-                        .action(AxAction::Click),
-                )
+                .semantics(node(Role::CheckBox, &id, &label).checked(on))
                 .px_1()
                 .rounded(px(4.))
                 .hover(|s| s.bg(c(p.tab_hover)))
                 .child(format!("{} {label}", if on { "☑" } else { "☐" }))
+                .when(fixed, |x| x.text_color(c(p.ui_muted)))
+                .when(!fixed, |x| {
+                    x.on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                        this.pair_press(&pressed, window, cx)
+                    }))
+                });
+            d.keys.framed(&id, control)
+        };
+        let title = if m.guest {
+            t!("share-title")
+        } else {
+            "Pair a Device".into()
+        };
+        // A line of its own that agents and VoiceOver read, too.
+        let line = |id: &'static str, text: String, color| {
+            div()
+                .id(id)
+                .relative()
+                .semantics(Semantics::new(Role::Label).name(text.clone()).test_id(id))
+                .text_color(c(color))
+                .child(text)
         };
         let mut body = div()
             .id("pair-dialog")
             .relative()
             .semantics(
                 Semantics::new(Role::Dialog)
-                    .name("Pair a Device")
+                    .name(title.clone())
                     .test_id("pair-dialog"),
             )
             .track_focus(&d.focus)
@@ -283,14 +522,33 @@ impl WorkbenchView {
             .border_color(c(p.separator))
             .rounded(px(8.))
             .shadow_lg()
-            .child(
-                div()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("Pair a Device"),
-            );
+            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(title));
         let (code, link, last) = d.bridge.snapshot();
         let mut buttons = div().flex().gap_2().pt_1().child(div().flex_1());
         match &m.step {
+            Step::Setup if m.guest => {
+                let ip = m.network_ip.map(|ip| ip.to_string());
+                let network = match ip.as_deref() {
+                    Some(ip) => t!("share-network", address = ip),
+                    None => t!("share-network-none"),
+                };
+                let reach = match ip.as_deref().filter(|_| m.network) {
+                    Some(ip) => t!("share-reach-network", address = ip),
+                    None => t!("share-reach-computer"),
+                };
+                let color = if m.network { p.error_text } else { p.ui_text };
+                body = body
+                    .child(line("pair-reach", reach, color))
+                    .when(self.remote_access_state().is_some(), |b| {
+                        let text = t!("share-access-goes-off");
+                        b.child(line("pair-access-goes-off", text, p.ui_muted))
+                    })
+                    .child(check("pair-network".into(), network, m.network, false))
+                    .child(check("pair-use-qr".into(), t!("share-qr"), m.qr, false));
+                buttons = buttons
+                    .child(button("pair-cancel", t!("share-cancel"), false))
+                    .child(button("pair-start", t!("share-start"), true));
+            }
             Step::Setup => {
                 let network = match m.network_ip {
                     Some(ip) => format!("Reachable from the network ({ip})"),
@@ -302,11 +560,7 @@ impl WorkbenchView {
                             .text_color(c(p.ui_muted))
                             .child("Only this machine (127.0.0.1) can reach the listener unless you allow the network."),
                     )
-                    .child(
-                        check("pair-network".into(), network, m.network).on_click(cx.listener(
-                            |this, _: &gpui::ClickEvent, _, cx| this.pair_toggle_network(cx),
-                        )),
-                    )
+                    .child(check("pair-network".into(), network, m.network, false))
                     .when(m.network, |b| {
                         b.child(
                             div()
@@ -321,37 +575,34 @@ impl WorkbenchView {
                                 .child(NETWORK_WARNING),
                         )
                     })
-                    .child(
-                        check("pair-use-qr".into(), "Show a QR code instead of the short code".into(), m.qr)
-                            .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                                this.pair_toggle_qr(cx)
-                            })),
-                    );
-                buttons = buttons
-                    .child(button("pair-cancel", "Cancel", false).on_click(cx.listener(
-                        |this, _: &gpui::ClickEvent, window, cx| this.close_pair_dialog(window, cx),
-                    )))
-                    .child(button("pair-start", "Start Pairing", true).on_click(
-                        cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.pair_start(cx)),
+                    .child(check(
+                        "pair-use-qr".into(),
+                        "Show a QR code instead of the short code".into(),
+                        m.qr,
+                        false,
                     ));
+                buttons = buttons
+                    .child(button("pair-cancel", "Cancel".into(), false))
+                    .child(button("pair-start", "Start Pairing".into(), true));
             }
             Step::Waiting => {
                 let addr = m.listening.map(|a| a.to_string()).unwrap_or_default();
                 if m.qr {
-                    body =
-                        body.child(div().text_color(c(p.ui_muted)).child(
-                            "Scan this code on the device within 5 minutes; it works once.",
-                        ));
+                    body = body.child(div().text_color(c(p.ui_muted)).child(if m.guest {
+                        t!("share-invite-qr")
+                    } else {
+                        "Scan this code on the device within 5 minutes; it works once.".into()
+                    }));
                     if let Some((width, dark)) = link.as_deref().and_then(accept::qr_modules) {
                         body = body.child(qr_element(width, &dark));
                     }
                 } else if let Some(code) = code {
                     body = body
-                        .child(
-                            div().text_color(c(p.ui_muted)).child(
-                                "On the device, enter this address and code within 5 minutes:",
-                            ),
-                        )
+                        .child(div().text_color(c(p.ui_muted)).child(if m.guest {
+                            t!("share-invite-code")
+                        } else {
+                            "On the device, enter this address and code within 5 minutes:".into()
+                        }))
                         .child(
                             div()
                                 .id("pair-code")
@@ -365,12 +616,7 @@ impl WorkbenchView {
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .child(code.clone()),
                         );
-                    let copied = code.clone();
-                    buttons = buttons.child(button("pair-copy", "Copy", false).on_click(
-                        cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(copied.clone()))
-                        }),
-                    ));
+                    buttons = buttons.child(button("pair-copy", "Copy".into(), false));
                 }
                 body = body.child(
                     div()
@@ -378,22 +624,28 @@ impl WorkbenchView {
                         .text_color(c(p.ui_muted))
                         .child(format!("Address: {addr}")),
                 );
-                buttons = buttons.child(button("pair-close", "Close", true).on_click(cx.listener(
-                    |this, _: &gpui::ClickEvent, window, cx| this.close_pair_dialog(window, cx),
-                )));
+                buttons = buttons.child(button("pair-close", "Close".into(), true));
             }
             Step::Digits {
                 device,
                 fingerprint,
                 digits,
             } => {
-                body = body
-                    .child(format!("Device “{device}” ({fingerprint}) wants to pair."))
-                    .child(
-                        div()
-                            .text_color(c(p.ui_muted))
-                            .child("Check that the device shows the same six digits:"),
+                let (asks, compare) = if m.guest {
+                    let (name, fp) = (device.as_str(), fingerprint.as_str());
+                    (
+                        t!("share-digits-ask", name = name, fingerprint = fp),
+                        t!("share-digits-compare"),
                     )
+                } else {
+                    (
+                        format!("Device “{device}” ({fingerprint}) wants to pair."),
+                        "Check that the device shows the same six digits:".into(),
+                    )
+                };
+                body = body
+                    .child(line("pair-asks", asks, p.ui_text))
+                    .child(div().text_color(c(p.ui_muted)).child(compare))
                     .child(
                         div()
                             .id("pair-digits")
@@ -408,40 +660,41 @@ impl WorkbenchView {
                             .child(digits.clone()),
                     );
                 buttons = buttons
-                    .child(button("pair-mismatch", "They don't match", false).on_click(
-                        cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                            this.pair_digits(false, cx)
-                        }),
-                    ))
-                    .child(button("pair-match", "They match", true).on_click(
-                        cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.pair_digits(true, cx)),
-                    ));
+                    .child(button("pair-match", "They match".into(), false))
+                    .child(button("pair-mismatch", "They don't match".into(), false));
             }
             Step::Rights { device } => {
                 body = body.child(format!("What may “{device}” do in this project?"));
                 for r in Right::ALL {
-                    let row = check(
+                    body = body.child(check(
                         format!("pair-right-{}", r.name()),
                         right_line(r).to_owned(),
                         m.granted(r),
-                    );
-                    body = body.child(if r == Right::View {
-                        row.text_color(c(p.ui_muted))
-                    } else {
-                        row.on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                            this.pair_toggle_right(r, cx)
-                        }))
-                    });
+                        r == Right::View,
+                    ));
                 }
                 buttons = buttons
-                    .child(button("pair-rights-cancel", "Cancel", false).on_click(
-                        cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                            this.pair_rights(false, cx)
-                        }),
-                    ))
-                    .child(button("pair-confirm", "Pair", true).on_click(
-                        cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.pair_rights(true, cx)),
-                    ));
+                    .child(button("pair-confirm", "Pair".into(), false))
+                    .child(button("pair-rights-cancel", "Cancel".into(), false));
+            }
+            Step::Role { device } => {
+                let name = device.as_str();
+                body = body.child(line(
+                    "pair-role-ask",
+                    t!("share-role-ask", name = name),
+                    p.ui_text,
+                ));
+                for r in GUEST_ROLES {
+                    let label = format!("{} – {}", role_label(r), role_line(r));
+                    body = body.child(check(role_id(r).into(), label, m.role == r, false));
+                }
+                if m.role == GuestRole::Runner {
+                    let warning = t!("share-runner-warning", name = name);
+                    body = body.child(line("pair-runner-warning", warning, p.error_text));
+                }
+                buttons = buttons
+                    .child(button("pair-let-in", t!("share-let-in-button"), false))
+                    .child(button("pair-role-cancel", t!("share-cancel"), false));
             }
             Step::Ended(what) => {
                 body = body.child(
@@ -455,13 +708,23 @@ impl WorkbenchView {
                         )
                         .child(what.clone()),
                 );
-                buttons = buttons.child(button("pair-close", "Close", true).on_click(cx.listener(
-                    |this, _: &gpui::ClickEvent, window, cx| this.close_pair_dialog(window, cx),
-                )));
+                buttons = buttons.child(button("pair-close", "Close".into(), true));
             }
         }
         if let Some(last) = last.filter(|_| matches!(m.step, Step::Waiting)) {
-            body = body.child(div().text_xs().text_color(c(p.ui_dim)).child(last));
+            body = body.child(
+                div()
+                    .id("pair-last")
+                    .relative()
+                    .semantics(
+                        Semantics::new(Role::Label)
+                            .name(last.clone())
+                            .test_id("pair-last"),
+                    )
+                    .text_xs()
+                    .text_color(c(p.ui_dim))
+                    .child(last),
+            );
         }
         Some(body.child(buttons).into_any_element())
     }

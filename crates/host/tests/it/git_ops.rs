@@ -584,3 +584,81 @@ fn log_path_filter_runs_on_the_host() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// SPEC-0389 behaviour 60: the Git workspace of a remote or in-process window reads names,
+/// stashes, worktrees and the commits of every branch on the host.
+#[test]
+fn the_git_workspace_reads_every_branch_and_worktree_on_the_host() {
+    let dir = scratch("workspace-refs");
+    let p = dir.join("p");
+    repo(&p);
+    git(&p, &["checkout", "-q", "-b", "side"]);
+    std::fs::write(p.join("a.txt"), "side\n").unwrap();
+    git(&p, &["commit", "-q", "-am", "on the side"]);
+    git(&p, &["checkout", "-q", "-"]);
+    let h = host(&dir, vec![Right::View]);
+
+    let summaries = |params: Value| -> Vec<String> {
+        h.call("git.log", params).unwrap()["commits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["summary"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let side = "on the side".to_owned();
+    assert!(!summaries(json!({})).contains(&side));
+    assert!(summaries(json!({ "all": true })).contains(&side));
+
+    let refs: ferris_idea_vcs::WorkspaceRefs =
+        serde_json::from_value(h.call("git.workspace", json!({})).unwrap()).unwrap();
+    assert!(refs.labels.values().flatten().any(|n| n == "side"));
+    assert_eq!(refs.worktrees.len(), 1);
+    assert!(refs.worktrees[0].own);
+}
+
+/// SPEC-0389 behaviours 19, 21 and 60: a window reads the journal on the host, asks what an undo
+/// would move, and undoes and makes again; a commit in between stops it.
+#[test]
+fn the_journal_is_undone_on_the_host() {
+    let dir = scratch("journal");
+    let p = dir.join("p");
+    repo(&p);
+    let h = host(&dir, vec![Right::View, Right::VcsWrite]);
+    std::fs::write(p.join("a.txt"), "two\n").unwrap();
+    let commit = json!({ "message": "second", "paths": ["a.txt"] });
+    h.call("git.commit", commit).unwrap();
+    let rows = || -> Vec<ferris_idea_vcs::JournalRow> {
+        serde_json::from_value(h.call("git.journal", json!({})).unwrap()).unwrap()
+    };
+    let head = |rev: &str| git(&p, &["rev-parse", rev]).trim().to_owned();
+    let (second, first) = (head("HEAD"), head("HEAD~1"));
+    let newest = rows().remove(0);
+    assert_eq!(newest.entry.after.id, Some(second.clone()));
+    assert_eq!((newest.undone, newest.refused), (false, None));
+
+    let id = newest.entry.id;
+    let undo = |params: Value| -> ferris_idea_vcs::UndoReport {
+        serde_json::from_value(h.call("git.undo", params).unwrap()).unwrap()
+    };
+    let plan = undo(json!({ "entry": id, "dry_run": true }));
+    assert!(!plan.done);
+    assert_eq!(plan.leaves, std::slice::from_ref(&second));
+    assert_eq!(head("HEAD"), second);
+
+    let done = undo(json!({ "entry": id }));
+    assert!(done.done);
+    assert_eq!(done.message.as_deref().map(str::trim), Some("second"));
+    assert_eq!(head("HEAD"), first);
+    assert!(rows().iter().any(|r| r.entry.id == id && r.undone));
+    assert!(undo(json!({ "entry": id, "redo": true })).done);
+    assert_eq!(head("HEAD"), second);
+
+    git(&p, &["commit", "-q", "--allow-empty", "-m", "elsewhere"]);
+    let why = rows().into_iter().find(|r| r.entry.id == id).unwrap();
+    assert!(why.refused.is_some());
+    let e = h.call("git.undo", json!({ "entry": id })).unwrap_err();
+    assert!(e.message.contains("HEAD is not where"), "{e:?}");
+    assert_eq!(code(h.call("git.undo", json!({}))), ErrorCode::Invalid);
+    let _ = std::fs::remove_dir_all(&dir);
+}

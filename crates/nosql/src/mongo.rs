@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use ferris_idea_database::Secret;
 use mongodb::bson::{self, Bson, Document, doc};
 use mongodb::error::{ErrorKind, WriteFailure};
-use mongodb::options::{ClientOptions, FindOneOptions, FindOptions, IndexOptions};
+use mongodb::options::{ClientOptions, Collation, FindOneOptions, FindOptions, IndexOptions};
 use mongodb::results::CollectionType;
 use mongodb::{Client, Collection, Cursor, IndexModel};
 
@@ -97,6 +97,16 @@ pub struct MongoSession {
 }
 
 fn server_error(e: mongodb::error::Error) -> StoreError {
+    // The driver's own words for a broken connection are its debug output.
+    match e.kind.as_ref() {
+        ErrorKind::ServerSelection { .. } | ErrorKind::DnsResolve { .. } => {
+            return StoreError::NotSent;
+        }
+        ErrorKind::Io(_) | ErrorKind::ConnectionPoolCleared { .. } => {
+            return StoreError::Lost { write: false };
+        }
+        _ => {}
+    }
     let code = match e.kind.as_ref() {
         ErrorKind::Command(c) => Some(c.code.to_string()),
         ErrorKind::Write(WriteFailure::WriteError(w)) => Some(w.code.to_string()),
@@ -177,6 +187,11 @@ impl MongoSession {
         &self.database
     }
 
+    /// Changes the current database, as `use` does.
+    pub fn set_database(&mut self, name: &str) {
+        self.database = name.to_owned();
+    }
+
     fn coll(&self, db: &str, name: &str) -> Collection<Document> {
         self.client.database(db).collection(name)
     }
@@ -227,6 +242,17 @@ impl MongoSession {
             }
         }
         Ok(out)
+    }
+
+    /// Names of the collections and views of the current database, sorted, without counting.
+    pub async fn collection_names(&self) -> Result<Vec<String>, StoreError> {
+        let database = self.client.database(&self.database);
+        let mut names = database
+            .list_collection_names()
+            .await
+            .map_err(server_error)?;
+        names.sort();
+        Ok(names)
     }
 
     /// Indexes of a collection.
@@ -292,7 +318,12 @@ impl MongoSession {
                 self.database
             )));
         }
-        self.execute(&cmd, page, page_size.clamp(1, 1000)).await
+        let reply = self.execute(&cmd, page, page_size.clamp(1, 1000)).await;
+        if cmd.class().is_read() {
+            reply
+        } else {
+            reply.map_err(StoreError::of_write)
+        }
     }
 
     async fn execute(
@@ -637,8 +668,27 @@ impl MongoSession {
         }
     }
 
+    /// The document of `collection` whose `_id` is `id`, whatever collation the collection has.
+    pub async fn document(
+        &self,
+        database: &str,
+        collection: &str,
+        id: &Bson,
+    ) -> Result<Document, StoreError> {
+        // `$eq` keeps a document given as `id` from being read as an operator.
+        self.coll(database, collection)
+            .find_one(doc! {"_id": {"$eq": id.clone()}})
+            .collation(Collation::builder().locale("simple").build())
+            .await
+            .map_err(server_error)?
+            .ok_or_else(|| {
+                StoreError::Edit(format!("`{collection}` has no document with this `_id`"))
+            })
+    }
+
     /// Applies a planned edit (behaviour 7); nothing is written when the document changed since it
-    /// was read.
+    /// was read. The simple collation keeps the collection's own one from taking different texts as
+    /// equal.
     pub async fn apply_edit(
         &self,
         edit: &MongoEdit,
@@ -646,13 +696,17 @@ impl MongoSession {
     ) -> Result<(), StoreError> {
         check_class(&self.profile, Class::ModifyData, rights, &edit.preview())?;
         let c = self.coll(&self.database, &edit.collection);
+        let exact = Collation::builder().locale("simple").build();
         let r = if edit.replace {
             c.replace_one(edit.filter.clone(), edit.update.clone())
+                .collation(exact)
                 .await
         } else {
-            c.update_one(edit.filter.clone(), edit.update.clone()).await
+            c.update_one(edit.filter.clone(), edit.update.clone())
+                .collation(exact)
+                .await
         }
-        .map_err(server_error)?;
+        .map_err(|e| server_error(e).of_write())?;
         if r.matched_count == 0 {
             return Err(StoreError::Edit(
                 "the document changed since it was read (or was deleted); nothing was written"
@@ -669,4 +723,27 @@ async fn collect(mut cursor: Cursor<Document>, max: usize) -> Result<Vec<Documen
         out.push(cursor.deserialize_current().map_err(server_error)?);
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// SPEC-0310 v10 AK-21: the driver's debug output was shown, and nothing said that a change
+    /// may have been made.
+    #[test]
+    fn a_lost_connection_is_told_in_a_plain_sentence() {
+        let broken = || {
+            let io = std::io::Error::from(std::io::ErrorKind::ConnectionReset);
+            server_error(ErrorKind::Io(std::sync::Arc::new(io)).into())
+        };
+        let write = broken().of_write().to_string();
+        assert!(write.contains("may or may not have been made"), "{write}");
+        let read = broken().to_string();
+        assert!(read.contains("run the command again"), "{read}");
+        for text in [write, read, StoreError::NotSent.of_write().to_string()] {
+            assert!(!text.contains("Kind") && !text.contains("labels"), "{text}");
+            assert!(!text.contains("nothing was written"), "{text}");
+        }
+    }
 }

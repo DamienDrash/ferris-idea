@@ -1,0 +1,245 @@
+Subject: Change 2: the answer of a prompt that holds the keyboard focus
+
+SPEC-0281 v3 behaviour 8, rule 12. `PromptButton::Safe` names the safe answer;
+`prompt_focused_answer` gives the focus to it, else to the cancel answer, else to the
+default. The macOS alert, the test platform and the Windows task dialog use it. gpui
+0.3.0 focuses the last answer that is neither Cancel nor the first, so with keyboard
+navigation on Space could grant a right.
+
+Modifies files of gpui 0.3.0 (Apache-2.0, Zed Industries); this header and the comments
+"Ferris IDEA change" in the code are the notice of section 4(b) of the licence.
+
+diff --git a/gpui/src/app/test_context.rs b/gpui/src/app/test_context.rs
+--- a/gpui/src/app/test_context.rs
++++ b/gpui/src/app/test_context.rs
+@@ -1,3 +1,4 @@
++// Modified by Ferris IDEA (what and why: vendor/gpui-0.3/FERRIS_IDEA.md).
+ use crate::{
+     Action, AnyView, AnyWindowHandle, App, AppCell, AppContext, AsyncApp, AvailableSpace,
+     BackgroundExecutor, BorrowAppContext, Bounds, Capslock, ClipboardItem, Decorations, DisplayId,
+@@ -445,6 +446,13 @@ impl TestAppContext {
+         self.test_platform.pending_prompt()
+     }
+ 
++    /// Ferris IDEA change (see FERRIS_IDEA.md): the label of the pending prompt's answer that holds
++    /// the keyboard focus, the one Space presses with macOS keyboard navigation on
++    /// (`crate::prompt_focused_answer`).
++    pub fn pending_prompt_focused_answer(&self) -> Option<String> {
++        self.test_platform.pending_prompt_focused_answer()
++    }
++
+     /// All the urls that have been opened with cx.open_url() during this test.
+     pub fn opened_url(&self) -> Option<String> {
+         self.test_platform.opened_url.borrow().clone()
+diff --git a/gpui/src/platform.rs b/gpui/src/platform.rs
+--- a/gpui/src/platform.rs
++++ b/gpui/src/platform.rs
+@@ -1,3 +1,4 @@
++// Modified by Ferris IDEA (what and why: vendor/gpui-0.3/FERRIS_IDEA.md).
+ mod app_menu;
+ mod keyboard;
+ mod keystroke;
+@@ -3193,6 +3194,10 @@ pub enum PromptButton {
+     Cancel(SharedString),
+     /// Other button
+     Other(SharedString),
++    /// Ferris IDEA change (see FERRIS_IDEA.md): the prompt's safe answer — it grants nothing and
++    /// removes or closes nothing — which holds the keyboard focus (`prompt_focused_answer`).
++    /// Otherwise like `Other`; as the first answer it is also the default (Return).
++    Safe(SharedString),
+ }
+ 
+ impl PromptButton {
+@@ -3211,6 +3216,16 @@ impl PromptButton {
+         PromptButton::Cancel(label.into())
+     }
+ 
++    /// Ferris IDEA change: create the prompt's safe answer, the one that holds the keyboard focus.
++    pub fn safe(label: impl Into<SharedString>) -> Self {
++        PromptButton::Safe(label.into())
++    }
++
++    /// Ferris IDEA change: whether this is the prompt's named safe answer.
++    pub fn is_safe(&self) -> bool {
++        matches!(self, PromptButton::Safe(_))
++    }
++
+     /// Returns true if this button is a cancel button.
+     #[allow(dead_code)]
+     pub fn is_cancel(&self) -> bool {
+@@ -3223,10 +3238,26 @@ impl PromptButton {
+             PromptButton::Ok(label) => label,
+             PromptButton::Cancel(label) => label,
+             PromptButton::Other(label) => label,
++            PromptButton::Safe(label) => label,
+         }
+     }
+ }
+ 
++/// Ferris IDEA change (see FERRIS_IDEA.md): the answer of a prompt that holds the keyboard focus when
++/// the prompt appears — its safe answer: the one the prompt names (`PromptButton::Safe`), else the
++/// first cancel answer (the one Escape gives) wherever it stands, else the first answer, the
++/// declared default that Return gives. With macOS keyboard navigation on, Space presses the focused
++/// button, so a stray Space neither grants nor removes or closes anything. The macOS alert focuses
++/// this answer and the test platform reports it (`TestAppContext::pending_prompt_focused_answer`).
++/// `None` for a prompt without answers.
++pub fn prompt_focused_answer(answers: &[PromptButton]) -> Option<usize> {
++    answers
++        .iter()
++        .position(PromptButton::is_safe)
++        .or_else(|| answers.iter().position(PromptButton::is_cancel))
++        .or((!answers.is_empty()).then_some(0))
++}
++
+ impl From<&str> for PromptButton {
+     fn from(value: &str) -> Self {
+         match value.to_lowercase().as_str() {
+diff --git a/gpui/src/platform/test/platform.rs b/gpui/src/platform/test/platform.rs
+--- a/gpui/src/platform/test/platform.rs
++++ b/gpui/src/platform/test/platform.rs
+@@ -1,3 +1,4 @@
++// Modified by Ferris IDEA (what and why: vendor/gpui-0.3/FERRIS_IDEA.md).
+ use crate::{
+     ActivityGuard, AnyWindowHandle, AppLifecyclePhase, BackgroundExecutor, ClipboardItem,
+     CursorStyle, DevicePixels, DummyKeyboardMapper, ForegroundExecutor, Keymap, OwnedMenu,
+@@ -101,6 +102,8 @@ struct TestPrompt {
+     msg: String,
+     detail: Option<String>,
+     answers: Vec<String>,
++    /// Ferris IDEA change: the answer that holds the keyboard focus (`crate::prompt_focused_answer`).
++    focused: Option<usize>,
+     tx: oneshot::Sender<usize>,
+ }
+ 
+@@ -347,6 +350,14 @@ impl TestPlatform {
+         ))
+     }
+ 
++    /// Ferris IDEA change: the label of the pending prompt's answer that holds the keyboard focus.
++    #[cfg(any(test, feature = "test-support"))]
++    pub(crate) fn pending_prompt_focused_answer(&self) -> Option<String> {
++        let prompts = self.prompts.borrow();
++        let prompt = prompts.multiple_choice.front()?;
++        prompt.focused.map(|ix| prompt.answers[ix].clone())
++    }
++
+     #[cfg(any(test, feature = "test-support"))]
+     pub(crate) fn set_screen_capture_sources(&self, sources: Vec<TestScreenCaptureSource>) {
+         *self.screen_capture_sources.borrow_mut() = sources;
+@@ -362,6 +373,7 @@ impl TestPlatform {
+         answers: &[PromptButton],
+     ) -> oneshot::Receiver<usize> {
+         let (tx, rx) = oneshot::channel();
++        let focused = crate::prompt_focused_answer(answers);
+         let answers: Vec<String> = answers.iter().map(|s| s.label().to_string()).collect();
+         self.prompts
+             .borrow_mut()
+@@ -370,6 +382,7 @@ impl TestPlatform {
+                 msg: msg.to_string(),
+                 detail: detail.map(|s| s.to_string()),
+                 answers,
++                focused,
+                 tx,
+             });
+         rx
+diff --git a/gpui_platform_macos/src/window.rs b/gpui_platform_macos/src/window.rs
+--- a/gpui_platform_macos/src/window.rs
++++ b/gpui_platform_macos/src/window.rs
+@@ -1,3 +1,4 @@
++// Modified by Ferris IDEA (what and why: vendor/gpui-0.3/FERRIS_IDEA.md).
+ use crate::{
+     BoolExt, MacDisplay, NSRange, NSStringExt, TISCopyCurrentKeyboardInputSource,
+     TISGetInputSourceProperty, WindowFrameSource, events::platform_input_from_native,
+@@ -1810,17 +1811,17 @@ impl PlatformWindow for MacWindow {
+         detail: Option<&str>,
+         answers: &[PromptButton],
+     ) -> Option<oneshot::Receiver<usize>> {
+-        // NSAlert's first button keeps Return and Cancel keeps Escape, but the keyboard
+-        // focus (and therefore Space) defaults to Cancel, leaving the middle button of
+-        // prompts like "Save / Don't Save / Cancel" unreachable from the keyboard. Move
+-        // the initial focus onto the last non-cancel, non-default button instead.
+-        let initial_focus_ix = answers
+-            .iter()
+-            .enumerate()
+-            .rev()
+-            .find(|(_, label)| !label.is_cancel())
+-            .map(|(ix, _)| ix)
+-            .filter(|&ix| ix > 0);
++        // Ferris IDEA change (see FERRIS_IDEA.md, SPEC-0281 v3 behaviour 8): the safe answer holds
++        // the keyboard focus — the one the prompt names, else the cancel answer, else the default.
++        // gpui 0.3.0 focuses the last answer that is neither Cancel nor the first, so that Space
++        // reaches it: "Always for This Workspace" in Ferris IDEA's question for an agent's right.
++        // With keyboard navigation on, Space presses the focused button, so the focus must never
++        // stand on an answer that grants, removes or closes.
++        //
++        // NSAlert makes a button the initial first responder when it lays itself out, so the alert
++        // is laid out at once and the focus set after it; before `layout` it has no effect. The
++        // first responder is set again once the sheet is shown, in case the sheet resets it.
++        let focused_answer = gpui::prompt_focused_answer(answers);
+ 
+         let alert = NSAlert::new(self.1);
+         alert.setAlertStyle(match level {
+@@ -1836,7 +1837,7 @@ impl PlatformWindow for MacWindow {
+             alert.setInformativeText(detail_text.as_ref());
+         }
+ 
+-        let mut initial_focus_button: Option<Retained<NSButton>> = None;
++        let mut focused_button: Option<Retained<NSButton>> = None;
+         for (ix, answer) in answers.iter().enumerate() {
+             let title = NSString::from_str(answer.label());
+             let button = alert.addButtonWithTitle(&title);
+@@ -1847,13 +1848,15 @@ impl PlatformWindow for MacWindow {
+                     let key = NSString::from_str(&key.to_string());
+                     button.setKeyEquivalent(&key);
+                 }
+-            } else if Some(ix) == initial_focus_ix {
+-                initial_focus_button = Some(button);
++            }
++            if Some(ix) == focused_answer {
++                focused_button = Some(button);
+             }
+         }
+ 
+-        if let Some(button) = initial_focus_button {
+-            alert.window().setInitialFirstResponder(Some(&button));
++        if let Some(button) = &focused_button {
++            alert.layout();
++            alert.window().setInitialFirstResponder(Some(button));
+         }
+ 
+         let (done_tx, done_rx) = oneshot::channel();
+@@ -1875,6 +1878,9 @@ impl PlatformWindow for MacWindow {
+                     let sheet_window: &NSWindow = unsafe { &*(native_window as *const NSWindow) };
+ 
+                     alert.beginSheetModalForWindow_completionHandler(sheet_window, Some(&block));
++                    if let Some(button) = &focused_button {
++                        alert.window().makeFirstResponder(Some(button));
++                    }
+                 }
+             })
+             .detach();
+diff --git a/gpui_platform_windows/src/window.rs b/gpui_platform_windows/src/window.rs
+--- a/gpui_platform_windows/src/window.rs
++++ b/gpui_platform_windows/src/window.rs
+@@ -1,3 +1,4 @@
++// Modified by Ferris IDEA (what and why: vendor/gpui-0.3/FERRIS_IDEA.md).
+ #![deny(unsafe_op_in_unsafe_fn)]
+ 
+ use std::{
+@@ -793,8 +794,15 @@ impl PlatformWindow for WindowsWindow {
+                             PromptButton::Cancel(_) => IDCANCEL.0,
+                             // the first few low integer values are reserved for known buttons
+                             // so for simplicity we just go backwards from -1
+-                            PromptButton::Other(_) => -(index as i32) - 1,
++                            PromptButton::Other(_) | PromptButton::Safe(_) => {
++                                -(index as i32) - 1
++                            }
+                         };
++                        // Ferris IDEA change (see FERRIS_IDEA.md): the task dialog's default button
++                        // holds the focus, so it is the safe answer and not the first one.
++                        if Some(index) == gpui::prompt_focused_answer(&answers) {
++                            config.nDefaultButton = button_id;
++                        }
+                         button_id_map.push(button_id);
+                         buttons.push(TASKDIALOG_BUTTON {
+                             nButtonID: button_id,

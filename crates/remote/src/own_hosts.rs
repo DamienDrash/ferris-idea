@@ -18,6 +18,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 
+use ferris_idea_core::verbatim::for_ssh_config;
+use ferris_idea_session::paths::windows_name_problem;
 use serde::{Deserialize, Serialize};
 
 /// The first line of Ferris IDEA's own SSH configuration.
@@ -25,9 +27,6 @@ pub const OWN_HOSTS_MARKER: &str = "# Ferris IDEA's own SSH hosts (SPEC-0121 v5)
 
 /// The line after the hosts' blocks; what follows is Ferris IDEA's `Include` of the user's files.
 const END_OF_HOSTS: &str = "Match all";
-
-/// The system-wide OpenSSH client configuration, which `ssh -F` would otherwise skip.
-const SYSTEM_CONFIG: &str = "/etc/ssh/ssh_config";
 
 /// One of Ferris IDEA's own hosts, as added in the window or with `remote_host_add`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -184,28 +183,61 @@ pub fn check_host(host: &OwnHost, home: &Path) -> Result<OwnHost, HostFileError>
     })
 }
 
-fn check_identity(file: &str, home: &Path) -> Result<String, HostFileError> {
-    let invalid = |s: &str| Err(HostFileError::Invalid(s.to_owned()));
+/// The path of the identity file `file` as it is written, by the rules of Windows or Unix. `ssh`
+/// reads `\` as an escape character: before a quote or another `\` it is dropped, and a path in
+/// quotes may not end where it should. On Unix it is refused. On Windows it separates folders and
+/// is written as `/`, so none reaches the file; the path starts with a drive, because looking for a
+/// file on a server a caller named would sign in there, and no part may stand for another file.
+fn identity_text(file: &str, home: &str, windows: bool) -> Result<String, &'static str> {
+    let file = for_ssh_config(file, windows);
     if file
         .chars()
         .any(|c| c.is_control() || matches!(c, '"' | '\'' | '\\' | '%'))
     {
-        return invalid(
-            "Identity file: no control characters, quotes, backslashes or '%' in the path",
-        );
+        return Err(if windows {
+            "Identity file: no control characters, quotes or '%' in the path"
+        } else {
+            "Identity file: no control characters, quotes, backslashes or '%' in the path"
+        });
     }
-    let path = match file.strip_prefix("~/") {
-        Some(rest) => home.join(rest),
-        None => PathBuf::from(file),
+    let text = match file.strip_prefix("~/") {
+        Some(rest) => {
+            let home = for_ssh_config(home, windows);
+            format!("{}/{rest}", home.trim_end_matches('/'))
+        }
+        None => file,
     };
-    if !path.is_absolute()
-        || path
-            .components()
-            .any(|c| c == std::path::Component::ParentDir)
-    {
-        return invalid("Identity file: an absolute path or one starting with ~/");
+    let below = if windows {
+        text.strip_prefix(|c: char| c.is_ascii_alphabetic())
+            .and_then(|t| t.strip_prefix(":/"))
+    } else {
+        text.strip_prefix('/')
+    };
+    match below {
+        Some(below) if !below.split('/').any(|p| p == "..") => {
+            if windows && below.split('/').any(|p| windows_name_problem(p).is_some()) {
+                return Err("Identity file: a name in the path is not possible on Windows");
+            }
+            Ok(text)
+        }
+        _ if windows => Err(
+            "Identity file: a path with its drive, like C:\\Users\\me\\.ssh\\key, or one starting with ~\\",
+        ),
+        _ => Err("Identity file: an absolute path or one starting with ~/"),
     }
-    if path.extension().is_some_and(|e| e == "pub") {
+}
+
+fn check_identity(file: &str, home: &Path) -> Result<String, HostFileError> {
+    let invalid = |s: &str| Err(HostFileError::Invalid(s.to_owned()));
+    let text = match identity_text(file, &home.display().to_string(), cfg!(windows)) {
+        Ok(text) => text,
+        Err(why) => return invalid(why),
+    };
+    let path = Path::new(&text);
+    if path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("pub"))
+    {
         return invalid("Identity file: the private key, not its .pub file");
     }
     if !path.is_file() {
@@ -214,7 +246,6 @@ fn check_identity(file: &str, home: &Path) -> Result<String, HostFileError> {
             path.display()
         )));
     }
-    let text = path.display().to_string();
     if text.chars().any(|c| c.is_control() || c == '"') {
         return invalid("Identity file: the path cannot be written to the configuration");
     }
@@ -232,6 +263,16 @@ fn path_arg(path: &str) -> String {
 
 /// The text of Ferris IDEA's configuration for `hosts` that includes the user's `user` file.
 pub fn render(hosts: &[OwnHost], user: &Path) -> String {
+    let user = user.display().to_string();
+    // `ssh -F` would otherwise skip it.
+    let system = ferris_idea_core::private_fs::system_ssh_config();
+    let system = system.map(|p| p.display().to_string());
+    render_for(hosts, &user, system.as_deref(), cfg!(windows))
+}
+
+/// [`render`] with the rules of Windows or Unix and the system-wide configuration `system`, if one
+/// may be named.
+fn render_for(hosts: &[OwnHost], user: &str, system: Option<&str>, windows: bool) -> String {
     let mut s = format!(
         "{OWN_HOSTS_MARKER} Ferris IDEA writes this file: change it in the Remote\n\
          # Host window (Add Host…, Remove Host) or with the MCP tools remote_host_add and\n\
@@ -255,10 +296,11 @@ pub fn render(hosts: &[OwnHost], user: &Path) -> String {
             ));
         }
     }
-    s.push_str(&format!(
-        "\n{END_OF_HOSTS}\nInclude {}\nInclude {SYSTEM_CONFIG}\n",
-        path_arg(&user.display().to_string())
-    ));
+    s.push_str(&format!("\n{END_OF_HOSTS}\n"));
+    for file in [Some(user), system].into_iter().flatten() {
+        let file = path_arg(&for_ssh_config(file, windows));
+        s.push_str(&format!("Include {file}\n"));
+    }
     s
 }
 
@@ -586,6 +628,69 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// `path` as the file names it on this system.
+    fn written(path: &Path) -> String {
+        for_ssh_config(&path.display().to_string(), cfg!(windows))
+    }
+
+    /// SPEC-0121 AK-13: the rules of both systems on every build.
+    #[test]
+    fn a_windows_identity_file_is_written_with_slashes_and_adds_nothing() {
+        let home = "C:\\Users\\Me A";
+        let win = |file: &str| identity_text(file, home, true);
+        for (typed, text) in [
+            ("C:\\Users\\me\\.ssh\\key", "C:/Users/me/.ssh/key"),
+            ("c:/keys\\id_ed25519", "c:/keys/id_ed25519"),
+            ("\\\\?\\C:\\keys\\id", "C:/keys/id"),
+            ("~\\.ssh\\key", "C:/Users/Me A/.ssh/key"),
+            ("~/.ssh/key", "C:/Users/Me A/.ssh/key"),
+        ] {
+            assert_eq!(win(typed).as_deref(), Ok(text), "{typed}");
+        }
+        for bad in [
+            "keys\\id",
+            "\\keys\\id",
+            "C:id",
+            "\\\\server\\share\\id",
+            "//server/share/id",
+            "\\\\?\\UNC\\server\\share\\id",
+            "\\\\.\\pipe\\id",
+            "C:\\a\\..\\id",
+            "~\\..\\id",
+            "C:\\id:stream",
+            "C:\\NUL",
+            "C:\\id.pub.",
+            "C:\\%d\\id",
+            "C:\\id\"",
+            "C:\\id\n  ProxyCommand calc",
+        ] {
+            let e = win(bad).unwrap_err();
+            assert!(e.starts_with("Identity file:"), "{bad:?}: {e}");
+        }
+        // On Unix a backslash is a character of a name and ssh's escape character.
+        assert!(identity_text("/keys/a\\b", "/home/me", false).is_err());
+        assert!(identity_text("C:\\keys\\id", "/home/me", false).is_err());
+        let unix = identity_text("~/.ssh/key", "/home/me", false);
+        assert_eq!(unix.as_deref(), Ok("/home/me/.ssh/key"));
+    }
+
+    /// SPEC-0121 AK-14: on Windows `/etc/ssh` is `C:\etc\ssh`, which any user of the computer can
+    /// make. A file there could name a program that runs as this user.
+    #[test]
+    fn on_windows_no_file_without_a_drive_is_included() {
+        let user = "C:\\Users\\Me A\\.ssh\\config";
+        let includes = |system| -> Vec<String> {
+            let text = render_for(&[host("vm", "10.0.0.5")], user, system, true);
+            let lines = text.lines().filter_map(|l| l.strip_prefix("Include "));
+            lines.map(str::to_owned).collect()
+        };
+        let own = "\"C:/Users/Me A/.ssh/config\"";
+        assert_eq!(includes(None), [own]);
+        let system = "C:\\ProgramData\\ssh\\ssh_config";
+        let named = "C:/ProgramData/ssh/ssh_config";
+        assert_eq!(includes(Some(system)), [own, named]);
+    }
+
     #[test]
     fn good_values_are_kept_and_normalised() {
         let dir = folder("good");
@@ -604,7 +709,7 @@ mod tests {
         assert_eq!(c.user.as_deref(), Some("dev_user"));
         assert_eq!(
             c.identity_file.as_deref(),
-            Some(dir.join(".ssh/id_test").display().to_string().as_str())
+            Some(written(&dir.join(".ssh/id_test")).as_str())
         );
         assert!(check_host(&host("v6", "::1"), &dir).is_ok());
         assert!(check_host(&host("v6", "fe80::1"), &dir).is_ok());
@@ -639,15 +744,21 @@ mod tests {
         assert!(text.starts_with(OWN_HOSTS_MARKER));
         assert!(text.contains(&format!(
             "IdentityFile \"{}\"\n  IdentitiesOnly yes",
-            key.display()
+            written(&key)
         )));
         let include = text.find("\nMatch all\nInclude").unwrap();
         assert!(
             text.find("Host vm").unwrap() < include && text.find("Host box").unwrap() < include
         );
+        let system = if cfg!(windows) {
+            let system = ferris_idea_core::private_fs::system_ssh_config();
+            system.map_or_else(String::new, |p| format!("\nInclude {}", written(&p)))
+        } else {
+            "\nInclude /etc/ssh/ssh_config".to_owned()
+        };
         assert!(text.trim_end().ends_with(&format!(
-            "Match all\nInclude {}\nInclude /etc/ssh/ssh_config",
-            files.user.display()
+            "Match all\nInclude {}{system}",
+            written(&files.user)
         )));
         for weak in [
             "StrictHostKeyChecking",
@@ -746,7 +857,7 @@ mod tests {
         }
         assert!(
             text.lines()
-                .any(|l| l == format!("identityfile {}", key.display()))
+                .any(|l| l == format!("identityfile {}", written(&key)))
         );
         let plain = String::from_utf8_lossy(&g("plain").unwrap().stdout).to_string();
         assert!(plain.lines().any(|l| l == "user fromdefaults"));

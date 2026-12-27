@@ -243,7 +243,7 @@ impl TicketsToolView {
                             .effects(&[Effect::None]),
                     )
                     .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
-                        window.focus(&this.focus);
+                        window.focus(&this.focus, cx);
                         this.select_item(&id, cx);
                     }))
                     .into_any_element(),

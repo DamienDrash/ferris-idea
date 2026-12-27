@@ -53,6 +53,7 @@
   <a href="#features">功能</a> ·
   <a href="#development-status">开发状态</a> ·
   <a href="#faq">常见问题</a> ·
+  <a href="https://damiendrash.github.io/ferris-idea/">网站</a> ·
   <a href="docs/README.md">文档（英文）</a>
 </p>
 
@@ -92,7 +93,7 @@ Linux 安装包、容器镜像和其他方式见[安装](#install)。
 
 > [!WARNING]
 > **阶段 stable（即 1.0 阶段，自 v1.0.0 起），针对两个工作流：** 使用优先语言的项目，以及 PostgreSQL 或 MySQL 上的 SQL 工作。
-> 窗口界面只在 Apple Silicon 版 macOS 上验证过；有 Linux 安装包，Windows 版本处于 Planned（计划中）。代码自 2026-10-30 起几乎全部由
+> 窗口界面只在 Apple Silicon 版 macOS 上验证过；有 Linux 安装包，Windows 提供未签名的预览版。代码自 2026-10-30 起几乎全部由
 > AI 智能体编写，没有任何人完整读过全部代码，也没有经过外部安全审查。v1.4 之后的许多新功能只有自动化测试。所有已知的不足见[开发状态](#development-status)。
 
 > [!TIP]
@@ -151,13 +152,13 @@ IntelliJ IDEA Ultimate 的功能范围被写成一份包含 57 个功能领域�
 | **工单和看板** | Kanban、Scrum、Gantt 等（Experimental） | 未找到 |
 | **实时协作** | 项目房间，带角色和按人撤销（In progress） | 未找到 |
 | **窗口中的智能体** | Claude Code 和 ACP 智能体、worktree、定时任务（Experimental） | 命令行和 ACP 智能体、worktree、自动化任务 |
-| **平台** | Apple Silicon 版 macOS（已签名）；Linux 安装包；Windows 计划中 | **macOS、Windows 和 Linux**，x64 和 arm64 |
+| **平台** | Apple Silicon 版 macOS（已签名）；Linux 安装包；Windows x64 未签名预览版 | **macOS、Windows 和 Linux**，x64 和 arm64 |
 | **语言工具** | 语言服务器和调试器由你自己安装 | **在 IDE 内安装，60 多种语言** |
 | **插件** | WebAssembly 沙箱，没有市场 | WebAssembly 沙箱，**有插件目录** |
 | **另外还有** | | 覆盖率视图、Jupyter 笔记本、Vim 模式、Perforce、应用内更新 |
 
 **适合选择 Ferris IDEA：** 你想要与原版做过对比的数据库工具和重构、一个在清晰权限下操作整个 IDE 的智能体，以及同一窗口里的项目规划。
-**适合选择 OpenIDEA：** 你现在就需要 Windows、能自动安装的语言工具，或者插件目录。
+**适合选择 OpenIDEA：** 你现在就需要比预览版更完整的 Windows 支持、能自动安装的语言工具，或者插件目录。
 
 <sub>2026-12-22 读取自 OpenIDEA 自己的 README、文档和源码，提交 <a href="https://github.com/l0ng-ai/openidea/tree/b6a312223af44b14614c632310bc2d0ef60f8f22">b6a3122</a>（v0.1.62）。“未找到”表示其文档没有提到。工具数量不代表深度。Ferris IDEA 没有参加 OpenIDEA 的基准测试，因此这里不比较速度。每一行的来源见 <a href="docs/COMPARISON.md#ferris-idea-and-openidea">docs/COMPARISON.md</a>（英文）。如有错误或过时之处，欢迎<a href="https://github.com/DamienDrash/ferris-idea/issues">提交 issue</a>。</sub>
 
@@ -189,7 +190,7 @@ IntelliJ IDEA Ultimate 的功能范围被写成一份包含 57 个功能领域�
 **暂时不要用它，如果你**
 
 - 需要一个经过多年日常使用检验的 IDE；
-- 使用 Windows（Planned，尚无版本），或使用 Linux 且需要经过验证的窗口界面；
+- 使用 Windows 且需要比未签名预览版更多的支持，或使用 Linux 且需要经过验证的窗口界面；
 - 需要屏幕阅读器；
 - 需要智能体与你的机器之间有经过审计的安全边界。
 
@@ -213,7 +214,7 @@ IntelliJ IDEA Ultimate 的功能范围被写成一份包含 57 个功能领域�
 <a id="whats-new"></a>
 ## 新功能
 
-当前版本是 v1.15.3（2026-12-24），这是一个安全版本，请从更早的版本升级。1.6 之后的主要新增（均为 **Experimental**）：
+当前版本是 v1.16.0（2026-12-26），这是一个安全版本，请从更早的版本升级。1.6 之后的主要新增（均为 **Experimental**）：
 
 - **可以撤回的 Git**（1.15）：reset、merge、rebase、cherry-pick、stash 和 pull 可以精确撤销和重做。
 - **逐行作者**（1.15）：每一行旁边显示由哪个智能体、由你，还是未知来源写成。
@@ -610,8 +611,8 @@ MCP 服务器从第一天起就在计划中（[ADR-0008](docs/adr/0008-mcp-serve
 
 **Rust 相关：**
 
-- Edition 2024，stable 工具链，Rust 1.89 或更新。
-- 窗口使用 GPUI 0.2.2。语言智能通过 LSP，调试通过 DAP，智能体通过 MCP。
+- Edition 2024，stable 工具链，Rust 1.100 或更新。
+- 窗口使用 GPUI 0.3.0。语言智能通过 LSP，调试通过 DAP，智能体通过 MCP。
 - 大部分 crate 通过工作区 lint 禁止 `unsafe`；例外是生成 UniFFI 绑定的 `crates/mobile`、用于进程启动和 macOS AppKit 调用的二进制 crate
   `crates/app`，以及只在有文档说明的 Windows API 调用中使用它的 `crates/win-acl`。
 - Rust 依赖按其声明的许可证限制在一个宽松许可证白名单加 MPL-2.0 之内（`cargo deny`）。编译进来的原生库单独列在
@@ -625,14 +626,14 @@ MCP 服务器从第一天起就在计划中（[ADR-0008](docs/adr/0008-mcp-serve
 <a id="development-status"></a>
 ## 开发状态
 
-**阶段：stable，即 1.0 阶段，自 v1.0.0（2026-11-17）起；当前版本为 v1.15.3（2026-12-24）。该阶段针对两个优先工作流：**
+**阶段：stable，即 1.0 阶段，自 v1.0.0（2026-11-17）起；当前版本为 v1.16.0（2026-12-26）。该阶段针对两个优先工作流：**
 使用一种优先语言的项目（打开、编辑、导航、运行或调试、用 Git 提交），以及针对 PostgreSQL 或 MySQL 的 SQL 工作。这两个工作流的每个手动测试都在智能体运行中通过，
 窗口自检在打上标签的提交上为绿色，v1.0.0 是一个带签名并经过公证的 macOS 下载的 GitHub 发布版本。1.0 是关于这两个工作流的声明，而不是关于每个功能的声明：
 下面列出的不足依然存在。
 
 | | |
 |---|---|
-| 版本和阶段 | v1.15.3，`stable`（1.0 阶段，自 v1.0.0 起） |
+| 版本和阶段 | v1.16.0，`stable`（1.0 阶段，自 v1.0.0 起） |
 | 时间 | 首次提交 2026-10-30；到 2026-12-22 共 40 个带标签的版本 |
 | 规模 | 39 个 crate，约 100.5 万行 Rust |
 | 面向智能体 | 505 个 MCP 工具，21 项工作区权限，每个数据库连接 4 种权限 |
@@ -646,13 +647,13 @@ MCP 服务器从第一天起就在计划中（[ADR-0008](docs/adr/0008-mcp-serve
 
 - **手动测试尚未完成。** 至少五个失败的手动测试没有记录到通过的复测：查询计划、插件、Ruby、ER 图、模式比较。许多较新的功能只经过自动化测试或窗口中的部分智能体运行，没有经过人工检查。
 - **只验证了一个平台。** 窗口在 macOS（Apple Silicon）上构建和测试。在 Linux 上运行无界面测试，窗口自检在虚拟机的虚拟 X 显示上通过过一次
-  （[报告](docs/quality/QG-1-LINUX-WINDOW.md)）；窗口在真实 Linux 桌面上未经验证。没有 Windows 桌面版本。
-- **只有 macOS 下载是签名的。** Linux 安装包未签名，由 `SHA256SUMS` 和构建来源证明（build provenance）覆盖。没有 Windows 安装包。Ferris IDEA 自己不检查更新；可通过 Homebrew 或 AppImageUpdate 更新。
+  （[报告](docs/quality/QG-1-LINUX-WINDOW.md)）；窗口在真实 Linux 桌面上未经验证。Windows 预览版只在虚拟机中试用过，没有在 Windows 11 PC 上试用过。
+- **只有 macOS 下载是签名的。** Linux 安装包未签名，由 `SHA256SUMS` 和构建来源证明（build provenance）覆盖。Windows ZIP（自 v1.16.0 起）同样未签名：Windows 可能显示警告，也没有安装程序。Ferris IDEA 自己不检查更新；可通过 Homebrew 或 AppImageUpdate 更新。
 - **语言工具需要你自己安装。** 不捆绑语言服务器和调试适配器。
 - **还有四个条目没有并排对比：** 参照 IDE 的兼容键位映射、AI 助手、带容器和远程的性能分析器、协作。41 个数据库连接器中有 28 个从未在真实系统上运行过。
 - **智能体方面。** 见[安全模型未覆盖的内容](#what-the-model-does-not-cover)。
 - **已实现但没有窗口验证：** 远程调试、更多主机类型、配对设备。Web 客户端是新功能。移动应用只在模拟器中运行过。
-- **无障碍。** 当前使用的 UI 工具包版本不提供屏幕阅读器树。已接受的方案是切换到上游 GPUI（[ADR-0019](docs/adr/0019-accessibility-path-for-gpui.md)）。
+- **无障碍。** 屏幕阅读器只能读到窗口中自带描述的部分，例如设置、删除确认和许多工具窗口；编辑器文本、Commit 窗口和其他视图尚未描述，也尚未用 VoiceOver 实际试用（[ADR-0019](docs/adr/0019-accessibility-path-for-gpui.md)）。
 - **没有对远程设计或智能体模型做过独立安全审计。**
 - **部分跟踪文档是德文**（分数、功能矩阵、部分可追溯性矩阵、研究规则）。
 - **界面只有一部分是简体中文**（自 v1.8.0 起）：欢迎窗口和 Settings › Appearance；其余部分仍为英文，正在逐步翻译。
@@ -661,14 +662,14 @@ MCP 服务器从第一天起就在计划中（[ADR-0008](docs/adr/0008-mcp-serve
 ## 平台与要求
 
 [最新发布](https://github.com/DamienDrash/ferris-idea/releases/latest)中有签名并经过公证的 Apple Silicon 版 macOS DMG，自 v1.5.1 起还有
-x86_64 和 aarch64 的未签名 Linux 安装包（便携压缩包、AppImage、Debian 包）。没有 Windows 版本：窗口工具包的 Windows 后端尚未构建，
-只有无界面后端交叉编译到 Windows（[WINDOWS_PORT.md](docs/architecture/WINDOWS_PORT.md)）。
+x86_64 和 aarch64 的未签名 Linux 安装包（便携压缩包、AppImage、Debian 包）。自 v1.16.0 起提供 x64 版 Windows 11 的未签名预览版（解压即可运行的 ZIP）。其中缺少的功能见
+[WINDOWS_PORT.md](docs/architecture/WINDOWS_PORT.md)。
 
 | 目标 | 状态 |
 |---|---|
 | 桌面窗口，Apple Silicon 版 macOS | Experimental：已构建、已自检、已手动测试 |
 | 桌面窗口，Linux（X11、Wayland） | In progress：运行无界面测试；窗口自检在虚拟 X 显示上通过过一次；未在真实桌面上检查 |
-| 桌面窗口，Windows | Planned：在 M20 及之前的里程碑全部完成之后推出（[ADR-0036](docs/adr/0036-windows-support.md)，提议中） |
+| 桌面窗口，Windows 11（x64） | Experimental：自 v1.16.0 起的未签名预览版；只在虚拟机中试用过；尚无签名和安装程序（[ADR-0036](docs/adr/0036-windows-support.md)，提议中） |
 | 无界面后端 `ferris-idea serve`，macOS、Linux、Windows | In progress：构建脚本已存在；并非每个目标都运行过 |
 | macOS 应用包 | Works：发布的 DMG 用 Developer ID 签名、经过公证并附有公证票据；你自己构建的应用包为本机临时签名（ad-hoc） |
 | iOS 和 Android 应用 | In progress：只在模拟器中运行；未上架应用商店 |
@@ -696,7 +697,10 @@ MCP 工具 `language_servers` 会列出 Ferris IDEA 找到了什么，并为缺�
 | 直接下载，Linux x86_64 和 aarch64 | [最新发布](https://github.com/DamienDrash/ferris-idea/releases/latest)中的 AppImage、`.deb` 或便携压缩包；未签名，请用 `SHA256SUMS` 和 `gh attestation verify` 校验 | Works（窗口只在 macOS 上验证过） |
 | Homebrew（tap `damiendrash/tap`），Apple Silicon 版 macOS | `brew install --cask damiendrash/tap/ferris-idea`（经过公证的应用，以及 `ferris-idea` 命令） | Works |
 | 容器（`ghcr.io/damiendrash/ferris-idea`），Linux x86_64 和 aarch64 | `docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea` 为挂载的目录启动 MCP 服务器；仅无界面（[容器镜像](docs/PACKAGING.md#container-image)，英文） | Works（自 v1.6.0 起） |
-| winget、Scoop、Chocolatey，Windows | — | 暂不计划：没有可打包的 Windows 版本 |
+| 直接下载，Windows 11 x64 | [最新发布](https://github.com/DamienDrash/ferris-idea/releases/latest)中的 `ferris-idea-<version>-windows-x86_64-unsigned.zip`（自 v1.16.0 起）：解压后运行 `ferris-idea.exe`；未签名，请先校验（[方法](docs/PACKAGING.md#windows-preview)，英文），Windows 可能显示警告 | Experimental：预览版，无安装程序 |
+| 直接下载，Android 9 及以上（arm64） | [最新发布](https://github.com/DamienDrash/ferris-idea/releases/latest)中的 `ferris-idea-<version>-android-arm64.apk`（自 v1.16.0 起）；安装前请将其证书与 [SECURITY.md](SECURITY.md#verifying-a-download) 核对；不在应用商店 | Experimental：只在模拟器上运行过 |
+| 直接下载，iPhone（iOS 17 及以上） | [最新发布](https://github.com/DamienDrash/ferris-idea/releases/latest)中的 `ferris-idea-<version>-ios-unsigned.ipa`（自 v1.16.0 起）；iPhone 无法直接安装此文件：需用你自己的 Apple 账户签名，或从源码构建（[方法与限制](docs/site/src/content/docs/zh-cn/start/install.mdx#iphone)） | Experimental：只在模拟器中测试过 |
+| winget、Scoop、Chocolatey，Windows | — | Planned：待预览版经受检验之后 |
 | AUR（`ferris-idea-bin`），Arch Linux | — | Planned：包已准备好；AUR 目前不接受新账号 |
 | Flathub，Linux | — | 暂时不可行：Flathub 的规则不接受由 AI 工具提交的申请及由 AI 编写的清单，而本项目的清单由智能体编写 |
 
@@ -750,7 +754,7 @@ MCP 工具 `language_servers` 会列出 Ferris IDEA 找到了什么，并为缺�
 <a id="build-from-source"></a>
 ## 从源码构建
 
-要求：`git`，以及带 `rustfmt` 和 `clippy` 的 stable Rust 工具链（Rust 1.89 或更新），通过 [rustup](https://rustup.rs) 安装。
+要求：`git`，以及带 `rustfmt` 和 `clippy` 的 stable Rust 工具链（Rust 1.100 或更新），通过 [rustup](https://rustup.rs) 安装。
 仓库中的 `rust-toolchain.toml` 指定了工具链；在仓库目录中运行 `rustup toolchain install` 即可安装或更新。macOS 上需要 Xcode 命令行工具
 （`xcode-select --install`）。Linux 上（以下为 Debian 和 Ubuntu 的包名）需要 C 和 C++ 编译器以及 `pkg-config`（因为 SQLite 和 DuckDB
 从捆绑的源码编译）、OpenSSL 头文件，以及窗口工具包需要的库：
@@ -934,7 +938,7 @@ Ferris IDEA 没有价格、没有试用期、没有付费版本；适用[许可�
 ## 支持 Ferris IDEA
 
 Ferris IDEA 对所有人保持开源和免费，**赞助不会在 IDE 中解锁任何东西**：没有付费功能、没有抢先版本、没有优先权。赞助用于支付代码签名
-（macOS 公证下载所需的 Apple Developer Program，以及将来有 Windows 版本时的 Windows 证书）、macOS、Linux 和 Windows 的测试机器，
+（macOS 公证下载所需的 Apple Developer Program，以及 Windows 版本所需的 Windows 证书）、macOS、Linux 和 Windows 的测试机器，
 以及编写和审查大部分代码所用的 AI 额度。[在 GitHub Sponsors 上赞助](https://github.com/sponsors/DamienDrash)。
 
 不方便赞助？可以[报告 bug](https://github.com/DamienDrash/ferris-idea/issues)、提供复现步骤，或者把它介绍给别人；点一个 star 也能帮助其他人发现它。

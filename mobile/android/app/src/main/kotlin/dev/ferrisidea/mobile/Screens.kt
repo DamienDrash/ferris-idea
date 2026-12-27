@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -34,6 +35,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -51,7 +54,8 @@ fun App(model: AppModel) {
         color = if (project) Theme.colours.window else Theme.colours.island,
         contentColor = Theme.colours.text,
     ) {
-        Box(Modifier.safeDrawingPadding().imePadding()) {
+        // A project's screen runs to the glass: its frame keeps clear of bars, cut-out and keyboard.
+        Box(if (project) Modifier.fillMaxSize() else Modifier.safeDrawingPadding().imePadding()) {
             when (val s = model.screen) {
                 is Screen.Pair -> PairScreen(model)
                 is Screen.Scan -> ScanScreen(model)
@@ -85,6 +89,14 @@ internal fun Title(text: String, action: (@Composable () -> Unit)? = null) {
         action?.invoke()
     }
 }
+
+/** A tool window's page: its title row, with the way to hide it, stays while the rest scrolls. */
+@Composable
+internal fun ToolPage(title: String, content: @Composable ColumnScope.() -> Unit) =
+    Column(Modifier.fillMaxSize()) {
+        Title(title)
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), content = content)
+    }
 
 @Composable
 internal fun ErrorText(model: AppModel) {
@@ -178,6 +190,9 @@ private fun PairScreen(model: AppModel) {
     }
 }
 
+/** The digits as TalkBack is to say them: one after the other, not as one number (hand test 226). */
+internal fun oneByOne(digits: String) = digits.toList().joinToString(", ")
+
 @Composable
 private fun DigitsScreen(model: AppModel, s: Screen.Digits) {
     val scope = rememberCoroutineScope()
@@ -190,7 +205,7 @@ private fun DigitsScreen(model: AppModel, s: Screen.Digits) {
                 s.pairing.digits(),
                 fontSize = 40.sp,
                 fontFamily = Mono,
-                modifier = Modifier.testTag("digits"),
+                modifier = Modifier.testTag("digits").semantics { contentDescription = oneByOne(s.pairing.digits()) },
             )
             Text(
                 "Host key ${s.pairing.hostFingerprint()}",
@@ -199,7 +214,7 @@ private fun DigitsScreen(model: AppModel, s: Screen.Digits) {
             )
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button(
-                    onClick = { scope.launch { model.confirm(s.pairing) } },
+                    onClick = { model.confirm(s.pairing) },
                     enabled = !model.busy,
                 ) {
                     Text("They match")
@@ -224,8 +239,9 @@ private fun ProjectScreen(model: AppModel, s: Screen.Files) =
             Tool.SEARCH -> SearchScreen(model, s)
             Tool.RUN -> RunScreen(model, s.shell, s.project)
             Tool.COMMIT -> GitScreen(model, s.shell, s.project)
-            Tool.TERMINAL -> TerminalScreen(model, s.project)
-            Tool.DEBUG -> DebugScreen(model, s.project)
+            Tool.TERMINAL -> TerminalScreen(model, s.shell, s.project)
+            Tool.AGENTS -> s.shell.agents?.let { AgentsScreen(model, s.shell, it) }
+            Tool.DEBUG -> DebugScreen(model, s.shell, s.project)
         }
     }
 

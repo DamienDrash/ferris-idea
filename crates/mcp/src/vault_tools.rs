@@ -490,7 +490,7 @@ impl IdeServer {
                         "Ferris IDEA puts the value into a header of the HTTP request to {shown} and follows no redirect"
                     ),
                     Use::Git => format!(
-                        "Ferris IDEA gives it to this one Git command for the remote {shown} only: a password once through its credential helper, an SSH key through a private agent that signs once; the user's own credential helpers and agent neither see nor keep it"
+                        "Ferris IDEA gives it to this one Git command for the remote {shown} only: a password once through its credential helper, an SSH key through a private agent that signs once (key files your SSH settings name for the host may be tried after it); the user's own credential helpers and agent neither see nor keep it"
                     ),
                     Use::ProcessEnv => "Ferris IDEA sets it as an environment variable of a program started from the project: that program can read it, and no sandbox limits it yet, so every such use asks again".into(),
                 };
@@ -648,8 +648,8 @@ impl IdeServer {
         handle: &str,
         url: &str,
     ) -> Result<ferris_idea_vault::git_auth::GitCredential, McpError> {
-        use ferris_idea_vault::git_auth::{GitCredential, GitRemote};
-        let remote = GitRemote::from_url(url).map_err(vault_error)?;
+        use ferris_idea_vault::git_auth::GitCredential;
+        let remote = crate::window_vault::vault_remote(url).map_err(vault_error)?;
         let value = self
             .vault_use(handle, Use::Git, Some(remote.destination()))
             .await?;

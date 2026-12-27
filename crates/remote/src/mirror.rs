@@ -2,7 +2,9 @@
 //! user's cache folder, so the editor, highlighting and local history work on it, and saving
 //! sends it back.
 
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
+
+use ferris_idea_session::paths::windows_name_problem;
 
 use crate::ssh::SshTarget;
 
@@ -42,21 +44,28 @@ pub fn host_folder(target: &SshTarget) -> String {
 }
 
 /// Where the copy of absolute remote `path` on `target` lives under `base`; `None` for a path
-/// that is not absolute or goes up with `..`.
+/// that is not absolute, goes up with `..` or has a name this system would read as another place.
+/// The host's path follows the POSIX rules whatever this system is.
 pub fn mirror_path(base: &Path, target: &SshTarget, path: &str) -> Option<PathBuf> {
-    let p = Path::new(path);
-    if !p.is_absolute() {
-        return None;
-    }
-    let mut out = base.join("remote").join(host_folder(target));
-    for c in p.components() {
-        match c {
-            Component::RootDir => {}
-            Component::Normal(n) => out.push(n),
-            _ => return None,
-        }
-    }
+    let folder = host_folder(target);
+    let mut out = base.join("remote");
+    out.extend(local_names(&folder, path, cfg!(windows))?);
     Some(out)
+}
+
+/// The folders and the file below `remote` for `path` of the host with the folder `host`. On
+/// Windows a name with `\` or `:`, a device name and one that ends with a dot or a space are
+/// refused (`SPEC-0121` v8 behaviour 4): each would write to another file than its own.
+fn local_names<'a>(host: &'a str, path: &'a str, windows: bool) -> Option<Vec<&'a str>> {
+    let mut names = vec![host];
+    let parts = path.strip_prefix('/')?.split('/');
+    names.extend(parts.filter(|p| !matches!(*p, "" | ".")));
+    let stays = |n: &&str| {
+        !matches!(*n, "" | "." | "..")
+            && !n.contains('\0')
+            && !(windows && (n.contains('\\') || windows_name_problem(n).is_some()))
+    };
+    names.iter().all(stays).then_some(names)
 }
 
 /// Joins remote folder `dir` and `name` with `/`.
@@ -92,10 +101,34 @@ mod tests {
         assert_eq!(host_folder(&t), "me@dev_box_2222");
         assert!(mirror_path(base, &t, "srv/x").is_none());
         assert!(mirror_path(base, &t, "/srv/../etc/passwd").is_none());
+        assert!(mirror_path(base, &SshTarget::new(".."), "/x").is_none());
         assert_eq!(join("/srv", "a"), "/srv/a");
         assert_eq!(join("/", "a"), "/a");
         assert_eq!(parent("/srv/app/"), "/srv");
         assert_eq!(parent("/srv"), "/");
         assert_eq!(parent("/"), "/");
+    }
+
+    /// SPEC-0121 AK-12: the rules of both systems on every build.
+    #[test]
+    fn paths_of_the_host_are_read_by_posix_rules_and_stay_in_the_mirror() {
+        for windows in [true, false] {
+            assert_eq!(
+                local_names("dev", "/srv//app/./main.rs", windows).unwrap(),
+                ["dev", "srv", "app", "main.rs"]
+            );
+            for bad in ["", "srv/x", "C:/x", "\\srv\\x", "/a/../b", "/..", "/a\0b"] {
+                assert!(local_names("dev", bad, windows).is_none(), "{bad:?}");
+            }
+        }
+        let names = r"a\b|..\..\x|C:|a:b|NUL|aux.c|com1|a.|.. |...|a |a?";
+        for name in names.split('|') {
+            for path in [format!("/{name}"), format!("/srv/{name}/x")] {
+                assert!(local_names("dev", &path, true).is_none(), "{path}");
+                assert!(local_names("dev", &path, false).is_some(), "{path}");
+            }
+        }
+        assert!(local_names("nul", "/x", true).is_none());
+        assert!(local_names("nul", "/x", false).is_some());
     }
 }

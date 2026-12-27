@@ -15,6 +15,8 @@ struct FerrisIDEAApp: App {
                     model.refreshHosts()
                     await model.refreshLocal()
                     #if DEBUG
+                        AgentsDemo.openIfAsked(model)
+                        ShellDemo.openIfAsked(model)
                         await SelfTest.runIfAsked(model)
                     #endif
                 }
@@ -55,9 +57,25 @@ struct ErrorRow: View {
         if let error = model.error {
             Section {
                 Text(error).foregroundStyle(Theme.error)
-                Button("Reconnect") { Task { await model.reconnect() } }
+                if model.offersReconnect {
+                    Button("Reconnect") { Task { await model.reconnect() } }
+                }
             }
         }
+    }
+}
+
+extension View {
+    /// The title of a page before a project is open, in the theme's text colour: the system's large title
+    /// kept the colour of the other appearance (hand test of 2026-12-22).
+    fileprivate func startTitle(_ title: String) -> some View {
+        navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    Text(title).font(.headline).foregroundStyle(Theme.text).accessibilityAddTraits(.isHeader)
+                }
+            }
     }
 }
 
@@ -104,7 +122,7 @@ struct PairView: View {
             }
         }
         .disabled(model.busy)
-        .navigationTitle("Ferris IDEA")
+        .startTitle("Ferris IDEA")
         .sheet(isPresented: $scanning) {
             ScannerSheet { text in
                 Task {
@@ -119,12 +137,16 @@ struct DigitsView: View {
     @EnvironmentObject private var model: AppModel
     let pairing: PairingInProgress
 
+    /// The digits as VoiceOver is to say them: one after the other, not as one number (hand test 226).
+    static func oneByOne(_ digits: String) -> String { digits.map(String.init).joined(separator: ", ") }
+
     var body: some View {
         PanelList {
             ErrorRow()
             Section("Compare with the computer") {
                 Text(pairing.digits())
                     .font(.largeTitle.monospacedDigit())
+                    .accessibilityLabel(DigitsView.oneByOne(pairing.digits()))
                     .accessibilityIdentifier("digits")
                 Text("Host key \(pairing.hostFingerprint())").font(Theme.mono(.caption))
             }
@@ -134,7 +156,7 @@ struct DigitsView: View {
             }
         }
         .disabled(model.busy)
-        .navigationTitle("Check the digits")
+        .startTitle("Check the digits")
     }
 }
 
@@ -153,6 +175,7 @@ struct ProjectView: View {
             case .run: RunView(project: project)
             case .commit: GitView(project: project)
             case .terminal: TerminalView(project: project)
+            case .agents: AgentsHost()
             case .debug: DebugView(project: project)
             }
         }
@@ -169,7 +192,6 @@ struct FolderView: View {
 
     var body: some View {
         PanelList {
-            ErrorRow()
             ForEach(entries, id: \.path) { entry in
                 switch entry.kind {
                 case .directory:
@@ -185,13 +207,10 @@ struct FolderView: View {
                 }
             }
         }
-        .navigationTitle(path == "." ? "Project" : path)
-        .toolbar {
+        .toolPage(path == "." ? "Project" : path) {
             if path == "." {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button { showingNotices = true } label: { Icon("tw.notifications", size: 20) }
-                        .accessibilityLabel("Notices")
-                }
+                Button { showingNotices = true } label: { Icon("tw.notifications", size: 20).button() }
+                    .accessibilityLabel("Notices")
             }
         }
         .sheet(isPresented: $showingNotices) { NoticesView(project: project) }

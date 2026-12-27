@@ -1,6 +1,6 @@
 # SPEC-0318: Remote project — language servers, inspections, search, Git, terminal and running on the host
 
-- **Version:** 12 · **Date:** 2026-12-22 (v12: a session without a right that runs programs starts none, behaviours 48 and 49, 39 corrected, AK-27, AK-28); 2026-12-16 (v11: `lsp.highlights`, the usages of the symbol at a position in the document, behaviour 10 and window detail 8, AK-26); 2026-12-04 (v10: `remote_backend_call` on a disconnected remote project points to `remote_project_reconnect`, behaviour 29, AK-25); 2026-12-03 (v9: the shell of a terminal on a Windows host, behaviour 17a, AK-24); 2026-11-12 (v8: `search.text` searches the project's own sources, `include_non_project`, `files`, `not_searched`; behaviour 13, decision of the Project Owner of 2026-11-12; v7: `search.files` and `search.everywhere` list the project's own files, `include_non_project`, `recent`, `not_listed`; behaviour 14); 2026-11-09 (v6: merge, rebase, rename and delete of the Branches popup and the log's path filter on the host; section "Branches and the log's path filter (v6)"; v5: the remaining host actions — network Git, rollback, stash, the log's commit actions, the comments/strings filter, the preview of file and symbol hits, the Ports node; section "Remaining host actions (v5)". v4: `run.stop` asks the program to end first, as SPEC-0087 v4; v1 written before the observation of the reference's
+- **Version:** 13 · **Date:** 2026-12-23 (v13: `vcs-write` and `push` start `git` for the methods that need them and nothing else, behaviour 48); 2026-12-22 (v12: a session without a right that runs programs starts none, behaviours 48 and 49, 39 corrected, AK-27, AK-28); 2026-12-16 (v11: `lsp.highlights`, the usages of the symbol at a position in the document, behaviour 10 and window detail 8, AK-26); 2026-12-04 (v10: `remote_backend_call` on a disconnected remote project points to `remote_project_reconnect`, behaviour 29, AK-25); 2026-12-03 (v9: the shell of a terminal on a Windows host, behaviour 17a, AK-24); 2026-11-12 (v8: `search.text` searches the project's own sources, `include_non_project`, `files`, `not_searched`; behaviour 13, decision of the Project Owner of 2026-11-12; v7: `search.files` and `search.everywhere` list the project's own files, `include_non_project`, `recent`, `not_listed`; behaviour 14); 2026-11-09 (v6: merge, rebase, rename and delete of the Branches popup and the log's path filter on the host; section "Branches and the log's path filter (v6)"; v5: the remaining host actions — network Git, rollback, stash, the log's commit actions, the comments/strings filter, the preview of file and symbol hits, the Ports node; section "Remaining host actions (v5)". v4: `run.stop` asks the program to end first, as SPEC-0087 v4; v1 written before the observation of the reference's
   remote development, like SPEC-0317 v1; the open points at the end are compared after it. v2: the
   window side of step 4 — the tool windows of a remote project and four protocol precisions; see
   "Window details fixed in v2" and "Protocol details" 5–8. v3: the window check of details 2–12,
@@ -69,7 +69,9 @@ machine, and nothing unauthenticated is exposed on either machine.
    language and project, started on first use with the host's toolchains (SPEC-0042 resolution on
    the host). **Document synchronisation is the backend's job:** whenever a document of its registry
    changes revision, the backend sends its text to the server within 150 ms (`didOpen`, then
-   `didChange`); the window never sends document text to a server. [ADR-0026 §6, SPEC-0090]
+   `didChange`); the window never sends document text to a server. A question takes the text of its
+   revision along and may be faster than that; a text that waited behind it is not sent any more, so
+   the server's copy never goes back to an older one. [ADR-0026 §6, SPEC-0090]
 8. **Diagnostics follow typing:** the backend sends `lsp.diagnostics {doc, revision, items}` to
    every client that has the document open, whenever a server publishes for it; a newer publication
    for the same document replaces an unsent older one (coalesced, bulk priority). Items are
@@ -408,10 +410,12 @@ moves to the host. [GEN]
     filter uses it. [SPEC-0086 v5 behaviour 10]
 
 ### Who may start a program (v12)
-48. **Rights that run something.** Only a session with at least one of `run`, `debug`, `vcs-write`,
-    `push` and `agents` starts a program on the host; each of them runs programs anyway. A session
+48. **Rights that run something.** Only a session with at least one of `run`, `debug` and `agents`
+    starts a program on the host; each of them runs programs anyway. A session
     without (`view`, also with `edit`, `ports` or `ui`; viewers, commenters and guests of a room)
-    starts none, on any project, trusted or not:
+    starts none, on any project, trusted or not. `vcs-write` and `push` start `git` for the methods that need
+    them, and nothing else: up to v12 they also started language servers and let the methods below and the
+    reading of behaviour 49 run programs:
     - A document it opens starts no language server. The document follows a server that already runs,
       and starts one as soon as a session with such a right has it open too.
     - `lsp.*` questions are answered by a server that already runs for the project and the file's

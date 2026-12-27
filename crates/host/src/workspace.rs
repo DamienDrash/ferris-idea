@@ -8,6 +8,7 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::time::{Duration, Instant};
 
@@ -17,6 +18,8 @@ use ferris_idea_session::{
 };
 use serde_json::Value;
 
+use crate::agent_way::{self, AgentCall, AgentWay, Agents as InnerAgents};
+use crate::mirror::{self, Editing, Mirror};
 use Param::{Object as O, Path as P, Value as V};
 use Right::{Agents, Debug, Ports, Push, Run, VcsWrite, View};
 use Route::{Search, Starts, Stopped, Trust};
@@ -145,7 +148,7 @@ pub const TABLE: &[(&str, Right, bool, Route, Params)] = &[
         View,
         false,
         Stopped,
-        &[("limit", V), ("branch", V)],
+        &[("limit", V), ("branch", V), ("all", V)],
     ),
     (
         "git.commits_touching",
@@ -156,6 +159,15 @@ pub const TABLE: &[(&str, Right, bool, Route, Params)] = &[
     ),
     ("git.show", View, false, Stopped, &[("id", V)]),
     ("git.branches", View, false, Stopped, &[]),
+    ("git.workspace", View, false, Stopped, &[]),
+    ("git.journal", View, false, Stopped, &[("limit", V)]),
+    (
+        "git.undo",
+        VcsWrite,
+        true,
+        Stopped,
+        &[("entry", V), ("redo", V), ("dry_run", V)],
+    ),
     (
         "git.commit",
         VcsWrite,
@@ -387,8 +399,8 @@ pub const TABLE: &[(&str, Right, bool, Route, Params)] = &[
         Starts,
         &[("id", V), ("arguments", V)],
     ),
-    // For paired devices only (`SPEC-0324` behaviours 9c, 9d): the host inside refuses a person's
-    // session, and none of them starts a workspace.
+    // As for paired devices (`SPEC-0324` behaviours 9c, 9d), since a person here has no window at the agent
+    // host either (`SPEC-0386` behaviour 67h); none of them starts a workspace.
     (
         "agent.changes",
         Agents,
@@ -535,6 +547,8 @@ pub const MAX_DROPPED: usize = 100;
 /// credit, and the flood waits inside (behaviour 64).
 pub const STREAM_BUFFER: usize = 4 << 20;
 const STREAMS_BUFFER: usize = 32 << 20;
+/// How many changes of open documents that one inner session asks for are made at once.
+const MAX_PROPOSED: usize = 16;
 /// The parameters that name a run, terminal or debug session (behaviour 62).
 const IDS: [&str; 3] = ["run", "term", "session"];
 /// The methods whose answers give a session the ids it may name: what it opened, and what is
@@ -550,7 +564,7 @@ const GIVES_IDS: [&str; 7] = [
 ];
 /// The methods whose answers name what the session opened itself: the room's events about it
 /// name it as theirs.
-const OPENS: [&str; 3] = ["run.start", "term.open", "dap.start"];
+const OPENS: [&str; 4] = ["run.start", "term.open", "dap.start", "dap.connect"];
 /// The events from inside that go to the session they belong to (behaviour 64).
 const EVENTS: [&str; 6] = ["lsp.", "git.changed", "run.event", "term.", "dap.", "port."];
 /// The room's events from inside: to the room's members, never to guests (behaviour 64).
@@ -576,6 +590,8 @@ const INPUT_QUEUE: usize = 256;
 const TICK: Duration = Duration::from_millis(200);
 /// How long a forwarded request may take before it answers `deadline_exceeded`.
 const LIMIT: Duration = Duration::from_secs(600);
+/// The close reason of a stream whose inner session ended.
+const ENDED: &str = "ended in the workspace";
 
 /// The route of `method`; `None` for every method the table does not name.
 pub fn route(method: &str) -> Option<Route> {
@@ -602,6 +618,10 @@ pub struct InnerSession {
 pub trait Workspace: Send + Sync {
     /// Whether the workspace runs now.
     fn running(&self) -> bool;
+    /// `Ok` when none of the project's programs can run, also not in a workspace that starts, stops or
+    /// could not be removed: only then the server searches the project itself (behaviour 48). Else the
+    /// answer to the search.
+    fn gone(&self) -> Result<(), RpcError>;
     /// Starts it for `call` (behaviour 51); its refusal is the call's answer.
     fn start(&self, call: &Call) -> Result<(), RpcError>;
     /// Opens the inner session of `session` after its hello: the connection and what comes from
@@ -610,17 +630,34 @@ pub trait Workspace: Send + Sync {
         &self,
         session: &InnerSession,
     ) -> Result<(Connection, mpsc::Receiver<Inbound>), RpcError>;
+    /// Opens the server's own session for the open documents (behaviour 65): its peer inside is named
+    /// [`mirror::PEER`] and an id, and has the right `edit` alone.
+    fn documents(&self) -> Result<Connection, RpcError>;
     /// The project folder as the inner backend sees it: an absolute path of the container.
     fn root(&self) -> String;
+    /// A person with `rights` did something in the workspace: a request that needs more than `view`,
+    /// or bytes they typed (behaviour 69).
+    fn input(&self, _rights: &[Right]) {}
+    /// `session` opened a program inside: a run, a terminal, a debug session or an agent's call.
+    fn opened(&self, _session: &str) {}
+    /// Something that came from inside was dropped (behaviours 64, 73).
+    fn dropped(&self) {}
+    /// Makes and starts an agent for a call of `call.session`'s person that names it (behaviours 67b to 67g), and
+    /// comes back when it runs; else the reason.
+    fn agent(&self, _call: &AgentCall<'_>) -> Result<AgentWay, String> {
+        Err("this server runs no AI agents".into())
+    }
 }
 
 /// Binds the forwarder of every method of [`TABLE`] into the server's `backend`.
 pub fn bind_forwarder(backend: &Backend, workspace: Arc<dyn Workspace>) {
+    backend.guard_git(Box::new(ferris_idea_vcs::own_places));
     let local: HashMap<String, Handler> = captured(|| crate::search::bind(backend))
         .into_iter()
         .map(|c| (c.method, c.handler))
         .collect();
     let forwarder = Arc::new(Forwarder {
+        mirror: Mirror::new(backend, Arc::clone(&workspace)),
         workspace,
         inner: Arc::default(),
         openings: Arc::default(),
@@ -630,7 +667,8 @@ pub fn bind_forwarder(backend: &Backend, workspace: Arc<dyn Workspace>) {
         let family = method.split_once('.').map_or(method, |(f, _)| f);
         let f = Arc::clone(&forwarder);
         let local = local.get(method).cloned();
-        let h: Handler = Arc::new(move |call| f.call(call, method, route, known, local.as_ref()));
+        let h: Handler =
+            Arc::new(move |call| f.call(call, (method, right), route, known, local.as_ref()));
         if audit {
             backend.register_audited(family, method, right, h);
         } else {
@@ -650,16 +688,84 @@ type Openings = Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>;
 struct Inner {
     conn: Connection,
     hello: InnerSession,
+    workspace: Arc<dyn Workspace>,
     /// The ids this session may name, and among them those it opened itself.
     ids: Ids,
     own: Ids,
+    /// How this session shares the terminals it opened, as it asked through the server.
+    shares: Mutex<HashMap<String, Share>>,
     /// When something from inside was dropped, over the last minute.
     dropped: Mutex<VecDeque<Instant>>,
+    /// The person's streams that carry what comes from inside; `None` after [`Inner::end`].
+    outs: Mutex<Option<Vec<Arc<ferris_idea_session::StreamOut>>>>,
+    mirror: Arc<Mirror>,
+    /// The person's calls under way that may change open documents, and how many changes that came
+    /// from inside are being made.
+    editing: Arc<Editing>,
+    proposed: Arc<AtomicUsize>,
+    /// The agents started for this person, which end with this session (behaviour 67i).
+    agents: Arc<InnerAgents>,
+}
+
+/// How a terminal is shared, by its owner's own requests and never by a word from inside.
+#[derive(Default)]
+struct Share {
+    /// Which request to change it was the last one.
+    asked: u64,
+    /// Whether the room's other members may type into it now.
+    write: bool,
+}
+
+impl Share {
+    /// `write` or less is asked for: what narrows holds at once. Answers which request this is.
+    fn ask(&mut self, write: bool) -> u64 {
+        self.asked += 1;
+        self.write &= write;
+        self.asked
+    }
+
+    /// Request `asked` went through; it widens only when nothing was asked since.
+    fn done(&mut self, asked: u64, write: bool) {
+        if self.asked == asked {
+            self.write = write;
+        }
+    }
 }
 
 impl Inner {
+    /// Before a share goes in: only who opened a terminal or debug session shares it, and a mode that
+    /// narrows holds from now on. Answers what [`Self::shared`] needs to widen it.
+    fn sharing(&self, method: &str, params: &Value) -> Result<Option<(String, u64)>, RpcError> {
+        let key = match method {
+            "term.share" => "term",
+            "dap.share" => "session",
+            _ => return Ok(None),
+        };
+        let id = params.get(key).and_then(Value::as_str).unwrap_or_default();
+        if !lock(&self.own).contains(&id_key(key, id)) {
+            return Err(RpcError::new(
+                ErrorCode::NotGranted,
+                format!("`{method}`: only who opened it shares it"),
+            ));
+        }
+        if key != "term" {
+            return Ok(None);
+        }
+        let mut shares = lock(&self.shares);
+        let asked = shares.entry(id.to_owned()).or_default().ask(writes(params));
+        Ok(Some((id.to_owned(), asked)))
+    }
+
+    /// The share went through, [`Self::sharing`] says which.
+    fn shared(&self, (id, asked): &(String, u64), params: &Value) {
+        if let Some(share) = lock(&self.shares).get_mut(id) {
+            share.done(*asked, writes(params));
+        }
+    }
+
     /// Counts one thing dropped; more than [`MAX_DROPPED`] in a minute end the inner session.
     fn drop_one(&self) {
+        self.workspace.dropped();
         let now = Instant::now();
         let mut dropped = lock(&self.dropped);
         dropped.push_back(now);
@@ -673,10 +779,27 @@ impl Inner {
             self.conn.close();
         }
     }
+
+    /// Ends it because the person lost what its hello said (behaviour 60): from now on nothing goes
+    /// in, and nothing goes out, also not what was read already and waits for the window's credit.
+    fn end(&self) {
+        self.agents.end(agent_way::GONE);
+        self.conn.close();
+        for out in lock(&self.outs).take().unwrap_or_default() {
+            out.close(ENDED);
+        }
+    }
+}
+
+/// Whether the parameters of `term.share` let the room's other members type.
+fn writes(params: &Value) -> bool {
+    params["mode"] == "write"
 }
 
 struct Forwarder {
     workspace: Arc<dyn Workspace>,
+    /// The open documents inside (behaviour 65).
+    mirror: Arc<Mirror>,
     /// The inner session of each outer one, opened at its first forwarded request; it goes when
     /// the outer session ends or loses what its hello said.
     inner: Sessions,
@@ -692,7 +815,7 @@ impl Forwarder {
     fn call(
         &self,
         call: &Call,
-        method: &str,
+        (method, right): (&str, Right),
         route: Route,
         known: Params,
         local: Option<&Handler>,
@@ -711,17 +834,48 @@ impl Forwarder {
                 "the workspace is the boundary, not a trust list",
             ));
         }
+        // A commit runs hooks, and those run files of the project (v3.18 behaviour 63).
+        if matches!(right, VcsWrite | Push) && !call.rights.contains(&Run) {
+            return Err(RpcError::new(
+                ErrorCode::NotGranted,
+                format!(
+                    "not granted: `{method}` needs the right `run` in a workspace, since Git runs the \
+                     project's hooks"
+                ),
+            )
+            .hint("someone who may run code can commit these changes"));
+        }
         let _slot = self.slot(sid)?;
         if !self.workspace.running() {
             match (route, local) {
-                (Search, Some(h)) => return h(call),
+                (Search, Some(h)) => {
+                    self.workspace.gone()?;
+                    return h(call);
+                }
                 (Starts, _) => self.workspace.start(call)?,
                 _ => return Err(RpcError::new(ErrorCode::Unavailable, STOPPED)),
             }
         }
         let inner = self.inner(&b, &call.session, sid)?;
         named_ids(method, &call.params, &inner.ids)?;
-        let mut answer = inner.conn.call(method, call.params.clone(), LIMIT)?;
+        let share = inner.sharing(method, &call.params)?;
+        if right != View {
+            self.workspace.input(&call.rights);
+        }
+        if mirror::starts_program(method) {
+            b.autosave_room();
+        }
+        if mirror::reads_documents(method) {
+            self.mirror.sync()?;
+        }
+        let changes = mirror::edits(method, &call.params).map(|agent| inner.editing.begin(agent));
+        let starts = inner.agents.starting.begin(method, &call.params);
+        let answer = inner.conn.call(method, call.params.clone(), LIMIT);
+        drop((changes, starts));
+        let mut answer = answer?;
+        if let Some(share) = share {
+            inner.shared(&share, &call.params);
+        }
         if let Err(e) = answer_paths(method, &mut answer, &self.workspace.root(), call) {
             for (_, n) in streams_of(&answer) {
                 inner.conn.close_stream(n, "refused");
@@ -735,7 +889,10 @@ impl Forwarder {
         if OPENS.contains(&method) {
             learn(&answer, &inner.own);
         }
-        join_streams(call, method, &inner, &mut answer)?;
+        if route == Starts {
+            self.workspace.opened(sid);
+        }
+        join_streams(call, method, &inner, &self.inner, &mut answer)?;
         Ok(answer)
     }
 
@@ -773,7 +930,7 @@ impl Forwarder {
             if i.conn.alive() && !lost(b, session, &i.hello) {
                 return Ok(Arc::clone(i));
             }
-            i.conn.close();
+            i.end();
         }
         let hello = InnerSession {
             session: sid.to_owned(),
@@ -785,16 +942,41 @@ impl Forwarder {
         let me = Arc::new(Inner {
             conn,
             hello,
+            workspace: Arc::clone(&self.workspace),
             ids: Ids::default(),
             own: Ids::default(),
+            shares: Mutex::default(),
             dropped: Mutex::default(),
+            outs: Mutex::new(Some(Vec::new())),
+            mirror: Arc::clone(&self.mirror),
+            editing: Arc::default(),
+            proposed: Arc::default(),
+            agents: Arc::default(),
         });
+        // The change of a right ends it, not somebody who looks for one: a thread that looks comes
+        // late on a machine with much to do.
+        let (weak, person) = (Arc::downgrade(&me), session.clone());
+        session.on_narrow(Arc::new(move || {
+            if let (Some(me), Some(b)) = (weak.upgrade(), person.backend_now())
+                && lost(&b, &person, &me.hello)
+            {
+                me.end();
+            }
+        }));
+        // A right lost while the hello went in: this request came with it.
+        if lost(b, session, &me.hello) {
+            me.end();
+        }
         let (to, i, all) = (session.clone(), Arc::clone(&me), Arc::clone(&self.inner));
+        // An agent whose way is this connection ends when that is gone (`agent_way`), whatever ended it.
         std::thread::spawn(move || route_inbox(&events, &to, &i, &all));
         lock(&self.inner).insert(sid.to_owned(), Arc::clone(&me));
         let (map, c, owner) = (Arc::clone(&self.inner), me.conn.clone(), sid.to_owned());
         let openings = Arc::clone(&self.openings);
+        let agents = Arc::clone(&me.agents);
         session.on_end(Box::new(move || {
+            // Before the connection, whose loss would be written down as the workspace's doing.
+            agents.end(agent_way::GONE);
             c.close();
             let mut map = lock(&map);
             if map.get(&owner).is_some_and(|e| !e.conn.alive()) {
@@ -930,20 +1112,72 @@ fn streams_of(answer: &Value) -> Vec<(&'static str, u32)> {
         .collect()
 }
 
+/// Who may write into a stream from inside (behaviour 62, v3.8).
+struct Writer {
+    /// The right of the stream's family.
+    right: Right,
+    /// The terminal or debug session it is of, when the request named one: then it takes the input of
+    /// who opened that, and of others only while they share the terminal for writing.
+    of: Option<(&'static str, String)>,
+}
+
+impl Writer {
+    /// The writer of the streams `method` answers with; `None` where nobody writes.
+    fn of(method: &str, params: &Value) -> Option<Self> {
+        let (right, key) = match method {
+            "term.open" => (Run, None),
+            "term.attach" => (Run, Some("term")),
+            "dap.start" => (Debug, None),
+            "dap.attach" | "dap.connect" => (Debug, Some("session")),
+            "port.connect" => (Ports, None),
+            _ => return None,
+        };
+        let of = match key {
+            Some(key) => Some((key, params.get(key)?.as_str()?.to_owned())),
+            None => None,
+        };
+        Some(Self { right, of })
+    }
+
+    /// Whether what `session` writes goes in now.
+    fn may(&self, session: &SessionHandle, me: &Inner, all: &Sessions) -> bool {
+        let Some(b) = session.backend_now() else {
+            return false;
+        };
+        let seat = b.room_seat(session.id());
+        if !b.session_rights(session.id()).contains(&self.right)
+            || seat.as_ref().is_some_and(|s| s.guest)
+        {
+            return false;
+        }
+        let Some((key, id)) = &self.of else {
+            return true;
+        };
+        let known = id_key(key, id);
+        if lock(&me.own).contains(&known) {
+            return true;
+        }
+        *key == "term"
+            && seat.is_some()
+            && lock(all).iter().any(|(owner, i)| {
+                owner != session.id()
+                    && i.conn.alive()
+                    && lock(&i.own).contains(&known)
+                    && lock(&i.shares).get(id).is_some_and(|s| s.write)
+            })
+    }
+}
+
 /// Each stream the answer names becomes one of the person's session, pumped from inside with
-/// credit; what the window writes goes in while the session holds the family's right.
+/// credit; what the window writes goes in only as far as [`Writer::may`] lets it.
 fn join_streams(
     call: &Call,
     method: &str,
     inner: &Arc<Inner>,
+    all: &Sessions,
     answer: &mut Value,
 ) -> Result<(), RpcError> {
-    let input = match method.split_once('.').map_or(method, |(f, _)| f) {
-        "term" => Some(Run),
-        "dap" => Some(Debug),
-        "port" => Some(Ports),
-        _ => None,
-    };
+    let writer = Writer::of(method, &call.params).map(Arc::new);
     let streams = streams_of(answer);
     for (i, &(key, n)) in streams.iter().enumerate() {
         let Some(out) = call.session.open_stream() else {
@@ -956,6 +1190,7 @@ fn join_streams(
             ));
         };
         answer[key] = Value::from(out.id());
+        let input = writer.as_ref().map(|w| (Arc::clone(w), Arc::clone(all)));
         pump(&call.session, input, Arc::clone(inner), n, out);
     }
     Ok(())
@@ -965,24 +1200,24 @@ fn join_streams(
 /// inner session ends; a stream that never ends holds only this thread, never the window.
 fn pump(
     session: &SessionHandle,
-    input: Option<Right>,
+    input: Option<(Arc<Writer>, Sessions)>,
     inner: Arc<Inner>,
     n: u32,
     out: ferris_idea_session::StreamOut,
 ) {
+    let out = Arc::new(out);
+    match lock(&inner.outs).as_mut() {
+        Some(outs) => outs.push(Arc::clone(&out)),
+        None => out.close(ENDED),
+    }
     let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(INPUT_QUEUE);
-    let (s, halt) = (session.clone(), Arc::clone(&stop));
+    let (s, halt, me) = (session.clone(), Arc::clone(&stop), Arc::clone(&inner));
     session.on_input(
         out.id(),
         Arc::new(move |i| match i {
             ferris_idea_session::StreamIn::Data(bytes) => {
-                let allowed = input.is_some_and(|r| {
-                    s.backend_now().is_some_and(|b| {
-                        b.session_rights(s.id()).contains(&r)
-                            && !b.room_seat(s.id()).is_some_and(|seat| seat.guest)
-                    })
-                });
+                let allowed = input.as_ref().is_some_and(|(w, all)| w.may(&s, &me, all));
                 if allowed && let Err(mpsc::TrySendError::Full(_)) = tx.try_send(bytes) {
                     halt.store(true, std::sync::atomic::Ordering::SeqCst);
                 }
@@ -993,9 +1228,15 @@ fn pump(
         }),
     );
     let c = inner.conn.clone();
+    let (workspace, person) = (Arc::clone(&inner.workspace), session.clone());
     std::thread::spawn(move || {
         c.open_sending(n);
         for bytes in rx {
+            if typed(&bytes)
+                && let Some(b) = person.backend_now()
+            {
+                workspace.input(&b.session_rights(person.id()));
+            }
             if c.send_data(n, &bytes, TICK * 5).is_err() {
                 return;
             }
@@ -1018,15 +1259,35 @@ fn pump(
         };
         match ended.as_deref() {
             Some("done") => out.close("done"),
-            Some(_) => out.close("ended in the workspace"),
+            Some(_) => out.close(ENDED),
             None => {
                 conn.close_stream(n, "closed");
                 conn.drop_stream(n);
                 out.close("closed");
             }
         }
+        if let Some(outs) = lock(&inner.outs).as_mut() {
+            outs.retain(|o| !Arc::ptr_eq(o, &out));
+        }
         session.drop_input(out.id());
     });
+}
+
+/// Whether a person typed `bytes`, and not their terminal, which answers a program's questions by
+/// itself: a program that keeps asking must not count as a person at work (behaviour 69).
+fn typed(bytes: &[u8]) -> bool {
+    match bytes {
+        // Device, status and mode reports, and the focus going to or from the terminal.
+        [
+            0x1b,
+            b'[',
+            ..,
+            b'R' | b'c' | b'n' | b't' | b'y' | b'I' | b'O',
+        ] => false,
+        // Answers about colours, the clipboard and the terminal's name.
+        [0x1b, b']' | b'P' | b'_', ..] | [] => false,
+        _ => true,
+    }
 }
 
 /// Behaviour 64: an event from inside reaches its session when it is one of [`EVENTS`] and every
@@ -1045,7 +1306,7 @@ fn route_inbox(
         if looked.elapsed() >= TICK || event.is_err() {
             looked = Instant::now();
             if to.backend_now().is_none_or(|b| lost(&b, to, &me.hello)) {
-                me.conn.close();
+                me.end();
                 return;
             }
         }
@@ -1055,7 +1316,24 @@ fn route_inbox(
             Err(mpsc::RecvTimeoutError::Disconnected) => return,
         };
         match event {
+            Inbound::Notification { method, params } if method == mirror::PROPOSE => {
+                if proposed(params, to, me) {
+                    continue;
+                }
+            }
+            Inbound::Notification { method, params } if method == agent_way::OPEN => {
+                if me.agents.open(&params, &me.conn, to, &me.workspace) {
+                    continue;
+                }
+            }
             Inbound::Notification { method, params } if belongs(&method, &params, &me.ids) => {
+                // The workspace says it to everybody inside: here it is known who has the file open.
+                if method == "lsp.diagnostics"
+                    && let (Some(b), Some(doc)) = (to.backend_now(), params["doc"].as_str())
+                    && !b.has_open(to.id(), doc)
+                {
+                    continue;
+                }
                 to.notify(&method, params);
                 continue;
             }
@@ -1073,6 +1351,23 @@ fn route_inbox(
             return;
         }
     }
+}
+
+/// A change of open documents asked for from inside (behaviour 65), made on a thread of its own since
+/// the workspace gets the new text before the answer. `false` when more than [`MAX_PROPOSED`] wait.
+fn proposed(params: Value, to: &SessionHandle, me: &Arc<Inner>) -> bool {
+    if me.proposed.fetch_add(1, Ordering::SeqCst) >= MAX_PROPOSED {
+        me.proposed.fetch_sub(1, Ordering::SeqCst);
+        return false;
+    }
+    let (to, me) = (to.clone(), Arc::clone(me));
+    std::thread::spawn(move || {
+        if !me.mirror.propose(&me.conn, &to, &params, &me.editing) {
+            me.drop_one();
+        }
+        me.proposed.fetch_sub(1, Ordering::SeqCst);
+    });
+    true
 }
 
 fn belongs(method: &str, params: &Value, ids: &Ids) -> bool {
@@ -1130,7 +1425,7 @@ impl Drop for Slot<'_> {
     }
 }
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -1231,6 +1526,24 @@ pub(crate) fn captured(bind: impl FnOnce()) -> Vec<Captured> {
 mod tests {
     use super::*;
     use ferris_idea_session::BackendConfig;
+
+    /// AK-26 (behaviour 62, v3.8): when two changes of a share cross, a late answer to the first one
+    /// does not let anybody type again after the second one.
+    #[test]
+    fn a_share_is_never_widened_by_a_late_answer() {
+        let mut share = Share::default();
+        let first = share.ask(true);
+        assert!(!share.write, "not before the answer");
+        let second = share.ask(false);
+        share.done(first, true);
+        assert!(!share.write);
+        share.done(second, false);
+        let third = share.ask(true);
+        share.done(third, true);
+        assert!(share.write);
+        share.ask(false);
+        assert!(!share.write, "at once");
+    }
 
     /// `SPEC-0386` AK-23: the table names each method the host registers, with its right and
     /// audit, the capability tools included (v3.1); every other family is refused.
@@ -1338,6 +1651,36 @@ mod tests {
                 e.message.contains(key) && e.message.contains(method),
                 "{e:?}"
             );
+        }
+    }
+
+    /// SPEC-0386 behaviour 69: what a terminal answers by itself is no person at work; keys are.
+    #[test]
+    fn a_terminals_own_answers_are_no_input() {
+        for own in [
+            "\x1b[12;40R",
+            "\x1b[?62;22c",
+            "\x1b[0n",
+            "\x1b[I",
+            "\x1b[O",
+            "\x1b[?2026;2$y",
+            "\x1b]11;rgb:0000/0000/0000\x07",
+            "\x1bP1$r0m\x1b\\",
+            "",
+        ] {
+            assert!(!typed(own.as_bytes()), "{own:?}");
+        }
+        for key in [
+            "a",
+            "\r",
+            "\x1b",
+            "\x1b[A",
+            "\x1b[3~",
+            "\x1bOP",
+            "\x03",
+            "\x1b[200~x\x1b[201~",
+        ] {
+            assert!(typed(key.as_bytes()), "{key:?}");
         }
     }
 }

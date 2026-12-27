@@ -59,6 +59,7 @@
   <a href="docs/COMPARISON.md">Сравнение (англ.)</a> ·
   <a href="#the-story">История</a> ·
   <a href="#build-from-source">Компилиране</a> ·
+  <a href="https://damiendrash.github.io/ferris-idea/">Уебсайт</a> ·
   <a href="docs/README.md">Документация (англ.)</a> ·
   <a href="#support-ferris-idea"><b>Спонсорирай</b></a>
 </p>
@@ -692,8 +693,8 @@ To do, рангове, етапи, базови планове, пътна ка�
 
 **Факти за Rust:**
 
-- Edition 2024, stable toolchain, Rust 1.89 или по-нов; 34 crate-а в работното пространство.
-- Прозорецът ползва GPUI 0.2.2. Езиковата интелигентност идва през LSP, дебъгването през DAP, агентите
+- Edition 2024, stable toolchain, Rust 1.100 или по-нов; 34 crate-а в работното пространство.
+- Прозорецът ползва GPUI 0.3.0. Езиковата интелигентност идва през LSP, дебъгването през DAP, агентите
   през MCP.
 - `unsafe` е забранен с lint на работното пространство в 31 от 34 crate-а. Изключенията са
   `crates/mobile` (генерирани UniFFI връзки), двоичният crate `crates/app`, който ползва `unsafe` за
@@ -807,7 +808,7 @@ MCP инструментът `language_servers` изброява какво е �
 <a id="build-from-source"></a>
 ## Компилиране от изходния код
 
-Изисквания: `git` и stable Rust toolchain с `rustfmt` и `clippy`, Rust 1.89 или по-нов, инсталиран с
+Изисквания: `git` и stable Rust toolchain с `rustfmt` и `clippy`, Rust 1.100 или по-нов, инсталиран с
 [rustup](https://rustup.rs). `rust-toolchain.toml` в хранилището назовава този toolchain;
 `rustup toolchain install` в папката на хранилището го инсталира или обновява. На macOS – Xcode
 command line tools (`xcode-select --install`). На Linux (имена на пакети за Debian и Ubuntu):

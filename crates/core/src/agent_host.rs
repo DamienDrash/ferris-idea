@@ -24,13 +24,14 @@ use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{ChildStdin, Stdio};
+use std::process::Stdio;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::agent_control::Starter;
 use crate::notifications::{Kind, NotificationRegistry};
 use crate::permissions::{GRANT_FILE, inside_workspace};
 use ferris_idea_sandbox::{Policy, SandboxCommand, SandboxError, SandboxedChild};
@@ -45,6 +46,10 @@ mod history;
 pub mod link;
 pub mod mailbox;
 pub mod nested;
+pub mod outside;
+#[cfg(all(test, unix))]
+mod outside_tests;
+pub mod reported;
 pub mod session_env;
 pub mod sessions;
 #[cfg(test)]
@@ -150,6 +155,10 @@ fn unix_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
+}
+
+fn no_database(id: &str) -> String {
+    format!("agent `{id}` has no test database: the server runs it in a container of its own")
 }
 
 fn canon(p: &Path) -> PathBuf {
@@ -572,6 +581,10 @@ pub fn worktree_name(id: &str) -> Option<String> {
     crate::agent_worktree::check_name(&name).ok().map(|_| name)
 }
 
+/// What the person can do when no agent worktree can be made.
+const WITHOUT_WORKTREE: &str =
+    "; `worktree = false` in agent-host.toml lets it work in the workspace";
+
 /// Where a started agent works (v6 behaviour 47).
 struct Place {
     /// Its working folder: the workspace, or the workspace's place in its worktree.
@@ -584,6 +597,28 @@ struct Place {
     fresh: Option<crate::agent_worktree::Plan>,
     /// Why it works in the workspace although it would have a worktree.
     note: Option<String>,
+}
+
+/// What [`AgentHost::enter`] takes: an agent that was started and what is known of it.
+struct Entering {
+    /// Its hosted id and its definition's.
+    id: String,
+    agent: String,
+    launched: Launched,
+    place: Place,
+    tmp: Option<PathBuf>,
+    session: Option<session_env::SessionEnv>,
+    known_as: Option<outside::Names>,
+    open_requests: Option<PathBuf>,
+    mcp_servers: Vec<Value>,
+    shared_config: Option<SharedConfig>,
+    listen_loopback: bool,
+    resumes: Option<String>,
+    limits: adapter::Effective,
+    /// The use and the block kept from before a resume.
+    carried: Option<(u64, Option<String>)>,
+    /// Its first output entries.
+    words: Vec<String>,
 }
 
 impl Place {
@@ -1328,6 +1363,12 @@ pub struct AgentSnapshot {
     /// in the warning style because it is not the one chosen (`SPEC-0368` v2.8 behaviour 30,
     /// [`MODEL_NOTICE`]); agent words without control codes.
     pub model_header: Option<(String, bool)>,
+    /// The numbers of the output entries that say how the agent was started (`SPEC-0363` v1.9
+    /// behaviour 40).
+    pub start_entries: Vec<u64>,
+    /// The last ended turn's use and the plan's limits as the agent reported them (`SPEC-0368`
+    /// v2.12 behaviour 29).
+    pub reported: reported::Reported,
     /// The ways to sign in the agent offers (behaviour 34).
     pub auth_methods: Vec<Offer>,
     /// The session could not open until the person signs in (behaviour 34).
@@ -1413,6 +1454,10 @@ struct Facts {
     current_model: Option<String>,
     /// `SPEC-0368` behaviour 30.
     model_header: Option<(String, bool)>,
+    /// See [`AgentSnapshot::start_entries`].
+    start_entries: Vec<u64>,
+    /// `SPEC-0368` behaviour 29.
+    reported: reported::Reported,
     auth_methods: Vec<Offer>,
     /// Why the session waits for a sign-in.
     sign_in: Option<String>,
@@ -1510,6 +1555,13 @@ impl Facts {
 
     /// A `tool_call` entry for `tool`; what an update leaves out comes from the call's earlier
     /// entry (`SPEC-0363` behaviour 41).
+    /// A line that says how the agent was started: the window folds these into one row
+    /// (`SPEC-0363` v1.9 behaviour 40). Refusals are never among them.
+    fn push_start(&mut self, text: impl Into<String>) {
+        self.push("host", text);
+        self.start_entries.push(self.next_seq);
+    }
+
     fn push_tool(&mut self, text: String, mut tool: ToolCall) {
         if let Some(earlier) = self
             .output
@@ -1729,11 +1781,14 @@ struct Hosted {
     pid: u32,
     /// The process in its sandbox; the allowlist proxy lives as long as it (v4 behaviour 38).
     child: Mutex<Launched>,
-    /// The private temporary folder, removed when the process ended (v4 behaviour 39).
-    tmp: PathBuf,
+    /// The private temporary folder, removed when the process ended (v4 behaviour 39); none when a server
+    /// runs the agent elsewhere (v10.6 behaviour 38a), as with the two after it.
+    tmp: Option<PathBuf>,
     /// Its runtime environment and test database inside `tmp` (`SPEC-0365` v3).
-    session: Mutex<session_env::SessionEnv>,
-    stdin: Mutex<Option<ChildStdin>>,
+    session: Mutex<Option<session_env::SessionEnv>>,
+    stdin: Mutex<Option<Box<dyn Write + Send>>>,
+    /// Another name of `cwd` that the agent knows (`SPEC-0386` behaviour 67h).
+    known_as: Option<outside::Names>,
     facts: Mutex<Facts>,
     changed: Condvar,
     /// The turns' changes (behaviours 26–28). Locked after `facts` when both are needed.
@@ -1743,7 +1798,7 @@ struct Hosted {
     /// The shared agent configuration for its first prompt (v5.7 behaviour 45).
     shared_config: Option<SharedConfig>,
     /// Where its stand-ins of `open` and `xdg-open` put addresses (v5.3 behaviour 44).
-    open_requests: PathBuf,
+    open_requests: Option<PathBuf>,
     /// Whether it may listen on loopback (v5.1 behaviour 42): then `http://` to loopback opens.
     listen_loopback: bool,
     /// The saved session it loads instead of opening a new one (v5.8 behaviour 46).
@@ -1782,9 +1837,10 @@ pub struct SessionView {
 }
 
 impl Hosted {
-    fn session_view(&self) -> SessionView {
-        let env = lock(&self.session).clone();
-        SessionView {
+    /// `None` for an agent that a server runs: it has none of these here.
+    fn session_view(&self) -> Option<SessionView> {
+        let env = lock(&self.session).clone()?;
+        Some(SessionView {
             id: self.id.clone(),
             agent: self.agent.clone(),
             cwd: self.cwd.clone(),
@@ -1795,7 +1851,7 @@ impl Hosted {
                 .map(|n| format!("{}{n}", crate::agent_worktree::BRANCH_PREFIX)),
             database_bytes: env.database_bytes(),
             env,
-        }
+        })
     }
 }
 
@@ -1962,12 +2018,14 @@ impl Hosted {
             models: f.models.clone(),
             current_model: f.current_model.clone(),
             model_header: f.model_header.clone(),
+            start_entries: f.start_entries.clone(),
+            reported: f.reported.clone(),
             auth_methods: f.auth_methods.clone(),
             needs_sign_in: f.needs_sign_in(),
             sign_in_retry: f.needs_sign_in() && f.sign_in_failed.is_some(),
             ide_tools: !self.mcp_servers.is_empty(),
             shared_config: self.shared_config.clone(),
-            sandbox: Some(lock(&self.child).summary()),
+            sandbox: lock(&self.child).summary(),
             signing: f.signing.clone(),
             sign_in_failure: f.sign_in_failure.clone(),
             pending_reason: f.reason.clone(),
@@ -1981,7 +2039,10 @@ impl Hosted {
     /// checked; only while a sign-in waits or runs, at most [`crate::agent_open_url::RATE_MAX`]
     /// a minute, is the newest kept for the person to open. Every request leaves an entry.
     fn take_open_requests(&self) {
-        let got = crate::agent_open_url::take_requests(&self.open_requests);
+        let Some(asked) = &self.open_requests else {
+            return;
+        };
+        let got = crate::agent_open_url::take_requests(asked);
         if got.is_empty() {
             return;
         }
@@ -2085,7 +2146,10 @@ impl Hosted {
             let mut stdin = lock(&self.stdin);
             match stdin.as_mut() {
                 Some(w) => {
-                    for m in &messages {
+                    for mut m in messages {
+                        if let Some(names) = &self.known_as {
+                            names.outward(&mut m);
+                        }
                         let mut line = m.to_string();
                         line.push('\n');
                         if let Err(e) = w.write_all(line.as_bytes()).and_then(|()| w.flush()) {
@@ -2106,8 +2170,15 @@ impl Hosted {
         }
     }
 
+    /// Takes its process off the list of behaviour 3a of `SPEC-0349`; an agent elsewhere has none here.
+    fn unregister(&self) {
+        if self.pid != 0 {
+            nested::unregister(self.pid);
+        }
+    }
+
     fn kill(&self) {
-        let _ = lock(&self.child).child().kill();
+        lock(&self.child).kill();
     }
 
     /// Logs the proxy's new decisions of a headless CLI, each a line of the agent log and an
@@ -2117,7 +2188,8 @@ impl Hosted {
         if !self.headless && !self.terminal {
             return;
         }
-        let decisions = lock(&self.child).summary().decisions;
+        let summary = lock(&self.child).summary();
+        let decisions = summary.map(|s| s.decisions).unwrap_or_default();
         let mut f = lock(&self.facts);
         let new = decisions.get(f.connections_logged..).unwrap_or_default();
         if new.is_empty() {
@@ -2158,7 +2230,12 @@ impl Hosted {
     fn handle_line(&self, f: &mut Facts, line: &[u8]) -> Vec<Value> {
         let mut out = Vec::new();
         let msg: Value = match serde_json::from_slice(line) {
-            Ok(v @ Value::Object(_)) if v["jsonrpc"] == "2.0" => v,
+            Ok(mut v @ Value::Object(_)) if v["jsonrpc"] == "2.0" => {
+                if let Some(names) = &self.known_as {
+                    names.inward(&mut v);
+                }
+                v
+            }
             _ => {
                 if line.iter().all(u8::is_ascii_whitespace) {
                     return out;
@@ -2179,6 +2256,12 @@ impl Hosted {
                     self.end_turn_for_kind(f, &msg["params"]["update"], &mut out);
                 } else if m == MODEL_NOTICE {
                     model_notice(f, &msg["params"]);
+                } else if m == reported::USAGE_NOTICE
+                    && f.session.is_some()
+                    && msg["params"]["sessionId"].as_str() == f.session.as_deref()
+                {
+                    let turn = f.turns + 1;
+                    f.reported.notice(&msg["params"], turn, unix_now());
                 }
             }
             (None, Some(rpc_id)) => self.response(f, &rpc_id, &msg, &mut out),
@@ -2536,7 +2619,7 @@ impl Hosted {
                     f.sign_in = None;
                     f.sign_in_failed = None;
                     Self::take_offers(f, result);
-                    f.push("host", "session open");
+                    f.push_start("session open");
                 }
                 _ => f.fatal = Some("the agent opened a session without an id".into()),
             }
@@ -2545,10 +2628,14 @@ impl Hosted {
             // The turn the person stopped stays Stopped, whatever reason the agent gives.
             f.stopped_by_you = std::mem::take(&mut f.cancelling);
             f.turns += 1;
+            f.reported.turn_ended(f.turns);
             // v9.6 behaviour 63: every turn counts toward the budget across agents.
             let usage = error.is_none().then(|| &result["_meta"][USAGE_META]);
             let cost = budget::cost(usage);
             f.counted_micros = f.counted_micros.saturating_add(cost.unwrap_or(0));
+            if budget::without_price(usage) {
+                self.ledger.unpriced(&self.id);
+            }
             if let Some(why) = self.ledger.charge(&self.id, cost) {
                 f.push("host", format!("further prompts are refused: {why}"));
                 f.blocked = Some(why);
@@ -2620,7 +2707,10 @@ impl Hosted {
                     out.push(msg);
                 }
                 (Asked::Mode(m), Some(e)) => {
-                    f.push("host", format!("the agent refused mode {m}: {e}"))
+                    // In the names the person chose from: the id says nothing to them.
+                    let name = f.modes.iter().find(|o| o.id == m).map(|o| o.name.clone());
+                    let name = name.filter(|n| !n.is_empty()).unwrap_or(m);
+                    f.push("host", format!("The mode was not changed to “{name}”: {e}"))
                 }
                 (Asked::Model(m), Some(e)) => {
                     f.push("host", format!("the agent refused model {m}: {e}"))
@@ -2788,9 +2878,9 @@ fn watch_exit(h: Arc<Hosted>) {
             h.take_open_requests();
             h.log_connections();
         }
-        let status = lock(&h.child).child().try_wait();
-        match status {
-            Ok(Some(status)) => {
+        let ended = lock(&h.child).ended();
+        match ended {
+            Ok(Some(ended)) => {
                 h.log_connections();
                 // Let the reader take what the agent wrote before it ended.
                 let deadline = Instant::now() + Duration::from_secs(1);
@@ -2803,11 +2893,14 @@ fn watch_exit(h: Arc<Hosted>) {
                         .0;
                 }
                 f.exited = true;
-                nested::unregister(h.pid);
+                if let Some(why) = &ended.why {
+                    f.push("host", format!("the server ended it: {why}"));
+                }
+                h.unregister();
                 // SPEC-0367 v2 behaviour 11: its share goes back to its conductor.
                 h.ledger.released(&h.id);
                 f.open_request = None;
-                f.exit_code = status.code();
+                f.exit_code = ended.code;
                 f.prompt_id = None;
                 f.permissions.clear();
                 h.settle(&mut f);
@@ -2815,14 +2908,16 @@ fn watch_exit(h: Arc<Hosted>) {
                 lock(&h.stdin).take();
                 // A turn the process ended in the middle of still has its changes.
                 record_turn(&h);
-                let _ = std::fs::remove_dir_all(&h.tmp);
+                if let Some(tmp) = &h.tmp {
+                    let _ = std::fs::remove_dir_all(tmp);
+                }
                 return;
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(50)),
             Err(_) => {
                 let mut f = lock(&h.facts);
                 f.exited = true;
-                nested::unregister(h.pid);
+                h.unregister();
                 h.ledger.released(&h.id);
                 f.fatal
                     .get_or_insert_with(|| "the agent's process cannot be watched".into());
@@ -2861,6 +2956,8 @@ pub struct AgentHost {
     organisation_off: Mutex<Option<String>>,
     /// The sums of the budget across agents (`SPEC-0348` v9.6 behaviour 63).
     ledger: Arc<budget::Ledger>,
+    /// Who started which of its agents (`SPEC-0349` v4 behaviour 6a).
+    conductors: crate::agent_control::Conductors,
     /// The emergency stop's file this host follows (`SPEC-0367` behaviour 2).
     stop_file: Mutex<Option<PathBuf>>,
     /// The test seam of `SPEC-0347` v3.2 behaviour 14a; only in this crate's unit tests.
@@ -2874,25 +2971,92 @@ pub struct AgentHost {
 /// An agent's process: inside the sandbox, or in this crate's unit tests on a machine without
 /// it, unconfined (`SPEC-0347` v3.2 behaviour 14a).
 enum Launched {
-    Sandboxed(SandboxedChild),
+    Sandboxed(Box<SandboxedChild>),
+    /// In a container of its own that a server made (v10.6 behaviour 38a).
+    Outside(outside::Agent),
     #[cfg(test)]
     Unconfined(std::process::Child, ferris_idea_sandbox::Summary),
 }
 
+/// How an agent ended.
+struct Ended {
+    /// Its process's exit code, when it is known.
+    code: Option<i32>,
+    /// The reason that the server says, for an agent it runs.
+    why: Option<String>,
+}
+
+type Pipes = (
+    Option<Box<dyn Write + Send>>,
+    Option<Box<dyn Read + Send>>,
+    Option<Box<dyn Read + Send>>,
+);
+
 impl Launched {
-    fn child(&mut self) -> &mut std::process::Child {
+    /// Its process here; `None` when it runs elsewhere.
+    fn child(&mut self) -> Option<&mut std::process::Child> {
         match self {
-            Self::Sandboxed(s) => &mut s.child,
+            Self::Sandboxed(s) => Some(&mut s.child),
             #[cfg(test)]
-            Self::Unconfined(c, _) => c,
+            Self::Unconfined(c, _) => Some(c),
+            Self::Outside(_) => None,
         }
     }
 
-    fn summary(&self) -> ferris_idea_sandbox::Summary {
+    /// Its input, output and error output, once.
+    fn pipes(&mut self) -> Pipes {
+        if let Self::Outside(a) = self {
+            return (a.input.take(), a.output.take(), None);
+        }
+        let Some(c) = self.child() else {
+            return (None, None, None);
+        };
+        (
+            c.stdin.take().map(|p| Box::new(p) as _),
+            c.stdout.take().map(|p| Box::new(p) as _),
+            c.stderr.take().map(|p| Box::new(p) as _),
+        )
+    }
+
+    /// Its process number; 0 when it runs elsewhere.
+    fn pid(&mut self) -> u32 {
+        self.child().map_or(0, |c| c.id())
+    }
+
+    fn kill(&mut self) {
         match self {
-            Self::Sandboxed(s) => s.summary(),
+            Self::Outside(a) => (a.end)(),
+            _ => {
+                let _ = self.child().map(std::process::Child::kill);
+            }
+        }
+    }
+
+    fn ended(&mut self) -> std::io::Result<Option<Ended>> {
+        if let Self::Outside(a) = self {
+            let ended = (a.ended)();
+            return Ok(ended.map(|why| Ended {
+                code: None,
+                why: Some(why),
+            }));
+        }
+        let status = self
+            .child()
+            .map(std::process::Child::try_wait)
+            .transpose()?;
+        Ok(status.flatten().map(|s| Ended {
+            code: s.code(),
+            why: None,
+        }))
+    }
+
+    /// Its sandbox; `None` when a server keeps it apart.
+    fn summary(&self) -> Option<ferris_idea_sandbox::Summary> {
+        match self {
+            Self::Sandboxed(s) => Some(s.summary()),
             #[cfg(test)]
-            Self::Unconfined(_, s) => s.clone(),
+            Self::Unconfined(_, s) => Some(s.clone()),
+            Self::Outside(_) => None,
         }
     }
 }
@@ -2984,6 +3148,7 @@ impl AgentHost {
             ai_off: std::sync::atomic::AtomicBool::new(false),
             organisation_off: Mutex::new(None),
             ledger: Arc::new(budget::Ledger::new(canon(root))),
+            conductors: crate::agent_control::Conductors::new(),
             stop_file: Mutex::new(None),
             #[cfg(test)]
             unconfined: std::sync::atomic::AtomicBool::new(false),
@@ -3178,6 +3343,33 @@ impl AgentHost {
         self.ledger.refuse_start(&def.id, Some(caller), reports)
     }
 
+    /// Who started which of its agents (`SPEC-0349` behaviours 3 to 6c).
+    pub fn conductors(&self) -> &crate::agent_control::Conductors {
+        &self.conductors
+    }
+
+    /// Starts `def` for a caller of the agent tools whose start
+    /// [`Conductors::check_start`](crate::agent_control::Conductors::check_start) allowed:
+    /// [`Self::start`], or [`Self::start_headless`] with `prompt`. The agent has its conductor
+    /// before anybody sees it (`SPEC-0349` v4 behaviour 6a).
+    pub fn start_for(
+        &self,
+        def: &AgentDef,
+        plan: SpawnPlan,
+        max_agents: u32,
+        prompt: Option<&str>,
+        origin: crate::agent_control::Origin,
+    ) -> Result<String, String> {
+        let caller = origin.conductor.clone();
+        let starter = Starter::Caller(origin);
+        let id = match prompt {
+            Some(p) => self.start_headless_by(def, plan, max_agents, p, starter)?,
+            None => self.start_by(def, plan, max_agents, starter)?,
+        };
+        self.conducted_by(&id, &caller);
+        Ok(id)
+    }
+
     /// Records that MCP caller `caller` started hosted agent `id`: its use counts toward that
     /// caller's budget from now on (`SPEC-0348` v9.6 behaviour 63).
     pub fn conducted_by(&self, id: &str, caller: &str) {
@@ -3191,12 +3383,23 @@ impl AgentHost {
 
     /// Starts `plan` as agent `def` (behaviour 4): refused when `max_agents` run already or the
     /// plan's workspace is not this host's. Answers the hosted agent's id; the protocol goes on
-    /// in the background.
+    /// in the background. For the person in the window and the person's schedule; a tool call
+    /// uses [`Self::start_for`].
     pub fn start(
         &self,
         def: &AgentDef,
         plan: SpawnPlan,
         max_agents: u32,
+    ) -> Result<String, String> {
+        self.start_by(def, plan, max_agents, Starter::Person)
+    }
+
+    fn start_by(
+        &self,
+        def: &AgentDef,
+        plan: SpawnPlan,
+        max_agents: u32,
+        starter: Starter,
     ) -> Result<String, String> {
         if def.adapter.headless.is_some() {
             return Err(format!(
@@ -3205,7 +3408,7 @@ impl AgentHost {
             ));
         }
         refuse_terminal(def)?;
-        self.launch(def, plan, max_agents, None, Begin::Acp)
+        self.launch(def, plan, max_agents, None, Begin::Acp, starter)
     }
 
     /// Starts the terminal agent `def` in a confined terminal of `size` (v9.4 behaviours 60–61):
@@ -3235,7 +3438,14 @@ impl AgentHost {
         let (program, args) = terminal::command(&plan.program.to_string_lossy(), &plan.args, size);
         plan.program = program;
         plan.args = args;
-        self.launch(def, plan, max_agents, None, Begin::Terminal)
+        self.launch(
+            def,
+            plan,
+            max_agents,
+            None,
+            Begin::Terminal,
+            Starter::Person,
+        )
     }
 
     /// Writes the person's keystrokes to the confined terminal of `id` (v9.4 behaviour 61), at
@@ -3284,6 +3494,17 @@ impl AgentHost {
         max_agents: u32,
         prompt: &str,
     ) -> Result<String, String> {
+        self.start_headless_by(def, plan, max_agents, prompt, Starter::Person)
+    }
+
+    fn start_headless_by(
+        &self,
+        def: &AgentDef,
+        plan: SpawnPlan,
+        max_agents: u32,
+        prompt: &str,
+        starter: Starter,
+    ) -> Result<String, String> {
         if def.adapter.headless.is_none() {
             return Err(format!("agent `{}` is no headless CLI", def.id));
         }
@@ -3303,6 +3524,7 @@ impl AgentHost {
             max_agents,
             None,
             Begin::Prompt(prompt.to_owned()),
+            starter,
         )
     }
 
@@ -3343,6 +3565,7 @@ impl AgentHost {
             max_agents,
             Some((id.to_owned(), session.to_owned())),
             Begin::Acp,
+            Starter::Kept,
         )
     }
 
@@ -3369,6 +3592,26 @@ impl AgentHost {
         *s = (*s).max(n);
     }
 
+    /// Whether nothing switched the agents off.
+    fn switched_on(&self) -> Result<(), String> {
+        if let Some(why) = self.organisation_ai_off() {
+            return Err(why);
+        }
+        if self.ai_off() {
+            return Err(AI_OFF.into());
+        }
+        self.stop_refusal().map_or(Ok(()), Err)
+    }
+
+    fn has_place(&self, max_agents: u32) -> Result<(), String> {
+        if self.running() >= max_agents as usize {
+            return Err(format!(
+                "{max_agents} agent(s) run already, the most the configuration allows (max_agents); stop one first"
+            ));
+        }
+        Ok(())
+    }
+
     fn launch(
         &self,
         def: &AgentDef,
@@ -3376,16 +3619,9 @@ impl AgentHost {
         max_agents: u32,
         resume: Option<(String, String)>,
         begin: Begin,
+        starter: Starter,
     ) -> Result<String, String> {
-        if let Some(why) = self.organisation_ai_off() {
-            return Err(why);
-        }
-        if self.ai_off() {
-            return Err(AI_OFF.into());
-        }
-        if let Some(why) = self.stop_refusal() {
-            return Err(why);
-        }
+        self.switched_on()?;
         // SPEC-0349 v2.2 behaviour 3a: a server inside a hosted agent starts no agent.
         if let Some(why) = nested::start_refusal() {
             return Err(why);
@@ -3393,11 +3629,7 @@ impl AgentHost {
         if plan.cwd != self.root {
             return Err("an agent runs in its workspace only".into());
         }
-        if self.running() >= max_agents as usize {
-            return Err(format!(
-                "{max_agents} agent(s) run already, the most the configuration allows (max_agents); stop one first"
-            ));
-        }
+        self.has_place(max_agents)?;
         vault_env::refuse_without_values(def, &plan.vault_env)?;
         if resume.is_some() {
             adapter::Effective::of(def).require(&def.id, adapter::Feature::LoadSession)?;
@@ -3448,7 +3680,7 @@ impl AgentHost {
             None => next(),
         };
         let place = self
-            .place(def, &plan, resume.as_ref(), &mut n, next)
+            .place(&def.id, &plan.work_in, resume.as_ref(), &mut n, next)
             .map_err(|why| format!("agent `{}` is not started: {why}", def.id))?;
         let discard = || {
             if let Some(made) = &place.fresh {
@@ -3564,7 +3796,7 @@ impl AgentHost {
         let launched = if unconfined {
             unconfined_for_tests(&plan, &tmp).map_err(SandboxError::Io)
         } else {
-            cmd.spawn().map(Launched::Sandboxed)
+            cmd.spawn().map(|c| Launched::Sandboxed(Box::new(c)))
         };
         let mut launched = launched.map_err(|e| {
             refused(match e {
@@ -3577,42 +3809,92 @@ impl AgentHost {
                 }
             })
         })?;
-        let stdin = launched.child().stdin.take();
-        let stdout = launched.child().stdout.take();
-        let stderr = launched.child().stderr.take();
-        let summary = launched.summary();
-        let (hosted_id, resumes) = match resume {
+        let (id, resumes) = match resume {
             Some((id, session)) => (id, Some(session)),
             None => (format!("{}-{n}", def.id), None),
         };
+        let summary = launched.summary();
+        let mut words = vec![
+            format!(
+                "started `{}` in {} inside the sandbox ({}; writes only {}; network: {}) (environment: {})",
+                plan.program.display(),
+                plan.cwd.display(),
+                summary
+                    .as_ref()
+                    .and_then(|s| serde_json::to_value(s.mechanism).ok())
+                    .and_then(|v| v.as_str().map(str::to_owned))
+                    .unwrap_or_default(),
+                summary
+                    .iter()
+                    .flat_map(|s| &s.write)
+                    .map(|p| p.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                summary.as_ref().map(network_words).unwrap_or_default(),
+                plan.env_names().join(", ")
+            ),
+            place.words(),
+        ];
+        if !plan.vault_env.is_empty() {
+            words.push(format!(
+                "values from the vault, allowed by the person for this start: {}",
+                plan.vault_env.names().join(", ")
+            ));
+        }
         // Its servers know from the list that they run inside a hosted agent (behaviour 3a).
-        nested::register(launched.child().id());
-        let h = Arc::new(Hosted {
-            id: hosted_id.clone(),
+        nested::register(launched.pid());
+        let entering = Entering {
+            id,
             agent: def.id.clone(),
+            launched,
+            place,
+            tmp: Some(tmp),
+            session: Some(session),
+            known_as: None,
+            open_requests: Some(channel.requests),
+            mcp_servers: plan.mcp_servers,
+            shared_config: plan.shared_config,
+            listen_loopback: plan.sandbox.listen_loopback,
+            resumes,
+            limits,
+            carried,
+            words,
+        };
+        Ok(self.enter(entering, begin, starter))
+    }
+
+    /// Lists an agent that was started, says how, and begins to speak with it.
+    fn enter(&self, e: Entering, begin: Begin, starter: Starter) -> String {
+        let mut launched = e.launched;
+        let (stdin, stdout, stderr) = launched.pipes();
+        let carried = e.carried;
+        let h = Arc::new(Hosted {
+            id: e.id.clone(),
+            agent: e.agent,
             root: self.root.clone(),
-            cwd: place.cwd.clone(),
-            worktree: place.name.clone(),
+            cwd: e.place.cwd,
+            worktree: e.place.name,
             started_at: unix_now(),
-            pid: launched.child().id(),
+            pid: launched.pid(),
             child: Mutex::new(launched),
-            tmp,
-            session: Mutex::new(session),
+            tmp: e.tmp,
+            session: Mutex::new(e.session),
             stdin: Mutex::new(stdin),
+            known_as: e.known_as,
             facts: Mutex::new(Facts::default()),
             changed: Condvar::new(),
             turns: Mutex::new(TurnLog::default()),
-            mcp_servers: plan.mcp_servers.clone(),
-            shared_config: plan.shared_config.clone(),
-            open_requests: channel.requests,
-            listen_loopback: plan.sandbox.listen_loopback,
-            resumes,
+            mcp_servers: e.mcp_servers,
+            shared_config: e.shared_config,
+            open_requests: e.open_requests,
+            listen_loopback: e.listen_loopback,
+            resumes: e.resumes,
             history: Mutex::new(
                 lock(&self.history)
                     .clone()
-                    .map(|dir| history::HostedHistory::new(dir, self.root.clone(), &hosted_id)),
+                    .map(|dir| history::HostedHistory::new(dir, self.root.clone(), &e.id)),
             ),
-            adapter: limits,
+            adapter: e.limits,
             headless: matches!(begin, Begin::Prompt(_)),
             terminal: matches!(begin, Begin::Terminal),
             ledger: self.ledger.clone(),
@@ -3625,31 +3907,12 @@ impl AgentHost {
             if !h.headless && !h.terminal {
                 f.init_id = Some(id);
             }
-            f.push(
-                "host",
-                format!(
-                    "started `{}` in {} inside the sandbox ({}; writes only {}; network: {}) (environment: {})",
-                    plan.program.display(),
-                    plan.cwd.display(),
-                    serde_json::to_value(summary.mechanism)
-                        .ok()
-                        .and_then(|v| v.as_str().map(str::to_owned))
-                        .unwrap_or_default(),
-                    summary
-                        .write
-                        .iter()
-                        .map(|p| p.display().to_string())
-                        .collect::<Vec<_>>()
-                        .join(", "),
-                    network_words(&summary),
-                    plan.env_names().join(", ")
-                ),
-            );
-            f.push("host", place.words());
+            for line in e.words {
+                f.push_start(line);
+            }
             if let Some((spent, blocked)) = carried {
                 if let Some(budget) = h.adapter.budget_micros {
-                    f.push(
-                        "host",
+                    f.push_start(
                         format!("kept from before the resume: {spent} of {budget} millionths of a US dollar spent"),
                     );
                 }
@@ -3659,17 +3922,8 @@ impl AgentHost {
                 f.spent_micros = spent;
                 f.blocked = blocked;
             }
-            if !plan.vault_env.is_empty() {
-                f.push(
-                    "host",
-                    format!(
-                        "values from the vault, allowed by the person for this start: {}",
-                        plan.vault_env.names().join(", ")
-                    ),
-                );
-            }
-            if let Some(c) = &plan.shared_config {
-                f.push("host", c.summary.clone());
+            if let Some(c) = &h.shared_config {
+                f.push_start(c.summary.clone());
             }
             h.settle(&mut f);
             json!({
@@ -3703,6 +3957,7 @@ impl AgentHost {
             std::thread::spawn(move || watch_exit(h2));
         }
         let id = h.id.clone();
+        self.conductors.record(&id, starter);
         {
             let mut agents = lock(&self.agents);
             // A resumed agent replaces the ended one of its id (v5.8 behaviour 46).
@@ -3717,6 +3972,7 @@ impl AgentHost {
             if finished.len() > FINISHED_KEPT {
                 let drop_ids = &finished[..finished.len() - FINISHED_KEPT];
                 agents.retain(|a| !drop_ids.contains(&a.id));
+                drop_ids.iter().for_each(|id| self.conductors.forget(id));
             }
         }
         match begin {
@@ -3733,7 +3989,7 @@ impl AgentHost {
             Begin::Terminal => {}
             Begin::Acp => h.send(vec![init]),
         }
-        Ok(id)
+        id
     }
 
     /// Where agent `def` works (v6 behaviour 47): the workspace, the agent worktree a resume
@@ -3741,15 +3997,15 @@ impl AgentHost {
     /// by earlier agents' worktrees or branches.
     fn place(
         &self,
-        def: &AgentDef,
-        plan: &SpawnPlan,
+        def: &str,
+        work_in: &WorkIn,
         resume: Option<&(String, String)>,
         n: &mut u64,
         next: impl Fn() -> u64,
     ) -> Result<Place, String> {
         use crate::agent_worktree as wt;
         let workspace = |note: Option<String>| Place {
-            cwd: plan.cwd.clone(),
+            cwd: self.root.clone(),
             name: None,
             top: None,
             fresh: None,
@@ -3765,7 +4021,7 @@ impl AgentHost {
                 note: None,
             })
         };
-        match (&plan.work_in, resume) {
+        match (work_in, resume) {
             (WorkIn::Workspace, _) => Ok(workspace(None)),
             (WorkIn::Worktree(name), _) => existing(name),
             (WorkIn::OwnWorktree, _) if !wt::in_repository(&self.root) => Ok(workspace(Some(
@@ -3778,7 +4034,7 @@ impl AgentHost {
                 let mut tries = 0;
                 loop {
                     tries += 1;
-                    let name = worktree_name(&format!("{}-{n}", def.id))
+                    let name = worktree_name(&format!("{def}-{n}"))
                         .ok_or("its id makes no worktree name")?;
                     let made = if wt::taken(&self.root, &name)? {
                         Err(String::new())
@@ -3806,7 +4062,7 @@ impl AgentHost {
                         }
                         Err(e) => {
                             return Err(format!(
-                                "its agent worktree cannot be made ({e}); `worktree = false` in agent-host.toml lets it work in the workspace"
+                                "its agent worktree cannot be made ({e}){WITHOUT_WORKTREE}"
                             ));
                         }
                     }
@@ -3857,7 +4113,7 @@ impl AgentHost {
                 }
                 continue;
             }
-            out.push(h.session_view());
+            out.extend(h.session_view());
         }
         Ok(out)
     }
@@ -3870,11 +4126,14 @@ impl AgentHost {
             return Err(format!("agent `{id}` has ended; its test database is gone"));
         }
         {
-            let mut env = lock(&h.session);
-            *env = session_env::reset(&env, &self.root)
-                .map_err(|e| format!("the test database of `{id}` is not reset: {e}"))?;
+            let mut held = lock(&h.session);
+            let env = held.as_ref().ok_or_else(|| no_database(id))?;
+            *held = Some(
+                session_env::reset(env, &self.root)
+                    .map_err(|e| format!("the test database of `{id}` is not reset: {e}"))?,
+            );
         }
-        Ok(h.session_view())
+        h.session_view().ok_or_else(|| no_database(id))
     }
 
     /// Every hosted agent, oldest first.
@@ -4356,8 +4615,6 @@ impl AgentHost {
 /// One host per workspace and process (`SPEC-0357` behaviour 1): the window and its in-process
 /// MCP server see the same agents. A host ends, and stops its agents, with its last holder.
 pub fn shared(root: &Path) -> Arc<AgentHost> {
-    type Hosts = Mutex<Vec<(PathBuf, std::sync::Weak<AgentHost>)>>;
-    static HOSTS: std::sync::LazyLock<Hosts> = std::sync::LazyLock::new(Hosts::default);
     let root = canon(root);
     let mut hosts = lock(&HOSTS);
     hosts.retain(|(_, w)| w.strong_count() > 0);
@@ -4373,6 +4630,28 @@ pub fn shared(root: &Path) -> Arc<AgentHost> {
     h
 }
 
+type Hosts = Mutex<Vec<(PathBuf, std::sync::Weak<AgentHost>)>>;
+static HOSTS: std::sync::LazyLock<Hosts> = std::sync::LazyLock::new(Hosts::default);
+
+/// Takes the agents of the revoked paired device with `fingerprint` from it, in every project of
+/// this process (`SPEC-0349` v4 behaviour 6c): they run on for the person, what the device queued
+/// for them does not go, and no caller steers them. Answers their ids.
+pub fn release_device(fingerprint: &str) -> Vec<String> {
+    // Not under the lock: the last holder of a host ends its agents.
+    let hosts: Vec<Arc<AgentHost>> = lock(&HOSTS)
+        .iter()
+        .filter_map(|(_, w)| w.upgrade())
+        .collect();
+    let mut all = Vec::new();
+    for host in hosts {
+        for id in host.conductors.release_device(fingerprint) {
+            let _ = crate::ai_sessions::shared(&host.root).queue_pause(&id);
+            all.push(id);
+        }
+    }
+    all
+}
+
 impl Drop for AgentHost {
     /// No agent outlives its host.
     fn drop(&mut self) {
@@ -4385,9 +4664,6 @@ impl Drop for AgentHost {
     }
 }
 
-/// Takes the models of [`MODEL_NOTICE`] for the session's header (`SPEC-0368` v2.8 behaviour
-/// 30): only for the agent's own session, the header without control codes and at most
-/// [`MODEL_HEADER_CHARS`] characters; an empty header clears it.
 /// `text` without control characters; an escape sequence (`ESC [ … final`, `ESC ] … BEL`) goes
 /// whole, so no colour or cursor code leaves its parameters behind (`SPEC-0368` v2.8
 /// behaviour 30).
@@ -4430,6 +4706,9 @@ fn without_escapes(text: &str) -> String {
     out
 }
 
+/// Takes the models of [`MODEL_NOTICE`] for the session's header (`SPEC-0368` v2.8 behaviour
+/// 30): only for the agent's own session, the header without control codes and at most
+/// [`MODEL_HEADER_CHARS`] characters; an empty header clears it.
 fn model_notice(f: &mut Facts, params: &Value) {
     if f.session.is_none() || params["sessionId"].as_str() != f.session.as_deref() {
         return;
@@ -4596,6 +4875,60 @@ mod tests {
             .map(|e| e.text.as_str())
             .collect::<Vec<_>>()
             .join("|")
+    }
+
+    /// SPEC-0349 v4 AK-1f, behaviours 6a and 6b: an agent has its conductor when it is started, and the
+    /// record ends with the host. After a restart the same id is another agent, and one started
+    /// again under its id is nobody's among the callers.
+    #[test]
+    fn a_restarted_host_gives_no_agent_to_who_had_its_id_before() {
+        use crate::agent_control::{Caller, ControlLimits};
+        if !hostable() {
+            return;
+        }
+        let root = workspace();
+        let (first, second) = (
+            Caller::peer("device:aa11:Phone"),
+            Caller::peer("device:bb22:Tablet"),
+        );
+        let start = |host: &AgentHost, by: &Caller| {
+            let def = fake_agent();
+            let p = plan(&def, &root, |n| std::env::var_os(n)).unwrap();
+            let origin = host
+                .conductors()
+                .check_start(by, &ControlLimits::default(), &host.list())
+                .unwrap();
+            host.start_for(&def, p, 2, None, origin).unwrap()
+        };
+        let host = AgentHost::new(&root);
+        let id = start(&host, &first);
+        assert!(host.conductors().check_conductor(&first, &id).is_ok());
+        assert!(host.conductors().check_conductor(&second, &id).is_err());
+        drop(host);
+
+        let host = AgentHost::new(&root);
+        // Nothing is left of the record before anything runs.
+        assert!(host.conductors().check_conductor(&first, &id).is_err());
+        let again = start(&host, &second);
+        assert_eq!(again, id, "the numbers begin again");
+        assert!(host.conductors().check_conductor(&first, &again).is_err());
+        assert!(host.conductors().check_conductor(&second, &again).is_ok());
+        drop(host);
+
+        let host = AgentHost::new(&root);
+        let def = fake_agent();
+        let p = plan(&def, &root, |n| std::env::var_os(n)).unwrap();
+        host.resume(&def, p, 2, &id, "s1").unwrap();
+        for who in [&first, &second, &Caller::client("mcp:claude-code")] {
+            assert!(host.conductors().check_conductor(who, &id).is_err());
+        }
+        assert!(
+            host.conductors()
+                .check_conductor(&Caller::person("mcp:x"), &id)
+                .is_ok()
+        );
+        drop(host);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// `SPEC-0344` v5 AK-12: the agent's own report of a turn's use becomes `cost` lines of its

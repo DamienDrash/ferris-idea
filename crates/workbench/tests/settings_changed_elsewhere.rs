@@ -1,8 +1,12 @@
 //! A change in a window keeps what somebody else changed in `settings.toml` meanwhile (`SPEC-0129`
-//! v9 behaviour 12, AK-12): by hand, through the agents' settings tool, in a second project window,
+//! v9 behaviour 12, AK-12), and an open window takes that
+//! change over (v10 behaviour 13, AK-13): by hand, through the agents' settings tool, in a second project window,
 //! or with a file that cannot be read. The settings files are the test's own.
 
 #![cfg(target_os = "macos")]
+
+// A program of its own: the zoom and Compact mode set here are one value for the whole process, and
+// the windows of tests beside it moved between the look for a button and the click on it.
 
 use std::path::PathBuf;
 
@@ -11,6 +15,7 @@ use ferris_idea_workbench::WorkbenchView;
 use ferris_idea_workbench::appearance::{self, IdeSettingsFile, ThemeFile, ide_settings};
 use ferris_idea_workbench::keymaps::UserKeymapFile;
 use ferris_idea_workbench::settings_model::Page;
+use ferris_idea_workbench::settings_outside::SETTINGS_WATCH_INTERVAL;
 use gpui::{Entity, TestAppContext, VisualTestContext, px};
 
 struct Folder(PathBuf);
@@ -80,7 +85,7 @@ fn switch(bench: &Entity<WorkbenchView>, row: usize, cx: &mut VisualTestContext)
     let view = bench.read_with(cx, |b, _| b.settings_dialog()).unwrap();
     view.update_in(cx, |v, window, cx| {
         v.select_row(row, cx);
-        window.focus(&v.focus());
+        window.focus(&v.focus(), cx);
     });
     cx.simulate_keystrokes("space");
     cx.run_until_parked();
@@ -173,4 +178,115 @@ fn a_file_with_a_typing_error_is_not_overwritten(cx: &mut TestAppContext) {
     assert!(saved.appearance.compact_mode);
     assert_eq!(saved.appearance.ide_zoom, 110);
     assert_eq!(saved.ai.claude_program, "/opt/claude");
+}
+
+/// Writes `text` as the file somebody else saved, and lets the windows look at it.
+fn by_hand(dir: &Folder, text: &str, cx: &mut VisualTestContext) {
+    std::fs::write(dir.file(), text).unwrap();
+    look(cx);
+}
+
+/// The windows look at the file twice a second.
+fn look(cx: &mut VisualTestContext) {
+    for _ in 0..3 {
+        cx.executor().advance_clock(SETTINGS_WATCH_INTERVAL);
+        cx.run_until_parked();
+    }
+}
+
+fn status(bench: &Entity<WorkbenchView>, cx: &VisualTestContext) -> String {
+    bench
+        .read_with(cx, |b, cx| b.status_message(cx))
+        .unwrap_or_default()
+}
+
+/// A change by hand is in effect in both windows and named; what lowers security is not, until the
+/// person sets it, and what raises it is.
+#[gpui::test]
+fn open_windows_take_a_change_over(cx: &mut TestAppContext) {
+    let dir = started("takeover", HEAD, cx);
+    let (one, mut cx1) = window(&dir, "one", cx);
+    let (two, _) = window(&dir, "two", cx);
+    look(&mut cx1);
+    by_hand(
+        &dir,
+        &format!("{HEAD}\n[editor]\nfont_size = 17\n[ai]\nclaude_program = \"/opt/claude\"\n"),
+        &mut cx1,
+    );
+    let now = cx.update(|cx| ide_settings(cx));
+    assert_eq!(now.editor.font_size, 17.0);
+    assert_eq!(now.ai.claude_program, "/opt/claude");
+    for bench in [&one, &two] {
+        let said = status(bench, &cx1);
+        assert!(said.contains("editor.font_size"), "{said}");
+    }
+
+    // The two doors stay shut in the running window, and the file is not changed.
+    let open = format!("{HEAD}\n[mcp]\nhttp = true\n[ui.driver]\nexternal = true\n");
+    by_hand(&dir, &open, &mut cx1);
+    let now = cx.update(|cx| ide_settings(cx));
+    assert!(!now.mcp.http && !now.ui.driver.external);
+    let said = status(&one, &cx1);
+    assert!(
+        said.contains("mcp.http") && said.contains("lowers security"),
+        "{said}"
+    );
+    assert_eq!(dir.text(), open);
+
+    // A window whose own switch is on goes off when the file says so.
+    cx1.update(|_, cx| {
+        let mut s = ide_settings(cx);
+        s.mcp.http = true;
+        appearance::set_ide_settings(s, cx).unwrap();
+    });
+    assert!(cx.update(|cx| ide_settings(cx)).mcp.http);
+    by_hand(&dir, &format!("{HEAD}\n[mcp]\nhttp = false\n"), &mut cx1);
+    assert!(!cx.update(|cx| ide_settings(cx)).mcp.http);
+
+    // A broken file changes nothing and is reported.
+    let before = cx.update(|cx| ide_settings(cx));
+    by_hand(&dir, "[editor]\nfont_size = \n", &mut cx1);
+    assert_eq!(cx.update(|cx| ide_settings(cx)), before);
+    let said = status(&two, &cx1);
+    assert!(
+        said.contains("cannot be read") && said.contains("line 2"),
+        "{said}"
+    );
+}
+
+/// The open dialog shows the change, keeps what is being typed, and Revert changes leaves it.
+#[gpui::test]
+fn an_open_dialog_follows_and_keeps_typing(cx: &mut TestAppContext) {
+    let dir = started("dialog", HEAD, cx);
+    let (bench, mut cx) = window(&dir, "one", cx);
+    look(&mut cx);
+    bench.update_in(&mut cx, |b, window, cx| {
+        b.open_settings(Page::VersionControl, window, cx)
+    });
+    cx.run_until_parked();
+    let view = bench.read_with(&cx, |b, _| b.settings_dialog()).unwrap();
+    view.update(&mut cx, |v, cx| v.set_protected_text("main, rel", cx));
+    let text = format!(
+        "{HEAD}\n[terminal]\nshell = \"/bin/zsh\"\n[vcs]\nprotected_branches = \"main, master, develop\"\nupdate_method = \"rebase\"\n"
+    );
+    by_hand(&dir, &text, &mut cx);
+    let (typed, shell) = view.read_with(&cx, |v, cx| (v.protected_text(cx), v.shell_text(cx)));
+    assert_eq!(typed, "main, rel", "typing stays");
+    assert_eq!(shell, "/bin/zsh");
+    let shown = view.read_with(&cx, |v, _| v.ide().clone());
+    assert_eq!(shown.vcs.protected_branches, "main, master, develop");
+    // An own change on the page, then Revert changes: only the own one goes.
+    view.update(&mut cx, |v, cx| {
+        v.change_ide(|s| s.vcs.allow_force_push = false, cx)
+    });
+    cx.run_until_parked();
+    view.update(&mut cx, |v, cx| v.revert_page(cx));
+    cx.run_until_parked();
+    let saved = load_ide_settings(&dir.file());
+    assert!(saved.vcs.allow_force_push);
+    assert_eq!(saved.vcs.protected_branches, "main, master, develop");
+    assert_eq!(
+        saved.vcs.update_method,
+        ferris_idea_core::UpdateMethod::Rebase
+    );
 }

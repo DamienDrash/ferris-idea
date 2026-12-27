@@ -27,7 +27,7 @@
     "icon-over-accent": "#FAFBFC", "icon-green-stroke": "#85E89D"
   },
   "ui": {
-    "*": { "foreground": "text-default" },
+    "*": { "foreground": "text-default", "focusColor": "text-link" },
     "ToolTip": { "infoForeground": "#98A0A8", "shortcutForeground": "#98A0A8" }
   }
 }

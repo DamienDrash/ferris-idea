@@ -937,12 +937,13 @@ fn audit_lines_go_to_the_servers_sink_and_not_to_a_plain_file() {
     #[derive(Default)]
     struct Collect(std::sync::Mutex<Vec<(String, String, String)>>);
     impl AuditSink for Collect {
-        fn record(&self, l: &AuditLine<'_>) {
+        fn record(&self, l: &AuditLine<'_>) -> bool {
             self.0.lock().unwrap().push((
                 l.peer.to_owned(),
                 l.method.to_owned(),
                 l.outcome.to_owned(),
             ));
+            true
         }
     }
 
@@ -1059,4 +1060,63 @@ fn a_document_follows_a_file_another_client_moves() {
     mine.close_doc("a.txt").unwrap();
     assert!(mine.doc("new/a.txt").is_some());
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A window that says goodbye while it still writes (credit for a stream, a last key) gets the
+/// answer to `session.bye`, with what is unsaved, however slowly the backend writes it.
+#[test]
+fn the_answer_to_bye_arrives_while_the_window_still_writes() {
+    struct Slow(Box<dyn Write + Send>);
+    impl Write for Slow {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            std::thread::sleep(Duration::from_millis(100));
+            self.0.write(data)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.0.flush()
+        }
+    }
+    let dir = scratch("bye");
+    let b = backend(&dir);
+    let (window, mut server) = in_process();
+    server.writer = Box::new(Slow(server.writer));
+    std::thread::spawn(move || b.serve(server));
+    let project = dir.join("project").display().to_string();
+    let mut w = ClientSession::open(window, &project, "test", "testhost", None).unwrap();
+    let conn = w.connection().unwrap();
+    let writing = std::thread::spawn(move || {
+        while conn.send_raw(Frame::credit(9, 1).encode().unwrap()) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    });
+    assert!(w.bye().expect("the answer to bye").is_empty());
+    writing.join().unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// SPEC-0321 behaviour 19: the connection ended before the first call. The call says why, as one
+/// does that was already waiting.
+#[test]
+fn a_call_after_the_end_says_why_the_connection_ended() {
+    struct Refused;
+    impl Read for Refused {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("the host gave its reason"))
+        }
+    }
+    let (conn, inbox) = Connection::start(ferris_idea_session::Transport {
+        reader: Box::new(Refused),
+        writer: Box::new(std::io::sink()),
+        closer: Arc::new(|| {}),
+    });
+    // The last thing the reading side does: the end is known before the call.
+    let end = inbox.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(matches!(&end, Inbound::Closed(why) if why.contains("the host gave its reason")));
+    assert!(!conn.alive());
+    for _ in 0..2 {
+        let e = conn.call("session.hello", json!({}), Duration::from_secs(5));
+        let e = e.expect_err("the connection ended");
+        assert_eq!(e.code, ErrorCode::Unavailable);
+        assert!(e.to_string().contains("the host gave its reason"), "{e}");
+    }
 }

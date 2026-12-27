@@ -398,7 +398,7 @@ fn the_tree_follows_saves_and_the_current_file(cx: &mut TestAppContext) {
 
     // Hidden: nothing is scanned; shown again: the tree is up to date.
     bench.update_in(cx, |b, window, cx| {
-        window.focus(&tool.read(cx).focus());
+        window.focus(&tool.read(cx).focus(), cx);
         b.menu_action("ActivateTODOToolWindow", window, cx);
     });
     cx.run_until_parked();

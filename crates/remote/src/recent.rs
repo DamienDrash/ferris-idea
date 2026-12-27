@@ -21,15 +21,30 @@ pub struct RecentRemote {
 impl RecentRemote {
     /// "folder — host" as lists show it.
     pub fn label(&self) -> String {
-        let name = self
-            .folder
-            .trim_end_matches('/')
-            .rsplit('/')
-            .next()
-            .filter(|n| !n.is_empty())
-            .unwrap_or(&self.folder);
+        let name = folder_name(&self.folder).unwrap_or(&self.folder);
         format!("{name} — {}", self.host)
     }
+}
+
+/// The last name of the absolute `folder` on some host, `None` for a root. A Windows folder
+/// (`C:\…`, `\\?\C:\…`) has `\` between its names; on Unix that is a character like any other.
+pub fn folder_name(folder: &str) -> Option<&str> {
+    let separators: &[char] = if folder.starts_with('/') {
+        &['/']
+    } else {
+        &['/', '\\']
+    };
+    folder
+        .trim_end_matches(separators)
+        .rsplit(separators)
+        .next()
+        // A drive alone (`C:\`) has no name.
+        .filter(|n| !n.is_empty() && (folder.starts_with('/') || !n.ends_with(':')))
+}
+
+/// Whether `folder` is an absolute path of some system, `\\?\C:\…` of this one included.
+fn is_absolute(folder: &str) -> bool {
+    crate::bootstrap::absolute_folder(folder) || Path::new(folder).is_absolute()
 }
 
 /// The file in the settings folder `config_dir`.
@@ -44,7 +59,7 @@ pub fn load_recent_remote(file: &Path) -> Vec<RecentRemote> {
         .and_then(|b| serde_json::from_slice::<Vec<RecentRemote>>(&b).ok())
         .unwrap_or_default()
         .into_iter()
-        .filter(|r| !r.host.is_empty() && r.folder.starts_with('/'))
+        .filter(|r| !r.host.is_empty() && is_absolute(&r.folder))
         .take(MAX_RECENT)
         .collect()
 }
@@ -63,7 +78,6 @@ pub fn remember_remote(file: &Path, host: &str, folder: &str) -> std::io::Result
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    // Off Unix `write_private` refuses (`SPEC-0321` v6 behaviour 8a).
     ferris_idea_session::reattach::write_private(file, &bytes)
 }
 
@@ -121,6 +135,26 @@ mod tests {
         std::fs::write(&file, "not json").unwrap();
         assert!(load_recent_remote(&file).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// SPEC-0321 v16 AK-41: a folder on Windows has a name and stays in the list.
+    #[test]
+    fn windows_folders_have_names_and_are_kept() {
+        for (folder, name) in [
+            (r"C:\src\my app", Some("my app")),
+            (r"\\?\C:\Users\d\p\", Some("p")),
+            ("C:/src/app", Some("app")),
+            (r"C:\", None),
+            ("/srv/a\\b", Some("a\\b")),
+            ("/srv/c:", Some("c:")),
+            ("/", None),
+        ] {
+            assert_eq!(folder_name(folder), name, "{folder}");
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let file = recent_remote_file(dir.path());
+        remember_remote(&file, "win", r"C:\src\app").unwrap();
+        assert_eq!(load_recent_remote(&file)[0].label(), "app — win");
     }
 
     /// SPEC-0355 v3 AK-8: one entry goes, the others stay in order, the file stays private.

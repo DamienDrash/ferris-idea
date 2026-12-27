@@ -1,3 +1,4 @@
+// Modified by Ferris IDEA: names and forms of gpui 0.3.0 ahead of the switch (see ../FERRIS_IDEA.md).
 use crate::{
     self as gpui, AbsoluteLength, AlignContent, AlignItems, BorderStyle, CursorStyle,
     DefiniteLength, Display, Fill, FlexDirection, FlexWrap, Font, FontStyle, FontWeight,
@@ -214,6 +215,18 @@ pub trait Styled: Sized {
     fn flex_shrink(mut self) -> Self {
         self.style().flex_shrink = Some(1.);
         self
+    }
+
+    /// Ferris IDEA change (FERRIS_IDEA.md, change 14): the name of [`Styled::flex_shrink`] in
+    /// gpui 0.3.0.
+    fn flex_shrink_1(self) -> Self {
+        self.flex_shrink()
+    }
+
+    /// Ferris IDEA change (FERRIS_IDEA.md, change 14): the name of [`Styled::flex_grow`] in
+    /// gpui 0.3.0.
+    fn flex_grow_1(self) -> Self {
+        self.flex_grow()
     }
 
     /// Sets the element to prevent a flex item from shrinking.

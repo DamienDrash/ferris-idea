@@ -24,6 +24,7 @@ welcome-recent-no-match = Keine passenden Projekte.
 welcome-recent-missing = fehlt
 welcome-remove = Entfernen
 welcome-remove-from-list = Aus der Liste entfernen
+welcome-keys-hint = Tab wechselt zwischen den Bedienelementen, ↑ und ↓ wählen ein Projekt, Enter öffnet es. { $open } öffnet einen Ordner.
 
 welcome-note-cannot-open = { $path } lässt sich nicht öffnen: { $error }
 welcome-note-removed = { $name } wurde aus der Liste entfernt; der Ordner bleibt unverändert.

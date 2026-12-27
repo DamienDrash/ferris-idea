@@ -1,6 +1,22 @@
 # SPEC-0387: Workspace network and previews — egress allowlist, metadata block, private ports, preview domains, forwarding proxy, secrets as files, short-lived OIDC credentials, plugin allowlist
 
-- **Version:** 5.4 · **Date:** 2026-12-22 (v5.4: the contained build exists for a Dockerfile; what makes
+- **Version:** 5.14 · **Date:** 2026-12-24 (v5.14: the server is the OIDC issuer of its workspaces: the
+  setting of the audiences, the two routes, the token at the start and its renewal, behaviours 24 to 26, AK-18,
+  AK-21; AK-19 without the parts that only a build by the engine would need; what a server does about
+  plugins, behaviour 27; previews for a room or the public as a deviation; v5.13: AK-15 to AK-18 and AK-20 measured with the code of the
+  server and its own gateway image, on an engine as root, a rootless one and gVisor; v5.12: the tool
+  `server_previews`, behaviour 30, AK-13, and
+  what the OIDC issuer still waits for, behaviour 24; v5.11: how a person publishes, opens and takes back a port of a
+  workspace, for themselves only, and when it ends by itself, behaviour 43, AK-18; v5.10: previews need the IDE's origin on port 443, behaviour
+  41; v5.9: how the server watches a running workspace and ends one
+  that is not sound, behaviour 37, AK-16; v5.8: how one listener serves the IDE and the preview hosts,
+  behaviour 42; v5.7: the settings of the builder and of the previews,
+  behaviour 41; v5.6: the preview proxy listens nowhere, it is handed the
+  connections the server's one TLS listener took, and a changed route closes what is open, behaviours 15,
+  21; v5.5: a preview is reached by a program the engine runs in the
+  gateway's container, over its standard input and output, instead of a socket in a shared folder, which
+  behaviour 35 forbids; what exactly makes a gateway that was started again acceptable, behaviours 34, 37,
+  39, AK-16, AK-18; v5.4: the contained build exists for a Dockerfile; what makes
   a result refused, its size limit and what stays refused, behaviours 36, 36b, AK-20 measured with the
   product's own code; v5.3: the builder is chosen and measured, and how its
   container is started, checked and read is settled, behaviours 36a, 36b, AK-20, Q2; still not built;
@@ -114,6 +130,8 @@ exactly that file.
     port's visibility does not include: 403. `public` previews need no token. [GEN]
 15. **Revocation.** Removing a port, changing its visibility or stopping the workspace takes effect
     at the next request; WebSocket connections of that port that are open are closed. [GEN]
+    **v5.6:** So is every other connection of that port that is open, an answer that is still arriving
+    included, also when the port is published again with the same visibility.
 
 ### The forwarding proxy
 16. **`Host` is checked.** A request needs exactly one `Host` header, equal (ignoring case, and a
@@ -141,6 +159,12 @@ exactly that file.
 21. **Upstream.** The proxy connects only to the registered target of the host (the workspace's
     address and port), within 10 s; a failure answers 502 with a page that names the port and not
     the address. At most 256 connections are open at once (503 beyond). [GEN]
+    **v5.6: No listener of its own.** The proxy opens no port, not even on `127.0.0.1`, where every program
+    of the machine could ask it. It takes the connections the server's TLS listener accepted for a preview
+    host, with TLS removed, and the address of their other end. The registered target is the way to that one
+    port through the gateway (behaviour 39); a workspace whose 64 connections are taken answers 503. The
+    head of an answer may take 120 s in all, interim answers included, however often a byte arrives.
+    [rule 12]
 
 ### Secrets and credentials
 22. **Files, never environment.** Secrets reach a workspace only as files in a `tmpfs` at
@@ -168,6 +192,14 @@ exactly that file.
     `response_types_supported: ["id_token"]`, `subject_types_supported: ["public"]` and the claims;
     `/oidc/jwks` lists the public keys (P-256, `kid` = RFC 7638 thumbprint, `use: sig`,
     `alg: ES256`). [OIDC Discovery, RFC 7517, RFC 7638]
+    **v5.14: The setting.** `[workspaces.oidc_audiences]` in the operator's file, never in a project, names
+    each audience by the file its token gets: `aws = "sts.amazonaws.com"` is `oidc/aws`. A name is 1 to 64 of
+    `[A-Za-z0-9._-]`, not `.` or `..`; an audience is 1 to 255 visible ASCII characters without a blank; at
+    most 8 entries. It needs `server.origin`, which the issuer is named after. The start summary shows it.
+    Without an entry, or when `organisation.max_role` lets nobody start a workspace, there is no issuer:
+    no key is made, both paths answer 404 and no workspace gets a token. A signing key that cannot be
+    used ends the server's start with the reason. Both documents need no sign-in, since the cloud reads
+    them; they hold public keys and names of claims only. [rule 12]
 25. **The token.** A JWS compact token, header `{"alg":"ES256","typ":"JWT","kid":…}`; claims `iss`,
     `sub` = `org:<organisation>:project:<project>:workspace:<workspace id>`, one `aud`, `iat`,
     `nbf` = `iat`, `exp` at most 15 minutes after `iat` (default 5), `jti` (128 random bits), and
@@ -175,10 +207,23 @@ exactly that file.
     organisation's audience list; an unlisted or empty audience is refused. The token is written to
     `/run/ferris-idea/secrets/oidc/<audience file name>` (behaviour 22) and replaced at half its
     life; it is never put into the environment. [RFC 7519, GEN]
+    **v5.14: When.** The tokens are made when the container runs and its other secrets are written, not when
+    the start is asked for, since a build may outlast a token; they are there before the first lifecycle
+    command. A look (behaviour 37) that finds half of their life gone writes new ones, also while the
+    lifecycle commands still run. They live 5 minutes, so a workspace has a valid one as long as the
+    engine answers within the other half; a failed renewal is tried again at the next look and is in the
+    operator's log without the token. A first token that does not arrive is behaviour 31. Every workspace
+    of the server gets one for each audience, so which project may do what is the cloud's rule about `sub`.
+    `project` is the name of the project's folder; one with other characters than `[A-Za-z0-9._-]` or longer
+    than 64 starts no workspace while there are audiences, and the reason says so. The record of the start
+    names the files. An AI agent's container gets none (SPEC-0386 behaviour 67d). [rule 12]
 26. **The signing key.** A P-256 key created on first use in the server's `keys/` folder as an owner-
     only file (0600, the folder 0700, owner checked as in ADR-0025 §3a; otherwise the issuer
     refuses to start). Rotation adds a new key: tokens are then signed with it, and the JWKS keeps
     the previous key for 24 hours so tokens signed before still verify. [ADR-0025 §3a, RFC 7517]
+    **v5.14:** The folder is `keys/` in `server.data_dir`, which no export carries. The server rotates a key
+    that signed for 90 days by itself and records it; when the new one cannot be written, the old one goes on
+    signing.
 
 ### Plugins
 27. **Allowlist with pinned versions.** `plugin-allowlist.json` in the person's settings folder (on a
@@ -187,6 +232,8 @@ exactly that file.
     server the allowlist always applies and a missing file allows no plugin; on the desktop it
     applies when the file exists (managed desktops). The file is never read from a project, and an
     allowlist file that group or others can write is refused. [GEN, rule 12]
+    **v5.14:** `ferris-idea-serve` and the backend in a workspace load no plugin at all, with or without a
+    file, which is stricter; the library's rule for a server holds for the first program that would.
 28. **Checked at install and at every load.** With the allowlist in force, a plugin is installed or
     loaded only when its manifest name, version and file hash match one entry; an update needs a
     new entry. [GEN]
@@ -200,7 +247,11 @@ exactly that file.
 30. **Tools (ADR-0008).** `workspace_network_check` (read only): for an egress allowlist and a
     destination, the gateway's decision and reason, and whether an entry is a metadata address;
     `preview_host` (read only): the preview host of a workspace and port under a preview domain, or
-    why the domain or the names are refused; `plugin_allowlist` (read only): the allowlist in force,
+    why the domain or the names are refused; **(v5.12)** `server_previews` (read only, needs the `ssh`
+    right, since it names people of a server): the published ports of a self-hosted server that runs on
+    this computer as the same user, each with project, port, host, visibility and the publisher's name,
+    read through its control socket (SPEC-0364 behaviour 23a), never a ticket or a person's id;
+    `plugin_allowlist` (read only): the allowlist in force,
     the installed plugins with their pin state and the quarantine with reasons. Releasing from
     quarantine, publishing a port and minting credentials are not agent tools. [ADR-0008]
 
@@ -246,6 +297,9 @@ exactly that file.
     was made otherwise ends the start. It gets `egress_allow` and nothing else: read-only root file
     system, no capabilities, `no-new-privileges`, a user other than root, no project folder, no
     engine socket, none of the server's secrets, keys or data folders. [decided 2026-12-21, rule 12]
+    **v5.5:** the command reads no settings folder and no environment variable, so an image needs only
+    the program and its C library. The product ships the recipe of such an image, without a shell, and
+    no finished image; the operator builds it, pushes it to a registry of their own and pins it.
 35. **Checked by what the engine answers, not by what was asked.** An engine that does not know an
     option may ignore it. Before the container starts the engine's inspection must show: the network
     is internal, without IPv6, has no gateway address and no member but this workspace's gateway; the
@@ -352,6 +406,23 @@ exactly that file.
     After a restart the server checks each running workspace as in behaviour 35 before it accepts it
     and stops one that fails. A changed `egress_allow` replaces the gateway and closes its open
     tunnels. Stopping removes the container, then the gateway, then the network. [GEN]
+    **v5.5: What is accepted.** *Started again* means the same container, never a new one beside a running
+    workspace. It is accepted only when behaviour 35 holds again, it refuses a metadata address (behaviour
+    32d) and it has the address the workspace's proxy variables name, since a running container's
+    environment cannot be changed; the engine may give another address. Otherwise the workspace is
+    stopped and the reason says so. *After a restart of the server* a running workspace passes when
+    behaviour 35 holds for its network, gateway and container, and the gateway runs the image and exactly
+    the entries of the configuration as it is now; so a changed `egress_allow` or `gateway_image` stops
+    it, which closes every open tunnel, and its next start has the new gateway. A question the engine
+    does not answer is a failed check. [rule 12]
+    **v5.9: In the server.** The server checks every running workspace each 15 seconds, at the look of
+    SPEC-0386 behaviour 69, one check of a workspace at a time. One that fails ends as `failed` with
+    the reason, and its programs do not get the 10 s of SPEC-0386 behaviour 69a, since it may have another
+    way out; unsaved text is in the server's documents and stays. Only a person's start makes a new one. The
+    audit log gets `container.check` with the reason, and `container.gateway` when a gateway was started
+    again. A workspace whose own container ended is not judged here but by SPEC-0386 behaviour 70, which
+    knows the engine's reason. As long as a server that starts removes every workspace of the one before it
+    (SPEC-0386 behaviour 71), none is accepted after a restart, which is the stricter way. [rule 12]
 38. **Writing the secrets.** Not through the engine's archive upload: into a `tmpfs` it answers 200
     and the files never appear (measured). They are written by a program run in the container as root
     that reads them from its standard input; a value is never in its arguments or environment, which
@@ -361,9 +432,28 @@ exactly that file.
     with the plan; a difference is behaviour 31. [GEN]
 39. **Reaching a preview.** On an internal network the engine publishes no port, although it accepts
     the request (measured), and behaviour 33 takes the host's direct way too. The preview proxy
-    therefore reaches a port through the workspace's gateway, over a Unix socket in a folder only the
-    server's user can open (0700). The gateway connects only to its own workspace and only to ports
-    the server registered. The start asks for no `PortBindings`. [ADR-0025 §5–§6, GEN]
+    therefore reaches a port through the workspace's gateway. The gateway connects only to its own
+    workspace and only to ports the server registered. The start asks for no `PortBindings`.
+    [ADR-0025 §5–§6, GEN]
+    **v5.5: Over the engine, not over a socket.** A socket in a folder of the server would be a mount of the
+    gateway, which behaviour 35 forbids, and a listener anywhere would be a new open port. Instead the
+    server has the engine run one more program in the gateway's container for each connection, the image's
+    entrypoint with `gateway --within <range> --to <address> --connect <port>`, whose standard input and
+    output carry the bytes, as SPEC-0386 behaviour 58 does for the backend in the workspace. So only who may
+    use the engine's socket can reach a port, and the gateway keeps its two networks and no mount.
+    - *Which address.* Right before each connection the server reads the workspace's address from the
+      engine's answer for the private network, after network, gateway and workspace passed behaviour 35.
+      The program refuses an address outside `<range>`, the range's first and last and its own; so it is no
+      way to the gateway's outside network or to its loopback, whoever calls it.
+    - *Said first.* After the connection exists the program writes the line `connected` and only then the
+      application's bytes. A reader that gets anything else has no connection (another program as the
+      entrypoint, an application that does not listen); the reason goes to standard error, is for the
+      operator's log and never for a visitor (behaviour 21).
+    - *The end.* When the application ends the connection the program ends. When its input ends it passes
+      that on, gives the application 10 s for what is still to come, and ends; so a program the server
+      left behind does not stay.
+    - *How many.* Each connection is a program in the gateway's container and counts against the processes
+      its tunnels need. A workspace has at most 64 at once; the 65th is answered 503. [rule 12]
 40. **Said only when true.** The server's start names `workspaces.egress_allow` as not enforced
     (SPEC-0386 behaviour 10a) until behaviours 31–38 are in the product with AK-14, AK-17, AK-19 and
     AK-20 passing, AK-15, AK-17 and AK-20 on a real engine. The first version starts a workspace
@@ -371,6 +461,59 @@ exactly that file.
     contained build (36b), its Dockerfile checks (36a) and the wiring into `ferris-idea-serve`
     follow. A start's result names the private network, the gateway and the number of entries.
     [rule 12]
+
+41. **The settings (v5.7).** They stand in the operator's file (SPEC-0386), never in a project, and the start
+    summary names each of them:
+    - `workspaces.builder_image`, written like `gateway_image` (SPEC-0386 behaviour 8a): the builder of
+      behaviour 36b. Without it a project that needs a Dockerfile build is not started, and the summary
+      says so.
+    - `[previews]` with `domain` (behaviours 9 and 10), `tls_cert` and `tls_key`, a certificate for
+      `*.<domain>` and its owner-only key. All three or none: without the section no port of a workspace is
+      reachable. It needs `server.origin`, since the domain is checked against that host before the
+      server listens. The certificate is one of its own, so the IDE's key signs for no host whose pages a
+      project writes. [rule 12, GEN]
+      **v5.10:** The origin must be on port 443: a preview's host carries no port (behaviours 9, 16), so a
+      browser would reach none at another one. Any of this that does not hold ends the start with the
+      setting's name before anything listens.
+42. **One listener, two kinds of host (v5.8).** The IDE and the previews share address, port and the TLS
+    rules of SPEC-0325; no port is opened for previews.
+    - *Who gets a connection.* The name the client asks for in the TLS handshake decides, before a byte of
+      its request is read: a name with exactly one label below the preview domain gets the previews'
+      certificate and goes to the preview proxy, any other name goes to the IDE as before. A `Host` header
+      never moves a connection from one to the other: the IDE refuses a preview host with 421, and the
+      proxy serves registered preview hosts only.
+    - *How it is handed over.* The proxy gets the bytes with TLS removed over a pair of connected sockets
+      that have no name, so no other program of the machine can reach it, and the address of the other end
+      beside them.
+    - *Limits.* A connection handed over no longer counts against the IDE's places for clients that have not
+      signed in; the proxy's own limits (behaviour 21) hold. A client that takes nothing for 30 s is
+      disconnected. [rule 12, GEN]
+43. **The family `preview` (v5.11)** in the server, beside `container` (SPEC-0386 behaviour 52). Every
+    method needs the right `run`, since a preview shows what runs, and refuses a guest of the room. None
+    starts a workspace. Without `[previews]` in the operator's file nothing can be published.
+    - `preview.publish {port, visibility?}` publishes a port of the running workspace. The first version
+      knows `private` only, for the person who published it; `room` and `public` are refused. No port is
+      published by itself, whatever listens. A port has one publisher: another person gets `conflict`. A
+      workspace has at most 16. The audit log takes the record first, or nothing is published.
+    - `preview.list {}` answers `on` (whether the server has previews) and for each port `host`,
+      `visibility`, `by` (a name, never an id) and `mine`.
+    - `preview.open {port}`, for its publisher only, answers `url`, `ticket` and `seconds`: the ticket of
+      behaviour 12, which the page posts to the address and never puts into one. It is in no record.
+    - `preview.remove {port}` takes a port back. Everybody with `run` may, as they may stop the workspace.
+    - *Who counts as a person.* One signed in on this server (SPEC-0385) with a live session that may run
+      something, or the owner of the web credential. In a project with a room they must also be a member
+      whose role grants `run`, whether a session of theirs is connected or not: a removal and a lower role
+      end that person's sessions, so no session alone can tell (SPEC-0323 behaviours 16, 99), and a
+      session that is connected without being a member counts for nothing. Without a room a person signed
+      in on this server may run nothing (SPEC-0385 behaviour 29). This is asked again for every request,
+      which then gets 403, and at each look (behaviour 37), which takes the port back and closes what is
+      open. So a preview ends within 15 s of a sign-out, a removed person, a lower role or a lost passkey,
+      although its cookie would live 8 hours.
+    - *Ends with the workspace.* However a workspace ends, its ports are taken back before its
+      programs are asked to end. The next one has another id, so no old address leads into it.
+    - An application must listen on the workspace's own address, not only on its `127.0.0.1`, since the
+      gateway reaches it from outside. What the gateway says about a port that does not answer is for the
+      operator's log. [ADR-0025 §5, rule 12]
 
 ## Acceptance criteria
 - **AK-1** Unit and real network (127.0.0.1): a sandbox policy (SPEC-0347) and the self-host
@@ -417,7 +560,9 @@ exactly that file.
   `quarantine/` with their reason, 0600, and are not loaded; release needs a matching entry
   (behaviour 29).
 - **AK-13** MCP: `workspace_network_check`, `preview_host` and `plugin_allowlist` answer as
-  behaviours 3, 4, 7, 9, 10 and 27–29 say and change nothing (behaviour 30).
+  behaviours 3, 4, 7, 9, 10 and 27–29 say and change nothing (behaviour 30). **v5.12:**
+  `server_previews` shows what the server's control socket answers, sends it nothing but that question,
+  and does not ask without the `ssh` right.
 - **AK-14** Fake engine: for each step (b)–(g) of behaviour 32 that fails, and for each answer
   of behaviour 35 that differs (not internal, a gateway address, IPv6, a foreign member, a second
   network, an old engine), the start ends with its reason, no container runs, no lifecycle command
@@ -451,6 +596,19 @@ exactly that file.
   with no target at all. The workspace's engine inspection showed no `NET_RAW` or `NET_ADMIN`, and
   a raw socket in it was refused. Docker Desktop is untested; the project's CI has no access to an
   engine. The pull request carries the table from the final code.
+  **v5.13,** with the server's own program as the gateway's image, on Docker Engine 29.10.2 (Ubuntu
+  24.04, arm64); before and after each try the control reached the target, and in between the
+  workspace's own gateway answered:
+  | | root, `runc` | rootless, `runc` | root, gVisor |
+  |---|---|---|---|
+  | targets, all "unreachable" from the workspace | 12 | 9 | 12 |
+  | of these over IPv6 | 3 | none, its control reaches none | 3 |
+  | another workspace and its gateway | unreachable | unreachable | unreachable |
+  | the same targets after the gateway ended | unreachable | unreachable | unreachable |
+  | an outside name | `SERVFAIL` | `SERVFAIL` | no answer, the resolver refuses |
+  | raw socket | refused | refused | refused |
+
+  Not measured: Docker Desktop, amd64.
 - **AK-20** Real engine, v5: the measurement that behaviour 36b exists for. Without a contained
   build, a `RUN` step with `NET_RAW` on the workspace's private network reached the host over the
   bridge, although an ordinary connection (AK-15) reported the host unreachable; measured on Docker
@@ -514,25 +672,59 @@ exactly that file.
   | a step that wants more memory | fails with this reason | the same | the same |
 
   Not measured: amd64, Docker Desktop, an image near the size limit.
+  **v5.13:** the same results in all three with the server's own gateway image and kaniko 1.29.4.
 - **AK-19** Unit: the registry of every image of behaviour 36a is found and an unlisted one is
   refused with its host and the line to add; an image by digest that is present needs no pull; an
   image name that depends on a build argument is refused (behaviour 36a). **v4:** so are `ADD` from an
   address in every spelling the builder accepts and a base image with `ONBUILD`; a feature is
-  fetched from a listed registry only.
+  fetched from a listed registry only. **v5.14:** What a Dockerfile names is no part of this any more: no
+  build by the engine exists, and the builder of behaviour 36b is held by the gateway (behaviour 36a,
+  v5.3); a feature is refused (behaviour 36b). What is left and checked is the image of the workspace:
+  the host the engine asks for it, also where a name only looks like a host, the refusal with the line
+  to add, and no pull for a digest the engine has.
 - **AK-16** Real engine: ending the gateway leaves the workspace without a way out; a server restart
   accepts a sound workspace and stops one that was joined to a second network (behaviour 37).
+  **v5.5:** a gateway that ended is started again and accepted only with its old address, else the
+  workspace stops; a workspace whose gateway has other entries than the configuration is not accepted.
+  **v5.9:** Fake engine, in the server: a gateway that ended comes back and the workspace goes on; one on a
+  second network, one whose gateway has another address and one whose gateway is gone end with the reason,
+  recorded, and nothing is left.
+  **v5.13:** Real engine, in the server, on the three of AK-15: for 95 seconds the looks found nothing to
+  say; a gateway that was stopped came back within one look with its old address; a workspace joined to a
+  second network had no preview from that moment and was ended 16 to 18 seconds later, with the reason, and
+  nothing was left. **Limit:** until that look the workspace does have the other way out. Only who
+  may use the engine's socket can give it one.
 - **AK-17** Real engine: the secrets are in the container with owner, mode and size of the plan
   before the first lifecycle command and in neither the engine's inspection of the container nor of
   the program that wrote them; the workspace's user can read them and change none (behaviours 22, 38).
+  **v5.13:** Measured on the three of AK-15: owner, mode and size as planned; neither the container's
+  inspection nor the engine's record of the two programs that wrote a secret, with its event, holds the
+  value looked for. On a rootless engine the workspace's user is user 0 and can change the files.
 - **AK-18** Integration: `ferris-idea-serve` runs the preview proxy behind its TLS listener and the
-  issuer's routes; a registered port answers through the gateway's socket, an unregistered one does
+  issuer's routes; a registered port answers through the gateway's program (v5.5), an unregistered one does
   not, and the engine shows no published port (behaviours 8, 15, 24, 39).
+  **v5.11:** Fake engine, in the server: only its publisher opens a private port, with a ticket; a person
+  who is signed in no more or was removed from the project's room, a port taken back and a workspace that
+  stopped give no answer of the application (behaviour 43).
+  **v5.13:** Real engine, in the server, on the three of AK-15: a private port answers its publisher through
+  the gateway's program and nobody without a ticket; for a workspace started the same way without the
+  server the engine shows no published port. The
+  issuer's routes are not served (behaviour 24).
+  **v5.14:** Real process: with an audience the two documents answer at the IDE's address without a
+  sign-in, the key is in both the document and an owner-only file, and without an audience both paths are 404.
+- **AK-21** (v5.14) Fake engine, in the server: a workspace has a token for each audience before its first
+  lifecycle command, as a file and in no request, answer or record; the published key verifies it, and it
+  names organisation, project and workspace. After half of its life a look writes another, before that none
+  does, and none after the workspace ended. A project whose name cannot be in a token starts nothing. Unit:
+  the setting refuses a bad name, a bad audience, a ninth entry and a missing origin; a key rotates after 90
+  days and stays the old one when the new one cannot be written (behaviours 24–26). Real engine, on demand:
+  a file that is there is replaced whole, with the same owner and mode.
 
 ## Out of scope
 - Features in a contained build (behaviour 36b), and the Dockerfile checks of behaviour 36a (`FROM`,
   `COPY --from`, `ADD`-from-an-address and `ONBUILD` rules), which only a build by the engine would
   need. The `ADD` and `ONBUILD` findings are kept here for it.
-- Wiring into `ferris-idea-serve` (the `gateway` command in its image, handing over the settings,
+- Wiring into `ferris-idea-serve` (handing over the settings,
   the TLS listener, routes, the people of SPEC-0385, behaviours 37 and 39): AK-16 and AK-18 follow.
   How sessions, terminals, runs, debuggers, language servers and agents reach the inside of a started
   workspace, who may start one and when it stops is SPEC-0386 v3, behaviours 46–77.
@@ -554,6 +746,8 @@ The reference has no hosted workspaces; deviations are from common hosted develo
 - Previews are private to the owner by default and need a sign-in; public previews need a verified
   account (ADR-0045 decision 8).
 - Credentials are files with a short life, not environment variables or long-lived keys.
+- A preview is for the person who published it only; sharing one with the room or the public is refused with
+  that reason (behaviour 43), although behaviour 11 defines both and the proxy knows them.
 - New and changed plugins wait in quarantine until pinned, instead of running on install.
 
 ## Open questions

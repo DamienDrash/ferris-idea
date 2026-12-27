@@ -1,23 +1,27 @@
 //! M3.4 criterion 2 and M3.7: the editor view on a file (`ferris-idea edit`), and a measurement that
 //! types into the middle of a 100 000-line file and reports the time from each keystroke to the
-//! frame that shows it (`ferris-idea spike-editor`).
+//! frame that shows it (`ferris-idea spike-editor`). With `--driver`, the UI driver is active
+//! meanwhile: a call waits for an element that never comes, so every frame builds the semantic tree
+//! and the engine looks at it (`SPEC-0319` behaviour 41).
 
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use ferris_idea_editor::Carets;
 use ferris_idea_workbench::EditorView;
+use ferris_idea_workbench::semantics;
 use gpui::{
-    App, AppContext, Application, Bounds, Context, Entity, Keystroke, Window, WindowBounds,
-    WindowOptions, div, prelude::*, px, size,
+    App, AppContext, Bounds, Context, Entity, Keystroke, Window, WindowBounds, WindowOptions, div,
+    prelude::*, px, size,
 };
 
 fn open(
     text: String,
     path: Option<std::path::PathBuf>,
     measure: bool,
+    driver: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    Application::new().run(move |cx: &mut App| {
+    crate::no_window::run(gpui_platform::application(), move |cx: &mut App| {
         if !ferris_idea_workbench::fonts::register(cx) {
             eprintln!("warning: JetBrains Mono could not be registered; using a system font");
         }
@@ -26,16 +30,26 @@ fn open(
             .as_ref()
             .map(|p| p.display().to_string())
             .unwrap_or_else(|| "Ferris IDEA editor spike".into());
-        let opened = cx.open_window(
+        if driver {
+            // The host's frame hook, as the project window has it.
+            crate::ui_driver::install(cx);
+        }
+        let opened = cx.open_window_sync(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                ..Default::default()
+                ..ferris_idea_ui::window_defaults()
             },
             move |window, cx| {
                 ferris_idea_workbench::x11_wake::until_first_frame(window);
                 window.set_window_title(&title);
                 let editor = cx.new(|cx| EditorView::new(&text, path, cx));
-                window.focus(&editor.read(cx).focus());
+                window.focus(&editor.read(cx).focus(), cx);
+                if driver {
+                    crate::ui_driver::wait_for_nothing(
+                        ferris_idea_workbench::semantics::window_id(window),
+                        cx,
+                    );
+                }
                 cx.new(|cx| Driver::new(editor, measure, cx))
             },
         );
@@ -43,8 +57,7 @@ fn open(
             crate::no_window::failed(e, cx);
         }
         cx.activate(true);
-    });
-    crate::no_window::outcome()
+    })
 }
 
 /// Hosts the editor; in measurement mode it presses one keystroke per frame.
@@ -69,14 +82,16 @@ impl Driver {
                     .unwrap_or(0);
                 e.state.carets = Carets::new(middle);
             });
-            let parse = |s: &str| Keystroke::parse(s).expect("valid keystroke");
+            let parse = |s: &'static str| Keystroke::parse(s).expect("valid keystroke");
             for c in "let grüße = 42;".chars().cycle().take(120) {
-                let key = if c == ' ' {
-                    "space".to_owned()
-                } else {
-                    c.to_string()
+                let mut k = Keystroke {
+                    key: if c == ' ' {
+                        "space".to_owned()
+                    } else {
+                        c.to_string()
+                    },
+                    ..Default::default()
                 };
-                let mut k = parse(&key);
                 k.key_char = Some(c.to_string());
                 steps.push(k);
             }
@@ -118,6 +133,10 @@ impl Render for Driver {
                 // Give the last keystroke its frame, then report.
                 let latencies = self.editor.read(cx).latencies.clone();
                 if latencies.len() >= self.steps.len() {
+                    // The proof that the driver was active: the tree of the last frames.
+                    if let Some(tree) = semantics::tree(semantics::window_id(window)) {
+                        eprintln!("driver: tree of frame {}, {} nodes", tree.frame, tree.len());
+                    }
                     println!("{}", report(&latencies, &self.intervals, self.steps.len()));
                     cx.quit();
                 } else {
@@ -126,7 +145,12 @@ impl Render for Driver {
                 }
             }
         }
-        div().size_full().child(self.editor.clone())
+        // Nothing without a consumer of the tree.
+        semantics::begin_frame(window);
+        div()
+            .size_full()
+            .child(self.editor.clone())
+            .children(semantics::frame_end(true))
     }
 }
 
@@ -163,11 +187,11 @@ fn report(latencies: &[Duration], intervals: &[Duration], keystrokes: usize) -> 
 /// Opens `file` in the editor view.
 pub fn edit(file: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let text = std::fs::read_to_string(file)?;
-    open(text, Some(file.to_path_buf()), false)
+    open(text, Some(file.to_path_buf()), false, false)
 }
 
 /// Types into line 50 000 of `file` (or 100 000 generated Rust lines) and prints the latencies.
-pub fn measure(file: Option<&Path>) -> Result<(), Box<dyn std::error::Error>> {
+pub fn measure(file: Option<&Path>, driver: bool) -> Result<(), Box<dyn std::error::Error>> {
     let (text, path) = match file {
         Some(f) => (std::fs::read_to_string(f)?, Some(f.to_path_buf())),
         None => (
@@ -178,5 +202,5 @@ pub fn measure(file: Option<&Path>) -> Result<(), Box<dyn std::error::Error>> {
     if text.lines().count() < 50_001 {
         return Err("the measurement needs at least 50 001 lines".into());
     }
-    open(text, path, true)
+    open(text, path, true, driver)
 }

@@ -12,6 +12,11 @@ use crate::logs::rfc3339;
 
 mod workspaces;
 
+/// What ends a channel: here it calls `end`.
+pub fn end(end: impl Fn() + Send + Sync + 'static) -> crate::channel::End {
+    crate::channel::End::of(end)
+}
+
 /// A fake Docker Engine API on a Unix socket with two containers (`web` running, `db` exited)
 /// and two images. Execs run in `web`: without TTY a command prints `ran: <command>` on stdout and
 /// `note` on stderr and ends with the number after `exit` in it (else 0); with TTY the session greets
@@ -159,6 +164,7 @@ impl State {
             c.starts.push(t);
         }
         if was && (!running || restart) {
+            self.ws.end(&id, 0, false, rfc3339(t));
             self.end_logs(name);
             self.emit("container", "die", &id, name);
         }

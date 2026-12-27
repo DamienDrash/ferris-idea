@@ -193,7 +193,7 @@ impl WorkbenchView {
             None => cx.new(EditorView::field),
         };
         // The message field takes the keys, so Escape and Enter reach the bar.
-        window.focus(&message.read(cx).focus());
+        window.focus(&message.read(cx).focus(), cx);
         self.change_bar = Some(ChangeBar {
             path: path.to_path_buf(),
             editor: editor.clone(),
@@ -255,8 +255,10 @@ impl WorkbenchView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let view =
-            cx.new(|cx| crate::ChoiceView::new("Compare with branch".into(), branches.clone(), cx));
+        let view = cx.new(|cx| {
+            crate::ChoiceView::new("Compare with branch".into(), branches.clone(), cx)
+                .with_effects(&[crate::semantics::Effect::None])
+        });
         self._compare_events = Some(cx.subscribe_in(
             &view,
             window,
@@ -272,7 +274,7 @@ impl WorkbenchView {
             },
         ));
         let focus = view.read(cx).focus();
-        window.focus(&focus);
+        window.focus(&focus, cx);
         self.close_on_focus_out(super::Popup::CompareTargets, &view, &focus, window, cx);
         self.compare_targets = Some(view);
     }
@@ -344,7 +346,7 @@ impl WorkbenchView {
                     ));
                 }
                 self.change_bar = None;
-                window.focus(&editor.read(cx).focus());
+                window.focus(&editor.read(cx).focus(), cx);
             }
             "diff" => {
                 self.change_bar = None;
@@ -546,7 +548,7 @@ impl WorkbenchView {
                     log.update(cx, |l, cx| {
                         l.update_filter(|f| f.paths = vec![rel.clone()], cx)
                     });
-                    window.focus(&log.read(cx).focus());
+                    window.focus(&log.read(cx).focus(), cx);
                 }
             }
             "diff" => self.show_diff(&rel, window, cx),

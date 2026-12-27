@@ -10,7 +10,7 @@ use gpui::{Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, Window, div
 use crate::database_view::RenameTarget;
 use crate::editor_view::EditorView;
 use crate::palette::Palette;
-use crate::semantics::{Annotated, Role, Semantics};
+use crate::semantics::{Annotated, Reserved, Role, Semantics};
 use crate::table_session::TableSession;
 use crate::workbench_view::c;
 
@@ -309,6 +309,13 @@ impl Render for CopyTableDialog {
         };
         div()
             .id("copy-table-dialog")
+            .relative()
+            // Runs statements in the database: the person's (SPEC-0319 UISEC-21).
+            .semantics(crate::semantics::for_the_person(
+                "copy-table-dialog",
+                self.title(),
+                Reserved::Database,
+            ))
             .track_focus(&self.focus)
             .occlude()
             .capture_key_down(cx.listener(Self::on_key))

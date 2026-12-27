@@ -141,7 +141,7 @@ fn expand_home(path: &str) -> PathBuf {
 pub fn default_location(current: &Path) -> String {
     current
         .parent()
-        .map(|p| p.display().to_string())
+        .map(ferris_idea_core::verbatim::shown)
         .unwrap_or_default()
 }
 

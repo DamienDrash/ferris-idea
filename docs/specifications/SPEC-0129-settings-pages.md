@@ -1,6 +1,7 @@
 # SPEC-0129: Editor, Font, Build Tools, Languages and Terminal settings
 
-- **Version:** 9 · **Date:** 2026-12-23 (v9: a change writes only what it changed, behaviour 12,
+- **Version:** 11 · **Date:** 2026-12-26 (v11: the shell of an empty setting on Windows, behaviour 6, AK-14); 2026-12-23 (v10: an open window takes over a change of the file, behaviours
+  7 and 13, AK-13; v9: a change writes only what it changed, behaviour 12,
   AK-12; v8, 2026-11-16: the pages' fields take Select All and the clipboard
   actions also from the menu bar, a page taller than its area rolls, behaviour 11, OBS-0062 S6,
   S7; v7: the Font page with a list of families, fields for size and line spacing and a preview of one's own text, behaviour 10, OBS-0062 S4; v6: the Font page's controls in the semantic tree, behaviour 9; AK-9, the steps of hand tests 56 and 76 that needed a real window, in a window test; v5: the outline with Appearance & Behavior and Advanced Settings, SPEC-0337; v4: the font size by action, behaviour 8, AK-6 to AK-8;
@@ -56,12 +57,14 @@ next start.
    installed, marked when the project needs it). **Languages & Frameworks** lists per language the
    server used or what to install. Both are read when shown. [GEN]
 6. **Terminal:** the shell path; empty means `$SHELL`. Enter applies it; new terminals start it.
+   (v11) On Windows empty means the shell of SPEC-0318 behaviour 17a (PowerShell 7, Windows PowerShell,
+   `cmd.exe`), `$SHELL` is not read, and the page names the program.
    Typing in the field stays in the field. (v2) Enter, Escape and Tab reach the dialog before the
    field: Enter applies without adding a line, Escape and Tab leave the field (a second Escape
    closes the dialog); the same holds for the protected branches and AI fields. [GEN]
 7. **MCP:** `ide_settings` reads the settings and their file; `set_ide_settings` changes them
-   (`dry_run` default true; clamped like the dialog); open windows read the file at their next
-   start. [ADR-0008]
+   (`dry_run` default true; clamped like the dialog); open windows take the change over as
+   behaviour 13 says (v10; until v9 at their next start). [ADR-0008]
 
 8. **Font size by action (v4):** `EditorIncreaseFontSizeGlobal` (⌃⇧. / Alt+Shift+.) and
    `EditorDecreaseFontSizeGlobal` (⌃⇧, / Alt+Shift+,) make the editor font size of behaviour 2 one
@@ -135,6 +138,36 @@ next start.
     Until v8 every writer wrote all settings as it had read them, a window those of its start.
     [GEN]
 
+13. **An open window takes over a change of the file (v10).** Within a second after `settings.toml`
+    was changed by hand, by an MCP tool or by another process, and at once when a change of its
+    own is saved, a running Ferris IDEA takes over the values that changed; what is in effect
+    here and could not be saved stays. The change holds in every window of the process, the
+    Welcome window included, and the status bar names the keys ("Taken over from settings.toml:
+    editor.font_size"). A change made in another window of the same process is in effect
+    everywhere already and is not announced.
+    - **What lowers security is never taken over.** A running window keeps its value when the
+      file would: switch on `ai.enabled`, `ai.inline_completion`, `mcp.http`,
+      `ui.driver.external`, `vcs.allow_force_push`, the classical key exchange for Azure DevOps or
+      the user's own ProxyCommand; name another `ai.endpoint`, `ai.completion_endpoint`,
+      `ai.subscription` or `database.report_url`; answer the question of the Claude plan
+      (`ai.claude_plan_confirmed`); let keys approve agents' requests; or take a branch out of
+      `vcs.protected_branches` (one added is protected at once). The status bar says which key
+      was not taken over and that it counts once the person sets it in Settings, or from the next
+      start on, when the file is read as a whole as before. The file is not changed by this.
+      The other direction, towards more security, is taken over at once: `mcp.http = false` in
+      the file closes the port of the running window.
+    - **An open Settings dialog** shows the new values and the same sentence. A text field shows
+      the new value unless its text differs from the old one: what the person is typing stays.
+      The draft of Sessions and agents keeps its own changes and takes the others. "Revert
+      changes" goes back to the values of the opening with the change from outside in them.
+    - **A file that cannot be read** changes nothing: the settings in effect stay, and the status
+      bar says what is wrong, where, and that no change is saved until it is repaired (behaviour
+      12), also when the program started with such a file and therefore uses the defaults. A
+      missing or empty file is one somebody is just writing: nothing happens.
+    - **After an import** (SPEC-0303 behaviour 12) the imported values count at once, those of
+      Version Control included, since the preview showed them and the person confirmed. [GEN, rule
+      12 of CLAUDE.md]
+
 ## Acceptance criteria
 - **AK-1** Reading, saving and clamping; saving's edits including the caret line and CRLF
   (`ide_settings::tests`); page search (`settings_model::tests`).
@@ -190,11 +223,24 @@ next start.
   and no value taken away; a file with a TOML error, of another kind or of a newer format is
   unchanged after a refused save that names file and place; forty changes by eight writers at
   once are all in the file. In windows of the test harness
-  (`crates/workbench/tests/it/settings_changed_elsewhere.rs`): a key added by hand and a change by
+  (`crates/workbench/tests/settings_changed_elsewhere.rs`): a key added by hand and a change by
   an agent while Settings is open are still in the file after a switch in the dialog and after a
   zoom without it; two project windows with Settings open keep each other's changes; a file with a
   typing error is not overwritten and the status bar says so; a change that could not be saved is
   saved with the next one.
+
+- **AK-13 (v10)** `settings_outside::tests` (core): each value that lowers security is held back
+  and named, all of them at once and no other; the other direction is taken over; a branch added
+  while another is taken out leaves both protected. In windows of the test harness
+  (`settings_changed_elsewhere`): a font size and a Claude program written by hand are in effect
+  in both windows within a second and named in the status bar; `mcp.http` and
+  `ui.driver.external` switched on in the file stay off in the settings in effect, are named, and
+  are switched off when the file says so; the dialog open meanwhile shows the new shell, keeps
+  half-typed protected branches, and "Revert changes" leaves the outside change; a file broken by
+  hand is reported and changes nothing.
+
+- **AK-14 (v11)** `host_shell::tests::a_window_terminal_starts_a_shell_of_the_system`: the shells of
+  Windows without `$SHELL`, and elsewhere the setting or the system's default as before.
 
 ## Out of scope
 Font family choice, ligatures, the console font, code style, soft wraps, whitespace display, project

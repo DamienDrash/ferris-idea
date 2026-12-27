@@ -40,7 +40,7 @@ fn failed(e: &IdentityError) -> ExitCode {
 
 /// The identity of `state` for its owner; anyone else, root included, is refused before anything
 /// of it is read.
-fn open(state: &Path, allow_key_file: bool) -> Result<Arc<Identity>, ExitCode> {
+pub(crate) fn open(state: &Path, allow_key_file: bool) -> Result<Arc<Identity>, ExitCode> {
     provider::check_owner(state).map_err(|e| failed(&e))?;
     identity::open(state, allow_key_file).map_err(|e| identity::refusal(&e))
 }

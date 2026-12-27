@@ -6,6 +6,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
@@ -21,6 +22,10 @@ use crate::hello::{
 use crate::ot::Op;
 use crate::rpc::{ErrorCode, Message, RpcError};
 use crate::transport::{CancelToken, Credits, Outbox, Priority, Stop, Transport};
+
+mod mirrored;
+
+pub use mirrored::Proposed;
 
 /// What a session may do (`ADR-0025` §4). An SSH session has all of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -76,6 +81,9 @@ impl Right {
     }
 }
 
+/// What still answers while a project is held back ([`Backend::hold_back`]): neither reads the project.
+pub const WHILE_HELD: [&str; 2] = ["workspace.list", "container.status"];
+
 /// The right a built-in method needs (`SPEC-0317` v2 detail 8).
 pub fn right_for(method: &str) -> Option<Right> {
     match method {
@@ -102,7 +110,9 @@ pub(crate) const SIGNED_IN: &str = "person:";
 
 /// What a signed-in person needs for the rights of the step-up (`SPEC-0385` behaviours 24, 29).
 pub(crate) const NEEDS_PASSKEY: &str = "this needs all of: a sign-in with a passkey in the last 12 \
-     hours, a role in the project's room that allows it, and the server's --wss-rights";
+     hours, a role in the project's room that allows it (Runner is given to one sign-in and ends \
+     with it; an admin allows commands for each sign-in with their passkey), and the server's \
+     --wss-rights";
 
 /// Whether `method` belongs to the reserved `ui` family.
 pub fn is_ui_method(method: &str) -> bool {
@@ -135,6 +145,8 @@ fn audited_for_device(method: &str) -> bool {
 
 /// How long `doc.edit` of one document and session stays out of the log after a line.
 const EDIT_AUDIT_EVERY: Duration = Duration::from_secs(10);
+/// How long the end of a connection waits for its last answer to be written after `session.bye`.
+const BYE_WRITTEN: Duration = Duration::from_secs(5);
 /// Notices the backend keeps (`SPEC-0324` behaviour 13).
 const NOTICES: usize = 200;
 
@@ -158,6 +170,8 @@ pub struct BackendConfig {
     /// The server's sealed audit log (`SPEC-0385` behaviour 52): when set, every audit line goes
     /// there and none to `remote/audit.jsonl`; a device's own audit folder keeps its lines too.
     pub audit: Option<std::sync::Arc<dyn crate::audit_sink::AuditSink>>,
+    /// Keeps the files of the project's room (`SPEC-0323` v25 behaviour 27); `None`: plain files.
+    pub rooms: Option<Arc<dyn crate::room::keep::RoomKeeper>>,
     /// Folder of reattach sockets (`None`: no socket, e.g. in process).
     pub run_dir: Option<PathBuf>,
     /// The peer as written to the audit log (`ssh:<user>@<window host>`).
@@ -168,6 +182,9 @@ pub struct BackendConfig {
     pub ring: (usize, usize),
     /// File watching interval (coalescing window, 100 ms).
     pub watch_interval: Duration,
+    /// The watcher rests at least this many times as long as its last look took, so a large folder
+    /// does not keep a processor busy (0: only [`BackendConfig::watch_interval`]).
+    pub watch_rest: u32,
     /// The workspace's id within a workspace set (`SPEC-0364` behaviour 2): answered in
     /// `session.hello` and written to the audit log; `None` outside a set.
     pub workspace: Option<String>,
@@ -188,11 +205,13 @@ impl Default for BackendConfig {
             idle_timeout: Duration::from_secs(45),
             state_dir: None,
             audit: None,
+            rooms: None,
             run_dir: None,
             peer: "local".into(),
             registry: DocumentRegistry::default(),
             ring: (crate::events::RING_ENTRIES, crate::events::RING_BYTES),
             watch_interval: Duration::from_millis(100),
+            watch_rest: 0,
             workspace: None,
             window_ui: false,
         }
@@ -207,6 +226,63 @@ pub struct Peer {
     pub name: String,
     /// The device's rights.
     pub rights: Vec<Right>,
+}
+
+/// The sign-in a connection came with (`SPEC-0323` v26 behaviour 102): one session of a person signed
+/// in on the server, not their account. Its `id` is what the server keeps of the session, never the
+/// cookie, and is not shown or logged.
+#[derive(Clone)]
+pub struct SignIn {
+    id: Arc<str>,
+    live: Arc<dyn Fn() -> bool + Send + Sync>,
+    release: Option<Arc<dyn SignInRelease>>,
+}
+
+/// Checks a passkey of the person of one sign-in, so that an admin may run commands in it (`SPEC-0323`
+/// v27 behaviour 104). Both are called without a lock of the room.
+pub trait SignInRelease: Send + Sync {
+    /// The options for the browser, bound to this sign-in and `room`.
+    fn challenge(&self, room: &str) -> Result<Value, RpcError>;
+    /// Checks and uses up the browser's `answer` to them; the name of the passkey for the audit log.
+    fn check(&self, room: &str, answer: &Value) -> Result<String, RpcError>;
+}
+
+impl SignIn {
+    /// The sign-in `id`; `live` answers whether it still holds and must not call the backend.
+    pub fn new(id: &str, live: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+        Self {
+            id: id.into(),
+            live: Arc::new(live),
+            release: None,
+        }
+    }
+
+    /// The sign-in with `release` to check its person's passkey.
+    pub fn with_release(mut self, release: Arc<dyn SignInRelease>) -> Self {
+        self.release = Some(release);
+        self
+    }
+
+    pub(crate) fn release(&self) -> Option<Arc<dyn SignInRelease>> {
+        self.release.clone()
+    }
+
+    /// Whether it still holds.
+    pub fn live(&self) -> bool {
+        (self.live)()
+    }
+}
+
+impl PartialEq for SignIn {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+
+impl std::fmt::Debug for SignIn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SignIn")
+    }
 }
 
 /// What a registered handler gets.
@@ -304,6 +380,8 @@ struct Session {
     rights: Vec<Right>,
     /// The paired device of this session; `None` for the user themself.
     peer: Option<String>,
+    /// The sign-in that opened it, for a person signed in on the server.
+    sign_in: Option<SignIn>,
     events: EventLog,
     link: Option<Link>,
     detached: Option<Instant>,
@@ -311,8 +389,9 @@ struct Session {
     watch: Option<Vec<String>>,
     socket: Option<(PathBuf, Arc<AtomicBool>)>,
     on_end: Vec<Box<dyn FnOnce() + Send>>,
-    /// The most a room's role leaves this session (`SPEC-0323` behaviours 13 and 14); `None`
-    /// outside a room. The device's rights, read again, never go beyond it.
+    on_narrow: Vec<Arc<dyn Fn() + Send + Sync>>,
+    /// The most the session may hold until it ends, once its role in a room narrowed it
+    /// (`SPEC-0323` behaviour 14).
     limit: Option<Vec<Right>>,
 }
 
@@ -349,15 +428,33 @@ impl State {
     }
 }
 
+/// The thread that waits for the next end of a session. It sleeps in between (`SPEC-0386` behaviour 69)
+/// and is woken when the backend goes, to go too.
+struct Reaper(std::thread::Thread);
+
+impl Drop for Reaper {
+    fn drop(&mut self) {
+        self.0.unpark();
+    }
+}
+
 struct Shared {
     config: BackendConfig,
     state: Mutex<State>,
     idle: Condvar,
+    /// Ends the sessions nobody came back to; woken when one loses its connection.
+    reaper: std::sync::OnceLock<Reaper>,
     handlers: Mutex<HashMap<String, Registered>>,
     families: Mutex<BTreeSet<String>>,
     /// The only bound methods that answer, and why the others do not ([`Backend::allow_only`]).
     only: std::sync::OnceLock<(&'static [&'static str], &'static str)>,
+    /// What a repository's settings name as its own ([`Backend::guard_git`]).
+    git_places: std::sync::OnceLock<crate::gitfiles::Places>,
+    /// Why nothing of the project is served yet ([`Backend::hold_back`]).
+    held_back: Mutex<Option<String>>,
     next_stream: AtomicU32,
+    inputs_seen: std::sync::atomic::AtomicU64,
+    retired: std::sync::atomic::AtomicBool,
     inputs: Mutex<HashMap<u32, (String, StreamSink)>>,
     room: std::sync::OnceLock<Arc<dyn RoomLink>>,
     /// The last audit line of `doc.edit` per session and document (`SPEC-0324` behaviour 10).
@@ -367,19 +464,36 @@ struct Shared {
     next_notice: std::sync::atomic::AtomicU64,
     /// Called with every batch of the workspace watcher (`SPEC-0042` v11 behaviour 20).
     disk_listeners: Mutex<Vec<DiskListener>>,
+    /// Called when the project's room has ended ([`Backend::on_room_end`]).
+    room_end: Mutex<Vec<Box<dyn Fn() + Send + Sync>>>,
     /// Where the lines of device sessions go when they differ from the state folder: the window's
     /// backend writes them to the log `serve --pair` keeps (`SPEC-0376` behaviour 4).
     device_audit: Mutex<Option<PathBuf>>,
+    /// The documents this backend takes from its server (`SPEC-0386` behaviour 65).
+    mirrored: mirrored::Inside,
 }
 
 /// Gets the workspace root and the changes of one watcher batch.
 pub type DiskListener = Box<dyn Fn(&Path, &[ferris_idea_core::FileChange]) + Send + Sync>;
 
+/// What an opened room hands the document store: who hears every change, and the room's files.
+pub type OpenRoom = (
+    crate::docs::StoreSink,
+    Arc<dyn crate::room::keep::RoomFiles>,
+);
+
 /// What a project room adds to a backend (`SPEC-0323`).
 pub trait RoomLink: Send + Sync {
-    /// A workspace opened; the sink and blob folder when that project already has a room. Called
-    /// with the backend's state locked.
-    fn workspace(&self, root: &Path) -> Option<(crate::docs::StoreSink, PathBuf)>;
+    /// A workspace opened; the sink and the room's files when that project already has a room, and
+    /// an error when it has one that cannot be opened (`SPEC-0323` v25 behaviour 103). Called with
+    /// the backend's state locked.
+    fn open_room(&self, _root: &Path) -> Result<Option<OpenRoom>, RpcError> {
+        Ok(None)
+    }
+    /// What [`RoomLink::open_room`] was before v25; nothing asks it any more.
+    fn workspace(&self, _root: &Path) -> Option<(crate::docs::StoreSink, PathBuf)> {
+        None
+    }
     /// Whether the opened workspace has a room now.
     fn exists(&self) -> bool;
     /// Decides whether `session` may call `method` while a room exists; joins a known member.
@@ -390,6 +504,9 @@ pub trait RoomLink: Send + Sync {
         peer: &str,
         method: &str,
     ) -> Result<(), RpcError>;
+    /// The session `sid` says goodbye: it is out of the room when this returns (`SPEC-0323` v26
+    /// behaviour 10). Called with the backend's state locked.
+    fn left(&self, _sid: &str) {}
     /// A new undo group.
     fn next_group(&self) -> u64;
     /// Whether `link` is an anonymous link of the room of `root` that works now (`SPEC-0325`
@@ -404,6 +521,10 @@ pub trait RoomLink: Send + Sync {
     /// is not in it (`SPEC-0323` v11 behaviours 68–71).
     fn seat(&self, _sid: &str) -> Option<RoomSeat> {
         None
+    }
+    /// Whether `person` is a member of the room who may use `right`, in it now or not.
+    fn member_may(&self, _person: &str, _right: Right) -> bool {
+        false
     }
     /// Runs `act` while the session `sid` is a member of the room whose role grants `right`, and
     /// says whether it ran. No change of roles and no removal comes between the check and `act`,
@@ -448,13 +569,14 @@ fn now_ms() -> u64 {
         .map_or(0, |d| d.as_millis() as u64)
 }
 
-fn log(line: &str) {
+pub(crate) fn log(line: &str) {
     // Standard error only: on stdio, standard output carries nothing but frames.
     eprintln!("ferris-idea serve: {line}");
 }
 
 struct ConnectionLink {
     peer: Option<Peer>,
+    sign_in: Option<SignIn>,
     out: Arc<Outbox>,
     credits: Arc<Credits>,
     closer: Arc<dyn Fn() + Send + Sync>,
@@ -467,28 +589,37 @@ impl Backend {
             config,
             state: Mutex::new(State::default()),
             idle: Condvar::new(),
+            reaper: std::sync::OnceLock::new(),
             handlers: Mutex::new(HashMap::new()),
             families: Mutex::new(BTreeSet::new()),
             only: std::sync::OnceLock::new(),
+            git_places: std::sync::OnceLock::new(),
+            held_back: Mutex::default(),
             next_stream: AtomicU32::new(2),
+            inputs_seen: std::sync::atomic::AtomicU64::new(0),
+            retired: std::sync::atomic::AtomicBool::new(false),
             inputs: Mutex::new(HashMap::new()),
             room: std::sync::OnceLock::new(),
             edit_audit: Mutex::new(HashMap::new()),
             notices: Mutex::new(std::collections::VecDeque::new()),
             next_notice: std::sync::atomic::AtomicU64::new(1),
             disk_listeners: Mutex::default(),
+            room_end: Mutex::default(),
             device_audit: Mutex::default(),
+            mirrored: mirrored::Inside::default(),
         });
         let weak: Weak<Shared> = Arc::downgrade(&shared);
-        std::thread::spawn(move || {
-            loop {
-                std::thread::sleep(Duration::from_millis(200));
-                let Some(shared) = weak.upgrade() else {
-                    break;
-                };
-                Backend(shared).reap();
+        let reaper = std::thread::spawn(move || {
+            while let Some(shared) = weak.upgrade() {
+                // Alone, so that nothing holds the backend while this sleeps.
+                let left = Self(shared).reap();
+                match left {
+                    Some(left) => std::thread::park_timeout(left),
+                    None => std::thread::park(),
+                }
             }
         });
+        let _ = shared.reaper.set(Reaper(reaper.thread().clone()));
         Self(shared)
     }
 
@@ -502,9 +633,38 @@ impl Backend {
     }
 
     /// Puts the open workspace into room mode.
-    pub fn enter_room(&self, sink: crate::docs::StoreSink, blobs: PathBuf) {
+    pub fn enter_room(&self, (sink, files): OpenRoom) {
         if let Some(ws) = self.state().ws.as_mut() {
-            ws.store.enter_room(sink, blobs);
+            ws.store.enter_room(sink, files);
+        }
+    }
+
+    /// Takes the open workspace out of room mode (`SPEC-0323` behaviour 112).
+    pub(crate) fn leave_room(&self) {
+        if let Some(ws) = self.state().ws.as_mut() {
+            ws.store.leave_room();
+        }
+        let ends = (self.0.room_end.lock()).unwrap_or_else(|e| e.into_inner());
+        ends.iter().for_each(|end| end());
+    }
+
+    /// Calls `end` whenever the project's room has ended, so that what was shared in it is not
+    /// shared in the next one (`SPEC-0323` behaviour 112).
+    pub fn on_room_end(&self, end: Box<dyn Fn() + Send + Sync>) {
+        (self.0.room_end.lock())
+            .unwrap_or_else(|e| e.into_inner())
+            .push(end);
+    }
+
+    /// Ends every session but those of the backend's own peer, with `why` in the log.
+    pub(crate) fn end_other_sessions(&self, why: &str) {
+        let mut st = self.state();
+        let others: Vec<String> = (st.sessions.iter())
+            .filter(|(_, s)| s.peer.as_ref().is_some_and(|p| *p != self.0.config.peer))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in others {
+            self.end_session(&mut st, &id, why);
         }
     }
 
@@ -515,6 +675,14 @@ impl Backend {
             .get(sid)
             .and_then(|s| s.peer.clone())
             .unwrap_or_else(|| self.0.config.peer.clone())
+    }
+
+    /// The sign-in that opened the session, for a person signed in on the server.
+    pub(crate) fn session_sign_in(&self, sid: &str) -> Option<SignIn> {
+        self.state()
+            .sessions
+            .get(sid)
+            .and_then(|s| s.sign_in.clone())
     }
 
     /// The session's rights now.
@@ -530,7 +698,7 @@ impl Backend {
     }
 
     /// Whether the opened workspace has a project room now. Never called with the state locked.
-    fn has_room(&self) -> bool {
+    pub fn has_room(&self) -> bool {
         self.0.room.get().is_some_and(|r| r.exists())
     }
 
@@ -543,12 +711,18 @@ impl Backend {
         rights
     }
 
-    /// Reduces the session's rights to those in `rights` (`SPEC-0323` behaviour 14).
+    /// Reduces the session's rights to those in `rights` (`SPEC-0323` behaviour 14). What was asked
+    /// to follow by [`SessionHandle::on_narrow`] has followed when it returns.
     pub fn narrow_session(&self, sid: &str, rights: &[Right]) {
-        if let Some(s) = self.state().sessions.get_mut(sid) {
-            s.rights.retain(|r| rights.contains(r));
-            s.limit = Some(s.rights.clone());
-        }
+        let hooks = match self.state().sessions.get_mut(sid) {
+            Some(s) => {
+                s.rights.retain(|r| rights.contains(r));
+                s.limit = Some(s.rights.clone());
+                s.on_narrow.clone()
+            }
+            None => return,
+        };
+        hooks.iter().for_each(|h| h());
     }
 
     /// Ends one session at once (`SPEC-0323` behaviour 16).
@@ -570,7 +744,15 @@ impl Backend {
         group: u64,
         changes: &[crate::docs::SetChange],
     ) -> Result<Value, RpcError> {
-        let mut st = self.state();
+        Self::apply_set_in(&mut self.state(), author, group, changes)
+    }
+
+    fn apply_set_in(
+        st: &mut State,
+        author: &str,
+        group: u64,
+        changes: &[crate::docs::SetChange],
+    ) -> Result<Value, RpcError> {
         let ws = st
             .ws
             .as_mut()
@@ -690,6 +872,33 @@ impl Backend {
         }
     }
 
+    /// Applies edits the host carries out for the person of `client` (a refactoring, a quick fix) as
+    /// one change set of theirs: `edits` makes the operations of each document from its text now
+    /// (`SPEC-0323` v26 behaviour 4). Answers the change's group, by which `room.undo` takes back
+    /// exactly this one (v29 behaviour 115); `None` without a room.
+    pub fn apply_for_person(
+        &self,
+        client: &str,
+        docs: &[String],
+        edits: impl Fn(usize, &str) -> Result<Vec<Op>, RpcError>,
+    ) -> Result<Option<u64>, RpcError> {
+        let Some(room) = self.0.room.get().filter(|_| self.in_room()) else {
+            return Ok(None);
+        };
+        let mut set = Vec::with_capacity(docs.len());
+        for (i, doc) in docs.iter().enumerate() {
+            let info = self.open_for_room(doc)?;
+            set.push(crate::docs::SetChange::Edit {
+                ops: edits(i, &info.text)?,
+                path: info.doc,
+                base: Some(info.revision),
+            });
+        }
+        let group = room.next_group();
+        self.apply_room_set(client, group, &set)?;
+        Ok(Some(group))
+    }
+
     fn in_room(&self) -> bool {
         self.state().ws.as_ref().is_some_and(|w| w.store.in_room())
     }
@@ -765,6 +974,62 @@ impl Backend {
         self.0.only.get().is_some()
     }
 
+    /// Who may not run a program cannot change what `places` answers either, beside every `.git`
+    /// (`SPEC-0386` v3.18 behaviour 63).
+    pub fn guard_git(&self, places: crate::gitfiles::Places) {
+        let _ = self.0.git_places.set(places);
+    }
+
+    /// Refuses `changes` that reach Git's own files when `rights` run no program, or nobody runs one
+    /// here ([`Backend::allow_only`]): whoever later uses Git in the folder would run what they name.
+    pub(crate) fn may_change(
+        &self,
+        rights: &[Right],
+        changes: &[crate::docs::SetChange],
+    ) -> Result<(), RpcError> {
+        if !self.is_limited() && crate::gitfiles::RUNS.iter().any(|r| rights.contains(r)) {
+            return Ok(());
+        }
+        let Some(root) = self.root() else {
+            return Ok(());
+        };
+        crate::gitfiles::check_set(&root, changes, self.0.git_places.get())
+    }
+
+    /// [`Self::may_change`] for a request that names what it changes itself.
+    fn may_change_by(&self, rights: &[Right], method: &str, p: &Value) -> Result<(), RpcError> {
+        use crate::docs::SetChange;
+        let named = |key: &str| p[key].as_str().unwrap_or_default().to_owned();
+        let change = match method {
+            "doc.edit" => SetChange::Edit {
+                path: named("doc"),
+                base: None,
+                ops: Vec::new(),
+            },
+            "fs.write" | "fs.create" => SetChange::Create {
+                path: named("path"),
+                dir: false,
+                text: None,
+                blob: None,
+            },
+            "fs.rename" => SetChange::Rename {
+                from: named("from"),
+                to: named("to"),
+            },
+            "fs.delete" => SetChange::Delete {
+                path: named("path"),
+            },
+            _ => return Ok(()),
+        };
+        self.may_change(rights, &[change])
+    }
+
+    /// From now on every request but those of the session itself and [`WHILE_HELD`] is `unavailable`
+    /// with `why`; `None` serves the project again (`SPEC-0386` behaviour 71).
+    pub fn hold_back(&self, why: Option<String>) {
+        *self.0.held_back.lock().unwrap_or_else(|e| e.into_inner()) = why;
+    }
+
     /// `handler`, or the refusal of [`Backend::allow_only`] in its place.
     fn allowed(&self, method: &str, handler: Handler) -> Handler {
         match self.0.only.get() {
@@ -821,6 +1086,28 @@ impl Backend {
             .filter(|p| p.starts_with(prefix))
             .collect();
         peers.into_iter().collect()
+    }
+
+    /// Whether `person`, a peer without its name, may use `right` here now, connected or not. In a
+    /// project with a room only a member whose role grants it (`SPEC-0323` behaviours 16, 99); without
+    /// one a signed-in person only looks (`SPEC-0385` behaviour 29). Nor may anybody whose connected
+    /// sessions have all lost the right.
+    pub fn person_may(&self, person: &str, right: Right) -> bool {
+        let placed = match self.0.room.get().filter(|r| r.exists()) {
+            Some(room) => room.member_may(person, right),
+            None => right == Right::View || !person.starts_with(SIGNED_IN),
+        };
+        let own = |p: &str| {
+            p.strip_prefix(person)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(':'))
+        };
+        let state = self.state();
+        let live = state.sessions.values().filter(|s| s.link.is_some());
+        let mut held = live
+            .filter(|s| s.peer.as_deref().is_some_and(own))
+            .map(|s| s.rights.contains(&right))
+            .peekable();
+        placed && (held.peek().is_none() || held.any(|has| has))
     }
 
     /// Whether session `id` exists and is connected.
@@ -922,6 +1209,12 @@ impl Backend {
         self.audit(method, target, outcome);
     }
 
+    /// The same for something done to a device or a guest, such as letting one in: the line goes to the
+    /// log of the devices' own lines ([`Self::device_audit_file`], `SPEC-0323` behaviour 109).
+    pub fn device_event(&self, method: &str, target: Option<&str>, outcome: &str) {
+        self.audit_to(self.device_audit_dir(), None, method, target, outcome, None);
+    }
+
     /// Ends every session whose device name starts with `prefix` at once (revocation,
     /// `SPEC-0321` behaviour 19); nothing waits for a reattachment.
     pub fn end_sessions_of(&self, prefix: &str) {
@@ -953,8 +1246,8 @@ impl Backend {
 
     /// Gives the live sessions of a device new rights (`SPEC-0324` behaviour 8). A session that
     /// loses a right ends, so that no open stream keeps it; one that only gains rights keeps
-    /// running and is told. What a room's role took stays taken until the session ends
-    /// (`SPEC-0323` behaviours 13 and 14). Answers whether any session ended.
+    /// running and is told, but never holds more than its role in a room left it (`SPEC-0323`
+    /// behaviours 13, 14). Answers whether any session ended.
     pub fn set_rights_of(&self, prefix: &str, rights: &[Right]) -> bool {
         let mut st = self.state();
         let peers: Vec<(String, bool, Vec<Right>)> = st
@@ -1021,6 +1314,11 @@ impl Backend {
         }
     }
 
+    /// The one folder this backend serves, when it was given one.
+    pub fn served_folder(&self) -> Option<PathBuf> {
+        self.0.config.folder.clone()
+    }
+
     /// The workspace's root, once a session opened it.
     pub fn root(&self) -> Option<PathBuf> {
         self.state().ws.as_ref().map(|w| w.root.clone())
@@ -1048,6 +1346,10 @@ impl Backend {
     pub fn open_with(&self, doc: &str, rights: &[Right]) -> bool {
         let sessions: Vec<String> = {
             let st = self.state();
+            // In a workspace the server says it: nobody has the document open here.
+            if let Some(programs) = st.ws.as_ref().and_then(|w| w.store.mirrored(doc)) {
+                return programs;
+            }
             let clients = st.ws.as_ref().map(|w| w.store.clients(doc));
             clients
                 .unwrap_or_default()
@@ -1064,6 +1366,19 @@ impl Backend {
     /// Sends `method` to every session that has `doc` open (bulk priority: diagnostics).
     pub fn notify_doc(&self, doc: &str, method: &str, params: Value) {
         let mut st = self.state();
+        // In a workspace nobody has it open: the server passes it to those who have it open there.
+        if st
+            .ws
+            .as_ref()
+            .is_some_and(|w| w.store.mirrored(doc).is_some())
+        {
+            let of = |s: &Session| s.rights.contains(&Right::View);
+            let all = st.sessions.iter().filter(|(_, s)| of(s));
+            for sid in all.map(|(sid, _)| sid.clone()).collect::<Vec<_>>() {
+                st.notify(&sid, method, params.clone(), Priority::Bulk);
+            }
+            return;
+        }
         let clients = st
             .ws
             .as_ref()
@@ -1091,6 +1406,32 @@ impl Backend {
         }
     }
 
+    /// Whether [`Backend::retire`] was called: its folder is served no more.
+    pub fn is_retired(&self) -> bool {
+        self.0.retired.load(Ordering::Relaxed)
+    }
+
+    /// Sends `method` to every session with what `params` makes of its rights now; nothing where that
+    /// is `None`, and never to a guest of the room.
+    pub fn notify_by_rights(&self, method: &str, params: impl Fn(&[Right]) -> Option<Value>) {
+        // Asked before the state lock is taken.
+        let room = self.0.room.get();
+        let guests = room.map(|r| r.guest_sessions()).unwrap_or_default();
+        let ids: Vec<String> = self.state().sessions.keys().cloned().collect();
+        for sid in ids.iter().filter(|sid| !guests.contains(sid)) {
+            if let Some(params) = params(&self.session_rights(sid)) {
+                self.state()
+                    .notify(sid, method, params, Priority::Interactive);
+            }
+        }
+    }
+
+    /// How many allowed requests needed the right `edit` so far, which people send by typing: the
+    /// input that a backend without programs of its own takes (`SPEC-0386` behaviour 69).
+    pub fn inputs(&self) -> u64 {
+        self.0.inputs_seen.load(Ordering::Relaxed)
+    }
+
     /// Ends every session with `why` and lets go of the folder: its documents and its file
     /// watcher (a workspace removed from its set, `SPEC-0364` v2 behaviour 21).
     pub fn retire(&self, why: &str) {
@@ -1100,6 +1441,7 @@ impl Backend {
             self.end_session(&mut st, &id, why);
         }
         st.ws = None;
+        self.0.retired.store(true, Ordering::Relaxed);
     }
 
     /// Sends `method` to every session; `port.*` not to a room's guests, since ports name the
@@ -1203,6 +1545,29 @@ impl Backend {
         self.audit_line(peer, method, path, outcome, None);
     }
 
+    /// Before a request that needs more than `view` and goes to the server's log runs: its record, without
+    /// which it does not run (`SPEC-0386` v3.18 behaviour 73). A plain log has only the line after it.
+    fn asked(
+        &self,
+        peer: Option<&str>,
+        method: &str,
+        need: Option<Right>,
+        path: Option<&str>,
+    ) -> Result<(), RpcError> {
+        if self.0.config.audit.is_none()
+            || matches!(need, None | Some(Right::View))
+            || self.audit_line(peer, method, path, "asked", None)
+        {
+            return Ok(());
+        }
+        Err(RpcError::new(
+            ErrorCode::Unavailable,
+            format!("{method} did not run: the server's audit log takes no record"),
+        )
+        .hint("the server's operator finds the reason in its output"))
+    }
+
+    /// Whether the server's log, if there is one, took the line.
     fn audit_line(
         &self,
         peer: Option<&str>,
@@ -1210,10 +1575,29 @@ impl Backend {
         path: Option<&str>,
         outcome: &str,
         capability: Option<&str>,
-    ) {
-        let device = peer.is_some_and(|p| p.starts_with("device:"));
+    ) -> bool {
+        let dir = if peer.is_some_and(|p| p.starts_with("device:")) {
+            self.device_audit_dir()
+        } else {
+            self.0.config.state_dir.clone()
+        };
+        self.audit_to(dir, peer, method, path, outcome, capability)
+    }
+
+    /// Writes a line to the server's sealed log, when it has one, and to the one in `dir`; a line that
+    /// no device wrote is only in the sealed one then. False when the sealed log did not take it.
+    fn audit_to(
+        &self,
+        dir: Option<PathBuf>,
+        peer: Option<&str>,
+        method: &str,
+        path: Option<&str>,
+        outcome: &str,
+        capability: Option<&str>,
+    ) -> bool {
+        let mut taken = true;
         if let Some(sink) = &self.0.config.audit {
-            sink.record(&crate::audit_sink::AuditLine {
+            taken = sink.record(&crate::audit_sink::AuditLine {
                 peer: peer.unwrap_or(&self.0.config.peer),
                 method,
                 path,
@@ -1221,17 +1605,12 @@ impl Backend {
                 workspace: self.0.config.workspace.as_deref(),
                 capability,
             });
-            if !device {
-                return;
+            if !peer.is_some_and(|p| p.starts_with("device:")) {
+                return taken;
             }
         }
-        let dir = if device {
-            self.device_audit_dir()
-        } else {
-            self.0.config.state_dir.clone()
-        };
         let Some(dir) = dir else {
-            return;
+            return taken;
         };
         let remote = dir.join("remote");
         if crate::reattach::private_dir(&dir).is_ok()
@@ -1252,9 +1631,11 @@ impl Backend {
                 log(&format!("audit log: {e}"));
             }
         }
+        taken
     }
 
-    fn reap(&self) {
+    /// Ends the sessions whose time to come back is over, and answers when the next one's is.
+    fn reap(&self) -> Option<Duration> {
         let limit = self.0.config.reattach;
         let mut st = self.state();
         let expired: Vec<String> = st
@@ -1267,6 +1648,8 @@ impl Backend {
             log(&format!("session {sid}: reattach period over, ended"));
             self.end_session(&mut st, &sid, "expired");
         }
+        let gone = st.sessions.values().filter_map(|s| s.detached);
+        gone.map(|t| limit.saturating_sub(t.elapsed())).min()
     }
 
     fn end_session(&self, st: &mut State, sid: &str, why: &str) {
@@ -1312,13 +1695,25 @@ impl Backend {
     /// Serves one connection until it ends: the first message is `session.hello` or
     /// `session.resume`; a session outlives its connection for the reattach period.
     pub fn serve(&self, transport: Transport) {
-        self.serve_inner(transport, false, None, None);
+        self.serve_inner(transport, false, None, None, None);
     }
 
     /// Serves a connection whose first frame a workspace set already read to choose this
     /// workspace (`SPEC-0364` behaviour 4); `peer` is the paired device with its rights here.
     pub fn serve_opened(&self, transport: Transport, first: Frame, peer: Option<Peer>) {
-        self.serve_inner(transport, false, peer, Some(first));
+        self.serve_inner(transport, false, peer, None, Some(first));
+    }
+
+    /// As [`Backend::serve_opened`], for a person whose connection came with `sign_in`: only the same
+    /// sign-in resumes its sessions, and they end with it.
+    pub(crate) fn serve_signed_in(
+        &self,
+        transport: Transport,
+        first: Frame,
+        peer: Option<Peer>,
+        sign_in: Option<SignIn>,
+    ) {
+        self.serve_inner(transport, false, peer, sign_in, Some(first));
     }
 
     /// Whether session `id` lives in this backend (connected or waiting for reattachment).
@@ -1329,7 +1724,7 @@ impl Backend {
     /// Serves a connection of a paired device: its sessions have the device's rights and only
     /// that device can resume them (`SPEC-0321` behaviour 18).
     pub fn serve_as(&self, transport: Transport, peer: Peer) {
-        self.serve_inner(transport, false, Some(peer), None);
+        self.serve_inner(transport, false, Some(peer), None, None);
     }
 
     fn serve_inner(
@@ -1337,6 +1732,7 @@ impl Backend {
         transport: Transport,
         resume_only: bool,
         peer: Option<Peer>,
+        sign_in: Option<SignIn>,
         first: Option<Frame>,
     ) {
         let Transport {
@@ -1348,6 +1744,7 @@ impl Backend {
         out.spawn_writer(writer, Arc::clone(&closer));
         let parts = ConnectionLink {
             peer,
+            sign_in,
             out: Arc::clone(&out),
             credits: Arc::new(Credits::default()),
             closer: Arc::clone(&closer),
@@ -1406,15 +1803,19 @@ impl Backend {
         };
         started.store(true, Ordering::SeqCst);
         let last = Arc::new(Mutex::new(Instant::now()));
-        let ended = Arc::new(AtomicBool::new(false));
+        // Dropped with the reader, however that ends.
+        let (reading, over) = std::sync::mpsc::channel::<()>();
         {
-            let (last, ended, me) = (Arc::clone(&last), Arc::clone(&ended), self.clone());
+            let (last, me) = (Arc::clone(&last), self.clone());
             let (sid, out, closer) = (sid.clone(), Arc::clone(&out), closer.clone());
             let limit = self.0.config.idle_timeout;
             std::thread::spawn(move || {
                 loop {
-                    std::thread::sleep(limit.min(Duration::from_millis(250)));
-                    if ended.load(Ordering::SeqCst) || out.is_closed() {
+                    // It wakes when the limit can be reached and not before: many short sleeps cost a
+                    // workspace's sandbox more than all the rest (`SPEC-0386` behaviour 69).
+                    let quiet = last.lock().map(|t| t.elapsed()).unwrap_or_default();
+                    let end = over.recv_timeout(limit.saturating_sub(quiet));
+                    if end != Err(RecvTimeoutError::Timeout) || out.is_closed() {
                         return;
                     }
                     let quiet = last.lock().map(|t| t.elapsed()).unwrap_or_default();
@@ -1463,7 +1864,10 @@ impl Backend {
                         Message::Request { id, method, params } => {
                             self.request(&sid, &link, id, &method, params, &inflight);
                             if method == "session.bye" {
-                                ended.store(true, Ordering::SeqCst);
+                                drop(reading);
+                                // Only then the reader goes: a window that still writes (credit for a
+                                // stream) would meet a broken pipe and drop the answer unread.
+                                out.wait_closed(BYE_WRITTEN);
                                 return;
                             }
                         }
@@ -1493,7 +1897,7 @@ impl Backend {
                 FrameKind::Data | FrameKind::Close => self.stream_in(&sid, generation, frame),
             }
         }
-        ended.store(true, Ordering::SeqCst);
+        drop(reading);
         for t in inflight
             .lock()
             .map(|m| m.values().cloned().collect::<Vec<_>>())
@@ -1564,6 +1968,9 @@ impl Backend {
                 l.credits.close();
             }
             s.detached = Some(Instant::now());
+            if let Some(reaper) = self.0.reaper.get() {
+                reaper.0.unpark();
+            }
             log(&format!(
                 "session {sid}: connection lost; waiting {} s for reattachment",
                 self.0.config.reattach.as_secs()
@@ -1689,9 +2096,17 @@ impl Backend {
         }
         if st.ws.is_none() {
             let mut store = DocStore::new(root.clone(), self.0.config.registry.clone());
-            if let Some((sink, blobs)) = self.0.room.get().and_then(|r| r.workspace(&root)) {
-                has_room = true;
-                store.enter_room(sink, blobs);
+            // Without its room the project would be open to more than the room's roles allow.
+            match self.0.room.get().map_or(Ok(None), |r| r.open_room(&root)) {
+                Ok(Some((sink, files))) => {
+                    has_room = true;
+                    store.enter_room(sink, files);
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    drop(st);
+                    return refuse(e);
+                }
             }
             st.ws = Some(Workspace {
                 root: root.clone(),
@@ -1742,6 +2157,7 @@ impl Backend {
                 client: client.clone(),
                 rights,
                 peer: peer_name.clone(),
+                sign_in: parts.sign_in.clone(),
                 events: EventLog::with_limits(ring_entries, ring_bytes),
                 link: Some(link.clone()),
                 detached: None,
@@ -1749,6 +2165,7 @@ impl Backend {
                 watch: None,
                 socket,
                 on_end: Vec::new(),
+                on_narrow: Vec::new(),
                 limit: None,
             },
         );
@@ -1785,8 +2202,9 @@ impl Backend {
             temp.reply(id, Err(e));
             return Err("resume of an unknown session".into());
         };
-        // Another device cannot take a session over, even with its token.
-        if s.peer != peer_name {
+        // Another device cannot take a session over, even with its token, nor can another sign-in of
+        // the same person (`SPEC-0323` v26 behaviour 102).
+        if s.peer != peer_name || s.sign_in != parts.sign_in {
             drop(st);
             self.audit_for(peer_name.as_deref(), "session.resume", None, "denied");
             temp.reply(
@@ -1914,6 +2332,7 @@ impl Backend {
                         true,
                         None,
                         None,
+                        None,
                     );
                 });
             }
@@ -1947,7 +2366,13 @@ impl Backend {
         // The one file of `.ferris-idea/` a room shares (`SPEC-0323` behaviour 76); the rest of
         // that folder holds settings and local state and is never looked at.
         let shared = vec![PathBuf::from(crate::room::TEAM_MEMORY_FILE)];
-        let (handle, rx) = crate::watch::watch(root, self.0.config.watch_interval, shared).ok()?;
+        let (handle, rx) = crate::watch::watch(
+            root,
+            self.0.config.watch_interval,
+            self.0.config.watch_rest,
+            shared,
+        )
+        .ok()?;
         let weak = Arc::downgrade(&self.0);
         let root = root.to_path_buf();
         std::thread::spawn(move || {
@@ -2103,6 +2528,15 @@ impl Backend {
         params: Value,
         inflight: &Arc<Mutex<HashMap<String, CancelToken>>>,
     ) {
+        let held_back = self.0.held_back.lock();
+        let held_back = held_back.unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some(why) = held_back
+            && !method.starts_with("session.")
+            && !WHILE_HELD.contains(&method)
+        {
+            link.reply(id, Err(RpcError::new(ErrorCode::Unavailable, why)));
+            return;
+        }
         let registered = self.0.handlers.lock().ok().and_then(|h| {
             h.get(method)
                 .map(|r| (r.right, Arc::clone(&r.handler), r.audit))
@@ -2153,6 +2587,17 @@ impl Backend {
             );
             return;
         }
+        if let Err(e) = self.may_change_by(&rights, method, &params) {
+            let path = ["path", "doc", "from"]
+                .iter()
+                .find_map(|k| params[*k].as_str());
+            self.audit_session(sid, method, path, "not_granted");
+            link.reply(id, Err(e));
+            return;
+        }
+        if need == Some(Right::Edit) {
+            self.0.inputs_seen.fetch_add(1, Ordering::Relaxed);
+        }
         let path_of = |p: &Value| {
             p["path"]
                 .as_str()
@@ -2160,6 +2605,15 @@ impl Backend {
                 .or(p["from"].as_str())
                 .map(str::to_owned)
         };
+        if (audited(method) && right_for(method).is_some())
+            || (method != "doc.edit" && peer.is_some() && right_for(method) == Some(Right::Edit))
+        {
+            let asked = self.asked(peer.as_deref(), method, need, path_of(&params).as_deref());
+            if let Err(e) = asked {
+                link.reply(id, Err(e));
+                return;
+            }
+        }
         let result = match method {
             "session.ping" => Ok(json!({ "time_ms": now_ms() })),
             "session.ack" => {
@@ -2174,6 +2628,10 @@ impl Backend {
                     .map(|w| w.store.unsaved(&client))
                     .unwrap_or_default();
                 self.audit("session.bye", None, "ok");
+                // Before the answer: whoever acts on it no longer finds the session in the room.
+                if let Some(room) = self.0.room.get() {
+                    room.left(sid);
+                }
                 link.reply(id, Ok(json!({ "unsaved": unsaved })));
                 self.end_session(&mut st, sid, "bye");
                 return;
@@ -2184,9 +2642,23 @@ impl Backend {
             )),
             "doc.open" => self.doc_open(link, &client, &params),
             "doc.edit" => {
+                let logs = self.device_logs(sid, method, &params);
+                let asked = if logs {
+                    self.asked(peer.as_deref(), method, need, path_of(&params).as_deref())
+                } else {
+                    Ok(())
+                };
+                if let Err(e) = asked {
+                    // The next one asks again.
+                    if let Ok(mut map) = self.0.edit_audit.lock() {
+                        map.retain(|(owner, _), _| owner != sid);
+                    }
+                    link.reply(id, Err(e));
+                    return;
+                }
                 // Answer and notifications go out under the lock, so every client sees one order.
                 self.doc_edit(sid, link, id, &client, &params);
-                if self.device_logs(sid, method, &params) {
+                if logs {
                     self.audit_session(sid, method, path_of(&params).as_deref(), "ok");
                 }
                 return;
@@ -2255,16 +2727,15 @@ impl Backend {
             _ => match registered {
                 Some((_, handler, audit)) => {
                     let handler = self.allowed(method, handler);
-                    let device = self.is_device_session(sid);
-                    let audit = (audit || (device && audited_for_device(method)))
+                    let audit = (audit || (peer.is_some() && audited_for_device(method)))
                         .then(|| method.to_owned());
                     self.spawn_handler(
                         sid,
                         link,
                         id,
-                        (&client, &rights),
+                        (&client, peer, &rights),
                         params,
-                        (handler, audit),
+                        (handler, audit, need),
                         inflight,
                     );
                     return;
@@ -2497,15 +2968,17 @@ impl Backend {
         })
     }
 
+    /// Runs a registered handler for the caller the request was authorised for: `peer` is not
+    /// looked up again, since a revocation in between would make a device the user themself.
     #[allow(clippy::too_many_arguments)]
     fn spawn_handler(
         &self,
         sid: &str,
         link: &Link,
         id: Value,
-        (client, rights): (&str, &[Right]),
+        (client, peer, rights): (&str, Option<String>, &[Right]),
         params: Value,
-        (handler, audit): (Handler, Option<String>),
+        (handler, audit, need): (Handler, Option<String>, Option<Right>),
         inflight: &Arc<Mutex<HashMap<String, CancelToken>>>,
     ) {
         let token = CancelToken::default();
@@ -2537,30 +3010,31 @@ impl Backend {
                 client: client.to_owned(),
             },
             rights: rights.to_vec(),
-            device: self.is_device_session(sid),
-            peer: self.session_peer(sid),
+            device: peer.is_some(),
+            peer: peer.clone().unwrap_or_else(|| self.0.config.peer.clone()),
             capability: std::sync::OnceLock::new(),
         };
         let (link, inflight, me) = (link.clone(), Arc::clone(inflight), self.clone());
-        let sid = sid.to_owned();
         std::thread::spawn(move || {
-            let result = handler(&call);
+            let target = [
+                "path", "doc", "name", "term", "run", "forward", "tool", "adapter", "session",
+                "person",
+            ]
+            .iter()
+            .find_map(|k| match &call.params[*k] {
+                Value::String(s) => Some(s.clone()),
+                Value::Number(n) => Some(n.to_string()),
+                _ => None,
+            });
+            let asked = audit.as_ref().map_or(Ok(()), |method| {
+                me.asked(peer.as_deref(), method, need, target.as_deref())
+            });
+            let result = asked.and_then(|()| handler(&call));
             if let Some(method) = audit {
-                let target = [
-                    "path", "doc", "name", "term", "run", "forward", "tool", "adapter", "session",
-                    "person",
-                ]
-                .iter()
-                .find_map(|k| match &call.params[*k] {
-                    Value::String(s) => Some(s.clone()),
-                    Value::Number(n) => Some(n.to_string()),
-                    _ => None,
-                });
                 let outcome = match &result {
                     Ok(_) => "ok",
                     Err(e) => e.code.as_str(),
                 };
-                let peer = me.state().sessions.get(&sid).and_then(|s| s.peer.clone());
                 me.audit_line(
                     peer.as_deref(),
                     &method,
@@ -2677,6 +3151,16 @@ impl SessionHandle {
         }
     }
 
+    /// Runs `hook` each time [`Backend::narrow_session`] reduced the session's rights, before that
+    /// returns: whatever a lost right must end does not wait for anybody to look. It must not block.
+    pub fn on_narrow(&self, hook: Arc<dyn Fn() + Send + Sync>) {
+        if let Some(b) = self.backend()
+            && let Some(s) = b.state().sessions.get_mut(&self.sid)
+        {
+            s.on_narrow.push(hook);
+        }
+    }
+
     /// Runs `hook` when the session ends (bye, reattach period over); at once when it has
     /// ended already.
     pub fn on_end(&self, hook: Box<dyn FnOnce() + Send>) {
@@ -2749,11 +3233,81 @@ impl StreamOut {
         true
     }
 
-    /// Ends the stream with `reason` (`done` for a normal end).
+    /// Ends the stream with `reason` (`done` for a normal end); only the first end counts. A
+    /// [`StreamOut::write`] that waits for credit on another thread stops at once.
     pub fn close(&self, reason: &str) {
-        if let Ok(b) = Frame::close(self.id, reason).encode() {
+        if self.link.credits.remove(self.id)
+            && let Ok(b) = Frame::close(self.id, reason).encode()
+        {
             self.link.out.push(b, Priority::Bulk);
         }
-        self.link.credits.remove(self.id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LIMIT: Duration = Duration::from_secs(30);
+
+    struct Peers(std::sync::mpsc::Sender<String>);
+
+    impl crate::audit_sink::AuditSink for Peers {
+        fn record(&self, line: &crate::audit_sink::AuditLine<'_>) -> bool {
+            self.0.send(line.peer.to_owned()).is_ok()
+        }
+    }
+
+    /// SPEC-0376 AK-12: a device whose session is revoked after its request was authorised stays
+    /// that device for the handler and the log, never the user at the computer.
+    #[test]
+    fn a_revoked_devices_request_never_passes_for_the_user() {
+        let dir = std::env::temp_dir().join(format!("revoked-call-{}", std::process::id()));
+        let (logged, log) = std::sync::mpsc::channel();
+        let b = Backend::new(BackendConfig {
+            state_dir: Some(dir.clone()),
+            audit: Some(Arc::new(Peers(logged))),
+            ..BackendConfig::default()
+        });
+        let (tx, rx) = std::sync::mpsc::channel();
+        let handler: Handler = Arc::new(move |c: &Call| {
+            let _ = tx.send((c.device, c.peer.clone()));
+            Ok(json!({}))
+        });
+        let link = Link {
+            generation: 0,
+            out: Arc::new(Outbox::default()),
+            credits: Arc::new(Credits::default()),
+            closer: Arc::new(|| {}),
+        };
+        let inflight = Arc::default();
+        let who = |peer: Option<&str>| {
+            // No session of this id is left, as after `end_sessions_of`.
+            b.spawn_handler(
+                "ended",
+                &link,
+                json!(1),
+                ("c", peer.map(str::to_owned), &[Right::Run]),
+                json!({}),
+                (
+                    Arc::clone(&handler),
+                    Some("run.stop".to_owned()),
+                    Some(Right::Run),
+                ),
+                &inflight,
+            );
+            let (device, peer) = rx.recv_timeout(LIMIT).unwrap();
+            for line in ["asked", "the outcome"] {
+                let logged = log.recv_timeout(LIMIT).unwrap();
+                assert_eq!(logged, peer, "the log says the same: {line}");
+            }
+            (device, peer)
+        };
+        assert_eq!(
+            who(Some("device:aa11:phone")),
+            (true, "device:aa11:phone".to_owned())
+        );
+        assert_eq!(who(None), (false, "local".to_owned()));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

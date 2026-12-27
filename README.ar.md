@@ -61,6 +61,7 @@
   <a href="docs/COMPARISON.md">المقارنة (بالإنجليزية)</a> ·
   <a href="#the-story">القصة</a> ·
   <a href="#build-from-source">البناء</a> ·
+  <a href="https://damiendrash.github.io/ferris-idea/">الموقع</a> ·
   <a href="docs/README.md">التوثيق (بالإنجليزية)</a> ·
   <a href="#support-ferris-idea"><b>الرعاية</b></a>
 </p>
@@ -634,8 +635,8 @@ The grant holds while the connection keeps this target.
 
 **عن Rust:**
 
-- الإصدار (edition) ‏2024، سلسلة أدوات مستقرة، Rust 1.89 أو أحدث؛ 34 حزمة (crate) في مساحة العمل.
-- تستخدم النافذة GPUI 0.2.2. يأتي ذكاء اللغة عبر LSP، والتنقيح عبر DAP، والوكلاء عبر MCP.
+- الإصدار (edition) ‏2024، سلسلة أدوات مستقرة، Rust 1.100 أو أحدث؛ 34 حزمة (crate) في مساحة العمل.
+- تستخدم النافذة GPUI 0.3.0. يأتي ذكاء اللغة عبر LSP، والتنقيح عبر DAP، والوكلاء عبر MCP.
 - `unsafe` محظور في 31 من 34 حزمة عبر قاعدة تدقيق (lint) على مستوى مساحة العمل. الاستثناءات: `crates/mobile`
   (روابط UniFFI مولّدة)، وحزمة البرنامج التنفيذي `crates/app` التي لا تطبّق قواعد مساحة العمل وتستخدم `unsafe`
   لبدء العملية ولاستدعاءات macOS AppKit، و`crates/win-acl` (قوائم التحكم بالوصول في Windows) التي تحظره خارج
@@ -805,7 +806,7 @@ Debian). لا يوجد بناء لـ Windows: الواجهة الخلفية لـ
 <a id="build-from-source"></a>
 ## البناء من الشيفرة المصدرية
 
-المتطلبات: `git` وسلسلة أدوات Rust المستقرة مع `rustfmt` و`clippy`، Rust 1.89 أو أحدث، مثبّتة عبر
+المتطلبات: `git` وسلسلة أدوات Rust المستقرة مع `rustfmt` و`clippy`، Rust 1.100 أو أحدث، مثبّتة عبر
 [rustup](https://rustup.rs). يحدد الملف `rust-toolchain.toml` في النسخة المستنسخة سلسلة الأدوات تلك؛ و`rustup
 toolchain install` داخل النسخة يثبّتها أو يحدّثها. على macOS: أدوات سطر الأوامر لـ Xcode ‏(`xcode-select
 --install`). على Linux (أسماء الحزم لـ Debian وUbuntu): مترجم C وC++ و`pkg-config`، لأن SQLite وDuckDB تُترجمان من

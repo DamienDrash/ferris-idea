@@ -76,11 +76,6 @@ impl AiChatView {
         self.telling.focused = focused;
     }
 
-    /// The notification settings (behaviour 72); on by default.
-    pub fn set_notify_settings(&mut self, settings: ai_notify::Settings) {
-        self.telling.settings = settings;
-    }
-
     /// Whether notifications reach the person here, with the reason when not.
     pub fn notify_availability(&self) -> Availability {
         self.telling.notifier.availability()
@@ -125,6 +120,14 @@ impl AiChatView {
     /// changed, and the inbox's open requests handed on.
     pub(super) fn tell(&mut self, say: &Say, cx: &mut Context<Self>) {
         let t = &mut self.telling;
+        // Settings › AI Sessions, read at each look, so a change holds at once (behaviour 72).
+        if let Some(set) = cx.try_global::<crate::appearance::CurrentIdeSettings>() {
+            let set = &set.0.ai.sessions;
+            t.settings = ai_notify::Settings {
+                needs_me: set.notify_needs_me,
+                turn_end: set.notify_turn_end,
+            };
+        }
         t.notify.update(
             &self.latest,
             t.focused,

@@ -31,7 +31,7 @@ fn folder() -> PathBuf {
 /// Draws the window and returns its title as drawn.
 fn drawn(handle: WindowHandle<WelcomeView>, cx: &mut TestAppContext) -> String {
     cx.run_until_parked();
-    cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear())
+    cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear(cx))
         .unwrap();
     handle
         .read_with(cx, |view, _| view.shown_title().to_owned())

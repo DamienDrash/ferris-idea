@@ -68,8 +68,12 @@ impl IdeServer {
             python_tool_path: None,
             documents: ferris_idea_editor::documents::DocumentRegistry::global().clone(),
             window: None,
+            editors: None,
+            outside: None,
+            agents_granted: false,
             session: Arc::default(),
             device: None,
+            no_history: false,
             vault_session: Arc::default(),
             vault_place: vault_tools::VaultPlace::default(),
             identity: None,
@@ -78,11 +82,41 @@ impl IdeServer {
             offered: Arc::default(),
             agent_host,
             change_rate: Arc::default(),
-            agent_conductors: Arc::new(ferris_idea_core::agent_control::Conductors::new()),
+            acting: Acting::Client,
             tasks: tasks::TaskStore::new(),
             listeners: subscriptions::Listeners::for_connection(),
             tool_router: annotated(Self::all_tools()),
         }
+    }
+
+    /// Server whose open files are changed by `editors` alone, which is no window otherwise: it always
+    /// answers, and a change it does not make is made nowhere (`SPEC-0386` behaviour 65).
+    pub fn with_editors(mut self, editors: Arc<dyn window::Window>) -> Self {
+        self.editors = Some(editors);
+        self
+    }
+
+    /// For a person's call in a workspace of a self-hosted server: their session has the right `agents`, which
+    /// the server and the backend there checked, and there is no window to ask (`SPEC-0386` behaviour 67c).
+    pub fn with_agents_granted(mut self) -> Self {
+        self.agents_granted = true;
+        self
+    }
+
+    /// [`Self::with_agents_granted`], where the agents are the server's and run there (behaviour 67b).
+    pub fn with_agents_outside(
+        mut self,
+        outside: Arc<dyn ferris_idea_core::agent_host::outside::Outside>,
+    ) -> Self {
+        self.outside = Some(outside);
+        self.with_agents_granted()
+    }
+
+    /// For calls of a paired device: nothing rewrites Git history, also where the person gave
+    /// agents that right (`SPEC-0324` v13 behaviour 9a).
+    pub fn without_history(mut self) -> Self {
+        self.no_history = true;
+        self
     }
 
     /// Server of the running window: asks the user for missing rights and can quit (SPEC-0053 v4
@@ -97,6 +131,20 @@ impl IdeServer {
     /// them, and a missing one is refused without asking in the window.
     pub fn for_device(mut self, rights: impl IntoIterator<Item = impl Into<String>>) -> Self {
         self.device = Some(Arc::new(rights.into_iter().map(Into::into).collect()));
+        self
+    }
+
+    /// Server for the calls of `peer`, a paired device or another peer the host authenticated: the
+    /// agents it starts are kept under its lasting identity (`SPEC-0349` v4 behaviour 6a).
+    pub fn for_peer(mut self, peer: &str) -> Self {
+        self.acting = Acting::Peer(peer.to_owned());
+        self
+    }
+
+    /// Server for the calls of the person at the machine the agents run on, the backend's own user:
+    /// steers every agent (`SPEC-0349` v4 behaviour 6b).
+    pub fn for_person(mut self) -> Self {
+        self.acting = Acting::Person;
         self
     }
 

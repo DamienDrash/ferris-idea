@@ -262,3 +262,17 @@ fn review_mark_is_found() {
     let bg = languages().into_iter().find(|l| l.tag == "bg").expect("bg");
     assert!(bg.needs_review);
 }
+
+/// SPEC-0323 v30 behaviour 111: the mark of a shared project counts its guests, none included.
+#[test]
+fn the_mark_of_a_shared_project_counts_its_guests() {
+    let say =
+        |tag: &str, n: usize| Catalog::new(tag).format("share-status", &[("guests", n.into())]);
+    assert_eq!(say("en", 0), "Shared: nobody is here yet");
+    assert_eq!(say("en", 1), "Shared: 1 guest");
+    assert_eq!(say("en", 5), "Shared: 5 guests");
+    assert_eq!(say("de", 0), "Geteilt: noch niemand hier");
+    assert_eq!(say("bg", 0), "Споделен: още няма никого");
+    assert_eq!(say("zh-CN", 0), "已共享：还没有人");
+    assert_eq!(say("zh-CN", 1), "已共享：1 位访客");
+}

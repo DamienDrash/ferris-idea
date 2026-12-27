@@ -7,6 +7,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::ffi::OsStr;
 use std::io::Read;
 
+use gix::index::entry::Mode;
 use serde::{Deserialize, Serialize};
 use sha2::Digest;
 use similar::{Algorithm, DiffOp};
@@ -372,23 +373,18 @@ impl Repo {
         }
         let mut refused = None;
         let raw = self.work_file(path)?;
-        let trust_mode = cfg!(unix)
-            && self
-                .repo
-                .config_snapshot()
-                .boolean("core.fileMode")
-                .unwrap_or(true);
         let (mut work, mut new) = (None, Vec::new());
         if let Some((mode, bytes)) = &raw {
-            new = if *mode == 0o120_000 {
+            let mode = self.recorded_mode(
+                Mode::from_bits_retain(*mode),
+                index.map(|(known, _)| Mode::from_bits_retain(known)),
+            );
+            new = if mode == Mode::SYMLINK {
                 bytes.clone()
             } else {
                 self.as_stored(path, bytes)?
             };
-            let mode = match index {
-                Some((known, _)) if !trust_mode && *mode != 0o120_000 => known,
-                _ => *mode,
-            };
+            let mode = mode.bits();
             work = Some((mode, self.hash(&new)?));
         }
         let regular = is_file(head) && is_file(index) && is_file(work);

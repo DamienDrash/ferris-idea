@@ -16,7 +16,6 @@ struct LocalDatabaseView: View {
 
     var body: some View {
         PanelList {
-            ErrorRow()
             Section {
                 Toggle("Allow changes", isOn: $writable)
                     .onChange(of: writable) { _, _ in Task { await open() } }
@@ -38,24 +37,35 @@ struct LocalDatabaseView: View {
                     }
                 }
             }
-            Section("Console") {
+            Section {
                 TextEditor(text: $sql)
                     .font(Theme.mono(.body))
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+                    .foregroundStyle(Theme.editorText)
+                    .scrollContentBackground(.hidden)
+                    .background(Theme.editorBackground)
                     .frame(minHeight: 100)
                     .focused($typing)
                     .accessibilityIdentifier("console")
-                if running {
-                    Button("Cancel", role: .destructive) { database?.cancel() }
-                } else {
-                    Button("Run") { Task { await run() } }.disabled(sql.isEmpty || database == nil)
-                        .accessibilityIdentifier("run-sql")
+            } header: {
+                // Over the text, so that Run stays in sight above the keyboard.
+                HStack {
+                    Text("Console")
+                    Spacer()
+                    Group {
+                        if running {
+                            Button("Cancel", role: .destructive) { database?.cancel() }
+                        } else {
+                            Button("Run") { Task { await run() } }.disabled(sql.isEmpty || database == nil)
+                                .accessibilityIdentifier("run-sql")
+                        }
+                    }
+                    .buttonStyle(PanelButton())
                 }
             }
             if let result { ResultSection(result: result) }
         }
-        .navigationTitle(path)
         .navigationBarTitleDisplayMode(.inline)
         .task { await open() }
     }
@@ -119,9 +129,11 @@ private struct ResultSection: View {
                 }
             }
         } header: {
-            Text("Result")
-        } footer: {
-            Text(summary)
+            HStack {
+                Text("Result")
+                Spacer()
+                Text(summary).font(.caption)
+            }
         }
     }
 

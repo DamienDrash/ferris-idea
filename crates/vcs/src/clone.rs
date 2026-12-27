@@ -12,7 +12,7 @@ use serde::Serialize;
 
 use crate::GitError;
 use crate::reading::GitDir;
-use crate::remote::{NetworkAuth, apply_auth, auth_failure, git_cmd};
+use crate::remote::{NetworkAuth, apply_auth, auth_failure, git_cmd, tell_started};
 
 /// How a repository address reaches its host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -303,6 +303,7 @@ pub fn clone_repository_with(
     let mut child = cmd
         .spawn()
         .map_err(|e| GitError::Git(format!("cannot start git: {e}")))?;
+    tell_started(&mut child, auth)?;
     let (lines, received) = std::sync::mpsc::channel::<String>();
     let mut stderr = child.stderr.take();
     let reader = std::thread::spawn(move || {
@@ -558,7 +559,7 @@ mod tests {
             config: vec!["-c".into(), "credential.helper=".into()],
             env: vec![("FERRIS_IDEA_T".into(), "1".into())],
             env_remove: vec!["GIT_TRACE_CURL".into()],
-            ssh_options: Vec::new(),
+            ..NetworkAuth::default()
         };
         let cmd = clone_command(&local, Path::new("/tmp/b"), Some(&auth));
         let args: Vec<_> = cmd.get_args().filter_map(|a| a.to_str()).collect();

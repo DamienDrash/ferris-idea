@@ -42,7 +42,7 @@ pub(super) fn help_line(test_id: &'static str, text: &'static str) -> gpui::Div 
         .pl(px(30.))
         .pr_2()
         .text_xs()
-        .text_color(c(p.ui_dim))
+        .text_color(c(p.ui_muted))
         .relative()
         .semantics(Semantics::new(Role::Label).name(text).test_id(test_id))
         .child(text)
@@ -74,6 +74,8 @@ impl SettingsView {
             .name(label.to_string())
             .test_id(test_id.clone())
             .selected(on)
+            // The page has the focus; ↑ and ↓ move between its rows.
+            .announced(on && self.key_zone() == super::key_zones::KeyZone::Page)
             .action(AxAction::Click)
             .effects(&[effect]);
         let semantics = match mark {
@@ -92,7 +94,7 @@ impl SettingsView {
             .gap_2()
             .rounded(px(4.))
             .cursor_pointer()
-            .when(on, |d| d.bg(c(p.tree_selection)).child(self.row_in_view()))
+            .when(on, |d| d.child(self.row_in_view()))
             .when(!on, |d| d.hover(|s| s.bg(c(p.tree_hover))))
             .child(div().flex_none().child(mark.glyph()))
             .child(
@@ -114,7 +116,7 @@ impl SettingsView {
     /// A click on option `i`, on its box or its label: the row is selected, the page takes the
     /// keys and the option switches (behaviour 17).
     pub(super) fn click_option(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.give_page_keys(i, window);
+        self.give_page_keys(i, window, cx);
         self.switch_option(cx);
         cx.notify();
     }
@@ -122,7 +124,7 @@ impl SettingsView {
     /// Row `i` is selected and the page has the keys: the search keeps its text but no longer
     /// takes Space, Enter or ⌫ until it is clicked, typed into or the page changes (behaviour 17,
     /// as the keymap list in behaviour 16).
-    pub(super) fn give_page_keys(&mut self, i: usize, window: &mut Window) {
+    pub(super) fn give_page_keys(&mut self, i: usize, window: &mut Window, cx: &mut gpui::App) {
         self.selected = i;
         self.row_chosen = true;
         self.list_keys = true;
@@ -130,7 +132,7 @@ impl SettingsView {
         self.search_keys = false;
         self.header_at = None;
         self.query_marked = false;
-        window.focus(&self.focus);
+        window.focus(&self.focus, cx);
     }
 
     /// Space on the selected row: switches it when it is an option or a choice; `false` when the

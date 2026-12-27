@@ -1,6 +1,6 @@
 # Architecture
 
-Ferris IDEA is a modular IDE written in Rust: 29 workspace crates. The mobile
+Ferris IDEA is a modular IDE written in Rust: 30 workspace crates. The mobile
 apps have thin Swift and Kotlin shells over a Rust core, and the build and
 check scripts are shell and Python. Language intelligence comes from external,
 standardised servers (LSP, DAP) wherever possible; the IDE itself owns the
@@ -125,6 +125,7 @@ graph TD
   mcp --> uidriver
   mcp --> vcs
   mcp --> web
+  mobile --> hybrid-kx
   mobile --> languages
   mobile --> pairing
   netguard --> operations
@@ -142,6 +143,7 @@ graph TD
   ui --> core
   vault --> win-acl
   vcs --> remote
+  web --> hybrid-kx
   web --> identity
   web --> session
   workbench --> ai
@@ -182,6 +184,7 @@ graph TD
 | `crates/pairing` | `ferris-idea-pairing` | the paired channel (`SPEC-0321`, ADR-0025 §1b, §1c): hybrid Noise handshake with ML-KEM-1024, encrypted channel, key store, pairing with a short code, the listener of `ferris-idea serve --pair` | `snow`, `libcrux-ml-kem` |
 | `crates/web` | `ferris-idea-web` | the WebSocket endpoint of `ferris-idea serve --wss` (`SPEC-0325`): TLS 1.3 with the hybrid group X25519MLKEM768 only, origin and host checks, authentication before the backend; no browser client exists yet | `rustls` |
 | `crates/mobile` | `ferris-idea-mobile` | shared core of the mobile apps (ADR-0029, `SPEC-0326`): pair with a machine running `ferris-idea serve --pair`, list and read the files of its project; keys go through the platform keychain | `uniffi` bindings for Swift and Kotlin; allows `unsafe` for the generated bindings. Besides it, `unsafe` is only in `crates/win-acl` (Windows access lists, ADR-0036 D3) and in the binary crate `crates/app`, which does not apply the workspace lints (process start-up and macOS AppKit calls, six files); `crates/win-acl/tests/no_unsafe_elsewhere.rs` keeps it so |
+| `crates/hybrid-kx` | `ferris-idea-hybrid-kx` | the hybrid post-quantum key exchange `X25519MLKEM768` as a `rustls` group (`SPEC-0325`), for the web endpoint and the Git connections of the mobile core | no other workspace crate |
 | `crates/win-acl` | `ferris-idea-win-acl` | owner-only files and folders on Windows (ADR-0036 decision 3.1, D3): creates them with a protected access control list that has one entry for the current user, restricts existing ones, checks a file the user brings (TLS key); empty on other systems | `windows-sys` (pinned); the only crate whose own code may use `unsafe`, in one module, every block with a `SAFETY:` comment |
 | `crates/uidriver` | `ferris-idea-uidriver` | UI driver (ADR-0027, `SPEC-0319`): semantic tree in AccessKit's schema, locators by role, name and test id, waits on presented frames, actions, assertions, traces and audit without content, the security rules of external driving (right `ui`, effects, reserved elements, emergency stop) | toolkit-free; the window feeds it trees and delivers its input |
 | `crates/operations` | `ferris-idea-operations` | operating Ferris IDEA for an organisation (`SPEC-0386`, ADR-0045): the self-host configuration with secure defaults; later the export, compute budgets, AI per organisation and the provider control plane | `toml`; owner checks through `nix` |

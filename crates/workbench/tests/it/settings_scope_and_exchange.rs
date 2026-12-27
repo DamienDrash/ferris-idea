@@ -83,7 +83,7 @@ fn pages_name_their_scope_and_settings_go_out_and_come_back(cx: &mut TestAppCont
     // page of the project.
     bench.update_in(cx, |b, window, cx| b.open_settings(Page::Font, window, cx));
     cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
     let scope = node_name("settings-page-scope", cx).expect("the scope text of Font");
     assert_eq!(scope, "IDE · settings.toml, the same for every project");
     assert!(node_name("settings-page-project-Inspections", cx).is_some());
@@ -93,7 +93,7 @@ fn pages_name_their_scope_and_settings_go_out_and_come_back(cx: &mut TestAppCont
         .read_with(cx, |b, _| b.settings_dialog())
         .expect("Settings is open");
     view.update(cx, |v, cx| v.show(Page::Inspections, cx));
-    cx.update(|window, cx| window.draw(cx).clear());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
     let scope = node_name("settings-page-scope", cx).expect("the scope text of Inspections");
     assert!(
         scope.starts_with("Project · .idea/inspectionProfiles/Project_Default.xml"),

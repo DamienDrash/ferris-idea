@@ -57,7 +57,7 @@ pub(crate) fn scrub(text: &str, project: &Path) -> String {
 }
 
 /// A repository path as the project names it, for lists the window only shows.
-fn shown_path(path: &str, prefix: &str) -> String {
+pub(crate) fn shown_path(path: &str, prefix: &str) -> String {
     if prefix.is_empty() {
         return path.to_owned();
     }
@@ -166,18 +166,35 @@ fn configured_remote(repo: &Repo, params: &Value) -> Result<Option<String>, RpcE
     }
 }
 
-/// The repository and the prefix for a method that starts a `git` process, after the checks of the
-/// session (`SPEC-0318` v12 behaviour 49) and of the project's trust.
-fn opened(call: &Call) -> Result<(Repo, String, Backend), RpcError> {
+/// [`opened`] for a method that only reads and still starts `git`: only a session that may start
+/// programs has it (`SPEC-0318` v13 behaviours 48 and 49).
+pub(crate) fn opened_to_read(call: &Call) -> Result<(Repo, String, Backend), RpcError> {
     if !crate::may_start_programs(call) {
-        return Err(RpcError::new(
-            ErrorCode::NotGranted,
-            "not granted: this starts `git`, which may run programs the repository names",
-        )
-        .hint("it needs a right that runs programs, such as `run` or `vcs-write`"));
+        return Err(no_programs(
+            "it needs a right that runs programs, such as `run`",
+        ));
+    }
+    opened(call)
+}
+
+fn no_programs(hint: &str) -> RpcError {
+    RpcError::new(
+        ErrorCode::NotGranted,
+        "not granted: this starts `git`, which may run programs the repository names",
+    )
+    .hint(hint)
+}
+
+/// The repository and the prefix for a method that starts a `git` process by its own right, after the
+/// check of the project's trust.
+pub(crate) fn opened(call: &Call) -> Result<(Repo, String, Backend), RpcError> {
+    let backend = backend_of(call)?;
+    if backend.is_limited() {
+        return Err(no_programs(
+            "this server starts no programs for its projects",
+        ));
     }
     need_trust(call)?;
-    let backend = backend_of(call)?;
     let (repo, _, prefix) = open(&backend)?;
     Ok((repo, prefix, backend))
 }
@@ -295,7 +312,7 @@ fn network(backend: &Backend) {
         },
     );
     add(backend, "git", "git.outgoing", Right::View, false, |call| {
-        let (repo, prefix, _) = opened(call)?;
+        let (repo, prefix, _) = opened_to_read(call)?;
         let branch = ref_name(&call.params, "branch")?;
         let up_to = opt_revision(&call.params, "up_to")?;
         let list = repo.outgoing_of(branch, up_to).map_err(git_error)?;
@@ -353,7 +370,7 @@ fn rollback_and_stash(backend: &Backend) {
         },
     );
     add(backend, "git", "git.stashes", Right::View, false, |call| {
-        let (repo, prefix, _) = opened(call)?;
+        let (repo, prefix, _) = opened_to_read(call)?;
         let list = repo.stashes().map_err(git_error)?;
         Ok(json!({ "stashes": finish(list, &prefix, &call.root)? }))
     });
@@ -364,7 +381,7 @@ fn rollback_and_stash(backend: &Backend) {
         Right::View,
         false,
         |call| {
-            let (repo, prefix, _) = opened(call)?;
+            let (repo, prefix, _) = opened_to_read(call)?;
             let list = repo.stash_files(index(&call.params)?).map_err(git_error)?;
             Ok(json!({ "files": finish(list, &prefix, &call.root)? }))
         },
@@ -474,7 +491,7 @@ fn log_actions(backend: &Backend) {
         },
     );
     add(backend, "git", "git.patch", Right::View, false, |call| {
-        let (repo, _, _) = opened(call)?;
+        let (repo, _, _) = opened_to_read(call)?;
         let patch = repo
             .commit_patch(revision(&call.params, "id")?)
             .map_err(git_error)?;
@@ -501,7 +518,7 @@ fn log_actions(backend: &Backend) {
         Right::View,
         false,
         |call| {
-            let (repo, _, _) = opened(call)?;
+            let (repo, _, _) = opened_to_read(call)?;
             let squash = call.params["squash"].as_bool() == Some(true);
             let message = repo
                 .fixup_message(revision(&call.params, "id")?, squash)
@@ -510,7 +527,7 @@ fn log_actions(backend: &Backend) {
         },
     );
     add(backend, "git", "git.files_at", Right::View, false, |call| {
-        let (repo, prefix, _) = opened(call)?;
+        let (repo, prefix, _) = opened_to_read(call)?;
         let files: Vec<String> = repo
             .files_at(revision(&call.params, "id")?)
             .map_err(git_error)?
@@ -533,7 +550,7 @@ fn log_actions(backend: &Backend) {
         Right::View,
         false,
         |call| {
-            let (repo, prefix, _) = opened(call)?;
+            let (repo, prefix, _) = opened_to_read(call)?;
             let list = repo
                 .changes_against_worktree(revision(&call.params, "id")?)
                 .map_err(git_error)?;
@@ -549,19 +566,22 @@ fn log_actions(backend: &Backend) {
         |call| {
             let b = backend_of(call)?;
             let doc = ferris_idea_session::paths::check_relative(text(&call.params, "path")?)?;
-            let file = crate::resolve(&call.root, &doc)?;
+            crate::resolve(&call.root, &doc)?;
             // The document's own text first; a saved file only up to the search limit.
             if let Some(d) = b.document(&doc) {
                 return Ok(json!({ "text": d.text }));
             }
-            let size = std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0);
-            if size > 10 * 1024 * 1024 {
-                return Err(RpcError::new(
+            let root = &call.root;
+            match ferris_idea_core::beneath::read_file(root, Path::new(&doc), 10 * 1024 * 1024) {
+                Ok((_, bytes)) => {
+                    Ok(json!({ "text": String::from_utf8(bytes).unwrap_or_default() }))
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::FileTooLarge => Err(RpcError::new(
                     ErrorCode::TooLarge,
                     format!("{doc} is too large"),
-                ));
+                )),
+                Err(_) => Ok(json!({ "text": "" })),
             }
-            Ok(json!({ "text": std::fs::read_to_string(&file).unwrap_or_default() }))
         },
     );
     add(
@@ -571,7 +591,7 @@ fn log_actions(backend: &Backend) {
         Right::View,
         false,
         |call| {
-            let (repo, prefix, _) = opened(call)?;
+            let (repo, prefix, _) = opened_to_read(call)?;
             let onto = revision(&call.params, "onto")?;
             let entries = repo.rebase_todo(onto).map_err(git_error)?;
             let label = repo.short_commit_id(onto).ok();

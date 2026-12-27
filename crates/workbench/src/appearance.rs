@@ -148,11 +148,17 @@ fn keep_change(
         true => cx.remove_global::<NotSaved>().0,
         false => before,
     };
-    let saved = ferris_idea_core::save_ide_changes(&file, &before, after);
-    if saved.is_err() {
-        cx.set_global(NotSaved(before));
+    match ferris_idea_core::save_ide_changes(&file, &before, after) {
+        Ok(saved) => {
+            // What others had changed meanwhile, taken over at once (behaviour 13).
+            crate::settings_outside::take_saved(&saved, cx);
+            Ok(())
+        }
+        Err(e) => {
+            cx.set_global(NotSaved(before));
+            Err(e)
+        }
     }
-    saved.map(drop)
 }
 
 /// The IDE settings file in use (`SPEC-0129`); the self-test points it into its own folder.
@@ -212,6 +218,7 @@ pub fn apply_saved_settings(cx: &mut App) {
     // Git over SSH to Azure DevOps and own ProxyCommands (ADR-0025 section 1a).
     ferris_idea_remote::set_azure_classic_kex(settings.git.ssh.allow_classic_kex_for_azure_devops);
     ferris_idea_remote::set_own_proxy_command(settings.ssh.allow_own_proxy_command);
+    crate::settings_outside::file_holds(&settings, cx);
     cx.set_global(CurrentIdeSettings(settings));
     follow_os(cx);
 }
@@ -274,7 +281,14 @@ pub fn set_ide_settings(
     cx: &mut App,
 ) -> std::io::Result<()> {
     let settings = settings.clamped();
-    crate::fonts::set_editor_font(&settings);
+    let before = ide_settings(cx);
+    put_in_effect(&settings, cx);
+    keep_change(before, &settings, cx)
+}
+
+/// Applies `settings` to every window at once, without saving them.
+pub(crate) fn put_in_effect(settings: &ferris_idea_core::IdeSettings, cx: &mut App) {
+    crate::fonts::set_editor_font(settings);
     ferris_idea_languages::grazie::choose_dictionary(&settings.editor.spelling_dictionary);
     // The scope of the grammar check (SPEC-0155 v8 behaviour 14).
     ferris_idea_languages::grazie::set_grammar_settings(&settings.editor.grammar);
@@ -287,18 +301,17 @@ pub fn set_ide_settings(
     let before = ide_settings(cx);
     cx.set_global(CurrentIdeSettings(settings.clone()));
     // A new language at once, in every window (SPEC-0369 behaviour 11).
-    crate::language::follow_setting(&before, &settings, cx);
+    crate::language::follow_setting(&before, settings, cx);
     // The theme for the system's appearance, or without syncing the chosen one (behaviour 3a).
     // A theme chosen in an older version is still in its own file (SPEC-0303 behaviour 14).
     let older = || {
         let name = theme_file(cx).and_then(|f| ferris_idea_core::load_theme(&f))?;
         (!settings.appearance.sync_with_os).then(|| ThemeId::from_saved(Some(&name)))
     };
-    if let Some(t) = theme_for(&settings, os_is_dark(cx)).or_else(older)
+    if let Some(t) = theme_for(settings, os_is_dark(cx)).or_else(older)
         && t != crate::palette::current_theme()
     {
         show_theme(t, cx);
     }
     cx.refresh_windows();
-    keep_change(before, &settings, cx)
 }

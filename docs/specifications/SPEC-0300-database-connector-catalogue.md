@@ -1,6 +1,6 @@
 # SPEC-0300: Database connector catalogue and definition format
 
-- **Version:** 3 · **Date:** 2026-11-05 (v2: details settled while implementing — schema rows, settings folder, MCP dialect argument, port hint; v3: family `plugin`, SPEC-0314)
+- **Version:** 4 · **Date:** 2026-12-26 (v4: Embedded is the first category); 2026-11-05 (v2: details settled while implementing — schema rows, settings folder, MCP dialect argument, port hint; v3: family `plugin`, SPEC-0314)
 - **Sources:** GEN (database IDEs offer a long list of data source types, grouped and searchable;
   many systems speak the PostgreSQL, MySQL or TDS wire protocol and differ in catalogue and lexis),
   STD (PostgreSQL frontend/backend protocol, MySQL client/server protocol, TDS, `information_schema`
@@ -87,8 +87,9 @@ report_url = "https://…?title={title}&body={body}"   # optional, SPEC-0301
    no key names a program, library, script or URL that Ferris IDEA would run or fetch. The `status`
    of a user or imported file is never `supported`: it reads as **User** (written here) or
    **Imported** (brought in by import, SPEC-0302), whatever the file says. [ADR-0020, ADR-0007]
-5. **Categories**, in this order: Relational, Distributed SQL, Cloud, Analytics, Time series,
-   Embedded, Other. Each connector has one. [GEN]
+5. **Categories**, in this order: Embedded (SQLite and DuckDB, first since 2026-12-26: at the end nobody
+   saw them without scrolling), Relational, Distributed SQL, Cloud, Analytics, Time series, Other. Each
+   connector has one. [GEN]
 6. **Initial catalogue.** Family systems (Supported, tested before this spec): PostgreSQL, MySQL,
    MariaDB, SQL Server, Oracle, SQLite. Added by this spec:
    | System | Family | Category | Target status | Why |

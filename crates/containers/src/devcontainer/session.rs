@@ -29,8 +29,44 @@ pub(super) const SET_UPS: &str = "Two set-ups work; the server's operator choose
      the host, but project code shares the host's kernel. Take (1) when you do not trust the \
      projects' code, (2) when you do";
 
+/// How long the programs of a workspace get to end after they were asked to (`SPEC-0386` 69a).
+pub const GRACE: Duration = Duration::from_secs(10);
+/// Asks every program to end and waits until none is left, at most `$2` seconds. Spared are the
+/// container's own wait `$1`, with which everything would end at once, and the backend `$3`, which
+/// would take each terminal's programs with it before they are done.
+pub(crate) const END_SCRIPT: &str = r#"each() { n=0; for d in /proc/[0-9]*; do p=${d#/proc/}
+if [ "$p" = 1 ] || [ "$p" = "$$" ]; then continue; fi; c=$(tr '\0' ' ' 2>/dev/null < "$d/cmdline")
+case "$c" in ""|"$wait "|"$backend "*) continue; esac; n=$((n+1))
+if [ "$1" = ask ]; then kill -TERM "$p" 2>/dev/null; fi; done; }
+wait=$1; backend=$3; each ask; i=0; each; while [ "$n" -gt 0 ] && [ "$i" -lt "$2" ]; do sleep 1; i=$((i+1)); each; done"#;
+
+/// Ends every process whose environment holds the line `$1` at once, and waits until none is left.
+pub(crate) const KILL_SCRIPT: &str = r#"nl='
+'; i=0; while :; do n=0; for d in /proc/[0-9]*; do
+case "$nl$(tr '\0' '\n' 2>/dev/null < "$d/environ")$nl" in *"$nl$1$nl"*) n=$((n+1)); kill -KILL "${d#/proc/}" 2>/dev/null; esac
+done; [ "$n" -eq 0 ] && exit 0; [ "$i" -ge 10 ] && exit 1; [ "$i" -gt 0 ] && sleep 1; i=$((i+1)); done"#;
+/// The name of the mark every program of one backend inherits.
+const MARK: &str = "FERRIS_IDEA_WORKSPACE_BACKEND";
+
+/// The environment line of the backend called `name`, new for each start of a backend: with it
+/// [`end_backend`] knows everything that backend started.
+pub fn mark(name: &str) -> String {
+    format!("{MARK}={name}")
+}
+
+/// Ends the backend with `mark` and every program it started, at once and also when it does not answer
+/// (`SPEC-0386` behaviour 70). An error means that one may still run.
+pub fn end_backend(host: &DockerHost, container: &str, mark: &str) -> Result<(), UpError> {
+    let command = ["/bin/sh", "-c", KILL_SCRIPT, "sh", mark].map(str::to_owned);
+    let done = host.exec(container, &command, &ExecOptions::default(), STEP)?;
+    if done.exit_code == Some(0) {
+        return Ok(());
+    }
+    Err(refuse("the workspace's old backend does not end"))
+}
+
 /// How long one of the steps here may take.
-const STEP: Duration = Duration::from_secs(20);
+pub(super) const STEP: Duration = Duration::from_secs(20);
 /// What must be free on the data folder's disk for a start (`SPEC-0386` behaviour 53).
 const MIN_FREE: u64 = 2 << 30;
 /// Makes the home folder `$1` for `$2` (`uid:gid`) and says what it made; no link is followed.
@@ -51,7 +87,8 @@ pub struct Backend {
     version: String,
 }
 
-fn hash(file: &Path) -> std::io::Result<String> {
+/// The SHA-256 of a file's content in hex.
+pub fn hash(file: &Path) -> std::io::Result<String> {
     let mut from = std::fs::File::open(file)?;
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 1 << 16];
@@ -66,6 +103,17 @@ fn hash(file: &Path) -> std::io::Result<String> {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect())
+}
+
+/// The SHA-256 of `bytes` in hex.
+pub(super) fn hex_of(bytes: &[u8]) -> String {
+    let sum = Sha256::digest(bytes);
+    sum.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Whether the file belongs to user `uid`.
+pub(super) fn owned_by(m: &std::fs::Metadata, uid: u32) -> bool {
+    mode_and_owner(m).is_some_and(|(_, of)| of == uid)
 }
 
 /// Mode and owner of a file; `None` on a system without them, where no workspace starts.
@@ -83,7 +131,7 @@ fn mode_and_owner(m: &std::fs::Metadata) -> Option<(u32, u32)> {
 }
 
 /// The bytes the server's user may still write on the disk of `path`; `None` when nobody knows.
-fn free_space(path: &Path) -> Option<u64> {
+pub fn free_space(path: &Path) -> Option<u64> {
     #[cfg(unix)]
     {
         let disk = rustix::fs::statvfs(path).ok()?;
@@ -164,6 +212,11 @@ impl Backend {
         Ok(backend)
     }
 
+    /// The SHA-256 of the build in hex, which also names its folder.
+    pub fn sha256(&self) -> &str {
+        &self.sha256
+    }
+
     /// The kept file.
     pub fn path(&self) -> &Path {
         &self.path
@@ -207,7 +260,7 @@ impl Backend {
     }
 
     /// Checks at every start that the kept file is still the build it was.
-    fn verify(&self) -> Result<(), UpError> {
+    pub(super) fn verify(&self) -> Result<(), UpError> {
         let same = std::fs::symlink_metadata(&self.path).is_ok_and(|m| {
             m.is_file() && mode_and_owner(&m).is_some_and(|(mode, _)| mode == 0o555)
         }) && hash(&self.path).is_ok_and(|h| h == self.sha256);
@@ -221,11 +274,56 @@ impl Backend {
     }
 }
 
+/// Asks the programs of a workspace's container to end, as its own user, and waits for them at most
+/// [`GRACE`] (behaviour 69a). The caller removes the workspace afterwards, whatever this answers.
+pub fn end_programs(host: &DockerHost, container: &str, max_hours: u64) -> Result<(), UpError> {
+    let wait = format!("sleep {}", max_hours * 3600);
+    let seconds = GRACE.as_secs().to_string();
+    let command = ["/bin/sh", "-c", END_SCRIPT, "sh", &wait, &seconds, BACKEND].map(str::to_owned);
+    host.exec(
+        container,
+        &command,
+        &ExecOptions::default(),
+        GRACE + STEP / 4,
+    )?;
+    Ok(())
+}
+
+/// How the container of a workspace ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ended {
+    /// The engine's reason in words.
+    pub why: String,
+    /// The engine's time of the end (RFC 3339).
+    pub at: String,
+}
+
+/// Whether container `id` ended by itself and how, by the engine's word; `None` while it runs
+/// (`SPEC-0386` behaviours 70, 71).
+pub fn ended(host: &DockerHost, id: &str) -> Result<Option<Ended>, UpError> {
+    let state = &host.json(&format!("/containers/{id}/json"))?["State"];
+    match state["Running"].as_bool() {
+        Some(true) => return Ok(None),
+        Some(false) => {}
+        None => return Err(refuse("the engine does not say whether the workspace runs")),
+    }
+    let why = if state["OOMKilled"] == true {
+        "it ran out of memory (workspaces.memory_mib)".to_owned()
+    } else {
+        let code = state["ExitCode"].as_i64().unwrap_or(-1);
+        format!("its container ended by itself (exit code {code})")
+    };
+    let at = state["FinishedAt"].as_str().unwrap_or_default().to_owned();
+    Ok(Some(Ended { why, at }))
+}
+
 /// What the server hands over for the session inside the workspace.
 #[derive(Debug, Clone)]
 pub struct Inner {
     /// The server's build.
     pub backend: Backend,
+    /// The server's own id, which everything it makes carries ([`super::private::SERVER_LABEL`]).
+    pub server: String,
     /// User and group the server runs as; never root.
     pub owner: (u32, u32),
     /// Processors the workspace gets (`workspaces.vcpus`).
@@ -263,17 +361,26 @@ fn project_mount(plan: &Plan) -> Option<&Mount> {
 }
 
 impl Inner {
-    /// Refuses, before anything is made, what cannot hold a session (behaviours 49, 53, 57).
-    pub(super) fn check_plan(&self, plan: &Plan) -> Result<(), UpError> {
+    /// Refuses a server without an id or as root, and a size out of range or with less memory than `least_mib`.
+    pub(super) fn check_size(&self, least_mib: u64) -> Result<(), UpError> {
         if self.owner.0 == 0 {
             return Err(refuse("the server runs as root"));
         }
+        if !super::private::is_server_id(&self.server) {
+            return Err(refuse("the server has no id of its own"));
+        }
         let sizes = (1..=64).contains(&self.vcpus)
-            && (512..=1_048_576).contains(&self.memory_mib)
+            && (least_mib..=1_048_576).contains(&self.memory_mib)
             && (1..=8760).contains(&self.max_hours);
         if !sizes {
             return Err(refuse("its size or longest runtime is out of range"));
         }
+        Ok(())
+    }
+
+    /// Refuses, before anything is made, what cannot hold a session (behaviours 49, 53, 57).
+    pub(super) fn check_plan(&self, plan: &Plan) -> Result<(), UpError> {
+        self.check_size(512)?;
         if !plan.override_command {
             return Err(refuse(
                 "overrideCommand: false is not possible, since the workspace's first process ends \
@@ -284,6 +391,17 @@ impl Inner {
         if let Some(m) = plan.mounts.iter().find(home) {
             return Err(refuse(format!(
                 "a mount at {} is not possible, since the home folder {HOME} is new at each start",
+                m.target
+            )));
+        }
+        // A name says nothing about whose it is: on the server's engine it may be that of another project or
+        // of another application, and the engine mounts it for whoever asks.
+        if let Some(m) = plan.mounts.iter().find(|m| m.kind == MountKind::Volume) {
+            return Err(refuse(format!(
+                "the volume {} at {} is not possible, since a volume's name would reach the data of any \
+                 other project or application on the server's engine; keep in the project folder what \
+                 must stay, and mount a tmpfs for the rest",
+                m.source.as_deref().unwrap_or("without a name"),
                 m.target
             )));
         }
@@ -319,7 +437,7 @@ impl Inner {
         Ok(if rootless { (0, 0) } else { self.owner })
     }
 
-    fn memory(&self) -> u64 {
+    pub(super) fn memory(&self) -> u64 {
         self.memory_mib << 20
     }
 
@@ -367,6 +485,20 @@ impl Inner {
         let Some(have) = made["Mounts"].as_array() else {
             return wrong("list of mounts");
         };
+        // An image may ask for volumes of its own. The engine names those itself, for this container alone.
+        let named = |m: &&Value| {
+            let name = m["Name"].as_str().unwrap_or_default();
+            let mut asked = want["Mounts"].as_array().into_iter().flatten();
+            let planned = asked.any(|a| {
+                a["Type"] == "volume" && a["Source"] == name && a["Target"] == m["Destination"]
+            });
+            m["Type"] == "volume"
+                && !planned
+                && !(name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit()))
+        };
+        if let Some(m) = have.iter().find(named) {
+            return wrong(&format!("volume at {}, which has a name", m["Destination"]));
+        }
         let mut have: Vec<(&Value, &Value, bool)> = have
             .iter()
             .filter(|m| m["Type"] != "volume" && m["Type"] != "tmpfs")
@@ -434,8 +566,18 @@ impl Inner {
                 short(&out.output)
             )));
         }
+        self.check_version(host, id, &own)
+    }
+
+    /// Has the mounted backend say its version (step g2) as the user `own`.
+    pub(super) fn check_version(
+        &self,
+        host: &DockerHost,
+        id: &str,
+        own: &str,
+    ) -> Result<(), UpError> {
         let command = [BACKEND, "--version"].map(str::to_owned);
-        let out = host.exec(id, &command, &as_user(&own), STEP)?;
+        let out = host.exec(id, &command, &as_user(own), STEP)?;
         if out.exit_code != Some(0) {
             return Err(refuse(format!(
                 "the backend does not run in this image, which may have no matching C library \
@@ -463,10 +605,7 @@ impl Inner {
         user: (u32, u32),
     ) -> Result<(), UpError> {
         let mount = project_mount(plan).ok_or_else(|| refuse("the project is not mounted"))?;
-        let since = std::time::SystemTime::UNIX_EPOCH
-            .elapsed()
-            .unwrap_or_default();
-        let name = format!(".ferris-idea-probe-{:x}", since.as_nanos());
+        let name = probe_name();
         let inside = format!("{}/{name}", mount.target.trim_end_matches('/'));
         let command = ["/bin/sh", "-c", PROBE_SCRIPT, "sh", &inside].map(str::to_owned);
         let own = format!("{}:{}", user.0, user.1);
@@ -480,8 +619,7 @@ impl Inner {
                 short(&out.output)
             )));
         }
-        let owner = |m: &std::fs::Metadata| mode_and_owner(m).map(|(_, uid)| uid);
-        let own = seen.is_ok_and(|m| m.is_file() && owner(&m) == Some(self.owner.0));
+        let own = seen.is_ok_and(|m| m.is_file() && owned_by(&m, self.owner.0));
         if !own || removed.is_err() {
             return Err(refuse(
                 "a file the workspace writes to the project does not belong to the server's user",
@@ -491,13 +629,20 @@ impl Inner {
     }
 }
 
+/// A name no file has yet.
+pub(super) fn probe_name() -> String {
+    let since = std::time::SystemTime::UNIX_EPOCH.elapsed();
+    let since = since.unwrap_or_default().as_nanos();
+    format!(".ferris-idea-probe-{since:x}")
+}
+
 /// `vars` with the workspace's home, whatever they say about one.
 pub(super) fn at_home(vars: Vec<String>) -> Vec<String> {
     let others = vars.into_iter().filter(|v| !v.starts_with("HOME="));
     others.chain([format!("HOME={HOME}")]).collect()
 }
 
-fn as_user(user: &str) -> ExecOptions {
+pub(super) fn as_user(user: &str) -> ExecOptions {
     ExecOptions {
         workdir: Some("/".into()),
         env: vec![format!("HOME={HOME}")],
@@ -506,7 +651,7 @@ fn as_user(user: &str) -> ExecOptions {
 }
 
 /// The start of a program's output for a message.
-fn short(output: &str) -> String {
+pub(super) fn short(output: &str) -> String {
     output.trim().chars().take(300).collect()
 }
 

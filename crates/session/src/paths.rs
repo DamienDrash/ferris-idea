@@ -195,9 +195,16 @@ mod tests {
         }
         // Names Windows would refuse or change are fine on Unix (behaviour 18a).
         assert_eq!(
-            check_relative_for("a:b/CON", NameRules::Unix).unwrap(),
-            "a:b/CON"
+            check_relative_for("b/CON", NameRules::Unix).unwrap(),
+            "b/CON"
         );
+        // The standard library of a Windows build reads `a:` as a drive whatever the rules.
+        let drive = check_relative_for("a:b/CON", NameRules::Unix);
+        if cfg!(windows) {
+            assert_eq!(drive.unwrap_err().code, ErrorCode::Invalid);
+        } else {
+            assert_eq!(drive.unwrap(), "a:b/CON");
+        }
         let dir = std::env::temp_dir().join(format!("ferris-idea-paths-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("p/src")).unwrap();

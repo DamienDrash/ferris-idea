@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -28,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -65,7 +67,14 @@ internal fun LocalDatabaseScreen(model: AppModel, project: LocalProject, path: S
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         EditorBar(OpenFile(path))
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        // One control: TalkBack says the switch with its text (hand test 226), and all of it takes the tap.
+        Row(
+            Modifier.fillMaxWidth()
+                .toggleable(writable, role = Role.Switch, onValueChange = { writable = it })
+                .padding(horizontal = 16.dp)
+                .testTag("db-writable"),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Column(Modifier.weight(1f)) {
                 Text("Allow changes")
                 Text(
@@ -73,7 +82,7 @@ internal fun LocalDatabaseScreen(model: AppModel, project: LocalProject, path: S
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
-            Switch(writable, { writable = it }, Modifier.testTag("db-writable"))
+            Switch(writable, null)
         }
         Text("Tables", Modifier.padding(16.dp, 16.dp, 16.dp, 4.dp), style = MaterialTheme.typography.titleSmall)
         if (tables.isEmpty()) Text("No tables", Modifier.padding(horizontal = 16.dp))
@@ -102,7 +111,7 @@ internal fun LocalDatabaseScreen(model: AppModel, project: LocalProject, path: S
             label = { Text("SQL") },
             textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = Mono),
             keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp).padding(horizontal = 16.dp).testTag("db-sql"),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp).padding(horizontal = 16.dp).tabMoves().testTag("db-sql"),
         )
         Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             if (running) {

@@ -1,12 +1,12 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-exclude = ["fuzz", "vendor/gpui"]
+exclude = ["fuzz", "vendor/gpui", "vendor/gpui-0.3"]
 
 [workspace.package]
-version = "1.15.3"
+version = "1.16.0"
 edition = "2024"
-rust-version = "1.89"
+rust-version = "1.100"
 license = "Apache-2.0"
 repository = "https://github.com/DamienDrash/ferris-idea"
 publish = false
@@ -47,6 +47,7 @@ ferris-idea-win-acl = { path = "crates/win-acl" }
 ferris-idea-identity = { path = "crates/identity" }
 # Network of web IDE workspaces and previews (SPEC-0387, M18.5).
 ferris-idea-netguard = { path = "crates/netguard" }
+ferris-idea-hybrid-kx = { path = "crates/hybrid-kx" }
 # The localised user interface (SPEC-0369, ADR-0042).
 ferris-idea-i18n = { path = "crates/i18n" }
 # Published to crates.io as a 0.0.x preview (SPEC-0366): a version beside the path.
@@ -103,8 +104,19 @@ opt-level = 3
 [profile.dev.package.simd-adler32]
 opt-level = 3
 
-# The UI toolkit with one addition: a pointer event delivered into a window in process, for the
-# window self-test on Linux without the X server (SPEC-0319 behaviour 20c, UISEC-9). What differs
-# from the published crate: vendor/gpui/FERRIS_IDEA.md.
+# The Markdown grammars and the parser that runs them are C code. Built unoptimised, reading the
+# largest document of the repository (982 KB) took 4.7 s on the CI server, right at the reader's
+# limit of 5 s (SPEC-0326); optimised, 1.3 s. The time grows evenly with the text in both.
+[profile.dev.package.tree-sitter]
+opt-level = 3
+[profile.dev.package.tree-sitter-md]
+opt-level = 3
+
+# The UI toolkit's crates that carry changes of Ferris IDEA (what and why: vendor/gpui-0.3/FERRIS_IDEA.md;
+# made by scripts/gpui-vendor.sh). The other crates of the family come from crates.io as published.
 [patch.crates-io]
-gpui = { path = "vendor/gpui" }
+gpui = { path = "vendor/gpui-0.3/gpui" }
+gpui_platform_apple = { path = "vendor/gpui-0.3/gpui_platform_apple" }
+gpui_platform_linux = { path = "vendor/gpui-0.3/gpui_platform_linux" }
+gpui_platform_macos = { path = "vendor/gpui-0.3/gpui_platform_macos" }
+gpui_platform_windows = { path = "vendor/gpui-0.3/gpui_platform_windows" }

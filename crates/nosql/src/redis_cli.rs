@@ -380,7 +380,7 @@ pub fn bytes_display(b: &[u8]) -> String {
     }
 }
 
-fn quoted(b: &[u8]) -> String {
+pub(crate) fn quoted(b: &[u8]) -> String {
     let mut s = String::from("\"");
     for &x in b {
         match x {
@@ -395,6 +395,16 @@ fn quoted(b: &[u8]) -> String {
     }
     s.push('"');
     s
+}
+
+/// `text` as one argument of a console line, in quotes where the line needs them.
+pub(crate) fn argument(text: &str) -> String {
+    let odd = |c: char| c.is_whitespace() || c.is_control() || matches!(c, '"' | '\'' | '\\');
+    if text.is_empty() || text.starts_with('#') || text.contains(odd) {
+        quoted(text.as_bytes())
+    } else {
+        text.to_owned()
+    }
 }
 
 /// The raw form of a reply as `redis-cli` prints it.

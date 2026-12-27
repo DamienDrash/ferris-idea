@@ -48,7 +48,7 @@ fn saved(file: &Path) -> ferris_idea_core::IdeSettings {
 fn note(bench: &Entity<WorkbenchView>, cx: &mut VisualTestContext, note: &str) {
     bench.update(cx, |b, cx| b.hold_status(note.into(), cx));
     cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
 }
 
 #[gpui::test]
@@ -106,10 +106,10 @@ fn settings_pages_of_appearance_and_behavior(cx: &mut TestAppContext) {
     keys(cx, "enter");
     assert!(saved(&file).appearance.startup_animation);
 
-    // System Settings: Tab goes round and stays on the page (SPEC-0388 behaviour 67), ↓ in the
+    // System Settings: Tab goes round by the close button and stays on the page (SPEC-0388 behaviour 67), ↓ in the
     // page list goes there and Enter gives the keys to its rows; Space switches each row and
     // saves it (behaviour 2).
-    keys(cx, "tab tab");
+    keys(cx, "tab tab tab");
     assert_eq!(page(&bench, cx), Page::Appearance);
     keys(cx, "down");
     assert_eq!(page(&bench, cx), Page::SystemSettings);
@@ -231,7 +231,7 @@ fn settings_pages_of_appearance_and_behavior(cx: &mut TestAppContext) {
     // The search takes text through the input handler of the drawn dialog in the active window.
     cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
     cx.simulate_input("packages");
     cx.run_until_parked();
     assert_eq!(page(&bench, cx), Page::Advanced);

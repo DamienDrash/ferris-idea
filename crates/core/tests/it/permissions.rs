@@ -52,6 +52,8 @@ fn grants_per_workspace_from_the_user_file() {
 
     let refusal = p.refusal(Grant::Debug, &ws);
     assert!(refusal.contains("`debug` right"));
+    assert_eq!(ferris_idea_core::refused_right(&refusal), Some("debug"));
+    assert_eq!(ferris_idea_core::refused_right("denied: `debug`"), None);
     assert!(refusal.contains(&file.display().to_string()));
     assert!(refusal.contains(&format!("path = \"{}\"", ws.display())));
 

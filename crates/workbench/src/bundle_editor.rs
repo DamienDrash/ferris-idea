@@ -189,7 +189,7 @@ impl BundleEditor {
     /// Asks for a new key (⌘N, behaviour 5).
     pub fn start_new_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let field = cx.new(EditorView::field);
-        window.focus(&field.read(cx).focus());
+        window.focus(&field.read(cx).focus(), cx);
         self.new_key = Some(field);
         self.note = Some("New key: type it and press Enter".into());
         cx.notify();
@@ -249,7 +249,7 @@ impl BundleEditor {
             });
         let key = visible[at].clone();
         self.select(&key, cx);
-        window.focus(&self.focus);
+        window.focus(&self.focus, cx);
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -263,7 +263,7 @@ impl BundleEditor {
                 if let Some(field) = self.new_key.clone() {
                     let typed = field.read(cx).state.buffer.text();
                     if self.add_key(&typed, cx) {
-                        window.focus(&self.focus);
+                        window.focus(&self.focus, cx);
                     }
                 } else {
                     self.commit(cx);
@@ -272,7 +272,7 @@ impl BundleEditor {
             "escape" => {
                 if self.new_key.take().is_some() {
                     self.note = None;
-                    window.focus(&self.focus);
+                    window.focus(&self.focus, cx);
                     cx.notify();
                 } else {
                     self.commit(cx);
@@ -337,7 +337,7 @@ impl Render for BundleEditor {
                 })
                 .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
                     this.select(&name, cx);
-                    window.focus(&this.focus);
+                    window.focus(&this.focus, cx);
                 }))
         });
         let selected = self

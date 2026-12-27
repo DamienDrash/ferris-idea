@@ -19,3 +19,8 @@ settings-appearance-language-system = Системен ({ $name })
 settings-appearance-language-share = { $name } · { $share } % преведено
 settings-appearance-language-review = { $name } · { $share } % преведено, нужна е проверка
 settings-appearance-language-override = { $value } е зададено в променливата на средата FERRIS_IDEA_LANG и се използва вместо тази настройка
+
+## The frame of the dialog (SPEC-0388 behaviours 1, 1a).
+
+settings-close = Затваряне
+settings-close-first = Първо затворете настройките

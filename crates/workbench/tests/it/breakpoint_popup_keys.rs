@@ -527,11 +527,12 @@ fn the_dialogs_switches_are_a_list_and_the_dependency_is_chosen(cx: &mut TestApp
     // B4: "Disable until hitting" from the other breakpoints, by clicks; the form is scrolled to
     // it with the wheel.
     let (over, _, _) = node("breakpoint-remove-once", cx).unwrap();
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: gpui::point(over.x + px(20.), over.y),
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-600.))),
         modifiers: gpui::Modifiers::none(),
         touch_phase: gpui::TouchPhase::Moved,
+        source: Default::default(),
     });
     cx.run_until_parked();
     assert_eq!(

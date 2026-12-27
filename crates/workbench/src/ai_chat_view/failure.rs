@@ -201,6 +201,10 @@ impl AiChatView {
                 Some(m) if !s.exited => self.sign_in(m.id.clone(), cx),
                 _ => self.restart_session(cx),
             },
+            Fix::ConnectClaude => {
+                agents.update(cx, |a, cx| a.open_claude_token_card(cx));
+                cx.notify();
+            }
             Fix::ShowAgentLog => self.open_agent_log(cx),
             Fix::ChooseModel => {
                 self.dock.note = Some("Choose another model under Model below.".into());
@@ -224,7 +228,7 @@ impl AiChatView {
             return;
         };
         if let Some(agents) = self.agents.clone() {
-            agents.update(cx, |a, cx| a.start(&s.agent, cx));
+            agents.update(cx, |a, cx| a.restart(&s.id, &s.agent, cx));
         }
         self.look(cx);
         cx.notify();
@@ -272,13 +276,17 @@ impl AiChatView {
         out
     }
 
+    /// Whether the shown session's program is gone, so it takes no message.
+    pub(super) fn ended(&self) -> bool {
+        self.shown_entry().is_some_and(|s| {
+            s.status == Status::Error && matches!(s.problem, Some(Problem::Exited(_)))
+        })
+    }
+
     /// In place of the composer of a crashed session: "This session has ended." with Restart
     /// session (behaviour 33).
     pub(super) fn ended_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let session = self.shown_entry()?;
-        let ended =
-            session.status == Status::Error && matches!(session.problem, Some(Problem::Exited(_)));
-        if !ended {
+        if !self.ended() {
             return None;
         }
         let p = Palette::current();

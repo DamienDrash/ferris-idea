@@ -154,7 +154,8 @@ fn documents_and_the_watch_never_lead_outside() {
         std::fs::create_dir_all(&blobs).unwrap();
         let mut alone = DocStore::new(root.to_owned(), Default::default());
         let mut room = DocStore::new(root.to_owned(), Default::default());
-        room.enter_room(std::sync::Arc::new(|_| {}), blobs.clone());
+        let files = crate::room::keep::PlainFiles::new(blobs.parent().unwrap());
+        room.enter_room(std::sync::Arc::new(|_| {}), std::sync::Arc::new(files));
         let file = |path: &str, dir| SetChange::Create {
             path: path.into(),
             dir,
@@ -252,7 +253,8 @@ fn a_room_deletes_links_without_keeping_what_they_name() {
     let blobs = dir.join("blobs");
     std::fs::create_dir_all(&blobs).unwrap();
     let mut room = DocStore::new(root.clone(), Default::default());
-    room.enter_room(std::sync::Arc::new(|_| {}), blobs.clone());
+    let files = crate::room::keep::PlainFiles::new(blobs.parent().unwrap());
+    room.enter_room(std::sync::Arc::new(|_| {}), std::sync::Arc::new(files));
     let delete = SetChange::Delete {
         path: "swap".into(),
     };
@@ -261,4 +263,21 @@ fn a_room_deletes_links_without_keeping_what_they_name() {
     // `a.rs` and `sub/keep` have the same contents.
     assert_eq!(std::fs::read_dir(blobs).unwrap().count(), 1);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// `SPEC-0317` behaviour 18b, v28: a file may have any size and take no room on the disk; the backend holds no more
+/// of one than a document may have, and says so. The room keeps no such file and does not delete it.
+#[test]
+fn a_file_of_any_size_is_not_held_in_memory() {
+    let (root, dir) = beside("sparse");
+    let big = std::fs::File::create(root.join("big")).unwrap();
+    big.set_len(1 << 40).unwrap();
+    let e = read(&root, &json!({"path": "big"})).unwrap_err();
+    assert_eq!(e.code, ErrorCode::TooLarge, "{e}");
+    assert!(e.message.contains("32 MiB"), "{e}");
+    big.set_len(crate::fsops::MAX_READ).unwrap();
+    let (answer, bytes) = read(&root, &json!({"path": "big"})).unwrap();
+    assert_eq!(answer["bytes"], crate::fsops::MAX_READ);
+    assert_eq!(bytes.unwrap().len() as u64, crate::fsops::MAX_READ);
+    std::fs::remove_dir_all(dir).unwrap();
 }

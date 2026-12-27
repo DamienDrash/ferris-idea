@@ -376,7 +376,7 @@ impl SessionHistoryToolView {
                     .effects(&[effect]),
             )
             .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
-                window.focus(&this.focus);
+                window.focus(&this.focus, cx);
                 run(this, cx);
             }))
     }
@@ -418,7 +418,7 @@ impl SessionHistoryToolView {
                     .effects(&[Effect::None]),
             )
             .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
-                window.focus(&this.focus);
+                window.focus(&this.focus, cx);
                 this.select(&id, cx);
             }))
     }
@@ -568,7 +568,7 @@ impl SessionHistoryToolView {
                                     .collect()
                             }),
                         )
-                        .track_scroll(self.scroll.clone())
+                        .track_scroll(&self.scroll)
                         .flex_1(),
                     )
                     .semantics(
@@ -610,7 +610,7 @@ impl Render for SessionHistoryToolView {
                     .effects(&[Effect::None]),
             )
             .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
-                window.focus(&this.focus);
+                window.focus(&this.focus, cx);
                 this.refresh(cx);
             }));
         let switch = self.button(

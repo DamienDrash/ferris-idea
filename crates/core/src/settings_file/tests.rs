@@ -231,6 +231,19 @@ fn a_file_of_another_version_loses_nothing() {
     }
 }
 
+/// A change made elsewhere joins settings with changes of their own.
+#[test]
+fn a_change_elsewhere_joins_own_changes() {
+    let before = IdeSettings::default();
+    let mut own = before.clone();
+    own.editor.font_size = 20.0;
+    let mut theirs = before.clone();
+    theirs.vcs.allow_force_push = false;
+    let both = with_changes(&own, &before, &theirs).unwrap();
+    assert_eq!(both.editor.font_size, 20.0);
+    assert!(!both.vcs.allow_force_push);
+}
+
 /// `SPEC-0356` behaviours 7 and 10: a file of the product's former name is written with today's
 /// names by any change.
 #[test]

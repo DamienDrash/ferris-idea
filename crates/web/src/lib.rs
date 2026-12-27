@@ -13,14 +13,19 @@ pub mod keymap;
 pub mod oidc;
 pub mod passkey;
 pub mod pq;
+#[cfg(unix)]
+pub mod previews;
 pub mod probe;
+mod release;
 pub mod server;
 pub mod signed_in;
 pub mod ticket;
 pub mod tls;
 
 pub use probe::{EndpointReport, check_endpoint};
-pub use server::{Limits, Running, WebConfig, WebError, listen};
+#[cfg(unix)]
+pub use server::listen_with_previews;
+pub use server::{Documents, Limits, Running, WebConfig, WebError, listen, listen_beside};
 pub use tls::{TlsError, load_server_config, normalize_origin};
 
 /// The port `--wss` binds without `--listen`.

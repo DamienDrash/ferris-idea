@@ -1,0 +1,22 @@
+[package]
+name = "ferris-idea-hybrid-kx"
+description = "The hybrid post-quantum key exchange X25519MLKEM768 as a rustls group (SPEC-0325 behaviour 4, SPEC-0326 behaviour 89)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Pre-release, so pinned exactly (ADR-0025 section 10).
+libcrux-ml-kem = { version = "=0.0.13", default-features = false, features = ["mlkem768"] }
+ring = "0.17"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+zeroize = "1"
+
+[dev-dependencies]
+ml-kem = { version = "0.3", features = ["getrandom"] }
+
+[lints]
+workspace = true

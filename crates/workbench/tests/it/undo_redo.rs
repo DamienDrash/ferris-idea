@@ -20,10 +20,10 @@ use ferris_idea_workbench::appearance::{CurrentIdeSettings, IdeSettingsFile, The
 use ferris_idea_workbench::{EditorView, RemoteStateDir, WorkbenchView};
 use gpui::{ClipboardItem, Entity, TestAppContext, VisualTestContext, px};
 
-type Bench = Entity<WorkbenchView>;
-type Editor = Entity<EditorView>;
+pub(crate) type Bench = Entity<WorkbenchView>;
+pub(crate) type Editor = Entity<EditorView>;
 
-fn workspace(tag: &str, files: &[(&str, &str)]) -> PathBuf {
+pub(crate) fn workspace(tag: &str, files: &[(&str, &str)]) -> PathBuf {
     let root = std::env::temp_dir().join(format!(
         "ferris-idea-undo-redo-{tag}-{}",
         std::process::id()
@@ -50,7 +50,7 @@ fn window(root: &Path, cx: &mut TestAppContext) -> (Bench, &'static mut VisualTe
 
 /// A window of either kind: a local one, or the one a project opens in since `SPEC-0317` v17,
 /// whose files are documents of a backend in this process (`local://`).
-fn window_of(
+pub(crate) fn window_of(
     root: &Path,
     in_process: bool,
     cx: &mut TestAppContext,
@@ -99,7 +99,7 @@ fn state_of(root: &Path) -> PathBuf {
 }
 
 /// Lets the project of `root` and the backend of its window go.
-fn done(root: &Path) {
+pub(crate) fn done(root: &Path) {
     let shown = root.display().to_string();
     if let Some(live) = ferris_idea_remote::live::find("local://", &shown) {
         let _ = live.close(ferris_idea_remote::Unsaved::Discard);
@@ -108,7 +108,7 @@ fn done(root: &Path) {
     let _ = std::fs::remove_dir_all(root);
 }
 
-fn open(bench: &Bench, cx: &mut VisualTestContext, file: &Path) -> Editor {
+pub(crate) fn open(bench: &Bench, cx: &mut VisualTestContext, file: &Path) -> Editor {
     bench.update_in(cx, |b, window, cx| {
         b.open(file, window, cx);
         b.focus_editor(window, cx);
@@ -128,7 +128,7 @@ fn stored(cx: &mut VisualTestContext, path: &Path) -> String {
     registry.get(path).expect("open").text.to_string()
 }
 
-fn text(editor: &Editor, cx: &mut VisualTestContext) -> String {
+pub(crate) fn text(editor: &Editor, cx: &mut VisualTestContext) -> String {
     editor.read_with(cx, |e, _| e.state.buffer.text())
 }
 
@@ -163,12 +163,12 @@ fn modified(editor: &Editor, cx: &mut VisualTestContext) -> bool {
     editor.read_with(cx, |e, _| e.is_modified())
 }
 
-fn keys(cx: &mut VisualTestContext, keystrokes: &str) {
+pub(crate) fn keys(cx: &mut VisualTestContext, keystrokes: &str) {
     cx.simulate_keystrokes(keystrokes);
     cx.run_until_parked();
 }
 
-fn typed(cx: &mut VisualTestContext, text: &str) {
+pub(crate) fn typed(cx: &mut VisualTestContext, text: &str) {
     cx.simulate_input(text);
     cx.run_until_parked();
 }
@@ -178,7 +178,7 @@ fn menu(bench: &Bench, cx: &mut VisualTestContext, action: &str) {
     cx.run_until_parked();
 }
 
-fn status(bench: &Bench, cx: &mut VisualTestContext) -> String {
+pub(crate) fn status(bench: &Bench, cx: &mut VisualTestContext) -> String {
     bench
         .read_with(cx, |b, cx| b.status_message(cx))
         .unwrap_or_default()
@@ -187,7 +187,7 @@ fn status(bench: &Bench, cx: &mut VisualTestContext) -> String {
 /// Presses a chord as the macOS application does: the window's key dispatch first; a chord
 /// nothing there took goes to the menu bar, whose key equivalent carries out `action`. Returns
 /// whether the window took it.
-fn chord(bench: &Bench, cx: &mut VisualTestContext, keystroke: &str, action: &str) -> bool {
+fn chord(bench: &Bench, cx: &mut VisualTestContext, keystroke: &'static str, action: &str) -> bool {
     let key = gpui::Keystroke::parse(keystroke).unwrap();
     let taken = cx.update(|window, cx| window.dispatch_keystroke(key, cx));
     cx.run_until_parked();
@@ -198,7 +198,7 @@ fn chord(bench: &Bench, cx: &mut VisualTestContext, keystroke: &str, action: &st
 }
 
 /// Waits until `done` holds, letting background work and timers run.
-fn until(
+pub(crate) fn until(
     cx: &mut VisualTestContext,
     what: &str,
     mut done: impl FnMut(&mut VisualTestContext) -> bool,
@@ -554,14 +554,14 @@ fn undo_reaches_both_views_of_a_file_and_no_other_file(cx: &mut TestAppContext) 
     let edited = "one two\nthree\nfour!!\n".to_owned();
     assert_eq!(both(cx), Some((edited.clone(), edited.clone())));
     // ⌘Z in the first view takes it back in both; its caret goes to the place of the edit.
-    main.update_in(cx, |e, window, _| window.focus(&e.focus()));
+    main.update_in(cx, |e, window, cx| window.focus(&e.focus(), cx));
     cx.run_until_parked();
     keys(cx, "cmd-z");
     assert_eq!(both(cx), Some((LINES.to_owned(), LINES.to_owned())));
     assert_eq!(marked(&main, cx), "one two\nthree\nfour|\n");
     assert!(!modified(&main, cx) && !modified(&split, cx));
     // ⇧⌘Z in the second view makes it again in both.
-    split.update_in(cx, |e, window, _| window.focus(&e.focus()));
+    split.update_in(cx, |e, window, cx| window.focus(&e.focus(), cx));
     cx.run_until_parked();
     keys(cx, "cmd-shift-z");
     assert_eq!(both(cx), Some((edited.clone(), edited)));
@@ -634,7 +634,7 @@ fn undo_in_a_text_input_leaves_the_editor_alone(cx: &mut TestAppContext) {
         .read_with(cx, |b, _| b.commit_view())
         .expect("the Commit tool window is open");
     let field = commit.read_with(cx, |v, _| v.message_field());
-    field.update_in(cx, |f, window, _| window.focus(&f.focus()));
+    field.update_in(cx, |f, window, cx| window.focus(&f.focus(), cx));
     cx.run_until_parked();
     typed(cx, "Fix the cart");
     assert_eq!(text(&field, cx), "Fix the cart");

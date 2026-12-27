@@ -68,7 +68,7 @@ impl TicketsToolView {
                             .effects(&[Effect::None]),
                     )
                     .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
-                        window.focus(&this.focus);
+                        window.focus(&this.focus, cx);
                         this.set_flow_days(d, cx);
                     }))
                     .into_any_element()

@@ -1,6 +1,6 @@
 # SPEC-0028: Keymaps
 
-- **Version:** 10 · **Date:** 2026-11-24 (v10: the editor asks the keymap for a digit with Shift first as
+- **Version:** 11 · **Date:** 2026-12-26 (v11: a character typed with AltGr is text, behaviour 15 — release rehearsal on Windows with a German layout, where `~` and `µ` started commands); 2026-11-24 (v10: the editor asks the keymap for a digit with Shift first as
   the workbench does, behaviour 10e — hand test AK-11 on a US layout, where ⇧⌘8 did nothing); 2026-11-16 (v9: hints that name the key of a keymap action take it from the keymap in use, behaviour 14); 2026-11-16 (v8: the dialogs that handle their own keys write them
   for the platform and take Ctrl where macOS takes ⌘, behaviour 13); 2026-11-16 (v7: a key named in a button, a hint or a status line is
   written in the system's notation, behaviour 12 — PR #866 Linux window self-test); 2026-11-14 (v6.3: the Run tool window is a part of the window with an action of its own, Send EOF on ⌘D and Ctrl+D, SPEC-0087 v10 behaviour 18; the chords of the four list actions are the focused list's own keys, SPEC-0275 v19 behaviours 47 and 48 — both in behaviour 11. v6.2: the Find tool window's ⌃-letter chords of behaviour 11 also hold ⌃R, ⌃W, ⌃I, ⌃D and ⌃O, SPEC-0293 v9 behaviours 22–26. v6.1: ⌃K in a text input cuts to the end of the
@@ -24,7 +24,9 @@
   (`gpui` 0.2.2, `platform/mac/window.rs` `handle_key_event` and `do_command_by_selector`,
   `platform/mac/events.rs` `parse_keystroke`: the order in which a key reaches the application and
   the macOS text system), DOC (Apple, Cocoa text system: the default key bindings of text fields),
-  SPEC-0063 v10 behaviour 22, GEN
+  SPEC-0063 v10 behaviour 22, GEN; v11: OSS (`gpui` 0.3.0, `gpui_platform_windows/src/events.rs`
+  `process_key`: the character of a key press, and that it differs from the key's own), DOC (Microsoft,
+  keyboard input: AltGr is reported as Ctrl and Alt), GEN
 - **Feature matrix rows:** F-017, F-018
 
 ## Purpose
@@ -228,6 +230,22 @@ memory, and answer "which keys run this action" and "what does this key do".
     so the hint of "Confirm before quitting" names only the menu there. The Plan tab's hint
     (⌥R, ⌘C) follows with the Plan tab's own change (SPEC-0110 v13). [GEN]
 
+15. **AltGr types (v11).** Windows reports AltGr as Ctrl and Alt held together, so AltGr with a key
+    looks like a chord of the keymap. A key press with the right Alt key for which the layout has a
+    character of its own is text: every part of the window sees the character without Ctrl and Alt,
+    as Linux reports it. It types in every text field, narrows a list that is searched by typing,
+    and never starts a command, also where the keymap binds Ctrl+Alt with that key (German `~`
+    and `µ`: Ctrl+Alt+Plus and Ctrl+Alt+M; Polish `ł`: Ctrl+Alt+L).
+    - The left Ctrl and Alt keys together are a chord, also for a key with an AltGr character:
+      Ctrl+Alt+L reformats on a Polish layout. When the chord starts nothing, Windows may still
+      type the character in fields that take the system's text input.
+    - AltGr with a key without a character of its own stays Ctrl+Alt with that key.
+    - In the terminal the program gets the character, not ESC and a control code; Ctrl+Alt with a
+      key that types nothing keeps them (rehearsal: `{` arrived as U+001F, `@` as U+0011).
+    - This is one rule at the place where a key press enters the window, not one per field.
+    - Linux reports AltGr without Ctrl and Alt, macOS reports ⌥ and ⌃ as held; both are unchanged.
+    [OSS, DOC, GEN]
+
 ## Acceptance criteria
 - **AK-1** Keystroke parsing incl. `ctrl`/`control`, lower-case key names, `pressed`, invalid input.
 - **AK-2** The bundled default keymap parses: 422 actions; `SelectNextOccurrence` is `alt J`;
@@ -304,6 +322,16 @@ memory, and answer "which keys run this action" and "what does this key do".
   layout stays `meta MULTIPLY`, other chords keep their keystroke. With a US layout in the window:
   part of AK-11 (hand test).
 
+- **AK-18 (v11, behaviour 15)** Window tests with the key presses as the Windows backend delivers
+  them, for the AltGr characters of a German, French, Polish and Spanish layout, while the keymap binds
+  the chords of their keys: the editor types each and starts no command; the commit message, the
+  field of Find in Files, the terminal and the Welcome window's search type them; Ctrl+Alt+M from
+  the left keys still starts its command. A program in the terminal gets exactly the UTF-8
+  bytes of every character of the four layouts, and ESC U+0012 for Ctrl+Alt+R. That Windows marks only the right Alt key: AK-19.
+- **AK-19 (v11, behaviour 15)** On Windows with a German layout and real keys: AltGr++ and AltGr+M type
+  `~` and `µ` in the editor, AltGr characters reach the Welcome window's search, and the left
+  Ctrl+Alt+M opens Extract Method. (Check on Windows.)
+
 ## Out of scope
 The other upstream keymaps (Emacs, Sublime Text, GNOME/KDE, XWin, macOS system shortcuts) — later, same
 format; user keymaps and editing; dispatching keys to actions (UI), but for which keystroke an event
@@ -350,3 +378,7 @@ Chords of the reference that macOS takes with its default settings (⌃Space, �
 listed in the coverage document) are kept as the reference has them; only completion has a second key.
 The keys the reference binds outside its keymap files are known only where a specification above names
 them; the coverage document does not measure them.
+
+v11: that the left Ctrl and Alt keys stay a chord on layouts with AltGr characters, and that the
+right pair never is one when it types, is Ferris IDEA's choice; there is no recorded observation of the
+reference on such a layout.

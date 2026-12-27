@@ -31,6 +31,9 @@ pub const NEVER_PASSED: [&str; 6] = [
 /// only agent whose sandbox may name a Unix socket (behaviour 39).
 pub const PLAN_AGENT: &str = "claude-plan";
 
+/// The name of that agent and its sessions wherever a person reads it (`SPEC-0368` behaviour 31).
+pub const PLAN_NAME: &str = "Claude Agent";
+
 /// The variable Claude Code reads a long-lived sign-in token from, made by `claude setup-token`
 /// (Anthropic's Claude Code documentation, *Authentication*: "Generate a long-lived token").
 pub const OAUTH_TOKEN_VAR: &str = "CLAUDE_CODE_OAUTH_TOKEN";

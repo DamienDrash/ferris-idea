@@ -407,7 +407,7 @@ impl WorkbenchView {
         };
         self.refresh_containers(cx);
         self.show_containers = true;
-        window.focus(&view.read(cx).focus());
+        window.focus(&view.read(cx).focus(), cx);
         cx.notify();
     }
 

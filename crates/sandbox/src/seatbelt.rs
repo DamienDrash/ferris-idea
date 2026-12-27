@@ -15,6 +15,9 @@ pub const SYSTEM_READ: &[&str] = &[
     "/Library/Apple",
     "/private/etc",
     "/private/var/select",
+    // The time zones: `/usr/share/zoneinfo` and `/usr/share/icu` are links into it. Without it a
+    // program with a JavaScript engine stops at its first date (hand test 2026-12-23).
+    "/private/var/db/timezone",
 ];
 
 /// Devices that may be read; `/dev/null` may also be written.

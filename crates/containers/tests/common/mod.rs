@@ -9,6 +9,9 @@ use ferris_idea_containers::devcontainer::session::{Backend, Inner};
 /// The version line the fake engine's workspaces answer.
 pub const VERSION: &str = "ferris-idea-serve 9.9.9 (test)";
 
+/// The id of the tests' server.
+pub const SERVER: &str = "0123456789abcdef0123456789abcdef";
+
 /// The user tests act as: this one, or an ordinary one when they run as root.
 fn owner(own: &Path) -> (u32, u32) {
     use std::os::unix::fs::MetadataExt;
@@ -44,6 +47,7 @@ pub fn inner_in(tmp: &Path) -> Inner {
     std::fs::remove_file(&program).unwrap();
     Inner {
         backend,
+        server: SERVER.into(),
         owner,
         vcpus: 2,
         memory_mib: 4096,

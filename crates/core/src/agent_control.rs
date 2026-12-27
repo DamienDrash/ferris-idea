@@ -159,6 +159,75 @@ fn client_like(id: &str) -> bool {
 // Conductors
 // ---------------------------------------------------------------------------------------------
 
+/// Who makes a call that may steer a hosted agent: the name for refusals and the log, and the
+/// lasting key its records are kept under (v4 behaviour 6a). A key never comes from a connection.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Caller {
+    name: String,
+    key: String,
+    role: Role,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Role {
+    /// An MCP client or a hosted agent.
+    Client,
+    /// A paired device or another peer of the session protocol.
+    Peer,
+    /// The person at the machine the agents run on.
+    Person,
+}
+
+impl Caller {
+    /// An MCP client or a hosted agent under its `identity` (behaviour 1).
+    pub fn client(identity: &str) -> Self {
+        Self {
+            name: identity.to_owned(),
+            key: identity.to_owned(),
+            role: Role::Client,
+        }
+    }
+
+    /// A peer the host authenticated, by its peer name. For `device:<fingerprint>:<name>` the
+    /// fingerprint of its key is what lasts, for `person:<id>:<name>` the id; no client identity and no hosted id can equal the
+    /// key, whatever name a client gives itself.
+    pub fn peer(peer: &str) -> Self {
+        let mut parts = peer.splitn(3, ':');
+        let key = match (parts.next(), parts.next()) {
+            (Some("device"), Some(fp)) if !fp.is_empty() => device_key(fp),
+            (Some("person"), Some(id)) if !id.is_empty() => format!("person:{id}"),
+            _ => format!("peer:{peer}"),
+        };
+        Self {
+            name: client_identity(peer),
+            key,
+            role: Role::Peer,
+        }
+    }
+
+    /// The person at the machine the agents run on, calling as `identity`: steers every agent.
+    pub fn person(identity: &str) -> Self {
+        Self {
+            role: Role::Person,
+            ..Self::client(identity)
+        }
+    }
+
+    /// The identity for refusals and the log.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Whether it is a paired device or another peer.
+    pub fn is_peer(&self) -> bool {
+        self.role == Role::Peer
+    }
+}
+
+fn device_key(fingerprint: &str) -> String {
+    format!("device:{fingerprint}")
+}
+
 /// Who started a hosted agent, and how deep it is (behaviour 3).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Origin {
@@ -166,12 +235,32 @@ pub struct Origin {
     pub conductor: String,
     /// One more than its conductor's depth.
     pub depth: u32,
+    #[serde(skip)]
+    key: String,
 }
 
-/// The conductors of the hosted agents of one workspace.
+/// Who started an agent, given with its start so that it is recorded before anybody sees it.
+#[derive(Debug, Clone)]
+pub(crate) enum Starter {
+    /// The person in the window, or the person's schedule.
+    Person,
+    /// A caller of the agent tools.
+    Caller(Origin),
+    /// Started again under its id by the watchdog: what is recorded stays, nothing is added.
+    Kept,
+}
+
+#[derive(Debug, Clone)]
+enum Owner {
+    Person,
+    Caller(Origin),
+}
+
+/// The conductors of the hosted agents of one agent host (v4 behaviour 6a): they live and end with
+/// the host, whose ids they name, never with a connection or a call.
 #[derive(Debug, Default)]
 pub struct Conductors {
-    origins: Mutex<HashMap<String, Origin>>,
+    owners: Mutex<HashMap<String, Owner>>,
     /// Held across the checks and the start (behaviour 4).
     starting: Mutex<()>,
 }
@@ -186,77 +275,107 @@ impl Conductors {
         Self::default()
     }
 
-    /// The lock to hold from [`Conductors::check_start`] to [`Conductors::record`].
+    /// The lock to hold from [`Conductors::check_start`] to the start.
     pub fn start_lock(&self) -> MutexGuard<'_, ()> {
         lock(&self.starting)
     }
 
-    /// The origin of hosted agent `id`, if it was started through these records.
+    /// The origin of hosted agent `id`, if a caller of the agent tools started it.
     pub fn origin(&self, id: &str) -> Option<Origin> {
-        lock(&self.origins).get(id).cloned()
+        match lock(&self.owners).get(id) {
+            Some(Owner::Caller(o)) => Some(o.clone()),
+            _ => None,
+        }
     }
 
-    /// The depth of `caller`: a hosted agent's own, a client's 0.
+    /// The depth of the caller named `caller`: a hosted agent's own, a client's 0.
     pub fn depth_of(&self, caller: &str) -> u32 {
-        lock(&self.origins).get(caller).map_or(0, |o| o.depth)
+        self.origin(caller).map_or(0, |o| o.depth)
     }
 
     /// Checks a start by `caller` (behaviours 3 and 4) against `limits`, given every hosted agent
-    /// as it is; answers the depth of the agent to start.
+    /// as it is; answers the origin of the agent to start.
     pub fn check_start(
         &self,
-        caller: &str,
+        caller: &Caller,
         limits: &ControlLimits,
         hosted: &[AgentSnapshot],
-    ) -> Result<u32, String> {
-        let depth = self.depth_of(caller) + 1;
+    ) -> Result<Origin, String> {
+        let name = &caller.name;
+        let depth = self.depth_of(name) + 1;
         if depth > limits.max_depth {
             return Err(format!(
-                "refused: `{caller}` is at depth {} and may not start an agent: control.max_depth is {} in agent-host.toml (SPEC-0349 behaviour 3)",
+                "refused: `{name}` is at depth {} and may not start an agent: control.max_depth is {} in agent-host.toml (SPEC-0349 behaviour 3)",
                 depth - 1,
                 limits.max_depth
             ));
         }
-        let origins = lock(&self.origins);
         let running = hosted
             .iter()
-            .filter(|s| !s.exited)
-            .filter(|s| origins.get(&s.id).is_some_and(|o| o.conductor == caller))
+            .filter(|s| !s.exited && self.conducts(caller, &s.id))
             .count();
         if running >= limits.max_per_conductor as usize {
             return Err(format!(
-                "refused: `{caller}` conducts {running} running agent(s) already, the most control.max_per_conductor allows; stop one first (SPEC-0349 behaviour 4)"
+                "refused: `{name}` conducts {running} running agent(s) already, the most control.max_per_conductor allows; stop one first (SPEC-0349 behaviour 4)"
             ));
         }
-        Ok(depth)
+        Ok(Origin {
+            conductor: name.clone(),
+            depth,
+            key: caller.key.clone(),
+        })
     }
 
-    /// Records that `caller` started hosted agent `id` at `depth`.
-    pub fn record(&self, id: &str, caller: &str, depth: u32) {
-        lock(&self.origins).insert(
-            id.to_owned(),
-            Origin {
-                conductor: caller.to_owned(),
-                depth,
-            },
-        );
+    /// Records who started hosted agent `id`.
+    pub(crate) fn record(&self, id: &str, starter: Starter) {
+        let owner = match starter {
+            Starter::Person => Owner::Person,
+            Starter::Caller(o) => Owner::Caller(o),
+            Starter::Kept => return,
+        };
+        lock(&self.owners).insert(id.to_owned(), owner);
+    }
+
+    /// Forgets hosted agent `id`: the host keeps it no longer.
+    pub(crate) fn forget(&self, id: &str) {
+        lock(&self.owners).remove(id);
+    }
+
+    /// Takes the agents of the paired device with `fingerprint` from it (v4 behaviour 6c); answers
+    /// their ids. They run on and are nobody's among the callers.
+    pub(crate) fn release_device(&self, fingerprint: &str) -> Vec<String> {
+        let key = device_key(fingerprint);
+        let mut released = Vec::new();
+        lock(&self.owners).retain(|id, o| {
+            let its = matches!(o, Owner::Caller(o) if o.key == key);
+            if its {
+                released.push(id.clone());
+            }
+            !its
+        });
+        released
     }
 
     /// Whether `caller` conducts hosted agent `id`.
-    pub fn conducts(&self, caller: &str, id: &str) -> bool {
-        self.origin(id).is_some_and(|o| o.conductor == caller)
+    pub fn conducts(&self, caller: &Caller, id: &str) -> bool {
+        self.origin(id).is_some_and(|o| o.key == caller.key)
     }
 
-    /// Refuses `caller` steering `id` unless it is its conductor (behaviour 6).
-    pub fn check_conductor(&self, caller: &str, id: &str) -> Result<(), String> {
-        match self.origin(id) {
-            Some(o) if o.conductor == caller => Ok(()),
-            Some(o) => Err(format!(
-                "refused: `{id}` is conducted by `{}`; only its conductor steers it, `{caller}` may not (SPEC-0349 behaviour 6)",
-                o.conductor
+    /// Refuses `caller` steering or reading `id` unless it is its conductor, the person started it
+    /// or `caller` is the person (behaviours 6 to 6b). An agent nobody is recorded for is refused.
+    pub fn check_conductor(&self, caller: &Caller, id: &str) -> Result<(), String> {
+        if caller.role == Role::Person {
+            return Ok(());
+        }
+        match lock(&self.owners).get(id) {
+            Some(Owner::Person) => Ok(()),
+            Some(Owner::Caller(o)) if o.key == caller.key => Ok(()),
+            Some(Owner::Caller(o)) => Err(format!(
+                "refused: `{id}` is conducted by `{}`; only its conductor steers it, `{}` may not (SPEC-0349 behaviour 6)",
+                o.conductor, caller.name
             )),
             None => Err(format!(
-                "refused: `{id}` was not started through the agent tools, so no caller steers it (SPEC-0349 behaviour 6); see agent_host_list"
+                "refused: it is not known who started `{id}`, so only the person at the machine steers it (SPEC-0349 behaviour 6b)"
             )),
         }
     }
@@ -623,6 +742,8 @@ mod tests {
             models: Vec::new(),
             current_model: None,
             model_header: None,
+            reported: Default::default(),
+            start_entries: Vec::new(),
             auth_methods: Vec::new(),
             needs_sign_in: false,
             sign_in_retry: false,
@@ -654,36 +775,89 @@ mod tests {
 
         let c = Conductors::new();
         let limits = ControlLimits::default();
-        assert_eq!(c.check_start("mcp:a", &limits, &[]), Ok(1));
-        c.record("fake-1", "mcp:a", 1);
+        let (a, b) = (Caller::client("mcp:a"), Caller::client("mcp:b"));
+        let nested = Caller::client("fake-1");
+        let depth = |o: Result<Origin, String>| o.map(|o| o.depth);
+        let first = c.check_start(&a, &limits, &[]).unwrap();
+        assert_eq!(first.depth, 1);
+        c.record("fake-1", Starter::Caller(first.clone()));
         // The hosted agent at depth 1 may not start one with max_depth 1.
-        let deep = c.check_start("fake-1", &limits, &[]).unwrap_err();
+        let deep = c.check_start(&nested, &limits, &[]).unwrap_err();
         assert!(deep.contains("max_depth"), "{deep}");
         let deeper = ControlLimits {
             max_depth: 2,
             ..limits
         };
-        assert_eq!(c.check_start("fake-1", &deeper, &[]), Ok(2));
+        assert_eq!(depth(c.check_start(&nested, &deeper, &[])), Ok(2));
         // max_depth 0: nobody starts agents.
         let none = ControlLimits {
             max_depth: 0,
             ..limits
         };
-        assert!(c.check_start("mcp:a", &none, &[]).is_err());
+        assert!(c.check_start(&a, &none, &[]).is_err());
         // Two running agents of `mcp:a` reach the cap of 2; an ended one does not count.
-        c.record("fake-2", "mcp:a", 1);
+        c.record("fake-2", Starter::Caller(first));
         let hosted = [snapshot("fake-1", false), snapshot("fake-2", false)];
-        let cap = c.check_start("mcp:a", &limits, &hosted).unwrap_err();
+        let cap = c.check_start(&a, &limits, &hosted).unwrap_err();
         assert!(cap.contains("max_per_conductor"), "{cap}");
-        assert_eq!(c.check_start("mcp:b", &limits, &hosted), Ok(1));
+        assert_eq!(depth(c.check_start(&b, &limits, &hosted)), Ok(1));
         let hosted = [snapshot("fake-1", false), snapshot("fake-2", true)];
-        assert_eq!(c.check_start("mcp:a", &limits, &hosted), Ok(1));
+        assert_eq!(depth(c.check_start(&a, &limits, &hosted)), Ok(1));
         // Only the conductor steers.
-        assert!(c.check_conductor("mcp:a", "fake-1").is_ok());
-        assert!(c.conducts("mcp:a", "fake-1"));
-        let other = c.check_conductor("mcp:b", "fake-1").unwrap_err();
+        assert!(c.check_conductor(&a, "fake-1").is_ok());
+        assert!(c.conducts(&a, "fake-1"));
+        let other = c.check_conductor(&b, "fake-1").unwrap_err();
         assert!(other.contains("`mcp:a`"), "{other}");
-        assert!(c.check_conductor("mcp:a", "fake-9").is_err());
+        assert!(c.check_conductor(&a, "fake-9").is_err());
+    }
+
+    /// SPEC-0349 v4 AK-1f, behaviours 6a to 6c: a device is known by its key, not by its name or its
+    /// connection; no client can name itself like one; what nobody is recorded for is refused; a
+    /// released device loses its agents; the person steers all.
+    #[test]
+    fn a_device_keeps_its_agents_by_its_key_and_the_unknown_is_refused() {
+        let c = Conductors::new();
+        let limits = ControlLimits::default();
+        let phone = Caller::peer("device:aa11:Phone");
+        c.record(
+            "fake-1",
+            Starter::Caller(c.check_start(&phone, &limits, &[]).unwrap()),
+        );
+        c.record("fake-2", Starter::Person);
+        assert_eq!(
+            c.origin("fake-1").unwrap().conductor,
+            "mcp:device-aa11-phone"
+        );
+        let renamed = Caller::peer("device:aa11:My phone: new");
+        assert!(c.conducts(&renamed, "fake-1"));
+        for other in [
+            Caller::peer("device:bb22:Phone"),
+            Caller::peer("device:aa1:1:Phone"),
+            Caller::peer("device:"),
+            Caller::peer("person:aa11:Phone"),
+            Caller::client(&client_identity("device:aa11:Phone")),
+            Caller::client("fake-2"),
+        ] {
+            assert!(!c.conducts(&other, "fake-1"), "{other:?}");
+            assert!(c.check_conductor(&other, "fake-1").is_err(), "{other:?}");
+            // What the person started, a caller with the right steers (v2).
+            assert!(c.check_conductor(&other, "fake-2").is_ok(), "{other:?}");
+        }
+        let person = Caller::person("mcp:ferris-idea-call");
+        assert!(c.check_conductor(&person, "fake-1").is_ok());
+        assert!(!c.conducts(&person, "fake-1"));
+        // Started again without a record: nobody inherits it.
+        c.record("fake-3", Starter::Kept);
+        let unknown = c.check_conductor(&phone, "fake-3").unwrap_err();
+        assert!(unknown.contains("not known who started"), "{unknown}");
+        assert!(c.check_conductor(&person, "fake-3").is_ok());
+        // Started again with one: it stays its conductor's.
+        c.record("fake-1", Starter::Kept);
+        assert!(c.conducts(&phone, "fake-1"));
+        assert!(c.release_device("bb22").is_empty());
+        assert_eq!(c.release_device("aa11"), ["fake-1"]);
+        assert!(c.check_conductor(&phone, "fake-1").is_err());
+        assert!(c.check_conductor(&person, "fake-1").is_ok());
     }
 
     /// SPEC-0349 AK-3: the `[control]` table of `agent-host.toml`.

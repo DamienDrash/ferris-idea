@@ -9,9 +9,11 @@ use ferris_idea_session::Right;
 use gpui::{AnyElement, Context, FocusHandle, KeyDownEvent, Window, div, prelude::*, px};
 
 use super::{WorkbenchView, c, status_widget};
+use crate::ai_chat_view::NOT_FROM_KEYBOARD;
+use crate::dialog_keys::{Control, DialogKey, DialogKeys};
 use crate::pair_device_model::right_line;
 use crate::palette::Palette;
-use crate::semantics::{Annotated, AxAction, Role, Semantics};
+use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
 use crate::tips::Tipped;
 
 /// Log lines shown for a device.
@@ -30,6 +32,7 @@ pub(crate) struct DevicesDialog {
     revoking: Option<String>,
     note: Option<String>,
     focus: FocusHandle,
+    keys: DialogKeys,
 }
 
 impl DevicesDialog {
@@ -41,6 +44,33 @@ impl DevicesDialog {
             }
             Err(e) => self.note = Some(e.to_string()),
         }
+    }
+
+    /// The controls as they are seen (behaviour 14a); `access`: remote access is on.
+    fn controls(&self, access: bool) -> Vec<Control> {
+        let mut list = Vec::new();
+        for x in &self.devices {
+            let fp = &x.fingerprint;
+            list.push(Control::button(format!("device-rights-{fp}")));
+            list.push(Control::button(format!("device-log-{fp}")));
+            if self.revoking.as_ref() == Some(fp) {
+                list.push(Control::button(format!("device-keep-{fp}")));
+            }
+            list.push(Control::button(format!("device-revoke-{fp}")));
+            if self.open.as_ref() == Some(fp) && !self.show_log {
+                for r in Right::ALL.into_iter().filter(|r| *r != Right::View) {
+                    // Granting is the person's; narrowing is not reserved (behaviour 13).
+                    let grants = !x.rights.iter().any(|g| g == r.name());
+                    let id = format!("device-right-{fp}-{}", r.name());
+                    list.push(Control::check(id).decides(grants));
+                }
+            }
+        }
+        if access {
+            list.push(Control::button("devices-access-off"));
+        }
+        list.push(Control::button("devices-close"));
+        list
     }
 }
 
@@ -61,9 +91,14 @@ impl WorkbenchView {
             revoking: None,
             note: None,
             focus: cx.focus_handle(),
+            keys: DialogKeys::default(),
         };
         d.reload();
-        window.focus(&d.focus);
+        window.focus(&d.focus, cx);
+        // One of the two at a time (behaviour 14a).
+        if let Some(mut pairing) = self.pair_dialog.take() {
+            pairing.model.abandon();
+        }
         self.devices_dialog = Some(d);
         cx.notify();
     }
@@ -118,7 +153,7 @@ impl WorkbenchView {
         // The click means this one right; the others stay as they are in the list by now.
         let on = !device.rights.iter().any(|x| x == r.name());
         let done = accept::store(&d.config).and_then(|s| {
-            s.change_rights(fp, |now| {
+            s.change_rights(fp, "window", |now| {
                 let mut rights = now.to_vec();
                 rights.retain(|x| x != r.name());
                 if on {
@@ -134,6 +169,14 @@ impl WorkbenchView {
         cx.notify();
     }
 
+    /// *Keep*: the question of *Revoke* is answered with no (behaviour 14a).
+    pub fn devices_keep(&mut self, cx: &mut Context<Self>) {
+        if let Some(d) = self.devices_dialog.as_mut() {
+            d.revoking = None;
+        }
+        cx.notify();
+    }
+
     /// Revoke: the first click asks, the second revokes (behaviour 11, `SPEC-0321` behaviour 19).
     pub fn devices_revoke(&mut self, fp: &str, cx: &mut Context<Self>) {
         let Some(d) = self.devices_dialog.as_mut() else {
@@ -145,7 +188,7 @@ impl WorkbenchView {
             return;
         }
         d.revoking = None;
-        match accept::store(&d.config).and_then(|s| s.revoke(fp)) {
+        match accept::store(&d.config).and_then(|s| s.revoke(fp, "window")) {
             Ok(_) => d.note = Some("Revoked; its sessions close within a second.".into()),
             Err(e) => d.note = Some(e.to_string()),
         }
@@ -154,15 +197,78 @@ impl WorkbenchView {
     }
 
     fn devices_key(&mut self, k: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if k.keystroke.key == "escape" {
+        self.sync_devices_keys(window, cx);
+        let access = self.remote_access_state().is_some();
+        let Some(d) = self.devices_dialog.as_mut() else {
+            return;
+        };
+        let controls = d.controls(access);
+        match d.keys.key(k, &controls, window, cx) {
+            DialogKey::Pass => return,
+            DialogKey::Taken => {}
+            DialogKey::Close => self.close_devices_dialog(window, cx),
+            DialogKey::Press(id) => self.devices_press(&id, window, cx),
+            DialogKey::Refused => self.status = Some(NOT_FROM_KEYBOARD.into()),
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    /// Follows the list with the keyboard focus: *Keep* when *Revoke* asks, back to *Revoke* when
+    /// the device is kept, else *Close* (behaviour 14a).
+    pub(super) fn sync_devices_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let access = self.remote_access_state().is_some();
+        let Some(d) = self.devices_dialog.as_mut() else {
+            return;
+        };
+        let controls = d.controls(access);
+        let kept = d
+            .keys
+            .focused()
+            .and_then(|f| f.strip_prefix("device-keep-"));
+        let (stage, first) = match (&d.revoking, kept) {
+            (Some(fp), _) => (fp.clone(), format!("device-keep-{fp}")),
+            (None, Some(fp)) => (String::new(), format!("device-revoke-{fp}")),
+            (None, None) => (String::new(), "devices-close".to_owned()),
+        };
+        let first = if controls.iter().any(|x| x.id == first) {
+            first
+        } else {
+            "devices-close".to_owned()
+        };
+        let asks = d.revoking.is_some();
+        d.keys.sync(&stage, asks, &controls, &first, window, cx);
+    }
+
+    /// Presses the control `id`, as a click on it does.
+    fn devices_press(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if id == "devices-close" {
             self.close_devices_dialog(window, cx);
-            cx.stop_propagation();
+        } else if id == "devices-access-off" {
+            self.remote_access_off(cx);
+        } else if id.starts_with("device-keep-") {
+            self.devices_keep(cx);
+        } else if let Some(fp) = id.strip_prefix("device-rights-") {
+            self.devices_open(fp, false, cx);
+        } else if let Some(fp) = id.strip_prefix("device-log-") {
+            self.devices_open(fp, true, cx);
+        } else if let Some(fp) = id.strip_prefix("device-revoke-") {
+            self.devices_revoke(fp, cx);
+        } else if let Some((fp, name)) = id
+            .strip_prefix("device-right-")
+            .and_then(|rest| rest.split_once('-'))
+            && let Some(r) = Right::ALL.into_iter().find(|r| r.name() == name)
+        {
+            self.devices_toggle_right(fp, r, cx);
         }
     }
 
     /// The remote access item of the status bar while the window accepts devices (behaviour 10).
     pub(super) fn remote_access_widget(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let on = self.remote_access_state()?;
+        if on.shared {
+            return Some(self.sharing_widget(&on, cx));
+        }
         let text = match on.devices.len() {
             0 => "Remote access: waiting".to_owned(),
             1 => "Remote access: 1 device connected".to_owned(),
@@ -211,15 +317,28 @@ impl WorkbenchView {
             .remote_access_state()
             .map(|a| a.devices)
             .unwrap_or_default();
-        let button = |id: String, label: String, primary: bool| {
-            crate::metrics::button(gpui::SharedString::from(id.clone()), label.clone(), primary)
+        let has_access = self.remote_access_state().is_some();
+        let controls = d.controls(has_access);
+        let node = |role: Role, id: &str, name: &str| {
+            let decides = controls.iter().any(|x| x.id == id && x.decides);
+            let effect = if decides { Effect::Trust } else { Effect::None };
+            Semantics::new(role)
+                .name(name)
+                .test_id(id)
+                .focused(d.keys.focused() == Some(id))
+                .effects(&[effect])
+                .action(AxAction::Click)
+        };
+        let button = |id: String, label: &str, primary: bool| {
+            let pressed = id.clone();
+            let element = gpui::SharedString::from(id.clone());
+            let control = crate::metrics::button(element, label.to_owned(), primary)
                 .relative()
-                .semantics(
-                    Semantics::new(Role::Button)
-                        .name(label)
-                        .test_id(id)
-                        .action(AxAction::Click),
-                )
+                .semantics(node(Role::Button, &id, label))
+                .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                    this.devices_press(&pressed, window, cx)
+                }));
+            d.keys.framed(&id, control)
         };
         let mut body = div()
             .id("devices-list")
@@ -267,8 +386,8 @@ impl WorkbenchView {
                 if on { "connected" } else { "not connected" },
                 last_seen_text(d.seen.get(fp.as_str()).copied(), unix_now())
             );
-            let (f1, f2, f3) = (fp.clone(), fp.clone(), fp.clone());
-            let revoke_label = if d.revoking.as_deref() == Some(fp.as_str()) {
+            let asks = d.revoking.as_deref() == Some(fp.as_str());
+            let revoke_label = if asks {
                 "Revoke now: click again"
             } else {
                 "Revoke"
@@ -286,58 +405,53 @@ impl WorkbenchView {
                     .gap_2()
                     .items_center()
                     .child(div().flex_1().min_w_0().child(summary))
-                    .child(
-                        button(format!("device-rights-{fp}"), "Rights".into(), false).on_click(
-                            cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                                this.devices_open(&f1, false, cx)
-                            }),
-                        ),
-                    )
-                    .child(
-                        button(format!("device-log-{fp}"), "Log".into(), false).on_click(
-                            cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                                this.devices_open(&f2, true, cx)
-                            }),
-                        ),
-                    )
-                    .child(
-                        button(format!("device-revoke-{fp}"), revoke_label.into(), false).on_click(
-                            cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                                this.devices_revoke(&f3, cx)
-                            }),
-                        ),
-                    ),
+                    .child(button(format!("device-rights-{fp}"), "Rights", false))
+                    .child(button(format!("device-log-{fp}"), "Log", false))
+                    .when(asks, |row| {
+                        row.child(button(format!("device-keep-{fp}"), "Keep", false))
+                    })
+                    .child(button(format!("device-revoke-{fp}"), revoke_label, false)),
             );
             if d.open.as_deref() != Some(fp.as_str()) {
                 continue;
             }
             if d.show_log {
-                for line in accept::read_log(&d.config, Some(&fp), LOG_LINES) {
-                    body = body.child(div().pl_3().text_xs().text_color(c(p.ui_muted)).child(
+                for (i, line) in accept::read_log(&d.config, Some(&fp), LOG_LINES)
+                    .into_iter()
+                    .enumerate()
+                {
+                    let at = line["time"].as_u64().unwrap_or(0) / 1000;
+                    let words = accept::rights_in_words(&line, &ago_text(at, unix_now()));
+                    let said = words.unwrap_or_else(|| {
                         format!(
                             "{} {} {}",
                             line["method"].as_str().unwrap_or(""),
                             line["path"].as_str().unwrap_or(""),
                             line["outcome"].as_str().unwrap_or("")
-                        ),
-                    ));
+                        )
+                    });
+                    let id = format!("device-log-line-{i}");
+                    body = body.child(
+                        div()
+                            .id(gpui::SharedString::from(id.clone()))
+                            .relative()
+                            .semantics(Semantics::new(Role::Label).name(said.clone()).test_id(id))
+                            .pl_3()
+                            .text_xs()
+                            .text_color(c(p.ui_muted))
+                            .child(said),
+                    );
                 }
                 continue;
             }
             for r in Right::ALL {
                 let granted = x.rights.iter().any(|g| g == r.name());
                 let id = format!("device-right-{fp}-{}", r.name());
-                let fpr = fp.clone();
+                let pressed = id.clone();
                 let row = div()
                     .id(gpui::SharedString::from(id.clone()))
                     .relative()
-                    .semantics(
-                        Semantics::new(Role::CheckBox)
-                            .name(right_line(r))
-                            .checked(granted)
-                            .test_id(id)
-                            .action(AxAction::Click),
-                    )
+                    .semantics(node(Role::CheckBox, &id, right_line(r)).checked(granted))
                     .pl_3()
                     .rounded(px(4.))
                     .hover(|s| s.bg(c(p.tab_hover)))
@@ -346,37 +460,28 @@ impl WorkbenchView {
                         if granted { "☑" } else { "☐" },
                         right_line(r)
                     ));
-                body = body.child(if r == Right::View {
+                let row = if r == Right::View {
                     row.text_color(c(p.ui_muted))
                 } else {
-                    row.on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                        this.devices_toggle_right(&fpr, r, cx)
+                    row.on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                        this.devices_press(&pressed, window, cx)
                     }))
-                });
+                };
+                body = body.child(d.keys.framed(&id, row));
             }
         }
         if let Some(note) = &d.note {
             body = body.child(div().text_color(c(p.ui_muted)).child(note.clone()));
         }
-        let has_access = self.remote_access_state().is_some();
         let mut buttons = div().flex().gap_2().pt_1().child(div().flex_1());
         if has_access {
-            buttons = buttons.child(
-                button(
-                    "devices-access-off".into(),
-                    "Turn Remote Access Off".into(),
-                    false,
-                )
-                .on_click(
-                    cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.remote_access_off(cx)),
-                ),
-            );
+            buttons = buttons.child(button(
+                "devices-access-off".into(),
+                "Turn Remote Access Off",
+                false,
+            ));
         }
-        buttons = buttons.child(
-            button("devices-close".into(), "Close".into(), true).on_click(cx.listener(
-                |this, _: &gpui::ClickEvent, window, cx| this.close_devices_dialog(window, cx),
-            )),
-        );
+        buttons = buttons.child(button("devices-close".into(), "Close", true));
         Some(body.child(buttons).into_any_element())
     }
 }
@@ -390,16 +495,21 @@ fn unix_now() -> u64 {
 
 /// "last seen …" for a device whose last connection was at `seen` (Unix time), read at `now`.
 pub(crate) fn last_seen_text(seen: Option<u64>, now: u64) -> String {
-    let Some(seen) = seen else {
-        return "never connected".into();
-    };
-    let ago = now.saturating_sub(seen);
+    seen.map_or_else(
+        || "never connected".into(),
+        |seen| format!("last seen {}", ago_text(seen, now)),
+    )
+}
+
+/// How long before `now` the Unix time `then` was.
+fn ago_text(then: u64, now: u64) -> String {
+    let ago = now.saturating_sub(then);
     match ago {
-        0..60 => "last seen just now".into(),
-        60..3600 => format!("last seen {} min ago", ago / 60),
-        3600..86_400 => format!("last seen {} h ago", ago / 3600),
-        86_400..172_800 => "last seen yesterday".into(),
-        _ => format!("last seen {} days ago", ago / 86_400),
+        0..60 => "just now".into(),
+        60..3600 => format!("{} min ago", ago / 60),
+        3600..86_400 => format!("{} h ago", ago / 3600),
+        86_400..172_800 => "yesterday".into(),
+        _ => format!("{} days ago", ago / 86_400),
     }
 }
 

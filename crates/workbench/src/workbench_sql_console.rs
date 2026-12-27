@@ -15,7 +15,7 @@ impl WorkbenchView {
         };
         self.show_services = true;
         view.update(cx, |v, cx| v.open_export(window, cx));
-        window.focus(&view.read(cx).focus());
+        window.focus(&view.read(cx).focus(), cx);
         cx.notify();
     }
 
@@ -27,7 +27,7 @@ impl WorkbenchView {
         } else {
             let view = self.ensure_services(window, cx);
             self.show_services = true;
-            window.focus(&view.read(cx).focus());
+            window.focus(&view.read(cx).focus(), cx);
         }
         cx.notify();
     }
@@ -77,6 +77,11 @@ impl WorkbenchView {
         {
             return self.send_http(editor, window, cx);
         }
+        // SPEC-0310 v6 behaviour 12: the console of a MongoDB or Redis store.
+        if self.is_store_console() {
+            self.run_store_console(editor, window, cx);
+            return true;
+        }
         let is_sql = path
             .as_deref()
             .and_then(|p| p.extension())
@@ -97,11 +102,11 @@ impl WorkbenchView {
             match no_data_source(connections) {
                 NoDataSource::Choose => self.choose_data_source_then(true, window, cx),
                 NoDataSource::AddOne | NoDataSource::RunOnTheOnly => {
-                    self.status = Some(format!(
-                        "No connection: add one in the Database tool window or in {}",
-                        ferris_idea_database::PROFILE_FILE
-                    ));
-                    cx.notify();
+                    self.offer_connection(
+                        "No connection yet: add the database here, then run the statement again",
+                        window,
+                        cx,
+                    );
                 }
             }
             return true;
@@ -227,7 +232,7 @@ impl WorkbenchView {
                 cx.notify();
             },
         ));
-        window.focus(&view.read(cx).focus());
+        window.focus(&view.read(cx).focus(), cx);
         self.sql_popup = Some((view, editor));
         cx.notify();
     }
@@ -243,12 +248,13 @@ impl WorkbenchView {
             let e = e.read(cx);
             e.point_near(e.caret())
         });
+        let list = self.dialog(super::dialog_keys::Dialog::SqlChoice, view.clone(), cx);
         Some(match point {
             Some(point) => div()
                 .absolute()
                 .left(point.x)
                 .top(point.y + px(2.))
-                .child(view.clone()),
+                .child(list),
             None => div()
                 .absolute()
                 .top(px(toolbar_height() + 60.))
@@ -256,7 +262,7 @@ impl WorkbenchView {
                 .right_0()
                 .flex()
                 .justify_center()
-                .child(view.clone()),
+                .child(list),
         })
     }
 
@@ -532,6 +538,16 @@ impl WorkbenchView {
     /// behaviour 2): the one selected in the Database window, else the active `.sql` file's, else
     /// chosen in a popup.
     pub fn open_console(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // SPEC-0310 v6 behaviour 11: on a store a console in its own language.
+        if let Some(store) = self
+            .database
+            .as_ref()
+            .and_then(|d| d.read(cx).selected_store())
+            .or_else(|| self.active_console_store())
+        {
+            self.create_store_console(&store, window, cx);
+            return;
+        }
         let selected = self
             .database
             .as_ref()
@@ -548,11 +564,7 @@ impl WorkbenchView {
         let profiles = ferris_idea_database::load_profiles(&self.root).unwrap_or_default();
         match profiles.len() {
             0 => {
-                self.status = Some(format!(
-                    "No connection: add one in {}",
-                    ferris_idea_database::PROFILE_FILE
-                ));
-                cx.notify();
+                self.offer_connection("No connection yet: add the database here", window, cx);
             }
             1 => self.create_console(profiles[0].clone(), window, cx),
             _ => {
@@ -599,6 +611,10 @@ impl WorkbenchView {
     /// Binds the active `.sql` file to a connection chosen in a popup (`Sql.ChooseDataSource`,
     /// SPEC-0192 behaviour 3).
     pub fn choose_data_source(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_store_console() {
+            self.choose_console_store(false, window, cx);
+            return;
+        }
         self.choose_data_source_then(false, window, cx);
     }
 
@@ -610,6 +626,11 @@ impl WorkbenchView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let profiles = ferris_idea_database::load_profiles(&self.root).unwrap_or_default();
+        if profiles.is_empty() {
+            self.offer_connection("No connection yet: add the database here", window, cx);
+            return;
+        }
         let Some(path) = self
             .active_path()
             .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("sql")))
@@ -618,15 +639,6 @@ impl WorkbenchView {
             cx.notify();
             return;
         };
-        let profiles = ferris_idea_database::load_profiles(&self.root).unwrap_or_default();
-        if profiles.is_empty() {
-            self.status = Some(format!(
-                "No connection: add one in {}",
-                ferris_idea_database::PROFILE_FILE
-            ));
-            cx.notify();
-            return;
-        }
         let current = self.console_connection(cx);
         // An unbound file whose text reads like one dialect gets a connection of that dialect
         // offered first, and the title says why (SPEC-0192 v5 behaviour 3a, OBS-0068 L12).
@@ -726,6 +738,9 @@ impl WorkbenchView {
     /// The bar above a `.sql` editor: run button and data source with its schema (SPEC-0192
     /// behaviour 3).
     pub(super) fn sql_toolbar(&self, cx: &mut Context<Self>) -> Option<gpui::Stateful<gpui::Div>> {
+        if self.is_store_console() {
+            return self.store_toolbar(cx);
+        }
         let path = self.active_path()?;
         if !path
             .extension()
@@ -786,7 +801,7 @@ impl WorkbenchView {
                         .child("▶")
                         .on_click(cx.listener(|this, _, window, cx| {
                             if let Some(e) = this.active_editor() {
-                                window.focus(&e.read(cx).focus());
+                                window.focus(&e.read(cx).focus(), cx);
                                 this.execute_sql(window, cx);
                             }
                         })),
@@ -1009,7 +1024,7 @@ impl WorkbenchView {
                 Ok(Err(e)) => (format!("{sql} failed: {e}"), true),
                 Err(_) => ("the console's session ended".into(), true),
             };
-            let _ = view.update(cx, |v, cx| v.log(line.0, line.1, cx));
+            view.update(cx, |v, cx| v.log(line.0, line.1, cx));
         })
         .detach();
         cx.notify();
@@ -1017,14 +1032,20 @@ impl WorkbenchView {
 
     /// Whether a console statement runs that can be cancelled (`SPEC-0093` v3 behaviour 12).
     pub fn console_cancellable(&self) -> bool {
-        self.console_cancel
-            .as_ref()
-            .is_some_and(|s| s.lock().is_ok_and(|h| h.is_some()))
+        self.store_console_stoppable()
+            || self
+                .console_cancel
+                .as_ref()
+                .is_some_and(|s| s.lock().is_ok_and(|h| h.is_some()))
     }
 
     /// Cancels the running console statement (`SPEC-0093` v3 behaviour 12): the database ends it
     /// with its own error, which Output shows.
     pub fn cancel_console(&mut self, cx: &mut Context<Self>) {
+        if self.stop_store_console() {
+            cx.notify();
+            return;
+        }
         let handle = self
             .console_cancel
             .as_ref()
@@ -1143,7 +1164,7 @@ impl WorkbenchView {
                 let range = c.anchor.min(c.head)..c.anchor.max(c.head);
                 e.replace_ranges(&[(range, entry.sql.clone())], cx);
             });
-            window.focus(&e.read(cx).focus());
+            window.focus(&e.read(cx).focus(), cx);
         }
         cx.notify();
     }
@@ -1821,7 +1842,7 @@ impl WorkbenchView {
                 s.confirming_migration()
             });
             if asks {
-                window.focus(&s.read(cx).focus());
+                window.focus(&s.read(cx).focus(), cx);
             }
         }
         cx.notify();
@@ -1850,7 +1871,7 @@ impl WorkbenchView {
                 cx.notify();
             },
         ));
-        window.focus(&view.read(cx).focus());
+        window.focus(&view.read(cx).focus(), cx);
         self.er = Some(view);
         cx.notify();
     }

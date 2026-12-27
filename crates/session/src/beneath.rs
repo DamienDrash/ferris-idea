@@ -15,6 +15,7 @@ pub fn io_error(path: &str, e: &Error) -> RpcError {
         ErrorKind::PermissionDenied => ErrorCode::Denied,
         ErrorKind::AlreadyExists => ErrorCode::Conflict,
         ErrorKind::InvalidInput => ErrorCode::Invalid,
+        ErrorKind::FileTooLarge => ErrorCode::TooLarge,
         _ => ErrorCode::Internal,
     };
     RpcError::new(code, format!("{path}: {e}"))

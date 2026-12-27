@@ -306,7 +306,7 @@ impl WorkbenchView {
                     .filter(|w| self.tool_window_shown(*w))
                     .and_then(|w| self.tool_window_focus(w, cx));
                 match focus {
-                    Some(focus) => window.focus(&focus),
+                    Some(focus) => window.focus(&focus, cx),
                     None => self.focus_active(window, cx),
                 }
             }

@@ -3,6 +3,7 @@
 //! server that owns the state folder creates it and hands it to the tools.
 
 use std::collections::BTreeMap;
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -14,6 +15,7 @@ use crate::at_rest;
 use crate::audit::{self, AuditLog, Head, Record, Verification};
 use crate::passkeys::{Desk, Who};
 use crate::people::{Passkey, People, Person, Rule, Stamp};
+use crate::rooms::{Rooms, places};
 use crate::sessions::{Method, Sessions};
 use crate::webauthn::RelyingParty;
 use crate::{IdentityError, KeyRing};
@@ -469,19 +471,44 @@ impl Identity {
             .collect())
     }
 
-    /// The upkeep of behaviour 44, at a start and once a day: a rotation cut short is finished,
-    /// files under an older KEK are moved to the current one, a due KEK is rotated.
+    /// The state folder this identity belongs to.
+    fn state(&self) -> &Path {
+        self.root.parent().unwrap_or(&self.root)
+    }
+
+    /// The rooms of the state folder under these keys (behaviours 46a to 46g).
+    pub fn rooms(&self) -> Rooms {
+        Rooms::new(self.state(), self.keys.clone())
+    }
+
+    /// The locks under which the identity folder's protected files are written.
+    fn exclusive(&self) -> Result<(File, File), IdentityError> {
+        Ok((People::lock(&self.root)?, self.audit.writer_lock()?))
+    }
+
+    /// The upkeep of behaviour 44, at a start and once a day: a rotation or rekey cut short is
+    /// finished, files under an older KEK are moved to the current one, a due KEK is rotated.
     pub fn maintain(&self, now: u64) -> Result<at_rest::Upkeep, IdentityError> {
-        let _lock = People::lock(&self.root)?;
-        at_rest::maintain(&self.keys, &self.root, now)
+        let _locks = self.exclusive()?;
+        at_rest::maintain(&self.keys, &self.root, &places(self.state()), now)
     }
 
     /// Behaviour 44 on request: rotates the KEK and answers the new version.
     pub fn rotate(&self, now: u64) -> Result<u32, IdentityError> {
-        let _lock = People::lock(&self.root)?;
-        let version = at_rest::rotate(&self.keys, &self.root)?;
+        let _locks = self.exclusive()?;
+        let version = at_rest::rotate(&self.keys, &self.root, &places(self.state()))?;
         self.keys.created(version, now)?;
         Ok(version)
+    }
+
+    /// Behaviour 45: a new KEK where the provider makes keys, then new data keys for every
+    /// protected file. Answers the KEK version, whether it is new, and how many files there were.
+    pub fn rekey(&self, now: u64) -> Result<(u32, bool, usize), IdentityError> {
+        let _locks = self.exclusive()?;
+        let files = at_rest::rekey(&self.keys, &self.root, &places(self.state()))?;
+        let (version, _) = self.keys.current()?;
+        self.keys.created(version, now)?;
+        Ok((version, self.keys.makes_keys(), files))
     }
 }
 

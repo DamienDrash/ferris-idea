@@ -65,7 +65,7 @@ impl WorkbenchView {
                 cx.notify();
             },
         ));
-        window.focus(&view.read(cx).focus(cx));
+        window.focus(&view.read(cx).focus(cx), cx);
         self.db_rename = Some(view.clone());
         cx.notify();
         // Constraint names for the derived renames (SPEC-0019 v2 behaviour 9), read in the
@@ -89,7 +89,7 @@ impl WorkbenchView {
             });
             cx.spawn(async move |_, cx| {
                 if let Ok((constraints, home)) = task.await {
-                    let _ = view.update(cx, |d, cx| {
+                    view.update(cx, |d, cx| {
                         if let Some(home) = home {
                             d.set_home_schema(home, cx);
                         }
@@ -114,7 +114,7 @@ impl WorkbenchView {
         let view = self.ensure_services(window, cx);
         self.show_services = true;
         view.update(cx, |v, cx| v.open_table(profile, table, cx));
-        window.focus(&view.read(cx).focus());
+        window.focus(&view.read(cx).focus(), cx);
         cx.notify();
     }
 
@@ -274,7 +274,7 @@ impl WorkbenchView {
                 cx.notify();
             },
         ));
-        window.focus(&view.read(cx).focus());
+        window.focus(&view.read(cx).focus(), cx);
         self.bundle_editor = Some(view);
         cx.notify();
         true
@@ -331,7 +331,7 @@ impl WorkbenchView {
                 cx.notify();
             },
         ));
-        window.focus(&view.read(cx).focus(cx));
+        window.focus(&view.read(cx).focus(cx), cx);
         self.copy_table = Some(view);
         cx.notify();
     }
@@ -596,7 +596,7 @@ impl WorkbenchView {
 
     pub(super) fn focus_database(&self, window: &mut Window, cx: &mut Context<Self>) {
         match &self.database {
-            Some(d) if self.show_database => window.focus(&d.read(cx).focus()),
+            Some(d) if self.show_database => window.focus(&d.read(cx).focus(), cx),
             _ => self.focus_active(window, cx),
         }
     }

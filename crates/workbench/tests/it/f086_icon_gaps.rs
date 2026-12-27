@@ -69,7 +69,7 @@ fn note(bench: &Entity<WorkbenchView>, cx: &mut VisualTestContext, note: &str, p
         }
     });
     cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
 }
 
 fn listed(bench: &Entity<WorkbenchView>, cx: &mut VisualTestContext) -> Vec<(String, Kind, u32)> {

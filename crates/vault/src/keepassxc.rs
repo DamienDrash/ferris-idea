@@ -35,7 +35,7 @@ struct Association {
 
 /// The crate's own tests only: the stand-in's socket instead of KeePassXC's. No other build has
 /// such a switch, so nothing but a test can point the vault at another socket.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 static TEST_SOCKET: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
 
 /// The value of `reference` (`keepassxc://by-uuid/<uuid>/<field>`), and the new sealed state when
@@ -107,11 +107,9 @@ struct Login {
     password: Secret,
 }
 
-#[cfg(unix)]
 mod session {
     use std::io::{BufReader, Read, Write};
-    use std::os::unix::fs::{FileTypeExt, MetadataExt};
-    use std::os::unix::net::UnixStream;
+    #[cfg(unix)]
     use std::path::{Path, PathBuf};
     use std::time::{Duration, Instant};
 
@@ -119,6 +117,7 @@ mod session {
     use zeroize::Zeroizing;
 
     use super::{Association, BASE64, Logins};
+    use crate::channel::Stream;
     use crate::nacl_box::{KeyPair, NONCE, SharedKey, increment, random_nonce};
     use crate::password_manager::READ_SECONDS;
     use crate::{VALUE_BYTES, crypto};
@@ -137,10 +136,7 @@ mod session {
         field: &str,
         association: Option<Association>,
     ) -> Result<(Zeroizing<String>, Option<Association>), String> {
-        let path = socket()?;
-        check_socket(&path)?;
-        let stream = UnixStream::connect(&path)
-            .map_err(|_| "KeePassXC is not running or its browser integration is off".to_owned())?;
+        let stream = open()?;
         let mut talk = Talk::start(&stream)?;
         let (association, changed) = match association {
             Some(a) if talk.test_associate(&a)? => (a, false),
@@ -150,6 +146,31 @@ mod session {
         Ok((value, changed.then_some(association)))
     }
 
+    const NOT_RUNNING: &str = "KeePassXC is not running or its browser integration is off";
+
+    #[cfg(unix)]
+    fn open() -> Result<Stream, String> {
+        let path = socket()?;
+        check_socket(&path)?;
+        Stream::connect(&path).map_err(|_| NOT_RUNNING.to_owned())
+    }
+
+    /// KeePassXC names its pipe after the user; `connect` refuses one of another user.
+    #[cfg(windows)]
+    fn open() -> Result<Stream, String> {
+        if !crate::channel::OFFERED {
+            return Err("KeePassXC's named pipe is not offered on this system".into());
+        }
+        let user = std::env::var("USERNAME").map_err(|_| NOT_RUNNING.to_owned())?;
+        crate::channel::connect(format!("{SOCKET}_{user}").as_ref()).map_err(|e| match e.kind() {
+            std::io::ErrorKind::PermissionDenied => {
+                "KeePassXC's pipe is refused: it belongs to another user".to_owned()
+            }
+            _ => NOT_RUNNING.to_owned(),
+        })
+    }
+
+    #[cfg(unix)]
     fn socket() -> Result<PathBuf, String> {
         #[cfg(test)]
         if let Some(p) = super::TEST_SOCKET
@@ -191,12 +212,12 @@ mod session {
 
     /// The socket must be one, owned by the user who owns the home folder, in a folder of that
     /// user that nobody else may write to.
+    #[cfg(unix)]
     fn check_socket(path: &Path) -> Result<(), String> {
+        use std::os::unix::fs::{FileTypeExt, MetadataExt};
         let refused =
             |why: &str| format!("KeePassXC's socket {} is refused: {why}", path.display());
-        let real = path
-            .canonicalize()
-            .map_err(|_| "KeePassXC is not running or its browser integration is off".to_owned())?;
+        let real = path.canonicalize().map_err(|_| NOT_RUNNING.to_owned())?;
         let meta = std::fs::metadata(&real).map_err(|e| refused(&e.to_string()))?;
         let folder = real
             .parent()
@@ -231,10 +252,10 @@ mod session {
 
     /// One conversation with KeePassXC over its socket.
     struct Talk<'a> {
-        stream: &'a UnixStream,
+        stream: &'a Stream,
         incoming: serde_json::StreamDeserializer<
             'a,
-            serde_json::de::IoRead<BufReader<std::io::Take<&'a UnixStream>>>,
+            serde_json::de::IoRead<BufReader<std::io::Take<&'a Stream>>>,
             Value,
         >,
         started: Instant,
@@ -244,7 +265,7 @@ mod session {
     }
 
     impl<'a> Talk<'a> {
-        fn start(stream: &'a UnixStream) -> Result<Self, String> {
+        fn start(stream: &'a Stream) -> Result<Self, String> {
             let incoming =
                 serde_json::Deserializer::from_reader(BufReader::new(stream.take(MAX_BYTES)))
                     .into_iter();
@@ -462,21 +483,6 @@ mod session {
 
     fn random<const N: usize>() -> Result<[u8; N], String> {
         crypto::random::<N>().map_err(|e| e.to_string())
-    }
-}
-
-#[cfg(not(unix))]
-mod session {
-    use zeroize::Zeroizing;
-
-    use super::Association;
-
-    pub(super) fn read(
-        _uuid: &str,
-        _field: &str,
-        _association: Option<Association>,
-    ) -> Result<(Zeroizing<String>, Option<Association>), String> {
-        Err("KeePassXC is reached through a named pipe on Windows, which comes with the Windows port (ROADMAP M21.2)".into())
     }
 }
 

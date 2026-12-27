@@ -310,7 +310,7 @@ fn delve_server_attached_by_host_and_port() {
         .is_ok_and(|s| s.success());
     assert!(built, "go build failed");
     let dlv = ferris_idea_debugger::delve_binary().unwrap();
-    let _pid = PidFile(project.join("pid"));
+    let program = PidFile(project.join("pid"));
     let mut server = Command::new(dlv)
         .arg("exec")
         .arg(&binary)
@@ -391,6 +391,8 @@ fn delve_server_attached_by_host_and_port() {
     assert_eq!(next, first + 2);
     let _ = session.disconnect();
     drop(server);
+    // Before the folder goes: the pid file in it names the program to end.
+    drop(program);
     live.disconnect();
     let _ = std::fs::remove_dir_all(&dir);
 }

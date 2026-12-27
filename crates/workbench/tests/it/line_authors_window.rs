@@ -40,7 +40,7 @@ fn draw(cx: &mut VisualTestContext) {
     // The second frame has the boxes where the first one painted the lines.
     for _ in 0..2 {
         cx.run_until_parked();
-        cx.update(|window, cx| window.draw(cx).clear());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
     }
 }
 

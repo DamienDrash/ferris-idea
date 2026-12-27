@@ -297,7 +297,7 @@ impl RebaseView {
         }
         self.in_files = false;
         self.select(i, cx);
-        window.focus(&self.focus);
+        window.focus(&self.focus, cx);
     }
 
     /// Sets the selected commit's action; reword opens the message field with its subject.
@@ -311,7 +311,7 @@ impl RebaseView {
             self.message.update(cx, |f, cx| f.set_text(&text, cx));
             self.editing = true;
             let f = self.message.read(cx).focus();
-            window.focus(&f);
+            window.focus(&f, cx);
         } else {
             e.message = None;
         }
@@ -341,7 +341,7 @@ impl RebaseView {
             e.message = (!text.is_empty()).then_some(text);
         }
         self.editing = false;
-        window.focus(&self.focus);
+        window.focus(&self.focus, cx);
         cx.notify();
     }
 
@@ -381,7 +381,7 @@ impl RebaseView {
                 "enter" | "tab" => self.finish_message(window, cx),
                 "escape" => {
                     self.editing = false;
-                    window.focus(&self.focus);
+                    window.focus(&self.focus, cx);
                 }
                 _ => return,
             }
@@ -585,7 +585,7 @@ impl RebaseView {
                             .child(change.path.clone())
                             .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
                                 this.in_files = true;
-                                window.focus(&this.focus);
+                                window.focus(&this.focus, cx);
                                 this.show_file(i, cx);
                             }))
                     })),
@@ -696,7 +696,7 @@ impl RebaseView {
                     .collect::<Vec<_>>()
             }),
         )
-        .track_scroll(self.diff_scroll.clone())
+        .track_scroll(&self.diff_scroll)
         .w_full()
         .h(px(240.));
         Some(

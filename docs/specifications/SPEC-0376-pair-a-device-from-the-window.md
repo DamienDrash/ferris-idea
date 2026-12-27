@@ -1,6 +1,16 @@
 # SPEC-0376: Pairing a device from the desktop window — accepting side for the local project, code or QR, digits and rights, the device list
 
-- **Version:** 1.6 · **Date:** 2026-12-21 (v1.6: the window says when a stop could not free the
+- **Version:** 1.12 · **Date:** 2026-12-24 (v1.12: the log of a device says in words which rights changed, when
+  and by whom; behaviour 11, AK-14); 2026-12-23 (v1.11: sharing a project with other people uses this
+  dialog with a key pair, a list of guests and roles of its own, SPEC-0323 v29 behaviours 107 to 113; behaviour
+  2); 2026-12-23 (v1.10: the dialog names no link while it shows only the QR
+  symbol; behaviour 5, AK-5); 2026-12-23 (v1.9: both dialogs work with the keyboard alone and with the
+  mouse alone, and no key confirms the digits, a right or a revocation by default; behaviour 14a,
+  AK-13; before v1.9 only Escape worked); 2026-12-23 (v1.8: a run or terminal a device starts also shows in
+  the window's Run or Terminal tool window, named with the device, and the person can end it there,
+  the product owner's decision of 2026-12-22; behaviour 9b, AK-12, ROADMAP M16.4; before v1.8 only
+  the device's log named it); 2026-12-22 (v1.7: also the first window of a start offers pairing,
+  SPEC-0317 v27 detail 31; behaviour 1); 2026-12-21 (v1.6: the window says when a stop could not free the
   address; behaviour 12a, AK-11); 2026-12-21 (v1.5: once a stop returns, the address refuses
   connections, also while other processes start; behaviour 12a, AK-10); 2026-12-21 (v1.4: the reason a window pairs nothing no longer
   names the setting *Open local projects in process*, which SPEC-0317 v19 removed; every local
@@ -45,7 +55,7 @@ that, and nothing but `127.0.0.1` unless the person switches the network on for 
 1. **Only for a project the window serves itself.** "Pair a device…" (menu *Tools → Remote Access*,
    and the command palette) is enabled for a local project opened through the backend in the
    window's own process (`local://`, SPEC-0317 v14; since SPEC-0317 v19 every local folder opens
-   so). For any other window the dialog opens without *Start Pairing* and says why (**v1.1:** the
+   so; **v1.7:** the first window of a start too, SPEC-0317 v27). For any other window the dialog opens without *Start Pairing* and says why (**v1.1:** the
    menus are the same for every window, so the item is not disabled; v1 had a disabled item with a
    tooltip): "This window has no project of this computer to pair a device with; open the folder
    with File › Open" (**v1.4:** v1 named the setting *Open local projects in process*, which is
@@ -54,6 +64,8 @@ that, and nothing but `127.0.0.1` unless the person switches the network on for 
 2. **One project per listener.** The window accepts devices for the project of the window the
    item was chosen in, through that project's backend; a device can name no other folder
    (SPEC-0324 behaviour 2). A second window that wants to accept devices uses its own listener.
+   **(v1.11)** While the project is shared with other people (SPEC-0323 behaviour 107), this listener is
+   off and the dialog says why; behaviours 4 and 7 hold for the person's own devices, not for guests.
 
 ### Starting and the address
 3. **Nothing listens before the person asks.** The listener starts when the person starts a pairing
@@ -81,7 +93,8 @@ that, and nothing but `127.0.0.1` unless the person switches the network on for 
    large type with the address beneath it and a button *Copy*. *Show QR code* switches to the QR
    symbol of the link `ferris-idea-pair://v1/<address>?k=<host key hex>&s=<secret>` with a 256-bit
    secret (SPEC-0324 behaviour 3), drawn by the window from the symbol's modules (no image file, no
-   network); the link itself is never shown as text, copied or logged. The remaining time counts
+   network); the link itself is never shown as text, copied or logged,
+   and no line of the dialog speaks of a link (v1.10). The remaining time counts
    down; at its end, or after the third failed handshake, the dialog says so and offers *Start
    again*.
 6. **Digits on both sides.** When a device has completed the handshake, the dialog shows the
@@ -122,6 +135,44 @@ that, and nothing but `127.0.0.1` unless the person switches the network on for 
     window, and the device cannot change the switch (`hybrid_mode_set` needs `settings`, a right no
     device is granted, and turning it off is asked of the person in the window). The notices of a device's agents are those of SPEC-0324 v9 behaviour 13.
     [ADR-0025 §4, SPEC-0324; GEN]
+9b. **(v1.8) What a device starts is seen and can be ended at the computer.** Whoever sits at the
+    computer sees what a device runs on it.
+    - **Where.** A `run.start` of a paired device adds a tab to the window's Run tool window, a
+      `term.open` one to the Terminal tool window, named "<configuration> (<device>)" and
+      "Terminal (<device>)"; the status line says "<device> started <configuration>" or "<device>
+      opened a terminal". A closed tool window opens with that tab
+      when no other tool window is open in its place; else the tab waits there. In an open one the
+      tab in front stays in front while its own run or terminal goes on. The keyboard focus never moves.
+    - **The name is text.** The device chose its name itself: control characters and invisible
+      or direction-changing ones are left out, at most 40 characters are shown, nothing in it is
+      markup, and it never decides which tab is meant. A configuration of the person with
+      the same title as a device's tab has its own tab.
+    - **Read-only.** The tab shows the output from what the host keeps (SPEC-0318 behaviours 19 and
+      23) on a stream of its own that never slows the device (SPEC-0323 behaviour 72). Nothing typed
+      in the window reaches a device's terminal, its size stays the device's, and it is not split.
+      *Rerun* and *Open Run Configuration* say that a device started the run.
+    - **Ending it.** *Stop* and closing the tab end the device's run as they end the person's own;
+      closing the tab of a device's terminal ends its shell and the shell's process group. An
+      ended one keeps its tab with its output until the person closes it or the same device starts the
+      same again, which takes the ended tab.
+    - **The device is told.** Its `run.event` `finished` has `stopped: true` and `stopped_by:
+      "computer"`, its `term.exited` `closed_by: "computer"`, and a notice (SPEC-0324 behaviour 13)
+      says "<configuration> was stopped at the computer" or "A terminal was ended at the computer".
+    - **After a break, a narrowing or a revocation** nothing changes: a run or terminal outlives a
+      break of the connection for the reattach period and the window shows it meanwhile; a
+      narrowing, a revocation, *Turn remote access off* and the window's end close the session, and
+      its runs and terminals end with it (SPEC-0324 behaviour 8, SPEC-0321 behaviour 19). None is
+      taken over by the window.
+    - **Who may.** Only the window's own session of the window's backend sees and ends the
+      devices' runs and terminals. Another device gets `not_found` as before, and `serve` is
+      unchanged. A request of a device stays that device's also when its session is revoked while
+      the request is on its way; it never passes for the window. The tools of agents (`run_output`, `terminal_read`, `terminal_sessions`) do not
+      get them: what one device does is not for another device's agent. An agent ends them with
+      `device_revoke` or `device_restrict` (behaviour 13). A device that holds the right `ui`, granted
+      on its own, operates the person's window (SPEC-0324 v10 behaviour 8b): it reads the names of
+      these tabs there and, if it also holds `run`, can stop what is in front; the output is not in
+      what the UI driver reads. The tab of a device's terminal cannot be shared with the AI chat.
+    [the product owner's decision of 2026-12-22; ADR-0025 §4; GEN]
 10. **Visible while active.** While the window accepts devices, its status bar shows a remote
     access item ("Remote access: 1 device connected" or "Remote access: waiting") that opens the
     device list; it is gone when the listener stops.
@@ -129,7 +180,9 @@ that, and nothing but `127.0.0.1` unless the person switches the network on for 
     fingerprint, rights, last seen, connected or not; never a key). Per device: *Edit rights*
     (the checkboxes of behaviour 7, `ui` among them as its own checkbox; a narrowing ends the device's sessions within a second, a
     widening applies at once, SPEC-0324 behaviour 8), *Show log* (the newest lines of
-    `remote/audit.jsonl` for that device, SPEC-0324 behaviour 10) and *Revoke* (asks once, then
+    `remote/audit.jsonl` for that device, SPEC-0324 behaviour 10; **(v1.12)** a change of its rights
+    (SPEC-0321 v15 behaviour 19) in words: "Rights changed in the window 5 min ago: view, edit → view",
+    or "on the command line", "by the agent tool of <client>") and *Revoke* (asks once, then
     revokes as SPEC-0321 behaviour 19: key removed, fingerprint on the revocation list, sessions
     closed within a second). *Turn remote access off* stops the window's listener and
     closes every device session within a second (SPEC-0324 behaviour 11).
@@ -168,8 +221,30 @@ that, and nothing but `127.0.0.1` unless the person switches the network on for 
 14. The dialog and the list carry test ids for the UI driver: `pair-dialog`, `pair-code`,
     `pair-qr`, `pair-network`, `pair-digits`, `pair-match`, `pair-mismatch`, `pair-right-<name>`,
     `pair-confirm`, `devices-list`, `device-row-<fingerprint>`, `device-revoke-<fingerprint>`,
-    `remote-access-status`. The QR symbol's node has the role `image` and the name "Pairing QR
+    `device-keep-<fingerprint>` (v1.9), `remote-access-status`. The QR symbol's node has the role `image` and the name "Pairing QR
     code", never the link.
+
+### Keyboard and mouse
+14a. **(v1.9) Each alone is enough.** Every step of the pairing dialog and of the device list can be
+    done with the keyboard alone and with the mouse alone.
+    - **Keys.** Tab and Shift+Tab move through the controls in the order they are seen and wrap around
+      inside the dialog; a frame in the theme's focus colour shows the focused one. Space ticks a
+      checkbox and presses a button, Enter presses a button only. Escape closes, which declines an
+      open question. `view` cannot be changed and is no stop.
+    - **First focus.** Set-up: the first checkbox. Waiting and the end: *Close*. Device list: *Close*.
+    - **A decision is never the default.** The digits open with the focus on *They don't match*, the
+      rights on *Cancel*, and *Revoke* asks with a new button *Keep* beside it, which has the focus.
+      The refusing button of the digits and the rights stands last in its row, where *Close* was
+      before, and the confirming one is not drawn as the default. To confirm, the person moves the
+      focus and presses a key.
+    - **Keys meant for something else.** Key repeat presses nothing. After the dialog has changed to
+      another step or question, Space and Enter do nothing for one second.
+    - **Only the person's keys.** *Start Pairing*, *Reachable from the network*, *They match*, *Pair*
+      and ticking a right have the effect `trust` (SPEC-0319 behaviour 56e): keys and clicks of the UI
+      driver, and keys a program posted, are refused, as behaviour 13 asks.
+    - **A way out by mouse.** Every step shows a button that leaves or refuses.
+    - **One at a time.** Opening the pairing dialog closes the device list and the other way round.
+    [ADR-0025 §2, §4; SPEC-0281 behaviour 9; STD: WAI-ARIA Authoring Practices, dialog pattern; GEN]
 
 ## Security (ADR-0025 §9)
 
@@ -217,6 +292,20 @@ that, and nothing but `127.0.0.1` unless the person switches the network on for 
   write is held and the file is not on disk; without `write` it is refused; the window's own
   session gets `denied` for `mcp.call`. (`device_window::*` in `crates/mcp`, `device_mcp::*`;
   behaviour 9a)
+- **AK-12 (v1.8)** Given a paired device with `run`, when it starts a run and opens a terminal, then
+  the window shows a tab for each with the device's name as text and with the output. Stop and
+  closing the tab end both processes and the device hears that the computer ended them. A
+  second device sees neither. Revoking the device ends its run, and its tab says so. A run of the
+  person with the same title keeps its own tab. (`device_runs` in `crates/host`,
+  `pair_device_window::*`, `run_view::tests::*`; behaviour 9b)
+- **AK-13 (v1.9)** With keys only, a person sets up a pairing, confirms the digits, ticks a right,
+  pairs, changes a right, revokes the device and turns remote access off; with clicks only, the same
+  dialogs are refused, kept and left. Enter on the freshly opened digits does not confirm, neither
+  at once, nor held, nor after a second (then it declines); a key of the UI driver on *They match*
+  does nothing. (`pair_dialog_keys::*`, `dialog_keys::tests::*`; behaviour 14a)
+- **AK-14 (v1.12)** After a right is cleared and another one ticked in the list, *Show log* has one
+  line in words for each, with the rights before and after and *in the window*. (`pair_device_window::*`;
+  behaviour 11)
 - **AK-7** Window evidence: the dialog with code and QR, the digits on both sides with a second
   computer on the local network, the rights, the device list and revocation, seen in the window
   (a hand test of the person or the coordinator's agent run; ROADMAP M16.1, SPEC-0324 AK-10).
@@ -228,6 +317,8 @@ that, and nothing but `127.0.0.1` unless the person switches the network on for 
 - The relay path for the window's listener (`serve --relay`, SPEC-0324 v6 behaviour 7g; a later
   version).
 - Mobile clients (M17).
+- Debug sessions of a device (`dap.start`) and what its agent tools run (behaviour 9a) in the
+  window's tool windows: they stand in the device's log and the agent log.
 
 ## Known deviations from the reference
 

@@ -212,6 +212,10 @@ pub enum GitLogEvent {
     Close,
 }
 
+#[path = "git_workspace/log_parts.rs"]
+#[allow(dead_code, reason = "the tab that shows these parts follows")]
+pub(crate) mod workspace_parts;
+
 /// History, labels and the state of the list.
 pub struct GitLogView {
     root: PathBuf,
@@ -279,6 +283,11 @@ pub struct GitLogView {
     /// Counts the reads started; only the latest one's result is shown, so a read of this
     /// machine's folder that ends after the host's cannot replace the host's history.
     reads: u64,
+    /// What the Git workspace shows beside the commits; read with every history when
+    /// `for_workspace` (`SPEC-0389`).
+    workspace: Option<ferris_idea_vcs::WorkspaceRefs>,
+    /// The view serves the Git workspace, not the tool window.
+    for_workspace: bool,
 }
 
 impl EventEmitter<GitLogEvent> for GitLogView {}
@@ -290,6 +299,7 @@ type HostLog = (
     BTreeMap<String, Vec<String>>,
     Option<String>,
     ferris_idea_vcs::Branches,
+    Option<ferris_idea_vcs::WorkspaceRefs>,
 );
 
 /// The commits of `ids` that change one of `paths` in the host repository.
@@ -313,8 +323,11 @@ fn host_touching(
         .unwrap_or_default())
 }
 
-fn host_log(host: &crate::workbench_view::HostCall) -> Result<HostLog, String> {
-    let log = host("git.log", serde_json::json!({ "limit": LIMIT }))?;
+fn host_log(host: &crate::workbench_view::HostCall, workspace: bool) -> Result<HostLog, String> {
+    let log = host(
+        "git.log",
+        serde_json::json!({ "limit": LIMIT, "all": workspace }),
+    )?;
     let commits: Vec<CommitInfo> =
         serde_json::from_value(log["commits"].clone()).map_err(|e| e.to_string())?;
     let branches: ferris_idea_vcs::Branches =
@@ -340,7 +353,13 @@ fn host_log(host: &crate::workbench_view::HostCall) -> Result<HostLog, String> {
             .or_default()
             .push("HEAD".into());
     }
-    Ok((commits, labels, current, branches))
+    let refs = workspace
+        .then(|| workspace_parts::host_refs(host))
+        .transpose()?;
+    if let Some(refs) = &refs {
+        labels.clone_from(&refs.labels);
+    }
+    Ok((commits, labels, current, branches, refs))
 }
 
 impl GitLogView {
@@ -415,6 +434,8 @@ impl GitLogView {
             focus: cx.focus_handle(),
             remote: None,
             reads: 0,
+            workspace: None,
+            for_workspace: false,
         };
         view.reload(cx);
         view
@@ -451,11 +472,13 @@ impl GitLogView {
         let this_read = self.reads;
         let load = self.root.clone();
         let remote = self.remote.clone();
+        let workspace = self.for_workspace;
         cx.spawn(async move |this, cx| {
             let read = cx
                 .background_spawn(async move {
                     if let Some(host) = remote {
-                        let (commits, labels, current, branches) = host_log(&host)?;
+                        let (commits, labels, current, branches, refs) =
+                            host_log(&host, workspace)?;
                         return Ok::<_, String>((
                             commits,
                             labels,
@@ -464,6 +487,7 @@ impl GitLogView {
                                 branches,
                                 Vec::new(),
                                 ferris_idea_core::RepoFavorites::default(),
+                                refs,
                             ),
                             LocalZone::system(),
                             local_date_style(),
@@ -478,11 +502,15 @@ impl GitLogView {
                     let tracking = repo.tracking().unwrap_or_default();
                     // Favourites of this repository (`SPEC-0086` v10 behaviour 19).
                     let favorites = favorites_of(&load, &repo);
+                    let refs = workspace
+                        .then(|| repo.workspace_refs())
+                        .transpose()
+                        .map_err(|e| e.to_string())?;
                     Ok::<_, String>((
                         commits,
                         labels,
                         current,
-                        (branches, tracking, favorites),
+                        (branches, tracking, favorites, refs),
                         LocalZone::system(),
                         local_date_style(),
                     ))
@@ -500,7 +528,7 @@ impl GitLogView {
                         commits,
                         labels,
                         current,
-                        (branches, tracking, favorites),
+                        (branches, tracking, favorites, refs),
                         zone,
                         style,
                     )) => {
@@ -508,6 +536,7 @@ impl GitLogView {
                             .into_iter()
                             .map(|t| (t.branch, (t.ahead, t.behind)))
                             .collect();
+                        this.workspace = refs;
                         this.authors = authors(&commits);
                         this.commits = Some(commits);
                         this.labels = labels;
@@ -1432,7 +1461,7 @@ impl GitLogView {
         uniform_list(
             "git-log",
             rows.len(),
-            cx.processor(move |_this, range: Range<usize>, _window, cx| {
+            cx.processor(move |log, range: Range<usize>, _window, cx| {
                 range
                     .map(|i| {
                         let (commit, labels, graph) = &rows[i];
@@ -1505,10 +1534,16 @@ impl GitLogView {
                                 cx.notify();
                             }));
                         // A secondary click opens the commit menu (`SPEC-0086` v7 behaviour 13).
-                        crate::mouse::on_secondary_click(row, move |e, _, app| {
-                            let _ = weak
-                                .update(app, |v, cx| v.open_commit_menu(i, Some(e.position), cx));
-                        })
+                        crate::mouse::on_row_menu(
+                            row,
+                            active && selected == Some(i),
+                            &log.focus,
+                            move |e, _, app| {
+                                let _ = weak.update(app, |v, cx| {
+                                    v.open_commit_menu(i, Some(e.position), cx)
+                                });
+                            },
+                        )
                     })
                     .collect::<Vec<_>>()
             }),
@@ -1913,7 +1948,7 @@ impl GitLogView {
         let items = self.menu_items();
         gpui::deferred(
             gpui::anchored()
-                .anchor(gpui::Corner::TopLeft)
+                .anchor(gpui::Anchor::TopLeft)
                 .offset(point(px(0.), px(24.)))
                 .snap_to_window()
                 .child(

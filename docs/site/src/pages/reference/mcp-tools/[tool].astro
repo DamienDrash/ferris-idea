@@ -6,14 +6,34 @@ import { Code } from '@astrojs/starlight/components';
 import SchemaTable from '../../../components/SchemaTable.astro';
 import data from '../../../generated/mcp-tools.json';
 import { DOMAINS, firstSentence, inlineCode, splitDescription } from '../../../lib/text.mjs';
+import { MIN_TOOL_WORDS, relatedTools, shorten, toolWords } from '../../../lib/seo.mjs';
 import { withBase } from '../../../lib/base-links.mjs';
 
 export function getStaticPaths() {
 	return (data.tools as any[]).map((tool) => ({ params: { tool: tool.name }, props: { tool } }));
 }
 
+// The page to read first for the tools of an area.
+const GUIDES: Record<string, [string, string]> = {
+	database: ['/guides/databases/agents/', 'Let an agent use a database'],
+	debug: ['/guides/run-debug/debug/', 'Debug a program'],
+	git: ['/guides/vcs/git/', 'Commit changes'],
+	containers: ['/guides/remote/containers/', 'Containers and Kubernetes'],
+	web: ['/guides/http/http-client/', 'Send HTTP requests'],
+	execution: ['/guides/run-debug/run-configurations/', 'Run configurations'],
+	code: ['/guides/project/edit-and-refactor/', 'Refactor and format code'],
+	workspace: ['/guides/project/navigate-and-search/', 'Navigate and search'],
+};
+
 const { tool } = Astro.props as { tool: any };
 const { text, untrusted } = splitDescription(tool.description);
+
+// In search results the page says which tool it is and what the tool does. The tools whose own text
+// is only a sentence or two stay out of the index: the list of all tools has the same words.
+const area = DOMAINS[tool.domain as keyof typeof DOMAINS] ?? tool.domain;
+const summary = shorten(`${tool.name}: ${text.replaceAll('`', '')}`);
+const related = relatedTools(tool, data.tools as any[]);
+const guide = GUIDES[tool.domain];
 
 // An example command line: the required arguments with placeholders of their type.
 const required: string[] = tool.inputSchema.required ?? [];
@@ -26,7 +46,7 @@ const example = Object.fromEntries(required.map((k) => [k, placeholder(tool.inpu
 const exampleJson = Object.keys(example).length ? ` '${JSON.stringify(example)}'` : '';
 const facts: [string, string][] = [
 	['Capability', tool.id ? `\`${tool.id}\`` : '—'],
-	['Area', DOMAINS[tool.domain as keyof typeof DOMAINS] ?? tool.domain],
+	['Area', area],
 	['Access', tool.access === 'read' ? 'reads only' : `changes ${tool.changes.join(', ') || 'state'}`],
 	['Reaches', tool.reaches.length ? tool.reaches.join(', ') : '—'],
 	['Rights', tool.rights.length ? tool.rights.map((r: string) => `\`${r}\``).join(', ') : 'none'],
@@ -37,12 +57,14 @@ const facts: [string, string][] = [
 <StarlightPage
 	frontmatter={{
 		title: tool.name,
-		description: firstSentence(text),
+		seoTitle: `${tool.name}: MCP tool`,
+		description: summary,
+		noindex: toolWords(tool) < MIN_TOOL_WORDS,
 		tableOfContents: false,
 		editUrl: false,
 	}}
 >
-	<p class="fi-tool-crumb"><a href={withBase('/reference/mcp-tools/')}>MCP tools</a> › {DOMAINS[tool.domain as keyof typeof DOMAINS] ?? tool.domain}</p>
+	<p class="fi-tool-crumb"><a href={withBase('/reference/mcp-tools/')}>MCP tools</a> › {area}</p>
 	<p set:html={inlineCode(text)} />
 	{
 		untrusted && (
@@ -73,6 +95,33 @@ const facts: [string, string][] = [
 		folder and the placeholder values.
 	</p>
 	<Code code={`ferris-idea call ~/my-project ${tool.name}${exampleJson}`} lang="sh" />
+
+	{
+		related.length > 0 && (
+			<>
+				<h2 id="related">Related tools</h2>
+				<ul>
+					{related.map((other) => (
+						<li>
+							<a href={withBase(`/reference/mcp-tools/${other.name}/`)}>
+								<code>{other.name}</code>
+							</a>{' '}
+							<Fragment set:html={inlineCode(firstSentence(splitDescription(other.description).text))} />
+						</li>
+					))}
+				</ul>
+			</>
+		)
+	}
+	<p>
+		{guide && (
+			<>
+				The same work in the window: <a href={withBase(guide[0])}>{guide[1]}</a>.{' '}
+			</>
+		)}
+		What a right allows and how a call is checked:{' '}
+		<a href={withBase('/explanation/agent-calls/')}>How an agent's call is checked</a>.
+	</p>
 
 	<details class="fi-tool-raw">
 		<summary>Input schema as JSON</summary>

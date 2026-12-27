@@ -5,6 +5,7 @@
 use gpui::{Context, EventEmitter, FocusHandle, KeyDownEvent, Window, div, prelude::*, px};
 
 use crate::palette::Palette;
+use crate::semantics::{Annotated, AxAction, Reserved, Role, Semantics};
 use crate::workbench_view::c;
 
 /// What the warning asks the workbench to do.
@@ -51,7 +52,15 @@ impl PluginNetworkDialog {
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        match event.keystroke.key.as_str() {
+        let key = event.keystroke.key.as_str();
+        // The person decides whether the plugin may connect: a key of the UI driver or of another
+        // program neither chooses nor confirms (SPEC-0319 behaviours 35 and 56e).
+        if matches!(key, "left" | "right" | "tab" | "enter") && crate::semantics::key_of_a_program()
+        {
+            cx.stop_propagation();
+            return;
+        }
+        match key {
             "left" | "right" | "tab" => self.allow_selected = !self.allow_selected,
             "enter" => cx.emit(if self.allow_selected {
                 PluginNetworkDialogEvent::Allow
@@ -70,8 +79,22 @@ impl Render for PluginNetworkDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::current();
         let w = &self.warning;
+        let choice = |id: &'static str, name: &'static str, on: bool| {
+            Semantics::new(Role::Button)
+                .name(name)
+                .test_id(id)
+                .action(AxAction::Click)
+                .focused(on)
+                .reserved(Reserved::Decision)
+        };
         div()
             .id("plugin-network-dialog")
+            .relative()
+            .semantics(crate::semantics::for_the_person(
+                "plugin-network-dialog",
+                w.title.clone(),
+                Reserved::Decision,
+            ))
             .track_focus(&self.focus)
             .occlude()
             .on_key_down(cx.listener(Self::on_key))
@@ -122,6 +145,12 @@ impl Render for PluginNetworkDialog {
                             "Cancel",
                             !self.allow_selected,
                         )
+                        .relative()
+                        .semantics(choice(
+                            "plugin-network-cancel",
+                            "Cancel",
+                            !self.allow_selected,
+                        ))
                         .on_click(cx.listener(
                             |_, _: &gpui::ClickEvent, _, cx| {
                                 cx.emit(PluginNetworkDialogEvent::Cancel)
@@ -134,6 +163,12 @@ impl Render for PluginNetworkDialog {
                             "Allow and connect",
                             self.allow_selected,
                         )
+                        .relative()
+                        .semantics(choice(
+                            "plugin-network-allow",
+                            "Allow and connect",
+                            self.allow_selected,
+                        ))
                         .on_click(cx.listener(
                             |_, _: &gpui::ClickEvent, _, cx| {
                                 cx.emit(PluginNetworkDialogEvent::Allow)

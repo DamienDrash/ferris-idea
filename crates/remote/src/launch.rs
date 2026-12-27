@@ -200,6 +200,14 @@ impl SshCommand {
         crate::pq_git::git_ssh_command()
     }
 
+    /// `GIT_SSH_COMMAND` for Git over SSH with the OpenSSH client `program` and no other, for a key
+    /// of the vault on Windows (`SPEC-0353` v13 behaviour 12h): the strict shared options with the
+    /// key exchanges `program` itself knows, the direct route and no configuration file, so only
+    /// the host and the key named on the command line are used.
+    pub fn git_ssh_command_of(program: &str) -> String {
+        format!("{} -F none", crate::pq::strict_git_ssh_command(program))
+    }
+
     /// The folder to put first on `PATH` for programs that start `ssh` from `PATH` themselves (the
     /// Docker Compose CLI with an `ssh://` engine): its `ssh` applies the shared options and the
     /// route over jump hosts.

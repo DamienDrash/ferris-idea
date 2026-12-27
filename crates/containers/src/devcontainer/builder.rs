@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use super::built_image::{Broken, rewrite, the_file};
 use super::context::{build_context, query_value};
-use super::private::{NAMESPACES, Ready, id_of, image_of, refuse};
+use super::private::{NAMESPACES, Ready, SERVER_LABEL, id_of, image_of, refuse};
 use super::up::{UpError, tail};
 use super::{CAPABILITIES, PIDS_LIMIT};
 use crate::docker::{parse_response, read_upgrade_head};
@@ -90,8 +90,9 @@ impl Ready<'_> {
         }
         if state["ExitCode"] != 0 {
             let why = format!(
-                "the builder ended with exit code {}; its log says why. A host that is not on \
-                 workspaces.egress_allow is refused, also for the images a Dockerfile names",
+                "the builder ended with exit code {}; the end of its output is in the server's own \
+                 log. A host that is not on workspaces.egress_allow is refused, also for the images \
+                 a Dockerfile names",
                 state["ExitCode"]
             );
             return Err(self.failed(&id, &why));
@@ -146,7 +147,8 @@ impl Ready<'_> {
             "Env": self.proxied(Vec::new()),
             "OpenStdin": true,
             "StdinOnce": true,
-            "Labels": {egress::LABEL: self.private.workspace, "dev.ferris-idea.role": "builder"},
+            "Labels": {egress::LABEL: self.private.workspace, "dev.ferris-idea.role": "builder",
+                SERVER_LABEL: self.private.inner.server},
             "NetworkingConfig": self.container["NetworkingConfig"],
             "HostConfig": {
                 "Mounts": [{"Type": "volume", "Target": OUT}],

@@ -121,7 +121,7 @@ impl IdeServer {
             offset: 0,
             mask: &masked,
         };
-        let list = registry.sessions();
+        let list = self.sessions_shown(&registry);
         let needs_you = list.iter().filter(|s| s.needs_you).count();
         let tickets = ferris_idea_core::ai_inbox::ticket_links(&root);
         let answered: Vec<Value> = list
@@ -129,6 +129,11 @@ impl IdeServer {
             .map(|s| {
                 let mut v = session_json(s, &say);
                 v["ticket"] = json!(tickets.get(&s.id));
+                // Its sentence speaks to who may answer it (SPEC-0349 v4 behaviour 6d), as in
+                // `agent_host_list`.
+                if self.withheld(&s.id) {
+                    v["status_sentence"] = serde_json::Value::Null;
+                }
                 v
             })
             .collect();

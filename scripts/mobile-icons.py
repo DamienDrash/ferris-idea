@@ -48,6 +48,7 @@ CHOSEN = {
     "refresh": "general/refresh",
     "settings": "general/settings",
     "more": "general/moreVertical",
+    "preview": "ferris-idea/preview",
     "chevron.right": "general/chevronRight",
     "chevron.down": "general/chevronDown",
     "close": "general/closeSmall",
@@ -75,6 +76,14 @@ CHOSEN = {
     "problem.info": "status/info",
     # Folders; the file types come from the desktop's own table, see file_icons().
     "folder": "nodes/folder",
+    # The states of an agent, as the desktop's list of agent sessions shows them.
+    "agent.working": "ferris-idea/ai-working",
+    "agent.waits": "ferris-idea/ai-needs-approval",
+    "agent.done": "ferris-idea/ai-done",
+    "agent.failed": "ferris-idea/ai-error",
+    "agent.ready": "ferris-idea/ai-ready",
+    "agent.ended": "ferris-idea/ai-stopped",
+    "tw.agents": "ferris-idea/chat",
 }
 
 

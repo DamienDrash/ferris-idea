@@ -91,7 +91,7 @@ fn until(
 /// Moves the selection with ↑/↓ to the row containing `name`, focus on the list.
 fn select(bench: &Bench, cx: &mut VisualTestContext, name: &str) {
     let view = bench.read_with(cx, |b, _| b.remote_view()).unwrap();
-    cx.update(|window, cx| window.focus(&view.read(cx).focus()));
+    cx.update(|window, cx| window.focus(&view.read(cx).focus(), cx));
     cx.run_until_parked();
     for _ in 0..50 {
         let (rows, selected) = view.read_with(cx, |v, _| (v.texts(), v.selected_text()));
@@ -285,7 +285,7 @@ fn own_hosts_are_added_connected_and_removed_in_the_window(cx: &mut TestAppConte
                 .unwrap()
                 .contains("ferris-idea-own-win")
     );
-    cx.update(|window, cx| window.focus(&view.read(cx).focus()));
+    cx.update(|window, cx| window.focus(&view.read(cx).focus(), cx));
     keys(cx, "enter");
     until(&bench, cx, "the host is gone from the list", |cx| {
         !texts(&bench, cx)

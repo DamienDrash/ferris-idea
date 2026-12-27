@@ -1,6 +1,7 @@
 package dev.ferrisidea.mobile
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -9,10 +10,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -20,14 +18,15 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import java.text.DateFormat
 import java.util.Date
@@ -58,9 +57,15 @@ internal fun LocalEditorScreen(model: AppModel, shell: Shell, project: LocalProj
         }
     var other by remember(project, path) { mutableStateOf<String?>(null) }
     var conflict by remember(project, path) { mutableStateOf(false) }
-    var menu by remember { mutableStateOf(false) }
     var finding by remember { mutableStateOf(false) }
     var history by remember { mutableStateOf(false) }
+    var preview by remember(project, path) { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    val turn = {
+        // The keyboard belongs to the text, which the preview covers.
+        focus.clearFocus()
+        preview = !preview
+    }
 
     suspend fun refreshModified() {
         val e = editor ?: return
@@ -106,46 +111,69 @@ internal fun LocalEditorScreen(model: AppModel, shell: Shell, project: LocalProj
         delay(300)
         typed.flush()
     }
+    // With unsaved changes the save says that the file changed (behaviour 43).
+    FollowStorage(shell) {
+        val e = editor
+        if (e != null && path !in shell.modified) model.run { e.reload() }?.let(typed::show)
+    }
     DisposableEffect(project, path) {
         model.handOver[path] = { typed.flush() }
         onDispose {
             model.handOver.remove(path)
+            shell.actions.remove(path)
             val closing = editor
             editor = null  // a handover on its way ends without a call to the closed editor
             closing?.close()
         }
     }
 
+    val code = remember(project, path) { CodeHandle() }
+    // The bars, the tab's menu and More act on the open file through these.
+    SideEffect {
+        val open = editor
+        shell.actions[path] =
+            FileActions(
+                step = if (open == null) null else { undo -> scope.launch { step(undo) } },
+                more =
+                    if (open == null) emptyList()
+                    else listOfNotNull(
+                            ((if (preview) "Edit" else "Preview") to turn).takeIf { hasPreview(path) },
+                            "Save" to { scope.launch { save(false) }; Unit },
+                            "Find and replace" to { preview = false; finding = true },
+                            "Local history" to { history = true },
+                        ),
+                code = code,
+            )
+    }
+
+    // A search result or a link to a line wants the text.
+    LaunchedEffect(file.line) { if (file.line != null) preview = false }
+
     Column(Modifier.fillMaxSize()) {
-        EditorBar(file) {
-            if (editor != null) {
-                Row {
-                    TextButton(onClick = { scope.launch { step(true) } }) { Text("Undo") }
-                    TextButton(onClick = { scope.launch { step(false) } }) { Text("Redo") }
-                    TextButton(onClick = { scope.launch { save(false) } }, Modifier.testTag("save")) {
-                        Text("Save")
-                    }
-                    IconButton(R.drawable.more, "More") { menu = true }
-                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(text = { Text("Find and replace") }, onClick = { menu = false; finding = true })
-                        DropdownMenuItem(text = { Text("Local history") }, onClick = { menu = false; history = true })
-                    }
+        // On a turned phone the menu of the tab has it: a row there costs a line of the text.
+        if (editor != null && hasPreview(path) && !shell.short) {
+            EditorBar(file) {
+                TextButton(turn, Modifier.testTag("preview")) {
+                    Icon(R.drawable.preview)
+                    Text(if (preview) "Edit" else "Preview", Modifier.padding(start = 6.dp))
                 }
             }
         }
-        if (editor != null) {
-            OutlinedTextField(
-                typed.text,
-                {
-                    typed.text = it
-                    // At once, not after a pause: closing the tab right after the last key asks.
-                    if (typed.pending) shell.mark(path, true)
-                },
-                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = Mono),
-                keyboardOptions =
-                    KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false),
-                modifier = Modifier.fillMaxSize().padding(8.dp).testTag("editor"),
-            )
+        if (editor != null) Box(Modifier.fillMaxSize()) {
+            Shown(!preview) {
+                CodeEditor(
+                    path,
+                    typed.text,
+                    {
+                        typed.text = it
+                        // At once, not after a pause: closing the tab right after the last key asks.
+                        if (typed.pending) shell.mark(path, true)
+                    },
+                    Modifier.fillMaxSize(),
+                    code,
+                ) { shell.carets[path] = it }
+            }
+            if (preview) MarkdownPage(shell, project, path, typed.text)
         } else {
             Text(other ?: "", fontFamily = Mono, modifier = Modifier.padding(16.dp))
         }

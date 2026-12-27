@@ -4,8 +4,9 @@
 //! file name with `outside: true`.
 
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
+use ferris_idea_session::watch::pause;
 use ferris_idea_session::{Backend, ErrorCode, Right, RpcError};
 use ferris_idea_vcs::{CommitOptions, Repo};
 use serde_json::{Value, json};
@@ -48,7 +49,10 @@ fn open_as(backend: &Backend, reading: bool) -> Result<(Repo, PathBuf, String), 
     let root = backend
         .root()
         .ok_or_else(|| RpcError::new(ErrorCode::Unavailable, "no workspace"))?;
-    let repo = if reading {
+    let repo = if backend.is_limited() {
+        // The project of somebody else, read in the server itself (`SPEC-0386` v3.18 behaviour 48).
+        Repo::open_confined(&root)
+    } else if reading {
         Repo::discover_reading(&root)
     } else {
         Repo::discover(&root)
@@ -141,6 +145,8 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
         let limit = call.params["limit"].as_u64().unwrap_or(50).min(1000) as usize;
         let log = match call.params["branch"].as_str() {
             Some(b) => repo.log_from(b, limit),
+            // Every branch and tag, for the Git workspace (`SPEC-0389` behaviour 60).
+            None if call.params["all"].as_bool() == Some(true) => repo.log_all(limit),
             None => repo.log(limit),
         }
         .map_err(git_error)?;
@@ -189,6 +195,20 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
         crate::git_ops::tidy(&mut details, &prefix, &call.root);
         Ok(details)
     });
+    // The Git library only: names, stashes and worktrees (`SPEC-0389` behaviour 60).
+    add(
+        backend,
+        "git",
+        "git.workspace",
+        Right::View,
+        false,
+        |call| {
+            let (repo, _, prefix) = open_to_read(call)?;
+            let mut refs = out(repo.workspace_refs().map_err(git_error)?, &prefix)?;
+            crate::git_ops::tidy(&mut refs, &prefix, &call.root);
+            Ok(refs)
+        },
+    );
     add(backend, "git", "git.branches", Right::View, false, |call| {
         let (repo, _, prefix) = open_to_read(call)?;
         out(repo.branches().map_err(git_error)?, &prefix)
@@ -200,7 +220,7 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
         Right::VcsWrite,
         true,
         |call| {
-            let (repo, root, prefix) = open(&backend_of(call)?)?;
+            let (mut repo, root, prefix) = open(&backend_of(call)?)?;
             let message = text(&call.params, "message")?;
             if message.trim().is_empty() {
                 return Err(invalid("the commit message is empty"));
@@ -222,6 +242,25 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
                 author: None,
             };
             let dry_run = call.params["dry_run"].as_bool() == Some(true);
+            if call.device {
+                // Its commits are its own in the journal; it has no right to rewrite others
+                // (SPEC-0053 v17 behaviour 6).
+                let name = Some(call.peer.clone());
+                repo.set_actor(ferris_idea_vcs::Actor {
+                    agent: name.clone(),
+                    session: name,
+                    ..Default::default()
+                });
+                if options.amend
+                    && !dry_run
+                    && let Some(why) = repo.amend_needs_history().map_err(git_error)?
+                {
+                    return Err(RpcError::new(
+                        ErrorCode::NotGranted,
+                        format!("not granted: this amend rewrites history: {why}"),
+                    ));
+                }
+            }
             let outcome = repo
                 .commit_opts(message, &paths, dry_run, &options)
                 .map_err(git_error)?;
@@ -276,21 +315,25 @@ fn stamp(git_dir: &Path) -> Vec<Option<SystemTime>> {
 /// Sends `git.changed {branch, head}` when the host repository moves (behaviour 15).
 fn watch(backend: &Backend, options: &HostOptions) {
     let weak = backend.downgrade();
-    let every = options.poll;
+    let (every, rest) = (options.poll, options.rest);
     std::thread::Builder::new()
         .name("host-git-watch".into())
         .spawn(move || {
             let mut last: Option<Vec<Option<SystemTime>>> = None;
+            let mut took = Duration::ZERO;
             loop {
-                std::thread::sleep(every);
+                std::thread::sleep(pause(every, took, rest));
                 let Some(b) = weak.upgrade() else { break };
                 if b.sessions() == 0 {
                     continue;
                 }
-                let Ok((repo, root, _)) = open_as(&b, true) else {
+                let began = Instant::now();
+                let opened = open_as(&b, true);
+                let now = opened.map(|(repo, root, _)| (stamp(&root.join(repo.git_dir())), repo));
+                took = began.elapsed();
+                let Ok((now, repo)) = now else {
                     continue;
                 };
-                let now = stamp(&root.join(repo.git_dir()));
                 if last.as_ref().is_some_and(|l| *l != now) {
                     let branch = repo.current_branch().ok().flatten();
                     let head = repo.short_commit_id("HEAD").ok();

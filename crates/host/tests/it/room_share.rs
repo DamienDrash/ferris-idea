@@ -167,7 +167,10 @@ fn members_watch_runs_and_shared_terminals_and_only_runners_act() {
         && p["client"] == own.info.client.as_str()));
     let mine = call(&own, "run.list", json!({})).unwrap();
     assert_eq!(mine["runs"][0]["own"], true, "{mine}");
-    for s in [&viewer, &editor, &runner] {
+    assert_eq!(mine["runs"][0]["stop"], true, "{mine}");
+    assert!(mine["runs"][0]["seconds"].is_u64(), "{mine}");
+    // SPEC-0382 AK-8: the list says of each caller what `run.stop` answers below.
+    for (s, may) in [(&viewer, false), (&editor, false), (&runner, true)] {
         let l = call(s, "run.list", json!({})).unwrap();
         let run = &l["runs"][0];
         assert_eq!(
@@ -175,6 +178,7 @@ fn members_watch_runs_and_shared_terminals_and_only_runners_act() {
             (Some(id.as_str()), Some(false)),
             "{l}"
         );
+        assert_eq!(run["stop"], may, "{l}");
         assert!(run["by"].as_str().is_some_and(|n| !n.is_empty()), "{l}");
     }
     let a = call(&viewer, "run.attach", json!({"run": id})).unwrap();
@@ -301,6 +305,9 @@ fn members_watch_runs_and_shared_terminals_and_only_runners_act() {
         refused(&runner, "term.close", json!({"term": tid})),
         ErrorCode::NotGranted
     );
+    // SPEC-0382 AK-8: the list says so before, also to one who may type into it.
+    let offered = [&own, &runner, &viewer].map(|s| listed(s).unwrap()["stop"] == true);
+    assert_eq!(offered, [true, false, false]);
     // Off: both watchers' streams end at once, the owner's goes on.
     call(&own, "term.share", json!({"term": tid, "mode": "off"})).unwrap();
     assert_eq!(read_until(&vc, vs, "").1.as_deref(), Some("unshared"));

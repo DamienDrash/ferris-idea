@@ -219,7 +219,9 @@ pub struct ArenaClearNeeded;
 
 impl ArenaClearNeeded {
     /// Clear the element arena.
-    pub fn clear(self) {
+    ///
+    /// Ferris IDEA change (FERRIS_IDEA.md, change 14): `cx` is not used; gpui 0.3.0 asks for it.
+    pub fn clear(self, _cx: &mut App) {
         ELEMENT_ARENA.with_borrow_mut(|element_arena| {
             element_arena.clear();
         });
@@ -338,8 +340,8 @@ impl FocusHandle {
     }
 
     /// Moves the focus to the element associated with this handle.
-    pub fn focus(&self, window: &mut Window) {
-        window.focus(self)
+    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        window.focus(self, cx)
     }
 
     /// Obtains whether the element associated with this handle is currently focused.
@@ -1051,7 +1053,7 @@ impl Window {
                                 let arena_clear_needed = window.draw(cx);
                                 window.present();
                                 // drop the arena elements after present to reduce latency
-                                arena_clear_needed.clear();
+                                arena_clear_needed.clear(cx);
                             })
                             .log_err();
                     })
@@ -1393,7 +1395,8 @@ impl Window {
     ///
     /// Ferris IDEA change (see ../FERRIS_IDEA.md): while a prompt drawn in the window is shown, the focus
     /// stays inside it; a handle outside it is remembered and focused once the prompt is answered.
-    pub fn focus(&mut self, handle: &FocusHandle) {
+    /// `cx` is not used; gpui 0.3.0 asks for it.
+    pub fn focus(&mut self, handle: &FocusHandle, _cx: &mut App) {
         if !self.focus_enabled || self.focus == Some(handle.id) {
             return;
         }
@@ -1426,7 +1429,7 @@ impl Window {
     ///
     /// Ferris IDEA change: while a prompt drawn in the window is shown, the focus stays in it and the
     /// window is blurred once the prompt is answered.
-    pub fn blur(&mut self) {
+    pub fn blur(&mut self, _cx: &mut App) {
         if !self.focus_enabled {
             return;
         }
@@ -1476,30 +1479,30 @@ impl Window {
     }
 
     /// Blur the window and don't allow anything in it to be focused again.
-    pub fn disable_focus(&mut self) {
-        self.blur();
+    pub fn disable_focus(&mut self, cx: &mut App) {
+        self.blur(cx);
         self.focus_enabled = false;
     }
 
     /// Move focus to next tab stop.
-    pub fn focus_next(&mut self) {
+    pub fn focus_next(&mut self, cx: &mut App) {
         if !self.focus_enabled {
             return;
         }
 
         if let Some(handle) = self.rendered_frame.tab_stops.next(self.focus.as_ref()) {
-            self.focus(&handle)
+            self.focus(&handle, cx)
         }
     }
 
     /// Move focus to previous tab stop.
-    pub fn focus_prev(&mut self) {
+    pub fn focus_prev(&mut self, cx: &mut App) {
         if !self.focus_enabled {
             return;
         }
 
         if let Some(handle) = self.rendered_frame.tab_stops.prev(self.focus.as_ref()) {
-            self.focus(&handle)
+            self.focus(&handle, cx)
         }
     }
 
@@ -2151,7 +2154,7 @@ impl Window {
     pub fn capture_frame(&mut self, cx: &mut App) -> Option<(image::RgbaImage, f32)> {
         if self.invalidator.is_dirty() {
             let arena_clear_needed = self.draw(cx);
-            arena_clear_needed.clear();
+            arena_clear_needed.clear(cx);
             self.needs_present.set(true);
         }
         let image = self.platform_window.capture_frame(&self.rendered_frame.scene)?;
@@ -3906,7 +3909,7 @@ impl Window {
 
     fn dispatch_key_event(&mut self, event: &dyn Any, cx: &mut App) {
         if self.invalidator.is_dirty() {
-            self.draw(cx).clear();
+            self.draw(cx).clear(cx);
         }
 
         let node_id = self.focus_node_id_in_rendered_frame(self.focus);

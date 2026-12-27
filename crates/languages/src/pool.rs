@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use tokio::sync::{Mutex, Notify};
 
 use crate::LanguageId;
+use crate::doc_problems::DocProblems;
 use crate::lsp::{Diagnostic, LspClient, LspError, Notification, diagnostic, file_uri};
 use crate::servers::Resolved;
 
@@ -78,27 +79,163 @@ pub(crate) struct Server {
     /// behaviour 27), with the state of those checks.
     checks_in_background: bool,
     checks: StdMutex<Checks>,
+    /// What it said about each file, as the editor shows it (`SPEC-0042` v32 behaviour 51).
+    problems: StdMutex<HashMap<PathBuf, DocProblems>>,
+    /// Told when the problems it hands out on request may be others ([`ask_for_problems`]).
+    ask: tokio::sync::watch::Sender<()>,
+    /// Started for a project in safe mode.
+    safe: bool,
+    /// Known to hand out problems only on request (`SPEC-0141` v4 behaviour 9).
+    pulls_diagnostics: bool,
     changed: Notify,
     /// When the server was started (`SPEC-0072` v8: TypeScript answers empty while loading).
     pub(crate) started: std::time::Instant,
 }
 
 impl Server {
+    /// A server that has just been initialised.
+    fn new(
+        client: LspClient,
+        capabilities: Value,
+        candidate: &crate::servers::Candidate,
+        safe: bool,
+    ) -> Self {
+        Self {
+            client,
+            capabilities,
+            diagnoses_first: candidate.diagnoses_first,
+            refines_diagnostics: candidate.refines_diagnostics,
+            publishes_twice: candidate.publishes_twice,
+            publishes_in_steps: candidate.publishes_in_steps,
+            publication_counts: StdMutex::default(),
+            opened_indexed: StdMutex::default(),
+            loading_text: candidate.loading_text,
+            resend_on_open: candidate.resend_on_open,
+            lists_files_first: candidate.lists_files_first,
+            rereads_saved_files: candidate.rereads_saved_files,
+            background_read: AtomicBool::new(false),
+            sent_before_read: StdMutex::default(),
+            listed: AtomicBool::new(false),
+            program: candidate.program,
+            docs: Mutex::default(),
+            published: StdMutex::default(),
+            publications: AtomicU64::new(0),
+            ready: AtomicBool::new(false),
+            reports_status: candidate.reports_status,
+            loading_work: StdMutex::default(),
+            indexing: StdMutex::default(),
+            skips_indexing_when_cached: candidate.skips_indexing_when_cached,
+            indexing_begun: AtomicBool::new(false),
+            indexing_now: AtomicBool::new(false),
+            last_heard: StdMutex::new(std::time::Instant::now()),
+            checks_in_background: candidate.program == "rust-analyzer" && !safe,
+            checks: StdMutex::default(),
+            problems: StdMutex::default(),
+            ask: tokio::sync::watch::Sender::new(()),
+            safe,
+            pulls_diagnostics: candidate.pulls_diagnostics,
+            changed: Notify::new(),
+            started: std::time::Instant::now(),
+        }
+    }
+
+    /// Notes what the server said about the file `uri` and shows it when `change` says that it is
+    /// news (`SPEC-0042` v32 behaviour 51).
+    fn note_problems(&self, uri: &str, change: impl FnOnce(&mut DocProblems) -> bool) {
+        let Some(path) = crate::insight::uri_to_path(uri) else {
+            return;
+        };
+        let mut problems = lock(&self.problems);
+        let of_file = problems.entry(path.clone()).or_default();
+        if change(of_file) {
+            record(path, of_file.shown().iter().map(diagnostic).collect());
+        }
+    }
+
+    /// The text `version` of `uri` is about to be sent.
+    fn sending(&self, uri: &str, version: i64) {
+        self.note_problems(uri, |p| {
+            p.sent(version);
+            false
+        });
+        self.ask.send_replace(());
+    }
+
+    /// Whether the server hands out problems on request.
+    fn hands_out_problems(&self) -> bool {
+        let provider = &self.capabilities["diagnosticProvider"];
+        self.pulls_diagnostics || provider.is_object() || provider == true
+    }
+
+    /// Asks for the problems of the open files, those not asked about yet first; ends as soon as
+    /// `due` says that there is a newer text (`SPEC-0042` v32 behaviour 51).
+    async fn ask_problems(&self, due: &tokio::sync::watch::Receiver<()>) {
+        let mut open: Vec<(bool, String, i64)> = Vec::new();
+        for (uri, (version, ..)) in self.docs.lock().await.iter() {
+            let answered = crate::insight::uri_to_path(uri).is_some_and(|p| {
+                lock(&self.problems)
+                    .get(&p)
+                    .is_some_and(DocProblems::answered)
+            });
+            open.push((answered, uri.clone(), *version));
+        }
+        open.sort();
+        for (_, uri, version) in open {
+            if due.has_changed().unwrap_or(true) {
+                return;
+            }
+            let params = json!({"textDocument": {"uri": uri}});
+            let wait = Duration::from_secs(60);
+            let report = self
+                .client
+                .request_bounded("textDocument/diagnostic", params, wait, None)
+                .await;
+            if let Ok(report) = report
+                && let Some(items) = report["items"].as_array()
+            {
+                self.note_problems(&uri, |p| p.answer(version, items.clone()));
+            }
+        }
+    }
+
+    /// Tells the server that the open file `uri` was saved, when it asked for that; never in safe
+    /// mode, because servers start checks on it (`SPEC-0042` v32 behaviour 50).
+    async fn saved(&self, uri: &str) {
+        let save = &self.capabilities["textDocumentSync"]["save"];
+        if self.safe || !(save.is_object() || save == true) {
+            return;
+        }
+        let docs = self.docs.lock().await;
+        let Some((_, text, _)) = docs.get(uri) else {
+            return;
+        };
+        let mut params = json!({"textDocument": {"uri": uri}});
+        if save["includeText"] == true {
+            params["text"] = json!(text);
+        }
+        let _ = self.client.notify("textDocument/didSave", params).await;
+    }
+
     /// Number of the last publication for `uri` (0: none yet).
     pub(crate) fn publication(&self, uri: &str) -> u64 {
         lock(&self.published).get(uri).map_or(0, |(n, _)| *n)
     }
 
     /// Brings `uri` to `text` on the server: `didOpen` the first time, `didChange` (whole text) when
-    /// the text differs. Returns whether anything was sent.
+    /// the text differs. `text` is asked for when nobody else can send one any more; `None` sends
+    /// nothing. Returns whether anything was sent.
     async fn sync(
         &self,
         uri: &str,
         language: LanguageId,
-        text: &str,
+        text: impl FnOnce() -> Option<String>,
         wait: Duration,
     ) -> Result<bool, LspError> {
         let mut docs = self.docs.lock().await;
+        let Some(text) = text() else {
+            return Ok(false);
+        };
+        let text = text.as_str();
         let mut before = self.publication(uri);
         // Checked before sending: a read that ends meanwhile may still have replaced the text.
         let reading = self.rereads_saved_files && !self.background_read.load(Ordering::SeqCst);
@@ -113,6 +250,7 @@ impl Server {
                 *known = text.to_owned();
                 *sent_at = before;
                 let version = *version;
+                self.sending(uri, version);
                 self.client
                     .notify(
                         "textDocument/didChange",
@@ -122,6 +260,7 @@ impl Server {
                 false
             }
             None => {
+                self.sending(uri, if self.resend_on_open { 2 } else { 1 });
                 self.client
                     .notify(
                         "textDocument/didOpen",
@@ -217,6 +356,7 @@ impl Server {
         *version += 1;
         *sent_at = after;
         let version = *version;
+        self.sending(uri, version);
         self.client
             .notify(
                 "textDocument/didChange",
@@ -345,6 +485,9 @@ impl Server {
             lock(&self.publication_counts).remove(uri);
             lock(&self.opened_indexed).remove(uri);
             lock(&self.sent_before_read).remove(uri);
+            if let Some(path) = crate::insight::uri_to_path(uri) {
+                lock(&self.problems).remove(&path);
+            }
             let _ = self
                 .client
                 .notify(
@@ -373,9 +516,10 @@ impl Server {
                     .cloned()
                     .unwrap_or_default();
                 let number = self.publications.fetch_add(1, Ordering::SeqCst) + 1;
-                if let Some(path) = crate::insight::uri_to_path(uri) {
-                    record(path, list.iter().map(diagnostic).collect());
-                }
+                self.note_problems(uri, |p| {
+                    p.publish(n.params["version"].as_i64(), &list);
+                    true
+                });
                 lock(&self.published).insert(uri.to_owned(), (number, list));
             }
             "experimental/serverStatus" if n.params["quiescent"] == true => {
@@ -383,6 +527,8 @@ impl Server {
                 lock(&self.checks)
                     .ready_at
                     .get_or_insert_with(std::time::Instant::now);
+                // What it handed out while loading was about half a project.
+                self.ask.send_replace(());
             }
             "language/status" if n.params["type"] == "ServiceReady" => {
                 self.ready.store(true, Ordering::SeqCst);
@@ -471,6 +617,29 @@ impl Server {
     }
 }
 
+/// How long no text was sent before a server is asked for the problems (`SPEC-0042` v32
+/// behaviour 51).
+const ASK_QUIET: Duration = Duration::from_millis(300);
+
+/// Asks a server that hands out problems on request for those of the open files whenever they may
+/// have changed, for as long as the server lives (`SPEC-0042` v32 behaviour 51).
+fn ask_for_problems(server: &Arc<Server>) {
+    if !server.hands_out_problems() {
+        return;
+    }
+    let mut due = server.ask.subscribe();
+    let server = Arc::downgrade(server);
+    tokio::spawn(async move {
+        while due.changed().await.is_ok() {
+            while let Ok(Ok(())) = tokio::time::timeout(ASK_QUIET, due.changed()).await {}
+            let Some(server) = server.upgrade() else {
+                break;
+            };
+            server.ask_problems(&due).await;
+        }
+    });
+}
+
 /// Follows a `$/progress` with `params` in `work`, the tokens of unfinished work that loads the
 /// project: a `begin` whose title says so ([`crate::lsp::loads_project`]) adds its token, the
 /// `end` removes it (`SPEC-0095` v10 behaviour 12).
@@ -536,7 +705,31 @@ fn track_loading(work: &mut std::collections::HashSet<String>, params: &Value) {
     }
 }
 
-type Slot = Arc<Mutex<Option<Arc<Server>>>>;
+/// The place of one server of the pool: a workspace and a command.
+struct Place {
+    /// Locked while the server starts and while it is stopped, so the next one starts only when
+    /// the old one is gone (jdtls locks its data folder).
+    server: Mutex<Option<Arc<Server>>>,
+    /// Changes when the project's last user goes: a start on its way is given up.
+    ends: tokio::sync::watch::Sender<()>,
+    /// When the server was last asked for.
+    asked: StdMutex<std::time::Instant>,
+    /// Whether [`end_when_idle`] watches the server.
+    watched: AtomicBool,
+}
+
+impl Default for Place {
+    fn default() -> Self {
+        Self {
+            server: Mutex::default(),
+            ends: tokio::sync::watch::Sender::new(()),
+            asked: StdMutex::new(std::time::Instant::now()),
+            watched: AtomicBool::new(false),
+        }
+    }
+}
+
+type Slot = Arc<Place>;
 
 /// The pool: its own runtime thread and the running servers by workspace and command.
 pub(crate) struct Pool {
@@ -676,16 +869,23 @@ impl Pool {
         server: Resolved,
         wait: Duration,
     ) -> Result<Arc<Server>, LspError> {
-        let slot = lock(&self.servers)
-            .entry((root.to_path_buf(), server.command.clone()))
-            .or_default()
-            .clone();
+        let (slot, mut ends) = {
+            let mut servers = lock(&self.servers);
+            let slot = servers
+                .entry((root.to_path_buf(), server.command.clone()))
+                .or_default();
+            *lock(&slot.asked) = std::time::Instant::now();
+            // From here on: a project that closed before does not end this start.
+            (Arc::clone(slot), slot.ends.subscribe())
+        };
         let root = root.to_path_buf();
         let key = (root.clone(), server.command.clone());
+        let place_key = key.clone();
         // Asked here: the pool's own thread knows nothing of the question.
         let may_start = may_start();
-        self.run(async move {
-            let mut slot = slot.lock().await;
+        let place = Arc::clone(&slot);
+        let start = async move {
+            let mut slot = slot.server.lock().await;
             if let Some(s) = slot.as_ref()
                 && !s.client.is_closed()
             {
@@ -706,43 +906,17 @@ impl Pool {
                 }
             };
             let (held, mut notifications) = client.take_notifications();
-            let s = Arc::new(Server {
+            let s = Arc::new(Server::new(
                 client,
                 capabilities,
-                diagnoses_first: server.candidate.diagnoses_first,
-                refines_diagnostics: server.candidate.refines_diagnostics,
-                publishes_twice: server.candidate.publishes_twice,
-                publishes_in_steps: server.candidate.publishes_in_steps,
-                publication_counts: StdMutex::default(),
-                opened_indexed: StdMutex::default(),
-                loading_text: server.candidate.loading_text,
-                resend_on_open: server.candidate.resend_on_open,
-                lists_files_first: server.candidate.lists_files_first,
-                rereads_saved_files: server.candidate.rereads_saved_files,
-                background_read: AtomicBool::new(false),
-                sent_before_read: StdMutex::default(),
-                listed: AtomicBool::new(false),
-                program: server.candidate.program,
-                docs: Mutex::default(),
-                published: StdMutex::default(),
-                publications: AtomicU64::new(0),
-                ready: AtomicBool::new(false),
-                reports_status: server.candidate.reports_status,
-                loading_work: StdMutex::default(),
-                indexing: StdMutex::default(),
-                skips_indexing_when_cached: server.candidate.skips_indexing_when_cached,
-                indexing_begun: AtomicBool::new(false),
-                indexing_now: AtomicBool::new(false),
-                last_heard: StdMutex::new(std::time::Instant::now()),
-                checks_in_background: server.candidate.program == "rust-analyzer" && !server.safe,
-                checks: StdMutex::default(),
-                changed: Notify::new(),
-                started: std::time::Instant::now(),
-            });
+                &server.candidate,
+                server.safe,
+            ));
             for n in held {
                 s.take(n);
             }
             lock(&self.started).insert(key, Arc::downgrade(&s));
+            ask_for_problems(&s);
             let pump = Arc::downgrade(&s);
             tokio::spawn(async move {
                 while let Some(n) = notifications.recv().await {
@@ -757,6 +931,21 @@ impl Pool {
             }
             *slot = Some(Arc::clone(&s));
             Ok(s)
+        };
+        self.run(async move {
+            let found = tokio::select! {
+                biased;
+                // Dropping the start kills the process it began.
+                _ = ends.changed() => Err(project_closed()),
+                found = start => found,
+            };
+            if found.is_ok()
+                && lock(&USERS).left(&place_key.0)
+                && !place.watched.swap(true, Ordering::SeqCst)
+            {
+                tokio::spawn(end_when_idle(self, place_key, Arc::clone(&place)));
+            }
+            found
         })
         .await?
     }
@@ -770,8 +959,22 @@ impl Pool {
         text: &str,
         wait: Duration,
     ) -> Result<bool, LspError> {
-        let (s, uri, text) = (Arc::clone(server), file_uri(file), text.to_owned());
-        self.run(async move { s.sync(&uri, language, &text, wait).await })
+        let text = text.to_owned();
+        self.sync_newest(server, file, language, || Some(text), wait)
+            .await
+    }
+
+    /// As [`Pool::sync`] with the text that `text` gives when it is this file's turn.
+    async fn sync_newest(
+        &'static self,
+        server: &Arc<Server>,
+        file: &Path,
+        language: LanguageId,
+        text: impl FnOnce() -> Option<String> + Send + 'static,
+        wait: Duration,
+    ) -> Result<bool, LspError> {
+        let (s, uri) = (Arc::clone(server), file_uri(file));
+        self.run(async move { s.sync(&uri, language, text, wait).await })
             .await?
     }
 }
@@ -819,6 +1022,19 @@ pub async fn loaded_within(root: &Path, file: &Path, wait: Duration) -> bool {
 /// Sends the editor's text of `file` to its server so diagnostics follow typing; starts the server
 /// when needed. Does nothing for files without a language server or with the pool off.
 pub async fn sync_text(root: &Path, file: &Path, text: &str) -> Result<(), LspError> {
+    let text = text.to_owned();
+    sync_newest(root, file, || Some(text)).await
+}
+
+/// As [`sync_text`] for who sends each change in turn: `text` gives the file's newest text at the moment
+/// it goes out, `None` when the file is closed. A question brings its own text along and may have
+/// overtaken this one, so a text taken any earlier could put an older one back in the server
+/// (`SPEC-0318` behaviour 7).
+pub async fn sync_newest(
+    root: &Path,
+    file: &Path,
+    text: impl FnOnce() -> Option<String> + Send + 'static,
+) -> Result<(), LspError> {
     let Some(pool) = pool() else {
         return Ok(());
     };
@@ -827,7 +1043,8 @@ pub async fn sync_text(root: &Path, file: &Path, text: &str) -> Result<(), LspEr
     let resolved = crate::servers::resolve_for(language, root)?;
     let wait = Duration::from_secs(60);
     let server = pool.server(root, resolved, wait).await?;
-    pool.sync(&server, file, language, text, wait).await?;
+    pool.sync_newest(&server, file, language, text, wait)
+        .await?;
     Ok(())
 }
 
@@ -841,7 +1058,7 @@ pub async fn close_text(file: &Path) {
     let _ = pool
         .run(async move {
             for slot in slots {
-                if let Some(s) = slot.lock().await.clone() {
+                if let Some(s) = slot.server.lock().await.clone() {
                     s.close_document(&uri).await;
                 }
             }
@@ -888,7 +1105,7 @@ pub fn files_moved(root: &Path, from: &Path, to: &Path) {
     let (tx, rx) = std::sync::mpsc::channel();
     pool.handle.spawn(async move {
         for slot in slots {
-            let server = slot.lock().await.clone();
+            let server = slot.server.lock().await.clone();
             if let Some(s) = server.filter(|s| !s.client.is_closed()) {
                 s.close_document(&old).await;
                 for (method, params) in &notifications {
@@ -938,6 +1155,7 @@ pub fn watches(root: &Path) -> bool {
         lock(&p.servers).iter().any(|((folder, _), slot)| {
             concerns(folder, root)
                 && slot
+                    .server
                     .try_lock()
                     .map(|s| s.as_ref().is_some_and(|s| !s.client.is_closed()))
                     .unwrap_or(true)
@@ -1061,7 +1279,7 @@ async fn tell_disk_changes(
         .collect();
     for (key, slot) in slots {
         // A server that is starting is waited for: it may have read the disk before the change.
-        let server = slot.lock().await.clone();
+        let server = slot.server.lock().await.clone();
         let Some(server) = server.filter(|s| !s.client.is_closed()) else {
             continue;
         };
@@ -1101,6 +1319,13 @@ async fn tell_disk_changes(
             }
             told += n as u64;
         }
+        for (path, kind) in &mine {
+            if *kind != crate::watched_files::Kind::Deleted {
+                server.saved(&file_uri(&key.0.join(path))).await;
+            }
+        }
+        // A new or removed file can change the problems of others.
+        server.ask.send_replace(());
         FORWARDED.fetch_add(told, Ordering::SeqCst);
     }
 }
@@ -1123,7 +1348,8 @@ pub fn running() -> usize {
         lock(&p.servers)
             .values()
             .filter(|slot| {
-                slot.try_lock()
+                slot.server
+                    .try_lock()
                     .map(|s| s.as_ref().is_some_and(|s| !s.client.is_closed()))
                     .unwrap_or(true)
             })
@@ -1150,7 +1376,7 @@ pub fn change_settings(root: &Path, program: &str, settings: Value) -> usize {
     pool.handle.spawn(async move {
         let mut changed = 0;
         for slot in slots {
-            let server = slot.lock().await.clone();
+            let server = slot.server.lock().await.clone();
             if let Some(s) = server.filter(|s| !s.client.is_closed())
                 && s.client.change_settings(settings.clone()).await.is_ok()
             {
@@ -1168,6 +1394,9 @@ pub fn shutdown() {
         return;
     };
     let slots: Vec<Slot> = lock(&pool.servers).drain().map(|(_, s)| s).collect();
+    for slot in &slots {
+        slot.ends.send_replace(());
+    }
     stop_slots(pool, slots, true);
 }
 
@@ -1228,19 +1457,24 @@ fn stop_slots(pool: &'static Pool, slots: Vec<Slot>, wait: bool) {
     if slots.is_empty() {
         return;
     }
+    // Whoever waits gets the kill within its 3 s (behaviour 6: at most 2 s).
+    let (answer, exit) = if wait {
+        (Duration::from_millis(1200), Duration::from_millis(800))
+    } else {
+        (crate::lsp::SHUTDOWN_ANSWER, crate::lsp::EXIT_WAIT)
+    };
     let (tx, rx) = std::sync::mpsc::channel();
     pool.handle.spawn(async move {
         let mut stops = Vec::new();
         for slot in slots {
-            if let Some(s) = slot.lock().await.take() {
-                stops.push(tokio::spawn(async move {
-                    let _ = s.client.request("shutdown", Value::Null).await;
-                    let _ = s.client.notify("exit", Value::Null).await;
-                }));
-            }
+            stops.push(tokio::spawn(async move {
+                if let Some(s) = slot.server.lock().await.take() {
+                    s.client.stop(answer, exit).await;
+                }
+            }));
         }
         for stop in stops {
-            let _ = tokio::time::timeout(Duration::from_secs(2), stop).await;
+            let _ = stop.await;
         }
         let _ = tx.send(());
     });
@@ -1249,8 +1483,335 @@ fn stop_slots(pool: &'static Pool, slots: Vec<Slot>, wait: bool) {
     }
 }
 
+/// How long the server of a project nobody has open any more stays after the last question.
+const IDLE: Duration = Duration::from_secs(30);
+
+/// Who has which project open in this process: windows and host sessions.
+#[derive(Default)]
+struct Users {
+    open: std::collections::BTreeMap<PathBuf, usize>,
+    /// Projects that were open and are not any more.
+    closed: std::collections::BTreeSet<PathBuf>,
+}
+
+static USERS: StdMutex<Users> = StdMutex::new(Users {
+    open: std::collections::BTreeMap::new(),
+    closed: std::collections::BTreeSet::new(),
+});
+
+impl Users {
+    /// Whether someone has the workspace `root`, or a folder around it, open.
+    fn has(&self, root: &Path) -> bool {
+        let real = canonical(root);
+        self.open
+            .keys()
+            .any(|open| root.starts_with(open) || real.starts_with(open))
+    }
+
+    /// Whether `root` was open and nobody has it open now. A project that never was (the MCP
+    /// server without a window) keeps its servers.
+    fn left(&self, root: &Path) -> bool {
+        if self.closed.is_empty() {
+            return false;
+        }
+        let real = canonical(root);
+        self.closed
+            .iter()
+            .any(|closed| root.starts_with(closed) || real.starts_with(closed))
+            && !self.has(root)
+    }
+}
+
+/// A project someone has open: while one of these exists for a root, its language servers stay;
+/// when the last one is dropped they are stopped in the background (`SPEC-0090` v4 behaviour 8).
+#[derive(Debug)]
+pub struct ProjectUse {
+    /// The folder as named and as it is on disk (one entry when they are the same).
+    roots: Vec<PathBuf>,
+}
+
+/// Notes that the project `root` is open until the answer is dropped. Works without the pool too:
+/// it may be switched on later.
+#[must_use = "the project counts as closed when this is dropped"]
+pub fn use_project(root: &Path) -> ProjectUse {
+    let mut roots = vec![root.to_path_buf(), canonical(root)];
+    roots.dedup();
+    let mut users = lock(&USERS);
+    for r in &roots {
+        *users.open.entry(r.clone()).or_default() += 1;
+        users.closed.remove(r);
+    }
+    ProjectUse { roots }
+}
+
+impl Drop for ProjectUse {
+    fn drop(&mut self) {
+        {
+            let mut users = lock(&USERS);
+            for r in &self.roots {
+                let Some(n) = users.open.get_mut(r) else {
+                    continue;
+                };
+                *n -= 1;
+                if *n == 0 {
+                    users.open.remove(r);
+                    users.closed.insert(r.clone());
+                }
+            }
+        }
+        // All waiting happens on the pool's thread, never on the window's.
+        if let Some(pool) = pool() {
+            end_closed(pool);
+        }
+    }
+}
+
+/// Stops the servers of every project that was open and is not any more. What it ends is settled
+/// here, so a question asked after the close is not taken for one from before it.
+fn end_closed(pool: &'static Pool) {
+    let places: Vec<_> = lock(&pool.servers)
+        .iter()
+        .map(|(key, slot)| (key.clone(), Arc::clone(slot)))
+        .collect();
+    for (key, slot) in places {
+        let users = lock(&USERS);
+        if users.left(&key.0) {
+            // Under the lock: a window that opens the project from here on starts afresh.
+            slot.ends.send_replace(());
+            pool.handle.spawn(end_place(pool, key, slot));
+        }
+    }
+}
+
+/// Stops the server in `slot` unless the project was opened again meanwhile, and forgets the
+/// place when nobody waits for it.
+async fn end_place(pool: &'static Pool, key: (PathBuf, PathBuf), slot: Slot) {
+    let mut server = slot.server.lock().await;
+    if !lock(&USERS).left(&key.0) {
+        return;
+    }
+    if let Some(s) = server.take() {
+        s.client
+            .stop(crate::lsp::SHUTDOWN_ANSWER, crate::lsp::EXIT_WAIT)
+            .await;
+    }
+    drop(server);
+    let mut servers = lock(&pool.servers);
+    // Two: the map's and ours. New ones are only made under this lock.
+    if servers
+        .get(&key)
+        .is_some_and(|s| Arc::ptr_eq(s, &slot) && Arc::strong_count(s) == 2)
+    {
+        servers.remove(&key);
+    }
+}
+
+/// Follows a server that was started for a project nobody has open (a question a window left
+/// behind, or an agent's) and stops it once nothing has asked it for [`IDLE`].
+async fn end_when_idle(pool: &'static Pool, key: (PathBuf, PathBuf), slot: Slot) {
+    loop {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        if !lock(&USERS).left(&key.0) {
+            break;
+        }
+        // Locked: it starts or ends right now.
+        let Ok(server) = slot.server.try_lock() else {
+            continue;
+        };
+        let Some(s) = server.as_ref() else { break };
+        // A question under way holds the server; the time counts from its end.
+        if Arc::strong_count(s) > 1 {
+            *lock(&slot.asked) = std::time::Instant::now();
+        } else if lock(&slot.asked).elapsed() >= IDLE {
+            drop(server);
+            end_place(pool, key, Arc::clone(&slot)).await;
+            break;
+        }
+    }
+    slot.watched.store(false, Ordering::SeqCst);
+}
+
+fn project_closed() -> LspError {
+    LspError::Closed("the project was closed".into())
+}
+
 #[cfg(test)]
 mod tests {
+    use std::path::{Path, PathBuf};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use serde_json::{Value, json};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt, duplex};
+
+    use super::{Notification, Server, diagnostics_since};
+    use crate::LanguageId;
+
+    /// A pooled server whose other end is a script: it notes every message, and answers a
+    /// question for problems five seconds later with one named after the text it had then.
+    fn scripted(capabilities: Value, safe: bool) -> (Arc<Server>, Arc<Mutex<Vec<Value>>>) {
+        let (client_out, mut server_in) = duplex(1 << 16);
+        let (server_out, client_in) = duplex(1 << 16);
+        let client =
+            crate::lsp::LspClient::new(client_in, client_out, None::<tokio::io::DuplexStream>);
+        let rust = &crate::servers::candidates(LanguageId::Rust)[0];
+        let server = Arc::new(Server::new(client, capabilities, rust, safe));
+        super::ask_for_problems(&server);
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let notes = Arc::clone(&heard);
+        let out = Arc::new(tokio::sync::Mutex::new(server_out));
+        tokio::spawn(async move {
+            let mut text = Value::Null;
+            loop {
+                let mut head = Vec::new();
+                while !head.ends_with(b"\r\n\r\n") {
+                    let Ok(byte) = server_in.read_u8().await else {
+                        return;
+                    };
+                    head.push(byte);
+                }
+                let head = String::from_utf8(head).unwrap();
+                let length = head.trim().rsplit(' ').next().unwrap().parse().unwrap();
+                let mut body = vec![0; length];
+                server_in.read_exact(&mut body).await.unwrap();
+                let m: Value = serde_json::from_slice(&body).unwrap();
+                match m["method"].as_str() {
+                    Some("textDocument/didOpen") => {
+                        text = m["params"]["textDocument"]["text"].clone();
+                    }
+                    Some("textDocument/didChange") => {
+                        text = m["params"]["contentChanges"][0]["text"].clone();
+                    }
+                    Some("textDocument/diagnostic") => {
+                        let answer = json!({"jsonrpc": "2.0", "id": m["id"], "result":
+                            {"kind": "full", "items": [{"message": text}]}})
+                        .to_string();
+                        let out = Arc::clone(&out);
+                        tokio::spawn(async move {
+                            tokio::time::sleep(Duration::from_secs(5)).await;
+                            let framed =
+                                format!("Content-Length: {}\r\n\r\n{answer}", answer.len());
+                            let _ = out.lock().await.write_all(framed.as_bytes()).await;
+                        });
+                    }
+                    _ => {}
+                }
+                notes.lock().unwrap().push(m);
+            }
+        });
+        (server, heard)
+    }
+
+    async fn send(server: &Server, uri: &str, text: &str) {
+        let (text, wait) = (text.to_owned(), Duration::from_secs(1));
+        server
+            .sync(uri, LanguageId::Rust, || Some(text), wait)
+            .await
+            .unwrap();
+    }
+
+    fn publish(server: &Server, uri: &str, version: Option<i64>, messages: &[&str]) {
+        let list: Vec<Value> = messages.iter().map(|m| json!({"message": m})).collect();
+        let mut params = json!({"uri": uri, "diagnostics": list});
+        if let Some(version) = version {
+            params["version"] = json!(version);
+        }
+        server.take(Notification {
+            method: "textDocument/publishDiagnostics".into(),
+            params,
+        });
+    }
+
+    /// What the editor of `file` is given.
+    fn shown(file: &Path) -> Option<Vec<String>> {
+        let (_, all) = diagnostics_since(0);
+        let (_, found) = all.into_iter().find(|(p, _)| p == file)?;
+        Some(found.into_iter().map(|d| d.message).collect())
+    }
+
+    fn document(name: &str) -> (PathBuf, String) {
+        let file = std::env::temp_dir().join(name);
+        let uri = crate::lsp::file_uri(&file);
+        (crate::insight::uri_to_path(&uri).unwrap(), uri)
+    }
+
+    fn heard(messages: &Mutex<Vec<Value>>, method: &str) -> usize {
+        let messages = messages.lock().unwrap();
+        messages.iter().filter(|m| m["method"] == method).count()
+    }
+
+    /// SPEC-0042 AK-57 (v32, behaviour 51): errors published a minute after an empty list for the
+    /// same text reach the editor; a list for an older text adds nothing and only removes.
+    #[tokio::test(start_paused = true)]
+    async fn a_late_list_for_the_current_text_reaches_the_editor() {
+        let (server, _) = scripted(json!({}), false);
+        let (file, uri) = document("ferris-idea-late-list.rs");
+        send(&server, &uri, "one").await;
+        publish(&server, &uri, Some(1), &[]);
+        assert_eq!(shown(&file).unwrap(), [""; 0]);
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        publish(&server, &uri, Some(1), &["type", "module"]);
+        assert_eq!(shown(&file).unwrap(), ["type", "module"]);
+
+        send(&server, &uri, "two").await;
+        publish(&server, &uri, Some(1), &["old", "module"]);
+        assert_eq!(shown(&file).unwrap(), ["module"], "nothing old is added");
+        publish(&server, &uri, Some(1), &[]);
+        assert_eq!(shown(&file).unwrap(), [""; 0], "what is gone is gone");
+        publish(&server, &uri, None, &["unversioned"]);
+        assert_eq!(shown(&file).unwrap(), ["unversioned"]);
+    }
+
+    /// SPEC-0042 AK-58 (v32, behaviour 51): a server that publishes only empty lists is asked for
+    /// the problems; the answer about a text changed meanwhile is never shown.
+    #[tokio::test(start_paused = true)]
+    async fn problems_handed_out_on_request_reach_the_editor() {
+        let (server, messages) = scripted(json!({"diagnosticProvider": {}}), false);
+        let (file, uri) = document("ferris-idea-on-request.rs");
+        for text in ["a", "ab", "abc"] {
+            send(&server, &uri, text).await;
+            publish(&server, &uri, None, &[]);
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(heard(&messages, "textDocument/diagnostic"), 1, "typed on");
+        send(&server, &uri, "newest").await;
+        for _ in 0..60 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let now = shown(&file).unwrap();
+            assert!(now.is_empty() || now == ["newest"], "{now:?}");
+        }
+        tokio::time::sleep(Duration::from_secs(20)).await;
+        assert_eq!(shown(&file).unwrap(), ["newest"]);
+        assert_eq!(heard(&messages, "textDocument/diagnostic"), 2, "then rest");
+    }
+
+    /// SPEC-0042 AK-58 (v32, behaviour 50): a saved open file is told to a server that asked for
+    /// it, with the text when it wants it; not in safe mode, not for a file that is not open.
+    #[tokio::test(start_paused = true)]
+    async fn a_saved_file_is_told_as_saved() {
+        let with_text = json!({"textDocumentSync": {"save": {"includeText": true}}});
+        for (capabilities, safe, told) in [
+            (json!({"textDocumentSync": {"save": true}}), false, 1),
+            (with_text.clone(), false, 1),
+            (with_text, true, 0),
+            (json!({"textDocumentSync": 1}), false, 0),
+        ] {
+            let includes = capabilities["textDocumentSync"]["save"].is_object();
+            let (server, messages) = scripted(capabilities, safe);
+            let (_, uri) = document("ferris-idea-saved.rs");
+            server.saved(&uri).await;
+            send(&server, &uri, "text").await;
+            server.saved(&uri).await;
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            assert_eq!(heard(&messages, "textDocument/didSave"), told);
+            if told == 1 {
+                let last = messages.lock().unwrap().last().unwrap().clone();
+                let text = if includes { json!("text") } else { Value::Null };
+                assert_eq!(last["params"]["text"], text);
+            }
+        }
+    }
+
     /// SPEC-0042/AK-28: the diagnostics of a server that checks in the background are complete
     /// when its check has ended, or when none began in time.
     #[test]

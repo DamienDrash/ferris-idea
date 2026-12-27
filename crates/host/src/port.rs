@@ -10,8 +10,9 @@ use std::io::{Read, Write};
 use std::net::{Shutdown, TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use ferris_idea_session::watch::pause;
 use ferris_idea_session::{Backend, ErrorCode, Right, RpcError, StreamIn};
 use serde_json::{Value, json};
 
@@ -92,7 +93,42 @@ pub fn kind(port: u16, command: &str) -> &'static str {
     }
 }
 
+/// Process ids and parents with command lines, from `/proc`: an image may have no `ps`, and starting
+/// one every few seconds costs a workspace more than reading.
+#[cfg(target_os = "linux")]
+fn processes() -> HashMap<u32, (u32, String)> {
+    let mut map = HashMap::new();
+    for e in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
+        let Some(pid) = e.file_name().to_str().and_then(|n| n.parse().ok()) else {
+            continue;
+        };
+        // The name before the last `)` may hold anything; then come the state and the parent.
+        let stat = std::fs::read(e.path().join("stat")).unwrap_or_default();
+        let stat = String::from_utf8_lossy(&stat);
+        let parent = stat.rsplit_once(") ");
+        let parent = parent.and_then(|(_, f)| f.split(' ').nth(1)?.parse().ok());
+        if let Some(parent) = parent {
+            map.insert(pid, (parent, command_of(pid)));
+        }
+    }
+    map
+}
+
+#[cfg(target_os = "linux")]
+fn command_of(pid: u32) -> String {
+    let line = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+    let line = String::from_utf8_lossy(&line);
+    line.trim_end_matches('\0').replace('\0', " ")
+}
+
+/// The command lines of `pids` now.
+#[cfg(target_os = "linux")]
+fn commands_of(pids: &HashSet<u32>) -> HashMap<u32, String> {
+    pids.iter().map(|pid| (*pid, command_of(*pid))).collect()
+}
+
 /// Process ids and parents with command lines, from `ps`.
+#[cfg(not(target_os = "linux"))]
 fn processes() -> HashMap<u32, (u32, String)> {
     let out = std::process::Command::new("ps")
         .args(["-A", "-o", "pid=", "-o", "ppid=", "-o", "command="])
@@ -128,7 +164,17 @@ fn descendants(tree: &HashMap<u32, (u32, String)>, root: u32) -> HashSet<u32> {
     out
 }
 
-/// Listening TCP sockets of `pids` (`lsof`; on Linux without it, `/proc/net/tcp*`).
+/// Listening TCP sockets of `pids`, from `/proc/net/tcp*`.
+#[cfg(target_os = "linux")]
+fn listening(pids: &HashSet<u32>) -> Vec<(u32, String, u16)> {
+    if pids.is_empty() {
+        return Vec::new();
+    }
+    proc_listening(pids)
+}
+
+/// Listening TCP sockets of `pids`, from `lsof`.
+#[cfg(not(target_os = "linux"))]
 fn listening(pids: &HashSet<u32>) -> Vec<(u32, String, u16)> {
     if pids.is_empty() {
         return Vec::new();
@@ -160,7 +206,7 @@ fn listening(pids: &HashSet<u32>) -> Vec<(u32, String, u16)> {
         }
         return found;
     }
-    proc_listening(pids)
+    Vec::new()
 }
 
 #[cfg(target_os = "linux")]
@@ -215,12 +261,8 @@ fn proc_listening(pids: &HashSet<u32>) -> Vec<(u32, String, u16)> {
     found
 }
 
-#[cfg(not(target_os = "linux"))]
-fn proc_listening(_pids: &HashSet<u32>) -> Vec<(u32, String, u16)> {
-    Vec::new()
-}
-
 /// The command lines of `pids` now, from `ps`.
+#[cfg(not(target_os = "linux"))]
 fn commands_of(pids: &HashSet<u32>) -> HashMap<u32, String> {
     if pids.is_empty() {
         return HashMap::new();
@@ -565,18 +607,21 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
 /// Announces new and closed listening ports to every session (behaviour 25).
 fn watch(backend: &Backend, options: &HostOptions, forwards: &Arc<Forwards>) {
     let weak = backend.downgrade();
-    let every = options.poll;
+    let (every, rest) = (options.poll, options.rest);
     let forwards = Arc::clone(forwards);
     std::thread::Builder::new()
         .name("host-port-watch".into())
         .spawn(move || {
+            let mut took = Duration::ZERO;
             loop {
-                std::thread::sleep(every);
+                std::thread::sleep(pause(every, took, rest));
                 let Some(b) = weak.upgrade() else { break };
                 if b.sessions() == 0 {
                     continue;
                 }
+                let began = Instant::now();
                 let now = detect();
+                took = began.elapsed();
                 let before = std::mem::replace(
                     &mut *forwards.detected.lock().unwrap_or_else(|e| e.into_inner()),
                     now.clone(),
@@ -669,6 +714,24 @@ mod tests {
         assert_eq!(kind(5678, "python3 app.py"), "debug");
         assert_eq!(kind(4000, "node --inspect=4000 app.js"), "debug");
         assert_eq!(kind(5432, "postgres -D data"), "database");
+    }
+
+    /// SPEC-0386 behaviour 69: read without `ps`, which an image may not have.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn processes_come_from_proc() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let since = Instant::now();
+        // Until it runs its own program it has this one's command line.
+        while command_of(child.id()) != "sleep 30" && since.elapsed().as_secs() < 10 {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let of = processes().get(&child.id()).cloned();
+        let _ = child.kill().and_then(|()| child.wait());
+        assert_eq!(of, Some((std::process::id(), "sleep 30".to_owned())));
     }
 
     #[test]

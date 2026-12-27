@@ -333,7 +333,7 @@ impl BreakpointDialog {
         self.selected = self.rows() - 1;
         self.load(cx);
         let f = self.special_fields[4].read(cx).focus();
-        window.focus(&f);
+        window.focus(&f, cx);
         cx.notify();
     }
 
@@ -459,7 +459,7 @@ impl BreakpointDialog {
         self.selected = self.rows() - 1;
         self.load(cx);
         let f = self.special_fields[1].read(cx).focus();
-        window.focus(&f);
+        window.focus(&f, cx);
         cx.notify();
     }
 
@@ -762,12 +762,12 @@ impl BreakpointDialog {
             "down" => {
                 self.select((self.selected + 1) % n, cx);
                 let f = self.focus(cx);
-                window.focus(&f);
+                window.focus(&f, cx);
             }
             "up" => {
                 self.select((self.selected + n - 1) % n, cx);
                 let f = self.focus(cx);
-                window.focus(&f);
+                window.focus(&f, cx);
             }
             "n" if (k.modifiers.platform || k.modifiers.control) && k.modifiers.shift => {
                 self.add_field(window, cx)
@@ -807,7 +807,7 @@ impl BreakpointDialog {
                 } else {
                     (at + 1) % m
                 };
-                window.focus(&fields[next].read(cx).focus());
+                window.focus(&fields[next].read(cx).focus(), cx);
             }
             "enter" => self.done(cx),
             "f4" => {
@@ -897,7 +897,7 @@ impl Render for BreakpointDialog {
                 .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| {
                     this.select(i, cx);
                     let f = this.focus(cx);
-                    window.focus(&f);
+                    window.focus(&f, cx);
                     if ev.click_count() == 2 {
                         this.apply(cx);
                         if let Some(e) = this.selected() {
@@ -962,7 +962,7 @@ impl Render for BreakpointDialog {
                 .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
                     this.select(i, cx);
                     let f = this.focus(cx);
-                    window.focus(&f);
+                    window.focus(&f, cx);
                 }))
         };
         // Groups by kind (SPEC-0127 v3 behaviour 12).

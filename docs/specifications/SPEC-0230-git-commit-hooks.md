@@ -1,6 +1,6 @@
 # SPEC-0230: Git commit hooks
 
-- **Version:** 1 · **Date:** 2026-11-03
+- **Version:** 2 · **Date:** 2026-12-23 (v2: on Windows Git starts the hooks, behaviour 2a, AK-8); 2026-11-03
 - **Sources:** STD (Git hooks: `pre-commit`, `prepare-commit-msg`, `commit-msg`, `post-commit`, their
   arguments, `core.hooksPath`, hooks of linked worktrees in the common directory, a non-zero exit of
   `pre-commit`/`commit-msg` aborts the commit, `--no-verify` skips those two; `git commit --only <paths>`
@@ -25,6 +25,11 @@ the commit with its output in view.
    partial commit; files a `pre-commit` hook stages there (a formatter that runs `git add`) are part of the
    commit, the user's own index keeps its other entries. `GIT_EDITOR` is `:` and stdin is empty, so a hook
    never waits for input. [STD, ADR-0012]
+2a. **Windows (v2):** Windows starts no script by itself, so hooks run there through `git hook run`
+   (Git 2.36 or later), which uses the shell that Git for Windows brings. Arguments, environment, output and
+   exit code are those of the hook. A hook file ending in `.exe` counts as well, as for Git. An older Git
+   has no such command: the hook then counts as failed and blocks the commit with Git's message, never as
+   passed. Git runs hooks set in its configuration too, where it knows them. [STD: `git hook`]
 3. **Blocked commit:** a `pre-commit`, `prepare-commit-msg` or `commit-msg` hook that exits non-zero, cannot be started or runs
    longer than 5 minutes (it is then killed) blocks the commit: no commit object is referenced, HEAD and
    the user's index stay as they were. The commit window keeps the message and the ticked files and shows
@@ -61,6 +66,8 @@ the commit with its output in view.
 - **AK-6** In a real window (`ferris-idea ui --selftest`): a failing `pre-commit` hook leaves the message and
   shows the hook's output; unticking "Run Git hooks" commits.
 - **AK-7** Hand test with a real hook framework (pre-commit or husky) next to the reference.
+- **AK-8 (v2)** A hook run through `git hook run` gives the same exit code and output as one started
+  directly, with the same arguments and environment (unit test).
 
 ## Out of scope
 `pre-push` (the push already runs the `git` program, which runs it), `pre-merge-commit` for merge commits

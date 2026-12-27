@@ -1,11 +1,12 @@
 ---
 title: Ferris IDEA documentation
-description: Ferris IDEA is a Rust-native IDE with a built-in SQL client, where you and the AI you choose build software together. Install it, learn it, and look up every tool and shortcut.
+seoTitle: "Ferris IDEA: open-source IDE in Rust with a SQL client"
+description: "Ferris IDEA is an open-source IDE written in Rust: editor, debugger, Git and a built-in SQL client in one window, with its operations open to AI agents over MCP."
 template: splash
 editUrl: false
 hero:
-  title: Your IDE. Your database. Your model.
-  tagline: A Rust-native IDE with a built-in SQL client, where you and the AI you choose build software together.
+  title: "Ferris IDEA: an open-source IDE written in Rust"
+  tagline: Your IDE. Your database. Your model. A Rust-native IDE with a built-in SQL client, where you and the AI you choose build software together.
   actions:
     - text: Install Ferris IDEA
       link: start/install/
@@ -20,12 +21,13 @@ hero:
 ---
 import { CardGrid, LinkCard } from '@astrojs/starlight/components';
 import Screenshot from '../../components/Screenshot.astro';
-import hero from '../../../../images/shot-1-hero-dark.png';
+import hero from '../../assets/shots/java-debugger.webp';
 import tools from '../../generated/mcp-tools.json';
 
 <Screenshot
   src={hero}
   wide
+  priority
   alt="Ferris IDEA window on a small Java project: the Project tree on the left, the editor paused at a breakpoint in Warehouse.java with variable values shown beside the code, and below it the Debug tool window with two stack frames and the variables batch, ordered, item, fresh, this and items"
   what="A Java program paused at a breakpoint, with inline values and the Debug tool window"
   how="demo project, theme Ferris IDEA Dark"
@@ -36,13 +38,22 @@ import tools from '../../generated/mcp-tools.json';
 {/* Links in component props and in the hero are not rewritten for the base path: on this page
     (the site root) they are written relative, elsewhere with withBase() (CONTRIBUTING-CONTENT.md). */}
 
+Ferris IDEA is an open-source desktop IDE: editor, code insight through language servers, debugger, Git,
+database tools, HTTP client and terminal in one window. The same operations are MCP tools for the AI
+agents you connect, and every tool that changes something first checks a right you granted. It is under
+the Apache License 2.0, with no price, no account and no license check. The window is verified on macOS
+with Apple Silicon; there are Linux packages and a Windows preview.
+
 ## Where to start
 
 <CardGrid>
   <LinkCard title="Get started" href="start/install/" description="Install on macOS or Linux, or run the headless server in a container." />
+  <LinkCard title="SQL client" href="guides/databases/sql-client/" description="Connect to PostgreSQL, MySQL, MariaDB or SQLite, query, edit data and compare schemas." />
+  <LinkCard title="MCP server for coding agents" href="guides/ai/mcp-server/" description="What an agent can do through the IDE: rename symbols, debug, run SQL and use Git." />
   <LinkCard title="Plan work on boards" href="guides/planning/boards/" description="The same tickets as a list, Kanban, Scrum, Gantt or Eisenhower matrix." />
   <LinkCard title="MCP tools" href="reference/mcp-tools/" description={`All ${tools.count || 'the'} tools an agent can call, with their arguments and the rights they need.`} />
   <LinkCard title="Keyboard shortcuts" href="reference/keyboard-shortcuts/" description="Find any shortcut by name, or press the keys to find the action." />
   <LinkCard title="How an agent's call is checked" href="explanation/agent-calls/" description="Rights, dry runs, project trust and the log of changing calls." />
   <LinkCard title="Costs and comparison" href="explanation/comparison/" description="What the license of each IDE costs for your team, side by side." />
+  <LinkCard title="Ferris IDEA and other IDEs" href="explanation/other-ides/" description="How it differs from IntelliJ IDEA, DataGrip, Visual Studio Code and Zed." />
 </CardGrid>

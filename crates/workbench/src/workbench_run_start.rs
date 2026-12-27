@@ -326,6 +326,10 @@ impl WorkbenchView {
             );
             return;
         }
+        if self.starts_in_room() {
+            self.start_run_in_room(name, how, window, cx);
+            return;
+        }
         let view = self.ensure_run_view(window, cx);
         let configs = self.run_configs.clone();
         let started = view.update(cx, |v, cx| match &how {
@@ -384,7 +388,7 @@ impl WorkbenchView {
                 cx.notify();
             },
         ));
-        window.focus(&dialog.read(cx).focus());
+        window.focus(&dialog.read(cx).focus(), cx);
         self.plugin_run_dialog = Some(dialog);
         cx.notify();
     }

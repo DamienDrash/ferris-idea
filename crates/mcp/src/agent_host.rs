@@ -22,16 +22,18 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use ferris_idea_core::Grant;
+use ferris_idea_core::agent_control::Caller;
 use ferris_idea_core::agent_host::{
     self as host, AgentHost, AgentSnapshot, AgentState, Choice, LoadedHostConfig,
 };
 
 use crate::effects::{AGENTS, ASKS, Change, Dry, Reach, ToolEffect, WRITE, tool};
-use crate::{Asked, CALL, IdeServer, json_result};
+use crate::{Acting, Asked, CALL, IdeServer, json_result};
 
 pub(crate) mod compare;
 mod device;
 mod link;
+mod outside;
 pub(crate) mod session_env;
 
 /// The rows of the agent host tools in the effects table (`SPEC-0053` v8 behaviour 13): every
@@ -49,6 +51,18 @@ pub(crate) const TOOL_EFFECTS: &[ToolEffect] = &[
     tool("agent_host_start", &[Change::Processes], Dry::DryRun(true), &[Reach::Process, Reach::Agents], &[AGENTS]),
     tool("agent_host_stop", &[Change::Processes], Dry::None, &[Reach::Agents], &[AGENTS]),
 ];
+
+/// What `agent_host_list` leaves out of an agent the calling peer may not read (`SPEC-0349` v4
+/// behaviour 6d), besides its `detail`.
+const WITHHELD: &[&str] = &[
+    "status_sentence",
+    "error",
+    "title",
+    "model_header",
+    "reported_use",
+    "sign_in_retry",
+];
+const WITHHELD_DETAIL: &str = "Started elsewhere; this device does not see what it says or asks";
 
 /// Longest wait of one call in seconds.
 const MAX_WAIT_SECONDS: u64 = 120;
@@ -260,7 +274,46 @@ impl IdeServer {
             .unwrap_or_else(|_| ferris_idea_core::agent_control::client_identity(""))
     }
 
-    /// Refuses a caller that does not conduct hosted agent `id` (`SPEC-0349` behaviour 6).
+    /// The same caller as the conductors' records know it (`SPEC-0349` v4 behaviour 6a): a hosted
+    /// agent that calls through its link as itself, never as the peer or person whose server
+    /// started it.
+    pub(crate) fn conducting(&self) -> Caller {
+        let name = self.caller();
+        match &self.acting {
+            _ if !name.starts_with(ferris_idea_core::agent_control::CLIENT_PREFIX) => {
+                Caller::client(&name)
+            }
+            Acting::Client => Caller::client(&name),
+            Acting::Peer(peer) => Caller::peer(peer),
+            Acting::Person => Caller::person(&name),
+        }
+    }
+
+    /// Whether hosted agent `id` is withheld from the calling peer: it runs, but the peer may not
+    /// read it (`SPEC-0349` v4 behaviour 6d).
+    pub(crate) fn withheld(&self, id: &str) -> bool {
+        let who = self.conducting();
+        who.is_peer()
+            && self.agent_host.snapshot(id).is_ok()
+            && self
+                .agent_host
+                .conductors()
+                .check_conductor(&who, id)
+                .is_err()
+    }
+
+    /// The sessions of `registry`, without the words of the agents withheld from the caller.
+    pub(crate) fn sessions_shown(
+        &self,
+        registry: &ferris_idea_core::ai_sessions::Registry,
+    ) -> Vec<ferris_idea_core::ai_sessions::Session> {
+        let mut list = registry.sessions();
+        for s in list.iter_mut().filter(|s| self.withheld(&s.id)) {
+            s.withhold();
+        }
+        list
+    }
+
     /// A session on the person's Claude plan is prompted and answered by the person only
     /// (`SPEC-0368` behaviour 36, deviation D3).
     pub(crate) fn refuse_plan_session(&self, id: &str) -> Result<(), McpError> {
@@ -272,17 +325,15 @@ impl IdeServer {
         }
     }
 
+    /// Refuses a caller that may not steer or read hosted agent `id` (`SPEC-0349` behaviours 6 to
+    /// 6b): its conductor may, and with the user-granted `agents` right (checked before) anyone
+    /// what the person started; approving stays the person's.
     pub(crate) fn require_conductor(&self, id: &str) -> Result<(), McpError> {
         // An unknown agent is reported as such first.
         self.agent_host.snapshot(id).map_err(invalid)?;
-        // An agent the person started in the window has no conductor among the callers: a caller
-        // holding the user-granted `agents` right (checked before) may steer it; approving stays
-        // the person's (`SPEC-0349` v2 behaviour 6).
-        if self.agent_conductors.origin(id).is_none() {
-            return Ok(());
-        }
-        self.agent_conductors
-            .check_conductor(&self.caller(), id)
+        self.agent_host
+            .conductors()
+            .check_conductor(&self.conducting(), id)
             .map_err(invalid)
     }
 
@@ -357,7 +408,12 @@ impl IdeServer {
         &self,
         Parameters(_args): Parameters<AgentHostListArgs>,
     ) -> Result<CallToolResult, McpError> {
-        let loaded = self.agent_host_config()?;
+        let mut loaded = self.agent_host_config()?;
+        if let Some(offered) = self.offered() {
+            // Nothing of the workspace's own file starts there (SPEC-0386 behaviour 67a).
+            loaded.problem = None;
+            loaded.config.agent = offered.iter().map(host::AgentDef::offered).collect();
+        }
         let caller = self.caller();
         // The status of the AI Chat window, the same sentence as there (`SPEC-0363` behaviour 79).
         let registry = ferris_idea_core::ai_sessions::shared(self.workspace.root());
@@ -375,14 +431,16 @@ impl IdeServer {
             mask: &masked,
         };
         let statuses = registry.sessions();
+        let conductors = self.agent_host.conductors();
+        let who = self.conducting();
         let hosted: Vec<Value> = self
             .agent_host
             .list()
             .iter()
             .map(|s| {
-                let origin = self.agent_conductors.origin(&s.id);
+                let origin = conductors.origin(&s.id);
                 let session = statuses.iter().find(|x| x.id == s.id);
-                json!({
+                let mut v = json!({
                     "status": session.map(|x| x.status.word()),
                     "status_sentence": session.map(|x| x.sentence(&say)),
                     "since": session.map(|x| x.since),
@@ -394,7 +452,8 @@ impl IdeServer {
                     "agent": s.agent,
                     "conductor": origin.as_ref().map(|o| o.conductor.clone()),
                     "depth": origin.as_ref().map(|o| o.depth),
-                    "yours": origin.as_ref().is_some_and(|o| o.conductor == caller),
+                    "yours": conductors.conducts(&who, &s.id),
+                    "steerable": conductors.check_conductor(&who, &s.id).is_ok(),
                     "state": s.state.name(),
                     "detail": masked(&s.detail),
                     "state_since": s.state_since,
@@ -412,6 +471,8 @@ impl IdeServer {
                         "text": masked(text),
                         "warning": warning,
                     })),
+                    // The last turn's use and the plan's limits (SPEC-0368 v2.12 behaviour 29).
+                    "reported_use": s.reported,
                     "auth_methods": s.auth_methods,
                     "needs_sign_in": s.needs_sign_in,
                     "sign_in_retry": s.sign_in_retry,
@@ -419,12 +480,24 @@ impl IdeServer {
                     "shared_config": s.shared_config,
                     "exited": s.exited,
                     "exit_code": s.exit_code,
-                })
+                });
+                // That it runs, and nothing of what it says (SPEC-0349 v4 behaviour 6d).
+                if self.withheld(&s.id) {
+                    for words in WITHHELD {
+                        v[words] = Value::Null;
+                    }
+                    v["detail"] = json!(WITHHELD_DETAIL);
+                }
+                v
             })
             .collect();
         let notices: Vec<Value> = self
             .agent_host
-            .notices()
+            .list()
+            .iter()
+            .filter(|s| !self.withheld(&s.id))
+            .flat_map(|s| s.notices.clone())
+            .collect::<Vec<_>>()
             .iter()
             .map(|n| json!({"time": n.time, "agent": n.agent, "state": n.state.name(), "text": masked(&n.text)}))
             .collect();
@@ -457,10 +530,13 @@ impl IdeServer {
             "config_file": loaded.file,
             "problems": loaded.problem.into_iter().collect::<Vec<_>>(),
             "caller": caller,
-            "caller_depth": self.agent_conductors.depth_of(&caller),
+            "caller_depth": conductors.depth_of(&caller),
             "max_agents": loaded.config.max_agents,
             "control": loaded.config.control,
-            "agents": loaded.config.agent,
+            "agents": match self.offered() {
+                Some(offered) => json!(offered),
+                None => json!(loaded.config.agent),
+            },
             "default_env": host::DEFAULT_ENV,
             "running": self.agent_host.running(),
             "hosted": hosted,
@@ -481,6 +557,9 @@ impl IdeServer {
     ) -> Result<CallToolResult, McpError> {
         // Inside a linked hosted agent its conductor's host decides (SPEC-0349 v3 behaviour 3c).
         if let Some(answer) = self.through_link("agent_host_start", &args).await {
+            return answer;
+        }
+        if let Some(answer) = self.start_outside(&args).await {
             return answer;
         }
         // A server inside a hosted agent without a link starts nothing, before it reads anything
@@ -589,22 +668,19 @@ impl IdeServer {
         let limits = loaded.config.control;
         let wait = wait_of(args.wait_seconds, 10);
         let caller = self.caller();
-        let conductors = self.agent_conductors.clone();
-        let who = caller.clone();
+        let who = self.conducting();
         let (snapshot, depth) = blocking(&self.agent_host, move |h| {
             // The checks, the start and the record under one lock (SPEC-0349 behaviour 4).
             let (id, depth) = {
-                let _starting = conductors.start_lock();
-                let depth = conductors.check_start(&who, &limits, &h.list())?;
+                let _starting = h.conductors().start_lock();
+                let origin = h.conductors().check_start(&who, &limits, &h.list())?;
                 // SPEC-0348 v9.6 behaviour 64: the caller's budget and the total, logged.
-                h.check_start_budget(&def, &who)?;
-                let id = match &prompt {
-                    Some(p) => h.start_headless(&def, plan, max, p)?,
-                    None => h.start(&def, plan, max)?,
-                };
-                conductors.record(&id, &who, depth);
-                h.conducted_by(&id, &who);
-                (id, depth)
+                h.check_start_budget(&def, who.name())?;
+                let depth = origin.depth;
+                (
+                    h.start_for(&def, plan, max, prompt.as_deref(), origin)?,
+                    depth,
+                )
             };
             Ok((
                 h.wait(&id, wait, |s| s.state != AgentState::Working)?,
@@ -943,9 +1019,20 @@ impl IdeServer {
             return answer;
         }
         self.require(Grant::Agents).await?;
-        self.require_conductor(&args.id)?;
+        // A peer may stop every agent, and gets nothing of what it says (SPEC-0349 v4 behaviour 6e).
+        let withheld = self.withheld(&args.id);
+        if !withheld {
+            self.require_conductor(&args.id)?;
+        }
         let id = args.id.clone();
         let snapshot = blocking(&self.agent_host, move |h| h.stop(&id)).await?;
+        if withheld {
+            return json_result(json!({ "hosted": {
+                "id": snapshot.id,
+                "state": snapshot.state.name(),
+                "exited": snapshot.exited,
+            } }));
+        }
         json_result(json!({ "hosted": view(&snapshot) }))
     }
 }

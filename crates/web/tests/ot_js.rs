@@ -37,6 +37,13 @@ fn edit(rng: &mut Rng, len: usize) -> TextOp {
     TextOp::from_ops(len, &ops).unwrap()
 }
 
+/// Whether a missing Node fails the test instead of skipping it: the CI sets
+/// `FERRIS_IDEA_REQUIRE_NODE=1` (or `FERRIS_IDEA_REQUIRE_TOOLS` for every tool).
+fn node_required() -> bool {
+    std::env::var_os("FERRIS_IDEA_REQUIRE_NODE").is_some_and(|v| !v.is_empty() && v != "0")
+        || std::env::var_os("FERRIS_IDEA_REQUIRE_TOOLS").is_some()
+}
+
 #[test]
 fn spec0383_ak5_the_clients_text_operations_agree_with_the_backend() {
     let mut rng = Rng::new(383);
@@ -81,11 +88,11 @@ fn spec0383_ak5_the_clients_text_operations_agree_with_the_backend() {
         .spawn();
     let mut child = match child {
         Ok(c) => c,
-        Err(e) if std::env::var_os("FERRIS_IDEA_REQUIRE_TOOLS").is_none() => {
+        Err(e) if !node_required() => {
             eprintln!("skipped: node not found ({e})");
             return;
         }
-        Err(e) => panic!("node is required: {e}"),
+        Err(e) => panic!("required tool missing: node ({e})"),
     };
     let input = serde_json::to_vec(&cases).unwrap();
     child.stdin.take().unwrap().write_all(&input).unwrap();

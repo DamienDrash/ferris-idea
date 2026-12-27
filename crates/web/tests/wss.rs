@@ -15,6 +15,8 @@ use ferris_idea_web::client::{connect, ticket, upgrade as upgrade_with};
 use ferris_idea_web::http::SECURITY_HEADERS;
 use ferris_idea_web::tls::{client_config, client_config_with, load_server_config, provider};
 use ferris_idea_web::{Limits, Running, WebConfig, WebError, check_endpoint, listen};
+#[cfg(unix)]
+use ferris_idea_web::{listen_with_previews, previews::Previews};
 use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair};
 use rustls::ClientConfig;
 use serde_json::json;
@@ -24,6 +26,8 @@ use tokio_rustls::TlsConnector;
 
 #[path = "wss/browser.rs"]
 mod browser;
+#[path = "wss/release.rs"]
+mod release;
 
 struct Fixture {
     _dir: tempfile::TempDir,
@@ -32,6 +36,8 @@ struct Fixture {
     ca: PathBuf,
     cert: PathBuf,
     key: PathBuf,
+    /// Certificate and key of the preview hosts.
+    previews: (PathBuf, PathBuf),
 }
 
 /// A throw-away certificate authority and a leaf for `localhost`.
@@ -56,6 +62,13 @@ fn fixture() -> Fixture {
     let leaf_params = CertificateParams::new(vec!["localhost".to_owned()]).unwrap();
     let leaf = leaf_params.signed_by(&leaf_key, &issuer).unwrap();
 
+    let previews = (dir.path().join("p.pem"), dir.path().join("p-key.pem"));
+    let preview_key = KeyPair::generate().unwrap();
+    let preview_params = CertificateParams::new(vec!["*.preview.example.net".to_owned()]).unwrap();
+    let preview = preview_params.signed_by(&preview_key, &issuer).unwrap();
+    std::fs::write(&previews.0, preview.pem()).unwrap();
+    std::fs::write(&previews.1, preview_key.serialize_pem()).unwrap();
+
     let ca = dir.path().join("ca.pem");
     let cert = dir.path().join("cert.pem");
     let key = dir.path().join("key.pem");
@@ -65,7 +78,9 @@ fn fixture() -> Fixture {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+        for key in [&key, &previews.1] {
+            std::fs::set_permissions(key, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
     }
     Fixture {
         _dir: dir,
@@ -74,6 +89,7 @@ fn fixture() -> Fixture {
         ca,
         cert,
         key,
+        previews,
     }
 }
 
@@ -127,10 +143,20 @@ fn rt() -> tokio::runtime::Runtime {
 }
 
 async fn raw(addr: SocketAddr, config: Arc<ClientConfig>, request: &str) -> Result<String, String> {
+    raw_to("localhost", addr, config, request).await
+}
+
+/// [`raw`] with `name` asked for in the handshake.
+async fn raw_to(
+    name: &str,
+    addr: SocketAddr,
+    config: Arc<ClientConfig>,
+    request: &str,
+) -> Result<String, String> {
     let tcp = TcpStream::connect(addr).await.map_err(|e| e.to_string())?;
     let mut tls = TlsConnector::from(config)
         .connect(
-            rustls::pki_types::ServerName::try_from("localhost").unwrap(),
+            rustls::pki_types::ServerName::try_from(name.to_owned()).unwrap(),
             tcp,
         )
         .await
@@ -610,6 +636,14 @@ fn ak12_the_check_tool_reports_the_real_endpoint() {
         [
             asset_path("client.css"),
             asset_path("ot.js"),
+            asset_path("share.js"),
+            asset_path("workspace.js"),
+            asset_path("screen.js"),
+            asset_path("cells.js"),
+            asset_path("keys.js"),
+            asset_path("terminal.js"),
+            asset_path("runs.js"),
+            asset_path("agents.js"),
             asset_path("client.js")
         ]
     );
@@ -825,6 +859,104 @@ fn ak17_the_ticket_request_is_checked_before_its_body() {
 }
 
 /// `SPEC-0325` v4 AK-18: the page and its script come from this binary, the script under its hash.
+/// SPEC-0387 AK-18 (the listener): the name of the handshake alone decides who gets a connection, a
+/// preview host has its own certificate, and a waiting preview keeps nobody from the IDE.
+#[cfg(unix)]
+#[test]
+fn preview_hosts_share_the_listener_and_nothing_else() {
+    use std::io::{Read, Write};
+    let f = fixture();
+    let (told, taken) = std::sync::mpsc::channel();
+    let take = move |mut c: std::os::unix::net::UnixStream, peer: SocketAddr| {
+        let told = told.clone();
+        std::thread::spawn(move || {
+            let mut got = [0u8; 5];
+            c.read_exact(&mut got).unwrap();
+            told.send((got, peer)).unwrap();
+            c.write_all(b"from the proxy").unwrap();
+        });
+    };
+    let load = |key: &Path| {
+        let take = std::sync::Arc::new(take.clone());
+        Previews::load("preview.example.net", &f.previews.0, key, take)
+    };
+    assert!(load(&f.key).is_err(), "another certificate's key");
+    let backend = backend_for(&f);
+    let running = listen_with_previews(
+        WebConfig {
+            addr: SocketAddr::from(([127, 0, 0, 1], 0)),
+            allow_network: false,
+            origins: Vec::new(),
+            tls: load_server_config(&f.cert, &f.key).unwrap(),
+            owner_rights: vec![Right::View],
+            signed_in: None,
+            limits: Limits {
+                unauthenticated: 1,
+                ..limits()
+            },
+        },
+        backend,
+        load(&f.previews.1).unwrap(),
+    )
+    .unwrap();
+    let addr = running.addr();
+    let rt = rt();
+    let config = || client_config(&f.ca).unwrap();
+    let host = "p3000-k3x9q2m7ab.preview.example.net";
+    let ide = format!("GET / HTTP/1.1\r\nHost: localhost:{}\r\n\r\n", addr.port());
+
+    // Not read as HTTP here: the bytes go on as they are.
+    let answer = rt.block_on(raw_to(host, addr, config(), "\0\r\nab"));
+    assert_eq!(answer.unwrap(), "from the proxy");
+    let (got, peer) = taken.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!((&got, peer.ip()), (b"\0\r\nab", addr.ip()));
+    assert_ne!(peer, addr);
+
+    // A preview that waits holds none of the places before sign-in.
+    let waiting = rt.block_on(async {
+        let tcp = TcpStream::connect(addr).await.unwrap();
+        let name = rustls::pki_types::ServerName::try_from(host).unwrap();
+        TlsConnector::from(config())
+            .connect(name, tcp)
+            .await
+            .unwrap()
+    });
+    let mut answers = (0..50).map(|_| {
+        std::thread::sleep(Duration::from_millis(20));
+        rt.block_on(raw(addr, config(), &ide))
+    });
+    let page = answers.find_map(Result::ok).unwrap();
+    assert!(page.starts_with("HTTP/1.1 200"), "{page}");
+    drop(waiting);
+    // Only the client's page sends forms, and only to preview hosts (behaviour 12).
+    assert!(
+        page.contains("; form-action https://*.preview.example.net; "),
+        "{page}"
+    );
+    std::thread::sleep(Duration::from_millis(100));
+    let check = ide.replace("GET / ", "GET /check ");
+    let check = rt.block_on(raw(addr, config(), &check)).unwrap();
+    assert!(check.starts_with("HTTP/1.1 200") && check.contains("; form-action 'none'; "));
+
+    // The IDE's name with a preview's `Host` is refused, and never reaches the proxy.
+    let crossed = format!("GET / HTTP/1.1\r\nHost: {host}\r\n\r\n");
+    std::thread::sleep(Duration::from_millis(100));
+    let answer = rt.block_on(raw(addr, config(), &crossed)).unwrap();
+    assert!(answer.starts_with("HTTP/1.1 421"), "{answer}");
+    assert!(taken.try_recv().is_err());
+    // Only one label below the domain is a preview host; any other name has no certificate here.
+    for name in [
+        "preview.example.net",
+        "a.b.preview.example.net",
+        "x.example.net",
+    ] {
+        assert!(
+            rt.block_on(raw_to(name, addr, config(), "x")).is_err(),
+            "{name}"
+        );
+    }
+}
+
 #[test]
 fn ak18_the_page_and_its_script_are_one_build() {
     let f = fixture();
@@ -1165,6 +1297,13 @@ fn a_room_role_limits_a_signed_in_person() {
     ends(&strong, Instant::now());
     let strong = enter(&all, &passkey);
     run(&strong).unwrap();
+    // `SPEC-0323` AK-75: the same account, signed in once more with its passkey, does not run.
+    let phone = Method::Passkey(vec![1]);
+    let phone = sessions.create("prs_ada", phone, now).unwrap();
+    let second = enter(&all, &phone);
+    edit(&second).unwrap();
+    names_passkey(run(&second));
+    second.call("session.bye", json!({})).unwrap();
     let weak = enter(&all, &oidc);
     edit(&weak).unwrap();
     names_passkey(run(&weak));
@@ -1194,6 +1333,22 @@ fn a_room_role_limits_a_signed_in_person() {
     let looking = enter(&only_view, &passkey);
     assert_eq!(edit(&looking).unwrap_err().code, ErrorCode::NotGranted);
     edit(&enter(&all, &passkey)).unwrap();
+
+    // `SPEC-0323` AK-75: Runner ends with the sign-in, and the next one starts without it.
+    looking.call("session.bye", json!({})).unwrap();
+    let since = Instant::now();
+    while role("runner").is_err() {
+        assert!(since.elapsed() < Duration::from_secs(5), "she has left");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let strong = enter(&all, &passkey);
+    run(&strong).unwrap();
+    let since = Instant::now();
+    assert!(sessions.end(&passkey));
+    ends(&strong, since);
+    let strong = enter(&all, &phone);
+    edit(&strong).unwrap();
+    names_passkey(run(&strong));
 }
 
 /// base64url without padding, as WebAuthn fields travel.
@@ -1684,16 +1839,22 @@ fn now() -> u64 {
 /// it keeps acknowledging and calling; one whose person does something stays.
 #[test]
 fn an_open_page_without_input_is_signed_out_at_the_idle_limit() {
-    use ferris_idea_identity::sessions::{Method, Sessions};
+    use ferris_idea_identity::sessions::{IDLE_SECONDS, Method, Sessions};
     use futures_util::{SinkExt, StreamExt};
     use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
     const IDLE: u64 = 3;
     let f = fixture();
-    let sessions = Arc::new(Sessions::with_idle(IDLE));
+    let sessions = Arc::new(Sessions::default());
     let running = people_server(&f, &sessions, Arc::new(|| {}), None);
     let cookie = || {
         let method = Method::Oidc("corp".into());
         sessions.create("prs_ada", method, now()).unwrap()
+    };
+    // Leaves the session `IDLE` seconds of its idle limit. The page is opened under the whole limit
+    // and its clock set only then: a slow handshake takes nothing from the time that is measured.
+    let leave_idle = |cookie: &str| {
+        let last_input = now() - (IDLE_SECONDS - IDLE);
+        assert!(sessions.check(cookie, last_input).is_some(), "signed out");
     };
     let framed = |message: serde_json::Value| {
         let text = message.to_string().into_bytes();
@@ -1718,7 +1879,8 @@ fn an_open_page_without_input_is_signed_out_at_the_idle_limit() {
     }));
     // How long the server keeps the connection of a page that sends `extra` beside its own calls.
     let lasts = |extra: Option<&'static str>, most: Duration| {
-        let ticket = ticket_of(&f, &running, &cookie());
+        let cookie = cookie();
+        let ticket = ticket_of(&f, &running, &cookie);
         let (addr, origin) = (running.addr(), origin_of(&running));
         let config = client_config(&f.ca).unwrap();
         let (hello, ack, call) = (hello.clone(), ack.clone(), call.clone());
@@ -1734,9 +1896,16 @@ fn an_open_page_without_input_is_signed_out_at_the_idle_limit() {
             fields.insert("Sec-WebSocket-Protocol", protocols.parse().unwrap());
             let (mut ws, _) = tokio_tungstenite::client_async(request, tls).await.unwrap();
             ws.send(Message::binary(hello)).await.unwrap();
+            leave_idle(&cookie);
             let opened = Instant::now();
+            // Input counts each time, not only once: the clock of a page in use is set again.
+            let mut again = extra.map(|_| Duration::from_secs(IDLE - 1));
             let mut beat = tokio::time::interval(Duration::from_millis(200));
             while opened.elapsed() < most {
+                if again.is_some_and(|at| opened.elapsed() >= at) {
+                    again = None;
+                    leave_idle(&cookie);
+                }
                 tokio::select! {
                     _ = beat.tick() => {
                         if ws.send(Message::binary(ack.clone())).await.is_err()

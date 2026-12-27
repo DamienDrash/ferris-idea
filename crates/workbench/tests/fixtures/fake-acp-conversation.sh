@@ -63,6 +63,10 @@ while IFS= read -r line; do
           done
           answer "$id" end_turn
           ;;
+        markdown)
+          say '## Result\nIt is **done**, see [docs](https://example.com):\n- first\n- second\n```rust\nfn main() {}\n```'
+          answer "$id" end_turn
+          ;;
         long)
           body=""
           n=1

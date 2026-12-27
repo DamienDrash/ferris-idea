@@ -140,7 +140,11 @@ impl SettingsView {
                 .text_xs()
                 .cursor_pointer()
                 .hover(|s| s.bg(c(p.tree_hover)))
+                .relative()
                 .child(label)
+                .when(on == Some(id), |d| {
+                    d.child(super::key_zones::focus_outline())
+                })
                 .semantics(
                     Semantics::new(Role::Button)
                         .name(label)
@@ -239,7 +243,7 @@ impl SettingsView {
         self.advanced_field
             .update(cx, |f, cx| f.set_text(&text, cx));
         let focus = self.advanced_field.read(cx).focus();
-        window.focus(&focus);
+        window.focus(&focus, cx);
         cx.notify();
         true
     }
@@ -295,16 +299,16 @@ impl SettingsView {
                         )
                         .h_auto()
                         .min_h(px(28.))
-                        .child(div().text_xs().text_color(c(p.ui_dim)).child(hint))
+                        .child(div().text_xs().text_color(c(p.ui_muted)).child(hint))
                     }),
             )
-            .child(div().pt_2().text_xs().text_color(c(p.ui_dim)).child(
+            .child(div().pt_2().text_xs().text_color(c(p.ui_muted)).child(
                 "A project always opens in a window of its own; an open project's window comes to the front.",
             ))
             .child(
                 div()
                     .text_xs()
-                    .text_color(c(p.ui_dim))
+                    .text_color(c(p.ui_muted))
                     .child("Enter or Space switches the selected option"),
             )
             .into_any_element()
@@ -328,7 +332,7 @@ impl SettingsView {
                 .h_auto()
                 .min_h(px(28.)),
             )
-            .child(div().pt_2().text_xs().text_color(c(p.ui_dim)).child(
+            .child(div().pt_2().text_xs().text_color(c(p.ui_muted)).child(
                 "Failures are always kept, whatever this says. The status bar shows every note.",
             ))
             .into_any_element()
@@ -360,7 +364,7 @@ impl SettingsView {
                     .child(
                         div()
                             .text_xs()
-                            .text_color(c(p.ui_dim))
+                            .text_color(c(p.ui_muted))
                             .child(ferris_idea_i18n::t!(
                                 "settings-appearance-editor-scheme-hint"
                             )),
@@ -427,7 +431,7 @@ impl SettingsView {
                 d.child(
                     div()
                         .py_2()
-                        .text_color(c(p.ui_dim))
+                        .text_color(c(p.ui_muted))
                         .child("No advanced setting matches the search."),
                 )
             })
@@ -495,7 +499,7 @@ impl SettingsView {
                                 )
                             }),
                     )
-                    .child(div().text_xs().text_color(c(p.ui_dim)).child(format!(
+                    .child(div().text_xs().text_color(c(p.ui_muted)).child(format!(
                         "{} · default {}{}",
                         a.key,
                         match a.default_value() {
@@ -536,7 +540,7 @@ impl SettingsView {
                             .child(self.advanced_field.clone()),
                     ),
             )
-            .child(div().text_xs().text_color(c(p.ui_dim)).child(
+            .child(div().text_xs().text_color(c(p.ui_muted)).child(
                 "Enter or Space switches, Left and Right change a number, Enter on a text puts it in the field \
                  (Enter there saves). Delete resets the selected setting.",
             ))
@@ -547,8 +551,8 @@ impl SettingsView {
     }
 
     /// Closes the dialog's event flow for the field: Escape and Tab leave it (behaviour 5).
-    pub(super) fn leave_advanced_field(&mut self, window: &mut Window) {
+    pub(super) fn leave_advanced_field(&mut self, window: &mut Window, cx: &mut gpui::App) {
         self.advanced_editing = None;
-        window.focus(&self.focus);
+        window.focus(&self.focus, cx);
     }
 }

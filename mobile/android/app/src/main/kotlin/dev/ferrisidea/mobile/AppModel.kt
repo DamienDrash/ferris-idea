@@ -70,7 +70,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         private set
 
     /** Below the app's files folder, which the backup rules exclude (behaviour 12). */
-    private val projectsFolder = File(application.filesDir, "Projects").path
+    internal val projectsFolder = File(application.filesDir, "Projects").path
 
     /** Beside the projects, never in one (behaviour 41). */
     private val historyFolder = File(application.filesDir, "LocalHistory").path
@@ -117,7 +117,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (e is MobileException.Disconnected) connected = false
+            if (e is MobileException.Disconnected || e is MobileException.Refused) connected = false
             error = describe(e)
             null
         } finally {
@@ -140,7 +140,14 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         screen = Screen.Digits(pairing)
     }
 
-    suspend fun confirm(pairing: PairingInProgress) {
+    /**
+     * In the model's own scope: this leaves the digits, and the scope of a screen ends with it. The
+     * opening of the project was cancelled there, and the app stayed on the start page.
+     */
+    fun confirm(pairing: PairingInProgress) = viewModelScope.launch { confirmed(pairing) }
+
+    // Not inside `launch { }`: there `run` is Kotlin's own, on the main thread and without a catch.
+    private suspend fun confirmed(pairing: PairingInProgress) {
         if (run { pairing.confirm() } == null) {
             pairing.close()
             screen = Screen.Pair
@@ -158,7 +165,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     suspend fun scanned(text: String): Boolean {
         val link = pairingLinkFromScan(text) ?: return false
         screen = Screen.Pair
-        begin(link, "")
+        // The scanner's scope ends with its screen, as the digits' does.
+        viewModelScope.launch { begin(link, "") }
         return true
     }
 
@@ -196,7 +204,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     suspend fun refreshLocal() {
+        // The start page reads the list when it appears: that must not wipe why the app came back to it.
+        val said = error
         phoneProjects = run { localProjects(projectsFolder) } ?: emptyList()
+        if (error == null) error = said
     }
 
     suspend fun createLocal(name: String): Boolean {

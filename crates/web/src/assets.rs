@@ -12,6 +12,14 @@ const CLIENT_HTML: &str = include_str!("../assets/client.html");
 const CLIENT_JS: &[u8] = include_bytes!("../assets/client.js");
 const CLIENT_CSS: &[u8] = include_bytes!("../assets/client.css");
 const OT_JS: &[u8] = include_bytes!("../assets/ot.js");
+const SHARE_JS: &[u8] = include_bytes!("../assets/share.js");
+const WORKSPACE_JS: &[u8] = include_bytes!("../assets/workspace.js");
+const SCREEN_JS: &[u8] = include_bytes!("../assets/screen.js");
+const CELLS_JS: &[u8] = include_bytes!("../assets/cells.js");
+const KEYS_JS: &[u8] = include_bytes!("../assets/keys.js");
+const TERMINAL_JS: &[u8] = include_bytes!("../assets/terminal.js");
+const RUNS_JS: &[u8] = include_bytes!("../assets/runs.js");
+const AGENTS_JS: &[u8] = include_bytes!("../assets/agents.js");
 
 /// A served asset.
 #[derive(Debug)]
@@ -101,6 +109,14 @@ fn table() -> &'static Table {
         let check = [with("check.js", CHECK_JS)];
         let client = [
             with("ot.js", OT_JS),
+            with("share.js", SHARE_JS),
+            with("workspace.js", WORKSPACE_JS),
+            with("screen.js", SCREEN_JS),
+            with("cells.js", CELLS_JS),
+            with("keys.js", KEYS_JS),
+            with("terminal.js", TERMINAL_JS),
+            with("runs.js", RUNS_JS),
+            with("agents.js", AGENTS_JS),
             with("client.js", CLIENT_JS),
             with("client.css", CLIENT_CSS),
         ];
@@ -192,6 +208,14 @@ mod tests {
         assert!(!html.contains("{{"), "every placeholder filled");
         for (name, body) in [
             ("ot.js", OT_JS),
+            ("share.js", SHARE_JS),
+            ("workspace.js", WORKSPACE_JS),
+            ("screen.js", SCREEN_JS),
+            ("cells.js", CELLS_JS),
+            ("keys.js", KEYS_JS),
+            ("terminal.js", TERMINAL_JS),
+            ("runs.js", RUNS_JS),
+            ("agents.js", AGENTS_JS),
             ("client.js", CLIENT_JS),
             ("client.css", CLIENT_CSS),
         ] {
@@ -216,7 +240,20 @@ mod tests {
     /// `SPEC-0383` AK-2: no browser storage, no HTML sink, no `eval`, no console, no address read.
     #[test]
     fn spec0383_ak2_the_client_keeps_no_secret_and_writes_no_html() {
-        let js = [CLIENT_JS, OT_JS].map(String::from_utf8_lossy).join("\n");
+        let js = [
+            CLIENT_JS,
+            OT_JS,
+            SHARE_JS,
+            WORKSPACE_JS,
+            SCREEN_JS,
+            CELLS_JS,
+            KEYS_JS,
+            TERMINAL_JS,
+            RUNS_JS,
+            AGENTS_JS,
+        ]
+        .map(String::from_utf8_lossy)
+        .join("\n");
         for banned in [
             "localStorage",
             "sessionStorage",
@@ -253,6 +290,57 @@ mod tests {
             name.len() < rest.len() && name.starts_with('=')
         });
         assert!(!handler, "no inline event handler");
+    }
+
+    /// `SPEC-0383` AK-13: "Start Room" is offered with the rights the server asks for, no fewer.
+    #[test]
+    fn spec0383_ak13_the_page_knows_every_right() {
+        use ferris_idea_session::backend::Right;
+        let js = std::str::from_utf8(SHARE_JS).unwrap();
+        let (_, list) = js.split_once("const everyRight = [").unwrap();
+        let list = list.split_once(']').unwrap().0;
+        let named: Vec<_> = list.split(", ").map(|n| n.trim_matches('"')).collect();
+        let mut all = Right::ALL.map(Right::name).to_vec();
+        let mut sorted = named.clone();
+        all.sort_unstable();
+        sorted.sort_unstable();
+        assert_eq!(sorted, all);
+    }
+
+    /// `SPEC-0383` AK-12: text is readable on every ground it stands on, in the dark and the light theme.
+    #[test]
+    fn spec0383_ak12_text_has_contrast_in_both_themes() {
+        let css = std::str::from_utf8(CLIENT_CSS).unwrap();
+        let (dark, light) = css.split_once("prefers-color-scheme: light").unwrap();
+        let light = light.split_once("\nbody {").unwrap().0;
+        // The browser's own colour of an example in a field is too faint in both; `muted` is measured below.
+        assert!(css.contains("::placeholder { color: var(--muted); opacity: 1; }"));
+        let of = |theme: &str, name: &str| {
+            let (_, rest) = theme.split_once(&format!("--{name}: #")).unwrap();
+            let channel = |at: usize| {
+                let c = f64::from(u8::from_str_radix(&rest[at..at + 2], 16).unwrap()) / 255.0;
+                if c <= 0.04045 {
+                    c / 12.92
+                } else {
+                    ((c + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * channel(0) + 0.7152 * channel(2) + 0.0722 * channel(4) + 0.05
+        };
+        for (theme, colours) in [("dark", dark), ("light", light)] {
+            for (text, ground) in [
+                ("text", "bg"),
+                ("text", "bg-1"),
+                ("text", "bg-2"),
+                ("muted", "bg"),
+                ("muted", "bg-1"),
+                ("error", "bg"),
+            ] {
+                let (a, b) = (of(colours, text), of(colours, ground));
+                let ratio = a.max(b) / a.min(b);
+                assert!(ratio >= 4.5, "{theme}: {text} on {ground} is {ratio:.2}");
+            }
+        }
     }
 
     /// `SPEC-0383` AK-3: the page's JSON block is the table.

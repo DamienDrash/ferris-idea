@@ -402,7 +402,7 @@ pub(crate) fn on(endpoint: &str) -> ferris_idea_core::IdeSettings {
 
 pub(crate) fn draw(cx: &mut VisualTestContext) {
     cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
 }
 
 /// Waits up to `secs` seconds of real time until `done` holds, letting background work, timers and
@@ -491,7 +491,7 @@ fn roll_settings_to(cx: &mut VisualTestContext, name: &str) {
             let Some(page) = find(cx, "settings-page-area") else {
                 return;
             };
-            cx.simulate_event(gpui::ScrollWheelEvent {
+            cx.simulate_event(gpui::ScrollEvent {
                 position: point(px(page.x + page.w / 2.), px(page.y + page.h / 2.)),
                 delta: gpui::ScrollDelta::Pixels(point(
                     px(0.),
@@ -499,6 +499,7 @@ fn roll_settings_to(cx: &mut VisualTestContext, name: &str) {
                 )),
                 modifiers: gpui::Modifiers::none(),
                 touch_phase: gpui::TouchPhase::Moved,
+                source: Default::default(),
             });
             draw(cx);
         }
@@ -542,7 +543,7 @@ fn hover(cx: &mut VisualTestContext, name: &str) {
 }
 
 /// One keystroke without letting background work run, so the next one arrives while it waits.
-fn key_now(cx: &mut VisualTestContext, keystroke: &str) {
+fn key_now(cx: &mut VisualTestContext, keystroke: &'static str) {
     let keystroke = Keystroke::parse(keystroke).unwrap();
     cx.update(|window, cx| {
         window.dispatch_keystroke(keystroke, cx);
@@ -2004,6 +2005,22 @@ fn plus_menu_reasons_open_their_fix(cx: &mut TestAppContext) {
     click(cx, "ai-new-chat");
     assert_eq!(settings_row(&bench, cx), Some(1), "Chat uses selected");
     keys(cx, "escape");
+
+    // The plan chosen and its program missing: the row says so and opens the Claude section.
+    let mut s = current(cx);
+    s.ai.claude_program = root.join("no-such-folder/claude").display().to_string();
+    cx.update(|_, cx| cx.set_global(CurrentIdeSettings(s)));
+    click(cx, "ai-new");
+    until(cx, 15, "the missing program is noticed", |cx| {
+        node(cx, "ai-new-claude-plan").1 == "Claude Code is not installed — Install…"
+    });
+    assert_eq!(
+        ui_node(cx, "ai-new-claude-plan").effects,
+        Some(vec![semantics::Effect::None])
+    );
+    click(cx, "ai-new-claude-plan");
+    assert_eq!(settings_row(&bench, cx), Some(7), "the Claude section");
+    keys(cx, "escape");
     assert!(fake.seen().is_empty(), "nothing was sent");
 }
 
@@ -2065,20 +2082,18 @@ fn header_states_and_the_not_ready_panel(cx: &mut TestAppContext) {
 /// Puts a recorder in place of `ferris-idea claude-acp` for this process (the first call wins):
 /// it runs inside the agent's sandbox, which may write only to the workspace and the session
 /// folder (SPEC-0368 S9), so it records its arguments to `claude-acp-args` and whether it got the
-/// sign-in token to `claude-acp-token` in its working folder, the workspace, then runs the
-/// recorded ACP agent.
+/// sign-in token to `claude-acp-token` in its working folder, the workspace, then acts as
+/// the recorded ACP agent.
 fn claude_acp_recorder() {
     let recorder = harness().1.join("claude-acp-recorder");
-    let agent = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../core/tests/fixtures/fake-acp-agent.sh"
-    );
+    // Its text, not its path: the sandbox does not let the recorder read the repository.
+    let agent = include_str!("../../../core/tests/fixtures/fake-acp-agent.sh");
     static WRITTEN: std::sync::Once = std::sync::Once::new();
     WRITTEN.call_once(|| {
         std::fs::write(
             &recorder,
             format!(
-                "#!/bin/sh\nprintf '%s\\n' \"$@\" > claude-acp-args\nprintf '%s' \"${{CLAUDE_CODE_OAUTH_TOKEN-unset}}\" > claude-acp-token\nexec /bin/sh '{agent}'\n"
+                "#!/bin/sh\nprintf '%s\\n' \"$@\" > claude-acp-args\nprintf '%s' \"${{CLAUDE_CODE_OAUTH_TOKEN-unset}}\" > claude-acp-token\n{agent}"
             ),
         )
         .unwrap();
@@ -2189,6 +2204,200 @@ fn hand_test_spec_0368_claude_agent_starts_from_the_plus_menu(cx: &mut TestAppCo
     for a in ferris_idea_core::agent_host::shared(&root).list() {
         let _ = ferris_idea_core::agent_host::shared(&root).stop(&a.id);
     }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// SPEC-0368 AK-16 (behaviour 32): with two plan sessions running a third is refused with their
+/// names and **Show**, beside an agent session as beside the chat; Show goes to the running ones,
+/// by mouse and by keyboard.
+#[gpui::test]
+fn a_third_plan_session_is_refused_with_show(cx: &mut TestAppContext) {
+    let fake = Fake::start(None, |_| "endpoint".into());
+    let root = workspace("claude-plan-limit", &[("src/lib.rs", "pub fn a() {}\n")]);
+    claude_acp_recorder();
+    let mut s = on(&fake.endpoint);
+    s.ai.subscription = "claude".into();
+    s.ai.claude_backend = Some(ferris_idea_core::ClaudeBackend::Plan);
+    let (bench, cx) = window(&root, s, cx);
+    menu(&bench, cx, "FerrisIDEA.AiChat");
+    let view = chat(&bench, cx);
+    let shown =
+        |cx: &mut VisualTestContext| view.read_with(cx, |c, _| c.shown_session().to_owned());
+    let chat_id = shown(cx);
+    let host = ferris_idea_core::agent_host::shared(&root);
+    let running = || -> Vec<String> {
+        let all = host.list().into_iter();
+        all.filter(|a| !a.state.ended()).map(|a| a.id).collect()
+    };
+    let start = |cx: &mut VisualTestContext| {
+        click(cx, "ai-new");
+        click(cx, "ai-new-claude-plan");
+    };
+    for n in 1..=2 {
+        start(cx);
+        until(cx, 20, "the plan session is shown", |cx| {
+            // The person's own Claude Code configuration may ask first: run without it.
+            if drawn(cx, "agents-claude-config-0") {
+                click(cx, "agents-claude-config-0");
+            }
+            running().len() == n && running().contains(&shown(cx))
+        });
+    }
+    let two = running();
+    let refused = |cx: &mut VisualTestContext| {
+        start(cx);
+        let note = node(cx, "agents-note").0;
+        assert!(note.starts_with("2 plan sessions are running."), "{note}");
+        assert!(two.iter().all(|id| note.contains(id)), "{note}");
+        assert_eq!(ui_node(cx, "ai-plan-limit-show").name(), Some("Show"));
+        assert_eq!(running(), two, "nothing started");
+    };
+    let listed = |cx: &mut VisualTestContext| {
+        for id in &two {
+            assert!(drawn(cx, &format!("ai-session-{id}")), "{id} is listed");
+        }
+        assert!(!drawn(cx, "ai-plan-limit-show"), "the refusal is done with");
+    };
+
+    // Beside an agent session, by mouse.
+    refused(cx);
+    click(cx, "ai-plan-limit-show");
+    listed(cx);
+    keys(cx, "escape");
+
+    // Beside the chat, by keyboard: the first stop after the message field; Return in the list
+    // shows a running plan session.
+    view.update(cx, |c, cx| c.show_session(&chat_id, None, cx));
+    refused(cx);
+    keys(cx, "tab");
+    keys(cx, "enter");
+    listed(cx);
+    assert_eq!(shown(cx), chat_id);
+    keys(cx, "enter");
+    let now = shown(cx);
+    assert!(two.contains(&now), "{now}");
+    for id in &two {
+        let _ = host.stop(id);
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Every text of the semantic tree that says "Claude Code" outside the places SPEC-0368 behaviour
+/// 31 names: the subtitle with the program's version and the + menu's Terminal item.
+fn claude_code_named(cx: &mut VisualTestContext) -> Vec<String> {
+    draw(cx);
+    cx.update(|window, _| {
+        semantics::tree(semantics::window_id(window))
+            .expect("a tree is built")
+            .iter()
+            .filter(|n| n.test_id() != Some("ai-new-claude-code"))
+            .flat_map(|n| {
+                [n.name(), n.raw_value(), n.node.description()]
+                    .into_iter()
+                    .flatten()
+                    .filter(|t| {
+                        t.replace("your Claude plan · Claude Code ", "")
+                            .contains("Claude Code")
+                    })
+                    .map(|t| format!("{:?}: {t}", n.test_id()))
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    })
+}
+
+/// SPEC-0368 AK-20: no text of the window calls a plan session "Claude Code": while it starts,
+/// answers, asks for approval, shows its ⋯ menu and stands beside the open + menu, the semantic
+/// tree says it only in the places of behaviour 31.
+#[gpui::test]
+fn a_plan_session_is_never_named_claude_code(cx: &mut TestAppContext) {
+    let fake = Fake::start(None, |_| "endpoint".into());
+    let root = workspace("claude-plan-name", &[("src/lib.rs", "pub fn a() {}\n")]);
+    claude_acp_recorder();
+    let mut s = on(&fake.endpoint);
+    s.ai.subscription = "claude".into();
+    s.ai.claude_backend = Some(ferris_idea_core::ClaudeBackend::Plan);
+    let (bench, cx) = window(&root, s, cx);
+    menu(&bench, cx, "FerrisIDEA.AiChat");
+    click(cx, "ai-new");
+    click(cx, "ai-new-claude-plan");
+    let host = ferris_idea_core::agent_host::shared(&root);
+    until(cx, 20, "the plan session is shown", |cx| {
+        // The person's own Claude Code configuration may ask first: run without it.
+        if drawn(cx, "agents-claude-config-0") {
+            click(cx, "agents-claude-config-0");
+        }
+        let shown = chat(&bench, cx).read_with(cx, |c, _| c.shown_session().to_owned());
+        ferris_idea_core::ai_sessions::shared(&root)
+            .sessions()
+            .iter()
+            .any(|s| s.id == shown && s.kind == ferris_idea_core::ai_sessions::Kind::ClaudePlan)
+    });
+    until(cx, 20, "the session is drawn", |cx| {
+        whole_tree(cx).contains("is ready for your first message")
+    });
+    assert_eq!(claude_code_named(cx), Vec::<String>::new(), "as it starts");
+    // It is called Claude Agent, never by the host's id (behaviour 31).
+    let named: Vec<String> = ferris_idea_core::ai_sessions::shared(&root)
+        .sessions()
+        .into_iter()
+        .filter(|s| s.kind == ferris_idea_core::ai_sessions::Kind::ClaudePlan)
+        .map(|s| s.name)
+        .collect();
+    assert_eq!(named, ["Claude Agent"]);
+    let tree = whole_tree(cx);
+    assert!(
+        tree.contains("Claude Agent is ready for your first message"),
+        "{tree}"
+    );
+    // The id as a word of its own: the started program's temporary folder is called
+    // `…claude-plan-<process id>…`, which begins the same way when the process id begins with 1.
+    let id_named = |text: &str| {
+        let part = |c: char| c.is_ascii_alphanumeric() || c == '-';
+        text.split(|c| !part(c)).any(|word| word == "claude-plan-1")
+    };
+    assert!(id_named("(claude-plan-1)") && !id_named("agent-claude-plan-18009-13"));
+    assert!(!id_named(&tree), "{tree}");
+
+    let agent = host.list()[0].id.clone();
+    until(cx, 20, "it takes a message", |_| {
+        host.prompt(&agent, "good morning").is_ok()
+    });
+    until(cx, 20, "the answer is drawn", |cx| {
+        whole_tree(cx).contains("good morning")
+            && host.list()[0].state == ferris_idea_core::agent_host::AgentState::Idle
+    });
+    assert_eq!(claude_code_named(cx), Vec::<String>::new(), "answered");
+    // This stand-in reports no use: the window says so instead of a 0 (AK-38).
+    let tree = whole_tree(cx);
+    for words in [
+        "Turn 1: Claude Agent reported no usage.",
+        "Claude Agent has not reported your plan's limits.",
+    ] {
+        assert!(tree.contains(words), "{words}: {tree}");
+    }
+
+    host.prompt(&agent, "needs-approval").unwrap();
+    until(cx, 20, "the approval is asked", |cx| {
+        whole_tree(cx).contains("Write notes.txt")
+    });
+    assert_eq!(claude_code_named(cx), Vec::<String>::new(), "asking");
+
+    click(cx, "ai-more");
+    assert_eq!(claude_code_named(cx), Vec::<String>::new(), "its menu");
+    keys(cx, "escape");
+    click(cx, "ai-new");
+    assert!(drawn(cx, "ai-new-claude-code"), "the Terminal item");
+    assert_eq!(claude_code_named(cx), Vec::<String>::new(), "the + menu");
+    keys(cx, "escape");
+
+    for a in host.list() {
+        let _ = host.stop(&a.id);
+    }
+    until(cx, 10, "the session ended", |_| {
+        host.list().iter().all(|a| a.state.ended())
+    });
+    assert_eq!(claude_code_named(cx), Vec::<String>::new(), "ended");
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -2669,11 +2878,12 @@ fn boxes(
 fn scroll_chat(cx: &mut VisualTestContext, dy: f32) {
     let field = spot(cx, "ai-question");
     let at = point(field.x, field.y - px(200.));
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: at,
         delta: gpui::ScrollDelta::Pixels(point(px(0.), px(dy))),
         modifiers: Modifiers::none(),
         touch_phase: gpui::TouchPhase::Moved,
+        source: Default::default(),
     });
     draw(cx);
 }
@@ -3037,6 +3247,46 @@ fn chat_draws_markdown_code_actions_and_offers_the_file(cx: &mut TestAppContext)
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// `SPEC-0363` AK-52: by keys alone Claude Code's start card is filled in and started: Tab goes to
+/// Mode, Model and Start; a held Return and one a program sent start nothing. The next test does
+/// the same by mouse.
+#[gpui::test]
+fn the_claude_code_start_card_by_keyboard(cx: &mut TestAppContext) {
+    let root = workspace("claude-card-keys", &[("src/lib.rs", "pub fn a() {}\n")]);
+    let mut s = ferris_idea_core::IdeSettings::default();
+    s.terminal.shell = Some(harness().1.join("recorder").display().to_string());
+    let (bench, cx) = window(&root, s, cx);
+    bench.update_in(cx, |b, window, cx| {
+        b.menu_action("FerrisIDEA.AiChat", window, cx)
+    });
+    draw(cx);
+    click(cx, "ai-new");
+    click(cx, "ai-new-claude-code");
+    let tabs = |cx: &mut VisualTestContext| bench.read_with(cx, |b, _| b.terminal_tabs());
+    keys(cx, "tab");
+    keys(cx, "space");
+    assert_eq!(node(cx, "agents-claude-mode").1, "Accept edits");
+    keys(cx, "enter");
+    assert_eq!(node(cx, "agents-claude-mode").1, "Plan");
+    keys(cx, "tab");
+    cx.simulate_input("card-keys");
+    keys(cx, "tab");
+    semantics::synthesizing(|| cx.simulate_keystrokes("enter"));
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+        is_held: true,
+        prefer_character_input: false,
+    });
+    draw(cx);
+    assert!(!tabs(cx).contains(&"Claude Code".to_owned()));
+    keys(cx, "enter");
+    until(cx, 10, "Claude Code is typed into a terminal tab", |_| {
+        typed().contains("'--permission-mode' 'plan' '--model' 'card-keys'")
+    });
+    assert!(tabs(cx).contains(&"Claude Code".to_owned()));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// `SPEC-0357` v2 AK-5, AK-6, AK-8 (OBS-0121 gaps A17–A19): Claude Code as a terminal agent of
 /// the Agents tab, with the stand-in `claude` and the recorder shell (nothing runs): Start types
 /// the program with its session settings, mode and model into a new terminal tab "Claude Code"
@@ -3239,14 +3489,21 @@ fn an_earlier_claude_code_session_is_continued_from_the_agents_tab(cx: &mut Test
     cx.simulate_keystrokes("enter");
     assert!(drawn(cx, "ai-continue-confirm"));
     let typed_before = typed().len();
+    // Other tests type into the same record at the same time: only this session's line counts.
+    let own_line = |from: usize| {
+        typed()[from..]
+            .lines()
+            .find(|l| l.contains("--resume") && l.contains("0f1e2d3c-aaaa"))
+            .map(str::to_owned)
+    };
     click(cx, "ai-continue-confirm");
     until(
         cx,
         10,
         "Claude Code continues in a new terminal tab",
-        |_| typed()[typed_before..].contains("--resume"),
+        |_| own_line(typed_before).is_some(),
     );
-    let line = typed()[typed_before..].to_owned();
+    let line = own_line(typed_before).unwrap();
     assert!(
         line.contains("'--permission-mode' 'plan' '--model' 'sonnet' '--resume' '0f1e2d3c-aaaa'"),
         "{line}"
@@ -3270,6 +3527,59 @@ fn an_earlier_claude_code_session_is_continued_from_the_agents_tab(cx: &mut Test
     until(cx, 10, "the continued session runs", |cx| {
         kinds(cx) == ["claude_code"]
     });
+}
+
+/// `SPEC-0363` AK-54: the question before an earlier Claude Code session goes on is answered by
+/// keys alone: Cancel, Escape and Continue; the Return that opened it, a held one and one a program
+/// sent continue nothing. The test before does the same by mouse.
+#[gpui::test]
+fn an_earlier_claude_code_session_is_continued_by_keyboard(cx: &mut TestAppContext) {
+    let root = workspace("claude-resume-keys", &[("src/lib.rs", "pub fn a() {}\n")]);
+    std::fs::create_dir_all(root.join(".ferris-idea")).unwrap();
+    std::fs::write(
+        root.join(".ferris-idea/claude-code-sessions.json"),
+        r#"[{"session":"5a5a-keys","title":"Rename the parser","mode":"plan","model":"sonnet"}]"#,
+    )
+    .unwrap();
+    let mut s = ferris_idea_core::IdeSettings::default();
+    s.terminal.shell = Some(harness().1.join("recorder").display().to_string());
+    let (bench, cx) = window(&root, s, cx);
+    bench.update_in(cx, |b, window, cx| {
+        b.menu_action("FerrisIDEA.AiChat", window, cx)
+    });
+    draw(cx);
+    click(cx, "ai-session-switcher");
+    let ask = |cx: &mut VisualTestContext| {
+        cx.simulate_input("Rename");
+        keys(cx, "enter");
+        assert!(drawn(cx, "ai-continue-confirm"), "the question is open");
+    };
+    ask(cx);
+    keys(cx, "enter");
+    keys(cx, "tab");
+    keys(cx, "enter");
+    assert!(!drawn(cx, "ai-continue-confirm"), "Cancel by key");
+    click(cx, "ai-session-switcher");
+    ask(cx);
+    keys(cx, "escape");
+    assert!(!drawn(cx, "ai-continue-confirm"), "Escape closes it");
+    // The switcher has the keys again.
+    keys(cx, "enter");
+    ask(cx);
+    keys(cx, "shift-tab");
+    semantics::synthesizing(|| cx.simulate_keystrokes("enter"));
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+        is_held: true,
+        prefer_character_input: false,
+    });
+    draw(cx);
+    assert!(drawn(cx, "ai-continue-confirm"), "nothing is continued yet");
+    keys(cx, "enter");
+    until(cx, 10, "Claude Code continues in a terminal tab", |_| {
+        typed().contains("'--resume' '5a5a-keys'")
+    });
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -3502,6 +3812,14 @@ impl ferris_idea_workbench::claude_token::ClaudeTokenSource for TokenVault {
         name: &str,
         value: ferris_idea_workbench::claude_token::Secret,
     ) -> Result<ferris_idea_workbench::claude_token::TokenEntry, String> {
+        // The vault's rule for names (hand test 2026-12-23: this stand-in took any name, while the
+        // vault refused the one the window made).
+        if !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        {
+            return Err(format!("`{name}` is no entry name"));
+        }
         self.stored
             .lock()
             .unwrap()
@@ -3668,7 +3986,7 @@ fn the_person_assigns_the_sign_in_token_to_the_claude_agent(cx: &mut TestAppCont
     });
     assert_eq!(
         *vault.stored.lock().unwrap(),
-        [("Claude Agent sign-in token".to_owned(), PASTED.to_owned())]
+        [("claude-agent-sign-in-token".to_owned(), PASTED.to_owned())]
     );
     let note = agents_note(&bench, cx);
     assert_eq!(note, "Ready, with a sign-in token for this project.");
@@ -3809,7 +4127,7 @@ fn the_person_assigns_the_sign_in_token_to_the_claude_agent(cx: &mut TestAppCont
         );
         assert_eq!(
             vault.stored.lock().unwrap().last().map(|(n, _)| n.clone()),
-            Some("Claude Agent sign-in token 2".to_owned()),
+            Some("claude-agent-sign-in-token-2".to_owned()),
             "the name is taken, so the next one"
         );
         assert_eq!(

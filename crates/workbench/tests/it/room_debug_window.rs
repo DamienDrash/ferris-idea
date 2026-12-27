@@ -110,7 +110,7 @@ fn until(
 
 fn spot(id: &str, cx: &mut VisualTestContext) -> Option<gpui::Point<gpui::Pixels>> {
     cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
     cx.update(|window, _| {
         let tree = semantics::tree(semantics::window_id(window))?;
         let n = tree.iter().find(|n| n.test_id() == Some(id))?;
@@ -154,6 +154,17 @@ fn shown(
             v.variable_value("step"),
             v.console().to_owned(),
         )
+    })
+}
+
+/// The test id of the focused control.
+fn focused(cx: &mut VisualTestContext) -> String {
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.update(|window, _| {
+        let tree = semantics::tree(semantics::window_id(window)).expect("a tree is built");
+        let on = tree.focused().and_then(|n| n.test_id());
+        on.unwrap_or_default().to_owned()
     })
 }
 
@@ -344,6 +355,43 @@ fn a_member_opens_a_shared_debug_session_and_steps_when_allowed(cx: &mut TestApp
         ended && shown(&theirs, cx).3.contains("stopped sharing") && rows(cx).is_empty()
     });
     assert!(shown(&own, ax).0, "Ada's program is still stopped there");
+
+    // AK-82 (v28 behaviour 106): the same with keys alone, from the tool window with the focus.
+    for (bench, x) in [(&own, &mut *ax), (&theirs, &mut *rx)] {
+        x.run_until_parked();
+        bench.update_in(x, |b, window, cx| {
+            window.focus(&b.debug_view().unwrap().read(cx).focus(), cx);
+        });
+    }
+    ax.simulate_keystrokes("tab");
+    assert_eq!(focused(ax), "debug-share-off");
+    ax.simulate_keystrokes("tab space");
+    until(ax, "the host shares it again", |cx| {
+        mode(cx) == Some("read")
+    });
+    assert_eq!(focused(ax), "debug-share-read");
+    until(rx, "Rita's window lists it again", |cx| rows(cx).len() == 1);
+    rx.simulate_keystrokes("tab");
+    assert_eq!(focused(rx), "debug-watch-shared-0");
+    rx.simulate_keystrokes("enter");
+    until(rx, "Rita sees the stop again", |cx| shown(&theirs, cx).0);
+    // The stop opens its line in the editor, which takes the focus as in every debug session. Back in the
+    // tool window the focused row goes with the sharing.
+    until(rx, "the line of the stop has the focus", |cx| {
+        focused(cx) != "debug-watch-shared-0"
+    });
+    theirs.update_in(rx, |b, window, cx| {
+        window.focus(&b.debug_view().unwrap().read(cx).focus(), cx);
+    });
+    rx.simulate_keystrokes("tab");
+    assert_eq!(focused(rx), "debug-watch-shared-0");
+    ax.simulate_keystrokes("shift-tab enter");
+    until(rx, "and it ends again", |cx| rows(cx).is_empty());
+    until(rx, "the focus stays in the tool window", |cx| {
+        theirs.update_in(cx, |b, window, cx| {
+            b.debug_view().unwrap().read(cx).focus().is_focused(window)
+        })
+    });
     let _ = rita.close(Unsaved::Discard);
     let _ = ada.close(Unsaved::Discard);
     let _ = std::fs::remove_dir_all(&dir);

@@ -8,6 +8,7 @@ use std::path::{Component, Path, PathBuf};
 use serde::Serialize;
 
 use crate::ideaproject::{Element, IDEA_DIR, read_xml};
+use crate::verbatim::{for_program_windows, simplified};
 
 /// The shared file of the database tool, project-relative.
 const FILE: &str = ".idea/dataSources.xml";
@@ -216,7 +217,8 @@ fn secret_name(name: &str) -> bool {
 /// The URL with `$PROJECT_DIR$` resolved, the user info removed and the password-like parameters
 /// removed, and what was removed (names only).
 pub(crate) fn clean_url(raw: &str, root: &Path) -> (String, Vec<String>) {
-    let project = root.to_string_lossy().replace('\\', "/");
+    // Without the prefix `\\?\` of Windows: its `?` would start the parameters.
+    let project = for_program_windows(&root.to_string_lossy()).replace('\\', "/");
     let url = raw.trim().replace("$PROJECT_DIR$", &project);
     let mut removed = Vec::new();
     // User info: after `//`, up to the last `@` before the path, or up to the last `@` at all when
@@ -295,10 +297,11 @@ fn sqlite_file(url: &str, root: &Path) -> Result<String, String> {
         return Err("the path holds a macro other than $PROJECT_DIR$".into());
     }
     let path = path.strip_prefix("file:").unwrap_or(path);
-    let file = normalise(&root.join(path));
+    // Both sides without the prefix `\\?\`, which the URL cannot have.
+    let file = normalise(&simplified(root).join(path));
     let roots = [Some(root.to_path_buf()), root.canonicalize().ok()];
     for r in roots.iter().flatten() {
-        let r = normalise(r);
+        let r = normalise(&simplified(r));
         if let Ok(rel) = file.strip_prefix(&r)
             && !rel.as_os_str().is_empty()
         {
@@ -397,6 +400,24 @@ mod tests {
         assert!(sqlite_file("jdbc:sqlite:$USER_HOME$/a.db", Path::new("/w")).is_err());
         assert!(sqlite_file("jdbc:sqlite::memory:", Path::new("/w")).is_err());
         assert!(sqlite_file("jdbc:sqlite:", Path::new("/w")).is_err());
+    }
+
+    /// SPEC-0049 AK-22: the project folder of Windows, as `canonicalize` names it. Its `?` ended the
+    /// path of the URL.
+    #[test]
+    fn a_windows_project_folder_stays_whole_in_the_url() {
+        for (root, url) in [
+            ("\\\\?\\C:\\work\\shop", "jdbc:sqlite:C:/work/shop/a.db"),
+            ("C:\\work\\shop", "jdbc:sqlite:C:/work/shop/a.db"),
+            (
+                "\\\\?\\UNC\\srv\\share\\shop",
+                "jdbc:sqlite://srv/share/shop/a.db",
+            ),
+        ] {
+            let (found, removed) = clean_url("jdbc:sqlite:$PROJECT_DIR$/a.db", Path::new(root));
+            assert_eq!(found, url);
+            assert!(removed.is_empty(), "{removed:?}");
+        }
     }
 
     #[test]

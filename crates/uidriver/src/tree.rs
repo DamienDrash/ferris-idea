@@ -7,7 +7,9 @@
 //! paint order, and [`TreeBuilder::finish`] derives the hierarchy from the bounds (`SPEC-0319` v2
 //! behaviour 1a).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeSet, HashMap};
+use std::rc::Rc;
+use std::sync::Arc;
 
 use accesskit::{Action, Node, Role, Toggled};
 use serde::{Deserialize, Serialize};
@@ -203,8 +205,34 @@ pub enum TextClass {
     Plain,
     /// Terminal output: only for clients with `terminal-read`, masked by the producer (SPEC-0313).
     Terminal,
+    /// Terminal output that shows something SPEC-0313 masks (a token): like [`Self::Terminal`],
+    /// and filled in every screenshot, also for clients with `terminal-read`.
+    TerminalSecret,
     /// A document outside the workspace root: no value for external clients.
     OutsideWorkspace,
+}
+
+/// What a key does in the dialog or popup that takes it (`SPEC-0319` v15 behaviour 56f).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeyDoes {
+    /// These effects, as the control it triggers declares them.
+    Effects(Vec<Effect>),
+    /// The control it triggers is reserved for the user.
+    Reserved(Reserved),
+    /// Not known before the key is pressed: no external client may press it.
+    Unknown,
+}
+
+/// Where the keyboard focus of a window is when no described element is around it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum KeysAt {
+    /// Not told (a tree without a window).
+    #[default]
+    Unknown,
+    /// In the editor of an open file.
+    Editor,
+    /// Somewhere else: a tool window, a dialog, nothing.
+    Elsewhere,
 }
 
 /// How an element describes itself: the annotation a view gives once (behaviour 1).
@@ -224,6 +252,9 @@ pub struct Semantics {
     pub disabled: bool,
     /// Focused.
     pub focused: bool,
+    /// The arrow keys stand on it while the focus itself is on the list or page around it: what a
+    /// screen reader announces ([`Tree::announced`]), without a meaning for the driver's keys.
+    pub announced: bool,
     /// Selected.
     pub selected: Option<bool>,
     /// Expanded.
@@ -257,6 +288,9 @@ pub struct Semantics {
     /// it has the focus, they take the effects declared on it and around it instead of their
     /// keymap actions' (`SPEC-0319` v7 behaviour 56).
     pub own_keys: Vec<String>,
+    /// A dialog's or popup's keys with what each does; every other key may do any of it
+    /// (`SPEC-0319` v15 behaviour 56f). Empty: it takes no keys of its own.
+    pub takes: Vec<(String, KeyDoes)>,
     /// The effects of a drop on it, when they differ from those of its actions (a folder row
     /// whose click only selects, while a dropped file is written into the folder); `None`: its
     /// declared effects apply (`SPEC-0319` v8 behaviour 16c).
@@ -278,6 +312,7 @@ impl Semantics {
             test_id: None,
             disabled: false,
             focused: false,
+            announced: false,
             selected: None,
             expanded: None,
             checked: None,
@@ -295,6 +330,7 @@ impl Semantics {
             modal: false,
             keyboard_shortcut: None,
             own_keys: Vec::new(),
+            takes: Vec::new(),
             drops: None,
             opens: None,
         }
@@ -342,6 +378,12 @@ impl Semantics {
         self
     }
 
+    /// The arrow keys stand on it (see [`Semantics::announced`]).
+    pub fn announced(mut self, on: bool) -> Self {
+        self.announced = on;
+        self
+    }
+
     /// Selected.
     pub fn selected(mut self, on: bool) -> Self {
         self.selected = Some(on);
@@ -370,6 +412,16 @@ impl Semantics {
     pub fn secret(mut self) -> Self {
         self.secret = true;
         self
+    }
+
+    /// Leaves out the text of a secret: only whether there is one stays.
+    fn drop_secret(&mut self) {
+        if self.secret
+            && let Some(value) = &mut self.value
+            && !value.is_empty()
+        {
+            *value = "*".to_owned();
+        }
     }
 
     /// Busy.
@@ -432,6 +484,16 @@ impl Semantics {
         self
     }
 
+    /// Its dialog or popup takes `keys` and does `does` with them (`SPEC-0319` v15 behaviour
+    /// 56f); of a key named twice the later word holds.
+    pub fn takes(mut self, keys: &[&str], does: KeyDoes) -> Self {
+        for key in keys {
+            self.takes.retain(|(k, _)| k != key);
+            self.takes.push(((*key).to_owned(), does.clone()));
+        }
+        self
+    }
+
     /// Declares what a drop on it does, when that differs from its actions' effects (see
     /// [`Semantics::drops`]).
     pub fn drops(mut self, effects: &[Effect]) -> Self {
@@ -477,6 +539,8 @@ pub struct UiNode {
     pub overlay: bool,
     /// Keys its view handles itself before the keymap (see [`Semantics::own_keys`]).
     pub own_keys: Vec<String>,
+    /// What its dialog's or popup's keys do (see [`Semantics::takes`]).
+    pub takes: Vec<(String, KeyDoes)>,
     /// The effects of a drop on it (see [`Semantics::drops`]).
     pub drops: Option<Vec<Effect>>,
     /// Opening it is reserved for the user (see [`Semantics::opens`]).
@@ -633,14 +697,33 @@ pub fn parse_role(name: &str) -> Option<Role> {
         .find(|r| role_name(*r) == wanted)
 }
 
+/// The nodes of a tree in paint order; those that did not change are shared from frame to frame.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Nodes {
+    list: Vec<Arc<UiNode>>,
+    /// Where each id is in `list`.
+    places: Arc<HashMap<ElementId, usize>>,
+}
+
+impl Nodes {
+    fn get(&self, id: &ElementId) -> Option<&UiNode> {
+        self.places.get(id).map(|at| &*self.list[*at])
+    }
+}
+
 /// The tree of one window, as the last presented frame painted it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Tree {
-    nodes: BTreeMap<ElementId, UiNode>,
-    /// Ids in paint order.
-    order: Vec<ElementId>,
+    /// Shared with the trees of the frames before it in which no node changed.
+    nodes: Arc<Nodes>,
     /// The focused node: of the nodes annotated as focused the last painted (the innermost).
     focused_id: Option<ElementId>,
+    /// The node a screen reader announces as the focused one.
+    announced_id: Option<ElementId>,
+    /// The innermost described element around the window's focus.
+    around_id: Option<ElementId>,
+    /// Where the focus is without one.
+    keys_at: KeysAt,
     /// The frame that painted it.
     pub frame: u64,
 }
@@ -661,17 +744,32 @@ impl Tree {
 
     /// Every node in paint order.
     pub fn iter(&self) -> impl Iterator<Item = &UiNode> {
-        self.order.iter().filter_map(|id| self.nodes.get(id))
+        self.nodes.list.iter().map(|n| &**n)
     }
 
     /// Number of nodes.
     pub fn len(&self) -> usize {
-        self.nodes.len()
+        self.nodes.list.len()
     }
 
     /// Whether it has no nodes.
     pub fn is_empty(&self) -> bool {
-        self.nodes.is_empty()
+        self.nodes.list.is_empty()
+    }
+
+    /// The nodes that differ from those of `before`, an earlier tree of the window; `None` when
+    /// nodes came, went or moved, so that the trees have to be compared as a whole.
+    pub fn changed_since(&self, before: &Tree) -> Option<Vec<&UiNode>> {
+        if Arc::ptr_eq(&self.nodes, &before.nodes) {
+            return Some(Vec::new());
+        }
+        // The same places mean the same ids in the same order; a patched tree keeps them.
+        Arc::ptr_eq(&self.nodes.places, &before.nodes.places).then(|| {
+            let both = self.nodes.list.iter().zip(&before.nodes.list);
+            both.filter(|(now, then)| !Arc::ptr_eq(now, then))
+                .map(|(now, _)| &**now)
+                .collect()
+        })
     }
 
     /// The top-level nodes in paint order.
@@ -686,6 +784,51 @@ impl Tree {
     /// it here too.
     pub fn focused(&self) -> Option<&UiNode> {
         self.focused_id.and_then(|id| self.nodes.get(&id))
+    }
+
+    /// The node a screen reader announces as focused (`SPEC-0319` behaviour 45): the innermost
+    /// described element around the window's focus, or one in it that says it is focused or that
+    /// the arrow keys stand on it. The driver's rules for keys go by [`Self::focused`], which only
+    /// a view's own word sets.
+    pub fn announced(&self) -> Option<&UiNode> {
+        self.announced_id.and_then(|id| self.nodes.get(&id))
+    }
+
+    /// The innermost described element around the window's focus.
+    pub fn around_focus(&self) -> Option<&UiNode> {
+        self.around_id.and_then(|id| self.nodes.get(&id))
+    }
+
+    /// Where the window's focus is when nothing described is around it.
+    pub fn keys_at(&self) -> KeysAt {
+        self.keys_at
+    }
+
+    /// The dialog or popup around `node` that says what its keys do.
+    pub fn dialog_around<'a>(&'a self, node: &'a UiNode) -> Option<&'a UiNode> {
+        let mut at = Some(node);
+        while let Some(n) = at {
+            if !n.takes.is_empty() {
+                return Some(n);
+            }
+            at = n.parent.and_then(|p| self.nodes.get(&p));
+        }
+        None
+    }
+
+    /// The element whose keys the next key press goes to (`SPEC-0319` v15 behaviour 56f): the one
+    /// a view says is focused, else the described one around the window's focus. A dialog with
+    /// the focus in it goes before an element outside it that says it is focused.
+    pub fn key_receiver(&self) -> Option<&UiNode> {
+        let (said, around) = (self.focused(), self.around_focus());
+        match (said, around) {
+            (Some(s), Some(a)) if s.takes.is_empty() => match self.dialog_around(a) {
+                Some(d) if !self.is_ancestor_or_self(d.id, s.id) => Some(a),
+                _ => Some(s),
+            },
+            (Some(s), _) => Some(s),
+            (None, a) => a,
+        }
     }
 
     /// The shown modal dialog that is reserved for the user, if any — the question the toolkit
@@ -724,16 +867,29 @@ impl Tree {
     }
 
     /// The first visible node painted after `target` at the point that is neither an ancestor
-    /// nor a descendant of `target` (behaviour 12, "receives the event").
+    /// nor a part of `target` (behaviour 12, "receives the event"). An overlay that lies within
+    /// the bounds of `target` is no part of it but covers it, with all that is in the overlay.
     pub fn obscuring(&self, target: ElementId, x: f32, y: f32) -> Option<&UiNode> {
         let t = self.nodes.get(&target)?;
         self.iter()
             .filter(|n| n.order > t.order)
             .filter(|n| n.visible_bounds.is_some_and(|b| b.contains(x, y)))
-            .filter(|n| {
-                !self.is_ancestor_or_self(n.id, target) && !self.is_ancestor_or_self(target, n.id)
-            })
+            .filter(|n| !self.is_ancestor_or_self(n.id, target) && !self.is_part_of(n.id, target))
             .last()
+    }
+
+    /// Whether `id` is a descendant of `target` with no overlay between them.
+    fn is_part_of(&self, mut id: ElementId, target: ElementId) -> bool {
+        while id != target {
+            match self.nodes.get(&id) {
+                Some(n) if !n.overlay => match n.parent {
+                    Some(p) => id = p,
+                    None => return false,
+                },
+                _ => return false,
+            }
+        }
+        true
     }
 
     /// The topmost visible element at `x`, `y` (the one painted last), if any.
@@ -784,7 +940,7 @@ impl View {
             return None;
         }
         match node.text_class {
-            TextClass::Terminal if !self.terminal_read => None,
+            TextClass::Terminal | TextClass::TerminalSecret if !self.terminal_read => None,
             TextClass::OutsideWorkspace if self.external => None,
             _ => node.raw_value(),
         }
@@ -917,10 +1073,152 @@ impl ElementInfo {
     }
 }
 
+/// What the elements of a window said of themselves, in the order they said it. Nearly all say the
+/// same in the next frame; they then share what was kept, which also tells that nothing changed.
+#[derive(Debug, Default)]
+pub struct Said {
+    kept: Vec<Rc<Semantics>>,
+    next: usize,
+}
+
+impl Said {
+    /// Starts a frame; forgets what the last one did not say again.
+    pub fn begin(&mut self) {
+        self.kept.truncate(self.next);
+        self.next = 0;
+    }
+
+    /// `semantics`, or what was kept when the element said the same in the last frame. The text
+    /// of a secret is not kept.
+    pub fn keep(&mut self, mut semantics: Semantics) -> Rc<Semantics> {
+        semantics.drop_secret();
+        let at = self.next;
+        self.next += 1;
+        match self.kept.get_mut(at) {
+            Some(kept) if **kept == semantics => {}
+            Some(kept) => *kept = Rc::new(semantics),
+            None => self.kept.push(Rc::new(semantics)),
+        }
+        self.kept[at].clone()
+    }
+}
+
+/// An element as it was painted: what it says, its bounds and the visible part of them.
+#[derive(Debug, Clone)]
+struct Painted {
+    said: Rc<Semantics>,
+    bounds: Rect,
+    visible: Option<Rect>,
+}
+
+impl Painted {
+    fn same_words(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.said, &other.said) || self.said == other.said
+    }
+
+    /// Whether both are the same node in the same place of the tree: what the id and the parent
+    /// come from is equal.
+    fn same_place(&self, other: &Self) -> bool {
+        let (a, b) = (&self.said, &other.said);
+        self.bounds == other.bounds
+            && a.test_id == b.test_id
+            && a.overlay == b.overlay
+            && (a.test_id.is_some() || (a.role == b.role && a.name == b.name))
+    }
+
+    /// The node `id`, without its place in the tree.
+    fn node(&self, id: ElementId) -> UiNode {
+        let (sem, bounds) = (&*self.said, self.bounds);
+        let mut node = Node::new(sem.role);
+        if let Some(n) = &sem.name {
+            node.set_label(n.as_str());
+        }
+        if let Some(d) = &sem.description {
+            node.set_description(d.as_str());
+        }
+        let empty = sem.value.as_deref().is_none_or(str::is_empty);
+        if !sem.secret
+            && let Some(v) = &sem.value
+        {
+            node.set_value(v.as_str());
+        }
+        if let Some(t) = &sem.test_id {
+            node.set_author_id(t.as_str());
+        }
+        node.set_bounds(accesskit::Rect {
+            x0: f64::from(bounds.x),
+            y0: f64::from(bounds.y),
+            x1: f64::from(bounds.x + bounds.w),
+            y1: f64::from(bounds.y + bounds.h),
+        });
+        if sem.disabled {
+            node.set_disabled();
+        }
+        if sem.read_only {
+            node.set_read_only();
+        }
+        if sem.busy {
+            node.set_busy();
+        }
+        if sem.modal {
+            node.set_modal();
+        }
+        if let Some(k) = &sem.keyboard_shortcut {
+            node.set_keyboard_shortcut(k.as_str());
+        }
+        if let Some(s) = sem.selected {
+            node.set_selected(s);
+        }
+        if let Some(e) = sem.expanded {
+            node.set_expanded(e);
+        }
+        if let Some(c) = sem.checked {
+            node.set_toggled(if c { Toggled::True } else { Toggled::False });
+        }
+        if self.visible.is_none() {
+            node.set_hidden();
+        }
+        for a in &sem.actions {
+            node.add_action(*a);
+        }
+        UiNode {
+            id,
+            node,
+            parent: None,
+            children: Vec::new(),
+            visible_bounds: self.visible,
+            secret: sem.secret,
+            empty,
+            effects: sem.effects.clone(),
+            reserved: sem.reserved,
+            text_class: sem.text_class,
+            overlay: sem.overlay,
+            own_keys: sem.own_keys.clone(),
+            takes: sem.takes.clone(),
+            drops: sem.drops.clone(),
+            opens: sem.opens,
+            order: 0,
+        }
+    }
+}
+
+/// The last finished frame of a window, from which the next tree takes what did not change.
+#[derive(Debug, Default)]
+pub struct LastFrame {
+    painted: Vec<Painted>,
+    tree: Tree,
+    /// The node of the last element that said the arrow keys stand on it.
+    announced: Option<ElementId>,
+    /// The emptied list of the frame before, whose memory the next one takes.
+    spare: Vec<Painted>,
+}
+
 /// Collects the nodes one frame paints (the bridge producer's toolkit-free part).
 #[derive(Debug, Default)]
 pub struct TreeBuilder {
-    entries: Vec<(Semantics, Rect, Option<Rect>)>,
+    entries: Vec<Painted>,
+    focus_in: Option<usize>,
+    keys_at: KeysAt,
 }
 
 impl TreeBuilder {
@@ -929,10 +1227,38 @@ impl TreeBuilder {
         Self::default()
     }
 
+    /// An empty builder for the frame after `last`.
+    pub fn after(last: &mut LastFrame) -> Self {
+        Self {
+            entries: std::mem::take(&mut last.spare),
+            ..Self::default()
+        }
+    }
+
     /// Records an element painted at `bounds` whose visible part (clipped by the scroll areas
     /// and windows around it) is `visible`.
-    pub fn push(&mut self, semantics: Semantics, bounds: Rect, visible: Option<Rect>) {
-        self.entries.push((semantics, bounds, visible));
+    pub fn push(&mut self, mut semantics: Semantics, bounds: Rect, visible: Option<Rect>) {
+        semantics.drop_secret();
+        self.push_kept(Rc::new(semantics), bounds, visible);
+    }
+
+    /// The same for what [`Said::keep`] returned.
+    pub fn push_kept(&mut self, said: Rc<Semantics>, bounds: Rect, visible: Option<Rect>) {
+        self.entries.push(Painted {
+            said,
+            bounds,
+            visible,
+        });
+    }
+
+    /// Notes that the window's focus is on the element recorded at `index` or, undescribed, in it.
+    pub fn focus_in(&mut self, index: usize) {
+        self.focus_in = Some(index);
+    }
+
+    /// Notes where the window's focus is when no described element is around it.
+    pub fn keys_at(&mut self, at: KeysAt) {
+        self.keys_at = at;
     }
 
     /// Number of elements recorded.
@@ -949,165 +1275,223 @@ impl TreeBuilder {
     /// equal siblings), so a node keeps its id from frame to frame. A later element with the same
     /// test id as an earlier one replaces it (an element painted twice in one frame).
     pub fn finish(self, frame: u64) -> Tree {
-        let mut tree = Tree::empty(frame);
-        let mut seen_ids: BTreeMap<ElementId, usize> = BTreeMap::new();
-        let mut ordinal: BTreeMap<String, usize> = BTreeMap::new();
-        let mut list: Vec<UiNode> = Vec::new();
-        let mut focus: BTreeSet<ElementId> = BTreeSet::new();
-        for (sem, bounds, visible) in self.entries {
-            let key = match &sem.test_id {
-                Some(t) => format!("id:{t}"),
-                None => {
-                    let base = format!(
-                        "anon:{}:{}",
-                        role_name(sem.role),
-                        sem.name.as_deref().unwrap_or("")
-                    );
-                    let n = ordinal.entry(base.clone()).or_insert(0);
-                    *n += 1;
-                    format!("{base}:{n}")
+        self.finish_after(&mut LastFrame::default(), frame)
+    }
+
+    /// The same tree as [`Self::finish`] makes, taking the nodes that did not change from `last`,
+    /// and `last` becomes this frame. What was painted is compared as a whole in every frame, so
+    /// the tree is always that of the frame that was painted.
+    pub fn finish_after(self, last: &mut LastFrame, frame: u64) -> Tree {
+        let mut tree = match changed(&last.painted, &self.entries, &last.tree) {
+            Some(changed) if changed.is_empty() => last.tree.clone(),
+            Some(changed) => {
+                let mut tree = last.tree.clone();
+                let nodes = Arc::make_mut(&mut tree.nodes);
+                for at in changed {
+                    let old = &mut nodes.list[at];
+                    *old = Arc::new(UiNode {
+                        parent: old.parent,
+                        children: old.children.clone(),
+                        order: old.order,
+                        ..self.entries[at].node(old.id)
+                    });
                 }
-            };
-            let id = fnv(&key);
-            let mut node = Node::new(sem.role);
-            if let Some(n) = &sem.name {
-                node.set_label(n.as_str());
+                // Each element is a node of its own here, at the same place in both lists.
+                let last_of = |says: fn(&Semantics) -> bool| {
+                    let at = self.entries.iter().rposition(|e| says(&e.said));
+                    at.map(|at| tree.nodes.list[at].id)
+                };
+                last.announced = last_of(|s| s.announced);
+                tree.focused_id = last_of(|s| s.focused);
+                tree
             }
-            if let Some(d) = &sem.description {
-                node.set_description(d.as_str());
+            None => {
+                let (tree, announced) = whole(&self.entries);
+                last.announced = announced;
+                tree
             }
-            let empty = sem.value.as_deref().is_none_or(str::is_empty);
-            if !sem.secret
-                && let Some(v) = &sem.value
-            {
-                node.set_value(v.as_str());
+        };
+        tree.frame = frame;
+        tree.keys_at = self.keys_at;
+        // An element painted twice is one node: its place in the list says nothing then.
+        tree.around_id = self.focus_in.and_then(|at| {
+            if self.entries.len() == tree.len() {
+                return tree.nodes.list.get(at).map(|n| n.id);
             }
-            if let Some(t) = &sem.test_id {
-                node.set_author_id(t.as_str());
-            }
-            node.set_bounds(accesskit::Rect {
-                x0: f64::from(bounds.x),
-                y0: f64::from(bounds.y),
-                x1: f64::from(bounds.x + bounds.w),
-                y1: f64::from(bounds.y + bounds.h),
-            });
-            if sem.disabled {
-                node.set_disabled();
-            }
-            if sem.read_only {
-                node.set_read_only();
-            }
-            if sem.busy {
-                node.set_busy();
-            }
-            if sem.modal {
-                node.set_modal();
-            }
-            if let Some(k) = &sem.keyboard_shortcut {
-                node.set_keyboard_shortcut(k.as_str());
-            }
-            if let Some(s) = sem.selected {
-                node.set_selected(s);
-            }
-            if let Some(e) = sem.expanded {
-                node.set_expanded(e);
-            }
-            if let Some(c) = sem.checked {
-                node.set_toggled(if c { Toggled::True } else { Toggled::False });
-            }
-            if visible.is_none() {
-                node.set_hidden();
-            }
-            for a in &sem.actions {
-                node.add_action(*a);
-            }
-            if sem.focused {
-                focus.insert(id);
-            } else {
-                focus.remove(&id);
-            }
-            let ui = UiNode {
-                id,
-                node,
-                parent: None,
-                children: Vec::new(),
-                visible_bounds: visible,
-                secret: sem.secret,
-                empty,
-                effects: sem.effects,
-                reserved: sem.reserved,
-                text_class: sem.text_class,
-                overlay: sem.overlay,
-                own_keys: sem.own_keys,
-                drops: sem.drops,
-                opens: sem.opens,
-                order: 0,
-            };
-            match seen_ids.get(&id) {
-                Some(&i) => list[i] = ui,
-                None => {
-                    seen_ids.insert(id, list.len());
-                    list.push(ui);
-                }
-            }
-        }
-        for (i, n) in list.iter_mut().enumerate() {
-            n.order = i;
-        }
-        // Parents from the bounds: the smallest element that contains a node; of equal ones the
-        // earlier. An overlay is never the parent of an element painted before it.
-        let parents: Vec<Option<ElementId>> = (0..list.len())
-            .map(|i| {
-                let b = list[i].bounds();
-                list.iter()
-                    .enumerate()
-                    .filter(|(j, _)| *j != i)
-                    .filter(|(j, p)| {
-                        let pb = p.bounds();
-                        pb.contains_rect(&b) && (!pb.same(&b) || *j < i) && !(p.overlay && *j > i)
-                    })
-                    .min_by(|(ja, a), (jb, b2)| {
-                        a.bounds()
-                            .area()
-                            .total_cmp(&b2.bounds().area())
-                            .then(jb.cmp(ja))
-                    })
-                    .map(|(_, p)| p.id)
-            })
-            .collect();
-        // Equal bounds could make two nodes each other's parent; the earlier one wins.
-        for (i, parent) in parents.into_iter().enumerate() {
-            list[i].parent = parent;
-        }
-        let ids: Vec<ElementId> = list.iter().map(|n| n.id).collect();
-        tree.focused_id = ids.iter().rev().find(|id| focus.contains(id)).copied();
-        tree.order = ids;
-        for n in list {
-            tree.nodes.insert(n.id, n);
-        }
-        let links: Vec<(ElementId, ElementId)> = tree
-            .order
-            .iter()
-            .filter_map(|id| tree.nodes[id].parent.map(|p| (p, *id)))
-            .collect();
-        for (p, c) in links {
-            if let Some(parent) = tree.nodes.get_mut(&p) {
-                parent.children.push(c);
-            }
-        }
+            ids(&self.entries).nth(at)
+        });
+        // An open menu takes every key and leaves the window's focus where it was: what is read is
+        // its chosen item, else the menu (`SPEC-0124` v23 behaviour 25).
+        let role = |id: &ElementId| tree.nodes.get(id).map(UiNode::role);
+        let menu = tree.focused_id.filter(|id| role(id) == Some(Role::Menu));
+        let item = last.announced.filter(|id| role(id) == Some(Role::MenuItem));
+        tree.announced_id = match tree.around_id {
+            _ if menu.is_some() => item.or(menu),
+            Some(a) => last
+                .announced
+                .or(tree.focused_id)
+                .filter(|s| tree.is_ancestor_or_self(a, *s))
+                .or(Some(a)),
+            None => tree.focused_id,
+        };
+        last.spare = std::mem::replace(&mut last.painted, self.entries);
+        last.spare.clear();
+        last.tree = tree.clone();
         tree
     }
 }
 
-/// FNV-1a of `key`, as the node id.
-fn fnv(key: &str) -> ElementId {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in key.bytes() {
-        h ^= u64::from(b);
-        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+/// Which elements of `now` say something else than in `last`, whose tree is `tree`; `None` when
+/// elements came, went or moved, so that the tree has to be built anew.
+fn changed(last: &[Painted], now: &[Painted], tree: &Tree) -> Option<Vec<usize>> {
+    if last.len() != now.len() || tree.len() != now.len() {
+        return None;
     }
-    // AccessKit reserves no ids, but 0 reads like "none" in logs.
-    h.max(1)
+    let mut changed = Vec::new();
+    for (at, (then, now)) in last.iter().zip(now).enumerate() {
+        if then.same_words(now) && then.bounds == now.bounds {
+            if then.visible != now.visible {
+                changed.push(at);
+            }
+        } else if then.same_place(now) {
+            changed.push(at);
+        } else {
+            return None;
+        }
+    }
+    Some(changed)
+}
+
+/// The id of each of `painted`.
+fn ids(painted: &[Painted]) -> impl Iterator<Item = ElementId> {
+    use std::fmt::Write;
+    let mut ordinal: HashMap<u64, usize> = HashMap::new();
+    painted.iter().map(move |p| {
+        let mut key = Fnv::new();
+        // Writing into the hash cannot fail.
+        let _ = match &p.said.test_id {
+            Some(t) => write!(key, "id:{t}"),
+            None => {
+                let name = p.said.name.as_deref().unwrap_or("");
+                let _ = write!(key, "anon:{}:{name}", role_name(p.said.role));
+                let n = ordinal.entry(key.0).or_insert(0);
+                *n += 1;
+                write!(key, ":{n}")
+            }
+        };
+        key.id()
+    })
+}
+
+/// The tree of `painted`, and the node of the last one that said the arrow keys stand on it.
+fn whole(painted: &[Painted]) -> (Tree, Option<ElementId>) {
+    let mut places: HashMap<ElementId, usize> = HashMap::with_capacity(painted.len());
+    let mut list: Vec<UiNode> = Vec::with_capacity(painted.len());
+    let mut focus: Vec<bool> = Vec::with_capacity(painted.len());
+    let mut announced = None;
+    for (p, id) in painted.iter().zip(ids(painted)) {
+        if p.said.announced {
+            announced = Some(id);
+        }
+        let node = p.node(id);
+        match places.get(&id) {
+            Some(&at) => {
+                list[at] = node;
+                focus[at] = p.said.focused;
+            }
+            None => {
+                places.insert(id, list.len());
+                list.push(node);
+                focus.push(p.said.focused);
+            }
+        }
+    }
+    let placed: Vec<(Rect, bool)> = list.iter().map(|n| (n.bounds(), n.overlay)).collect();
+    // Equal bounds could make two nodes each other's parent; the earlier one wins.
+    for (at, parent) in parents(&placed).into_iter().enumerate() {
+        list[at].order = at;
+        if let Some(parent) = parent {
+            list[at].parent = Some(list[parent].id);
+            let id = list[at].id;
+            list[parent].children.push(id);
+        }
+    }
+    let focused_id = focus.iter().rposition(|on| *on).map(|at| list[at].id);
+    let tree = Tree {
+        nodes: Arc::new(Nodes {
+            list: list.into_iter().map(Arc::new).collect(),
+            places: Arc::new(places),
+        }),
+        focused_id,
+        ..Tree::default()
+    };
+    (tree, announced)
+}
+
+/// Whether element `j` can be the parent of element `i`: it contains it, equal ones only when
+/// painted earlier. An overlay is never the parent of an element painted before it.
+fn can_hold(all: &[(Rect, bool)], j: usize, i: usize) -> bool {
+    let ((pb, overlay), (b, _)) = (&all[j], &all[i]);
+    j != i && pb.contains_rect(b) && (!pb.same(b) || j < i) && !(*overlay && j > i)
+}
+
+/// The smallest of `candidates` that can be the parent of element `i`.
+fn smallest(
+    all: &[(Rect, bool)],
+    candidates: impl Iterator<Item = usize>,
+    i: usize,
+) -> Option<usize> {
+    candidates.filter(|j| can_hold(all, *j, i)).min_by(|a, b| {
+        let (x, y) = (all[*a].0.area(), all[*b].0.area());
+        x.total_cmp(&y).then(b.cmp(a))
+    })
+}
+
+/// The parent of each element, from the bounds. A frame has up to thousands of elements, so only
+/// those of the same height in the window are compared: the window is cut into strips, and an
+/// element's parent is in the strip of its upper edge.
+fn parents(all: &[(Rect, bool)]) -> Vec<Option<usize>> {
+    const STRIPS: usize = 256;
+    let top = all.iter().map(|(b, _)| b.y).fold(f32::MAX, f32::min);
+    let end = all.iter().map(|(b, _)| b.y + b.h).fold(f32::MIN, f32::max);
+    let height = ((end - top) / STRIPS as f32).max(1.);
+    // The cast clamps to 0 below; the tolerance of `contains_rect` is half a pixel.
+    let strip = |y: f32| (((y - top) / height) as usize).min(STRIPS - 1);
+    let mut strips: Vec<Vec<usize>> = vec![Vec::new(); STRIPS];
+    for (j, (b, _)) in all.iter().enumerate() {
+        let (from, to) = (strip(b.y - 1.), strip(b.y + b.h.max(0.) + 1.));
+        for s in &mut strips[from..=to] {
+            s.push(j);
+        }
+    }
+    (0..all.len())
+        .map(|i| smallest(all, strips[strip(all[i].0.y)].iter().copied(), i))
+        .collect()
+}
+
+/// FNV-1a of what is written to it: the node id of a key.
+#[derive(Clone, Copy)]
+struct Fnv(u64);
+
+impl Fnv {
+    fn new() -> Self {
+        Self(0xcbf2_9ce4_8422_2325)
+    }
+
+    fn id(self) -> ElementId {
+        // AccessKit reserves no ids, but 0 reads like "none" in logs.
+        self.0.max(1)
+    }
+}
+
+impl std::fmt::Write for Fnv {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        for b in s.bytes() {
+            self.0 ^= u64::from(b);
+            self.0 = self.0.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        Ok(())
+    }
 }
 
 impl Tree {
@@ -1206,11 +1590,17 @@ impl Tree {
     /// What changed from `before` to this tree: added, removed and changed nodes with the changed
     /// properties, masked for `view` (behaviour 27).
     pub fn diff(&self, before: &Tree, view: &View) -> TreeDiff {
-        let old: BTreeSet<ElementId> = before.nodes.keys().copied().collect();
-        let new: BTreeSet<ElementId> = self.nodes.keys().copied().collect();
-        let info = |t: &Tree, id: &ElementId| ElementInfo::of(t, &t.nodes[id], view);
+        let old: BTreeSet<ElementId> = before.iter().map(|n| n.id).collect();
+        let new: BTreeSet<ElementId> = self.iter().map(|n| n.id).collect();
+        let node = |t: &Tree, id: &ElementId| t.nodes.list[t.nodes.places[id]].clone();
+        let info = |t: &Tree, id: &ElementId| ElementInfo::of(t, &node(t, id), view);
         let mut changed = Vec::new();
         for id in old.intersection(&new) {
+            if Arc::ptr_eq(&node(before, id), &node(self, id))
+                && before.is_focused(*id) == self.is_focused(*id)
+            {
+                continue;
+            }
             let a = info(before, id);
             let b = info(self, id);
             if a == b {
@@ -1281,6 +1671,32 @@ mod tests {
 
     fn r(x: f32, y: f32, w: f32, h: f32) -> Rect {
         Rect::new(x, y, w, h)
+    }
+
+    /// The strips change only how fast the parents are found.
+    #[test]
+    fn parents_are_those_of_comparing_every_pair() {
+        let mut seed = 7u64;
+        let mut next = |below: u64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            ((seed >> 33) % below) as f32
+        };
+        for round in 0..20 {
+            let mut all = vec![(Rect::new(0., 0., 1400., 900.), false)];
+            for n in 0..400u64 {
+                let (w, h) = (next(700) / 2., next(400) / 2.);
+                let r = Rect::new(next(1400), next(1200) - 150.25, w, h);
+                all.push((r, n % 9 == 0));
+                if n % 7 == 0 {
+                    all.push((r, false));
+                }
+            }
+            let every: Vec<Option<usize>> = (0..all.len())
+                .map(|i| smallest(&all, 0..all.len(), i))
+                .collect();
+            assert!(every.iter().flatten().count() > 300);
+            assert_eq!(parents(&all), every, "round {round}");
+        }
     }
 
     #[test]
@@ -1356,6 +1772,38 @@ mod tests {
         // The row's own second mark does not count as covering it.
         assert_eq!(t.obscuring(id("menu-Copy"), 150., 70.), None);
         assert_eq!(t.frame, 7);
+        // A menu within the bounds of what it was opened over covers it all the same.
+        let mut b = TreeBuilder::new();
+        for (s, at) in [
+            (
+                Semantics::new(Role::List).test_id("list"),
+                r(0., 0., 400., 400.),
+            ),
+            (
+                Semantics::new(Role::ListItem).test_id("item"),
+                r(0., 40., 400., 20.),
+            ),
+            (
+                Semantics::new(Role::Menu).test_id("menu"),
+                r(10., 30., 200., 100.),
+            ),
+            (
+                Semantics::new(Role::MenuItem).test_id("copy"),
+                r(10., 40., 200., 20.),
+            ),
+        ] {
+            b.push(s, at, Some(at));
+        }
+        let t = b.finish(8);
+        let id = |s: &str| t.iter().find(|n| n.test_id() == Some(s)).unwrap().id;
+        assert_eq!(t.get(id("menu")).unwrap().parent, Some(id("list")));
+        let covers = |of: &str, x: f32| t.obscuring(id(of), x, 50.).map(|n| n.id);
+        // By its bounds the entry belongs to the item under it; the menu covers both.
+        assert_eq!(t.get(id("copy")).unwrap().parent, Some(id("item")));
+        assert_eq!(covers("list", 50.), Some(id("menu")));
+        assert_eq!(covers("item", 50.), Some(id("menu")));
+        assert_eq!(covers("copy", 50.), None, "nothing lies over the entry");
+        assert_eq!(covers("list", 300.), None, "beside the menu");
     }
 
     #[test]
@@ -1423,5 +1871,102 @@ mod tests {
         let ids = |t: &Tree| t.iter().map(|n| n.id).collect::<Vec<_>>();
         assert_eq!(ids(&a), ids(&b));
         assert!(b.diff(&a, &View::in_process()).is_empty());
+    }
+
+    /// What is painted in a frame of the tests below.
+    type Entries = Vec<(Semantics, Rect, Option<Rect>)>;
+
+    fn collected(entries: &Entries, said: &mut Said, focus: Option<usize>) -> TreeBuilder {
+        let mut b = TreeBuilder::new();
+        said.begin();
+        for (semantics, bounds, visible) in entries {
+            b.push_kept(said.keep(semantics.clone()), *bounds, *visible);
+        }
+        if let Some(at) = focus.filter(|at| *at < entries.len()) {
+            b.focus_in(at);
+        }
+        b
+    }
+
+    /// Whatever changes from frame to frame, the tree is the one a window without a memory builds.
+    #[test]
+    fn a_kept_frame_gives_the_tree_of_a_new_one() {
+        let mut seed = 11u64;
+        let mut next = move |below: usize| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 33) as usize % below
+        };
+        let button = |n: usize| {
+            let rect = r((n % 9) as f32 * 40., (n % 23) as f32 * 20., 30., 15.);
+            let said = Semantics::new(Role::Button).name(format!("Button {}", n % 40));
+            let said = if n.is_multiple_of(3) {
+                said
+            } else {
+                said.test_id(format!("b-{n}"))
+            };
+            (said, rect, Some(rect))
+        };
+        let (mut last, mut said) = (LastFrame::default(), Said::default());
+        let whole = r(0., 0., 400., 500.);
+        let mut all: Entries = vec![(Semantics::new(Role::Window), whole, Some(whole))];
+        all.extend((0..120).map(button));
+        let (mut focus, mut shared) = (None, 0);
+        let mut before = Tree::default();
+        let mut twice = false;
+        for frame in 0..600 {
+            if std::mem::take(&mut twice) {
+                all.pop();
+            }
+            let at = next(all.len());
+            match next(14) {
+                0 => all[at].0.name = Some(format!("Name {frame}")),
+                1 => all[at].1.x += 25.,
+                2 => all[at].1.h *= 4.,
+                3 => all[at].0.disabled ^= true,
+                4 => all[at].0.focused ^= true,
+                5 => all[at].0.announced ^= true,
+                6 => drop(all.remove(at)),
+                7 => all.insert(at, button(1000 + frame)),
+                8 => all[at].2 = None,
+                9 => all[at].0.overlay ^= true,
+                10 => focus = Some(at),
+                // The same test id twice: the later one replaces the earlier.
+                11 => {
+                    all.push(all[at].clone());
+                    twice = true;
+                }
+                12 => all[at].0.value = Some("text".into()),
+                _ => {}
+            }
+            let tree = collected(&all, &mut said, focus).finish_after(&mut last, frame as u64);
+            let anew = collected(&all, &mut Said::default(), focus).finish(frame as u64);
+            assert_eq!(tree, anew, "frame {frame}");
+            if let Some(changed) = tree.changed_since(&before) {
+                shared += 1;
+                for node in tree.iter() {
+                    let differs = before.get(node.id) != Some(node);
+                    assert!(!differs || changed.contains(&node), "{frame}: {node:?}");
+                }
+                assert!(changed.len() <= 1, "{frame}: {changed:?}");
+            }
+            before = tree;
+        }
+        assert!(
+            shared > 100,
+            "{shared} frames took nodes from the one before"
+        );
+    }
+
+    #[test]
+    fn a_kept_frame_holds_no_text_of_a_secret() {
+        let secret = |v: &str| Semantics::new(Role::PasswordInput).test_id("pw").value(v);
+        let field = r(0., 0., 100., 20.);
+        let (mut last, mut said) = (LastFrame::default(), Said::default());
+        for (text, empty) in [("hunter2", false), ("", true), ("hunter3", false)] {
+            let entries = vec![(secret(text), field, Some(field))];
+            let tree = collected(&entries, &mut said, None).finish_after(&mut last, 1);
+            assert_eq!(tree.iter().next().unwrap().empty, empty);
+            assert!(!format!("{said:?}{last:?}{tree:?}").contains("hunter"));
+        }
     }
 }

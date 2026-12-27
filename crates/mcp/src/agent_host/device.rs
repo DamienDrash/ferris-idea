@@ -3,6 +3,7 @@
 //! device's grants.
 
 use ferris_idea_core::Grant;
+use ferris_idea_core::agent_control::Caller;
 use ferris_idea_core::agent_host::{Choice, DIFFS_PER_REQUEST, PendingPermission};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -54,11 +55,9 @@ impl IdeServer {
         let words = |e: rmcp::ErrorData| e.message.into_owned();
         self.require(Grant::Agents).await.map_err(words)?;
         self.refuse_plan_session(id).map_err(words)?;
-        let who = ferris_idea_core::agent_control::client_identity(peer);
-        if self.agent_conductors.origin(id).is_some() {
-            self.agent_conductors.check_conductor(&who, id)?;
-        }
+        let who = Caller::peer(peer);
         let snapshot = self.agent_host.snapshot(id)?;
+        self.agent_host.conductors().check_conductor(&who, id)?;
         let p = snapshot
             .pending_approvals
             .iter()
@@ -79,7 +78,7 @@ impl IdeServer {
         // A request keeps its number and never changes, so the one checked is the one answered.
         let said =
             self.agent_host
-                .respond_as(id, request, choice(p, approve)?, None, Some(&who))?;
+                .respond_as(id, request, choice(p, approve)?, None, Some(who.name()))?;
         Ok(json!({ "answered": said }))
     }
 }

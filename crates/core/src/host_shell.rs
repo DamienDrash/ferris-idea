@@ -32,6 +32,23 @@ pub fn interactive(
     (program, args)
 }
 
+/// The command of a terminal of the window (`SPEC-0129` v11 behaviour 6): on Windows the shell of
+/// [`interactive`]; elsewhere `setting`, else nothing, for `$SHELL` as the terminal starts it.
+pub fn window_command(
+    setting: Option<&str>,
+    windows: bool,
+    env: &dyn Fn(&str) -> Option<OsString>,
+    is_file: &dyn Fn(&Path) -> bool,
+) -> Vec<String> {
+    if !windows {
+        return setting.map(str::to_owned).into_iter().collect();
+    }
+    let (program, args) = interactive(setting, windows, env, is_file);
+    std::iter::once(program)
+        .chain(args.into_iter().map(str::to_owned))
+        .collect()
+}
+
 /// The program and arguments that run one command line non-interactively (`SPEC-0207`
 /// behaviour 3a): the shell of [`interactive`], then PowerShell's `-NoLogo -NoProfile
 /// -NonInteractive -Command <command>`, `cmd.exe`'s `/D /S /C "<command>"` or a POSIX shell's
@@ -186,6 +203,24 @@ mod tests {
                 "-Command",
                 "Get-Location; exit 3"
             ]
+        );
+    }
+
+    /// SPEC-0129 AK-14: a terminal of the window starts a shell Windows has, not `$SHELL`.
+    #[test]
+    fn a_window_terminal_starts_a_shell_of_the_system() {
+        let powershell = |p: &Path| p.to_string_lossy().ends_with("powershell.exe");
+        let argv = window_command(None, true, &vars(WINDOWS), &powershell);
+        assert!(argv[0].ends_with("powershell.exe"), "{argv:?}");
+        assert_eq!(argv[1..], ["-NoLogo"]);
+        let none = |_: &Path| false;
+        let posix = vars(&[("SHELL", "/usr/bin/bash")]);
+        let argv = window_command(None, true, &posix, &none);
+        assert_eq!(argv, ["C:\\Windows\\System32\\cmd.exe"]);
+        assert!(window_command(None, false, &posix, &none).is_empty());
+        assert_eq!(
+            window_command(Some("/bin/fish"), false, &posix, &none),
+            ["/bin/fish"]
         );
     }
 

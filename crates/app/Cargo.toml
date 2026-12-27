@@ -60,10 +60,16 @@ path = "../../tests/functional/main.rs"
 # UI toolkit (ADR-0003). macOS: shaders compiled at run time (no Metal toolchain needed);
 # Linux: X11 and Wayland backends.
 [target.'cfg(target_os = "macos")'.dependencies]
-gpui = { version = "0.2.2", default-features = false, features = ["font-kit", "runtime_shaders"] }
+gpui = { version = "=0.3.0", default-features = false, features = ["font-kit", "frame-capture"] }
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit", "runtime_shaders"] }
+# Only for its feature: the window draws its own frame into an image (vendor/gpui-0.3, change 8).
+gpui_platform_macos = { version = "=0.3.0", default-features = false, features = ["frame-capture"] }
 # The Dock icon of a bare binary (SPEC-0060 v6 behaviour 12); already in the tree through GPUI.
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSButton", "NSControl", "NSEvent", "NSGraphicsContext", "NSImage", "NSResponder", "NSView", "NSWindow"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSButton", "NSControl", "NSEvent", "NSGraphicsContext", "NSImage", "NSResponder", "NSTrackingArea", "NSView", "NSWindow", "objc2-core-graphics"] }
+# Marks a key of the self-test as the keyboard's (`src/origin_keys.rs`, debug builds only); already in
+# the tree through GPUI.
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGEvent", "CGEventSource", "CGEventTypes", "objc2"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSBundle", "NSData", "NSError", "NSGeometry", "NSProcessInfo", "NSString"] }
 # The system presence check (SPEC-0363 behaviour 30, `src/presence_macos.rs`; ADR-0036 D3, owner's
 # decision of 2026-12-01: "A"). Pinned exactly; Zlib OR Apache-2.0 OR MIT. `block2` is GPUI's.
@@ -77,10 +83,12 @@ objc2-user-notifications = { version = "=0.3.2", default-features = false, featu
 raw-window-handle = "0.6"
 
 [target.'cfg(target_os = "windows")'.dependencies]
-gpui = { version = "0.2.2", default-features = false, features = ["font-kit", "windows-manifest"] }
+gpui = { version = "=0.3.0", default-features = false, features = ["font-kit", "frame-capture", "windows-manifest"] }
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-gpui = { version = "0.2.2", default-features = false, features = ["font-kit", "x11", "wayland"] }
+gpui = { version = "=0.3.0", default-features = false, features = ["font-kit", "frame-capture", "x11", "wayland"] }
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit", "x11", "wayland"] }
 
 # The window tests of the hand tests (`src/f084_handtests.rs`): the window's MCP server over HTTP
 # with a window of GPUI's test platform, no screen.
@@ -89,7 +97,8 @@ gpui = { version = "0.2.2", default-features = false, features = ["font-kit", "x
 ferris-idea-remote = { workspace = true, features = ["test-host"] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
-gpui = { version = "0.2.2", default-features = false, features = ["font-kit", "runtime_shaders", "test-support"] }
+gpui = { version = "=0.3.0", default-features = false, features = ["font-kit", "test-support"] }
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit", "runtime_shaders", "test-support"] }
 
 # The test that in-process pointer input reaches no other X client (native_click, UISEC-9): an
 # observer with its own X connection watches the raw input of every device. Already in the tree

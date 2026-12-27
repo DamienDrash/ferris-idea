@@ -40,7 +40,7 @@ import uniffi.ferris_idea_mobile.Variable
 
 /** Debugging a run configuration on the host (SPEC-0326 v5 behaviours 34 to 37 and 39). */
 @Composable
-internal fun DebugScreen(model: AppModel, project: RemoteProject) {
+internal fun DebugScreen(model: AppModel, shell: Shell, project: RemoteProject) {
     val scope = rememberCoroutineScope()
     var configs by remember(project) { mutableStateOf<RunConfigurations?>(null) }
     var mayDebug by remember(project) { mutableStateOf(false) }
@@ -70,7 +70,10 @@ internal fun DebugScreen(model: AppModel, project: RemoteProject) {
                     scopes = emptyList()
                     (u.state as? DebugState.Stopped)?.frames?.firstOrNull()?.let { show(it.id) }
                 }
-                if (u.state is DebugState.Ended) break
+                if (u.state is DebugState.Ended) {
+                    shell.debugging = null
+                    break
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: MobileException.Disconnected) {
@@ -82,8 +85,7 @@ internal fun DebugScreen(model: AppModel, project: RemoteProject) {
             }
         }
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        Title("Debug")
+    ToolPage("Debug") {
         val d = debug
         if (d == null) {
             OutlinedTextField(
@@ -117,11 +119,12 @@ internal fun DebugScreen(model: AppModel, project: RemoteProject) {
                             scopes = emptyList()
                             state = DebugState.Starting
                             debug = started
+                            shell.debugging = Running(name, Tool.DEBUG, System.currentTimeMillis(), started.id()) { started.stop() }
                         }
                     },
                 ) { Text("Debug $name") }
             }
-            return@Column
+            return@ToolPage
         }
         val s = state
         val stopped = s is DebugState.Stopped

@@ -4,7 +4,9 @@
 mod registry_parity;
 mod room;
 mod room_comments;
+mod room_files;
 mod room_latency;
 mod session;
 mod ui_family;
+mod window_room;
 mod workspaces;

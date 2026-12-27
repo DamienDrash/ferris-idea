@@ -50,6 +50,10 @@ impl End {
     pub fn end(&self) {
         (self.0)(std::net::Shutdown::Both);
     }
+
+    pub(crate) fn of(end: impl Fn() + Send + Sync + 'static) -> Self {
+        Self(Arc::new(move |_| end()))
+    }
 }
 
 /// The last [`ERRORS_TAIL`] bytes of a program's error output, filled while the channel is read.
@@ -227,6 +231,16 @@ impl DockerHost {
         options: &ExecOptions,
     ) -> Result<Channel, ChannelError> {
         check(self, container, workspace)?;
+        self.open_channel(container, command, options)
+    }
+
+    /// [`DockerHost::channel`] into a container the caller has checked already.
+    pub(crate) fn open_channel(
+        &self,
+        container: &str,
+        command: &[String],
+        options: &ExecOptions,
+    ) -> Result<Channel, ChannelError> {
         let id = self.exec_create(container, command, false, true, options)?;
         let mut conn = self.send(
             "POST",

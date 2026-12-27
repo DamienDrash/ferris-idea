@@ -1,6 +1,6 @@
 # SPEC-0086: Git log tool window
 
-- **Version:** 12 · **Date:** 2026-11-14 (v12: `VcsHistory.ShowAllAffected` lists every file of the selected commit, behaviour 21, AK-34; eighth package of docs/research/KEYMAP_COVERAGE.md; v11: Edit Commit Message and New Branch of the selected commit under their keymap ids, behaviour 20; docs/research/KEYMAP_COVERAGE.md; v10 2026-11-06: favourite branches in the branches pane — star, favourites first, Mark/Unmark as Favorite and Show Only Favorites in the action bar, Space, behaviour 19; planned by the project owner, partly not observed yet; v9: no counters on the HEAD row, behaviour 18; v2: commits of all branches and tags, the list follows
+- **Version:** 13 · **Date:** 2026-12-23 (v13: a commit's children always stand before it, behaviour 2, AK-35; v12: `VcsHistory.ShowAllAffected` lists every file of the selected commit, behaviour 21, AK-34; eighth package of docs/research/KEYMAP_COVERAGE.md; v11: Edit Commit Message and New Branch of the selected commit under their keymap ids, behaviour 20; docs/research/KEYMAP_COVERAGE.md; v10 2026-11-06: favourite branches in the branches pane — star, favourites first, Mark/Unmark as Favorite and Show Only Favorites in the action bar, Space, behaviour 19; planned by the project owner, partly not observed yet; v9: no counters on the HEAD row, behaviour 18; v2: commits of all branches and tags, the list follows
   changes to branches and HEAD; hand test 31, D14; v3: commit graph, the current branch marked at its
   commit, dates with time in the system's regional format, the subject uses the free width, nothing
   selected until the user chooses a commit; OBS-0013; v4: branches pane with folders and a filter,
@@ -32,6 +32,12 @@ See what happened in the repository — who changed what, when and why — witho
    the subject, the labels of the branches, remote branches and tags pointing at the commit, the author
    and the date. The subject takes all the width the other columns leave and ends in … only when it
    does not fit; author and date are as wide as their texts need, up to a limit. (v3) [OBS-0013]
+   - **Order (v13):** a commit's children always stand before it, also when several commits carry the
+     same second or a clock ran backwards; a commit counts as at least as new as its parents, so one
+     with a clock that ran behind stands directly above them. At equal times a line of commits stays
+     together. A page never reads the whole of a long history: the order is worked out over the
+     commits asked for and the next 2000, and over every branch or tag whose parent is among them. A
+     child that lies deeper than that is found only when the history is read further. [GEN]
    - **Current branch:** its label comes first and is drawn emphasised (filled in the accent colour)
      at the commit it points at. A separate `HEAD` label appears only when HEAD is detached. (v3)
      [OBS-0013]
@@ -346,6 +352,9 @@ See what happened in the repository — who changed what, when and why — witho
   with a repository of two commits and the log filtered to one file, the list holds both files
   of the selected commit and Enter opens the diff of the chosen one
   (`eighth_package_keymap.rs::all_files_of_a_commit_are_listed`).
+- **AK-35 (v13, behaviour 2)** Given histories whose commits share one second, whose times run
+  backwards, and a branch of the year 1970 on a history of 4,000 commits, then every child in the log
+  stands before its parents and a shorter page is the beginning of a longer one.
 
 ## Out of scope
 Several authors at once, dates typed by hand, picking paths from the project tree, merging,

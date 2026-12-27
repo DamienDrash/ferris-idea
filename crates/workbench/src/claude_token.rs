@@ -74,8 +74,27 @@ pub trait ClaudeTokenSource: Send + Sync {
     fn store(&self, project: &Path, name: &str, value: Secret) -> Result<TokenEntry, String>;
 }
 
-/// The name of a new entry (with " 2", " 3" … when taken).
-pub const DEFAULT_NAME: &str = "Claude Agent sign-in token";
+/// The name of a new entry (with `-2`, `-3` … when taken), within the vault's rule for names
+/// (SPEC-0353: letters, digits, `.`, `_`, `-`).
+pub const DEFAULT_NAME: &str = "claude-agent-sign-in-token";
+
+/// The entry name for a new token: [`DEFAULT_NAME`], with `-2`, `-3` … when taken.
+pub fn new_entry_name(taken: &[TokenEntry]) -> String {
+    let free = |n: &str| !taken.iter().any(|e| e.name == n);
+    if free(DEFAULT_NAME) {
+        return DEFAULT_NAME.to_owned();
+    }
+    (2..)
+        .map(|i| format!("{DEFAULT_NAME}-{i}"))
+        .find(|n| free(n))
+        .unwrap_or_default()
+}
+
+/// The token as pasted, without blanks and line breaks: a token has none, and one copied from a
+/// narrow terminal carries the breaks of its rows.
+pub fn pasted(text: Secret) -> Secret {
+    Secret::new(text.expose().split_whitespace().collect())
+}
 
 /// The source the application set (a global of the window's app).
 #[derive(Clone)]
@@ -129,5 +148,27 @@ mod tests {
         assign(&file, None).unwrap();
         assert_eq!(format!("{:?}", Secret::new("x".into())), "Secret(<hidden>)");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn a_new_entry_gets_the_first_free_name() {
+        let entry = |name: &str| TokenEntry {
+            handle: "vlt_a".into(),
+            name: name.into(),
+        };
+        assert_eq!(new_entry_name(&[]), "claude-agent-sign-in-token");
+        let mut taken = vec![entry("claude-agent-sign-in-token"), entry("other")];
+        assert_eq!(new_entry_name(&taken), "claude-agent-sign-in-token-2");
+        taken.push(entry("claude-agent-sign-in-token-2"));
+        assert_eq!(new_entry_name(&taken), "claude-agent-sign-in-token-3");
+    }
+
+    #[test]
+    fn a_pasted_token_loses_the_line_breaks_of_the_terminal() {
+        let text = " example-first-row\n  second-row \r\n".to_owned();
+        assert_eq!(
+            pasted(Secret::new(text)).expose(),
+            "example-first-rowsecond-row"
+        );
+        assert_eq!(pasted(Secret::new(" \n".into())).expose(), "");
     }
 }

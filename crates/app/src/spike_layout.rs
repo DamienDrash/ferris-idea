@@ -9,9 +9,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, Application, Bounds, Context, MouseButton, MouseMoveEvent, ScrollStrategy,
-    UniformListScrollHandle, Window, WindowBounds, WindowOptions, div, point, prelude::*, px,
-    relative, rgb, size, uniform_list,
+    App, Bounds, Context, MouseButton, MouseMoveEvent, ScrollStrategy, UniformListScrollHandle,
+    Window, WindowBounds, WindowOptions, div, point, prelude::*, px, relative, rgb, size,
+    uniform_list,
 };
 
 const WINDOWS: usize = 2;
@@ -215,7 +215,7 @@ impl Render for LayoutView {
                     .collect::<Vec<_>>()
             }),
         )
-        .track_scroll(self.tree_scroll.clone())
+        .track_scroll(&self.tree_scroll)
         .h_full();
 
         let cell = |w: f32, text: String| div().w(px(w)).flex_none().overflow_hidden().child(text);
@@ -240,7 +240,7 @@ impl Render for LayoutView {
                     .collect::<Vec<_>>()
             }),
         )
-        .track_scroll(self.table_scroll.clone())
+        .track_scroll(&self.table_scroll)
         .flex_1();
         let header = div()
             .flex()
@@ -341,15 +341,15 @@ pub fn layout(root: &Path, interactive: bool) -> Result<(), Box<dyn std::error::
         return Err(format!("{} is not a directory", root.display()).into());
     }
     let nodes = std::rc::Rc::new(read_tree(root));
-    Application::new().run(move |cx: &mut App| {
+    crate::no_window::run(gpui_platform::application(), move |cx: &mut App| {
         for (n, title) in ["left", "right"].into_iter().enumerate() {
             let mut bounds = Bounds::centered(None, size(px(1100.0), px(800.0)), cx);
             bounds.origin += point(px(-300. + 600. * n as f32), px(0.));
             let nodes = nodes.clone();
-            let opened = cx.open_window(
+            let opened = cx.open_window_sync(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    ..Default::default()
+                    ..ferris_idea_ui::window_defaults()
                 },
                 move |window, cx| {
                     ferris_idea_workbench::x11_wake::until_first_frame(window);
@@ -376,6 +376,5 @@ pub fn layout(root: &Path, interactive: bool) -> Result<(), Box<dyn std::error::
             }
         }
         cx.activate(true);
-    });
-    crate::no_window::outcome()
+    })
 }

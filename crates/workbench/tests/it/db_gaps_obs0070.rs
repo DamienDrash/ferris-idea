@@ -281,7 +281,7 @@ fn undo_after_a_rename_says_what_the_database_keeps(cx: &mut TestAppContext) {
         sqlite(&db, ".schema item").contains("amount"),
         "nothing ran yet"
     );
-    cx.update(|window, cx| window.focus(&dialog.read(cx).focus(cx)));
+    cx.update(|window, cx| window.focus(&dialog.read(cx).focus(cx), cx));
     cx.simulate_keystrokes("enter");
     until(cx, "the way back ran", |cx| {
         bench.read_with(cx, |b, _| b.db_rename_dialog().is_none())

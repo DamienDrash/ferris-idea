@@ -44,7 +44,7 @@ const BIG: &str = "CREATE TABLE m56_hand (id INTEGER PRIMARY KEY, n INTEGER); \
 
 /// A workspace with the SQLite connection `shop` (`item`, `m56_hand`) and `query.sql` holding
 /// `sql`. `None` without the `sqlite3` program.
-fn workspace(tag: &str, sql: &str) -> Option<PathBuf> {
+pub(crate) fn workspace(tag: &str, sql: &str) -> Option<PathBuf> {
     if !has_sqlite() {
         return None;
     }
@@ -126,13 +126,13 @@ static PG: std::sync::Mutex<()> = std::sync::Mutex::new(());
 fn paint(cx: &mut VisualTestContext) {
     for _ in 0..2 {
         cx.run_until_parked();
-        cx.update(|window, cx| window.draw(cx).clear());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
     }
 }
 
 /// Where the control `name` was last painted: the visible bounds of the element with that test id
 /// in the window's semantic tree (`SPEC-0319` behaviour 42; the last one painted, as it is on top).
-fn rect(cx: &mut VisualTestContext, name: &str) -> ferris_idea_ui::tool_windows::Rect {
+pub(crate) fn rect(cx: &mut VisualTestContext, name: &str) -> ferris_idea_ui::tool_windows::Rect {
     semantics::set_consumer(semantics::Consumer::SelfTest, true);
     paint(cx);
     drawn(cx, name).unwrap_or_else(|| panic!("{name} is drawn"))
@@ -156,7 +156,7 @@ fn drawn(cx: &mut VisualTestContext, name: &str) -> Option<ferris_idea_ui::tool_
         })
 }
 
-fn spot(cx: &mut VisualTestContext, name: &str) -> gpui::Point<gpui::Pixels> {
+pub(crate) fn spot(cx: &mut VisualTestContext, name: &str) -> gpui::Point<gpui::Pixels> {
     let r = rect(cx, name);
     point(px(r.x + r.w / 2.), px(r.y + r.h / 2.))
 }
@@ -167,7 +167,7 @@ fn click_with(cx: &mut VisualTestContext, name: &str, modifiers: Modifiers) {
     cx.run_until_parked();
 }
 
-fn click(cx: &mut VisualTestContext, name: &str) {
+pub(crate) fn click(cx: &mut VisualTestContext, name: &str) {
     click_with(cx, name, Modifiers::none());
 }
 
@@ -182,7 +182,7 @@ fn shift_click(cx: &mut VisualTestContext, name: &str) {
     );
 }
 
-fn double_click(cx: &mut VisualTestContext, name: &str) {
+pub(crate) fn double_click(cx: &mut VisualTestContext, name: &str) {
     let position = spot(cx, name);
     for click_count in [1, 2] {
         cx.simulate_event(gpui::MouseDownEvent {
@@ -202,7 +202,10 @@ fn double_click(cx: &mut VisualTestContext, name: &str) {
     cx.run_until_parked();
 }
 
-fn services(bench: &Entity<WorkbenchView>, cx: &mut VisualTestContext) -> Entity<ServicesView> {
+pub(crate) fn services(
+    bench: &Entity<WorkbenchView>,
+    cx: &mut VisualTestContext,
+) -> Entity<ServicesView> {
     bench
         .read_with(cx, |b, _| b.services_view())
         .expect("the Services window is shown")
@@ -396,7 +399,11 @@ fn hand_test_115_copy_formats_and_export_on_postgres(cx: &mut TestAppContext) {
 
 /// Expands the connection and its tables in the Database window and selects the row `label`
 /// with a click; the window has the keyboard.
-fn click_tree_row(bench: &Entity<WorkbenchView>, cx: &mut VisualTestContext, label: &str) {
+pub(crate) fn click_tree_row(
+    bench: &Entity<WorkbenchView>,
+    cx: &mut VisualTestContext,
+    label: &str,
+) {
     let db = bench.read_with(cx, |b, _| b.database_view()).unwrap();
     until(cx, "the tables are read", |cx| {
         db.update(cx, |v, cx| {

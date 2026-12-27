@@ -4,10 +4,14 @@
 
 use std::path::{Path, PathBuf};
 
+use ferris_idea_core::beneath::read_regular;
 use regex::Regex;
 
 /// Largest build context sent to an engine (behaviour 30).
 pub const CONTEXT_LIMIT: u64 = 512 << 20;
+
+/// Largest `.dockerignore`, and Dockerfile outside the context, read.
+const MAX_RULES: u64 = 1 << 20;
 
 /// Name of a Dockerfile that lies outside the context, inside the archive (behaviour 29).
 pub const OUTSIDE_DOCKERFILE: &str = ".ferris-idea.Dockerfile";
@@ -142,9 +146,13 @@ pub(super) fn header(
 pub fn build_context(context: &Path, dockerfile: &Path) -> Result<Context, ContextError> {
     let read_err =
         |p: &Path, e: std::io::Error| ContextError::Read(p.display().to_string(), e.to_string());
-    let rules = std::fs::read_to_string(context.join(".dockerignore"))
-        .map(|t| rules(&t))
-        .unwrap_or_default();
+    let ignore = context.join(".dockerignore");
+    let rules = match read_regular(&ignore, MAX_RULES) {
+        Ok(text) => rules(&String::from_utf8_lossy(&text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        // Else the build would silently get what the file leaves out.
+        Err(e) => return Err(read_err(&ignore, e)),
+    };
     let inside = dockerfile
         .strip_prefix(context)
         .ok()
@@ -198,7 +206,8 @@ pub fn build_context(context: &Path, dockerfile: &Path) -> Result<Context, Conte
             if total > CONTEXT_LIMIT {
                 return Err(ContextError::TooLarge);
             }
-            let data = std::fs::read(&path).map_err(|e| read_err(&path, e))?;
+            let left = CONTEXT_LIMIT - (total - meta.len());
+            let data = read_regular(&path, left).map_err(|e| read_err(&path, e))?;
             header(&mut out, &rel, b'0', mode, data.len() as u64, "")?;
             out.extend_from_slice(&data);
             out.resize(out.len().div_ceil(512) * 512, 0);
@@ -209,7 +218,7 @@ pub fn build_context(context: &Path, dockerfile: &Path) -> Result<Context, Conte
     let dockerfile_name = match inside {
         Some(name) => name,
         None => {
-            let data = std::fs::read(dockerfile).map_err(|e| read_err(dockerfile, e))?;
+            let data = read_regular(dockerfile, MAX_RULES).map_err(|e| read_err(dockerfile, e))?;
             header(
                 &mut out,
                 OUTSIDE_DOCKERFILE,
@@ -310,6 +319,37 @@ mod tests {
         assert_eq!(c.tar.len() % 512, 0);
         // The link is an entry of its own: its target is never read.
         assert!(!String::from_utf8_lossy(&c.tar).contains("root:"));
+    }
+
+    /// Neither a pipe nor a file of any size holds a start up, and a `.dockerignore` that cannot be read is
+    /// not taken for an empty one.
+    #[test]
+    #[cfg(unix)]
+    fn a_dockerignore_that_is_no_file_or_too_large_ends_the_build() {
+        let d = dir("pipe");
+        std::fs::write(d.join("Dockerfile"), "FROM alpine\n").unwrap();
+        let ignore = d.join(".dockerignore");
+        let refused = |why: &str| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let d = d.clone();
+            std::thread::spawn(move || tx.send(build_context(&d, &d.join("Dockerfile"))));
+            let e = rx.recv_timeout(std::time::Duration::from_secs(10));
+            let e = e.unwrap().unwrap_err().to_string();
+            assert!(e.contains(why) && e.contains(".dockerignore"), "{e}");
+            std::fs::remove_file(&ignore).unwrap();
+        };
+        let made = std::process::Command::new("mkfifo").arg(&ignore).status();
+        assert!(made.unwrap().success());
+        refused("not a regular file");
+        std::os::unix::fs::symlink("/dev/zero", &ignore).unwrap();
+        refused("not a regular file");
+        let big = std::fs::File::create(&ignore).unwrap();
+        big.set_len(1 << 40).unwrap();
+        refused("larger than 1 MiB");
+        assert_eq!(
+            build_context(&d, &d.join("Dockerfile")).unwrap().names,
+            ["Dockerfile"]
+        );
     }
 
     #[test]

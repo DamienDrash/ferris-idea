@@ -1,6 +1,6 @@
 # SPEC-0072: Code completion in the editor
 
-- **Version:** 24 · **Date:** 2026-12-21 (v24: the 300 ms of behaviour 56 count reading files, not listing them, and every list reads at least one file, so a slow listing or a loaded machine still marks names a little later instead of never, AK-42); 2026-11-26 (v23: Surround with Live Template offers the custom
+- **Version:** 25 · **Date:** 2026-12-24 (v25: the list takes the mouse, behaviour 60, AK-46); 2026-12-21 (v24: the 300 ms of behaviour 56 count reading files, not listing them, and every list reads at least one file, so a slow listing or a loaded machine still marks names a little later instead of never, AK-42); 2026-11-26 (v23: Surround with Live Template offers the custom
   folding comments around the selected lines, behaviour 58, AK-44; Dump Lookup Element Weights
   copies the order keys of the open list, behaviour 59, AK-45; thirteenth package of
   docs/research/KEYMAP_COVERAGE.md); 2026-11-24 (v22: Insert Live Template lists the templates named by an
@@ -493,6 +493,11 @@ editor.
     to its log; the clipboard is where a person or an agent can read them without a log viewer.
     [OSS: id and keys of the ported keymaps; GEN]
 
+60. **v25 – The mouse:** a click on a row selects it and shows its documentation, a double click
+    inserts it like Enter, and the wheel moves the list without changing the selection. A row that is
+    visible stays where it is when it is selected. The editor keeps the focus, so typing goes on
+    narrowing the list. Up to v24 the list could only be used with the keys. [GEN]
+
 ## Acceptance criteria
 - **AK-1** Completion and definition on unsaved text that differs from the file on disk (integration
   test with clangd).
@@ -684,6 +689,10 @@ editor.
   line per item in the filtered order with the match, preselection, rank class and sort text; an
   empty list gives none. The window test above: without a list the status says so. With a list:
   by hand.
+- **AK-46 (v25, behaviour 60)** `completion_model::tests::
+  the_visible_rows_follow_the_selection_and_the_wheel`; in a window (`crates/workbench/tests/
+  completion_list_mouse.rs`) a click selects without inserting, a double click inserts, the wheel
+  shows later rows, and text typed after a click goes into the editor.
 
 ## Out of scope
 Parameter info (SPEC-0080), a live template library of Ferris IDEA's own with its settings page,

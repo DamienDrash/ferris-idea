@@ -27,7 +27,7 @@ impl FloatingToolWindow {
         let observe = cx.observe(&bench, |_, _, cx| cx.notify());
         let weak = bench.downgrade();
         let closing = weak.clone();
-        window.on_window_should_close(cx, move |window, cx| {
+        crate::window_buttons::on_should_close(window, cx, move |window, cx| {
             let frame = rect(window.bounds());
             let _ = closing.update(cx, |b, cx| b.floating_closed(tool, frame, cx));
             true
@@ -59,7 +59,7 @@ impl Render for FloatingToolWindow {
             .update(cx, |b, cx| b.floating_body(tool, window, cx))
             .ok()
             .flatten();
-        div()
+        let root = div()
             .id(gpui::SharedString::from(format!("floating-{}", tool.id())))
             .size_full()
             .flex()
@@ -67,6 +67,7 @@ impl Render for FloatingToolWindow {
             .bg(c(p.island))
             .text_color(c(p.ui_text))
             .text_size(px(13.))
-            .children(body)
+            .children(body);
+        crate::window_buttons::with_title_bar(root, tool.title(), window, cx)
     }
 }

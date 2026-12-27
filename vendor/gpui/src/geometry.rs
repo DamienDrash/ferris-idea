@@ -1,3 +1,4 @@
+// Modified by Ferris IDEA: names and forms of gpui 0.3.0 ahead of the switch (see ../FERRIS_IDEA.md).
 //! The GPUI geometry module is a collection of types and traits that
 //! can be used to describe common units, concepts, and the relationships
 //! between them.
@@ -2126,6 +2127,9 @@ pub enum Corner {
     /// The bottom right corner
     BottomRight,
 }
+
+/// Ferris IDEA change (FERRIS_IDEA.md, change 14): the name of [`Corner`] in gpui 0.3.0.
+pub type Anchor = Corner;
 
 impl Corner {
     /// Returns the directly opposite corner.

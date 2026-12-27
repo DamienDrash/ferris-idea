@@ -77,6 +77,18 @@ fn ending_by_sign_out_person_and_passkey() {
 }
 
 #[test]
+fn a_person_may_while_one_of_their_sessions_does() {
+    let s = Sessions::default();
+    assert!(!s.may("prs_a", "view", NOW));
+    s.create("prs_a", Method::Oidc("corp".into()), NOW).unwrap();
+    assert!(s.may("prs_a", "view", NOW) && !s.may("prs_a", "run", NOW));
+    let strong = s.create("prs_a", Method::Passkey(vec![1]), NOW).unwrap();
+    assert!(s.may("prs_a", "run", NOW) && !s.may("prs_b", "run", NOW));
+    s.end(&strong);
+    assert!(!s.may("prs_a", "run", NOW));
+}
+
+#[test]
 fn runner_and_admin_need_a_recent_passkey_sign_in() {
     let s = Sessions::default();
     let oidc = s

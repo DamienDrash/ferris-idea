@@ -1,6 +1,9 @@
 # SPEC-0348: Agent host over ACP
 
-- **Version:** 10.4 · **Date:** 2026-12-22 (v10.4 2026-12-22: who waits for the lock of the sums
+- **Version:** 10.7 · **Date:** 2026-12-24 (v10.7 2026-12-24: a price an agent did not report is
+  unknown, not 0, and holds the budgets it counts toward, behaviour 69, AK-36; v10.6 2026-12-24: on a self-hosted server a container of its own stands for
+  the sandbox, behaviour 38a; v10.5 2026-12-23: a lock of the sums file is let go
+  at once also while another thread starts a program, behaviour 68a, AK-34; v10.4 2026-12-22: who waits for the lock of the sums
   file is next in line, before the process that just changed them, behaviour 68a, AK-34; v10.3 2026-12-16: the lock of the sums file is the
   whole wait, also between threads of one process, behaviour 68, AK-34; v10.2 2026-12-15: the wait for the lock of the kept
   sums blocks instead of polling, so a process changing them back to back keeps no other out,
@@ -366,6 +369,10 @@ it.
       behaviour 9); without hosts the agent has no network.
     The rules of SPEC-0347 behaviours 2 and 3 apply: the home folder, `/` or a folder above the
     home folder is never a root. [GEN, SPEC-0347, ADR-0023 rule 7]
+38a. v10.6: **On a self-hosted server** the agent host in a workspace starts no process. It asks the server, which runs the
+    agent in a container of its own (SPEC-0347 behaviour 1a, SPEC-0386 behaviours 67 to 67k) from a definition only the server's operator
+    writes, and speaks ACP with it over the server. Behaviours 47 and 48 hold, always with a worktree; `[agent.sandbox]`, `env_from_vault`,
+    `ide_tools`, headless and terminal agents do not exist there. Everything else of this specification holds unchanged. [SPEC-0386]
 39. **Private temporary folder.** At the start the host creates a folder of the agent's own below
     the system's temporary folder, readable only by the user, names it in `TMPDIR` instead of
     Ferris IDEA's own, and removes it with everything in it when the agent's process ended. [GEN]
@@ -890,6 +897,26 @@ it.
     sums are still guarded by the lock of behaviour 68 alone, so a version before v10.4 running
     beside this one cannot lose a change, it only does not queue. [GEN]
 
+    **(v10.5)** Both locks are let go explicitly, not only by closing their files. Such a lock belongs
+    to the open file, and a program that another thread is starting at that moment has a copy of it
+    until it runs, so a closed file stayed locked for up to 10 ms. No change was lost and no order
+    of two waiting changes was turned round, but every other one waited that much longer, and the
+    second lock was held although nobody stood in line. The same holds for the other lists changed
+    under such a pair of locks (SPEC-0321 behaviour 19, SPEC-0278). [GEN]
+69. **A price that was not reported (v10.7).** Unknown is never 0: the Claude Agent leaves out
+    `cost_micros` and `currency` of an entry for which Claude Code gave no price, and the history
+    keeps such a turn without a price (SPEC-0344 behaviour 29). A turn that reported its use, but
+    not all of it with a price in USD, is counted beside the sums, which do not contain it. When it
+    ends while `total_micros` or `per_conductor_micros` is set, what was spent is no longer known,
+    so the caps it counts toward count as reached: under `total_micros` every start and every
+    prompt, under `per_conductor_micros` those of its caller's agents. The refusal names the number
+    of such turns and is logged as in behaviour 64. Only the person lifts it, as in behaviour 66:
+    once `agent-host.toml` is read without such a cap, these turns hold none any more; their
+    count stays. `agent_host_adapters` adds `unpriced_turns` and, while they hold a cap,
+    `unjudged_turns` to `budget`; Settings says beside the total how many turns had no price and
+    that the budget counts as used up. A turn that reports no use at all stays with behaviour 63.
+    [GEN, CLAUDE.md rule 12]
+
 ## Acceptance criteria
 - **AK-1** Given a fake ACP agent (a shell script, no model, no network), when it is started, then
   `initialize` and `session/new` are spoken, the agent is `waiting_for_input` with an open session
@@ -1149,7 +1176,9 @@ it.
   (`agent_host::budget::tests::a_writer_changing_back_to_back_keeps_no_one_out`; with the v10
   polling up to 277 times) (behaviour 68a); v10.4: who waits while another holds the lock has it
   before that one, which asks again at once, 50 times out of 50
-  (`agent_host::budget::tests::who_waits_goes_before_who_just_changed`) (behaviour 68a); v10.3: while one thread is in the middle of a change
+  (`agent_host::budget::tests::who_waits_goes_before_who_just_changed`) (behaviour 68a); v10.5: a
+  copy of the open files keeps neither lock once it is let go
+  (`file_lock::tests::a_copy_of_the_files_keeps_no_lock`) (behaviour 68a); v10.3: while one thread is in the middle of a change
   of one sums file, a change of another sums file in the same process goes through at once and
   one of the same file waits for its lock alone
   (`agent_host::budget::tests::a_change_waits_for_its_own_files_lock_alone`) (behaviour 68).
@@ -1158,6 +1187,11 @@ it.
   reports the new size
   (`it::confined_terminal_window::the_confined_terminal_fits_its_view_and_is_read_as_a_tab`, macOS)
   (behaviour 61b).
+- **AK-36** v10.7: given a turn that reports tokens and no price, then its entry has no
+  `cost_micros` and a reported 0 stays 0; the budget counts the turn as one without a price; under
+  a cap that covers it starts and prompts are refused with that reason, also after a restart, and
+  after the file was read without a budget they are allowed again; the settings line says both
+  (behaviour 69).
 
 ## Out of scope
 - The window's view: agents with their state in the sidebar, the task board and the status bar,

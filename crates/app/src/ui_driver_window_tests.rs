@@ -338,6 +338,36 @@ fn ak14_open_a_file_tool_windows_and_the_context_actions_without_the_screen(
     );
 }
 
+/// Behaviour 45: what a screen reader presses reaches the view through the window's own input
+/// handler, as the person's click would.
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn a_screen_readers_press_closes_the_settings(cx: &mut TestAppContext) {
+    use gpui::accesskit::{Action, NodeId};
+    let _one = WINDOWS.lock().unwrap_or_else(|e| e.into_inner());
+    let (root, settings) = project("reader", false, &[]);
+    let mut w = window(&root, &settings, false, cx);
+    w.cx.simulate_accessibility_activation();
+    let open = |w: &mut Window| w.bench.read_with(w.cx, |b, _| b.settings_open());
+    let page = ferris_idea_workbench::settings_model::Page::Appearance;
+    w.bench.update_in(w.cx, |b, window, cx| {
+        b.driver_settings(Some(page), window, cx)
+    });
+    pump(w.cx);
+    assert!(open(&mut w));
+    let node = w.cx.update(|window, _| {
+        let id = ferris_idea_workbench::semantics::window_id(window);
+        let tree = ferris_idea_workbench::semantics::tree(id).expect("a tree");
+        tree.iter()
+            .find(|n| n.test_id() == Some("settings-close"))
+            .expect("the close button")
+            .id
+    });
+    w.cx.simulate_accessibility_action(NodeId(node), Action::Click);
+    pump(w.cx);
+    assert!(!open(&mut w), "the press closed Settings");
+}
+
 /// UISEC-15 to UISEC-19 through the window: outside the project, the allow list, rights,
 /// Settings, typing only where it belongs, and nothing of a typed text in the log.
 #[gpui::test]
@@ -460,4 +490,73 @@ fn uisec17_nothing_works_without_the_switch_and_the_right(cx: &mut TestAppContex
     assert!(r.unwrap_err().starts_with("unavailable"));
     let active = w.cx.update(|_, cx| w.bench.read(cx).active_file());
     assert_eq!(active, None);
+}
+
+/// AK-5, the click with ⌥ at the window level: on a stripe button it shows the tool window in the
+/// other half of its side (SPEC-0061 v10); a plain click shows it in its own half. The "…" list
+/// names its entries as menu items a client can choose.
+#[gpui::test]
+fn ak5_a_click_keeps_its_modifiers_and_the_more_list_is_a_menu(cx: &mut TestAppContext) {
+    use ferris_idea_ui::tool_windows::{Placement, Side, ToolWindow};
+    use ferris_idea_uidriver::{Button, Input, Level, Modifier};
+    use ferris_idea_workbench::semantics::{self, Consumer};
+
+    let _one = WINDOWS.lock().unwrap_or_else(|e| e.into_inner());
+    let (root, settings) = project("alt-click", true, &["ui"]);
+    let mut w = window(&root, &settings, true, cx);
+    semantics::set_consumer(Consumer::SelfTest, true);
+    w.cx.update(|window, _| window.refresh());
+    w.cx.run_until_parked();
+    let click = |w: &mut Window, held: Vec<Modifier>| {
+        w.cx.update(|window, cx| {
+            let tree = semantics::tree(semantics::window_id(window)).expect("a tree");
+            let (x, y) = tree
+                .iter()
+                .find(|n| n.test_id() == Some("stripe-problems"))
+                .expect("the Problems button")
+                .bounds()
+                .centre();
+            let down = Input::PointerDown {
+                x,
+                y,
+                button: Button::Left,
+                count: 1,
+                modifiers: held,
+            };
+            crate::ui_driver::deliver(window, cx, &[down], Level::Window).unwrap();
+        });
+        w.cx.run_until_parked();
+    };
+    let shown = |w: &mut Window| {
+        w.cx.update(|_, cx| {
+            let b = w.bench.read(cx);
+            b.tool_window_shown(ToolWindow::Problems)
+                .then(|| b.tool_layout().shown_placement(ToolWindow::Problems))
+        })
+    };
+    assert_eq!(shown(&mut w), None);
+    click(&mut w, vec![Modifier::Alt]);
+    assert_eq!(shown(&mut w), Some(Placement::new(Side::Bottom, true)));
+    click(&mut w, vec![Modifier::Alt]);
+    assert_eq!(shown(&mut w), None, "the second one hides it again");
+    click(&mut w, Vec::new());
+    assert_eq!(shown(&mut w), Some(Placement::new(Side::Bottom, false)));
+    semantics::set_consumer(Consumer::SelfTest, false);
+
+    let bench = w.bench.clone();
+    w.cx.update(|_, cx| bench.update(cx, |b, cx| b.toggle_more_tool_windows(cx)));
+    let client = agent(&settings);
+    let (_client, r) = call(
+        &mut w,
+        client,
+        "ui_act",
+        json!({"action": "click", "locator": "role=menuitem[name=\"Problems\"]"}),
+    );
+    r.unwrap();
+    until(w.cx, "the entry hides the shown Problems", |cx| {
+        cx.update(|_, cx| {
+            let b = bench.read(cx);
+            !b.more_tool_windows_open() && !b.tool_window_shown(ToolWindow::Problems)
+        })
+    });
 }

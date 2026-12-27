@@ -7,7 +7,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
 
-pub use ferris_idea_pairing::audit::read_log;
+pub use ferris_idea_pairing::audit::{read_log, rights_in_words};
 pub use ferris_idea_pairing::{Console, Device};
 use ferris_idea_pairing::{
     KeyError, Limits, ListenError, ListenOptions, Running, Side, Store, Timing, listen,
@@ -55,6 +55,9 @@ pub enum AcceptError {
     /// The window already accepts devices for this project (behaviour 2).
     #[error("this project already accepts devices on {0}")]
     AlreadyOn(SocketAddr),
+    /// The project is shared with guests (`SPEC-0323` behaviour 107).
+    #[error("this project is shared; stop sharing it before you pair a device of your own")]
+    Shared,
     /// A wildcard or IPv4-mapped address (behaviour 3).
     #[error("{0} is not an address of this machine; pick one of its addresses")]
     NotAnAddress(SocketAddr),
@@ -84,6 +87,8 @@ pub struct AccessState {
     pub pairing: bool,
     /// The connected devices, as `device:<fingerprint>:<name>`.
     pub devices: Vec<String>,
+    /// The project is shared with guests (`SPEC-0323` v29); else these are the person's own devices.
+    pub shared: bool,
 }
 
 /// The window's listener for one project; dropping it closes every device session with
@@ -94,6 +99,7 @@ struct Shared {
     running: Running,
     backend: Backend,
     network: bool,
+    shared: bool,
 }
 
 /// The listeners of this process's windows, for `remote_access_status` (behaviour 13).
@@ -119,6 +125,7 @@ impl Shared {
             network: self.network,
             pairing: self.running.pairing_open(),
             devices: self.backend.connected_peers("device:"),
+            shared: self.shared,
         })
     }
 }
@@ -126,6 +133,16 @@ impl Shared {
 impl WindowAccess {
     /// Starts accepting devices on `backend` (behaviours 2–8).
     pub fn start(backend: &Backend, access: Access) -> Result<Self, AcceptError> {
+        Self::start_as(backend, access, false)
+    }
+
+    /// The same for the guests of a shared project, whose list `access.store` is (`SPEC-0323` behaviour
+    /// 109).
+    pub(crate) fn start_shared(backend: &Backend, access: Access) -> Result<Self, AcceptError> {
+        Self::start_as(backend, access, true)
+    }
+
+    fn start_as(backend: &Backend, access: Access, shared: bool) -> Result<Self, AcceptError> {
         if is_wildcard(&access.addr) {
             return Err(AcceptError::NotAnAddress(access.addr));
         }
@@ -148,6 +165,7 @@ impl WindowAccess {
             running,
             backend: backend.clone(),
             network: access.allow_network,
+            shared,
         });
         LISTENERS
             .lock()
@@ -165,6 +183,16 @@ impl WindowAccess {
     /// for example after `serve --access-off` on the shared store.
     pub fn state(&self) -> Option<AccessState> {
         self.0.state()
+    }
+
+    /// A new pairing window on the same address; `false` while a device is being paired.
+    pub(crate) fn open_pairing(&self, qr: bool) -> Result<bool, AcceptError> {
+        Ok(self.0.running.open_pairing(qr)?)
+    }
+
+    /// The list of devices this listener lets in.
+    pub(crate) fn guests(&self) -> &Store {
+        self.0.running.store()
     }
 
     /// Stops the listener and ends every device session within a second, with `why` in the

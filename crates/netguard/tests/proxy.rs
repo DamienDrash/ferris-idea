@@ -1,12 +1,12 @@
 //! SPEC-0387 AK-6 to AK-8: the forwarding proxy over real sockets on 127.0.0.1.
 
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use ferris_idea_netguard::proxy::{AUTH_PATH, PreviewProxy, Route};
+use ferris_idea_netguard::proxy::{AUTH_PATH, NoWire, PreviewProxy, Route, Wire};
 use ferris_idea_netguard::{
     Audience, Preview, PreviewDomain, PreviewKeys, Visibility, WorkspaceId,
 };
@@ -75,8 +75,7 @@ struct Setup {
 fn setup(target: SocketAddr, visibility: Visibility) -> Setup {
     let domain = PreviewDomain::new("preview.example.net", "ide.example.org").unwrap();
     let keys = Arc::new(PreviewKeys::new());
-    let proxy =
-        PreviewProxy::start("127.0.0.1:0".parse().unwrap(), domain.clone(), keys.clone()).unwrap();
+    let proxy = PreviewProxy::new(domain.clone(), keys.clone());
     let preview = Preview {
         workspace: WorkspaceId::new("k3x9q2m7ab").unwrap(),
         port: 3000,
@@ -92,9 +91,49 @@ fn setup(target: SocketAddr, visibility: Visibility) -> Setup {
     }
 }
 
+/// The writing half of a connection, whose drop the other side sees as the end.
+struct Writing(TcpStream);
+
+impl Write for Writing {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.write(buf)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
+}
+
+impl Drop for Writing {
+    fn drop(&mut self) {
+        let _ = self.0.shutdown(Shutdown::Write);
+    }
+}
+
+fn wire(target: SocketAddr) -> Result<Wire, NoWire> {
+    let c = TcpStream::connect(target).map_err(|_| NoWire::Silent)?;
+    let end = c.try_clone().unwrap();
+    Ok(Wire {
+        reader: Box::new(c.try_clone().unwrap()),
+        writer: Box::new(Writing(c)),
+        end: Arc::new(move || {
+            let _ = end.shutdown(Shutdown::Both);
+        }),
+    })
+}
+
+/// A visitor's end of a connection the proxy was handed.
+fn visit(s: &Setup) -> TcpStream {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let c = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (taken, peer) = listener.accept().unwrap();
+    s.proxy.take(taken, peer);
+    c.set_read_timeout(Some(WAIT)).unwrap();
+    c
+}
+
 fn route(target: SocketAddr, visibility: Visibility) -> Route {
     Route {
-        target,
+        dial: Arc::new(move || wire(target)),
         visibility,
         audience: Audience {
             owner: "ana".into(),
@@ -105,8 +144,7 @@ fn route(target: SocketAddr, visibility: Visibility) -> Route {
 
 /// Sends raw bytes and reads the whole answer.
 fn send(s: &Setup, raw: &str) -> String {
-    let mut c = TcpStream::connect(s.proxy.addr()).unwrap();
-    c.set_read_timeout(Some(WAIT)).unwrap();
+    let mut c = visit(s);
     c.write_all(raw.as_bytes()).unwrap();
     let mut out = String::new();
     let _ = c.read_to_string(&mut out);
@@ -290,20 +328,12 @@ fn ambiguous_requests_reach_nothing_and_bodies_are_framed_exactly() {
     );
 }
 
-/// SPEC-0387 AK-8.
-#[test]
-fn websockets_pass_and_end_with_their_port() {
-    let (target, seen) = app(
-        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: x\r\n\r\n",
-        true,
-    );
-    let s = setup(target, Visibility::Private);
-    let ana = sign_in(&s, "ana");
-    let mut c = TcpStream::connect(s.proxy.addr()).unwrap();
-    c.set_read_timeout(Some(WAIT)).unwrap();
+/// An open WebSocket to an application that echoes.
+fn websocket(s: &Setup, token: &str, seen: &Receiver<String>) -> TcpStream {
+    let mut c = visit(s);
     c.write_all(
         format!(
-            "GET /ws HTTP/1.1\r\nHost: {}\r\nCookie: __Host-ferris-preview={ana}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: k\r\nSec-WebSocket-Version: 13\r\n\r\n",
+            "GET /ws HTTP/1.1\r\nHost: {}\r\nCookie: __Host-ferris-preview={token}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: k\r\nSec-WebSocket-Version: 13\r\n\r\n",
             s.host
         )
         .as_bytes(),
@@ -331,8 +361,11 @@ fn websockets_pass_and_end_with_their_port() {
     let mut back = [0u8; 4];
     c.read_exact(&mut back).unwrap();
     assert_eq!(&back, b"ping");
-    // Removing the port closes the open connection (behaviour 15).
-    s.proxy.remove(&s.preview);
+    c
+}
+
+/// The connection ends without another byte.
+fn ends(mut c: TcpStream) {
     let mut rest = Vec::new();
     match c.read_to_end(&mut rest) {
         Ok(_) => assert!(rest.is_empty(), "{rest:?}"),
@@ -344,5 +377,60 @@ fn websockets_pass_and_end_with_their_port() {
             "the connection stayed open: {e}"
         ),
     }
+}
+
+/// SPEC-0387 AK-8.
+#[test]
+fn websockets_pass_and_end_with_their_port() {
+    let (target, seen) = app(
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: x\r\n\r\n",
+        true,
+    );
+    let s = setup(target, Visibility::Private);
+    let ana = sign_in(&s, "ana");
+    let c = websocket(&s, &ana, &seen);
+    // Removing the port closes the open connection (behaviour 15), and so does another visibility.
+    s.proxy.remove(&s.preview);
+    ends(c);
     assert!(get(&s, Some(&ana), "").starts_with("HTTP/1.1 421 "));
+    s.proxy
+        .publish(s.preview.clone(), route(target, Visibility::Private));
+    let c = websocket(&s, &ana, &seen);
+    s.proxy
+        .publish(s.preview.clone(), route(target, Visibility::Room));
+    ends(c);
+    assert_eq!(
+        s.proxy.published(&s.preview.workspace),
+        std::slice::from_ref(&s.preview)
+    );
+    let c = websocket(&s, &ana, &seen);
+    drop(s.proxy);
+    ends(c);
+}
+
+/// SPEC-0387 behaviour 21: what a visitor is told when there is no connection, never an address.
+#[test]
+fn a_port_without_a_connection_says_only_its_number() {
+    let gone = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let s = setup(gone, Visibility::Public);
+    let answer = get(&s, None, "");
+    assert!(answer.starts_with("HTTP/1.1 502 "), "{answer}");
+    assert!(answer.ends_with("The application on port 3000 does not answer."));
+    let busy = Route {
+        dial: Arc::new(|| Err(NoWire::Busy)),
+        ..route(gone, Visibility::Public)
+    };
+    s.proxy.publish(s.preview.clone(), busy);
+    assert!(get(&s, None, "").starts_with("HTTP/1.1 503 "));
+
+    // An application that says something else than HTTP.
+    let (target, _seen) = app("SSH-2.0-x\r\n\r\n", false);
+    s.proxy
+        .publish(s.preview.clone(), route(target, Visibility::Public));
+    let answer = get(&s, None, "");
+    assert!(answer.starts_with("HTTP/1.1 502 "), "{answer}");
+    assert!(answer.ends_with("The application on port 3000 gave no valid answer."));
 }

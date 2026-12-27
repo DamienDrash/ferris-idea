@@ -15,6 +15,26 @@ pub struct StoreCandidate {
     pub detail: String,
 }
 
+impl StoreCandidate {
+    /// The text that goes into the console: a name that cannot stand there as it is gets quotes
+    /// (behaviour 14). `None` for a name that no text of the console can stand for.
+    pub fn insert(&self) -> Option<String> {
+        let l = &self.label;
+        let ident = |c: char| c.is_alphanumeric() || matches!(c, '_' | '$');
+        let plain =
+            !l.is_empty() && l.chars().all(ident) && !l.starts_with(|c: char| c.is_ascii_digit());
+        let json = || serde_json::to_string(l).ok();
+        match self.kind {
+            "field" if !plain => json(),
+            "collection" if !plain => Some(format!("getCollection({})", json()?)),
+            // Not UTF-8 when it was read: the text would name another key.
+            "key" if l.contains('\u{fffd}') => None,
+            "key" => Some(crate::redis_cli::argument(l)),
+            _ => Some(l.clone()),
+        }
+    }
+}
+
 /// Collection methods offered after `db.<coll>.`.
 pub const MONGO_METHODS: &[&str] = &[
     "aggregate",
@@ -185,6 +205,51 @@ pub fn complete_mongo(
     (start, filter(&word, fields, "field"))
 }
 
+/// The names [`complete_mongo`] needs from the server at the end of `before`.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum MongoNames {
+    None,
+    Collections,
+    /// The fields of this collection.
+    Fields(String),
+}
+
+pub(crate) fn mongo_names(before: &str) -> MongoNames {
+    let word_at = before
+        .rfind(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '$' | '.')))
+        .map_or(0, |i| {
+            i + before[i..].chars().next().map_or(1, char::len_utf8)
+        });
+    let (head, word) = before.split_at(word_at);
+    if !head.contains('(')
+        && let Some(rest) = word.strip_prefix("db.")
+    {
+        return if rest.contains('.') {
+            MongoNames::None
+        } else {
+            MongoNames::Collections
+        };
+    }
+    match call_context(head) {
+        Some((collection, _, _, depth, '{'))
+            if depth > 0 && !word.starts_with('$') && head.trim_end().ends_with(['{', ',']) =>
+        {
+            MongoNames::Fields(collection)
+        }
+        _ => MongoNames::None,
+    }
+}
+
+/// The key prefix [`complete_redis`] asks for at the end of `before`.
+pub(crate) fn redis_key_prefix(before: &str) -> Option<String> {
+    let mut asked = None;
+    complete_redis(before, before.chars().count(), &mut |prefix| {
+        asked = Some(prefix.to_owned());
+        Vec::new()
+    });
+    asked
+}
+
 /// (collection, method, argument index, object depth inside the call, innermost open bracket)
 /// for text ending inside `db.<coll>.<method>(`; `None` inside a string.
 fn call_context(before: &str) -> Option<(String, String, usize, usize, char)> {
@@ -294,7 +359,8 @@ pub fn complete_redis(
     let is_key = info.key_at > 0
         && (position == usize::from(info.key_at)
             || (info.all_keys && position >= usize::from(info.key_at)));
-    if !is_key {
+    // Inside quotes the typed characters are not the key's.
+    if !is_key || word.starts_with(['"', '\'']) {
         return (start, Vec::new());
     }
     let mut names = keys(&word);
@@ -328,6 +394,67 @@ mod tests {
             )]
             .into_iter()
             .collect(),
+        }
+    }
+
+    #[test]
+    fn names_are_asked_for_only_where_they_are_offered() {
+        let fields = |c: &str| MongoNames::Fields(c.into());
+        for (text, names) in [
+            ("db.", MongoNames::Collections),
+            ("db.it", MongoNames::Collections),
+            ("db.items.f", MongoNames::None),
+            ("db.items.find({", fields("items")),
+            ("db.items.find({name: 1, pr", fields("items")),
+            ("db.getCollection('a-b').find({", fields("a-b")),
+            ("db.items.find({$", MongoNames::None),
+            ("db.items.find({name: ", MongoNames::None),
+            ("db.items.find({\"na", MongoNames::None),
+            ("", MongoNames::None),
+        ] {
+            assert_eq!(mongo_names(text), names, "{text}");
+        }
+        assert_eq!(redis_key_prefix("GET user:"), Some("user:".into()));
+        assert_eq!(redis_key_prefix("GE"), None);
+        assert_eq!(redis_key_prefix("SET k v"), None);
+        assert_eq!(redis_key_prefix("GET \"us"), None);
+    }
+
+    #[test]
+    fn names_with_special_characters_are_quoted() {
+        let insert = |kind, label: &str| {
+            StoreCandidate {
+                label: label.into(),
+                kind,
+                detail: String::new(),
+            }
+            .insert()
+        };
+        for (kind, label, text) in [
+            ("field", "name", Some("name")),
+            ("field", "dim.w", Some("\"dim.w\"")),
+            ("field", "say \"x\"", Some("\"say \\\"x\\\"\"")),
+            ("field", "a\nb", Some("\"a\\nb\"")),
+            ("collection", "items", Some("items")),
+            ("collection", "a-b", Some("getCollection(\"a-b\")")),
+            ("key", "user:1", Some("user:1")),
+            ("key", "my key", Some("\"my key\"")),
+            ("key", "it's", Some("\"it's\"")),
+            ("key", "a\u{fffd}", None),
+            ("operator", "$eq", Some("$eq")),
+        ] {
+            assert_eq!(insert(kind, label).as_deref(), text, "{kind} {label}");
+        }
+        for key in [
+            "my key",
+            "a\\b",
+            "q\"q",
+            "#x",
+            "tab\tnew\nline",
+            "\u{e4} \u{1}",
+        ] {
+            let line = format!("GET {}", insert("key", key).unwrap());
+            assert_eq!(tokenize(&line).unwrap()[1], key.as_bytes(), "{line}");
         }
     }
 

@@ -29,6 +29,23 @@ use crate::tips::{Tipped, declared};
 use crate::workbench_view::c;
 use ferris_idea_ui::tooltip::Tip;
 
+/// The name of a tab that shows what a paired device started, as text and as a node of its own
+/// (`SPEC-0376` behaviour 9b).
+pub(crate) fn device_tab_name(kind: &str, i: usize, name: &str) -> gpui::AnyElement {
+    use crate::semantics::Annotated;
+    let id = format!("device-{kind}-tab-{i}");
+    div()
+        .id(gpui::SharedString::from(id.clone()))
+        .relative()
+        .semantics(
+            crate::semantics::Semantics::new(crate::semantics::Role::Label)
+                .name(name.to_owned())
+                .test_id(id),
+        )
+        .child(name.to_owned())
+        .into_any_element()
+}
+
 /// How often running consoles take the new output.
 const POLL: Duration = Duration::from_millis(50);
 
@@ -70,6 +87,8 @@ struct Tab {
     name: String,
     /// The configuration it runs.
     config: String,
+    /// The paired device whose run it shows (`SPEC-0376` behaviour 9b), by its fingerprint.
+    device: Option<String>,
     console: Console,
     handle: Option<RunHandle>,
     /// The command line of the last step that started, for Copy Command Line (v6 behaviour 12).
@@ -290,12 +309,18 @@ impl RunView {
     }
 
     fn tab_index(&mut self, name: &str) -> usize {
-        match self.tabs.iter().position(|t| t.name == name) {
+        // A device's tab of the same title is not this configuration's.
+        match self
+            .tabs
+            .iter()
+            .position(|t| t.device.is_none() && t.name == name)
+        {
             Some(i) => i,
             None => {
                 self.tabs.push(Tab {
                     name: name.to_owned(),
                     config: name.to_owned(),
+                    device: None,
                     console: Console::default(),
                     handle: None,
                     command: None,
@@ -368,15 +393,20 @@ impl RunView {
         name: &str,
         cx: &mut Context<Self>,
     ) -> Result<String, String> {
+        let title = self.free_title(name);
+        self.run_in_tab(configs, name, &title, cx)?;
+        Ok(title)
+    }
+
+    /// The title of the tab for a further instance of configuration `name`.
+    pub(crate) fn free_title(&self, name: &str) -> String {
         let busy: Vec<String> = self
             .tabs
             .iter()
             .filter(|t| t.console.running)
             .map(|t| t.name.clone())
             .collect();
-        let title = ferris_idea_core::instance_title(name, &busy);
-        self.run_in_tab(configs, name, &title, cx)?;
-        Ok(title)
+        ferris_idea_core::instance_title(name, &busy)
     }
 
     /// Runs configuration `name` in the tab titled `title`, stopping the run that still goes
@@ -389,16 +419,34 @@ impl RunView {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         let handle = start_run(&self.root, configs, name)?;
+        self.show_run_as(title, name, handle, cx);
+        Ok(())
+    }
+
+    /// Shows the run of configuration `name` behind `handle` in the tab titled `title`.
+    pub(crate) fn show_run_as(
+        &mut self,
+        title: &str,
+        name: &str,
+        handle: RunHandle,
+        cx: &mut Context<Self>,
+    ) {
         self.run_handle(title, handle, cx);
-        if let Some(tab) = self.tabs.iter_mut().find(|t| t.name == title) {
+        if let Some(tab) = self
+            .tabs
+            .iter_mut()
+            .find(|t| t.device.is_none() && t.name == title)
+        {
             tab.config = name.to_owned();
         }
-        Ok(())
     }
 
     /// Rerun of the selected tab (⌘R, the toolbar's Rerun): asks the workbench to run its
     /// configuration again, which stops a run that still goes first (v6 behaviour 12).
     pub fn rerun_selected(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.says_device_run(cx) {
+            return true;
+        }
         match self.selected_name() {
             Some(name) => {
                 cx.emit(RunViewEvent::Rerun(name));
@@ -406,6 +454,57 @@ impl RunView {
             }
             None => false,
         }
+    }
+
+    /// Whether the selected tab shows a device's run, which has no configuration to run or open
+    /// here; the status line says so then.
+    fn says_device_run(&self, cx: &mut Context<Self>) -> bool {
+        let Some(tab) = self.tabs.get(self.selected).filter(|t| t.device.is_some()) else {
+            return false;
+        };
+        cx.emit(RunViewEvent::Status(format!(
+            "{} was started by a paired device; choose the configuration to run it here",
+            tab.name
+        )));
+        true
+    }
+
+    /// Shows a run of the paired device `device` (its fingerprint) under `title` (`SPEC-0376`
+    /// behaviour 9b): in the ended tab of the same run of that device, else in a tab of its own, so
+    /// it never takes the tab of another run. The tab in front stays there if `keep_front` and its
+    /// run goes on.
+    pub fn show_device_run(
+        &mut self,
+        title: &str,
+        device: &str,
+        handle: RunHandle,
+        keep_front: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let keep_front = keep_front && self.running();
+        let ended = self.tabs.iter().position(|t| {
+            t.device.as_deref() == Some(device) && t.config == title && !t.console.running
+        });
+        let i = ended.unwrap_or_else(|| {
+            let names: Vec<String> = self.tabs.iter().map(|t| t.name.clone()).collect();
+            self.tabs.push(Tab {
+                name: ferris_idea_core::instance_title(title, &names),
+                config: title.to_owned(),
+                device: Some(device.to_owned()),
+                console: Console::default(),
+                handle: None,
+                command: None,
+                tests: None,
+            });
+            self.tabs.len() - 1
+        });
+        self.tabs[i].console = Console::starting();
+        self.tabs[i].handle = Some(handle);
+        if !keep_front {
+            self.selected = i;
+        }
+        self.poll(cx);
+        cx.notify();
     }
 
     /// Clear: empties the selected tab's console, the run goes on (v6 behaviour 12).
@@ -531,6 +630,7 @@ impl RunView {
         self.menu_open = None;
         if i == 0 {
             self.copy_command_line(cx);
+        } else if self.says_device_run(cx) {
         } else if let Some(name) = self.selected_name() {
             cx.emit(RunViewEvent::OpenConfiguration(name));
         }
@@ -551,6 +651,8 @@ impl RunView {
         let tabs = self
             .tabs
             .iter()
+            // What a device runs is not for agents, another device's among them.
+            .filter(|t| t.device.is_none())
             .map(|t| ferris_idea_ai::live::RunTab {
                 name: t.name.clone(),
                 running: t.console.running,
@@ -955,7 +1057,7 @@ impl Render for RunView {
                         .collect::<Vec<_>>()
                 }),
             )
-            .track_scroll(self.scroll.clone())
+            .track_scroll(&self.scroll)
             .font(mono)
             .text_size(px(crate::fonts::EDITOR_FONT_SIZE))
             .flex_1()
@@ -1000,7 +1102,7 @@ impl Render for RunView {
             gpui::deferred(
                 gpui::anchored()
                     .position(at)
-                    .anchor(gpui::Corner::TopRight)
+                    .anchor(gpui::Anchor::TopRight)
                     .snap_to_window_with_margin(px(4.))
                     .child(frame),
             )
@@ -1076,7 +1178,10 @@ impl RunView {
                     } else {
                         "toolwindows/run"
                     }))
-                    .child(t.name.clone())
+                    .child(match t.device {
+                        Some(_) => device_tab_name("run", i, &t.name),
+                        None => t.name.clone().into_any_element(),
+                    })
                     .child(
                         div()
                             .id(("run-tab-close", i))
@@ -2144,5 +2249,53 @@ mod tests {
         use gpui::{point, px};
         let at = super::more_menu_anchor(point(px(700.), px(420.)));
         assert_eq!(at, point(px(708.), px(432.)));
+    }
+
+    /// SPEC-0376 AK-12: a device's run never takes a running tab or one of the person's, an ended
+    /// one of the same device is taken again, and agents do not get its output.
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn a_devices_run_has_its_own_tab(cx: &mut gpui::TestAppContext) {
+        use gpui::AppContext as _;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let root = std::env::temp_dir().join(format!("devtab-{}", std::process::id()));
+        let view = cx.new(|cx| super::RunView::new(&root, cx));
+        let run = || {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let stop = Arc::new(AtomicBool::new(false));
+            let handle = ferris_idea_core::RunHandle::from_parts(stop.clone(), rx);
+            (tx, stop, handle)
+        };
+        let title = "app (pad)";
+        let (own_tx, own_stop, own) = run();
+        let (first_tx, first_stop, first) = run();
+        let (_second_tx, _, second) = run();
+        view.update(cx, |v, cx| {
+            v.run_handle(title, own, cx);
+            v.show_device_run(title, "aa", first, true, cx);
+            v.show_device_run(title, "aa", second, true, cx);
+            assert_eq!(v.selected_title().as_deref(), Some(title));
+        });
+        let names =
+            |v: &super::RunView| -> Vec<String> { v.tabs.iter().map(|t| t.name.clone()).collect() };
+        let all = ["app (pad)", "app (pad) (2)", "app (pad) (3)"];
+        view.read_with(cx, |v, _| assert_eq!(names(v), all));
+        assert!(!own_stop.load(Ordering::SeqCst) && !first_stop.load(Ordering::SeqCst));
+        drop((own_tx, first_tx));
+        cx.executor().advance_clock(super::POLL * 2);
+        cx.run_until_parked();
+        let (_tx, _, again) = run();
+        let (_tx2, _, other) = run();
+        view.update(cx, |v, cx| {
+            v.show_device_run(title, "aa", again, true, cx);
+            assert_eq!(names(v), all, "the ended tab is taken");
+            assert_eq!(v.selected_title().as_deref(), Some("app (pad) (2)"));
+            v.show_device_run(title, "bb", other, true, cx);
+            assert_eq!(v.tabs.len(), 4, "another device of the same name");
+            v.publish(true);
+        });
+        let told = ferris_idea_ai::live::Live::global().runs(&root);
+        assert_eq!(told.len(), 1, "agents get the person's run only");
     }
 }

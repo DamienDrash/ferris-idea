@@ -74,6 +74,7 @@ impl SettingsView {
             }
             ClaudeBackend::ApiKey => {
                 self.claude_confirming = true;
+                self.claude_answer_plan = false;
                 cx.notify();
             }
         }
@@ -88,6 +89,30 @@ impl SettingsView {
         } else {
             cx.notify();
         }
+    }
+
+    /// Whether the keys answer the first switch's question: it is shown and its row is selected.
+    fn claude_question_has_keys(&self) -> bool {
+        self.claude_confirming
+            && self.page == crate::settings_model::Page::Ai
+            && self.selected == 7
+            && self.key_zone() == super::key_zones::KeyZone::Page
+    }
+
+    /// The question by keyboard alone (behaviour 1): Keep the API key has the keys first, so a
+    /// repeated Enter changes nothing. `false`: the key is not the question's.
+    pub(super) fn claude_question_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        if !self.claude_question_has_keys() {
+            return false;
+        }
+        match key {
+            "left" => self.claude_answer_plan = true,
+            "right" => self.claude_answer_plan = false,
+            "enter" | "space" => self.confirm_claude_plan(self.claude_answer_plan, cx),
+            "escape" => self.confirm_claude_plan(false, cx),
+            _ => return false,
+        }
+        true
     }
 
     fn set_claude_backend(&mut self, backend: ClaudeBackend, cx: &mut Context<Self>) {
@@ -246,15 +271,18 @@ impl SettingsView {
                 .gap_2()
                 .px_2()
                 .rounded(px(4.))
-                .when(selected, |d| {
-                    d.bg(c(p.tree_selection_inactive)).child(self.row_in_view())
-                })
+                .when(selected, |d| d.child(self.row_in_view()))
                 .relative()
                 .semantics(
                     Semantics::new(Role::ListItem)
                         .name("Claude")
                         .value(value)
                         .test_id("settings-ai-7")
+                        .announced(
+                            selected
+                                && self.key_zone() == super::key_zones::KeyZone::Page
+                                && !self.claude_question_has_keys(),
+                        )
                         .action(AxAction::Click)
                         .effects(&[Effect::Trust]),
                 )
@@ -285,18 +313,30 @@ impl SettingsView {
         let line = |id: String, text: String, warn: bool| {
             div()
                 .text_xs()
-                .text_color(c(if warn { p.ui_muted } else { p.ui_dim }))
+                .text_color(c(if warn { p.ui_text } else { p.ui_muted }))
                 .relative()
                 .semantics(Semantics::new(Role::Label).name(text.clone()).test_id(id))
                 .child(text)
         };
+        // The answer of the question that has the keys.
+        let answer = self
+            .claude_question_has_keys()
+            .then_some(if self.claude_answer_plan {
+                "settings-ai-claude-confirm-plan"
+            } else {
+                "settings-ai-claude-confirm-keep"
+            });
         let button = |id: &'static str, label: &'static str, effect: Effect| {
             crate::metrics::button(id, label, false)
                 .relative()
+                .when(answer == Some(id), |d| {
+                    d.child(super::key_zones::focus_outline())
+                })
                 .semantics(
                     Semantics::new(Role::Button)
                         .name(label)
                         .test_id(id)
+                        .announced(answer == Some(id))
                         .action(AxAction::Click)
                         .effects(&[effect]),
                 )
@@ -379,7 +419,7 @@ impl SettingsView {
                             div()
                                 .text_color(c(match l.state {
                                     setup::LineState::Needs => p.ui_muted,
-                                    _ => p.ui_dim,
+                                    _ => p.ui_muted,
                                 }))
                                 .relative()
                                 .semantics(

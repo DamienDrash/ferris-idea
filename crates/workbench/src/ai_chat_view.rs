@@ -14,7 +14,7 @@
 //! are gone. r1b: chats and agent sessions are drawn by one conversation component
 //! (`conversation`, `transcript`): transcript, status line with Stop, composer.
 
-use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
+use crate::semantics::{Annotated, AxAction, EDITING, Effect, KeyDoes, Role, Semantics};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::PathBuf;
@@ -36,17 +36,21 @@ use crate::terminal_view::TerminalView;
 use crate::tips::Tipped;
 use crate::workbench_view::c;
 
+mod agent_markdown;
 mod conversation;
 mod dock;
 mod failure;
 mod keyboard_approval;
+mod menu_keys;
 mod needs_you;
 mod queue;
 mod sessions;
 mod transcript;
 mod turns;
+mod usage;
 pub use conversation::AI_STOP;
 pub use keyboard_approval::platform_note as keyboard_platform_note;
+pub(crate) use keyboard_approval::{NOT_FROM_KEYBOARD, SETTLE as KEY_SETTLE};
 pub use needs_you::{AI_NEXT_NEEDS_YOU, AI_PREVIOUS_NEEDS_YOU, needs_you_words};
 use sessions::{Conversation, Held, Popup};
 
@@ -314,9 +318,18 @@ pub struct AiChatView {
     filter: String,
     cursor: usize,
     popup_focus: FocusHandle,
+    /// The rows of the message field with its long lines wrapped.
+    field_rows: usize,
+    /// The stops of the header's buttons and of the open list.
+    menu: menu_keys::MenuKeys,
     /// The transcript follows the newest entry (`SPEC-0363` behaviour 44); the person scrolled
     /// since the last frame; the shown session and the size of its content when last drawn.
     follow: bool,
+    /// The focus on the transcript's rows that open, those rows as last drawn (entry, and whether
+    /// it is a full text) and the one the keys are on (`SPEC-0363` v1.9 behaviour 69).
+    rows_focus: FocusHandle,
+    rows: Vec<(u64, bool)>,
+    row_at: Option<u64>,
     wheel: bool,
     content: (String, usize, usize),
     /// The entry seq of each drawn transcript row, in order (keeps the reader's place).
@@ -342,13 +355,13 @@ pub struct AiChatView {
 
 impl EventEmitter<AiChatEvent> for AiChatView {}
 
-/// The most lines the question field grows to before it scrolls.
+/// The most rows the message field grows to before it scrolls.
 const FIELD_LINES: usize = 8;
 
 impl AiChatView {
     /// An empty conversation of the workspace at `root`.
     pub fn new(root: PathBuf, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(EditorView::field);
+        let input = cx.new(EditorView::message_field);
         // Use AI features switched off stops an answer that is arriving (`SPEC-0138` v9
         // behaviour 1); the off panel follows from the settings.
         cx.observe_global::<crate::appearance::CurrentIdeSettings>(|this: &mut Self, cx| {
@@ -429,7 +442,12 @@ impl AiChatView {
             filter: String::new(),
             cursor: 0,
             popup_focus: cx.focus_handle(),
+            field_rows: 1,
+            menu: menu_keys::MenuKeys::new(cx),
             follow: true,
+            rows_focus: cx.focus_handle(),
+            rows: Vec::new(),
+            row_at: None,
             wheel: false,
             content: Default::default(),
             keys: Vec::new(),
@@ -479,6 +497,12 @@ impl AiChatView {
     /// The focus handle around the whole view: the input, the messages and the buttons.
     pub fn scope(&self) -> FocusHandle {
         self.focus.clone()
+    }
+
+    /// The first char in view of the message field and the caret's row within the view, `None` while
+    /// that row is not in view (tests).
+    pub fn message_view(&self, cx: &gpui::App) -> Option<(usize, usize)> {
+        self.input.read(cx).wrapped_view()
     }
 
     /// Focus handle of the question field.
@@ -577,6 +601,7 @@ impl AiChatView {
     pub fn show_commits(&mut self, commits: Vec<(String, String)>, cx: &mut Context<Self>) {
         self.commits = Some(commits);
         self.adding = true;
+        self.commits_listed();
         cx.notify();
     }
 
@@ -1079,11 +1104,33 @@ impl AiChatView {
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         // The open popup takes the keys first (`SPEC-0363` behaviour 13).
-        if self.popup_key(event, window, cx) {
+        if self.menu_key(event, window, cx) || self.popup_key(event, window, cx) {
             cx.stop_propagation();
             return;
         }
-        if self.dock_key(event, window, cx) || self.queue_key(event, window, cx) {
+        // The Claude Agent's configuration question (`SPEC-0368` behaviour 23): answered, the keys
+        // go on in the composer.
+        if let Some(agents) = self.agents.clone() {
+            let (taken, answered) =
+                agents.update(cx, |a, cx| a.claude_question_key(event, window, cx));
+            if answered {
+                let field = self.focus(cx);
+                window.focus(&field, cx);
+            }
+            let card = self.shown == sessions::CLAUDE_START;
+            if taken
+                || agents.update(cx, |a, cx| {
+                    card && a.card_key(event, window, cx) || a.picker_key(event, window, cx)
+                })
+            {
+                cx.stop_propagation();
+                return;
+            }
+        }
+        if self.rows_key(event, window, cx)
+            || self.dock_key(event, window, cx)
+            || self.queue_key(event, window, cx)
+        {
             cx.stop_propagation();
             return;
         }
@@ -1095,7 +1142,7 @@ impl AiChatView {
             return;
         }
         // New chat (`SPEC-0363` behaviour 3).
-        if k.key == "n" && k.modifiers.secondary() && !k.modifiers.shift && !k.modifiers.alt {
+        if k.key == "n" && k.modifiers.secondary(cx) && !k.modifiers.shift && !k.modifiers.alt {
             self.new_chat(cx);
             cx.stop_propagation();
             return;
@@ -1104,11 +1151,25 @@ impl AiChatView {
         // behaviour 46).
         if self.shown != self.chat_id
             && k.key == "d"
-            && k.modifiers.secondary()
+            && k.modifiers.secondary(cx)
             && !k.modifiers.shift
             && !k.modifiers.alt
             && self.review_newest_turn(cx)
         {
+            cx.stop_propagation();
+            return;
+        }
+        // ⇧Enter is a line break where the caret stands (behaviour 48a).
+        if k.key == "enter"
+            && k.modifiers.shift
+            && !(k.modifiers.alt || k.modifiers.control || k.modifiers.platform)
+            && self.input.read(cx).focus().is_focused(window)
+            && !self.input.read(cx).is_composing()
+        {
+            self.input.update(cx, |f, cx| {
+                f.run_action("EditorEnter", cx);
+                cx.notify();
+            });
             cx.stop_propagation();
             return;
         }
@@ -1298,7 +1359,7 @@ impl AiChatView {
             .entry(n)
             .or_insert_with(|| (gpui::ScrollHandle::new(), 0.))
             .clone();
-        let max = f32::from(scroll.max_offset().width);
+        let max = f32::from(scroll.max_offset().x);
         if (max - drawn).abs() > 0.5 {
             if let Some(entry) = self.code_scroll.get_mut(&n) {
                 entry.1 = max;
@@ -1845,13 +1906,13 @@ impl AiChatView {
             .child(self.header_actions(cx))
     }
 
-    /// The message field of the composer, growing to [`FIELD_LINES`] lines, with `placeholder`
+    /// The message field of the composer, growing to [`FIELD_LINES`] rows, with `placeholder`
     /// while empty.
     fn field(&self, name: &str, placeholder: impl Into<String>, cx: &mut Context<Self>) -> Div {
         let placeholder: String = placeholder.into();
         let p = Palette::current();
         let question = self.question(cx);
-        let lines = question.split('\n').count().clamp(1, FIELD_LINES);
+        let lines = self.field_rows.clamp(1, FIELD_LINES);
         div()
             .w_full()
             .h(px(lines as f32 * crate::fonts::editor_line_height() + 6.))
@@ -1864,7 +1925,10 @@ impl AiChatView {
                     .description(placeholder.clone())
                     .test_id("ai-question")
                     .action(AxAction::Click)
-                    .effects(&[Effect::None]),
+                    .effects(&[Effect::None])
+                    // Enter sends, as the button does (SPEC-0319 behaviour 56f).
+                    .takes(EDITING, KeyDoes::Effects(vec![Effect::None]))
+                    .takes(&["enter"], KeyDoes::Effects(vec![Effect::Http])),
             )
             .child(self.input.clone())
             .when(question.trim().is_empty(), |d| {
@@ -1901,6 +1965,8 @@ impl AiChatView {
                     .justify_center()
                     .border_1()
                     .border_color(c(p.separator))
+                    .track_focus(&self.menu.attach)
+                    .focus(|b| b.border_color(c(p.ui_text)))
                     .when(self.adding, |d| d.bg(c(p.tree_hover)))
                     .relative()
                     .semantics(
@@ -1915,10 +1981,9 @@ impl AiChatView {
                         "ai-add-tip",
                         ferris_idea_ui::tooltip::Tip::plain("Attach context"),
                     )
-                    .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                        this.adding = !this.adding;
-                        cx.notify();
-                    })),
+                    .on_click(
+                        cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.toggle_adding(cx)),
+                    ),
             )
             .when_some(offered, |d, label| {
                 d.child(
@@ -2019,7 +2084,7 @@ impl AiChatView {
             return list.children(commits.iter().enumerate().map(|(i, (hash, subject))| {
                 let hash = hash.clone();
                 let name = format!("{hash} {subject}");
-                div()
+                let row = div()
                     .id(("ai-add-commit", i))
                     .px_2()
                     .py(px(3.))
@@ -2041,17 +2106,18 @@ impl AiChatView {
                             .text_color(c(p.ui_dim))
                             .child(hash.clone()),
                     )
-                    .child(div().min_w_0().truncate().child(subject.clone()))
-                    .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                    .child(div().min_w_0().truncate().child(subject.clone()));
+                self.attach_row(format!("ai-add-commit-{i}"), row)
+                    .on_choose(cx, move |this, _, cx| {
                         this.adding = false;
                         this.commits = None;
                         cx.emit(AiChatEvent::AttachCommit(hash.clone()));
                         cx.notify();
-                    }))
+                    })
             }));
         }
         list.children(AttachKind::ALL.into_iter().map(|kind| {
-            div()
+            let row = div()
                 .id(gpui::ElementId::Name(
                     format!("ai-add-{}", kind.id()).into(),
                 ))
@@ -2067,13 +2133,23 @@ impl AiChatView {
                         .action(AxAction::Click)
                         .effects(&[Effect::None]),
                 )
-                .child(kind.label())
-                .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                .child(kind.label());
+            self.attach_row(format!("ai-add-{}", kind.id()), row)
+                .on_choose(cx, move |this, _, cx| {
                     this.adding = false;
                     cx.emit(AiChatEvent::Attach(kind));
                     cx.notify();
-                }))
+                })
         }))
+    }
+
+    fn attach_row(&self, id: String, row: Stateful<Div>) -> menu_keys::MenuRow<'_> {
+        menu_keys::MenuRow {
+            view: self,
+            id,
+            row,
+            person: false,
+        }
     }
 }
 
@@ -2273,9 +2349,24 @@ impl Render for AiChatView {
         // An agent session or the Claude Code start card in the same frame as a chat
         // (`SPEC-0363` behaviour 1): transcript, what it needs of the person, status line,
         // composer.
+        self.menu.begin();
+        self.field_rows = self.input.update(cx, |f, _| f.wrapped_rows(window));
+        let popup = self.popup_layer(cx);
         if self.shown != self.chat_id {
+            self.menu.settle(window, cx);
+            // A confined terminal just started is shown without a message field: the window itself
+            // has the keys then (behaviour 69).
+            let home = self.home(cx);
+            let confined = self
+                .agents
+                .as_ref()
+                .is_some_and(|a| a.read(cx).confined_screen(&self.shown).is_some());
+            if confined && self.input.read(cx).focus().is_focused(window) {
+                window.focus(&home, cx);
+            }
             let (items, agents, composer) = self.agent_parts(cx);
             let dock = self.dock(window, cx);
+            let usage = self.usage_lines(cx);
             let status = self.status_line(cx);
             let queued = self.queue_list(cx);
             return div()
@@ -2288,11 +2379,13 @@ impl Render for AiChatView {
                 .flex()
                 .flex_col()
                 .child(self.header(cx))
-                .children(self.popup_layer(cx))
+                .children(popup)
                 .children(self.needs_you_banner(cx))
                 .child(self.transcript(items, cx))
                 .children(agents)
+                .children(self.plan_limit_line(cx))
                 .children(dock)
+                .children(usage)
                 .children(status)
                 .children(queued)
                 .child(composer)
@@ -2484,6 +2577,8 @@ impl Render for AiChatView {
             }
         }
         let busy = self.busy;
+        let add_list = self.adding.then(|| self.add_list(cx));
+        self.menu.settle(window, cx);
         let queues = self.queues_now();
         let send = if queues { "Queue" } else { "Send" };
         div()
@@ -2496,14 +2591,15 @@ impl Render for AiChatView {
             .flex()
             .flex_col()
             .child(self.header(cx))
-            .children(self.popup_layer(cx))
+            .children(popup)
             .children(self.needs_you_banner(cx))
             // A Claude plan session waiting for its configuration question (SPEC-0368 b. 23).
             .children(
                 self.agents
                     .clone()
-                    .and_then(|a| a.update(cx, |a, cx| a.claude_question_card(cx))),
+                    .and_then(|a| a.update(cx, |a, cx| a.claude_question_card(window, cx))),
             )
+            .children(self.plan_limit_line(cx))
             .child(
                 div()
                     .flex()
@@ -2620,7 +2716,7 @@ impl Render for AiChatView {
                         )),
                 )
             })
-            .when(self.adding, |d| d.child(div().px_2().pb_1().child(self.add_list(cx))))
+            .children(add_list.map(|list| div().px_2().pb_1().child(list)))
             // The status line while an answer streams, with Stop (`SPEC-0363` behaviour 22).
             .children(self.status_line(cx))
             // The prompt queue (`SPEC-0363` behaviour 50).

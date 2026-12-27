@@ -76,6 +76,8 @@ pub struct TerminalView {
     history: Vec<String>,
     /// Add the shell integration (`SPEC-0206` behaviour 5); off for SSH logins.
     integration: bool,
+    /// The keys of tool windows and searches are the IDE's (`SPEC-0062` v4 behaviour 8).
+    ide_keys: bool,
     /// The program ended and the view asked to be closed.
     ended: bool,
     /// How a program that keeps its output ended (an SSH login, a container's shell; hand test
@@ -99,6 +101,8 @@ pub struct TerminalView {
     link_note: Option<std::sync::Arc<dyn Fn() -> Option<String> + Send + Sync>>,
     /// Close the tab when the linked program exits, as a local shell's tab closes.
     close_on_exit: bool,
+    /// A paired device's terminal, only watched here (`SPEC-0376` behaviour 9b).
+    watched: bool,
     /// Input typed before the program started (it starts when the view is first drawn): a
     /// command Ferris IDEA types into a new tab, such as a sign-in (`SPEC-0160` behaviour 1) or
     /// Insert into Terminal (`SPEC-0313` behaviour 8), goes to the program once it runs.
@@ -145,6 +149,17 @@ struct TerminalSearch {
     _watch: gpui::Subscription,
 }
 
+/// The command of a terminal with this shell setting on this system (`SPEC-0129` v11 behaviour 6).
+pub(crate) fn default_command(setting: Option<String>) -> Vec<String> {
+    let env = |name: &str| std::env::var_os(name);
+    ferris_idea_core::host_shell::window_command(
+        setting.as_deref(),
+        cfg!(windows),
+        &env,
+        &std::path::Path::is_file,
+    )
+}
+
 /// The shell program and variables for the user's shells set with [`set_local_shell`].
 type LocalShell = (Option<String>, Vec<(String, String)>);
 static LOCAL_SHELL: std::sync::OnceLock<LocalShell> = std::sync::OnceLock::new();
@@ -172,6 +187,8 @@ fn editor_font() -> Font {
 impl TerminalView {
     /// A terminal that starts the user's shell in `cwd` when first drawn.
     pub fn new(cwd: PathBuf, cx: &mut Context<Self>) -> Self {
+        // `cmd.exe` refuses a folder with the prefix `\\?\` (`SPEC-0207` v2 behaviour 3b).
+        let cwd = ferris_idea_core::verbatim::simplified(&cwd);
         // Redraw when the program wrote something (behaviour 1); output arrives on a reader thread.
         cx.spawn(async move |this, cx| {
             loop {
@@ -222,12 +239,12 @@ impl TerminalView {
             cwd,
             shell_dir: Default::default(),
             // The shell chosen in Settings › Terminal, else `$SHELL` (SPEC-0129 behaviour 6).
-            command: crate::appearance::ide_settings(cx)
-                .terminal
-                .shell
-                .or_else(|| LOCAL_SHELL.get().and_then(|(p, _)| p.clone()))
-                .map(|s| vec![s])
-                .unwrap_or_default(),
+            command: default_command(
+                crate::appearance::ide_settings(cx)
+                    .terminal
+                    .shell
+                    .or_else(|| LOCAL_SHELL.get().and_then(|(p, _)| p.clone())),
+            ),
             focus: cx.focus_handle(),
             size: (0, 0),
             seen: 0,
@@ -242,6 +259,7 @@ impl TerminalView {
             hover_link: None,
             history: Vec::new(),
             integration: true,
+            ide_keys: !cfg!(target_os = "macos"),
             ended: false,
             exit_note: None,
             search: None,
@@ -252,6 +270,7 @@ impl TerminalView {
             opener: None,
             link_note: None,
             close_on_exit: false,
+            watched: false,
             pending: Vec::new(),
             held: Vec::new(),
             private: None,
@@ -280,6 +299,26 @@ impl TerminalView {
             close_on_exit: true,
             ..Self::new(cwd, cx)
         }
+    }
+
+    /// A paired device's terminal behind a link (`SPEC-0376` behaviour 9b): it stays with its
+    /// output when it ended, and no reader of the terminals gets it.
+    pub fn watched(
+        cwd: PathBuf,
+        opener: LinkOpener,
+        note: std::sync::Arc<dyn Fn() -> Option<String> + Send + Sync>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self {
+            close_on_exit: false,
+            watched: true,
+            ..Self::linked(cwd, opener, note, cx)
+        }
+    }
+
+    /// Whether this is a paired device's terminal.
+    pub fn is_watched(&self) -> bool {
+        self.watched
     }
 
     /// The link's state for the tab name ("Reconnecting"), for a linked terminal.
@@ -363,6 +402,9 @@ impl TerminalView {
     }
 
     fn register(&self) {
+        if self.watched {
+            return;
+        }
         let (Some(session), Some((root, name))) = (&self.session, self.label.borrow().clone())
         else {
             return;
@@ -498,7 +540,7 @@ impl TerminalView {
         field.update(cx, |f, cx| {
             f.set_text_selected(&query, cx);
         });
-        window.focus(&field.read(cx).focus());
+        window.focus(&field.read(cx).focus(), cx);
         self.refresh_search(cx);
         self.show_current_match();
         cx.notify();
@@ -510,7 +552,7 @@ impl TerminalView {
             self.last_query = s.field.read(cx).state.buffer.text();
         }
         self.scroll_offset = 0;
-        window.focus(&self.focus);
+        window.focus(&self.focus, cx);
         cx.notify();
     }
 
@@ -698,6 +740,26 @@ impl TerminalView {
     pub fn shown_text(&self) -> String {
         let first = self.first_line();
         self.lines_text(first, None)
+    }
+
+    /// Whether the rows shown hold something `SPEC-0313` masks. The screen keeps no mark of where it
+    /// wrapped a line, so rows filled to the last column are read a second time joined to the next.
+    fn shows_a_secret(&self) -> bool {
+        let shown = self.shown_text();
+        let columns = self
+            .session
+            .as_ref()
+            .map_or(0, |s| s.with_terminal(|t| t.screen.size().1));
+        let mut joined = String::new();
+        for row in shown.lines() {
+            joined.push_str(row);
+            if row.chars().count() < columns {
+                joined.push('\n');
+            }
+        }
+        [shown, joined]
+            .iter()
+            .any(|t| ferris_idea_ai::context::mask_secrets(t).1 > 0)
     }
 
     /// The whole history and screen as text, independent of how many rows the window shows (for
@@ -1001,6 +1063,11 @@ impl TerminalView {
         self.held.push(value);
     }
 
+    /// Gives the IDE its keys as on Linux and Windows, or not as on macOS (for tests).
+    pub fn set_ide_keys(&mut self, on: bool) {
+        self.ide_keys = on;
+    }
+
     /// Sends `text` to the program as if typed (for tests).
     pub fn send_text(&mut self, text: &str) {
         self.type_bytes(text.as_bytes());
@@ -1051,6 +1118,17 @@ impl TerminalView {
         // Find, prompts, splits (SPEC-0206 behaviours 1 and 4, SPEC-0205 behaviour 3): ⌘ on
         // macOS, Ctrl+Shift (Ctrl+Alt to move between shells) elsewhere.
         let mac = cfg!(target_os = "macos");
+        // What opens or leaves a tool window or a search is the IDE's (SPEC-0062 v4 behaviour 8).
+        let equivalents = cx.keyboard_mapper().get_key_equivalents();
+        if self.ide_keys
+            && crate::terminal_ide_keys::takes(
+                &event.keystroke,
+                equivalents,
+                &crate::keymaps::current(),
+            )
+        {
+            return;
+        }
         let cmd = if mac {
             m.platform && !m.control
         } else {
@@ -1179,7 +1257,8 @@ impl TerminalView {
                         .integration
                         .then(ferris_idea_terminal::integration::default_dir),
                 };
-                match Session::spawn_with(&self.command, &self.cwd, rows, cols, &options) {
+                let cwd = ferris_idea_core::program_path::Rules::here().working_folder(&self.cwd);
+                match Session::spawn_with(&self.command, &cwd, rows, cols, &options) {
                     Ok(s) => {
                         self.session = Some(s);
                         self.register();
@@ -1607,6 +1686,10 @@ impl Render for TerminalView {
                     s.name("Terminal (private)")
                         .secret()
                         .reserved(crate::semantics::Reserved::Secret)
+                } else if crate::semantics::active() && self.shows_a_secret() {
+                    // A token on the screen leaves in no screenshot (`SPEC-0319` behaviour 33).
+                    s.name("Terminal")
+                        .text_class(crate::semantics::TextClass::TerminalSecret)
                 } else {
                     s.name("Terminal")
                 }
@@ -1615,7 +1698,7 @@ impl Render for TerminalView {
             .on_key_down(cx.listener(Self::on_key_down))
             .when(self.hover_link.is_some(), |d| d.cursor_pointer())
             .on_any_mouse_down(cx.listener(|this, e: &gpui::MouseDownEvent, window, cx| {
-                window.focus(&this.focus);
+                window.focus(&this.focus, cx);
                 // ⌘-click (Ctrl+click elsewhere) opens a link (SPEC-0153 behaviour 3).
                 let open = if cfg!(target_os = "macos") {
                     e.modifiers.platform
@@ -1703,7 +1786,7 @@ impl Render for TerminalView {
                     }
                 }),
             )
-            .on_scroll_wheel(cx.listener(|this, e: &gpui::ScrollWheelEvent, _, cx| {
+            .on_scroll(cx.listener(|this, e: &gpui::ScrollEvent, _, cx| {
                 this.wheel_rest += f32::from(e.delta.pixel_delta(px(LINE_HEIGHT)).y);
                 let lines = (this.wheel_rest / LINE_HEIGHT).trunc();
                 this.wheel_rest -= lines * LINE_HEIGHT;
@@ -1772,7 +1855,14 @@ impl Render for TerminalView {
                                     selected,
                                 ));
                             }
-                            let _ = row.shaped.paint(row.origin, px(LINE_HEIGHT), window, cx);
+                            let _ = row.shaped.paint(
+                                row.origin,
+                                px(LINE_HEIGHT),
+                                gpui::TextAlign::Left,
+                                None,
+                                window,
+                                cx,
+                            );
                             if let Some((x, w)) = row.cursor {
                                 let b = Bounds::new(
                                     point(row.origin.x + x, row.origin.y),
@@ -1881,8 +1971,59 @@ impl TerminalView {
     }
 }
 
-#[cfg(test)]
+// gpui's test context exists on macOS only.
+#[cfg(all(test, target_os = "macos"))]
 mod tests {
+    /// A program behind a link that printed a token and goes on.
+    struct Prints(std::sync::atomic::AtomicBool);
+
+    impl ferris_idea_terminal::PtyLink for Prints {
+        fn read(&self, wait: std::time::Duration) -> ferris_idea_terminal::LinkRead {
+            if self.0.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                std::thread::sleep(wait.min(std::time::Duration::from_millis(5)));
+                return ferris_idea_terminal::LinkRead::Idle;
+            }
+            ferris_idea_terminal::LinkRead::Data(b"sk-secret-token".to_vec())
+        }
+        fn write(&self, _: &[u8]) {}
+        fn resize(&self, _: u16, _: u16) {}
+        fn close(&self) {}
+    }
+
+    /// SPEC-0368 AK-32: closing a private tab overwrites its screen, also for whoever still
+    /// holds it; another tab's stays.
+    #[gpui::test]
+    fn closing_a_private_tab_wipes_its_screen(cx: &mut gpui::TestAppContext) {
+        use gpui::AppContext as _;
+        for private in [true, false] {
+            let view = cx.new(|cx| super::TerminalView::new(std::env::temp_dir(), cx));
+            let screen = view.update(cx, |v, _| {
+                if private {
+                    v.make_private();
+                }
+                let link = std::sync::Arc::new(Prints(Default::default()));
+                let session = super::Session::over_link(link, 5, 40, &[]);
+                let screen = session.terminal_handle().clone();
+                v.session = Some(session);
+                v.set_label(&std::env::temp_dir(), "Sign-in token");
+                screen
+            });
+            let shown = || {
+                let t = screen.lock().unwrap();
+                t.screen.text().contains("sk-secret-token")
+            };
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while !shown() && std::time::Instant::now() < end {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert!(shown(), "the program printed it");
+            drop(view);
+            cx.update(|_| {});
+            cx.run_until_parked();
+            assert_eq!(shown(), !private, "private: {private}");
+        }
+    }
+
     // Hand test 170: a container's shell that ends says how.
     #[test]
     fn an_ended_program_says_its_exit_code() {

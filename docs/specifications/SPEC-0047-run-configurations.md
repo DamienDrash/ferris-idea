@@ -1,6 +1,8 @@
 # SPEC-0047: Run configurations
 
-- **Version:** 7 · **Date:** 2026-11-19 (v7: `run_configuration` starts the reference IDE's configurations that
+- **Version:** 9 · **Date:** 2026-12-26 (v9: the encoding of a program's output on Windows, behaviour 20, AK-19);
+  2026-12-23 (v8: how a program is found on Windows and the folder it starts in, behaviour 19,
+  AK-18, for M21.1); 2026-11-19 (v7: `run_configuration` starts the reference IDE's configurations that
   SPEC-0049 translates, by name as the window does, and they stay read only for agents, behaviour 18, AK-17; gap RC1
   of OBS-0109, L4 of OBS-0085; no open pull request changed this spec when v7 was written); 2026-11-19 (v6: a configuration may send the requests of a `.http` file with
   Ferris IDEA's HTTP client instead of starting a program, behaviour 17, AK-16; gap O8 of F-084 in OBS-0071; no open
@@ -208,6 +210,36 @@ Start the programs and tests of a project the same way every time, from the IDE 
       place in the run list; `add` of such a name stays allowed for that reason. Nothing under `.idea` and no
       `.ipr` or `.iws` is ever written. [ADR-0008; read only: SPEC-0049 v8; security first: no values of the
       environment in answers]
+19. **v8 – Finding the program, on Windows too:** the check before a start and the start look for the same
+    file. On Unix that is the file of the program's name in the folders of `PATH`, as before. On Windows
+    ([ADR-0036](../adr/0036-windows-support.md) rule 3.4):
+    - a name without an extension Windows starts by itself (`.com`, `.exe`, `.bat`, `.cmd`) gets those
+      extensions in the order of `PATHEXT` (`cargo` → `cargo.exe`, `npm` → `npm.cmd`, `./gradlew` →
+      `gradlew.bat`); the file of just that name is a shell script Windows cannot start and is never taken.
+      Other extensions in `PATHEXT` (`.JS`, `.VBS`) are documents and are left out;
+    - a relative folder in `PATH` and the project folder are not searched;
+    - the program starts in the folder without the prefix `\\?\` of resolved paths, because `cmd.exe` and
+      every batch file would work in the Windows folder instead. A path that needs the prefix (more
+      than 247 characters, a part ending in a dot or a space) keeps it; a network path becomes
+      `\\server\share`;
+    - the program's own path, the paths in its arguments and variables, and the paths a debug adapter gets
+      follow the same rule. After the prefix `/` is a character of a name, so a path put together with it
+      (`\\?\C:\proj/.venv\Scripts\python.exe` from `${workspace}/.venv\Scripts\python.exe`) cannot be
+      opened: its separators become `\`, `.` and `..` are resolved, then the prefix goes. `${workspace}`
+      stands for the folder without the prefix. An argument that does not begin with the prefix is never
+      changed. Git gets the same paths for its folder, its variables and the worktrees of agents
+      (`SPEC-0340` behaviours 27 to 33, `SPEC-0348` behaviour 48), because it cannot make a folder below `//?/C:/…`.
+
+    The lookup of language servers, debug adapters, profilers, Compose and Python tools follows the same
+    rules. [ADR-0036, STD]
+20. **v9 – The encoding of the output:** output is read as UTF-8; bytes that are none become the replacement
+    character `U+FFFD`. On Windows Python writes to a pipe in the system's ANSI code page, so every run there
+    gets `PYTHONIOENCODING=utf-8`, also one that starts Python only later (`pytest`, `uv run`); other programs
+    do not read it. It is not set when the configuration or the environment Ferris IDEA was started with has
+    `PYTHONIOENCODING` or `PYTHONUTF8`. `PYTHONUTF8` itself is never set: it would also change how the program
+    reads and writes files. **Known gap:** letters outside ASCII that another program writes in the ANSI or, as
+    `cmd.exe` does, the OEM code page stay replacement characters. Which of the two a program used cannot be
+    told from the bytes, and asking Windows for the code page needs another `unsafe` call. [ADR-0036, STD]
 
 ## Acceptance criteria
 - **AK-1** Loading and validation: valid file, duplicate name, empty command, unknown and cyclic `before`,
@@ -276,6 +308,16 @@ Start the programs and tests of a project the same way every time, from the IDE 
   without the `run` right it is refused; with the right it compiles and runs the class and its output holds the
   program's line; `run_configuration_edit` refuses `remove` and `update` of it with the source in the message
   and leaves the files as they were.
+- **AK-18** v8 – Finding the program (`program_path::tests`, the rules of Windows on every system): the
+  extensions and their order with, without and with an unusable `PATHEXT`; `npm.cmd` and not `npm`, a wrapper
+  named with its folder, no search in the project or a relative folder; Unix unchanged; the folder without the
+  prefix and the paths that keep it; a path with both separators as program, argument and folder
+  (`verbatim::tests::mixed_separators_become_a_path_for_programs`). On Windows itself: a project's Python
+  environment runs (`python::real_virtual_environment`), an agent's worktree is made, listed and removed
+  (`agent_worktree::tests`).
+- **AK-19** v9 – `run::tests::python_keeps_an_encoding_somebody_chose`: a configuration's own or an inherited
+  `PYTHONIOENCODING` or `PYTHONUTF8`, in any case of letters, is kept. `python::real_virtual_environment`: a
+  Python program's `Grüße` arrives as written (on Windows it fails without behaviour 20).
 
 ## Out of scope
 Running inside the terminal view (SPEC-0038 offers the PTY), debug launches (SPEC-0039), compound

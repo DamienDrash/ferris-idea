@@ -1,7 +1,7 @@
 //! What ends a workspace by itself (SPEC-0386 behaviours 19–23, 28, 54, 69, 74): no real activity,
 //! the longest runtime, a used-up budget, use that cannot be recorded, a start that takes too long.
 
-use super::{Cause, Live, State, Workspaces};
+use super::{Cause, Live, State, Workspaces, agents};
 use crate::{
     activity::{Activity, SuspendReason},
     budget::{BudgetEvent, Meter, Resource, Scope},
@@ -20,13 +20,15 @@ const BUSY_MS: u64 = 1000;
 pub enum Sign {
     /// A forwarded request that is a person's input, with their role; a viewer's never counts.
     Input(Role),
-    /// The engine's figure for the last minute.
+    /// What people's programs used in the last minute.
     Work {
         /// The server itself knows of a run, terminal, debug session or agent.
         known: bool,
-        /// Processor time in milliseconds; `None` when the engine gave none.
+        /// Processor time in milliseconds; `None` when nobody could say.
         cpu_ms: Option<u64>,
     },
+    /// One of its AI agents works: a request of its credential, or processor time (behaviour 67j).
+    Agent,
     /// Reading, a ping, presence, or anything the inner backend says about itself.
     Other,
 }
@@ -40,6 +42,8 @@ pub enum Action {
     Warning(Scope, Resource),
     /// End the programs, remove the container, then call [`Workspaces::gone`].
     Stop(Cause),
+    /// End the AI agent with this id, then call [`Workspaces::agent_gone`] (behaviour 67i).
+    EndAgent(String, Cause),
 }
 
 impl Workspaces {
@@ -50,7 +54,8 @@ impl Workspaces {
             Sign::Work {
                 known: true,
                 cpu_ms: Some(BUSY_MS..),
-            } => Activity::BusyProcess,
+            }
+            | Sign::Agent => Activity::BusyProcess,
             _ => return,
         };
         if let Some((_, Some(live))) = self.projects.get_mut(project) {
@@ -71,6 +76,16 @@ impl Workspaces {
                 // A used-up budget is asked for below, for every workspace and every time.
                 if let BudgetEvent::Warning(scope, resource) = event {
                     out.push((project.clone(), Action::Warning(scope, resource)));
+                }
+            }
+        }
+        for a in &mut self.agents {
+            let Some(meter) = meter.as_deref_mut() else {
+                break;
+            };
+            for event in agents::charged(a, meter, &budgets, now) {
+                if let BudgetEvent::Warning(scope, resource) = event {
+                    out.push((a.project.clone(), Action::Warning(scope, resource)));
                 }
             }
         }
@@ -102,6 +117,20 @@ impl Workspaces {
             } else if *state == State::Running {
                 let notices = live.notices(self.limits.idle_minutes, now);
                 out.extend(notices.into_iter().map(|n| (project.clone(), n)));
+            }
+        }
+        let max = agents::seconds(self.limits.max_hours);
+        for a in &self.agents {
+            let recorded = match meter.as_deref_mut() {
+                None => Err(Cause::Meter),
+                Some(m) => m
+                    .check_start(&budgets, &a.starter, now)
+                    .map_err(Cause::Budget),
+            };
+            let long = now.saturating_sub(a.started) >= max;
+            let due = long.then_some(Cause::Suspend(SuspendReason::MaxRuntime));
+            if let Some(cause) = recorded.err().or(due) {
+                out.push((a.project.clone(), Action::EndAgent(a.id.clone(), cause)));
             }
         }
         out

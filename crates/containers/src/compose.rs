@@ -308,9 +308,7 @@ pub struct ComposeCli {
 }
 
 fn on_path(path_var: Option<&std::ffi::OsStr>, name: &str) -> Option<PathBuf> {
-    std::env::split_paths(path_var?)
-        .map(|d| d.join(name))
-        .find(|p| p.is_file())
+    ferris_idea_core::program_path::find_in(path_var?, name)
 }
 
 impl ComposeCli {
@@ -406,9 +404,8 @@ impl ComposeCli {
         service: Option<&str>,
     ) -> Result<String, String> {
         let args = self.args(project, action, service)?;
-        let mut cmd = Command::new(&self.program);
+        let mut cmd = ferris_idea_core::program_path::command(&self.program, &project.dir);
         cmd.args(&args)
-            .current_dir(&project.dir)
             .env("DOCKER_HOST", host.to_string())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -427,7 +424,8 @@ impl ComposeCli {
                 std::env::join_paths(path).map_err(|e| e.to_string())?,
             );
         }
-        let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+        // A CLI that is being updated ("Text file busy") runs a moment later.
+        let mut child = ferris_idea_core::spawn::spawn(&mut cmd).map_err(|e| e.to_string())?;
         // Both streams line by line in the order they arrive (OBS-0116 D7).
         let (tx, rx) = std::sync::mpsc::channel::<String>();
         let read = |pipe: Option<Box<dyn std::io::Read + Send>>| {

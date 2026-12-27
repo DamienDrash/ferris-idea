@@ -2,7 +2,23 @@
 
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: ferris-idea-serve serve [<folder>] --stdio | --attach <session> | --pair | --wss | --devices | --revoke <fingerprint> | --rights <fingerprint> <list> | --device-log | --access-off; ferris-idea-serve device …; ferris-idea-serve mcp <folder>; ferris-idea-serve selfhost --config <file>; ferris-idea-serve export --config <file> --out <archive>; ferris-idea-serve --deprecations; ferris-idea-serve --version; ferris-idea-serve <command> --help";
+const USAGE: &str = "usage: ferris-idea-serve serve [<folder>] --stdio | --attach <session> | --pair | --wss | --devices | --revoke <fingerprint> | --rights <fingerprint> <list> | --device-log | --access-off; ferris-idea-serve device …; ferris-idea-serve mcp <folder>; ferris-idea-serve selfhost --config <file>; ferris-idea-serve export --config <file> --out <archive>; ferris-idea-serve gateway …; ferris-idea-serve --deprecations; ferris-idea-serve --version; ferris-idea-serve <command> --help";
+
+const GATEWAY: &str = "usage: ferris-idea-serve gateway --within <range> --port <port> [--allow <host:port>]… | --within <range> --port <port> --check | --within <range> --to <address> --connect <port> (selfhost runs it in a container of its own; not for use by hand)";
+
+fn gateway(args: &[String]) -> ExitCode {
+    if args.iter().any(|a| ferris_idea_serve::is_help(a)) {
+        println!("{GATEWAY}");
+        return ExitCode::SUCCESS;
+    }
+    match ferris_idea_netguard::gateway::run(args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
 
 fn main() -> ExitCode {
     // Ferris IDEA's Git credential helper (SPEC-0353 v4 behaviour 12c), run by a Git command that
@@ -21,6 +37,19 @@ fn main() -> ExitCode {
         }
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // The program of a workspace's egress gateway (`SPEC-0387` behaviour 34), alone in a container
+    // that is read-only: it reads no settings and moves none.
+    if let [cmd, rest @ ..] = args.as_slice()
+        && cmd == "gateway"
+    {
+        return gateway(rest);
+    }
+    // The first program of an AI agent in its container (`SPEC-0386` behaviour 67g).
+    if let [cmd, rest @ ..] = args.as_slice()
+        && cmd == "agent-run"
+    {
+        return ferris_idea_containers::devcontainer::agent_run::run(rest);
+    }
     // The settings folder of the product's former name moves once (`SPEC-0356` behaviour 1).
     if let Some(line) = ferris_idea_core::takeover::take_over_user_config().message() {
         eprintln!("{line}");

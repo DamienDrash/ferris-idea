@@ -15,6 +15,7 @@ use std::path::Path;
 use ferris_idea_session::{Backend, Call, ErrorCode, Right, RpcError};
 use serde_json::{Value, json};
 
+use crate::mirror::Editors;
 use crate::{HostOptions, add, text};
 
 /// Runs the host's MCP tools.
@@ -24,6 +25,18 @@ pub trait McpBridge: Send + Sync {
     /// Calls `tool` (a tool name, or a capability id from [`McpBridge::capability`]) with
     /// `arguments` for `root`; `Err` is the tool's refusal or failure.
     fn call(&self, root: &Path, tool: &str, arguments: Value) -> Result<Value, String>;
+    /// [`McpBridge::call_as`] in a workspace whose open documents are its server's: the tool changes
+    /// them through `editors` and nowhere else (`SPEC-0386` behaviour 65).
+    fn call_editing(
+        &self,
+        root: &Path,
+        caller: &str,
+        tool: &str,
+        arguments: Value,
+        _editors: Editors,
+    ) -> Result<Value, String> {
+        self.call_as(root, caller, tool, arguments)
+    }
     /// The capability a capability id or alias names (`SPEC-0361` v2 behaviour 17), as
     /// `{id, tool, version, deprecated?}`; `None` for anything else, a tool name included. A bridge
     /// without a capability registry knows no capability.
@@ -35,6 +48,12 @@ pub trait McpBridge: Send + Sync {
     /// when the bridge knows none, and a device is then refused.
     fn contract(&self, _name: &str) -> Option<Value> {
         None
+    }
+    /// Whether [`McpBridge::call_as`] itself refuses whatever would rewrite Git history (the
+    /// right `vcs-history`). Only then a device reaches the tools that name this right beside
+    /// `vcs-write`, for what they do without it (`SPEC-0324` v13 behaviour 9a).
+    fn refuses_history(&self) -> bool {
+        false
     }
     /// [`McpBridge::call`] as the MCP client `caller`: a device's calls go as the device, so the
     /// agents it starts are its own and no other caller conducts them (`SPEC-0324` v9 behaviour
@@ -83,9 +102,13 @@ const AGENT_START: &str = "ui.agent_host_start";
 /// How long one wait for a device's agent lasts before the next (the tool allows 1 to 120 s).
 const AGENT_WAIT_SECONDS: u64 = 120;
 
-/// Runs `name` for the caller of `call`: a device as itself, the backend's own user as before.
+/// Runs `name` for the caller of `call`: a device as itself, a person in a workspace of a server as
+/// themselves and with the server's editors, the backend's own user as before.
 fn run(call: &Call, bridge: &dyn McpBridge, name: &str, arguments: Value) -> Result<Value, String> {
-    if call.device {
+    // First: every session in a workspace has a peer, as a device's has.
+    if let Some(editors) = Editors::of(call) {
+        bridge.call_editing(&call.root, &call.peer, name, arguments, editors)
+    } else if call.device {
         bridge.call_as(&call.root, &call.peer, name, arguments)
     } else {
         bridge.call(&call.root, name, arguments)
@@ -245,7 +268,11 @@ fn admit_with(
             .unwrap_or_default()
     };
     let declared = if changes { list("changes") } else { Vec::new() };
-    let need = device_grants(&list("rights"), &declared)
+    let mut rights = list("rights");
+    if bridge.refuses_history() {
+        rights.retain(|r| r != "vcs-history");
+    }
+    let need = device_grants(&rights, &declared)
         .map_err(|what| refuse(format!("{what}, which no device is granted")))?;
     match need.iter().find(|r| !call.rights.contains(r)) {
         Some(r) => Err(refuse(format!("the device right `{}`", r.name()))),

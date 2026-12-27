@@ -19,8 +19,10 @@ use crate::commit_model::{
 use ferris_idea_core::changelists::Changelists;
 
 mod changelists;
+mod keys;
 use crate::icon_images::icon;
 use crate::palette::Palette;
+use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
 use crate::tips::{Tipped, declared};
 
 fn c(color: Rgba) -> gpui::Hsla {
@@ -88,6 +90,16 @@ struct LastCommit {
     message: String,
 }
 
+/// Where the view is drawn: its one state shows in the Commit tool window and in the Git workspace
+/// (`SPEC-0389` behaviour 3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommitPlace {
+    /// The Commit tool window.
+    ToolWindow,
+    /// The right side of the Git workspace.
+    Workspace,
+}
+
 /// Changes of the repository at the workspace root and the message for the next commit.
 pub struct CommitView {
     root: PathBuf,
@@ -98,6 +110,10 @@ pub struct CommitView {
     unsaved: Vec<String>,
     message: Entity<EditorView>,
     focus: FocusHandle,
+    /// Tab's stops beside the list and the fields (v12 behaviour 24).
+    stops: keys::Stops,
+    /// The list has the keyboard focus.
+    list_focused: bool,
     note: Option<(String, bool)>,
     /// Commit hooks of the repository (SPEC-0230 behaviour 6).
     hooks: Vec<String>,
@@ -159,6 +175,9 @@ pub struct CommitView {
     new_list_active: bool,
     /// The changelists menu of the toolbar is open.
     lists_menu: bool,
+    /// Where the fields take text; the other place shows the same text, since one field can be
+    /// drawn only once.
+    live: CommitPlace,
 }
 
 /// Status and last commit of the host repository.
@@ -200,6 +219,8 @@ impl CommitView {
             unsaved: Vec::new(),
             message,
             focus: cx.focus_handle(),
+            stops: keys::Stops::new(cx),
+            list_focused: false,
             note: None,
             hooks: Vec::new(),
             run_hooks: true,
@@ -232,6 +253,7 @@ impl CommitView {
             list_error: None,
             new_list_active: false,
             lists_menu: false,
+            live: CommitPlace::ToolWindow,
         };
         view.refresh();
         view
@@ -309,6 +331,30 @@ impl CommitView {
     /// Whether the view shows a remote project's host repository.
     pub fn is_remote(&self) -> bool {
         self.remote.is_some()
+    }
+
+    /// Lets the fields take text in `place`.
+    pub fn set_live(&mut self, place: CommitPlace, cx: &mut Context<Self>) {
+        if self.live != place {
+            self.live = place;
+            cx.notify();
+        }
+    }
+
+    /// Paths of the listed files, versioned and unversioned.
+    pub fn listed(&self) -> usize {
+        self.list.changes.len() + self.list.unversioned.len()
+    }
+
+    /// Whether Commit has something to do; else says in the view what is missing (`SPEC-0389`
+    /// behaviour 58).
+    fn ready_to_commit(&mut self, cx: &mut Context<Self>) -> bool {
+        let ready = self.amend || !self.list.selected().is_empty();
+        if !ready {
+            self.note = Some(("Check at least one file to commit it".into(), false));
+            cx.notify();
+        }
+        ready && !self.committing
     }
 
     /// Focus handle of the message field.
@@ -405,7 +451,7 @@ impl CommitView {
             )),
             (Some(_), None) => {
                 self.history_scroll = gpui::ScrollHandle::new();
-                window.focus(&self.focus(cx));
+                window.focus(&self.focus(cx), cx);
             }
         }
         cx.notify();
@@ -635,6 +681,25 @@ impl CommitView {
     /// changes from the next refresh on.
     pub fn set_unsaved(&mut self, paths: Vec<String>) {
         self.unsaved = paths;
+    }
+
+    /// The files with unsaved changes changed while the window is shown (behaviour 8, v13): a new
+    /// one joins the list as it is, without asking Git; when one was saved or its changes are
+    /// gone, Git says what is left of it.
+    pub fn follow_unsaved(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
+        if paths == self.unsaved {
+            return;
+        }
+        let gone = self.unsaved.iter().any(|p| !paths.contains(p));
+        self.unsaved = paths;
+        if gone || self.remote.is_some() {
+            self.refresh();
+        } else {
+            let before = std::mem::take(&mut self.list);
+            self.list = before.clone().with_unsaved(&self.unsaved, Some(&before));
+            self.read_lists(&[]);
+        }
+        cx.notify();
     }
 
     /// Asks the workbench to save the open files and commit (behaviour 5).
@@ -1172,6 +1237,7 @@ impl CommitView {
                 let toggle = path.clone();
                 let chosen = path.clone();
                 let current = self.current.as_deref() == Some(path.as_str());
+                let in_list = self.list_focused;
                 div()
                     .id(gpui::SharedString::from(format!("commit-{path}")))
                     .flex()
@@ -1181,7 +1247,8 @@ impl CommitView {
                     .mx_2()
                     .pl(indent + px(20.))
                     .rounded(px(4.))
-                    .when(current, |d| d.bg(c(p.tree_selection)))
+                    .when(current && in_list, |d| d.bg(c(p.tree_selection)))
+                    .when(current && !in_list, |d| d.bg(c(p.tree_selection_inactive)))
                     .when(!current, |d| d.hover(|s| s.bg(c(p.tree_hover))))
                     .child(
                         div()
@@ -1203,7 +1270,7 @@ impl CommitView {
                         // behaviour 1). A single click takes the focus into the list, so its keys
                         // (⌘D, F4, ⌘↓) reach it instead of the field or editor that had it.
                         if e.click_count() == 1 {
-                            window.focus(&this.focus);
+                            window.focus(&this.focus, cx);
                         }
                         this.click(&chosen, e.click_count() > 1, cx);
                     }))
@@ -1399,6 +1466,10 @@ impl CommitView {
                 _ => {}
             }
         }
+        if self.focus_key(event, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         if event.keystroke.key == "escape" && self.rollback.is_some() {
             cx.stop_propagation();
             self.cancel_rollback(cx);
@@ -1444,6 +1515,11 @@ fn button(id: &'static str, label: &'static str, primary: bool) -> gpui::Statefu
         .child(label)
 }
 
+/// The border of the button that has the keyboard focus.
+fn ring(style: gpui::StyleRefinement) -> gpui::StyleRefinement {
+    style.border_color(c(Palette::current().ui_text))
+}
+
 /// A checkbox: checked, unchecked, or `None` for a group without files.
 fn checkbox(state: Option<bool>) -> gpui::Div {
     let p = Palette::current();
@@ -1472,7 +1548,16 @@ impl gpui::Focusable for CommitView {
 }
 
 impl Render for CommitView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.list_focused = self.focus.is_focused(window);
+        self.body(CommitPlace::ToolWindow, cx)
+    }
+}
+
+impl CommitView {
+    /// The view as `place` draws it.
+    pub(crate) fn body(&mut self, place: CommitPlace, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let live = self.live == place;
         let p = Palette::current();
         let rows: Vec<gpui::AnyElement> = self.rows().iter().map(|r| self.row(r, cx)).collect();
         let empty = rows.is_empty();
@@ -1485,8 +1570,11 @@ impl Render for CommitView {
             .size_full()
             .flex()
             .flex_col()
-            .track_focus(&self.focus)
+            .when(place == CommitPlace::ToolWindow, |d| {
+                d.track_focus(&self.focus)
+            })
             .capture_key_down(cx.listener(Self::on_key_down))
+            .capture_any_mouse_down(cx.listener(move |this, _, _, cx| this.set_live(place, cx)))
             // The title is in the shared header (SPEC-0061 v5 behaviour 18).
             .child(self.toolbar(cx))
             .when(self.group_menu, |d| d.child(self.group_menu(cx)))
@@ -1504,7 +1592,9 @@ impl Render for CommitView {
                     .children(rows),
             )
             .when_some(self.rollback_strip(cx), |d, s| d.child(s))
-            .when_some(self.list_strip_element(cx), |d, s| d.child(s))
+            .when_some(self.list_strip_element(cx).filter(|_| live), |d, s| {
+                d.child(s)
+            })
             .child(
                 div()
                     .id("commit-amend")
@@ -1516,6 +1606,10 @@ impl Render for CommitView {
                     .pb_1()
                     .overflow_hidden()
                     .when(!has_last, |d| d.opacity(0.5))
+                    .when(live, |d| {
+                        d.track_focus(&self.stops.amend)
+                            .focus(|s| s.bg(c(p.tree_selection)))
+                    })
                     .child(checkbox(Some(amend)))
                     .child(div().flex_none().child("Amend last commit"))
                     .when_some(amend_target, |d, t| {
@@ -1542,7 +1636,24 @@ impl Render for CommitView {
                     .border_1()
                     .border_color(c(p.separator))
                     .overflow_hidden()
-                    .child(self.message.clone())
+                    .map(|d| {
+                        if live {
+                            return d.child(self.message.clone());
+                        }
+                        let text = self.message.read(cx).state.buffer.text();
+                        let focus = self.focus(cx);
+                        d.child(
+                            div()
+                                .id("commit-message-shown")
+                                .size_full()
+                                .px(px(6.))
+                                .pt(px(4.))
+                                .child(text)
+                                .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+                                    window.focus(&focus, cx);
+                                }),
+                        )
+                    })
                     .when(placeholder, |d| {
                         d.child(
                             div()
@@ -1596,13 +1707,44 @@ impl Render for CommitView {
                             },
                             true,
                         )
+                        .relative()
+                        .semantics(
+                            Semantics::new(Role::Button)
+                                .name(if amend { "Amend Commit" } else { "Commit" })
+                                .test_id("commit-button")
+                                .enabled(can_commit)
+                                .busy(self.committing)
+                                .action(AxAction::Click)
+                                .effects(&[Effect::VcsWrite]),
+                        )
                         .when(!can_commit, |d| d.opacity(0.5))
-                        .on_click(cx.listener(|this, _, _, cx| this.commit(cx))),
+                        .when(live, |d| {
+                            d.track_focus(&self.stops.commit).border_1().focus(ring)
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if this.ready_to_commit(cx) {
+                                this.commit(cx);
+                            }
+                        })),
                     )
                     .child(
                         button("commit-and-push-button", "Commit and Push…", false)
+                            .relative()
+                            .semantics(
+                                Semantics::new(Role::Button)
+                                    .name("Commit and Push…")
+                                    .test_id("commit-and-push-button")
+                                    .enabled(can_commit)
+                                    .action(AxAction::Click)
+                                    .effects(&[Effect::VcsWrite, Effect::Remote]),
+                            )
                             .when(!can_commit, |d| d.opacity(0.5))
-                            .on_click(cx.listener(|this, _, _, cx| this.commit_and_push(cx))),
+                            .when(live, |d| d.track_focus(&self.stops.push).focus(ring))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if this.ready_to_commit(cx) {
+                                    this.commit_and_push(cx);
+                                }
+                            })),
                     )
                     .child(div().flex_1())
                     .child(self.tool(
@@ -1612,7 +1754,9 @@ impl Render for CommitView {
                         cx,
                     )),
             )
-            .when(self.options_open, |d| d.child(self.options_panel(cx)))
+            .when(self.options_open && live, |d| {
+                d.child(self.options_panel(cx))
+            })
             .when_some(self.note.clone(), |d, (text, ok)| {
                 d.child(
                     div()
@@ -1624,6 +1768,7 @@ impl Render for CommitView {
                         .child(text),
                 )
             })
+            .into_any_element()
     }
 }
 

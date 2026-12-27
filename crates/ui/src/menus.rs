@@ -79,6 +79,8 @@ pub const MENUS: &[(&str, &[Entry])] = &[
             // SPEC-0323 v9 behaviour 61.
             A("Room History…", "Room.ShowHistory"),
             S,
+            // SPEC-0278 v9 behaviour 7a.
+            A("Trust Project…", "TrustProject"),
             A("Settings…", "ShowSettings"),
             // SPEC-0124 v8 behaviour 11: the Plugins page of Settings.
             A("Plugins…", "FerrisIDEA.SettingsPlugins"),
@@ -516,9 +518,12 @@ pub const MENUS: &[(&str, &[Entry])] = &[
         "Tools",
         &[
             A("New Terminal Tab", "Terminal.NewTab"),
+            A("Find in Terminal", "Terminal.Find"),
             A("Split Terminal Right", "Terminal.SplitVertically"),
             A("Split Terminal Down", "Terminal.SplitHorizontally"),
             A("Rename Terminal Session", "Terminal.RenameSession"),
+            // SPEC-0323 v29 behaviour 114.
+            A("Share Terminal in Room…", "Terminal.ShareInRoom"),
             Sub(
                 "AI Assistant",
                 &[
@@ -572,6 +577,7 @@ pub const MENUS: &[(&str, &[Entry])] = &[
             Sub(
                 "Database",
                 &[
+                    A("New Data Source…", "FerrisIDEA.Database.NewDataSource"),
                     A("Explain Plan", "Sql.ExplainPlan"),
                     A("Explain Analyze", "Sql.ExplainAnalyze"),
                     A("Compare Schemas", "Sql.CompareSchemas"),

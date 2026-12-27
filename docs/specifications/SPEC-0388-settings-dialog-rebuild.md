@@ -1,6 +1,6 @@
 # SPEC-0388: Settings dialog, rebuilt: page tree, search that lands on the control, honest rows, agent rights
 
-- **Version:** 1 · **Date:** 2026-12-21
+- **Version:** 1.1 · **Date:** 2026-12-23
 - **Sources:** GEN (a settings dialog with a page tree, a search, per-row state and reset; common
   knowledge about desktop programs); STD (WCAG 2.2: 1.3.1, 1.4.1, 1.4.3, 1.4.11, 2.1.1, 2.4.3,
   2.4.7, 2.4.11, 2.5.8, 3.2.1, 4.1.2, 4.1.3); the inventory of the dialog as it is today
@@ -38,7 +38,25 @@ of the search-first draft; the rights table over all projects; no motto-like gro
 1. **Form.** Settings stays a dialog (ADR-0009) with a search field above a page tree at the
    left, one page at the right and a status line at the foot. Its smallest size is 960 × 560 px;
    at that size nothing is cut off or overlaps. The header has the title "Settings" and a close
-   button of 28 × 28 px. [GEN]
+   button of 28 × 28 px. The button has the role Button and the name "Close"; it is the last Tab
+   stop, and Enter or Space presses it. [GEN]
+1a. **On top of the window (v1.1).** While the dialog is open it can be left by mouse alone (the
+   close button) and by keyboard alone (Escape, or the close button), whatever was clicked last:
+   - It lies on a layer over the whole window. A press or the wheel beside the dialog does nothing
+     to the window below: nothing there opens, closes, scrolls or takes the focus.
+   - **A press beside the dialog does not close it.** Most settings apply at once, but text typed
+     into a field and not applied, a shortcut being recorded and a plugin under review would be
+     lost by a stray click. The window's other dialogs do not close on such a press either; popups
+     that hold only a choice do.
+   - The focus stays in the dialog. Should anything take it to the window below, the next key brings
+     it back and acts in the dialog, so Escape always works.
+   - Shortcuts and menu items for the window below do nothing; the status line of the window says
+     "Close Settings first". What concerns the window or the program as a whole still works: Quit,
+     closing the project, Minimize, Zoom, full screen, the next window, the emergency stops, the
+     editor font size and Compact mode.
+   - A dialog that opens over Settings has the keys until it closes.
+
+   The same holds for Settings over the Welcome window. [GEN]
 2. **Tree.** The tree has four groups and one page without a group, in the order of the table
    "Pages" below: 21 pages. Every page except All Settings stands under a group. A group heading
    is not a page: it cannot be selected and looks different from a page by weight and size, not by
@@ -617,6 +635,12 @@ Connections); `python.toml`, `run.toml` (Toolchains); `agent-host.toml`, `agent-
   rows its definition names.
 - **AK-15** Given Find Action and the tool `ide_settings`, then both list the rows of the same
   definitions; `agent_rights` returns the table of AK-9 and no tool grants a right.
+- **AK-16** (v1.1, behaviours 1, 1a) Given the dialog over a project window or the Welcome window,
+  when the close button is clicked, or reached with Tab and pressed with Enter or Space, then it
+  closes. When a button of the window below is clicked, then nothing happens there, the dialog and
+  its typed text stay, and both Escape and the close button still close it. When the focus was
+  taken to an editor below, then Escape closes the dialog, and a shortcut of the window does
+  nothing while the dialog is open.
 
 ## Cut into pull requests
 Each lands alone on main, under 400 changed lines, with the test named. Faults of today first.

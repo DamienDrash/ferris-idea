@@ -1496,7 +1496,7 @@ impl Render for BuildToolsView {
                                     .on_click(cx.listener(
                                         move |this, _: &gpui::ClickEvent, window, cx| {
                                             cx.stop_propagation();
-                                            window.focus(&this.focus);
+                                            window.focus(&this.focus, cx);
                                             for c in crate::tree_nav::on_click(
                                                 &this.nav_rows(),
                                                 i,
@@ -1529,7 +1529,7 @@ impl Render for BuildToolsView {
                             // A click selects (a profile's checkbox switches it); a double click
                             // runs a task or toggles a row with children (SPEC-0275 behaviour 9).
                             .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
-                                window.focus(&this.focus);
+                                window.focus(&this.focus, cx);
                                 let clicks = e.click_count().min(2);
                                 if clicks == 1
                                     && let Some(Row {
@@ -1548,11 +1548,13 @@ impl Render for BuildToolsView {
                             }))
                             // The context menu of a task (behaviour 10).
                             .map(|d| {
-                                crate::mouse::on_secondary_click(
+                                crate::mouse::on_row_menu(
                                     d,
+                                    on,
+                                    &self.focus,
                                     cx.listener(
                                         move |this, e: &gpui::MouseDownEvent, window, cx| {
-                                            window.focus(&this.focus);
+                                            window.focus(&this.focus, cx);
                                             this.selected = i;
                                             if matches!(
                                                 this.selected_row().map(|r| r.kind),
@@ -1588,7 +1590,7 @@ mod tests {
         let view = window.root(cx).unwrap();
         let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
         cx.simulate_resize(gpui::size(px(400.), px(600.)));
-        view.update_in(cx, |v, window, _| window.focus(&v.focus));
+        view.update_in(cx, |v, window, cx| window.focus(&v.focus, cx));
         cx.run_until_parked();
         let commit = |cx: &mut VisualTestContext, text: &str| {
             cx.simulate_event(gpui::KeyDownEvent {
@@ -1598,6 +1600,7 @@ mod tests {
                     key_char: Some("a".into()),
                 },
                 is_held: false,
+                prefer_character_input: false,
             });
             view.update_in(cx, |v, window, cx| {
                 v.replace_text_in_range(None, text, window, cx)

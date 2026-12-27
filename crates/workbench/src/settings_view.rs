@@ -18,12 +18,14 @@ mod agents_section;
 mod ai_sessions_section;
 mod chat_uses_section;
 mod claude_plan_section;
+mod close_button;
 mod completion_uses_section;
 mod devcontainers_page;
 mod edit_actions;
 mod general_pages;
 mod key_zones;
 pub use key_zones::KeyZone;
+mod follow;
 mod language_row;
 mod options;
 mod search_miss;
@@ -195,6 +197,8 @@ pub struct SettingsView {
     agents_budget: Option<Vec<(String, String, String)>>,
     /// The first switch to the Claude plan asks first (`SPEC-0368` behaviour 3).
     claude_confirming: bool,
+    /// The answer of that question that has the keys is Use my Claude plan.
+    claude_answer_plan: bool,
     /// The install sheet of Claude Code is open (`SPEC-0368` behaviour 10).
     claude_installing: bool,
     /// The Claude block's Details are open (`SPEC-0368` v2.5 behaviour 3).
@@ -311,6 +315,7 @@ impl SettingsView {
             agents_config: None,
             agents_budget: None,
             claude_confirming: false,
+            claude_answer_plan: false,
             claude_installing: false,
             claude_details: false,
             claude_checking: false,
@@ -331,8 +336,15 @@ impl SettingsView {
         view.sync_fields(cx);
         // What another window or an action changed is in the next change of this dialog, so that
         // it is not put back (SPEC-0129 v9 behaviour 12).
-        cx.observe_global::<crate::appearance::CurrentIdeSettings>(Self::reload_ide)
+        cx.observe_global::<crate::appearance::CurrentIdeSettings>(Self::follow_settings)
             .detach();
+        cx.observe_global::<crate::settings_outside::OutsideNote>(|this: &mut Self, cx| {
+            this.note = cx
+                .try_global::<crate::settings_outside::OutsideNote>()
+                .map(|n| n.1.clone());
+            cx.notify();
+        })
+        .detach();
         // The page's own search follows its field as one types (SPEC-0337 v2 behaviour 5b).
         cx.observe(&view.advanced_search, |this: &mut Self, f, cx| {
             let text = f.read(cx).state.buffer.text();
@@ -708,7 +720,9 @@ impl SettingsView {
 
     /// Reads the IDE settings in effect again (after a theme was chosen).
     pub fn reload_ide(&mut self, cx: &mut Context<Self>) {
+        let was = self.ide.clone();
         self.ide = crate::appearance::ide_settings(cx);
+        self.fields_follow(&was, cx);
         cx.notify();
     }
 
@@ -838,9 +852,7 @@ impl SettingsView {
                 .items_center()
                 .gap_2()
                 .rounded(px(4.))
-                .when(row_selected, |d| {
-                    d.bg(c(p.tree_selection_inactive)).child(self.row_in_view())
-                })
+                .when(row_selected, |d| d.child(self.row_in_view()))
                 .child(
                     div()
                         .w(px(132.))
@@ -879,7 +891,7 @@ impl SettingsView {
                             .child(
                                 div()
                                     .text_xs()
-                                    .text_color(c(p.ui_dim))
+                                    .text_color(c(p.ui_muted))
                                     .child(format!("in the keychain for {account}")),
                             ),
                     )
@@ -937,7 +949,7 @@ impl SettingsView {
                                 if this.ai_field_changed(i, cx) {
                                     this.selected = AI_OPTION_ROWS + i;
                                     this.apply_ai_field(i, cx);
-                                    window.focus(&this.focus);
+                                    window.focus(&this.focus, cx);
                                 }
                             },
                         )),
@@ -955,7 +967,7 @@ impl SettingsView {
                             move |this, _: &gpui::ClickEvent, window, cx| {
                                 this.selected = AI_OPTION_ROWS + i;
                                 this.revert_ai_field(i, cx);
-                                window.focus(&this.focus);
+                                window.focus(&this.focus, cx);
                             },
                         )),
                     );
@@ -966,7 +978,7 @@ impl SettingsView {
                         div()
                             .flex_none()
                             .text_xs()
-                            .text_color(c(p.ui_dim))
+                            .text_color(c(p.ui_muted))
                             .relative()
                             .semantics(
                                 Semantics::new(Role::Status)
@@ -1051,7 +1063,7 @@ impl SettingsView {
             self.replace_ai_key(window, cx);
         } else if let Some(f) = self.ai_fields.get(i) {
             let focus = f.read(cx).focus();
-            window.focus(&focus);
+            window.focus(&focus, cx);
         }
         cx.notify();
     }
@@ -1115,7 +1127,7 @@ impl SettingsView {
         self.selected = AI_OPTION_ROWS + AI_KEY;
         self.ai_fields[AI_KEY].update(cx, |f, cx| f.set_text("", cx));
         let focus = self.ai_fields[AI_KEY].read(cx).focus();
-        window.focus(&focus);
+        window.focus(&focus, cx);
         cx.notify();
     }
 
@@ -1616,8 +1628,8 @@ impl SettingsView {
     }
 
     /// Puts the keyboard focus into the shell field (checks).
-    pub fn focus_shell(&self, window: &mut Window, cx: &App) {
-        window.focus(&self.shell.read(cx).focus());
+    pub fn focus_shell(&self, window: &mut Window, cx: &mut App) {
+        window.focus(&self.shell.read(cx).focus(), cx);
     }
 
     /// The shell field's text (checks).
@@ -2476,7 +2488,7 @@ impl SettingsView {
                     // The key field gives way to the masked key: the keys go to its row.
                     if typed_key {
                         self.selected = AI_OPTION_ROWS + AI_KEY;
-                        window.focus(&self.focus);
+                        window.focus(&self.focus, cx);
                     }
                 }
                 "escape" => {
@@ -2484,11 +2496,11 @@ impl SettingsView {
                         self.revert_ai_field(i, cx);
                     }
                     self.selected = AI_OPTION_ROWS + i;
-                    window.focus(&self.focus);
+                    window.focus(&self.focus, cx);
                 }
                 "tab" => {
                     self.selected = AI_OPTION_ROWS + i;
-                    window.focus(&self.focus);
+                    window.focus(&self.focus, cx);
                 }
                 _ => return,
             }
@@ -2506,12 +2518,12 @@ impl SettingsView {
             match k.key.as_str() {
                 "enter" => {
                     if self.apply_font_field(i, cx) {
-                        window.focus(&self.focus);
+                        window.focus(&self.focus, cx);
                     }
                 }
                 "escape" | "tab" => {
                     self.sync_font_fields(cx);
-                    window.focus(&self.focus);
+                    window.focus(&self.focus, cx);
                 }
                 _ => return,
             }
@@ -2525,8 +2537,8 @@ impl SettingsView {
         let search = self.advanced_search.read(cx).focus().is_focused(window);
         if preview || search {
             match k.key.as_str() {
-                "escape" | "tab" => window.focus(&self.focus),
-                "enter" if search => window.focus(&self.focus),
+                "escape" | "tab" => window.focus(&self.focus, cx),
+                "enter" if search => window.focus(&self.focus, cx),
                 _ => return,
             }
             cx.stop_propagation();
@@ -2538,10 +2550,10 @@ impl SettingsView {
             match k.key.as_str() {
                 "enter" => {
                     if self.apply_advanced_field(cx) {
-                        self.leave_advanced_field(window);
+                        self.leave_advanced_field(window, cx);
                     }
                 }
-                "escape" | "tab" => self.leave_advanced_field(window),
+                "escape" | "tab" => self.leave_advanced_field(window, cx),
                 _ => return,
             }
             cx.stop_propagation();
@@ -2555,9 +2567,9 @@ impl SettingsView {
                     let text = self.protected.read(cx).state.buffer.text();
                     self.change_ide(|s| s.vcs.protected_branches = text.trim().to_owned(), cx);
                     self.note = Some("Protected branches saved".into());
-                    window.focus(&self.focus);
+                    window.focus(&self.focus, cx);
                 }
-                "escape" | "tab" => window.focus(&self.focus),
+                "escape" | "tab" => window.focus(&self.focus, cx),
                 _ => return,
             }
             cx.stop_propagation();
@@ -2568,7 +2580,7 @@ impl SettingsView {
         if self.devc_field.read(cx).focus().is_focused(window) {
             match k.key.as_str() {
                 "enter" => self.add_devc_registry(window, cx),
-                "escape" | "tab" => window.focus(&self.focus),
+                "escape" | "tab" => window.focus(&self.focus, cx),
                 _ => return,
             }
             cx.stop_propagation();
@@ -2579,7 +2591,7 @@ impl SettingsView {
         if self.shell.read(cx).focus().is_focused(window) {
             match k.key.as_str() {
                 "enter" => self.apply_shell(cx),
-                "escape" | "tab" => window.focus(&self.focus),
+                "escape" | "tab" => window.focus(&self.focus, cx),
                 _ => return,
             }
             cx.stop_propagation();
@@ -2603,6 +2615,14 @@ impl SettingsView {
         }
         // A plugin under review takes Enter and Escape (SPEC-0211 behaviour 2).
         if self.page == Page::Plugins && self.plugin_review.is_some() {
+            // Installing and granting are the person's (SPEC-0319 behaviour 56e, UISEC-4).
+            let decides = matches!(k.key.as_str(), "enter" | "space");
+            if decides && crate::semantics::key_of_a_program() {
+                self.note = Some("Keys sent by a program do not install a plugin".into());
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
             match k.key.as_str() {
                 "enter" => self.confirm_plugin_install(cx),
                 "escape" => self.cancel_plugin_review(cx),
@@ -2789,7 +2809,7 @@ impl SettingsView {
             }
             "enter" if self.page == Page::VersionControl && self.selected == 2 => {
                 let f = self.protected.read(cx).focus();
-                window.focus(&f);
+                window.focus(&f, cx);
             }
             // SPEC-0337 behaviours 4 and 5.
             "left" | "-"
@@ -2817,6 +2837,8 @@ impl SettingsView {
             "right" | "+" | "=" if self.page == Page::Advanced => self.step_advanced(1, cx),
             "enter" if self.page == Page::Advanced && self.edit_advanced(window, cx) => {}
             "delete" if self.page == Page::Advanced => self.reset_advanced(cx),
+            // The Claude row's question: ← and → choose, Enter answers, Escape keeps the API key.
+            _ if self.claude_question_key(key, cx) => {}
             // Space switches the selected option of every page (v11 behaviour 17).
             "space" if self.switch_option(cx) => {}
             // The rows stop at the first and the last one: ↑ on the first row no longer jumped to
@@ -3208,7 +3230,11 @@ impl Render for SettingsView {
                     .flex()
                     .items_center()
                     .rounded(px(4.))
+                    .relative()
                     .when(pg == page, |d| d.bg(c(list_selection)))
+                    .when(pg == page && self.key_zone() == KeyZone::List, |d| {
+                        d.child(key_zones::focus_outline())
+                    })
                     .when(pg != page, |d| d.hover(|s| s.bg(c(p.tree_hover))))
                     .child(pg.title())
                     // A page whose settings go with the project (`SPEC-0105` v9 behaviour 13).
@@ -3254,7 +3280,13 @@ impl Render for SettingsView {
         }
         // Clones, not `self`: some pages change the dialog while they are drawn.
         let (reveal, page_scroll) = (self.reveal_row.clone(), self.page_scroll.clone());
+        let page_keys = self.key_zone() == KeyZone::Page;
         let row = |id: (&'static str, usize), on: bool| {
+            // Only lists of things keep a row fill (SPEC-0388 behaviour 70).
+            let list = matches!(
+                id.0,
+                "settings-inspection" | "settings-grammar" | "settings-dict" | "trusted-row"
+            );
             div()
                 .id(id)
                 .h(px(28.))
@@ -3263,9 +3295,15 @@ impl Render for SettingsView {
                 .items_center()
                 .gap_2()
                 .rounded(px(4.))
+                .relative()
+                .when(on && list, |d| d.bg(c(p.tree_selection)))
                 .when(on, |d| {
-                    d.bg(c(p.tree_selection))
-                        .child(key_zones::row_in_view(reveal.clone(), page_scroll.clone()))
+                    d.child(key_zones::row_in_view(
+                        reveal.clone(),
+                        page_scroll.clone(),
+                        page_keys,
+                        px(if list { 0. } else { 2. }),
+                    ))
                 })
                 .when(!on, |d| d.hover(|s| s.bg(c(p.tree_hover))))
         };
@@ -3340,7 +3378,7 @@ impl Render for SettingsView {
                                         }),
                                     ))
                             .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
-                                this.give_page_keys(i, window);
+                                this.give_page_keys(i, window, cx);
                                 cx.notify();
                             }))
                     }))
@@ -3348,7 +3386,7 @@ impl Render for SettingsView {
                         div()
                             .pt_2()
                             .text_xs()
-                            .text_color(c(p.ui_dim))
+                            .text_color(c(p.ui_muted))
                             .child("Enter or Space switches, Left and Right change the value; every group follows at once"),
                     )
                     .into_any_element()
@@ -3457,7 +3495,7 @@ impl Render for SettingsView {
                         div()
                             .pt_2()
                             .text_xs()
-                            .text_color(c(p.ui_dim))
+                            .text_color(c(p.ui_muted))
                             .child("Enter or Space switches the selected option; on a disabled intention it turns it on again"),
                     )
                     .into_any_element()
@@ -3594,7 +3632,7 @@ impl Render for SettingsView {
                                     // Also below the text: the dialog would take the focus.
                                     window.prevent_default();
                                     cx.stop_propagation();
-                                    window.focus(&this.font_preview.read(cx).focus());
+                                    window.focus(&this.font_preview.read(cx).focus(), cx);
                                 }),
                             )
                             .semantics(
@@ -3603,7 +3641,7 @@ impl Render for SettingsView {
                                     .test_id("settings-font-preview"),
                             ),
                     )
-                    .child(div().pt_1().text_xs().text_color(c(p.ui_dim)).child(
+                    .child(div().pt_1().text_xs().text_color(c(p.ui_muted)).child(
                         "Left/Right or −/+ change the selected value, Enter in a field applies it; editors follow at once",
                     ))
                     .into_any_element()
@@ -3643,7 +3681,7 @@ impl Render for SettingsView {
                                     })),
                             )
                             .child(div().flex_1().min_w_0().text_ellipsis().child(r.name))
-                            .child(div().w(px(64.)).text_xs().text_color(c(p.ui_dim)).child(r.language))
+                            .child(div().w(px(64.)).text_xs().text_color(c(p.ui_muted)).child(r.language))
                             .child(
                                 div()
                                     .w(px(84.))
@@ -3668,7 +3706,7 @@ impl Render for SettingsView {
                         .child(
                             div()
                                 .text_xs()
-                                .text_color(c(p.ui_dim))
+                                .text_color(c(p.ui_muted))
                                 .child(match r.short_name {
                                     Some(s) => format!("{} · {s}", r.id),
                                     None => r.id.to_owned(),
@@ -3705,7 +3743,7 @@ impl Render for SettingsView {
                                             this.change_inspection(true, cx)
                                         })),
                                 )
-                                .child(div().text_color(c(p.ui_dim)).child(if enabled { "on" } else { "off" }))
+                                .child(div().text_color(c(p.ui_muted)).child(if enabled { "on" } else { "off" }))
                                 .child(
                                     div()
                                         .id("settings-inspection-reset")
@@ -3735,7 +3773,7 @@ impl Render for SettingsView {
                             .child(list)
                             .children(details),
                     )
-                    .child(div().text_xs().text_color(c(p.ui_dim)).child(
+                    .child(div().text_xs().text_color(c(p.ui_muted)).child(
                         "Space turns the selected inspection on or off, Enter changes its severity, \
                          Delete resets it; type to filter",
                     ))
@@ -3806,7 +3844,7 @@ impl Render for SettingsView {
                         "Where grammar and spelling are checked: commit messages, then per file type its comments, documentation and string literals; the writing rules below are those of the project's inspection profile.",
                     ))
                     .child(list)
-                    .child(div().pt_1().text_xs().text_color(c(p.ui_dim)).child(
+                    .child(div().pt_1().text_xs().text_color(c(p.ui_muted)).child(
                         "Space or Enter turns the selected switch over; Left and Right choose a column of a file type; open editors follow at once",
                     ))
                     .when_some(self.note.clone(), |d, note| {
@@ -3847,13 +3885,13 @@ impl Render for SettingsView {
                             .child(div().w(px(14.)).child(if used { "●" } else { "○" }))
                             .child(div().w(px(200.)).child(e.name))
                             .child(div().w(px(110.)).text_color(c(p.ui_muted)).child(state))
-                            .child(div().text_xs().text_color(c(p.ui_dim)).child(e.license))
+                            .child(div().text_xs().text_color(c(p.ui_muted)).child(e.license))
                             .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
                                 this.selected = i;
                                 this.use_dictionary(cx);
                             }))
                     }))
-                    .child(div().pt_1().text_xs().text_color(c(p.ui_dim)).child(format!(
+                    .child(div().pt_1().text_xs().text_color(c(p.ui_muted)).child(format!(
                         "Enter uses only the selected dictionary, downloading it first unless it is built in; \
                          Space adds it to the ones used or takes it away; Delete removes a downloaded one. The \
                          built-in ones come from SCOWL; the others are Hunspell dictionaries of the LibreOffice \
@@ -3870,7 +3908,7 @@ impl Render for SettingsView {
                 let margin = row(("settings-style", 0usize), selected == 0)
                     .child(div().w(px(140.)).child(hit_label("Hard wrap at", &query, p)))
                     .child(format!("{} columns", cs.right_margin))
-                    .child(div().text_xs().text_color(c(p.ui_dim)).child("Left/Right"));
+                    .child(div().text_xs().text_color(c(p.ui_muted)).child("Left/Right"));
                 let show = self.option_row(
                     ("settings-style", 1usize),
                     "settings-style-1".into(),
@@ -3902,13 +3940,13 @@ impl Render for SettingsView {
                                     ))
                                     .on_click(cx.listener(
                                         move |this, _: &gpui::ClickEvent, window, cx| {
-                                            this.give_page_keys(at, window);
+                                            this.give_page_keys(at, window, cx);
                                             cx.notify();
                                         },
                                     ))
                             }),
                     )
-                    .child(div().pt_1().text_xs().text_color(c(p.ui_dim)).child(
+                    .child(div().pt_1().text_xs().text_color(c(p.ui_muted)).child(
                         "Left/Right change the indent, Space or Enter switches tabs and spaces. \
                          An .editorconfig wins over these for its files; Reformat Code and Tab use them.",
                     ))
@@ -3927,7 +3965,7 @@ impl Render for SettingsView {
                                 ferris_idea_core::UpdateMethod::Merge => "Merge",
                                 ferris_idea_core::UpdateMethod::Rebase => "Rebase",
                             })
-                            .child(div().text_xs().text_color(c(p.ui_dim)).child("Enter switches"))
+                            .child(div().text_xs().text_color(c(p.ui_muted)).child("Enter switches"))
                             .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
                                 this.click_option(0, window, cx);
                             })),
@@ -3966,7 +4004,7 @@ impl Render for SettingsView {
                                     ),
                             ),
                     )
-                    .child(div().text_xs().text_color(c(p.ui_dim)).child(
+                    .child(div().text_xs().text_color(c(p.ui_muted)).child(
                         "Comma-separated, * matches any text. Protected branches are never force pushed, \
                          from the Push dialog or through MCP. Enter on the field edits it, Enter again saves.",
                     ))
@@ -3979,7 +4017,7 @@ impl Render for SettingsView {
                             cx,
                         ),
                     )
-                    .child(div().text_xs().text_color(c(p.ui_dim)).child(
+                    .child(div().text_xs().text_color(c(p.ui_muted)).child(
                         "Git over SSH needs a post-quantum key exchange. Azure DevOps offers none yet; \
                          with this on, Git to ssh.dev.azure.com and vs-ssh.visualstudio.com also accepts \
                          its strongest classical one and warns. HTTPS with a token avoids it.",
@@ -3999,7 +4037,7 @@ impl Render for SettingsView {
                             .text_color(c(if ide.ssh.allow_own_proxy_command {
                                 p.error_text
                             } else {
-                                p.ui_dim
+                                p.ui_muted
                             }))
                             .child(if ide.ssh.allow_own_proxy_command {
                                 "Warning: a ProxyCommand runs a program Ferris IDEA cannot hold to the \
@@ -4032,7 +4070,7 @@ impl Render for SettingsView {
                 ))
                 .child(
                     div()
-                        .text_color(c(p.ui_dim))
+                        .text_color(c(p.ui_muted))
                         .text_xs()
                         .child("Delete removes the selected location; its projects open in safe mode"),
                 )
@@ -4040,7 +4078,7 @@ impl Render for SettingsView {
                     d.child(
                         div()
                             .py_2()
-                            .text_color(c(p.ui_dim))
+                            .text_color(c(p.ui_muted))
                             .child("No trusted locations."),
                     )
                 })
@@ -4143,7 +4181,7 @@ impl Render for SettingsView {
                                 .child(div().w(px(132.)).flex_none().text_color(c(p.ui_muted)).child("Request style"))
                                 .child(style_segment("settings-ai-request-style-chat", ferris_idea_core::CompletionApi::Chat))
                                 .child(style_segment("settings-ai-request-style-fim", ferris_idea_core::CompletionApi::Fim))
-                                .child(div().text_xs().text_color(c(p.ui_dim)).child(
+                                .child(div().text_xs().text_color(c(p.ui_muted)).child(
                                     "Fill in the middle sends the code before and after the caret to /completions",
                                 ))
                                 .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
@@ -4194,14 +4232,14 @@ impl Render for SettingsView {
                             options::Mark::Check(ide.ai.inline_completion),
                             "Suggest code at the caret",
                             cx,
-                        ).child(div().text_xs().text_color(c(p.ui_dim)).child("Tab accepts")))
+                        ).child(div().text_xs().text_color(c(p.ui_muted)).child("Tab accepts")))
                         .child(request_style)
                         .children(field(AI_COMPLETION_MODEL))
                         .child(self.completion_uses_row(selected == AI_COMPLETION_USES_ROW, cx))
                         .when(self.completion_endpoint_shown(), |d| {
                             d.children(field(AI_COMPLETION_ENDPOINT))
                         })
-                        .child(div().text_xs().text_color(c(p.ui_dim)).relative().semantics(crate::semantics::Semantics::new(crate::semantics::Role::Status).name(completion_note.clone()).test_id("settings-ai-completion-note")).child(completion_note))
+                        .child(div().text_xs().text_color(c(p.ui_muted)).relative().semantics(crate::semantics::Semantics::new(crate::semantics::Role::Status).name(completion_note.clone()).test_id("settings-ai-completion-note")).child(completion_note))
                         .child(section("Agents"))
                         .child(agents_rows)
                         .child(self.ai_sessions_section(cx))
@@ -4260,10 +4298,21 @@ impl Render for SettingsView {
                 .flex_col()
                 .gap_1()
                 .child(div().text_color(c(p.ui_muted)).child(hit_label("Shell path", &query, p)))
-                .child(crate::metrics::field_frame().child(self.shell.clone()))
-                .child(div().text_xs().text_color(c(p.ui_dim)).child(format!(
-                    "Empty: $SHELL ({}). Enter applies; new terminals use it.",
-                    std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into())
+                .child(
+                    crate::metrics::field_frame()
+                        .relative()
+                        .child(self.shell.clone())
+                        .when(page_keys, |d| d.child(key_zones::focus_outline())),
+                )
+                .child(div().text_xs().text_color(c(p.ui_muted)).child(format!(
+                    "Empty: {}. Enter applies; new terminals use it.",
+                    match crate::terminal_view::default_command(None).first() {
+                        Some(shell) => shell.clone(),
+                        None => format!(
+                            "$SHELL ({})",
+                            std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into())
+                        ),
+                    }
                 )))
                 .when_some(self.note.clone(), |d, note| {
                     d.child(div().text_color(c(p.ui_muted)).child(note))
@@ -4313,7 +4362,7 @@ impl Render for SettingsView {
                             cx,
                         )
                         .mt_2()
-                            .child(div().text_color(c(p.ui_dim)).child(t!(
+                            .child(div().text_color(c(p.ui_muted)).child(t!(
                                 "settings-appearance-sync-themes",
                                 dark = &a.dark_theme,
                                 light = &a.light_theme
@@ -4329,7 +4378,7 @@ impl Render for SettingsView {
                             t!("settings-appearance-compact-mode"),
                             cx,
                         )
-                            .child(div().text_color(c(p.ui_dim)).child(
+                            .child(div().text_color(c(p.ui_muted)).child(
                                 t!("settings-appearance-compact-mode-hint"),
                             ))
                     })
@@ -4343,13 +4392,13 @@ impl Render for SettingsView {
                             t!("settings-appearance-startup-animation"),
                             cx,
                         )
-                            .child(div().text_color(c(p.ui_dim)).child(
+                            .child(div().text_color(c(p.ui_muted)).child(
                                 t!("settings-appearance-startup-animation-hint"),
                             ))
                     })
                     .child(self.language_row(ThemeId::ALL.len() + 4, cx))
                     .child(
-                        div().pt_1().text_xs().text_color(c(p.ui_dim)).child(
+                        div().pt_1().text_xs().text_color(c(p.ui_muted)).child(
                             t!("settings-appearance-sync-note"),
                         ),
                     )
@@ -4375,6 +4424,9 @@ impl Render for SettingsView {
                                     .gap_2()
                                     .rounded(px(4.))
                                     .when(i == selected, |d| d.bg(c(p.tree_selection)))
+                                    .when(i == selected && page_keys, |d| {
+                                        d.child(key_zones::focus_outline())
+                                    })
                                     .when(i != selected, |d| d.hover(|s| s.bg(c(p.tree_hover))))
                                     .child(
                                         div()
@@ -4395,7 +4447,7 @@ impl Render for SettingsView {
                                         d.child(
                                             div()
                                                 .text_xs()
-                                                .text_color(c(p.ui_dim))
+                                                .text_color(c(p.ui_muted))
                                                 .whitespace_nowrap()
                                                 .child(note),
                                         )
@@ -4407,7 +4459,7 @@ impl Render for SettingsView {
                                             // The list takes the keys (v10 behaviour 16).
                                             this.list_keys = true;
                                             this.list_has_keys = false;
-                                            window.focus(&this.focus);
+                                            window.focus(&this.focus, cx);
                                             cx.notify();
                                         },
                                     ))
@@ -4425,7 +4477,7 @@ impl Render for SettingsView {
                             .collect::<Vec<_>>()
                     }),
                 )
-                .track_scroll(self.keymap_scroll.clone())
+                .track_scroll(&self.keymap_scroll)
                 .flex_1();
                 div()
                     .flex()
@@ -4433,7 +4485,7 @@ impl Render for SettingsView {
                     .size_full()
                     .gap_1()
                     .child(
-                        div().text_color(c(p.ui_dim)).text_xs().child(
+                        div().text_color(c(p.ui_muted)).text_xs().child(
                             "Enter adds a shortcut · Delete removes · Shift+Delete restores",
                         ),
                     )
@@ -4484,7 +4536,7 @@ impl Render for SettingsView {
                             ),
                     )
                     .child(
-                        div().text_color(c(p.ui_dim)).text_xs().child(
+                        div().text_color(c(p.ui_muted)).text_xs().child(
                             ferris_idea_ui::keymap::local_keys(
                                 "Enter enables or disables · Space grants or withdraws its permissions · ⇧Delete revokes network grants · Delete twice removes · ⌘O installs",
                                 cfg!(target_os = "macos"),
@@ -4498,7 +4550,7 @@ impl Render for SettingsView {
                         d.child(
                             div()
                                 .py_2()
-                                .text_color(c(p.ui_dim))
+                                .text_color(c(p.ui_muted))
                                 .child("No plugins installed."),
                         )
                     })
@@ -4577,7 +4629,7 @@ impl Render for SettingsView {
                     .when_some(self.note.clone(), |d, note| {
                         d.child(div().text_color(c(p.ui_muted)).child(note))
                     })
-                    .child(div().text_xs().text_color(c(p.ui_dim)).child(folder))
+                    .child(div().text_xs().text_color(c(p.ui_muted)).child(folder))
                     .into_any_element()
             }
         };
@@ -4676,6 +4728,12 @@ impl Render for SettingsView {
             .rounded(px(8.))
             .shadow_lg()
             .overflow_hidden()
+            // The first of its children, so that the others are in it.
+            .semantics(
+                Semantics::new(Role::Dialog)
+                    .name("Settings")
+                    .test_id("settings-dialog"),
+            )
             .child(
                 div()
                     .h(px(36.))
@@ -4684,7 +4742,8 @@ impl Render for SettingsView {
                     .items_center()
                     .border_b_1()
                     .border_color(c(p.separator))
-                    .child(div().flex_1().child("Settings")),
+                    .child(div().flex_1().child("Settings"))
+                    .child(self.close_button(cx)),
             )
             .child(
                 div()
@@ -4718,11 +4777,14 @@ impl Render for SettingsView {
                                     .bg(c(p.island))
                                     .border_1()
                                     .border_color(c(if self.key_zone() == KeyZone::Search {
-                                        p.accent
+                                        p.focus
                                     } else {
                                         p.separator
                                     }))
-                                    .child(div().text_color(c(p.ui_dim)).child("⌕"))
+                                    .when(self.key_zone() == KeyZone::Search, |d| {
+                                        d.child(key_zones::focus_outline())
+                                    })
+                                    .child(div().text_color(c(p.ui_muted)).child("⌕"))
                                     .child(
                                         div()
                                             .flex_1()
@@ -4731,7 +4793,7 @@ impl Render for SettingsView {
                                             .overflow_hidden()
                                             .whitespace_nowrap()
                                             .when(self.query.is_empty(), |d| {
-                                                d.text_color(c(p.ui_dim)).child("Search settings")
+                                                d.text_color(c(p.ui_muted)).child("Search settings")
                                             })
                                             // The text marked by Select All in the editor's
                                             // selection colour (v8 behaviour 10).
@@ -4749,7 +4811,7 @@ impl Render for SettingsView {
                                         |this, _: &gpui::ClickEvent, window, cx| {
                                             this.query_marked = false;
                                             this.take_search_keys();
-                                            window.focus(&this.focus);
+                                            window.focus(&this.focus, cx);
                                             cx.notify();
                                         },
                                     ))
@@ -4843,7 +4905,7 @@ impl SettingsView {
         }
         let agents = self.token_sheet.clone()?;
         if let Some(focus) = agents.update(cx, |a, _| a.take_claude_token_focus()) {
-            window.focus(&focus);
+            window.focus(&focus, cx);
         }
         let sheet = agents.update(cx, |a, cx| a.claude_token_card(cx))?;
         let p = Palette::current();

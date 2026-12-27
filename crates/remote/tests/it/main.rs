@@ -18,6 +18,10 @@ mod paired_sshd;
 mod pq_kex;
 #[cfg(unix)]
 mod room_paired;
+#[cfg(unix)]
+mod share_local;
+// The host of these tests is a server that gives every command to a POSIX shell.
+#[cfg(unix)]
 mod ssh;
 #[cfg(unix)]
 mod window_access;

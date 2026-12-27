@@ -276,6 +276,9 @@ pub struct ProjectTree {
     /// The nodes of a selection of several rows; it counts only while it holds `selected`, so
     /// selecting one node by setting `selected` ends it.
     marked: Vec<usize>,
+    /// The row to select as soon as its folder is listed again, and the path selected meanwhile:
+    /// once another row is selected, it is forgotten (`SPEC-0275` v27 behaviour 5).
+    awaited: Option<(PathBuf, PathBuf)>,
     /// Where ⇧-click and ⇧↑/⇧↓ ranges start.
     anchor: usize,
     /// The extra top-level nodes, when the tree has them.
@@ -339,6 +342,7 @@ impl ProjectTree {
             expanded: HashSet::new(),
             selected: 0,
             marked: Vec::new(),
+            awaited: None,
             anchor: 0,
             extras: None,
             project_files: false,
@@ -772,7 +776,8 @@ impl ProjectTree {
             .nodes
             .iter()
             .position(|n| n.path == selected && n.kind == selected_kind);
-        if let Some(id) = same_kind.or_else(|| find(&tree, &selected)) {
+        let found = same_kind.or_else(|| find(&tree, &selected));
+        if let Some(id) = found {
             tree.selected = id;
             tree.anchor = id;
         }
@@ -783,7 +788,34 @@ impl ProjectTree {
             tree.marked = marked.iter().filter_map(|p| find(&tree, p)).collect();
         }
         tree.settle_chains();
+        match &self.awaited {
+            Some((path, meanwhile)) if *meanwhile == selected => tree.reveal_when_listed(path),
+            _ if found.is_none() => tree.reveal_when_listed(&selected),
+            _ => {}
+        }
         tree
+    }
+
+    /// Selects the row of `path`; in a tree listed in the background, whose folder of it is being
+    /// read again, as soon as it is there.
+    pub fn reveal_when_listed(&mut self, path: &Path) {
+        self.awaited = None;
+        if self.reveal(path) {
+            return;
+        }
+        let root = &self.nodes[0].path;
+        let unlisted = self.remote.as_ref().is_some_and(|listing| {
+            listing.dirs.lock().is_ok_and(|dirs| {
+                path.ancestors()
+                    .skip(1)
+                    .take_while(|dir| dir.starts_with(root))
+                    .any(|dir| !dirs.contains_key(dir))
+            })
+        });
+        if unlisted {
+            let meanwhile = self.nodes[self.selected].path.clone();
+            self.awaited = Some((path.to_path_buf(), meanwhile));
+        }
     }
 
     /// The selected nodes in display order (behaviour 24): the visible marked nodes while the
@@ -1481,6 +1513,50 @@ impl ProjectTree {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SPEC-0275 v27 behaviour 5: while a folder is listed again, the selection waits for its row
+    /// instead of staying on the project folder; another choice meanwhile ends the wait.
+    #[test]
+    fn the_selection_waits_for_a_folder_that_is_listed_again() {
+        let root = PathBuf::from("/nowhere/wait");
+        let listing = RemoteListing::default();
+        let files = |names: &[&str]| -> Vec<(bool, String)> {
+            names.iter().map(|n| (false, (*n).to_owned())).collect()
+        };
+        listing.put(root.clone(), files(&["a.txt", "b.txt"]));
+        let mut tree = ProjectTree::remote(&root, listing.clone());
+        assert!(tree.reveal(&root.join("a.txt")));
+
+        // Renamed: the new row is selected once it is there, and stays over a further listing.
+        listing.forget(&root);
+        let mut tree = tree.reloaded();
+        tree.reveal_when_listed(&root.join("z.txt"));
+        listing.put(root.clone(), files(&["b.txt", "z.txt"]));
+        let tree = tree.reloaded();
+        assert_eq!(tree.selected_paths(), [root.join("z.txt")]);
+        listing.forget(&root);
+        let waiting = tree.reloaded().reloaded();
+        listing.put(root.clone(), files(&["b.txt", "z.txt"]));
+        let mut tree = waiting.reloaded();
+        assert_eq!(tree.selected_paths(), [root.join("z.txt")]);
+
+        // Another row chosen meanwhile stays.
+        listing.forget(&root);
+        tree.reveal_when_listed(&root.join("new.txt"));
+        assert!(tree.reveal(&root.join("b.txt")));
+        listing.put(root.clone(), files(&["b.txt", "new.txt", "z.txt"]));
+        assert_eq!(tree.reloaded().selected_paths(), [root.join("b.txt")]);
+
+        // A file that is gone is not waited for.
+        assert!(tree.reveal(&root.join("z.txt")));
+        listing.put(root.clone(), files(&["b.txt"]));
+        let tree = tree.reloaded();
+        listing.put(root.clone(), files(&["b.txt", "z.txt"]));
+        assert_eq!(
+            tree.reloaded().selected_paths(),
+            std::slice::from_ref(&root)
+        );
+    }
 
     #[test]
     fn remote_folders_are_listed_through_the_session() {

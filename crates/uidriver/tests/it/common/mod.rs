@@ -143,6 +143,7 @@ impl Keys for FakeKeys {
             ],
             "f4" => vec!["EditSource".into()],
             "cmd-enter" => vec!["Console.Execute.Multiline".into()],
+            "alt-enter" => vec!["ShowIntentionActions".into()],
             _ => Vec::new(),
         }
     }

@@ -2,6 +2,7 @@ package dev.ferrisidea.mobile
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,6 +18,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,37 +42,47 @@ import uniffi.ferris_idea_mobile.TerminalKey
 import uniffi.ferris_idea_mobile.TestReport
 import uniffi.ferris_idea_mobile.TestStatus
 
-private val KEYS =
-    listOf(
-        TerminalKey.TAB to "Tab",
-        TerminalKey.INTERRUPT to "^C",
-        TerminalKey.END_OF_INPUT to "^D",
-        TerminalKey.ESCAPE to "Esc",
-        TerminalKey.UP to "↑",
-        TerminalKey.DOWN to "↓",
-        TerminalKey.LEFT to "←",
-        TerminalKey.RIGHT to "→",
-    )
+/** The project's shell on the host: its text stays after it has ended, and another one can follow. */
+internal class HostShell<T : Any> {
+    var terminal by mutableStateOf<T?>(null)
+        private set
+
+    var text by mutableStateOf("")
+    var line by mutableStateOf("")
+
+    /** How the shell ended; `null` while it runs. */
+    var ended by mutableStateOf<String?>(null)
+
+    /** No shell runs here, so one can be opened. */
+    val free: Boolean
+        get() = terminal == null || ended != null
+
+    /** Shows the shell just opened; without one (`null`: the host refused) all stays as it is. */
+    fun opened(new: T?) {
+        terminal = new ?: return
+        text = ""
+        line = ""
+        ended = null
+    }
+}
 
 /** A shell on the host (SPEC-0326 v5 behaviours 29, 30 and 39). */
 @Composable
-internal fun TerminalScreen(model: AppModel, project: RemoteProject) {
+internal fun TerminalScreen(model: AppModel, shell: Shell, project: RemoteProject) {
     val scope = rememberCoroutineScope()
-    var terminal by remember(project) { mutableStateOf<RemoteTerminal?>(null) }
-    var text by remember(project) { mutableStateOf("") }
-    var line by remember(project) { mutableStateOf("") }
-    var ended by remember(project) { mutableStateOf<String?>(null) }
+    val host = remember(project) { HostShell<RemoteTerminal>() }
+    val ended = host.ended
     var mayRun by remember(project) { mutableStateOf(false) }
     LaunchedEffect(project) { mayRun = withContext(Dispatchers.IO) { project.rights().contains("run") } }
     // Reads until the shell ends; a lost connection reconnects and goes on (behaviour 30).
-    LaunchedEffect(terminal) {
-        val t = terminal ?: return@LaunchedEffect
+    LaunchedEffect(host.terminal) {
+        val t = host.terminal ?: return@LaunchedEffect
         while (true) {
             try {
                 val out = withContext(Dispatchers.IO) { t.read(500u) }
-                out.text?.let { text = it }
+                out.text?.let { host.text = it }
                 if (out.ended) {
-                    ended = out.reason ?: out.exitCode?.let { "The shell exited with $it." } ?: "The shell ended."
+                    host.ended = out.reason ?: out.exitCode?.let { "The shell exited with $it." } ?: "The shell ended."
                     break
                 }
             } catch (e: CancellationException) {
@@ -86,43 +98,50 @@ internal fun TerminalScreen(model: AppModel, project: RemoteProject) {
     }
     Column(Modifier.fillMaxSize()) {
         Title("Terminal")
-        val t = terminal
-        if (t == null) {
+        val t = host.terminal
+        val open: @Composable () -> Unit = {
             TextButton(
                 enabled = mayRun && !model.busy,
-                onClick = {
-                    scope.launch {
-                        terminal = model.run { project.openTerminal(60u, 40u) }
-                        text = ""
-                        ended = null
-                    }
-                },
+                onClick = { scope.launch { host.opened(model.run { project.openTerminal(60u, 40u) }) } },
                 modifier = Modifier.testTag("terminal-open"),
             ) { Text("Open a terminal on the host") }
+        }
+        if (t == null) {
+            open()
             if (!mayRun) Text("The host did not grant this device `run`.", Modifier.padding(16.dp))
             return@Column
         }
         val scroll = rememberScrollState()
-        LaunchedEffect(text) { scroll.scrollTo(scroll.maxValue) }
-        SelectionContainer(Modifier.weight(1f)) {
-            Text(
-                text,
-                fontFamily = Mono,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.fillMaxSize().verticalScroll(scroll).padding(8.dp).testTag("terminal-text"),
-            )
+        LaunchedEffect(host.text) { scroll.scrollTo(scroll.maxValue) }
+        // SelectionContainer does not hand a weight on: without the box it takes the whole window and the
+        // keys and the field below lie outside it.
+        Box(Modifier.weight(1f)) {
+            SelectionContainer {
+                Text(
+                    host.text,
+                    fontFamily = Mono,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.fillMaxSize().verticalScroll(scroll).padding(8.dp).testTag("terminal-text"),
+                )
+            }
         }
         ended?.let { Text(it, Modifier.padding(8.dp)) }
-        Row(Modifier.horizontalScroll(rememberScrollState())) {
-            for ((key, label) in KEYS) {
-                TextButton(onClick = { scope.launch { model.run { t.key(key) } } }) { Text(label) }
+        val press = { key: TerminalKey -> scope.launch { model.run { t.key(key) } }; Unit }
+        DisposableEffect(t, ended) {
+            shell.terminalKey = press.takeIf { ended == null }
+            onDispose { shell.terminalKey = null }
+        }
+        if (host.free) return@Column open()
+        // While typing the frame's key row has them, above the keyboard.
+        if (!shell.typing) Row(Modifier.horizontalScroll(rememberScrollState())) {
+            for ((key, label) in TERMINAL_KEYS) {
+                TextButton(onClick = { press(key) }) { Text(label) }
             }
             TextButton(onClick = { scope.launch { model.run { t.closeShell() } } }) { Text("Close") }
         }
         OutlinedTextField(
-            value = line,
-            onValueChange = { line = it },
-            enabled = ended == null,
+            value = host.line,
+            onValueChange = { host.line = it },
             singleLine = true,
             label = { Text("Command") },
             textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = Mono),
@@ -134,8 +153,8 @@ internal fun TerminalScreen(model: AppModel, project: RemoteProject) {
                 ),
             keyboardActions =
                 KeyboardActions(onSend = {
-                    val typed = line
-                    line = ""
+                    val typed = host.line
+                    host.line = ""
                     scope.launch {
                         model.run {
                             t.write(typed)

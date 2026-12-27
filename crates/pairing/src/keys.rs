@@ -2,8 +2,9 @@
 //! macOS and Windows, the Secret Service on Linux when a session bus exists, a checked key file
 //! otherwise. The device and host lists hold metadata and public keys only.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
@@ -291,6 +292,66 @@ enum Backing {
     Secrets(Box<dyn SecretStore>),
 }
 
+/// How long a revocation waits for its line in the audit log before it goes on.
+const LOG_WAIT: std::time::Duration = std::time::Duration::from_millis(250);
+/// How long whoever revoked then waits for the line; longer than the wait for the log's lock.
+const LOG_LIMIT: std::time::Duration = std::time::Duration::from_secs(4);
+/// How long a change that only gives rights waits for its line; without it, it does not happen.
+const GIVE_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// What a store of guests keeps instead of files (`SPEC-0323` v29 behaviour 109).
+struct Memory {
+    /// The texts of the files a store on the disk has, by path.
+    texts: Mutex<HashMap<PathBuf, String>>,
+    /// One change at a time.
+    changing: Mutex<()>,
+    /// The computer's own store: its switch turns remote access off here too.
+    switch: Box<Store>,
+}
+
+impl Memory {
+    fn texts(&self) -> MutexGuard<'_, HashMap<PathBuf, String>> {
+        self.texts.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// Secrets that end with the process.
+#[derive(Default)]
+struct MemorySecrets(Mutex<HashMap<String, Zeroizing<Vec<u8>>>>);
+
+impl MemorySecrets {
+    fn all(&self) -> MutexGuard<'_, HashMap<String, Zeroizing<Vec<u8>>>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl SecretStore for MemorySecrets {
+    fn get(&self, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, KeyError> {
+        Ok(self.all().get(name).cloned())
+    }
+
+    fn set(&self, name: &str, bytes: &[u8]) -> Result<(), KeyError> {
+        let bytes = Zeroizing::new(bytes.to_vec());
+        self.all().insert(name.to_owned(), bytes);
+        Ok(())
+    }
+
+    fn delete(&self, name: &str) -> Result<(), KeyError> {
+        self.all().remove(name);
+        Ok(())
+    }
+
+    fn describe(&self) -> String {
+        "key kept in memory until the sharing ends".into()
+    }
+}
+
+/// Held while a list changes.
+enum Held<'a> {
+    File(#[allow(dead_code)] ferris_idea_core::file_lock::Held),
+    Memory(#[allow(dead_code)] MutexGuard<'a, ()>),
+}
+
 /// The keys of one side, and its list of paired peers.
 pub struct Store {
     side: Side,
@@ -299,6 +360,8 @@ pub struct Store {
     /// The folder and list are checked and written like the file store's (`ADR-0025` §3a).
     #[cfg_attr(not(unix), allow(dead_code))]
     checked: bool,
+    /// Nothing of the store is on the disk.
+    memory: Option<Memory>,
 }
 
 /// Whether this machine must use the system keychain (`ADR-0025` §3a).
@@ -401,6 +464,7 @@ impl Store {
             dir: dir.to_path_buf(),
             backing: Backing::Secrets(secrets),
             checked: false,
+            memory: None,
         })
     }
 
@@ -419,7 +483,39 @@ impl Store {
             dir: dir.to_path_buf(),
             backing: Backing::Secrets(secrets),
             checked: true,
+            memory: None,
         })
+    }
+
+    /// A new, empty store for the guests of one sharing (`SPEC-0323` v29 behaviour 109): a key pair of
+    /// its own and a list, both in memory only and gone with the store. `own` is the computer's own
+    /// store: its log takes the lines, and switching remote access off there ends the sharing too.
+    pub fn for_guests(own: Store) -> Self {
+        Self {
+            side: own.side,
+            dir: own.dir.clone(),
+            backing: Backing::Secrets(Box::<MemorySecrets>::default()),
+            checked: false,
+            memory: Some(Memory {
+                texts: Mutex::default(),
+                changing: Mutex::default(),
+                switch: Box::new(own),
+            }),
+        }
+    }
+
+    /// Takes a guest off the list without a revocation: its key opens nothing any more, and a new code
+    /// may let the device in again. `false` when it was not on the list. Its sessions are the caller's.
+    pub fn forget_device(&self, fp: &str) -> Result<bool, KeyError> {
+        let known = self.update(|list| {
+            let before = list.devices.len();
+            list.devices.retain(|d| d.fingerprint != fp);
+            Ok(list.devices.len() < before)
+        })?;
+        if let Some(secrets) = self.secrets() {
+            secrets.delete(&Self::pin_name(fp))?;
+        }
+        Ok(known)
     }
 
     /// The checked file store (`ADR-0025` §3a), for hosts without a keychain and for tests.
@@ -437,6 +533,7 @@ impl Store {
             dir: dir.to_path_buf(),
             backing: Backing::File(why),
             checked: true,
+            memory: None,
         })
     }
 
@@ -580,13 +677,20 @@ impl Store {
     }
 
     /// The lock for a change of `file`, one of this store's.
-    fn lock(&self, file: &Path) -> Result<std::fs::File, KeyError> {
-        ferris_idea_core::file_lock::beside(file).map_err(KeyError)
+    fn lock(&self, file: &Path) -> Result<Held<'_>, KeyError> {
+        if let Some(m) = &self.memory {
+            let held = m.changing.lock().unwrap_or_else(|e| e.into_inner());
+            return Ok(Held::Memory(held));
+        }
+        (ferris_idea_core::file_lock::beside(file).map(Held::File)).map_err(KeyError)
     }
 
     /// The text of `path`, checked like the key file where the store is; `None` only when there
     /// is no such file. Any other failure is an error, never an empty list.
     fn read_text(&self, path: &Path) -> Result<Option<String>, KeyError> {
+        if let Some(m) = &self.memory {
+            return Ok(m.texts().get(path).cloned());
+        }
         #[cfg(unix)]
         if self.checked {
             return unix_files::read_checked(path, 0);
@@ -608,7 +712,10 @@ impl Store {
         list.revoked.extend(self.recorded_revoked()?);
         let revoked = &list.revoked;
         list.devices.retain(|d| !revoked.contains(&d.fingerprint));
-        list.access_off |= self.read_text(&self.off_path())?.is_some();
+        list.access_off |= match &self.memory {
+            Some(m) => m.switch.access_off()?,
+            None => self.read_text(&self.off_path())?.is_some(),
+        };
         Ok(list)
     }
 
@@ -667,7 +774,15 @@ impl Store {
         let text = toml::to_string(&body).map_err(|e| KeyError(e.to_string()))?;
         // Synced before the rename and the folder after it: a device is reported as stored only
         // once a crash cannot lose it (`SPEC-0321` behaviour 17).
-        write_private(&self.list_path(), text.as_bytes())
+        self.write(&self.list_path(), &text)
+    }
+
+    fn write(&self, path: &Path, text: &str) -> Result<(), KeyError> {
+        if let Some(m) = &self.memory {
+            m.texts().insert(path.to_path_buf(), text.to_owned());
+            return Ok(());
+        }
+        write_private(path, text.as_bytes())
     }
 
     /// The record of revocations beside the list: one fingerprint per line, only ever appended to,
@@ -683,6 +798,11 @@ impl Store {
             .filter(|l| !l.is_empty())
             .map(str::to_owned)
             .collect())
+    }
+
+    /// The folder of the list, the records beside it and the audit log.
+    pub(crate) fn dir(&self) -> &Path {
+        &self.dir
     }
 
     fn record_revoked(&self, fp: &str) -> Result<(), KeyError> {
@@ -701,6 +821,13 @@ impl Store {
     /// Appends `text` to the owner-only file `path` and syncs it.
     fn append(&self, path: &Path, text: &str) -> Result<(), KeyError> {
         use std::io::Write;
+        if let Some(m) = &self.memory {
+            m.texts()
+                .entry(path.to_path_buf())
+                .or_default()
+                .push_str(text);
+            return Ok(());
+        }
         let mut options = std::fs::OpenOptions::new();
         ferris_idea_core::private_fs::open(path, options.append(true).create(true))
             .and_then(|mut f| f.write_all(text.as_bytes()).and_then(|()| f.sync_all()))
@@ -821,8 +948,35 @@ impl Store {
 
     /// Revokes a device: its key is removed and its fingerprint is remembered. The revocation is
     /// recorded first, without the lock, and holds from then on: a process that hangs with the
-    /// lock cannot keep the device connected (`SPEC-0321` v13 behaviour 19).
-    pub fn revoke(&self, fp: &str) -> Result<bool, KeyError> {
+    /// lock cannot keep the device connected (`SPEC-0321` v13 behaviour 19). The audit log says
+    /// before that who revoked it (`by`), once; a log that hangs does not hold it up (v14).
+    pub fn revoke(&self, fp: &str, by: &str) -> Result<bool, KeyError> {
+        use crate::audit;
+        let logged = (!self.is_revoked(fp).unwrap_or(false)).then(|| {
+            let (tx, done) = std::sync::mpsc::channel();
+            let (dir, fp, by) = (self.dir.clone(), fp.to_owned(), by.to_owned());
+            std::thread::spawn(move || {
+                let _ = tx.send(audit::record_revoked(&dir, &fp, &by).map_err(|e| e.to_string()));
+            });
+            (done.recv_timeout(LOG_WAIT), done)
+        });
+        let revoked = self.revoke_now(fp);
+        let Some((first, done)) = logged else {
+            return revoked;
+        };
+        let written = first
+            .or_else(|_| done.recv_timeout(LOG_LIMIT))
+            .unwrap_or_else(|_| Err("the log does not answer".to_owned()));
+        if revoked.is_err() && !self.is_revoked(fp).unwrap_or(false) {
+            let _ = audit::record_revoke_failed(&self.dir, fp, by);
+        }
+        let known = revoked?;
+        written
+            .map(|()| known)
+            .map_err(|e| KeyError(format!("{fp} is revoked, but the log does not say so: {e}")))
+    }
+
+    fn revoke_now(&self, fp: &str) -> Result<bool, KeyError> {
         let listed = |l: &List| l.devices.iter().any(|d| d.fingerprint == fp);
         let known = self.load_file().is_ok_and(|l| listed(&l));
         let recorded = self.record_revoked(fp);
@@ -858,41 +1012,103 @@ impl Store {
         let mut seen = self.last_seen();
         seen.insert(fp.to_owned(), now());
         let text = toml::to_string(&Seen { seen }).map_err(|e| KeyError(e.to_string()))?;
-        write_private(&self.seen_path(), text.as_bytes())
+        self.write(&self.seen_path(), &text)
     }
 
     /// When each device last connected, as Unix time by fingerprint; empty when nothing was
     /// recorded or the file cannot be read (it only informs the device list).
     pub fn last_seen(&self) -> std::collections::BTreeMap<String, u64> {
-        std::fs::read_to_string(self.seen_path())
-            .ok()
-            .and_then(|t| toml::from_str::<Seen>(&t).ok())
+        let text = match &self.memory {
+            Some(m) => m.texts().get(&self.seen_path()).cloned(),
+            None => std::fs::read_to_string(self.seen_path()).ok(),
+        };
+        text.and_then(|t| toml::from_str::<Seen>(&t).ok())
             .map(|s| s.seen)
             .unwrap_or_default()
     }
 
     /// Replaces a device's rights (`SPEC-0324` behaviour 8); `false` when it is not paired. For
     /// a full list a person states; a change of some rights is [`Self::change_rights`].
-    pub fn set_rights(&self, fp: &str, rights: &[String]) -> Result<bool, KeyError> {
-        self.change_rights(fp, |_| Ok(rights.to_vec()))
+    pub fn set_rights(&self, fp: &str, rights: &[String], by: &str) -> Result<bool, KeyError> {
+        self.change_rights(fp, by, |_| Ok(rights.to_vec()))
             .map(|kept| kept.is_some())
     }
 
     /// Changes a device's rights from those it has now, so that a right taken away meanwhile does
     /// not come back with an older view of the list; the new rights, or `None` when it is not
-    /// paired.
+    /// paired. The audit log says before that who changed what (`by`), once; without that line
+    /// rights are only taken away, never given, and the caller gets an error that says so
+    /// (`SPEC-0321` v15 behaviour 19).
     pub fn change_rights(
         &self,
         fp: &str,
+        by: &str,
         change: impl FnOnce(&[String]) -> Result<Vec<String>, KeyError>,
     ) -> Result<Option<Vec<String>>, KeyError> {
-        self.update(|list| {
+        use crate::audit::{RightsChange, RightsLine, record_rights_failed};
+        let mut line = None;
+        let done = self.update(|list| {
             let Some(d) = list.devices.iter_mut().find(|d| d.fingerprint == fp) else {
                 return Ok(None);
             };
-            d.rights = change(&d.rights)?;
+            let after = change(&d.rights)?;
+            let mut c = RightsChange {
+                fp: fp.to_owned(),
+                by: by.to_owned(),
+                before: d.rights.clone(),
+                without_line: after.clone(),
+                after,
+            };
+            c.without_line.retain(|r| c.before.contains(r));
+            let takes = c.before.iter().any(|r| !c.after.contains(r));
+            if takes || c.after != c.without_line {
+                let writing = RightsLine::write(&self.dir, &c);
+                let written = writing.within(if takes { LOG_WAIT } else { GIVE_WAIT });
+                d.rights = match &written {
+                    Some(Ok(())) => c.after.clone(),
+                    _ if takes => c.without_line.clone(),
+                    failed => {
+                        let why = match failed {
+                            Some(Err(e)) => e,
+                            _ => "it does not answer",
+                        };
+                        return Err(KeyError(format!(
+                            "{fp} was given no right, as the log cannot say so: {why}"
+                        )));
+                    }
+                };
+                line = Some((c, writing, written));
+            }
+            // The same rights in another order change nothing.
             Ok(Some(d.rights.clone()))
-        })
+        });
+        let Some((c, writing, written)) = line else {
+            return done;
+        };
+        let written = written.unwrap_or_else(|| writing.later(LOG_LIMIT));
+        let rights = match done {
+            Ok(rights) => rights,
+            Err(e) => {
+                // It may hold although saving it reported a failure.
+                let holds = |d: &Device| d.fingerprint == fp && d.rights != c.before;
+                if written.is_ok() && !self.devices().is_ok_and(|l| l.iter().any(holds)) {
+                    let _ = record_rights_failed(&self.dir, &c, &c.before);
+                }
+                return Err(e);
+            }
+        };
+        let given = rights.as_ref() == Some(&c.after);
+        match written {
+            Ok(()) if given => Ok(rights),
+            Ok(()) => Err(KeyError(format!(
+                "{fp} lost the rights taken away but was given none, as the log answered too late; \
+                 try again"
+            ))),
+            Err(e) => Err(KeyError(format!(
+                "{fp} lost the rights taken away{}, but the log does not say so: {e}",
+                if given { "" } else { " and was given none" }
+            ))),
+        }
     }
 
     /// Adds or replaces the device's grant for `folder` (`SPEC-0364` behaviour 14); `false` when
@@ -938,6 +1154,9 @@ impl Store {
     /// Switches remote access off or on again. Off holds at once, also while another process
     /// hangs with the lock.
     pub fn set_access_off(&self, off: bool) -> Result<(), KeyError> {
+        if let Some(m) = &self.memory {
+            return m.switch.set_access_off(off);
+        }
         if self.access_off()? == off {
             return Ok(());
         }
@@ -1449,7 +1668,7 @@ mod tests {
             .permissions()
             .mode();
         assert_eq!(mode & 0o777, 0o600);
-        store.revoke(&fp).unwrap();
+        store.revoke(&fp, "test").unwrap();
         store.mark_seen(&fp).unwrap();
         assert!(store.devices().unwrap().is_empty());
         assert!(store.revoked().unwrap().contains(&fp));
@@ -1594,7 +1813,7 @@ mod tests {
             .add_device(&public, "phone", &["view".into()])
             .unwrap();
         assert!(store.device_for(&public).unwrap().is_some());
-        assert!(store.revoke(&fingerprint(&public)).unwrap());
+        assert!(store.revoke(&fingerprint(&public), "test").unwrap());
         assert!(store.device_for(&public).unwrap().is_none());
         assert!(store.add_device(&public, "phone", &[]).is_err());
         assert!(store.is_revoked(&fingerprint(&public)).unwrap());
@@ -1752,7 +1971,7 @@ mod tests {
             .insert(format!("peer-{fp}"), vec![6; 32]);
         assert!(store.device_for(&phone).unwrap().is_none());
 
-        assert!(store.revoke(&fp).unwrap());
+        assert!(store.revoke(&fp, "test").unwrap());
         assert!(
             !memory
                 .items

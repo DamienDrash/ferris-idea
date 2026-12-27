@@ -715,7 +715,7 @@ fn row(cx: &mut VisualTestContext, name: &str) -> gpui::Point<gpui::Pixels> {
 /// value.
 fn semantic_nodes(cx: &mut VisualTestContext) -> Vec<(String, String, String)> {
     cx.update(|window, cx| {
-        window.draw(cx).clear();
+        window.draw(cx).clear(cx);
         let tree = ferris_idea_workbench::semantics::tree(
             ferris_idea_workbench::semantics::window_id(window),
         )

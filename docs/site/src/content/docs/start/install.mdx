@@ -1,6 +1,7 @@
 ---
 title: Install Ferris IDEA
-description: Install the signed macOS app, the Linux packages, or the headless MCP server as a container, and check what you downloaded.
+seoTitle: Install Ferris IDEA on macOS, Linux or Windows
+description: Install the signed macOS app, the Linux packages, the Windows preview, or the headless MCP server as a container, and check what you downloaded.
 sidebar:
   order: 1
 ---
@@ -13,9 +14,11 @@ carries over to every command on this site.
 | Platform | What you get | Status |
 |---|---|---|
 | macOS on Apple Silicon | the window and the `ferris-idea` command, signed and notarized | <Status is="works" /> |
+| iPhone, iOS 17 or later | the mobile app as an unsigned IPA that you sign yourself, or built from source, since v1.16.0; tested in the simulator only | <Status is="experimental" /> |
 | Linux x86_64 and aarch64 | AppImage, Debian package or portable archive; the window is verified on macOS only | <Status is="works" /> |
 | Container (Linux x86_64 and aarch64) | the headless MCP server for a mounted folder, no window | <Status is="works" /> |
-| Windows | there is no Windows build to package yet | <Status is="planned" /> |
+| Android 9 or later, arm64 | the mobile app as an APK, since v1.16.0; run on an emulator only | <Status is="experimental" /> |
+| Windows 11 x64 | an unsigned preview as a ZIP, since v1.16.0; tried only in virtual machines; no installer | <Status is="experimental" /> |
 
 ## Install
 
@@ -33,6 +36,10 @@ carries over to every command on this site.
   `ferris-idea_<version>_amd64-unsigned.deb` and `…_arm64-unsigned.deb`,
   `ferris-idea-<version>-x86_64-unsigned.AppImage` and `…-aarch64-unsigned.AppImage`, and the portable
   archives `ferris-idea-<version>-linux-x86_64-unsigned.tar.gz` and `…-aarch64-unsigned.tar.gz`.
+- **Windows preview:** download `ferris-idea-<version>-windows-x86_64-unsigned.zip` and its `.sha256` file
+  from the [latest release](https://github.com/DamienDrash/ferris-idea/releases/latest), compare the
+  checksum as below, unpack the ZIP and start `ferris-idea.exe`. It is not signed, so Windows may
+  warn at the first start.
 - **The container** starts the MCP server over standard input and output for the folder mounted at
   `/workspace`. It has no window and none of the programs tools start (Git, compilers, language
   servers, debuggers); those tools report that the program is missing. Files it writes into the
@@ -49,6 +56,13 @@ GitHub records for the release workflow, and the checksums of the release.
   container="gh attestation verify oci://ghcr.io/damiendrash/ferris-idea:latest --repo DamienDrash/ferris-idea"
 />
 
+On Windows, in PowerShell, both lines must show the same value:
+
+```powershell
+(Get-FileHash -Algorithm SHA256 .\ferris-idea-<version>-windows-x86_64-unsigned.zip).Hash.ToLower()
+Get-Content .\ferris-idea-<version>-windows-x86_64-unsigned.sha256
+```
+
 ## Check that it runs
 
 <Command
@@ -58,6 +72,49 @@ GitHub records for the release workflow, and the checksums of the release.
 />
 
 The answer names the version and the stage, for example `ferris-idea 1.6.0 (stable)`.
+
+## iPhone
+
+The iPhone app needs iOS 17 or later and is not in the App Store. Since v1.16.0 the
+[latest release](https://github.com/DamienDrash/ferris-idea/releases/latest) holds it as
+`ferris-idea-<version>-ios-unsigned.ipa` with a `.sha256` file. **An iPhone does not install this file as it is:** it has no
+signature, and it must be signed with an Apple account of your own first. The project tests the app in
+the iOS simulator; installing this file on an iPhone has not been tried.
+
+**Not offered in France.** The iPhone app contains encryption, and the declaration that French rules can
+require for supplying it has not been filed. The app is therefore not offered for use in France, and
+you may not install it there from TestFlight or from the release file. TestFlight cannot exclude a
+country from a public link, so the project cannot block an installation technically. Whoever installs
+the app in France anyway does so on their own responsibility; as far as the law allows, the project
+accepts no liability for it.
+
+**Build and install it with Xcode.** This is Apple's route for a free Apple account. You need a Mac
+with Xcode, [XcodeGen](https://github.com/yonaskolb/XcodeGen), Rust through
+[rustup](https://rustup.rs), Python 3 and a checkout of the source:
+
+```sh
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+scripts/build-mobile.sh ios
+(cd mobile/ios && xcodegen)
+```
+
+1. Open `mobile/ios/FerrisIDEA.xcodeproj`. In the target `FerrisIDEAMobile` under
+   **Signing & Capabilities**, switch on **Automatically manage signing**, choose your team, and
+   enter a bundle identifier of your own: the project's identifier is taken. If Xcode reports a
+   conflicting signing identity, set **Code Signing Identity** in **Build Settings** to
+   `Apple Development`.
+2. Choose your iPhone and press **Run**.
+3. On the iPhone, switch on [Developer Mode](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device) under **Settings** > **Privacy & Security**.
+
+**Limits of a free account**, as [Apple describes them](https://developer.apple.com/support/compare-memberships/) (read on 2026-12-26): the signature
+expires after 7 days, then you build and install again; at most 3 apps and 3 devices; at most
+10 app identifiers, which expire after 7 days.
+
+**Signing the release file yourself.** Members of the Apple Developer Program can sign it with
+`codesign` and a provisioning profile of their own. Third-party tools offer to sign it too. They ask
+for your Apple login, which gives them access to your account. The project recommends none of them
+and is not affiliated with any. Signed under another team or identifier, the app is a new app to the
+iPhone: pair it with your computer again.
 
 ## Build from source
 

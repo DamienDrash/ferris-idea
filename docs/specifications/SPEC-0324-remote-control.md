@@ -1,6 +1,11 @@
 # SPEC-0324: Remote control of the local machine (first slice of M16)
 
-- **Version:** 11 · **Date:** 2026-12-22 (v11: what a phone needs to conduct agents — `agent.changes`,
+- **Version:** 13 · **Date:** 2026-12-22 (v13: tools that can rewrite Git history serve a device
+  for everything else where the host refuses the rewriting itself, behaviour 9a, AK-31);
+  2026-12-22 (v12: security fix — a device's agents are its own over
+  every call and connection, known by the device's key; every device may stop an agent; behaviours
+  9b, 9e, AK-29, AK-30; before v12 the record of who started an agent ended with each call, so every
+  device with `agents` read, and with `run` steered, every agent); 2026-12-22 (v11: what a phone needs to conduct agents — `agent.changes`,
   `agent.answer` bound to the request as shown, and orders that run at most once; behaviours 9c, 9d,
   AK-26 to AK-28; before v11 no device could answer a permission request at all); 2026-12-16 (v10: the device right `ui`, asked for on its own —
   a device operates the window that serves its project through the UI driver, and every effect of
@@ -201,15 +206,28 @@ part of it (see "Out of scope").
    for every device, whatever it was granted. A missing grant answers `not_granted` naming it,
    and nothing runs. The backend's own user (an SSH session, `serve --stdio`) is not limited by
    this. [ADR-0025 §4: deny by default; SEC-4]
+   **v13:** The right `vcs-history` (SPEC-0053 v16) is granted to no device. A tool that names it
+   beside other rights is refused to every device, except where the host runs the call so that
+   whatever asks for `vcs-history` is refused at that point, also when the person gave agents this
+   right. The window's process does so; `serve` on another machine does not, and refuses the tool
+   as a whole. [rule 12]
 9b. **(v9) A device's agent tasks.** A device's tool calls go to the host's MCP server as the MCP
    client named by the device (`device:<fingerprint>:<name>`), so an agent it starts
    (`agent_host_start`, SPEC-0357) has that device as its conductor: only that device prompts,
-   reads, answers, waits for or stops it, and the agent log names the device as SPEC-0349
+   reads, answers or waits for it (stopping it: behaviour 9e), and the agent log names the device as SPEC-0349
    behaviour 1 writes a client name (`mcp:device-<fingerprint>-<name>`; the 16-character
    fingerprint comes first, so two devices never share an identity). The backend's own
-   user calls as before. The host keeps each project's agent host for the life of its process,
+   user calls as before, and steers every agent. **(v12)** The agent host keeps who started an agent,
+   under the fingerprint of the device's key: the same device has its agents again in the next call,
+   after a reconnect and under another name; another device, and a client that only calls itself
+   like the device, does not. The record ends with the host's process, and a revocation takes the
+   device's agents from it at once: they run on, but no device has them (SPEC-0349 behaviours 6a to
+   6d). The host keeps each project's agent host for the life of its process,
    so an agent outlives the call that started it (an agent host stops its agents with its last
    holder, and each call's MCP server ends with the call). [ADR-0025 §4; GEN]
+   What the person started in the window, every device with `agents` still reads and steers
+   (SPEC-0349 behaviour 6). The right `ui` is not narrowed by this: such a device operates the
+   person's window and sees what it shows.
 9c. **(v11) A device sees an agent's changes and answers its permission requests.** Two methods of
    the family `agent`, for paired devices only (the window's own session is refused), each needing
    `agents`, checked on the host, run as the device's MCP client (behaviour 9b) and within the host
@@ -242,6 +260,11 @@ part of it (see "Out of scope").
    `done`, `refused` with the reason, or `never_arrived` — and a key that never arrived is burned by
    the question: a request with it that arrives late is refused. The host keeps the last 256 keys of
    its process per project. [GEN]
+9e. **(v12) Stopping is not bound to who started it.** Every device that may call `agent_host_stop`
+   (`agents` and `run`, behaviour 9a) stops every hosted agent, whoever started it: ending an agent
+   gives nothing and must not wait for the one device that is not at hand. For an agent it may not
+   read, the answer holds the id, the state and whether it ended. The agent log names the device.
+   [SEC-4; GEN]
 10. **Every request of a device is logged** in `remote/audit.jsonl` (time, `device:<fingerprint>:
     <name>`, method, target, outcome; never content), including refused ones and handlers that
     run later. **(v8)** A line of `mcp.call` or `capabilities.call` also names the capability
@@ -382,7 +405,6 @@ part of it (see "Out of scope").
   only their own agent rights, never `ssh`, `http`, `settings`, `trust`, `quit`, `vault` or
   `secret-read`. (`device_mcp::the_ui_family_is_bound_only_in_the_window_and_checked_like_mcp_call`,
   `device_mcp::a_device_grants_give_only_their_own_agent_rights`; behaviour 8b)
-
 - **AK-26 (v11)** `agent.answer`: a device with `view` and `agents` refuses a request but its
   approval answers `not_granted` naming `edit` or `run`; with them it approves; the window's own
   session is refused; `agent.changes` works without `edit` and never passes `undo`.
@@ -394,6 +416,24 @@ part of it (see "Out of scope").
 - **AK-28 (v11)** Two calls with one key run once and answer the same; a key asked for before it
   arrived is refused afterwards; another device's same key is its own.
   (`device_mcp::v11_an_order_runs_at_most_once`; behaviour 9d)
+- **AK-31 (v13)** Given a grant file with `vcs-write`, `remote` and `vcs-history` and a device with
+  `vcs-write` and `push`, when it calls `git_commit_action`, `git_branch_action`, `git_rebase`,
+  `git_pull` or `git_commit` through the window, then reverting, renaming, a merging pull and a
+  commit work, and reset, undo, delete, rebase and a foreign amend are refused with no reference
+  moved; a host that does not refuse the rewriting itself refuses the tool.
+
+- **AK-29 (v12)** Two devices, every call with an MCP server of its own: the second neither prompts,
+  reads, waits for, answers, configures nor queues for the first one's agent, nor sees its changes;
+  the overview, the sessions and the inbox tell it that the agent runs and no word of it; the
+  request still waits, and the first device answers it after it connected again under another name;
+  a client named like the device is refused.
+  (`device_window::v12_only_the_device_that_started_an_agent_steers_and_reads_it`,
+  `device_window::v12_a_client_named_like_a_device_is_not_the_device`,
+  `serve` `v12_an_agent_belongs_to_its_device_and_the_owner_steers_all`; behaviour 9b)
+- **AK-30 (v12)** Another device stops the agent and learns id, state and end only; a revoked device
+  loses its agents within a second, also without a connection, and no device inherits them.
+  (`device_window::v12_every_device_stops_an_agent_and_a_revoked_one_loses_its_agents`, pairing
+  `v12_a_revoked_device_loses_its_agents`; behaviours 9b, 9e)
 
 ## Out of scope
 

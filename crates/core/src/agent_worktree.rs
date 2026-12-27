@@ -9,6 +9,8 @@ use std::process::{Command, Stdio};
 
 use serde::Serialize;
 
+use crate::verbatim::{for_program, shown};
+
 pub mod integrate;
 mod own_git;
 pub mod queue;
@@ -23,8 +25,9 @@ pub const MAX_WORKTREES: usize = 32;
 /// The longest name of an agent worktree.
 const MAX_NAME: usize = 40;
 
-/// The hooks folder Git is pointed at: one that holds no hooks (behaviour 30).
-const NO_HOOKS: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
+/// The hooks folder Git is pointed at: one that holds no hooks (behaviour 30). Not `/dev/null` on
+/// Windows: that is the folder `C:\dev\null`, which any user can make.
+pub const NO_HOOKS: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 
 /// One worktree of the repository (behaviour 31).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -97,7 +100,7 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
         .arg("-c")
         .arg(format!("core.hooksPath={NO_HOOKS}"))
         .arg("-C")
-        .arg(dir)
+        .arg(for_program(dir))
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null())
@@ -111,10 +114,17 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     }
 }
 
-/// A path as text for Git's arguments; non-UTF-8 paths are refused.
-fn text(path: &Path) -> Result<&str, String> {
-    path.to_str()
-        .ok_or_else(|| format!("{} is not valid UTF-8", path.display()))
+/// A path as text for Git's arguments and files; non-UTF-8 paths are refused. On Windows as Git
+/// writes it, `C:/…`: with the prefix `\\?\` Git cannot make a folder.
+fn text(path: &Path) -> Result<String, String> {
+    let text = for_program(path)
+        .into_os_string()
+        .into_string()
+        .map_err(|_| format!("{} is not valid UTF-8", path.display()))?;
+    if cfg!(windows) && !text.starts_with("\\\\?\\") {
+        return Ok(text.replace('\\', "/"));
+    }
+    Ok(text)
 }
 
 /// The workspace with links resolved, and the top of its working tree; refused in safe mode,
@@ -166,8 +176,8 @@ fn worktrees_dir(ws: &Path, make: bool) -> Result<PathBuf, String> {
 /// The agent's workspace inside the worktree `path`: the workspace's place in its working tree.
 fn agent_workspace(ws: &Path, top: &Path, path: &Path) -> String {
     match ws.strip_prefix(top) {
-        Ok(rel) if !rel.as_os_str().is_empty() => path.join(rel).to_string_lossy().into_owned(),
-        _ => path.to_string_lossy().into_owned(),
+        Ok(rel) if !rel.as_os_str().is_empty() => shown(&path.join(rel)),
+        _ => shown(path),
     }
 }
 
@@ -354,10 +364,10 @@ fn changed_files(ws: &Path, wt: &Path) -> Result<usize, String> {
             "--untracked-files=all",
             "--ignore-submodules=all",
         ])
-        .current_dir(wt)
-        .env("GIT_DIR", &admin)
-        .env("GIT_COMMON_DIR", &common)
-        .env("GIT_WORK_TREE", wt)
+        .current_dir(for_program(wt))
+        .env("GIT_DIR", for_program(&admin))
+        .env("GIT_COMMON_DIR", for_program(&common))
+        .env("GIT_WORK_TREE", for_program(wt))
         .env("GIT_TERMINAL_PROMPT", "0")
         .env_remove("GIT_INDEX_FILE")
         .env_remove("GIT_OBJECT_DIRECTORY")
@@ -483,7 +493,7 @@ pub fn plan_create(workspace: &Path, name: &str, base: Option<&str>) -> Result<P
     Ok(Plan {
         name: name.to_owned(),
         workspace: agent_workspace(&ws, &top, &path),
-        path: path.to_string_lossy().into_owned(),
+        path: shown(&path),
         branch,
         base: commit,
     })
@@ -507,7 +517,7 @@ pub fn create(workspace: &Path, name: &str, base: Option<&str>) -> Result<Plan, 
             "-b",
             &plan.branch,
             "--",
-            text(&path)?,
+            &text(&path)?,
             &plan.base,
         ],
     )?;

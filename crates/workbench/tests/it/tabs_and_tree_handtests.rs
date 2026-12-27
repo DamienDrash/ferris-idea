@@ -1654,3 +1654,78 @@ fn back_returns_from_a_file_opened_in_the_tree(cx: &mut TestAppContext) {
     );
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// `SPEC-0059` behaviour 17, `SPEC-0388` behaviour 39 (P3): with "Preview tab" on, a single click
+/// on a file in the tree opens a preview tab that the next single click reuses, and the tree keeps
+/// the keys; a double click makes a tab that stays; a file that cannot be opened does not make the next
+/// one a preview. Off (the default), a single click opens nothing.
+#[gpui::test]
+fn a_single_click_uses_the_preview_tab_when_it_is_on(cx: &mut TestAppContext) {
+    use ferris_idea_workbench::appearance::CurrentIdeSettings;
+    let root = workspace(
+        "preview-tab",
+        &[
+            ("a.txt", "a"),
+            ("b.txt", "b"),
+            ("c.txt", "c"),
+            ("d.txt", "d"),
+        ],
+        &["sub"],
+    );
+    std::fs::write(root.join("raw.bin"), [0u8, 159, 146, 150, 0]).unwrap();
+    cx.update(|cx| cx.set_global(CurrentIdeSettings(ferris_idea_core::IdeSettings::default())));
+    let (bench, cx) = window(&root, cx);
+    let open = |cx: &mut VisualTestContext| -> Vec<String> {
+        cx.run_until_parked();
+        bench.read_with(cx, |b, _| b.main_tab_titles())
+    };
+    let click = |cx: &mut VisualTestContext, name: &str| click_row(cx, name, Modifiers::none());
+    click(cx, "a.txt");
+    assert!(open(cx).is_empty(), "off: a single click only selects");
+    cx.update(|_, cx| {
+        cx.global_mut::<CurrentIdeSettings>()
+            .0
+            .editor
+            .tabs
+            .preview_tab = true;
+    });
+    click(cx, "a.txt");
+    assert_eq!(open(cx), ["a.txt"]);
+    assert!(bench.read_with(cx, |b, _| b.tab_is_preview(&root.join("a.txt"))));
+    let tree = bench.read_with(cx, |b, _| b.tree_focus());
+    assert!(
+        cx.update(|window, _| tree.is_focused(window)),
+        "the tree keeps the keys"
+    );
+    click(cx, "b.txt");
+    assert_eq!(open(cx), ["b.txt"], "the next single click reuses it");
+    click(cx, "sub");
+    assert_eq!(open(cx), ["b.txt"], "a folder opens nothing");
+    // A double click keeps the tab.
+    let at = row_at(cx, "b.txt");
+    for click_count in 1..=2 {
+        cx.simulate_event(gpui::MouseDownEvent {
+            position: at,
+            modifiers: Modifiers::none(),
+            button: MouseButton::Left,
+            click_count,
+            first_mouse: false,
+        });
+        cx.simulate_event(gpui::MouseUpEvent {
+            position: at,
+            modifiers: Modifiers::none(),
+            button: MouseButton::Left,
+            click_count,
+        });
+    }
+    cx.run_until_parked();
+    assert!(bench.read_with(cx, |b, _| !b.tab_is_preview(&root.join("b.txt"))));
+    click(cx, "c.txt");
+    assert_eq!(open(cx), ["b.txt", "c.txt"], "the kept tab stays");
+    // A file that is not text is not opened, and the file opened next is a normal tab.
+    click(cx, "raw.bin");
+    bench.update_in(cx, |b, window, cx| b.open(&root.join("d.txt"), window, cx));
+    assert_eq!(open(cx), ["b.txt", "c.txt", "d.txt"]);
+    assert!(bench.read_with(cx, |b, _| !b.tab_is_preview(&root.join("d.txt"))));
+    let _ = std::fs::remove_dir_all(&root);
+}

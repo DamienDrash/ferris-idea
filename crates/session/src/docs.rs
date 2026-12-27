@@ -18,13 +18,21 @@ use serde_json::{Value, json};
 use crate::beneath::{Entry, Wire as _, io_error, place, wire};
 use crate::ot::{Op, TextOp, text_hash};
 use crate::paths::resolve;
+use crate::room::keep::RoomFiles;
 use crate::rpc::{ErrorCode, RpcError};
+
+mod mirrored;
+
+pub use mirrored::{Delta, News, OpenState};
 
 /// Operations kept per document for transforming late edits.
 pub const LOG_LIMIT: usize = 10_000;
 
 /// The largest file opened as a document (larger ones are refused as in the local editor).
 pub const MAX_DOCUMENT: u64 = 32 << 20;
+
+/// The largest file the room keeps so that its deletion can be undone; a larger one is not deleted.
+const MAX_KEPT: u64 = 256 << 20;
 
 /// What the last edit of a client changed (for answering a resent edit again).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,7 +51,7 @@ struct DiskState {
 }
 
 fn disk_state(root: &Path, path: &str) -> Option<(DiskState, Vec<u8>)> {
-    let (meta, bytes) = Entry::find(root, path).ok()?.read().ok()?;
+    let (meta, bytes) = Entry::find(root, path).ok()?.read(MAX_DOCUMENT).ok()?;
     let hash = crate::hello::hex(&<sha2::Sha256 as sha2::Digest>::digest(&bytes)[..8]);
     Some((
         DiskState {
@@ -71,6 +79,11 @@ struct Doc {
     synced_rev: u64,
     /// The file is gone from disk; the document lives on in memory (`SPEC-0323` behaviour 6).
     deleted: bool,
+    /// Which opening it is ([`mirrored::stamp`]).
+    opened: u64,
+    /// The document of a server whose workspace this is, and whether somebody who may start programs
+    /// has it open there (`SPEC-0386` behaviour 65); `None` for this store's own.
+    mirrored: Option<bool>,
 }
 
 /// A document as `doc.open` and `doc.snapshot` return it.
@@ -271,8 +284,8 @@ pub struct DocStore {
     log_limit: usize,
     /// A room is open: changes are recorded and disk changes merged (`SPEC-0323`).
     room: Option<StoreSink>,
-    /// Where deleted files are kept for undo (the room's blob folder).
-    blobs: Option<PathBuf>,
+    /// Where deleted files are kept for undo (the room's files).
+    kept: Option<Arc<dyn RoomFiles>>,
     /// Former ids of moved documents, so a late edit still arrives (`SPEC-0323` behaviour 6).
     aliases: HashMap<String, String>,
     /// The change set being applied; set by [`DocStore::apply_set`].
@@ -305,7 +318,7 @@ impl DocStore {
             registry,
             log_limit: LOG_LIMIT,
             room: None,
-            blobs: None,
+            kept: None,
             history_gaps: Vec::new(),
             aliases: HashMap::new(),
             group: None,
@@ -324,13 +337,21 @@ impl DocStore {
     }
 
     /// Switches to room mode (`SPEC-0323`): `sink` hears every change, disk changes merge,
-    /// documents stay open and deleted files are stored in `blobs`.
-    pub fn enter_room(&mut self, sink: StoreSink, blobs: PathBuf) {
+    /// documents stay open and deleted files are stored in `kept`.
+    pub fn enter_room(&mut self, sink: StoreSink, kept: Arc<dyn RoomFiles>) {
         self.room = Some(sink);
-        self.blobs = Some(blobs);
+        self.kept = Some(kept);
         for d in self.docs.values_mut() {
             d.clients.insert(ROOM_CLIENT.to_owned());
         }
+    }
+
+    /// Leaves room mode (`SPEC-0323` behaviour 112): documents only the room held are closed, the others
+    /// stay as they are.
+    pub fn leave_room(&mut self) {
+        self.close_client(ROOM_CLIENT);
+        self.room = None;
+        self.kept = None;
     }
 
     /// Whether a room is open.
@@ -402,6 +423,9 @@ impl DocStore {
         let limit = self.log_limit;
         let in_room = self.room.is_some();
         let d = self.docs.get_mut(doc).ok_or_else(|| not_open(doc))?;
+        if d.mirrored.is_some() {
+            return Err(mirrored::servers(doc));
+        }
         let inverse = in_room.then(|| op.invert(&d.text));
         op.apply(&mut d.text)?;
         d.revision += 1;
@@ -456,19 +480,16 @@ impl DocStore {
     }
 
     fn stash(&self, place: &Path) -> Result<String, RpcError> {
-        let Some(dir) = &self.blobs else {
+        let Some(kept) = &self.kept else {
             return Err(RpcError::new(ErrorCode::Unavailable, "no room is open"));
         };
         let path = wire(place);
         let (_, bytes) = Entry::inside(&self.root, place, false)
-            .and_then(|e| e.read())
+            .and_then(|e| e.read(MAX_KEPT))
             .map_err(|e| RpcError::new(ErrorCode::Denied, format!("{path}: {e}")))?;
         let name = crate::hello::hex(&<sha2::Sha256 as sha2::Digest>::digest(&bytes));
-        let blob = dir.join(&name);
-        if !blob.exists() {
-            crate::reattach::write_private(&blob, &bytes)
-                .map_err(|e| RpcError::new(ErrorCode::Internal, format!("{path}: {e}")))?;
-        }
+        kept.keep(&name, &bytes)
+            .map_err(|e| RpcError::new(ErrorCode::Internal, format!("{path}: {e}")))?;
         Ok(name)
     }
 
@@ -478,8 +499,8 @@ impl DocStore {
         if name.len() != 64 || !name.chars().all(|c| c.is_ascii_hexdigit()) {
             return Err(bad());
         }
-        let dir = self.blobs.as_ref().ok_or_else(bad)?;
-        std::fs::read(dir.join(name)).map_err(|_| bad())
+        let kept = self.kept.as_ref().ok_or_else(bad)?;
+        kept.kept(name).ok().flatten().ok_or_else(bad)
     }
 
     fn check_edit(&self, change: &SetChange) -> Result<(), RpcError> {
@@ -719,10 +740,11 @@ impl DocStore {
                 }
                 entry.remove().map_err(|e| failed(&rel, e))?;
                 let (root, list) = (self.root.clone(), kept.clone());
-                let blobs = self.blobs.clone().unwrap_or_default();
+                let files = self.kept.clone();
                 undo.push(Box::new(move || {
                     for (place, blob) in &list {
-                        if let Ok(bytes) = std::fs::read(blobs.join(blob)) {
+                        let bytes = files.as_ref().and_then(|f| f.kept(blob).ok().flatten());
+                        if let Some(bytes) = bytes {
                             let _ =
                                 Entry::inside(&root, place, true).and_then(|e| e.create(&bytes));
                         }
@@ -951,6 +973,8 @@ impl DocStore {
             synced: Rope::from_str(&text),
             synced_rev: 1,
             deleted: false,
+            opened: mirrored::stamp(),
+            mirrored: None,
         };
         let mut doc = doc;
         if self.room.is_some() {
@@ -1121,6 +1145,9 @@ impl DocStore {
         let in_room = self.room.is_some();
         let doc = &self.canonical(doc);
         let d = self.docs.get_mut(doc).ok_or_else(|| not_open(doc))?;
+        if d.mirrored.is_some() {
+            return Err(mirrored::servers(doc));
+        }
         if revision != d.revision {
             return Err(RpcError::new(
                 ErrorCode::StaleRevision,
@@ -1226,6 +1253,9 @@ impl DocStore {
     /// Looks at the file of `doc` on disk after a change event.
     pub fn disk_check(&mut self, doc: &str) -> Option<DiskEvent> {
         let d = self.docs.get_mut(doc)?;
+        if d.mirrored.is_some() {
+            return None;
+        }
         let now = disk_state(&self.root, doc);
         let same = now.as_ref().map(|(s, _)| &s.hash) == d.disk.as_ref().map(|s| &s.hash);
         if same {
@@ -1321,6 +1351,7 @@ fn there(root: &Path, full: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::room::keep::PlainFiles;
     use crate::testing::Rng;
 
     fn scratch(tag: &str) -> PathBuf {
@@ -1576,7 +1607,7 @@ mod tests {
         let path = root.join("a.txt");
         std::fs::write(&path, "one\n").unwrap();
         let mut store = DocStore::new(root.clone(), DocumentRegistry::default());
-        store.enter_room(Arc::new(|_| {}), root.join("blobs"));
+        store.enter_room(Arc::new(|_| {}), Arc::new(PlainFiles::new(&root)));
         store.open("a.txt", "c1").unwrap();
         store
             .edit("a.txt", 1, "c1", 1, &[op(0, 0, "START ")])

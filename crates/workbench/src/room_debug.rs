@@ -35,7 +35,7 @@ pub struct SharedDebug {
 }
 
 /// A name from the host in one line.
-fn clean(v: &Value) -> Option<String> {
+pub(crate) fn clean(v: &Value) -> Option<String> {
     let text: String = v.as_str()?.chars().filter(|c| !c.is_control()).collect();
     (!text.is_empty()).then(|| text.chars().take(80).collect())
 }

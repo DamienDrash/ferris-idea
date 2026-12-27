@@ -59,6 +59,7 @@
   <a href="docs/COMPARISON.md">Comparación (en inglés)</a> ·
   <a href="#the-story">Historia</a> ·
   <a href="#build-from-source">Compilar</a> ·
+  <a href="https://damiendrash.github.io/ferris-idea/">Sitio web</a> ·
   <a href="docs/README.md">Documentación (en inglés)</a> ·
   <a href="#support-ferris-idea"><b>Patrocinar</b></a>
 </p>
@@ -707,8 +708,8 @@ Más información: [Questions You Will Ask](README.md#questions-you-will-ask) (e
 
 **Sobre Rust:**
 
-- Edición 2024, toolchain stable, Rust 1.89 o posterior; 34 crates en el workspace.
-- La ventana usa GPUI 0.2.2. La inteligencia de lenguaje llega por LSP, la depuración por DAP, los
+- Edición 2024, toolchain stable, Rust 1.100 o posterior; 34 crates en el workspace.
+- La ventana usa GPUI 0.3.0. La inteligencia de lenguaje llega por LSP, la depuración por DAP, los
   agentes por MCP.
 - `unsafe` está prohibido en 31 de 34 crates mediante un lint del workspace. Las excepciones son
   `crates/mobile` (bindings UniFFI generados), el crate binario `crates/app`, que no aplica los lints del
@@ -898,7 +899,7 @@ consulta la nota bajo la tabla de vías de acceso en esa misma sección.
 <a id="build-from-source"></a>
 ## Compilar desde el código fuente
 
-Requisitos: `git` y la toolchain stable de Rust con `rustfmt` y `clippy`, Rust 1.89 o posterior,
+Requisitos: `git` y la toolchain stable de Rust con `rustfmt` y `clippy`, Rust 1.100 o posterior,
 instalada con [rustup](https://rustup.rs). El archivo `rust-toolchain.toml` del checkout nombra esa
 toolchain; `rustup toolchain install` en el checkout la instala o la actualiza. En macOS, las Xcode
 Command Line Tools (`xcode-select --install`). En Linux (nombres de paquetes de Debian y Ubuntu): un

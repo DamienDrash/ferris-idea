@@ -69,6 +69,30 @@ pub struct Assertion<'a> {
     pub user_handle: Option<&'a [u8]>,
 }
 
+/// The fields of a passkey check as the page sends them.
+struct Fields {
+    id: Vec<u8>,
+    client: Vec<u8>,
+    data: Vec<u8>,
+    signature: Vec<u8>,
+    handle: Option<Vec<u8>>,
+}
+
+impl Fields {
+    fn of(v: &Value) -> Result<Self, IdentityError> {
+        Ok(Self {
+            id: field(v, "id")?,
+            client: field(v, "clientDataJSON")?,
+            data: field(v, "authenticatorData")?,
+            signature: field(v, "signature")?,
+            handle: match v.get("userHandle") {
+                None | Some(Value::Null) => None,
+                Some(_) => Some(field(v, "userHandle")?),
+            },
+        })
+    }
+}
+
 /// A person, as the audit record names them (behaviour 32).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Who {
@@ -265,6 +289,71 @@ impl Desk {
         Ok((Who::of(&p), cookie))
     }
 
+    /// Whether `session` lives and was signed in strongly enough to be released (`SPEC-0323`
+    /// behaviour 104); its person.
+    fn releasable(&self, session: &SessionRef, now: u64) -> Result<String, IdentityError> {
+        let s = self
+            .sessions
+            .look(session, now)
+            .ok_or_else(|| refused("the sign-in is over"))?;
+        if !s.strong(now) {
+            return Err(refused("the sign-in was made without a passkey"));
+        }
+        Ok(s.person)
+    }
+
+    /// Options of the check with which an admin releases the sign-in `session` for commands in
+    /// `room` (`SPEC-0323` behaviour 104); at most 10 a minute.
+    pub fn release_options(
+        &self,
+        session: &SessionRef,
+        room: &str,
+        now: u64,
+    ) -> Result<Value, IdentityError> {
+        self.releasable(session, now)?;
+        self.sessions
+            .allow_start(&format!("release:{}", session.id()), now)?;
+        self.challenges
+            .release_options(&self.rp, session, room, now)
+    }
+
+    /// Checks the answer `v` to [`Desk::release_options`] for the same `session` and `room`: a passkey
+    /// of the person who is signed in there, checked as at a sign-in. Answers the person and the
+    /// passkey's [`credential_label`].
+    pub fn release_json(
+        &self,
+        session: &SessionRef,
+        room: &str,
+        v: &Value,
+        now: u64,
+    ) -> Result<(Who, String), IdentityError> {
+        let a = Fields::of(v)?;
+        let (_gate, _lock, mut people) = self.people()?;
+        let (p, credential) = people.sign_in_credential(&a.id)?;
+        let outcome = webauthn::verify_release(
+            &self.rp,
+            &self.challenges,
+            &credential,
+            &handle_of(&p)?,
+            &webauthn::Assertion {
+                client_data_json: &a.client,
+                authenticator_data: &a.data,
+                signature: &a.signature,
+                user_handle: a.handle.as_deref(),
+            },
+            session,
+            room,
+            now,
+        );
+        people.record_sign_in(&p.id, &a.id, &outcome, now)?;
+        outcome.map_err(|e| e.error)?;
+        // Last: the sign-in may have ended while the person looked at the browser's dialog.
+        if self.releasable(session, now)? != p.id {
+            return Err(refused("the passkey belongs to another person"));
+        }
+        Ok((Who::of(&p), credential_label(&a.id)))
+    }
+
     /// [`Desk::register`] for the JSON the page sends: `user`, `clientDataJSON` and
     /// `attestationObject` in base64url, `transports` and `name`.
     pub fn register_json(
@@ -301,20 +390,16 @@ impl Desk {
         v: &Value,
         now: u64,
     ) -> Result<(Who, Zeroizing<String>, String), IdentityError> {
-        let id = field(v, "id")?;
-        let handle = match v.get("userHandle") {
-            None | Some(Value::Null) => None,
-            Some(_) => Some(field(v, "userHandle")?),
-        };
+        let f = Fields::of(v)?;
         let a = Assertion {
-            credential_id: &id,
-            client_data_json: &field(v, "clientDataJSON")?,
-            authenticator_data: &field(v, "authenticatorData")?,
-            signature: &field(v, "signature")?,
-            user_handle: handle.as_deref(),
+            credential_id: &f.id,
+            client_data_json: &f.client,
+            authenticator_data: &f.data,
+            signature: &f.signature,
+            user_handle: f.handle.as_deref(),
         };
         let (who, cookie) = self.sign_in(&a, now)?;
-        Ok((who, cookie, credential_label(&id)))
+        Ok((who, cookie, credential_label(&f.id)))
     }
 
     /// Sign-out (behaviour 22): ends the session of `cookie`; answers its person when there was

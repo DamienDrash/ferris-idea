@@ -190,7 +190,7 @@ impl RoomCommentPopup {
     pub fn reply(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         self.new_at = None;
         self.reply_to = Some(id);
-        window.focus(&self.field.read(cx).focus());
+        window.focus(&self.field.read(cx).focus(), cx);
         cx.notify();
     }
 

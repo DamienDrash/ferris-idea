@@ -286,7 +286,7 @@ impl IdeServer {
     }
 
     /// The MCP client of the call.
-    fn client_name(&self) -> String {
+    pub(crate) fn client_name(&self) -> String {
         CALL.try_with(|c| c.client.clone())
             .unwrap_or_else(|_| "an unnamed client".into())
     }

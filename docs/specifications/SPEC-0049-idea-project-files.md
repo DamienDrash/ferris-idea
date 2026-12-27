@@ -1,6 +1,7 @@
 # SPEC-0049: Project files of the reference IDE (read only)
 
-- **Version:** 13 · **Date:** 2026-11-24 (v13: assumption A1 of behaviour 13 replaced by the format the reference writes itself — `executionIdentifier`, a 1-based `index` and `runType`, each left out at its default; AK-14 — OBS-0127, gap O8 of F-084); (v12: an Application configuration in a module of `.idea` alone
+- **Version:** 14 · **Date:** 2026-12-26 (v14: a SQLite file of the project is found on Windows, behaviour 18, AK-22);
+  2026-11-24 (v13: assumption A1 of behaviour 13 replaced by the format the reference writes itself — `executionIdentifier`, a 1-based `index` and `runType`, each left out at its default; AK-14 — OBS-0127, gap O8 of F-084); (v12: an Application configuration in a module of `.idea` alone
   compiles the modules it depends on first, behaviour 13, AK-20, and External Libraries shows the project's
   SDK and its libraries outside the project, behaviour 10a, AK-21 (gap EL1); gap R1 of the F-004 comparison next to the
   reference, where the reference ran such a configuration and Ferris IDEA's command failed to compile); (v11: the code style of an `.ipr` project applies as the folder
@@ -209,7 +210,8 @@ folders, exclusions, SDK, libraries, version control) without converting or chan
       names. Any other driver gets the reason "driver `<ref>` is not supported"; a URL whose scheme belongs to
       another kind than the driver ref gets a reason too.
     - **Clean URL:** before the URL is shown, reported or kept anywhere, `$PROJECT_DIR$` is replaced by the
-      project folder, the user info before the host (`user:password@`) is removed, and every parameter — in the
+      project folder (v14: on Windows without the prefix `\\?\`, whose `?` would start the query, and the
+      check that a file lies in the project compares both sides without it), the user info before the host (`user:password@`) is removed, and every parameter — in the
       query (`?a=b&c=d`) or as a property (`;a=b`) — whose name, in lower case and without `-`, `_` and `.`,
       contains `password`, `passwd`, `pwd`, `pass`, `token`, `secret`, `key`, `credential` or `auth` is removed
       with its value. `removed` names what was taken out (`user info` and the parameter names), never a value.
@@ -330,6 +332,9 @@ folders, exclusions, SDK, libraries, version control) without converting or chan
   (`crates/workbench`): the entries are the SDK `< 17 >` with the JDK's folder (or alone without a JDK)
   and `JUnit5`, not `textpad` whose jar lies in the project; a toolchain a build tool listed is kept and
   the SDK not added.
+- **AK-22 (v14, behaviour 18)** With a project folder of Windows, with and without `\\?\` and on a share,
+  the clean URL of `$PROJECT_DIR$/a.db` names the whole file (unit test of `ideadatasources`); on Windows
+  `idea_data_sources_are_offered_and_added_only_on_request` adds it.
 
 ## Out of scope
 Code style options other than margin and indentation (v6

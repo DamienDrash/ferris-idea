@@ -347,13 +347,15 @@ impl Kubectl {
 
     /// Runs `kubectl args…` with no input; stdout on success, stderr's last line as the error.
     pub(crate) fn run(&self, args: &[&str]) -> Result<String, KubeError> {
-        let mut child = Command::new(&self.program)
+        let mut kubectl = Command::new(&self.program);
+        kubectl
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| match e.kind() {
+            .stderr(Stdio::piped());
+        // A kubectl that is being updated ("Text file busy") runs a moment later.
+        let mut child =
+            ferris_idea_core::spawn::spawn(&mut kubectl).map_err(|e| match e.kind() {
                 std::io::ErrorKind::NotFound => KubeError::Missing,
                 _ => KubeError::Failed(e.to_string()),
             })?;
@@ -604,13 +606,15 @@ impl Kubectl {
     /// Runs one command in a pod without a TTY: output (stdout, then stderr), exit code and
     /// whether output was cut (`SPEC-0240` behaviour 5).
     pub fn exec(&self, args: &[String], timeout: Duration) -> Result<crate::ExecOutput, KubeError> {
-        let mut child = Command::new(&self.program)
+        let mut kubectl = Command::new(&self.program);
+        kubectl
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| match e.kind() {
+            .stderr(Stdio::piped());
+        // A kubectl that is being updated ("Text file busy") runs a moment later.
+        let mut child =
+            ferris_idea_core::spawn::spawn(&mut kubectl).map_err(|e| match e.kind() {
                 std::io::ErrorKind::NotFound => KubeError::Missing,
                 _ => KubeError::Failed(e.to_string()),
             })?;

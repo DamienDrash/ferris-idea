@@ -151,7 +151,7 @@ impl WorkbenchView {
         };
         self.tickets.shown = true;
         self.read_tickets(cx);
-        window.focus(&tool.read(cx).focus());
+        window.focus(&tool.read(cx).focus(), cx);
         cx.notify();
     }
 

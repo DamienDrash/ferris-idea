@@ -90,7 +90,8 @@ meta = json.loads(subprocess.run(
 ROOT = pathlib.Path.cwd().resolve()
 def vendored(p):
     d = pathlib.Path(p['manifest_path']).parent.resolve()
-    return d.parent == ROOT / 'vendor' and (d / 'FERRIS_IDEA.md').is_file()
+    return (d.parent == ROOT / 'vendor' and (d / 'FERRIS_IDEA.md').is_file()) or (
+        d.parent.parent == ROOT / 'vendor' and (d.parent / 'FERRIS_IDEA.md').is_file())
 packages = sorted((p for p in meta['packages'] if p['source'] or vendored(p)),
                   key=lambda p: (p['name'], p['version']))
 
@@ -218,7 +219,10 @@ for p in packages:
     refs = ', '.join(label[d] for d in found)
     licence = cell(p["license"] or "see its licence file")
     if vendored(p):
-        licence += f'; kept in `vendor/{pathlib.Path(p["manifest_path"]).parent.name}/` with changes of Ferris IDEA, named in its `FERRIS_IDEA.md`'
+        d = pathlib.Path(p['manifest_path']).parent.resolve()
+        record = d if (d / 'FERRIS_IDEA.md').is_file() else d.parent
+        licence += (f'; kept in `{d.relative_to(ROOT)}/` with changes of Ferris IDEA, named in '
+                    f'`{record.relative_to(ROOT)}/FERRIS_IDEA.md`')
     w(f'| [{p["name"]}](https://crates.io/crates/{p["name"]}/{p["version"]}) | {p["version"]} | {licence} | {refs} |')
 w('')
 w('## 3. Packages under the Mozilla Public License 2.0')

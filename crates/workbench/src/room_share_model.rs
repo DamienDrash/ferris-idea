@@ -6,6 +6,7 @@
 
 use std::collections::BTreeSet;
 
+use ferris_idea_i18n::t;
 use serde_json::{Value, json};
 
 use crate::room_model::{RoomView, shown_name};
@@ -166,6 +167,16 @@ pub struct FreshLink {
     pub expires: Option<u64>,
 }
 
+/// A project of this computer in the dialog (`SPEC-0323` v29 behaviour 107): shared from the window
+/// itself, without links.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LocalShare {
+    /// Where guests connect and whether the network reaches it, while it is shared.
+    pub at: Option<(String, bool)>,
+    /// Somebody entered the code and waits for the digits to be compared.
+    pub waiting: bool,
+}
+
 /// What the Share dialog shows.
 #[derive(Debug, Clone, Default)]
 pub struct ShareModel {
@@ -188,6 +199,8 @@ pub struct ShareModel {
     confirm: Option<String>,
     /// The person who becomes a runner only after "Make Runner".
     runner: Option<String>,
+    /// Set for a project of this computer.
+    pub local: Option<LocalShare>,
     /// The backend's reason for the last failed call.
     pub error: Option<String>,
     /// What the last action did ("Copied the link").
@@ -237,6 +250,19 @@ impl ShareModel {
     /// Whether the user is an admin of the room: links and removal (behaviours 39–41).
     pub fn is_admin(&self) -> bool {
         admin(self.role.as_deref())
+    }
+
+    /// Whether the dialog makes links: an admin's, and not for a project of this computer, whose guests
+    /// come in one by one (`SPEC-0323` behaviour 108).
+    pub fn offers_links(&self) -> bool {
+        self.is_admin() && self.local.is_none()
+    }
+
+    /// Whether a press on `role` at the person `id` gives them more than they have.
+    pub fn raises(&self, id: &str, role: &str) -> bool {
+        let rank = |r: &str| PERSON_ROLES.iter().position(|(name, _)| *name == r);
+        let now = self.people.iter().find(|p| p.id.as_deref() == Some(id));
+        now.is_none_or(|p| rank(role) > rank(&p.role))
     }
 
     /// The people in the order the dialog lists them.
@@ -342,6 +368,12 @@ impl ShareModel {
                 .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
                 .then_with(|| client_key(a.client.as_deref()).cmp(&client_key(b.client.as_deref())))
         });
+        // Somebody who is here twice, with two windows or just back, has one set of buttons: the same
+        // ones again would keep Tab in that row (behaviour 105).
+        let mut met = BTreeSet::new();
+        for p in &mut people {
+            p.removable &= p.id.as_ref().is_none_or(|id| met.insert(id.clone()));
+        }
         self.people = people;
         if !is_admin {
             self.links.clear();
@@ -386,6 +418,26 @@ impl ShareModel {
             return false;
         }
         PERSON_ROLES.iter().any(|(name, _)| *name == role)
+    }
+
+    /// The person `id` in the test ids of their row: [`key_of`], with the id's bytes behind it when
+    /// two people would look the same.
+    pub fn row_key(&self, id: &str) -> String {
+        let key = key_of(id);
+        let mut ids = self.people.iter().filter_map(|p| p.id.as_deref());
+        match ids.any(|i| i != id && key_of(i) == key) {
+            true => id.bytes().fold(key + "-", |k, b| format!("{k}{b:02x}")),
+            false => key,
+        }
+    }
+
+    /// The one person whose row has `key`; nobody when that is not clear.
+    pub fn person_at(&self, key: &str) -> Option<String> {
+        let ids: std::collections::BTreeSet<&str> =
+            self.people.iter().filter_map(|p| p.id.as_deref()).collect();
+        let mut hit = ids.into_iter().filter(|id| self.row_key(id) == key);
+        let id = hit.next()?.to_owned();
+        hit.next().is_none().then_some(id)
     }
 
     /// The person whose Runner waits for "Make Runner".
@@ -521,6 +573,13 @@ impl ShareModel {
 
     /// The headline text under the title.
     pub fn summary(&self) -> String {
+        if let Some(local) = &self.local {
+            return match &local.at {
+                None => t!("share-nobody"),
+                Some((at, false)) => t!("share-on-computer", address = at.as_str()),
+                Some((at, true)) => t!("share-on-network", address = at.as_str()),
+            };
+        }
         match (&self.room, self.known) {
             (_, false) => "Asking the host about the room…".into(),
             (None, true) => {
@@ -678,6 +737,28 @@ mod tests {
         })
     }
 
+    /// SPEC-0323 AK-81: two people whose ids look alike in a test id never answer for each other.
+    #[test]
+    fn a_row_key_names_one_person() {
+        let mut m = ShareModel::new("c2");
+        let twins = json!({
+            "id": "r1", "name": "demo",
+            "participants": [
+                {"client": "c2", "id": "ssh:me", "name": "me", "kind": "user", "role": "admin"},
+                {"client": "c3", "id": "ssh:a.b", "name": "one", "kind": "user", "role": "editor"},
+                {"client": "c4", "id": "ssh:a-b", "name": "two", "kind": "user", "role": "editor"},
+            ],
+            "members": {},
+        });
+        m.set_status(&twins);
+        assert_eq!(m.row_key("ssh:me"), "ssh-me");
+        assert_ne!(m.row_key("ssh:a.b"), m.row_key("ssh:a-b"));
+        for id in ["ssh:me", "ssh:a.b", "ssh:a-b"] {
+            assert_eq!(m.person_at(&m.row_key(id)).as_deref(), Some(id));
+        }
+        assert_eq!(m.person_at("ssh-a-b"), None);
+    }
+
     /// SPEC-0323 v6 AK-22: self first, then here before not here, by name; Remove only at
     /// members other than oneself, and only for an admin.
     #[test]
@@ -701,6 +782,21 @@ mod tests {
             ]
         );
         assert_eq!(m.summary(), "Room demo · you are admin");
+    }
+
+    /// SPEC-0323 behaviour 105: the buttons of a person with two windows are there once.
+    #[test]
+    fn somebody_who_is_here_twice_has_one_set_of_buttons() {
+        let mut status = status_admin();
+        let list = status["participants"].as_array_mut().unwrap();
+        let mut again = list.iter().find(|p| p["id"] == "ssh:anna").unwrap().clone();
+        again["client"] = json!("c9");
+        list.push(again);
+        let mut m = ShareModel::new("c2");
+        assert!(m.set_status(&status));
+        let annas = m.people().iter().filter(|p| p.name == "Anna");
+        let buttons: Vec<bool> = annas.map(PersonRow::role_changes).collect();
+        assert_eq!(buttons, [true, false]);
     }
 
     /// SPEC-0323 v23 AK-70: only an admin sets roles, only of others who are here, and Runner

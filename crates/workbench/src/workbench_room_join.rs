@@ -248,7 +248,7 @@ impl WorkbenchView {
             });
         }
         if let Some(d) = &self.room_join {
-            window.focus(&d.focus);
+            window.focus(&d.focus, cx);
         }
         cx.notify();
     }
@@ -460,8 +460,13 @@ impl WorkbenchView {
                     }
                     let role = answer["role"].as_str().unwrap_or(link.role()).to_owned();
                     let shown = open_live_window(live.clone(), cx);
+                    let less = if role == link.role() {
+                        String::new()
+                    } else {
+                        format!(", not as {} as the link says", link.role())
+                    };
                     answer["joined"] = json!(format!(
-                        "Joined the room of {} on {label} as {role}",
+                        "Joined the room of {} on {label} as {role}{less}",
                         link.folder()
                     ));
                     answer["host"] = json!(label);

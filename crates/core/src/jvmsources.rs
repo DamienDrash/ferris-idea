@@ -3,7 +3,7 @@
 //! archive of a library jar is found for the editor.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -186,9 +186,8 @@ pub fn download(root: &Path, model: &ProjectModel) -> Result<Vec<String>, String
         } else {
             root.join(&d.dir)
         };
-        let mut child = Command::new(&d.command[0])
+        let mut child = crate::program_path::command(&d.command[0], &cwd)
             .args(&d.command[1..])
-            .current_dir(&cwd)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

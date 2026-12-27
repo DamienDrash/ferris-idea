@@ -1,6 +1,7 @@
 ---
 # translation-of: docs/site/src/content/docs/start/install.mdx blob: b2327226d12ddbd7bdb622658c6d1ae160cfa585 review: needed
 title: Installer Ferris IDEA
+seoTitle: "Installer Ferris IDEA sous macOS ou Linux"
 description: Installez l'application macOS signée, les paquets Linux ou le serveur MCP sans interface sous forme de conteneur, et vérifiez ce que vous avez téléchargé.
 sidebar:
   order: 1
@@ -16,9 +17,11 @@ anglais : **Works** (fonctionne), **Experimental** (expérimental), **In progres
 | Plateforme | Ce que vous obtenez | Statut |
 |---|---|---|
 | macOS sur Apple Silicon | la fenêtre et la commande `ferris-idea`, signées et notariées | <Status is="works" /> |
+| iPhone, iOS 17+ | l'application mobile en IPA non signée, à signer vous-même, ou compilée depuis les sources, depuis la v1.16.0 ; testée sur simulateur uniquement | <Status is="experimental" /> |
 | Linux x86_64 et aarch64 | AppImage, paquet Debian ou archive portable ; la fenêtre n'est vérifiée que sur macOS | <Status is="works" /> |
 | Conteneur (Linux x86_64 et aarch64) | le serveur MCP sans interface pour un dossier monté, sans fenêtre | <Status is="works" /> |
-| Windows | il n'y a pas encore de build Windows à empaqueter | <Status is="planned" /> |
+| Android 9 ou plus récent, arm64 | l'application mobile en APK, depuis v1.16.0 ; exécutée uniquement sur un émulateur | <Status is="experimental" /> |
+| Windows 11 x64 | une préversion non signée en ZIP, depuis v1.16.0 ; essayée uniquement dans des machines virtuelles ; pas de programme d’installation | <Status is="experimental" /> |
 
 ## Installer
 
@@ -65,6 +68,26 @@ les sommes de contrôle de la version publiée.
 />
 
 La réponse indique la version et le stade, par exemple `ferris-idea 1.6.0 (stable)`.
+
+## iPhone
+
+L'application iPhone demande iOS 17 ou plus récent et n'est pas dans l'App Store. Depuis la v1.16.0, la version publiée la contient sous `ferris-idea-<version>-ios-unsigned.ipa`, avec un fichier `.sha256`. **Un iPhone n'installe pas ce fichier tel quel :** il n'est pas signé et doit d'abord être signé avec votre propre compte Apple. L'installation de ce fichier sur un iPhone n'a pas été essayée.
+
+**Non proposée en France.** L'application iPhone contient des fonctions de chiffrement, et la déclaration que la réglementation française peut exiger pour leur fourniture n'a pas été déposée. L'application n'est donc pas proposée pour une utilisation en France et ne doit pas y être installée, ni par TestFlight, ni à partir du fichier publié. TestFlight ne permet pas d'exclure un pays d'un lien public : le projet ne peut donc pas empêcher techniquement une installation. Toute personne qui installe malgré tout l'application en France le fait sous sa propre responsabilité ; dans les limites permises par la loi, le projet décline toute responsabilité à cet égard.
+
+**Compiler et installer avec Xcode** (la voie d'Apple pour un compte gratuit), sur un Mac avec Xcode, XcodeGen, Rust et Python 3 :
+
+```sh
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+scripts/build-mobile.sh ios
+(cd mobile/ios && xcodegen)
+```
+
+Ouvrez `mobile/ios/FerrisIDEA.xcodeproj`, choisissez pour la cible `FerrisIDEAMobile`, sous **Signing & Capabilities**, la signature automatique, votre équipe et un identifiant de bundle à vous (celui du projet est pris), choisissez votre iPhone et appuyez sur **Run**. Si Xcode signale une identité de signature contradictoire, réglez **Code Signing Identity** dans **Build Settings** sur `Apple Development`. Sur l'iPhone, activez le [mode développeur](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device).
+
+**Limites d'un compte gratuit** ([selon Apple](https://developer.apple.com/support/compare-memberships/), lu le 2026-12-26) : la signature expire après 7 jours ; au plus 3 applications, 3 appareils et 10 identifiants d'application, qui expirent après 7 jours.
+
+**Signer vous-même le fichier publié :** les membres de l'Apple Developer Program peuvent le faire avec `codesign` et leur propre profil. Les outils tiers demandent vos identifiants Apple et obtiennent ainsi l'accès à votre compte. Le projet n'en recommande aucun et n'est lié à aucun.
 
 ## Compiler depuis les sources
 

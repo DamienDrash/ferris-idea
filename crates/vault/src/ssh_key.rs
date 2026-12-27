@@ -6,6 +6,9 @@
 //! folder, which passes on only the list of keys, the host binding and **one** signature; adding,
 //! removing or listing keys a second time, locking and a second signature are refused. The key
 //! also leaves the agent after [`KEY_SECONDS`], and the agent ends with the session.
+//!
+//! On Windows (behaviour 12h) there is no agent: the one of the system is a service that keeps keys
+//! on disk. The relay holds the key in memory and makes the one signature itself.
 
 use std::path::{Path, PathBuf};
 
@@ -108,24 +111,27 @@ pub fn check_key(value: &str) -> Result<(), VaultError> {
     Ok(())
 }
 
-#[cfg(unix)]
-pub use unix::SshSession;
+pub use session::SshSession;
 
-#[cfg(unix)]
-mod unix {
+mod session {
+    use std::ffi::OsString;
     use std::io::{Read, Write};
-    use std::os::unix::fs::DirBuilderExt;
-    use std::os::unix::net::{UnixListener, UnixStream};
+    #[cfg(unix)]
     use std::process::{Child, Command, Stdio};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    use std::sync::{Arc, Mutex};
+    use std::sync::{Arc, Mutex, mpsc};
     use std::thread::JoinHandle;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
+    #[cfg(unix)]
+    use std::time::Instant;
 
     use zeroize::Zeroizing;
 
     use super::*;
+    use crate::channel::{self, Family, Listener, Stream};
+    use crate::git_auth::GitStarted;
     use crate::git_credential::Outcome;
+    use crate::ssh_sign::{OwnKey, is_login, key_of_line, sign_request_parts};
 
     /// Requests of the agent protocol (draft-miller-ssh-agent) the relay passes on.
     const REQUEST_IDENTITIES: u8 = 11;
@@ -133,45 +139,74 @@ mod unix {
     const EXTENSION: u8 = 27;
     const FAILURE: u8 = 5;
 
+    /// Who holds the key behind the relay.
+    enum Holder {
+        /// The private `ssh-agent` at this socket.
+        #[cfg(unix)]
+        Agent(PathBuf),
+        /// This process (behaviour 12h).
+        Own(Box<OwnKey>),
+    }
+
+    impl Holder {
+        /// Forgets an own key; an agent does it itself at its time and end.
+        fn wipe(&self) {
+            match self {
+                #[cfg(unix)]
+                Self::Agent(_) => {}
+                Self::Own(key) => key.wipe(),
+            }
+        }
+    }
+
     struct Shared {
-        agent: PathBuf,
+        holder: Holder,
+        /// The one key, as SSH writes it on the wire.
+        key: Vec<u8>,
+        /// The Git command and what it starts; on Windows nobody else is answered.
+        git: Family,
         signatures: AtomicUsize,
         outcome: Mutex<Outcome>,
         stop: AtomicBool,
+    }
+
+    /// The private `ssh-agent` of one session, ended and its folder removed when dropped.
+    #[cfg(unix)]
+    struct Agent {
+        process: Child,
+        dir: PathBuf,
+    }
+
+    #[cfg(unix)]
+    impl Drop for Agent {
+        fn drop(&mut self) {
+            let _ = self.process.kill();
+            let _ = self.process.wait();
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
     }
 
     /// The SSH key of one Git command (`SPEC-0353` v7 behaviour 12f). Dropping it ends the relay
     /// and the agent and removes both folders.
     pub struct SshSession {
         shared: Arc<Shared>,
-        agent: Child,
-        agent_dir: PathBuf,
         dir: PathBuf,
-        relay: PathBuf,
+        relay: OsString,
         public_key: PathBuf,
         thread: Option<JoinHandle<()>>,
+        /// Ends the wait of the thread that wipes an own key at its time.
+        _timer: Option<mpsc::Sender<()>>,
+        /// Dropped after the relay has ended.
+        #[cfg(unix)]
+        _agent: Option<Agent>,
     }
 
     fn io(e: std::io::Error) -> VaultError {
         VaultError::Io(e.to_string())
     }
 
-    fn private_dir(tag: &str) -> Result<PathBuf, VaultError> {
-        let mut bytes = [0u8; 8];
-        getrandom::fill(&mut bytes)
-            .map_err(|e| VaultError::Io(format!("no random source: {e}")))?;
-        let dir = std::env::temp_dir().join(format!(
-            "ferris-idea-{tag}-{}",
-            data_encoding::HEXLOWER.encode(&bytes)
-        ));
-        std::fs::DirBuilder::new()
-            .mode(0o700)
-            .create(&dir)
-            .map_err(io)?;
-        Ok(dir)
-    }
-
     /// `ssh-add` against the agent at `socket`, never asking anybody.
+    #[cfg(unix)]
     fn ssh_add(socket: &Path) -> Command {
         let mut cmd = Command::new("ssh-add");
         cmd.env("SSH_AUTH_SOCK", socket)
@@ -183,10 +218,19 @@ mod unix {
     }
 
     impl SshSession {
-        /// Starts an agent holding `key` and the relay in front of it.
+        /// Starts the relay in front of `key`: on Windows [`Self::start_signing`], elsewhere with a
+        /// private agent that holds the key.
+        #[cfg(windows)]
         pub fn start(key: Zeroizing<String>) -> Result<Self, VaultError> {
+            Self::start_signing(&key, Duration::from_secs(KEY_SECONDS.into()))
+        }
+
+        /// Starts an agent holding `key` and the relay in front of it.
+        #[cfg(unix)]
+        pub fn start(key: Zeroizing<String>) -> Result<Self, VaultError> {
+            channel::check_offered()?;
             check_key(&key)?;
-            let agent_dir = private_dir("ssh-agent")?;
+            let agent_dir = channel::private_dir("ssh-agent")?;
             let socket = agent_dir.join("a");
             let started = Command::new("ssh-agent")
                 .arg("-D")
@@ -198,77 +242,94 @@ mod unix {
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn();
-            let mut agent = match started {
-                Ok(c) => c,
+            let agent = match started {
+                // From here on every way out ends the agent and removes its folder.
+                Ok(process) => Agent {
+                    process,
+                    dir: agent_dir,
+                },
                 Err(e) => {
                     let _ = std::fs::remove_dir_all(&agent_dir);
                     return Err(VaultError::Io(format!("cannot start ssh-agent: {e}")));
                 }
             };
-            let fail = |agent: &mut Child, e: VaultError| {
-                let _ = agent.kill();
-                let _ = agent.wait();
-                let _ = std::fs::remove_dir_all(&agent_dir);
-                Err(e)
-            };
             let deadline = Instant::now() + Duration::from_secs(5);
-            while UnixStream::connect(&socket).is_err() {
+            while Stream::connect(&socket).is_err() {
                 if Instant::now() > deadline {
-                    return fail(&mut agent, VaultError::Io("ssh-agent did not start".into()));
+                    return Err(VaultError::Io("ssh-agent did not start".into()));
                 }
                 std::thread::sleep(Duration::from_millis(20));
             }
             // The key goes over a pipe; ssh-add reads `-` from its standard input.
-            let added = (|| {
-                let mut add = ssh_add(&socket)
-                    .args(["-t", &KEY_SECONDS.to_string(), "-"])
-                    .stdin(Stdio::piped())
-                    .stdout(Stdio::null())
-                    .spawn()?;
-                if let Some(mut input) = add.stdin.take() {
-                    input.write_all(key.as_bytes())?;
-                    if !key.ends_with('\n') {
-                        input.write_all(b"\n")?;
-                    }
+            let mut add = ssh_add(&socket)
+                .args(["-t", &KEY_SECONDS.to_string(), "-"])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .spawn()
+                .map_err(io)?;
+            if let Some(mut input) = add.stdin.take() {
+                input.write_all(key.as_bytes()).map_err(io)?;
+                if !key.ends_with('\n') {
+                    input.write_all(b"\n").map_err(io)?;
                 }
-                add.wait_with_output()
-            })();
-            match added {
-                Ok(out) if out.status.success() => {}
-                Ok(_) => {
-                    return fail(
-                        &mut agent,
-                        VaultError::Refused(
-                            "ssh-agent did not take the vault entry's key (a passphrase, or no key ssh-add knows)".into(),
-                        ),
-                    );
-                }
-                Err(e) => return fail(&mut agent, io(e)),
             }
-            let listed = ssh_add(&socket).arg("-L").stdout(Stdio::piped()).output();
-            let public = match listed {
+            if !add.wait_with_output().map_err(io)?.status.success() {
+                return Err(VaultError::Refused(
+                    "ssh-agent did not take the vault entry's key (a passphrase, or no key ssh-add knows)".into(),
+                ));
+            }
+            let public = match ssh_add(&socket).arg("-L").stdout(Stdio::piped()).output() {
                 Ok(out) if out.status.success() => {
                     String::from_utf8_lossy(&out.stdout).into_owned()
                 }
-                _ => return fail(&mut agent, VaultError::Io("ssh-agent lists no key".into())),
+                _ => return Err(VaultError::Io("ssh-agent lists no key".into())),
             };
-            let dir = match private_dir("ssh") {
-                Ok(d) => d,
-                Err(e) => return fail(&mut agent, e),
-            };
-            let relay = dir.join("s");
+            let public = public.lines().next().unwrap_or_default();
+            let mut session = Self::relay(Holder::Agent(socket), public)?;
+            session._agent = Some(agent);
+            Ok(session)
+        }
+
+        /// Starts a relay that holds `key` itself for `life` at most and signs once with it
+        /// (`SPEC-0353` v11 behaviour 12h): the way of Windows, on every system for its tests.
+        pub fn start_signing(key: &str, life: Duration) -> Result<Self, VaultError> {
+            channel::check_offered()?;
+            check_key(key)?;
+            let own = OwnKey::from_openssh(key)?;
+            let public = own.public_line();
+            let mut session = Self::relay(Holder::Own(Box::new(own)), &public)?;
+            let (timer, ended) = mpsc::channel::<()>();
+            let shared = Arc::clone(&session.shared);
+            std::thread::Builder::new()
+                .name("vault-ssh-key-time".into())
+                .spawn(move || {
+                    let _ = ended.recv_timeout(life);
+                    shared.holder.wipe();
+                })
+                .map_err(io)?;
+            session._timer = Some(timer);
+            Ok(session)
+        }
+
+        /// The relay in front of `holder`, with the key's public line in its folder.
+        fn relay(holder: Holder, public: &str) -> Result<Self, VaultError> {
+            let key = key_of_line(public)
+                .ok_or_else(|| VaultError::Io("the public key is not readable".into()))?;
+            let git = Family::new().map_err(io)?;
+            let dir = channel::private_dir("ssh")?;
             let public_key = dir.join("key.pub");
-            let listener = std::fs::write(&public_key, public.lines().next().unwrap_or_default())
-                .and_then(|()| UnixListener::bind(&relay));
-            let listener = match listener {
+            let bound = std::fs::write(&public_key, public).and_then(|()| Listener::bind(&dir));
+            let (listener, relay) = match bound {
                 Ok(l) => l,
                 Err(e) => {
                     let _ = std::fs::remove_dir_all(&dir);
-                    return fail(&mut agent, io(e));
+                    return Err(io(e));
                 }
             };
             let shared = Arc::new(Shared {
-                agent: socket,
+                holder,
+                key,
+                git,
                 signatures: AtomicUsize::new(0),
                 outcome: Mutex::new(Outcome::NotAsked),
                 stop: AtomicBool::new(false),
@@ -277,41 +338,66 @@ mod unix {
             let thread = std::thread::Builder::new()
                 .name("vault-ssh-relay".into())
                 .spawn(move || {
-                    for stream in listener.incoming() {
-                        if serving.stop.load(Ordering::SeqCst) {
-                            break;
-                        }
-                        if let Ok(stream) = stream {
-                            let serving = Arc::clone(&serving);
-                            std::thread::spawn(move || relay_connection(&serving, stream));
-                        }
-                    }
+                    channel::serve(listener, &serving.stop, |stream| {
+                        let serving = Arc::clone(&serving);
+                        std::thread::spawn(move || relay_connection(&serving, stream));
+                    });
                 })
                 .map_err(io)?;
             Ok(Self {
                 shared,
-                agent,
-                agent_dir,
                 dir,
                 relay,
                 public_key,
                 thread: Some(thread),
+                _timer: None,
+                #[cfg(unix)]
+                _agent: None,
             })
+        }
+
+        /// Takes the process id of the Git command, see [`crate::git_auth::GitCredential::git_started`].
+        pub fn git_started(&self) -> GitStarted {
+            let shared = Arc::clone(&self.shared);
+            Arc::new(move |id| shared.git.admit(id))
         }
 
         /// The options `ssh` gets for this Git command: the relay as its only agent and the one
         /// key, no other key of the user's agent.
         pub fn identity_options(&self) -> Vec<String> {
+            let relay = self.relay.to_string_lossy();
+            let public_key = self.public_key.display().to_string();
+            // `ssh` takes a backslash as an escape and a space as the end of a value.
+            let (relay, public_key) = if cfg!(windows) {
+                (
+                    format!("//./pipe/{relay}"),
+                    format!("\"{}\"", public_key.replace('\\', "/")),
+                )
+            } else {
+                (relay.into_owned(), public_key)
+            };
             vec![
-                format!("IdentityAgent={}", self.relay.display()),
+                format!("IdentityAgent={relay}"),
                 "IdentitiesOnly=yes".into(),
-                format!("IdentityFile={}", self.public_key.display()),
+                format!("IdentityFile={public_key}"),
             ]
         }
 
         /// The folder holding the relay's socket and the public key; gone once dropped.
         pub fn dir(&self) -> &Path {
             &self.dir
+        }
+
+        /// Where the relay listens.
+        #[cfg(test)]
+        pub(super) fn address(&self) -> &std::ffi::OsStr {
+            &self.relay
+        }
+
+        /// Whether an own key is gone from memory.
+        #[cfg(test)]
+        pub(super) fn key_is_wiped(&self) -> bool {
+            matches!(&self.shared.holder, Holder::Own(key) if key.is_wiped())
         }
 
         /// What became of the key so far: `Given` once the one signature was made.
@@ -326,15 +412,12 @@ mod unix {
 
     impl Drop for SshSession {
         fn drop(&mut self) {
-            self.shared.stop.store(true, Ordering::SeqCst);
-            let _ = UnixStream::connect(&self.relay);
+            channel::wake(&self.shared.stop, &self.relay);
             if let Some(t) = self.thread.take() {
                 let _ = t.join();
             }
-            let _ = self.agent.kill();
-            let _ = self.agent.wait();
+            self.shared.holder.wipe();
             let _ = std::fs::remove_dir_all(&self.dir);
-            let _ = std::fs::remove_dir_all(&self.agent_dir);
         }
     }
 
@@ -365,15 +448,28 @@ mod unix {
 
     /// Passes the requests of one client connection on to the agent: the key list, the host
     /// binding and one signature; anything else gets a failure.
-    fn relay_connection(shared: &Shared, mut client: UnixStream) {
+    fn relay_connection(shared: &Shared, mut client: Stream) {
+        if !shared.git.has(&client) {
+            refuse(
+                shared,
+                "a program that is not of this Git command asked".into(),
+            );
+            return;
+        }
         let _ = client.set_read_timeout(Some(Duration::from_secs(60)));
-        let mut agent: Option<UnixStream> = None;
+        #[cfg(unix)]
+        let mut agent: Option<Stream> = None;
         while let Some(request) = read_message(&mut client) {
             let kind = request[0];
             let pass = match kind {
                 REQUEST_IDENTITIES | EXTENSION => true,
                 SIGN_REQUEST => {
-                    if shared.signatures.fetch_add(1, Ordering::SeqCst) == 0 {
+                    let login = sign_request_parts(&request)
+                        .is_some_and(|(key, data)| key == shared.key && is_login(data, key));
+                    if !login {
+                        refuse(shared, "a signature for something else than a login".into());
+                        false
+                    } else if shared.signatures.fetch_add(1, Ordering::SeqCst) == 0 {
                         true
                     } else {
                         refuse(shared, "a second signature was asked for".into());
@@ -385,17 +481,20 @@ mod unix {
                     false
                 }
             };
-            let reply = if pass {
-                if agent.is_none() {
-                    agent = UnixStream::connect(&shared.agent).ok();
+            let reply = match &shared.holder {
+                _ if !pass => None,
+                Holder::Own(key) => key.answer(&request),
+                #[cfg(unix)]
+                Holder::Agent(socket) => {
+                    if agent.is_none() {
+                        agent = Stream::connect(socket).ok();
+                    }
+                    agent.as_mut().and_then(|a| {
+                        let _ = a.set_read_timeout(Some(Duration::from_secs(30)));
+                        write_message(a, &request).ok()?;
+                        read_message(a)
+                    })
                 }
-                agent.as_mut().and_then(|a| {
-                    let _ = a.set_read_timeout(Some(Duration::from_secs(30)));
-                    write_message(a, &request).ok()?;
-                    read_message(a)
-                })
-            } else {
-                None
             };
             let reply = reply.unwrap_or_else(|| vec![FAILURE]);
             if kind == SIGN_REQUEST && pass && reply.first() != Some(&FAILURE) {
@@ -404,47 +503,6 @@ mod unix {
             if write_message(&mut client, &reply).is_err() {
                 return;
             }
-        }
-    }
-}
-
-#[cfg(not(unix))]
-pub use other::SshSession;
-
-/// No local socket on this system yet: Git takes no vault key here.
-#[cfg(not(unix))]
-mod other {
-    use zeroize::Zeroizing;
-
-    use super::*;
-    use crate::git_credential::Outcome;
-
-    /// Never made on this system.
-    pub struct SshSession {
-        never: std::convert::Infallible,
-    }
-
-    impl SshSession {
-        /// Refused: this system has no local socket for the relay yet.
-        pub fn start(_key: Zeroizing<String>) -> Result<Self, VaultError> {
-            Err(VaultError::Refused(
-                "SSH keys from the vault are not available on this system yet".into(),
-            ))
-        }
-
-        /// Never called.
-        pub fn identity_options(&self) -> Vec<String> {
-            match self.never {}
-        }
-
-        /// Never called.
-        pub fn dir(&self) -> &Path {
-            match self.never {}
-        }
-
-        /// Never called.
-        pub fn outcome(&self) -> Outcome {
-            match self.never {}
         }
     }
 }
@@ -504,5 +562,79 @@ mod tests {
                 .to_string()
                 .contains("passphrase")
         );
+    }
+
+    use std::io::{Read, Write};
+    use std::time::Duration;
+
+    use crate::git_credential::Outcome;
+    use crate::ssh_sign::testing::{TEST_PUBLIC, key_text, login, verifies};
+
+    /// One request of the agent protocol to the relay of `session`, and its answer.
+    fn ask(session: &SshSession, request: &[u8]) -> Vec<u8> {
+        let mut stream = crate::channel::connect(session.address()).unwrap();
+        stream
+            .write_all(&(request.len() as u32).to_be_bytes())
+            .unwrap();
+        stream.write_all(request).unwrap();
+        let mut len = [0u8; 4];
+        stream.read_exact(&mut len).unwrap();
+        let mut answer = vec![0u8; u32::from_be_bytes(len) as usize];
+        stream.read_exact(&mut answer).unwrap();
+        answer
+    }
+
+    fn sign_request(data: &[u8]) -> Vec<u8> {
+        let mut out = vec![13];
+        crate::ssh_sign::put(&mut out, &crate::ssh_sign::blob(&TEST_PUBLIC));
+        crate::ssh_sign::put(&mut out, data);
+        out.extend([0; 4]);
+        out
+    }
+
+    /// SPEC-0353 v11 AK-17 (behaviour 12h): the relay that signs itself makes one signature over
+    /// the channel of this system, then none; its folder holds no private key and goes with it.
+    #[test]
+    fn a_relay_that_holds_the_key_signs_once() {
+        let session = SshSession::start_signing(&key_text(), Duration::from_secs(60)).unwrap();
+        if cfg!(windows) {
+            let mut stream = crate::channel::connect(session.address()).unwrap();
+            let _ = stream.write_all(&[0, 0, 0, 1, 11]);
+            assert_eq!(stream.read(&mut [0]).unwrap_or(0), 0, "before Git runs");
+        }
+        // This process stands for the Git command.
+        session.git_started()(std::process::id()).unwrap();
+        let dir = session.dir().to_path_buf();
+        for file in std::fs::read_dir(&dir).unwrap().flatten() {
+            let text = std::fs::read(file.path()).unwrap_or_default();
+            assert!(!String::from_utf8_lossy(&text).contains("PRIVATE"));
+        }
+        assert_eq!(ask(&session, &[11])[..5], [12, 0, 0, 0, 1]);
+        assert_eq!(ask(&session, &[27, 0]), [5], "an extension");
+        assert_eq!(ask(&session, &[19]), [5], "removing the keys");
+        assert!(matches!(session.outcome(), Outcome::Refused(_)));
+        // A signature for a file or a commit, and none is used up by asking.
+        assert_eq!(ask(&session, &sign_request(b"SSHSIG")), [5]);
+        let login = login(b"ssh-connection", b"publickey");
+        assert!(verifies(&ask(&session, &sign_request(&login)), &login));
+        assert_eq!(session.outcome(), Outcome::Given);
+        assert_eq!(ask(&session, &sign_request(&login)), [5]);
+        let address = session.address().to_owned();
+        drop(session);
+        assert!(!dir.exists() && crate::channel::connect(&address).is_err());
+    }
+
+    /// SPEC-0353 v11 AK-17: after its time the key signs nothing.
+    #[test]
+    fn a_key_past_its_time_signs_nothing() {
+        let session = SshSession::start_signing(&key_text(), Duration::ZERO).unwrap();
+        session.git_started()(std::process::id()).unwrap();
+        let login = login(b"ssh-connection", b"publickey");
+        // The thread that wipes it runs at once; an answer before that would be the one signature.
+        while !session.key_is_wiped() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(ask(&session, &sign_request(&login)), [5]);
+        assert_ne!(session.outcome(), Outcome::Given);
     }
 }

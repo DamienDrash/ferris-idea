@@ -268,7 +268,7 @@ fn real_virtual_environment() {
     assert_eq!(env.test_framework, "unittest");
     std::fs::write(
         proj.join("test_sample.py"),
-        "import sys, unittest\n\nclass T(unittest.TestCase):\n    def test_env(self):\n        self.assertIn('.venv', sys.prefix)\n",
+        "import sys, unittest\n\nclass T(unittest.TestCase):\n    def test_env(self):\n        self.assertIn('.venv', sys.prefix)\n        print('Grüße')\n",
     )
     .unwrap();
     let configs = RunConfigs {
@@ -278,6 +278,8 @@ fn real_virtual_environment() {
     let out = run_config(Path::new(&proj), &configs, "unittest").unwrap();
     assert!(out[0].success(), "{:?}", out[0]);
     assert!(out[0].stderr.contains("test_env"), "{}", out[0].stderr);
+    // SPEC-0047 AK-19: what Python prints arrives as written, on Windows too.
+    assert!(out[0].stdout.contains("Grüße"), "{}", out[0].stdout);
 }
 
 /// SPEC-0117 AK-2: create an environment with the generated command, choose it, and let pip

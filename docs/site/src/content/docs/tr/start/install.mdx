@@ -1,6 +1,7 @@
 ---
 # translation-of: docs/site/src/content/docs/start/install.mdx blob: b2327226d12ddbd7bdb622658c6d1ae160cfa585 review: needed
 title: Ferris IDEA'yı kur
+seoTitle: "Ferris IDEA'yı macOS veya Linux'a kur"
 description: İmzalı macOS uygulamasını, Linux paketlerini ya da başsız MCP sunucusunu konteyner olarak kur, ve indirdiğin şeyi denetle.
 sidebar:
   order: 1
@@ -16,9 +17,11 @@ bu sitedeki her komuta taşınır. Durum sözcükleri İngilizce kalır: **Works
 | Platform | Ne elde edersin | Durum |
 |---|---|---|
 | Apple Silicon üzerinde macOS | pencere ve `ferris-idea` komutu, imzalı ve noter onaylı (notarized) | <Status is="works" /> |
+| iPhone, iOS 17+ | mobil uygulama, kendiniz imzalayacağınız imzasız IPA olarak ya da kaynaktan derlenerek, v1.16.0'dan beri; yalnızca simülatörde denendi | <Status is="experimental" /> |
 | Linux x86_64 ve aarch64 | AppImage, Debian paketi veya taşınabilir arşiv; pencere yalnızca macOS'ta doğrulandı | <Status is="works" /> |
 | Konteyner (Linux x86_64 ve aarch64) | bağlanan (mount) bir klasör için başsız (headless) MCP sunucusu, pencere yok | <Status is="works" /> |
-| Windows | paketlenecek bir Windows derlemesi henüz yok | <Status is="planned" /> |
+| Android 9 veya üzeri, arm64 | APK olarak mobil uygulama, v1.16.0 sürümünden beri; yalnızca emülatörde çalıştırıldı | <Status is="experimental" /> |
+| Windows 11 x64 | ZIP olarak imzasız bir önizleme, v1.16.0 sürümünden beri; yalnızca sanal makinelerde denendi; yükleyici yok | <Status is="experimental" /> |
 
 ## Kur
 
@@ -65,6 +68,24 @@ sürüm iş akışı için kaydettiği derleme kökeni (build provenance) ve sü
 />
 
 Yanıt sürümü ve aşamayı söyler, örneğin `ferris-idea 1.6.0 (stable)`.
+
+## iPhone
+
+iPhone uygulaması iOS 17 veya sonrasını ister ve App Store'da değildir. v1.16.0'dan beri sürümde `ferris-idea-<version>-ios-unsigned.ipa` olarak, bir `.sha256` dosyasıyla bulunur. **iPhone bu dosyayı olduğu gibi yüklemez:** dosya imzasızdır ve önce kendi Apple hesabınızla imzalanmalıdır. Bu dosyanın bir iPhone'a yüklenmesi denenmedi.
+
+**Xcode ile derleyip yükleme** (ücretsiz hesap için Apple'ın yolu), Xcode, XcodeGen, Rust ve Python 3 bulunan bir Mac üzerinde:
+
+```sh
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+scripts/build-mobile.sh ios
+(cd mobile/ios && xcodegen)
+```
+
+`mobile/ios/FerrisIDEA.xcodeproj` dosyasını açın, `FerrisIDEAMobile` hedefinde **Signing & Capabilities** altında otomatik imzalamayı, ekibinizi ve kendinize ait bir paket kimliğini seçin (projeninki alınmıştır), iPhone'unuzu seçip **Run** düğmesine basın. Xcode imza kimliği çakışması bildirirse **Build Settings** içinde **Code Signing Identity** değerini `Apple Development` yapın. iPhone'da [Geliştirici Modu](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device) açın.
+
+**Ücretsiz hesabın sınırları** ([Apple'a göre](https://developer.apple.com/support/compare-memberships/), 2026-12-26'da okundu): imzanın süresi 7 gün sonra dolar; en fazla 3 uygulama, 3 aygıt ve 7 gün sonra süresi dolan 10 uygulama kimliği.
+
+**Sürüm dosyasını kendiniz imzalamak:** Apple Developer Program üyeleri bunu `codesign` ve kendi profilleriyle yapabilir. Üçüncü taraf araçlar Apple girişinizi ister ve böylece hesabınıza erişir. Proje hiçbirini önermez ve hiçbiriyle bağlantılı değildir.
 
 ## Kaynaktan derleme
 

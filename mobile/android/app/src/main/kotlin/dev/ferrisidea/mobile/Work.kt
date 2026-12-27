@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -23,6 +22,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,7 +31,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -45,6 +44,9 @@ import uniffi.ferris_idea_mobile.RemoteEditor
 import uniffi.ferris_idea_mobile.RemoteProject
 import uniffi.ferris_idea_mobile.SaveOutcome
 import uniffi.ferris_idea_mobile.SearchResult
+
+/** The entry of a file's menu that lists its problems. */
+internal const val PROBLEMS = "Problems"
 
 /** A host file in an editor (SPEC-0326 v4 behaviours 16 to 18, 26). */
 @Composable
@@ -117,47 +119,49 @@ internal fun EditorScreen(model: AppModel, shell: Shell, project: RemoteProject,
         model.handOver[path] = { typed.flush() }
         onDispose {
             model.handOver.remove(path)
+            shell.actions.remove(path)
             val closing = editor
             editor = null  // a handover on its way ends without a call to the closed editor
             closing?.let { e -> Thread { runCatching { e.closeDocument(); e.close() } }.start() }
         }
     }
 
+    val code = remember(project, path) { CodeHandle() }
+    // The bars, the tab's menu and More act on the open file through these.
+    SideEffect {
+        val open = editor
+        shell.actions[path] =
+            FileActions(
+                step = if (open == null || readOnly) null else { undo -> scope.launch { step(undo) } },
+                more =
+                    if (open == null) emptyList()
+                    else listOfNotNull(
+                            ("Save" to { scope.launch { save(false) }; Unit }).takeIf { !readOnly },
+                            PROBLEMS to { showingProblems = true },
+                        ),
+                code = code,
+            )
+    }
+
     Column(Modifier.fillMaxSize()) {
-        EditorBar(file) {
-            Row {
-                if (editor != null) {
-                    TextButton(onClick = { showingProblems = true }) { Text("Problems") }
-                }
-                if (!readOnly) {
-                    TextButton(onClick = { scope.launch { step(true) } }) { Text("Undo") }
-                    TextButton(onClick = { scope.launch { step(false) } }) { Text("Redo") }
-                    TextButton(onClick = { scope.launch { save(false) } }, Modifier.testTag("save")) {
-                        Text("Save")
-                    }
-                }
-            }
-        }
         if (editor != null && !readOnly) {
-            OutlinedTextField(
+            CodeEditor(
+                path,
                 typed.text,
                 {
                     typed.text = it
                     // At once, not after a pause: closing the tab right after the last key asks.
                     if (typed.pending) shell.mark(path, true)
                 },
-                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = Mono),
-                keyboardOptions =
-                    KeyboardOptions(
-                        capitalization = KeyboardCapitalization.None,
-                        autoCorrectEnabled = false,
-                    ),
-                modifier = Modifier.fillMaxSize().padding(8.dp).testTag("editor"),
-            )
+                Modifier.fillMaxSize(),
+                code,
+            ) { shell.carets[path] = it }
+        } else if (editor != null) {
+            CodeEditor(path, typed.text, null, Modifier.fillMaxSize(), code) { shell.carets[path] = it }
         } else {
             SelectionContainer {
                 Text(
-                    other ?: typed.text,
+                    other ?: "",
                     fontFamily = Mono,
                     style = MaterialTheme.typography.bodySmall,
                     modifier =
@@ -294,35 +298,39 @@ internal fun RunScreen(model: AppModel, shell: Shell, project: RemoteProject) {
     suspend fun start(name: String) {
         val started = model.run { project.startRun(name) } ?: return
         shell.run = started
+        shell.runs = Running(name, Tool.RUN, System.currentTimeMillis(), started.id()) { started.stop() }
         output = ""
         report = null
         state = "running"
-        while (true) {
-            val now = model.run(quiet = true) { started.output(500u) } ?: break
-            output = (output + now.stdout + now.stderr).takeLast(1 shl 20)
-            if (now.finished) {
-                state = now.exitCode?.let { "exited with $it" } ?: "ended"
-                break
+        state =
+            followRun(
+                read = { withContext(Dispatchers.IO) { started.output(500u) } },
+                reconnect = { pause ->
+                    model.reconnect()
+                    if (!model.connected) delay(pause * 1000)
+                },
+            ) { text, now ->
+                output = (output + text).takeLast(1 shl 20)
+                state = now
             }
-        }
-        if (state == "running") state = "lost; reconnect and look again"
         // The report arrives right after the end of the output (v5 behaviour 31).
         for (i in 0 until 10) {
-            if (state == "running") break
             report = withContext(Dispatchers.IO) { started.testReport() }
             if (report != null) break
             delay(200)
         }
         shell.run = null
+        shell.runs = null
+        shell.again?.let { shell.starting = it }
+        shell.again = null
     }
-    // The header's Run button; in `scope`, since clearing the wish ends this effect.
+    // The Run key; in `scope`, since clearing the wish ends this effect.
     LaunchedEffect(shell.starting) {
         val name = shell.starting ?: return@LaunchedEffect
         shell.starting = null
         scope.launch { start(name) }
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        Title("Run")
+    ToolPage("Run") {
         configs?.let { c ->
             if (!c.trusted) {
                 Text(
@@ -367,8 +375,7 @@ internal fun GitScreen(model: AppModel, shell: Shell, project: RemoteProject) {
     val mayCommit = "vcs-write" in shell.rights
     val shown = shell.tool == Tool.COMMIT
     LaunchedEffect(project, shown) { if (shown) status = model.run { project.gitStatus() } }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        Title("Commit")
+    ToolPage("Commit") {
         status?.let { st ->
             Text("Branch ${st.branch ?: "(detached)"}", modifier = Modifier.padding(16.dp))
             if (st.files.isEmpty()) Text("No changes", modifier = Modifier.padding(horizontal = 16.dp))
@@ -380,7 +387,7 @@ internal fun GitScreen(model: AppModel, shell: Shell, project: RemoteProject) {
             }
             if (st.files.isNotEmpty() && mayCommit) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(message, { message = it }, label = { Text("Commit message") }, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(message, { message = it }, label = { Text("Commit message") }, modifier = Modifier.fillMaxWidth().tabMoves())
                     Button(
                         onClick = {
                             scope.launch {

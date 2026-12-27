@@ -11,10 +11,11 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 use ferris_idea_mcp::window::{UiCall, UiCallKind};
-use ferris_idea_uidriver::engine::{Command, Engine, Keys, Op, OpId};
+use ferris_idea_uidriver::engine::{Command, Engine, Keys, MAX_TIMEOUT, Op, OpId, Request};
 use ferris_idea_uidriver::trace::AuditFacts;
 use ferris_idea_uidriver::{
-    Actor, Button, ErrorCode, Input, KeyPress, Level, Modifier, Reply, StopSource, UiError,
+    Actor, Button, ErrorCode, Input, KeyPress, Level, Locator, Matcher, Modifier, Reply,
+    StopSource, UiError,
 };
 use ferris_idea_workbench::semantics::{self, Consumer};
 use gpui::{App, Global, Keystroke, Modifiers, Window};
@@ -56,6 +57,36 @@ impl Keys for KeymapKeys {
     }
 }
 
+#[cfg(all(test, target_os = "macos"))]
+#[path = "ui_driver_budget_tests.rs"]
+mod budget_tests;
+
+#[cfg(all(test, target_os = "macos"))]
+#[path = "typing_cost_tests.rs"]
+mod typing_cost;
+
+/// For `ferris-idea spike-editor --driver`: a call that waits in `window` for an element that never
+/// comes, so the driver is active while the measurement types (`SPEC-0319` behaviour 41).
+pub fn wait_for_nothing(window: u64, cx: &mut App) {
+    let Ok(locator) = Locator::parse("id=never") else {
+        return;
+    };
+    let request = Request::selftest(Op::Expect {
+        locator,
+        matcher: Matcher::Visible,
+        not: false,
+    })
+    .with_timeout(MAX_TIMEOUT);
+    if cx
+        .global_mut::<Host>()
+        .engine
+        .submit(window, request, Instant::now())
+        .is_ok()
+    {
+        semantics::set_consumer(Consumer::Driver, true);
+    }
+}
+
 /// Sets up the host: the frame hook, the emergency stop and the user's own input.
 pub fn install(cx: &mut App) {
     cx.set_global(Host {
@@ -70,6 +101,7 @@ pub fn install(cx: &mut App) {
             .external,
     );
     semantics::on_frame(on_frame);
+    semantics::on_press(crate::native_click::press_for_screen_reader);
     semantics::on_stop(|source, _, cx| {
         stop(source, cx);
     });
@@ -166,6 +198,11 @@ pub fn handle(call: UiCall, reply: oneshot::Sender<Reply>, cx: &mut App) {
                 element: None,
                 effects,
             };
+            if let (Ok(_), ferris_idea_uidriver::UiCommand::OpenFile { path, .. }) =
+                (&result, command)
+            {
+                return answer_when_open(&call, path, facts, reply, cx);
+            }
             let _ = reply.send(Reply { result, facts });
         }
         UiCallKind::TraceStart => {
@@ -240,7 +277,7 @@ pub fn handle(call: UiCall, reply: oneshot::Sender<Reply>, cx: &mut App) {
             // While the question the toolkit draws is open (Linux), its answers are the user's
             // (SPEC-0319 v6 behaviour 35).
             let question_open = handle
-                .update(cx, |_, w, _| w.has_drawn_prompt())
+                .update(cx, |_, w, _| w.has_active_prompt())
                 .unwrap_or(false);
             if question_open && matches!(request.op, Op::Act { .. }) && request.actor.is_external()
             {
@@ -298,6 +335,62 @@ fn route_window(
     Ok((handle, bench))
 }
 
+/// Answers `open_file` (behaviour 46) once the file is open: at once where the window reads it
+/// itself, else when the project's backend has sent its text, on the view's own notice. A file that
+/// could not be opened is an error with the reason the window shows. When the window closes first,
+/// `reply` is dropped and the server says so.
+fn answer_when_open(
+    call: &UiCall,
+    path: &str,
+    facts: AuditFacts,
+    reply: oneshot::Sender<Reply>,
+    cx: &mut App,
+) {
+    let found = route_window(call, cx).and_then(|(_, bench)| {
+        ferris_idea_uidriver::command::project_file(&call.workspace, path).map(|file| (bench, file))
+    });
+    let (bench, file) = match found {
+        Ok(found) => found,
+        Err(e) => {
+            let result = Err(e);
+            let _ = reply.send(Reply { result, facts });
+            return;
+        }
+    };
+    let answer =
+        |bench: &ferris_idea_workbench::WorkbenchView, file: &std::path::Path, cx: &App| {
+            if bench.editor_for(file, cx).is_none() {
+                let why = bench.status_note().unwrap_or_default();
+                return Err(UiError::new(
+                    ErrorCode::NotFound,
+                    format!("not_found: the file was not opened: {why}"),
+                    "",
+                ));
+            }
+            Ok(json!({
+                "opened": file,
+                "active": bench.active_file(),
+                "caret": bench.caret_position(cx),
+            }))
+        };
+    if !bench.read(cx).document_opening(&file) {
+        let result = answer(bench.read(cx), &file, cx);
+        let _ = reply.send(Reply { result, facts });
+        return;
+    }
+    let mut waiting = Some((reply, facts));
+    cx.observe(&bench, move |bench, cx| {
+        if bench.read(cx).document_opening(&file) {
+            return;
+        }
+        if let Some((reply, facts)) = waiting.take() {
+            let result = answer(bench.read(cx), &file, cx);
+            let _ = reply.send(Reply { result, facts });
+        }
+    })
+    .detach();
+}
+
 /// Shows the marking for an external client and notes it as driving (behaviours 36, 37).
 fn begin_external(actor: &Actor, window: u64, now: Instant, cx: &mut App) -> Result<(), UiError> {
     cx.global_mut::<Host>().engine.command(actor, window, now)?;
@@ -315,23 +408,23 @@ fn begin_external(actor: &Actor, window: u64, now: Instant, cx: &mut App) -> Res
 
 /// The frame of a screenshot as read back, with what to fill and where to cut, before the work
 /// that runs off the window's thread (`SPEC-0319` v10 behaviour 55d).
-struct Shot {
-    pixels: Vec<u8>,
-    width: u32,
-    height: u32,
-    scale: f32,
+pub(crate) struct Shot {
+    pub(crate) pixels: Vec<u8>,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) scale: f32,
     /// Areas to fill, in logical window coordinates (behaviour 33).
-    masks: Vec<ferris_idea_uidriver::Rect>,
+    pub(crate) masks: Vec<ferris_idea_uidriver::Rect>,
     /// The element or region to cut out, in logical window coordinates.
-    cut: Option<ferris_idea_uidriver::Rect>,
+    pub(crate) cut: Option<ferris_idea_uidriver::Rect>,
     /// How long drawing and reading back the frame took on the window's thread.
-    capture: std::time::Duration,
+    pub(crate) capture: std::time::Duration,
 }
 
 impl Shot {
     /// The answer of `ui_screenshot`: the frame filled and cut, then the PNG with fast
     /// compression (the client only stores it), with the time each step took.
-    fn finish(self) -> Result<serde_json::Value, UiError> {
+    pub(crate) fn finish(self) -> Result<serde_json::Value, UiError> {
         let started = Instant::now();
         let Self {
             mut pixels,
@@ -538,7 +631,7 @@ fn run_command(
             ));
         }
         let question_open = handle
-            .update(cx, |_, w, _| w.has_drawn_prompt())
+            .update(cx, |_, w, _| w.has_active_prompt())
             .unwrap_or(false);
         if external && question_open && !command.reads_only() {
             return Err(question_open_refusal());
@@ -575,11 +668,8 @@ fn run_command(
                 let (line, column) = (*line, *column);
                 in_window(cx, &mut |b, w, cx| {
                     b.open_at(&file, line, column, w, cx);
-                    Ok(json!({
-                        "opened": file,
-                        "active": b.active_file(),
-                        "caret": b.caret_position(cx),
-                    }))
+                    // `answer_when_open` says what came of it.
+                    Ok(json!({"opened": file}))
                 })
             }
             UiCommand::ToolWindow { id, op } => {
@@ -830,7 +920,7 @@ pub fn pump_stalled(cx: &mut App) {
         };
         let _ = handle.update(cx, |_, window, cx| {
             window.refresh();
-            window.draw(cx).clear();
+            window.draw(cx).clear(cx);
             advance(window, cx);
         });
     }
@@ -989,15 +1079,20 @@ fn modifiers(list: &[Modifier]) -> Modifiers {
 /// pressed where the system puts it (`⌘[` is `⌘ö` on German layouts, SPEC-0071 v4 behaviour 6);
 /// Option combinations carry no character, so the layout's character is never typed.
 fn keystroke(key: &KeyPress, cx: &App) -> Keystroke {
+    keystroke_on(key, cx.keyboard_mapper().get_key_equivalents())
+}
+
+/// [`keystroke`] on the layout whose keys for US keys are `equivalents` (`None`: a US layout).
+pub(crate) fn keystroke_on<S: std::hash::BuildHasher>(
+    key: &KeyPress,
+    equivalents: Option<&std::collections::HashMap<char, char, S>>,
+) -> Keystroke {
     let mut name = key.key.clone();
     if !key.modifiers.is_empty()
         && let Some(c) = (name.chars().count() == 1)
             .then(|| name.chars().next())
             .flatten()
-        && let Some(e) = cx
-            .keyboard_mapper()
-            .get_key_equivalents()
-            .and_then(|e| e.get(&c).copied())
+        && let Some(e) = equivalents.and_then(|e| e.get(&c).copied())
     {
         name = e.to_string();
     }
@@ -1023,7 +1118,7 @@ fn deliver_external(
     inputs: &[Input],
     level: Level,
 ) -> Result<(), UiError> {
-    if window.has_drawn_prompt() {
+    if window.has_active_prompt() {
         window.refresh();
         return Err(question_open_refusal());
     }
@@ -1034,7 +1129,7 @@ fn deliver_external(
         return deliver(window, cx, inputs, level);
     }
     for input in inputs {
-        if window.has_drawn_prompt() {
+        if window.has_active_prompt() {
             window.refresh();
             return Err(question_open_refusal());
         }
@@ -1061,18 +1156,107 @@ pub fn deliver(
             if inputs.is_empty() {
                 return Ok(());
             }
-            Err(UiError::new(
-                ErrorCode::Unsupported,
-                "unsupported: GPUI 0.2.2 has no accessibility actions; semantic requests come with the toolkit switch (ADR-0019, phase 3)",
-                "use the window level (click, press, type)",
-            ))
+            let inputs = semantic_inputs(window, inputs)?;
+            semantics::synthesizing(|| deliver_window(window, cx, &inputs))?;
+            window.refresh();
+            Ok(())
         }
+    }
+}
+
+/// The pointer input of semantic requests, as a screen reader's request is answered (behaviours 19
+/// and 45): a click in the middle of what the element shows, the secondary one for its menu.
+/// Everything is checked before anything is delivered: an element that is gone, does not offer the
+/// action or lies under another one gets nothing.
+fn semantic_inputs(window: &Window, inputs: &[Input]) -> Result<Vec<Input>, UiError> {
+    use ferris_idea_workbench::semantics::AxAction;
+    let tree = semantics::tree(semantics::window_id(window));
+    let mut out = Vec::new();
+    for input in inputs {
+        let Input::Semantic {
+            element, action, ..
+        } = input
+        else {
+            out.push(input.clone());
+            continue;
+        };
+        let node = tree.as_ref().and_then(|t| t.get(*element));
+        let Some((tree, node)) = tree.as_ref().zip(node) else {
+            return Err(UiError::new(
+                ErrorCode::Stale,
+                "stale: the element is gone",
+                "find it again",
+            ));
+        };
+        let button = match action.as_str() {
+            "click" if node.node.supports_action(AxAction::Click) => Button::Left,
+            "focus"
+                if node.node.supports_action(AxAction::Focus)
+                    || node.node.supports_action(AxAction::Click) =>
+            {
+                Button::Left
+            }
+            "show-context-menu" => Button::Right,
+            _ => {
+                return Err(UiError::new(
+                    ErrorCode::Unsupported,
+                    format!("unsupported: the element does not offer `{action}`"),
+                    "use click, press or type",
+                ));
+            }
+        };
+        let Some((x, y)) = node.visible_bounds.map(|b| b.centre()) else {
+            return Err(UiError::new(
+                ErrorCode::NotVisible,
+                "not_visible: nothing of the element is shown",
+                "scroll to it",
+            ));
+        };
+        if let Some(over) = tree.obscuring(*element, x, y) {
+            return Err(UiError::new(
+                ErrorCode::Obscured,
+                format!(
+                    "obscured: {} lies over the element",
+                    over.name().or(over.test_id()).unwrap_or("another element")
+                ),
+                "close it first",
+            ));
+        }
+        out.push(Input::PointerDown {
+            x,
+            y,
+            button,
+            count: 1,
+            modifiers: Vec::new(),
+        });
+    }
+    Ok(out)
+}
+
+/// The click a planned press asks for, with every modifier it holds; a button or a combination
+/// that cannot be delivered as asked answers `unsupported` instead of losing a part of it.
+fn click_of(
+    button: Button,
+    count: u8,
+    held: &[Modifier],
+) -> Result<crate::native_click::Click, UiError> {
+    use crate::native_click::Click;
+    match (button, held) {
+        (Button::Right, []) => Ok(Click::Right),
+        (Button::Left, []) => Ok(Click::Left(usize::from(count))),
+        (Button::Left, [Modifier::Ctrl]) => Ok(Click::ControlLeft),
+        (Button::Left, held) => Ok(Click::With(usize::from(count), modifiers(held))),
+        (Button::Right, _) | (Button::Middle, _) => Err(UiError::new(
+            ErrorCode::Unsupported,
+            "unsupported: the middle button, or the secondary one with a modifier",
+            "use the left button, or the right one without modifiers",
+        )),
     }
 }
 
 /// Keys, text and pointer actions into `window`: keys and text to the focused element, clicks and
 /// the pointer coming to rest through the window's own input handler in process (SPEC-0319 v7
-/// behaviour 16b, the hook of the vendored gpui in `native_click.rs`); scrolling and semantic
+/// behaviour 16b, `dispatch_pointer` in `native_click.rs`); scrolling and semantic
 /// requests answer `unsupported` before anything is delivered.
 fn deliver_window(window: &mut Window, cx: &mut App, inputs: &[Input]) -> Result<(), UiError> {
     if inputs
@@ -1144,21 +1328,10 @@ fn deliver_window(window: &mut Window, cx: &mut App, inputs: &[Input]) -> Result
         )
     });
     if pointer {
-        use crate::native_click::{Click, deliver_in_process};
+        use crate::native_click::deliver_in_process;
         match last_down {
             Some((x, y, button, count, m)) => {
-                let click = match button {
-                    Button::Right => Click::Right,
-                    Button::Left if m.contains(&Modifier::Ctrl) => Click::ControlLeft,
-                    Button::Left => Click::Left(usize::from(count)),
-                    Button::Middle => {
-                        return Err(UiError::new(
-                            ErrorCode::Unsupported,
-                            "unsupported: the middle button",
-                            "use the left or right button",
-                        ));
-                    }
-                };
+                let click = click_of(button, count, &m)?;
                 deliver_in_process(window, cx, x, y, Some(click));
             }
             None => {
@@ -1184,7 +1357,7 @@ fn deliver_window(window: &mut Window, cx: &mut App, inputs: &[Input]) -> Result
             window.defer(cx, move |window, cx| {
                 // A question the click opened takes none of them (SPEC-0319 v6 behaviour 35).
                 for key in &keys {
-                    if window.has_drawn_prompt() {
+                    if window.has_active_prompt() {
                         break;
                     }
                     semantics::synthesizing(|| deliver_keys(window, cx, std::slice::from_ref(key)));
@@ -1227,7 +1400,7 @@ fn deliver_keys(window: &mut Window, cx: &mut App, inputs: &[Input]) {
 /// the window's own input handler (Linux); the self-test only: a click or a pointer move, as
 /// `native_click` delivers them (SPEC-0275 behaviour 12, SPEC-0319 behaviours 20a and 20c).
 fn deliver_native(window: &mut Window, cx: &mut App, inputs: &[Input]) -> Result<(), UiError> {
-    use crate::native_click::{Click, post, post_move};
+    use crate::native_click::{post, post_move};
     let unsupported = || {
         UiError::new(
             ErrorCode::Unsupported,
@@ -1246,15 +1419,7 @@ fn deliver_native(window: &mut Window, cx: &mut App, inputs: &[Input]) -> Result
         _ => None,
     });
     let posted = match last_down {
-        Some((x, y, b, count, m)) => {
-            let kind = match b {
-                Button::Right => Click::Right,
-                Button::Left if m.contains(&Modifier::Ctrl) => Click::ControlLeft,
-                Button::Left => Click::Left(usize::from(count)),
-                Button::Middle => return Err(unsupported()),
-            };
-            post(window, cx, x, y, kind)
-        }
+        Some((x, y, b, count, m)) => post(window, cx, x, y, click_of(b, count, &m)?),
         None => match inputs.last() {
             Some(Input::PointerMove { x, y, .. }) => post_move(window, cx, *x, *y),
             _ => return Err(unsupported()),

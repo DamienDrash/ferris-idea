@@ -119,7 +119,12 @@ impl Console {
                 if !self.lines.is_empty() {
                     self.push(LineKind::System, String::new());
                 }
-                self.push(LineKind::System, command_line(command));
+                // On Windows without the prefix of resolved paths, as the program got them.
+                let words: Vec<String> = command
+                    .iter()
+                    .map(|w| ferris_idea_core::verbatim::word_for_program(w))
+                    .collect();
+                self.push(LineKind::System, command_line(&words));
             }
             RunEvent::Output { stderr, text } => {
                 let kind = if *stderr {

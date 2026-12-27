@@ -15,7 +15,8 @@ export function genChangelog() {
   const page = [
     '---',
     'title: Changelog',
-    'description: Every version of Ferris IDEA with its user-visible changes, newest first.',
+    'seoTitle: Changelog and release notes',
+    'description: Every released version of Ferris IDEA with what was added, changed and fixed for its users, and the stage of the project, newest first.',
     'tableOfContents:',
     '  maxHeadingLevel: 2',
     'editUrl: false',

@@ -273,7 +273,7 @@ impl WorkbenchView {
                 this.inspect_only = Some(id);
                 this.copyright_dialog = false;
                 this.inspect_dialog = Some((choices, 0));
-                window.focus(&this.inspect_dialog_focus);
+                window.focus(&this.inspect_dialog_focus, cx);
                 cx.notify();
             },
         );

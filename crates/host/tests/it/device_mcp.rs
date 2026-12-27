@@ -34,6 +34,11 @@ fn contract_of(name: &str) -> Option<Value> {
         "create_file" | "workspace.create_file" => {
             ("workspace.create_file", json!(["write"]), json!(["files"]))
         }
+        "git_pull" => (
+            "git.pull",
+            json!(["remote", "vcs-history", "vcs-write"]),
+            json!(["repository"]),
+        ),
         "ssh_exec" | "remote.ssh_exec" => ("remote.ssh_exec", json!(["ssh"]), json!([])),
         "settings_set" => ("ui.settings_set", json!([]), json!(["settings"])),
         "agent_host_start" => (
@@ -52,7 +57,7 @@ fn contract_of(name: &str) -> Option<Value> {
     Some(json!({"id": id, "rights": rights, "changes": changes}))
 }
 
-struct Bridge(Arc<Recording>);
+struct Bridge(Arc<Recording>, bool);
 
 impl McpBridge for Bridge {
     fn tools(&self, _root: &Path) -> Result<Value, String> {
@@ -86,6 +91,9 @@ impl McpBridge for Bridge {
         name.contains('.')
             .then(|| json!({"id": c["id"], "tool": name, "version": "1.0.0"}))
     }
+    fn refuses_history(&self) -> bool {
+        self.1
+    }
     fn contract(&self, name: &str) -> Option<Value> {
         contract_of(name)
     }
@@ -113,6 +121,10 @@ fn scratch(tag: &str) -> PathBuf {
 }
 
 fn backend(dir: &Path, ran: &Arc<Recording>) -> Backend {
+    backend_with(dir, Bridge(Arc::clone(ran), false))
+}
+
+fn backend_with(dir: &Path, bridge: Bridge) -> Backend {
     let b = Backend::new(BackendConfig {
         folder: Some(dir.join("p")),
         state_dir: Some(dir.join("state")),
@@ -124,7 +136,7 @@ fn backend(dir: &Path, ran: &Arc<Recording>) -> Backend {
         &b,
         HostOptions {
             language_servers: false,
-            mcp: Some(Arc::new(Bridge(Arc::clone(ran)))),
+            mcp: Some(Arc::new(bridge)),
             ..HostOptions::default()
         },
     );
@@ -508,4 +520,57 @@ fn v11_an_order_runs_at_most_once() {
         one.call("mcp.call", bad).unwrap_err().code,
         ErrorCode::Invalid
     );
+}
+
+/// AK-31: a tool that names `vcs-history` is refused to every device, unless the bridge refuses the
+/// rewriting itself; then the device still needs its other grants.
+#[test]
+fn a_tool_that_can_rewrite_history_needs_a_bridge_that_refuses_it() {
+    for refuses in [false, true] {
+        let dir = scratch(if refuses { "history-kept" } else { "history" });
+        let ran = Arc::new(Recording::default());
+        let b = backend_with(&dir, Bridge(Arc::clone(&ran), refuses));
+        let all = open(&b, &dir, Some(("dd44", Right::ALL.to_vec())));
+        assert_eq!(tool(&all, "git_pull").is_ok(), refuses);
+        let few = vec![Right::View, Right::Agents, Right::VcsWrite];
+        let few = open(&b, &dir, Some(("ee55", few)));
+        assert_eq!(tool(&few, "git_pull"), Err(ErrorCode::NotGranted));
+        assert_eq!(ran.ran().len(), usize::from(refuses));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// SPEC-0053 v17: `git.commit` with `amend` replaces a device's own newest commit, not the person's.
+#[test]
+fn a_device_amends_only_its_own_commit() {
+    let dir = scratch("amend");
+    let p = dir.join("p");
+    let git = |args: &[&str]| {
+        let mut cmd = std::process::Command::new("git");
+        let out = cmd.args(args).current_dir(&p).output().unwrap();
+        assert!(out.status.success(), "git {args:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["config", "user.name", "Test"]);
+    git(&["config", "user.email", "test@example.invalid"]);
+    std::fs::write(p.join("a.txt"), "1\n").unwrap();
+    git(&["add", "a.txt"]);
+    git(&["commit", "-q", "-m", "first"]);
+    let b = backend(&dir, &Arc::new(Recording::default()));
+    let device = open(&b, &dir, Some(("ff66", vec![Right::View, Right::VcsWrite])));
+    let commit = |s: &ClientSession, v: Value| {
+        let done = s.call_within("git.commit", v, Duration::from_secs(30));
+        done.map(drop).map_err(|e| e.code)
+    };
+    let amend = json!({"message": "better", "amend": true});
+    assert_eq!(commit(&device, amend.clone()), Err(ErrorCode::NotGranted));
+    assert_eq!(git(&["log", "-1", "--format=%s"]), "first\n");
+    std::fs::write(p.join("a.txt"), "2\n").unwrap();
+    commit(&device, json!({"message": "mine", "paths": ["a.txt"]})).unwrap();
+    commit(&device, amend.clone()).unwrap();
+    assert_eq!(git(&["log", "--format=%s"]), "better\nfirst\n");
+    let owner = open(&b, &dir, None);
+    commit(&owner, amend).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
 }

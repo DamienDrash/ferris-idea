@@ -66,6 +66,10 @@ fn upkeep(identity: &Identity) -> Result<(), String> {
 /// 78 naming what is missing (behaviour 40, AK-22). Once a day the keys are looked after again.
 pub fn start(state: &Path, allow_key_file: bool) -> Result<Arc<Identity>, ExitCode> {
     let identity = open(state, allow_key_file).map_err(|e| refusal(&e))?;
+    crate::rooms::take_over(&identity).map_err(|e| {
+        eprintln!("error: the rooms of {}: {e}", state.display());
+        ExitCode::FAILURE
+    })?;
     let _ = OPENED.set(identity.clone());
     let daily = identity.clone();
     let _ = std::thread::Builder::new()
@@ -148,7 +152,7 @@ pub(crate) fn record_as(
 pub struct IdentitySink(pub Arc<Identity>);
 
 impl AuditSink for IdentitySink {
-    fn record(&self, line: &AuditLine<'_>) {
+    fn record(&self, line: &AuditLine<'_>) -> bool {
         let mut target = Vec::new();
         if let Some(w) = line.workspace {
             target.push(format!("workspace {w}"));
@@ -165,7 +169,7 @@ impl AuditSink for IdentitySink {
             line.method,
             &target.join(" "),
             line.outcome,
-        );
+        )
     }
 }
 

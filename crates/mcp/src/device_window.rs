@@ -82,7 +82,7 @@ impl DeviceWindow {
         tool: &str,
         arguments: Value,
     ) -> Result<Value, String> {
-        let server = self.server(root)?;
+        let server = self.server(root)?.for_peer(caller).without_history();
         keep_agent_host(root);
         let response = runtime()?.block_on(crate::call::call_response_as(
             server,

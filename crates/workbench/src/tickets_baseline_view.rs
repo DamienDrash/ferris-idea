@@ -19,7 +19,7 @@ impl TicketsToolView {
         let name = default_name(self.model.today());
         let field = cx.new(EditorView::field);
         field.update(cx, |f, cx| f.set_text(&name, cx));
-        window.focus(&field.read(cx).focus());
+        window.focus(&field.read(cx).focus(), cx);
         self.baseline_name = Some(field);
         cx.notify();
     }
@@ -50,7 +50,7 @@ impl TicketsToolView {
     /// Cancel of the name field.
     pub fn cancel_baseline(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.baseline_name = None;
-        window.focus(&self.focus);
+        window.focus(&self.focus, cx);
         cx.notify();
     }
 

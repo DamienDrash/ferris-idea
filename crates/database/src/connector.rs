@@ -188,6 +188,8 @@ pub fn family_name(dialect: Dialect) -> &'static str {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Category {
+    /// Databases inside the process or in a file.
+    Embedded,
     /// Classic relational servers.
     Relational,
     /// Distributed SQL databases.
@@ -198,8 +200,6 @@ pub enum Category {
     Analytics,
     /// Time-series databases.
     TimeSeries,
-    /// Databases inside the process or in a file.
-    Embedded,
     /// Anything else.
     Other,
     /// Document stores (ADR-0022).
@@ -213,12 +213,12 @@ pub enum Category {
 impl Category {
     /// Every category in display order.
     pub const ALL: [Category; 10] = [
+        Category::Embedded,
         Category::Relational,
         Category::DistributedSql,
         Category::Cloud,
         Category::Analytics,
         Category::TimeSeries,
-        Category::Embedded,
         Category::Other,
         Category::Document,
         Category::KeyValue,
@@ -1782,8 +1782,10 @@ mod tests {
         let mut sorted = order.clone();
         sorted.sort();
         assert_eq!(order, sorted);
-        assert_eq!(all[0].1[0].id, "mariadb", "family systems first, by name");
-        assert!(all[0].1[..5].iter().all(|k| k.is_family_system()));
+        let files: Vec<&str> = all[0].1.iter().map(|k| k.id.as_str()).collect();
+        assert_eq!(files, ["duckdb", "sqlite"], "the databases in a file first");
+        assert_eq!(all[1].1[0].id, "mariadb", "family systems first, by name");
+        assert!(all[1].1[..5].iter().all(|k| k.is_family_system()));
         assert!(
             c.grouped("TIDB")
                 .iter()

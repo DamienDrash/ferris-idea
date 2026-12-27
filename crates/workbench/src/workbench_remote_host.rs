@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use super::{WorkbenchView, c};
 use crate::TerminalView;
 use crate::palette::Palette;
+use crate::semantics::{Annotated, AxAction, Effect, Reserved, Role, Semantics};
 
 /// A host function the views ask through the session (`SPEC-0318`): method and parameters in, the
 /// answer or the reason out. Never blocks typing: views call it on background threads.
@@ -95,7 +96,7 @@ pub(super) struct HostState {
 }
 
 /// A host terminal behind the terminal view's screen.
-struct HostPty(Arc<HostTerminal>);
+pub(super) struct HostPty(pub(super) Arc<HostTerminal>);
 
 impl PtyLink for HostPty {
     fn read(&self, wait: Duration) -> LinkRead {
@@ -197,8 +198,9 @@ impl WorkbenchView {
         cwd: &str,
         cx: &mut Context<Self>,
     ) -> Option<Entity<TerminalView>> {
-        // A `local://` window's shells run here as in a local window (SPEC-0317 v15.3 detail 6).
-        if !self.files_elsewhere() {
+        // A `local://` window's shells run here as in a local window (SPEC-0317 v15.3 detail 6),
+        // unless its project is shared (SPEC-0323 v29 behaviour 111).
+        if !self.files_elsewhere() && !self.starts_in_room() {
             return None;
         }
         let r = self.remote_project.as_mut()?;
@@ -225,6 +227,15 @@ impl WorkbenchView {
         let view = cx.new(|cx| TerminalView::linked(local, opener, note, cx));
         r.host.terms.push((view.downgrade(), slot));
         Some(view)
+    }
+
+    /// The host's id of the shell `view`, once the host has said it; `None` for a shell that does not
+    /// run on the host.
+    pub(super) fn own_terminal(&self, view: &Entity<TerminalView>) -> Option<Option<String>> {
+        let terms = &self.remote_project.as_ref()?.host.terms;
+        let (_, slot) = terms.iter().find(|(v, _)| *v == view.downgrade())?;
+        let term = slot.lock().ok()?.clone();
+        Some(term.and_then(|t| t.id()))
     }
 
     /// The terminal tabs' names as the header shows them: a host terminal's tab says
@@ -368,7 +379,7 @@ impl WorkbenchView {
         }
         let view = self.ensure_run_view(window, cx);
         let what = match &target {
-            RunTarget::Name(n) => n.clone(),
+            RunTarget::Name(n) | RunTarget::Planned { name: n, .. } => n.clone(),
             RunTarget::Context { doc, line } => format!("{doc}:{}", line + 1),
         };
         self.status = Some(format!("Starting {what} on {host}…"));
@@ -455,10 +466,7 @@ impl WorkbenchView {
         if !self.save_before_launch(cx) {
             return;
         }
-        let params = match &target {
-            RunTarget::Name(n) => json!({ "name": n }),
-            RunTarget::Context { doc, line } => json!({ "context": { "doc": doc, "line": line } }),
-        };
+        let params = target.params();
         self.status = Some(format!("Debugging on {host}…"));
         cx.notify();
         let plan_live = live.clone();
@@ -689,7 +697,7 @@ impl WorkbenchView {
 
     fn remote_trust_text(&self) -> String {
         let (host, folder) = self.remote_project().unwrap_or_default();
-        let name = folder.rsplit('/').find(|s| !s.is_empty()).unwrap_or("/");
+        let name = ferris_idea_remote::folder_name(&folder).unwrap_or("/");
         format!(
             "{name} on {host} is not trusted: nothing of it runs on the host — run configurations and Git hooks are skipped, language servers run in their safe configuration"
         )
@@ -716,6 +724,11 @@ impl WorkbenchView {
                 .border_b_1()
                 .border_color(c(p.separator))
                 .children(crate::hit_targets::mark("safe-mode-banner"))
+                .semantics(
+                    Semantics::new(Role::Status)
+                        .name(self.remote_trust_text())
+                        .test_id("safe-mode-banner"),
+                )
                 .child(div().text_color(c(p.accent)).child("⚠"))
                 .child(
                     div()
@@ -726,11 +739,18 @@ impl WorkbenchView {
                         .child(self.remote_trust_text()),
                 )
                 .child(
-                    crate::metrics::button("trust-project", "Trust Project…", false).on_click(
-                        cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+                    crate::metrics::button("trust-project", "Trust Project…", false)
+                        .semantics(
+                            Semantics::new(Role::Button)
+                                .name("Trust Project…")
+                                .test_id("trust-project")
+                                .action(AxAction::Click)
+                                .effects(&[Effect::Trust])
+                                .reserved(Reserved::Trust),
+                        )
+                        .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
                             this.remote_ask_trust(window, cx)
-                        }),
-                    ),
+                        })),
                 ),
         )
     }
@@ -1291,6 +1311,7 @@ impl WorkbenchView {
         cx: &mut Context<Self>,
     ) {
         let host = self.remote_host_label();
+        let steps = self.own_steps(cx);
         self.status = Some(format!("Renaming to {new_name} on {host}…"));
         cx.notify();
         let task = cx
@@ -1299,6 +1320,11 @@ impl WorkbenchView {
         cx.spawn(async move |this, cx| {
             let done = task.await;
             let _ = this.update(cx, |this, cx| {
+                if let Ok(v) = &done {
+                    let of = |key: &str| v[key].as_str().unwrap_or_default().to_owned();
+                    let name = format!("Rename {} to {}", of("old_name"), of("new_name"));
+                    this.room_change_made(v, name, &steps, cx);
+                }
                 this.status = Some(match done {
                     Ok(v) if v["files"].as_array().is_some_and(|f| !f.is_empty()) => {
                         let n = v["files"].as_array().map_or(0, Vec::len);
@@ -1342,6 +1368,7 @@ impl WorkbenchView {
     ) {
         self.status = Some(format!("{title}…"));
         cx.notify();
+        let steps = self.own_steps(cx);
         let task = cx.background_executor().spawn({
             let title = title.clone();
             async move { ask.apply_action(&range, &title, true) }
@@ -1349,6 +1376,9 @@ impl WorkbenchView {
         cx.spawn(async move |this, cx| {
             let done = task.await;
             let _ = this.update(cx, |this, cx| {
+                if let Ok(v) = &done {
+                    this.room_change_made(v, title.clone(), &steps, cx);
+                }
                 this.status = Some(match done {
                     Ok(_) => format!("{title}: done."),
                     Err(e) => format!("{title} failed: {e}"),

@@ -44,7 +44,7 @@ fn open(bench: &Bench, cx: &mut VisualTestContext, file: &Path) -> Entity<Editor
         b.focus_editor(window, cx);
     });
     cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
     bench.read_with(cx, |b, _| {
         b.active_editor_entity().expect("the file is open")
     })
@@ -78,7 +78,7 @@ fn click_line_number(
     modifiers: Modifiers,
     cx: &mut VisualTestContext,
 ) {
-    cx.update(|window, cx| window.draw(cx).clear());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
     let (bounds, below) = editor.read_with(cx, |e, _| {
         (
             e.painted_bounds(),

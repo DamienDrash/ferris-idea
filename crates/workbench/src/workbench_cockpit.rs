@@ -91,7 +91,7 @@ impl WorkbenchView {
         };
         self.cockpit.shown = true;
         self.compute_cockpit(false, cx);
-        window.focus(&tool.read(cx).focus());
+        window.focus(&tool.read(cx).focus(), cx);
         cx.notify();
     }
 
@@ -157,7 +157,7 @@ impl WorkbenchView {
                 .background_executor()
                 .spawn(async move { ferris_idea_vcs::agent_register::register(&query) })
                 .await;
-            let _ = tool.update(cx, |v, cx| v.set_register(answer, cx));
+            tool.update(cx, |v, cx| v.set_register(answer, cx));
         })
         .detach();
     }
@@ -187,12 +187,7 @@ impl WorkbenchView {
                     .background_executor()
                     .spawn(async move { compute(&request) })
                     .await;
-                if tool
-                    .update(cx, |v, cx| v.set_portfolio_row(generation, i, row, cx))
-                    .is_err()
-                {
-                    return;
-                }
+                tool.update(cx, |v, cx| v.set_portfolio_row(generation, i, row, cx));
             }
         })
         .detach();

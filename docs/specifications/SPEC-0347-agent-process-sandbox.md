@@ -1,6 +1,9 @@
 # SPEC-0347: Sandbox for agent processes on the desktop
 
-- **Version:** 3.11 · **Date:** 2026-12-16 (v3.11 2026-12-16: the owner's decision of 2026-12-16
+- **Version:** 3.13 · **Date:** 2026-12-24 (v3.13 2026-12-24: what stands for the sandbox on a self-hosted
+  server, behaviour 1a; v3.12 2026-12-23: the system's time zone data is
+  readable on macOS, behaviour 5; without it Claude Code ends at its first date, hand test 223;
+  v3.11 2026-12-16: the owner's decision of 2026-12-16
   „Sandbox Erweiterung ist okay“ (relayed by the coordinator, his answer to whether one connect-only
   path for M13.1 is fine) — `connect_socket`, the agent host's one socket, which a sandboxed
   process may connect to and nothing else: no bind, no file right, outside every root, set by the
@@ -96,6 +99,14 @@ applied. The policy can be shown and checked over MCP before any agent uses it.
    (network destinations it may reach). Everything else is denied. There is no field, setting,
    environment variable or argument that switches the sandbox off or widens it beyond the policy;
    a process that is to run without the sandbox is not started by this module at all. [GEN]
+1a. v3.13: **On a self-hosted server** an agent runs in a container of its own that the server starts (SPEC-0386 behaviours
+   67 to 67k), and that container stands for this sandbox. It is no loosening and nothing on the desktop can choose it: the sandbox
+   cannot be applied inside a workspace's container (measured there), and the agent is never started in one. Each protection of
+   behaviour 8a holds, by the engine and not by the program: P1 and P2, the project read-only, one writable worktree, a home and
+   temporary folder of its own and nothing else of the machine; P3, a network with its own gateway only, which lets
+   through the hosts of the definition with the refusals of behaviour 9; P4 and P5, namespaces for processes and IPC of its own,
+   with no other program and no socket in them; P6, no capability, `no_new_privs` and the engine's filter, with gVisor a
+   kernel of its own. Where a part cannot be made or checked, the agent is not started. [SPEC-0386, CLAUDE.md rule 12]
 2. Each root must be an absolute path that exists; it is resolved to its real path (symbolic links
    followed) and the rules are written for the real path. A root is refused when it is `/`, the
    user's home folder or a folder that contains the home folder, when its path or its real path has
@@ -112,7 +123,8 @@ applied. The policy can be shown and checked over MCP before any agent uses it.
 ### Fixed rights beside the policy
 5. Both platforms let the process read a fixed set of system locations that programs need to load
    and run, and nothing of the user's: on macOS `/usr`, `/bin`, `/sbin`, `/System`,
-   `/Library/Apple`, `/private/etc`, `/private/var/select`, the directory `/` itself (its entries,
+   `/Library/Apple`, `/private/etc`, `/private/var/select`, `/private/var/db/timezone` (v3.12: the
+   system's time zone data, to which links below `/usr/share` lead), the directory `/` itself (its entries,
    not below it), and the devices `/dev/null`, `/dev/zero`, `/dev/random`, `/dev/urandom`; on Linux
    `/usr`, `/bin`, `/sbin`, `/lib`, `/lib32`, `/lib64`, `/etc` and the same devices (those that
    exist). `/dev/null` may also be written. File metadata (`stat`) may be read everywhere on macOS,

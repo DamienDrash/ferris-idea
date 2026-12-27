@@ -1,6 +1,20 @@
 # SPEC-0363: AI Chat window — sessions, needs-you dock, queue and agent inbox
 
-- **Version:** 1.7 · **Date:** 2026-12-14 (v1.7: AK-43 — an item that cannot be used now stays
+- **Version:** 1.14 · **Date:** 2026-12-25 (v1.14, hand test 223: the session switcher, Find
+  Agents, the start card, Continue, Run once and Start in a confined terminal work with the
+  keyboard, and Tab goes the whole round while a request waits; behaviours 3, 13, 15, 29, 57, 69,
+  AK-50 to AK-54) · 2026-12-24 (v1.13, hand test 223: the message field wraps long
+  lines, grows and scrolls; behaviour 48a, AK-49) · 2026-12-24 (v1.12, hand test 223: +, ⋯ and the chat's Attach list
+  work with the keyboard; behaviours 3, 4, 69, AK-48) · 2026-12-24 (v1.11, hand test 223: the
+  Model control works with the keyboard as the Mode control does, also where the agent sets its model itself; behaviours 38, 39,
+  69, AK-47) · 2026-12-24 (v1.10, hand test 223: an agent's messages are drawn with
+  their Markdown and still bring nothing to press but links to files of the project; behaviour 43,
+  AK-46) · 2026-12-24 (v1.9, hand test 223: the lines that say how an agent was
+  started are one closed row "Start details", and the transcript's rows open and close with the
+  keyboard; behaviours 40, 69, AK-45) · 2026-12-23 (v1.8: a mode without questions is confirmed only when
+  the switch is possible, else its place says why not, and the sentence says what the mode really
+  does and where; the Mode control works with the keyboard; behaviours 36, 37, 69, AK-44) ·
+  2026-12-14 (v1.7: AK-43 — an item that cannot be used now stays
   enabled, so choosing it can open its fix; it shows the reason as its second line) · 2026-12-13 (v1.6: the AI Chat part of the AI settings redesign
   after hand test 223, approved by the project owner 2026-12-13 — one state word in the header and no switch
   in it, a panel in place of the composer while chat is not ready, the + menu with a second line
@@ -151,6 +165,17 @@ sessions and tickets is gathered in an agent inbox, without making the tool wind
    [BP-04, AP-09]
    **v1.6:** A Claude Agent session's ⋯ adds **Sign-in Token…** (macOS), which opens the Connect
    sheet of SPEC-0368 behaviour 39a.
+   **v1.12:** +, ⋯ and the chat's Attach button have the keys of the Mode control (behaviour 36):
+   Return, Space or ↓ opens the list with the focus on its first item, ↑, ↓, Tab and ⇧Tab move
+   and bring the item into view, Return or Space chooses, Escape closes and goes back to the
+   button. After a choice, by key or by click, the focus is in the message field or in what the
+   item opened; an item added while the list is open does not move it. A key a program sent
+   chooses no item that starts an agent. [GEN, CLAUDE.md rule 12]
+   **v1.14:** The Find agents dialog has the same keys for its Add buttons and Close, and keeps
+   Tab inside. No button has the focus when it opens or after an Add, so the Return that opened it
+   adds nothing; Escape and Close as before. Run once (SPEC-0348 behaviour 59) and Start in a
+   confined terminal have the same keys; in Run once the prompt has the focus first and is a stop
+   beside Cancel and Run, and Return in it still sends nothing. [GEN, CLAUDE.md rule 12]
 5. **Calm for chat-only use.** While no agent session exists, nothing of the agent machinery is
    drawn: no status line except while an answer streams, no mode control, no needs-you count, no
    banner; the + menu shows the chat item and, under Agents, only "Find agents on this
@@ -240,6 +265,10 @@ sessions and tickets is gathered in an agent inbox, without making the tool wind
     focus leaves. Configured but not started agents are not rows (they are in +). At 320 px the
     popup takes the window's width minus 8 px and the age moves to the row's second line.
     [Atlas, BP-03, AP-15, ARENA graft from Triage]
+    **v1.14:** Return, Space or ↓ on the switcher opens the list; ↑, ↓, Tab and ⇧Tab move in it,
+    a held Return chooses nothing, Escape goes back to the switcher. After a choice, by key or by
+    click, the focus is in what the session needs from the person (behaviour 21), in what the item
+    opened, or in the message field. [GEN]
 14. **Row actions.** The context menu of a row (right click, ⇧F10, menu key): Show, Rename…,
     Stop (while it runs), Dismiss error (Error only), Show agent log, Show terminal (Claude Code),
     Open ticket (with a ticket key), Close session…. Closing a running agent session asks first
@@ -247,7 +276,8 @@ sessions and tickets is gathered in an agent inbox, without making the tool wind
     either question names the number of queued messages that go with it (behaviour 53).
 15. **Earlier Claude Code sessions.** Enter on such a row asks "Continue this Claude Code session
     in a new terminal tab?" with Continue and Cancel, because Continue starts a program; Continue
-    is SPEC-0357 behaviour 25 unchanged.
+    is SPEC-0357 behaviour 25 unchanged. **v1.14:** the question has the keys of the Find agents
+    dialog (behaviour 3); Escape goes back to the switcher. [GEN]
 
 ### Needs you
 16. **Count.** The header shows the number of sessions that need the person (status with "Needs
@@ -357,6 +387,11 @@ sessions and tickets is gathered in an agent inbox, without making the tool wind
     "… click, or press Space twice." / "… click, or press Space and confirm with Touch ID.").
     Don't allow, Don't allow tell why, Copy command, Open in diff viewer and Stop can be pressed by
     the driver and agents. [SPEC-0349 behaviour 7, SPEC-0357 behaviour 9, rule 12, Triage]
+    **v1.14:** Add, Start in terminal (behaviour 57), Continue (behaviour 15), Run of a headless CLI
+    and Start in a confined terminal are pressed by the person's click or by the
+    person's Return or Space on the focused button, never by a held key or a key a program sent
+    (as behaviour 30 tells them apart). They answer no request of an agent, so the setting of
+    behaviour 30 is not about them. [GEN, CLAUDE.md rule 12]
 30. **Keyboard path for Allow and Sign in (Q1).** Settings › Tools › AI Assistant › "Approve with
     the keyboard" has three values:
     - **Pointer only** (default): Allow once and the sign-in methods are focusable and named, so
@@ -448,6 +483,10 @@ sessions and tickets is gathered in an agent inbox, without making the tool wind
     value. A session starts in the agent's safest mode (SPEC-0357 behaviour 30) and the transcript
     says once "Codex started in Asks before changes (Default)." Every later mode change, by
     anyone, is a transcript line naming who changed it. [BP-11, BP-12, AP-05, AP-11]
+    **v1.8:** With the keyboard: Return, Space or ↓ on the control opens the list with the focus on
+    the mode in force, ↑, ↓, Tab and ⇧Tab move, Return or Space chooses, Escape goes back one step
+    (from the confirmation to the list, from the list to the control). A click in the control or
+    its list leaves the focus in the composer. [GEN]
 37. **A mode without questions (Q3).** Choosing such a mode does not switch at once: the list
     shows inside itself "Codex will change files and run commands in ~/demo without asking you,
     until you switch back or this session ends." with **Switch to No questions**
@@ -456,6 +495,14 @@ sessions and tickets is gathered in an agent inbox, without making the tool wind
     in the safest mode again; no setting remembers it. The switch is written into the transcript,
     announced, and shown in the warning style in the status line ("Codex · no questions"). The MCP
     tool `agent_host_configure` refuses to switch a session to a mode without questions.
+    **v1.8: Possible first.** What Ferris IDEA knows to be impossible is not asked about: the list
+    shows the reason in place of the question, with **Close** and no Switch, and the mode stays
+    (SPEC-0368 behaviour 19a: a Claude Agent without the edit right). The question names what the
+    mode really does and the folder the session works in, which can be its own worktree: a mode
+    that only edits without asking ("Edits without asking") reads "Claude Agent will change files
+    in … without asking you, until you switch back or this session ends. It may still ask before it
+    runs a command." The keyboard reaches Cancel and Close; Switch stays pointer only. An open
+    list, question or reason closes when another session is shown. [hand test 223, GEN]
     **v1.4:** an agent the person gave the login keychain (`keychain = true`, SPEC-0348 v5.4
     behaviour 42) is warned of the same way, for as long as it is shown: "Antigravity · may read
     your login keychain" in the warning style in the status line, and "Antigravity may read your
@@ -468,6 +515,10 @@ sessions and tickets is gathered in an agent inbox, without making the tool wind
     new chats. For an agent that offers models, the same list with the agent's models; a choice is
     a transcript line. Models the agent marks unavailable are disabled with its reason. [BP-12,
     BP-13]
+    **v1.11:** An agent's Model control has the keys of the Mode control (behaviour 36): Return,
+    Space or ↓ opens the list with the focus on the model in force, ↑, ↓, Tab and ⇧Tab move, Return
+    or Space chooses, Escape closes; the focus is then on the control. A click leaves the focus in
+    the composer. [GEN]
 39. **Model chosen by the agent.** For an agent that offers no model list, the control reads
     "Model: set by Codex ⓘ" and opens an explanation: the agent does not offer a model choice to
     Ferris IDEA; it uses the model from its own settings (with the path when the agent is known,
@@ -475,6 +526,9 @@ sessions and tickets is gathered in an agent inbox, without making the tool wind
     settings** and **Copy path**; a change there applies to the next session. For agents not known
     by name the text has no path. This replaces the row and Why? of SPEC-0357 behaviour 32 with the
     same content. [SPEC-0357 behaviour 32, hand test 220 finding c]
+    **v1.11:** With the keyboard: Return or Space on the control opens the explanation and closes
+    it, ↓ opens it too and goes to its first button; ↑, ↓, Tab and ⇧Tab move between the control and
+    the buttons, Return or Space presses one, Escape closes the explanation. [GEN]
 
 ### The transcript
 40. **Turn structure.** The transcript is a feed of entries, oldest first: the person's prompt
@@ -484,6 +538,11 @@ sessions and tickets is gathered in an agent inbox, without making the tool wind
     actions of SPEC-0138 behaviours 7, 8 and 12 (Markdown, code blocks, Copy, Regenerate, variants).
     Mode, model, sign-in and decision lines are one muted line each. The transcript is a list with
     variable row heights whose drawing cost does not grow with its length. [BP-21, BP-24]
+    **v1.9:** The host's lines that say how the agent was started — program, folder, sandbox and
+    names of the environment, worktree, vault entries by name, the shared configuration, "session
+    open" — are one row "Start details", closed at first, in the place of the first of them. Open
+    it shows them all as they were. A refusal, a failed sign-in, a mode or model that was not
+    changed and every later line stay lines of their own, never in this row. [GEN, hand test 223]
 41. **Tool rows.** A tool call is one row with an icon by its ACP kind and a label in our words,
     never the protocol's name: "Read src/parser.rs", "Searched "parse_list" · 4 matches", "Edited
     src/parser.rs +6 −2", "Ran cargo test -p parser", "Fetched docs.rs/…", "Deleted …", "Moved …".
@@ -507,7 +566,17 @@ sessions and tickets is gathered in an agent inbox, without making the tool wind
     inside the project (after `..` and symbolic links are resolved) is a link with its label that
     opens the file in the editor on click; any other address is plain text "label (address)",
     not clickable — web addresses stay unclickable, files outside the project never open. Other
-    Markdown stays plain text. [rule 12, SPEC-0357 behaviour 29, SPEC-0138 v8.1]
+    Markdown stays plain text. [rule 12, SPEC-0357 behaviour 29, SPEC-0138 v8.1] **v1.10:** An
+    agent's **messages** are drawn with their Markdown: headings, bold, italic, inline code, lists,
+    quotes, rules, tables and fenced code in the editors' font and colours; a line break of the
+    agent stays one. Thoughts, tool rows, commands, reasons, descriptions, errors and log lines stay
+    plain. The text is untrusted, so the formatting brings nothing to press and nothing from
+    outside: the rule for links above holds inside it, a picture is its words and address and is
+    never loaded, HTML is shown as written, and a code block has no Insert, Replace, Run or Apply;
+    its long lines wrap. Secrets are masked before the Markdown is read and again in the words that
+    result, so marks cannot split one. Show full text shows the message formatted too; only one
+    with JSON outside a code block is laid out as data, in the editors' font. [GEN, rule 12, hand
+    test 223]
 44. **Following.** The transcript follows the newest entry only while the person is at its bottom.
     Scrolling up stops following and shows a small **Newest ↓** button above the dock; opening a
     Details or a full text also pauses following until every opened text is closed or the person
@@ -541,6 +610,16 @@ sessions and tickets is gathered in an agent inbox, without making the tool wind
     banner "Proposed by codex-1 — decide in AI Chat" with **Back to the request** (shows the
     session with focus on its dock); the decision is never offered in the diff viewer. Turn diffs
     carry "Changed by codex-1 in turn 3". [Atlas, AP-09]
+
+### The message field
+48a. **Wrapping (v1.13).** A line wider than the field goes on in the next row, broken after a space
+    where the row has one, else between two characters; nothing is written into the text. The field
+    is as high as its rows, up to 8, and scrolls beyond that, by wheel and so that the caret is in
+    view after every key, click and paste and after a change of the window's width. ↑ and ↓ go by
+    rows and keep their column, with ⇧ they select. A click sets the caret in the row clicked,
+    past its end at the row's last place. Return sends the whole text; ⇧Return breaks the line at
+    the caret; pasted lines stay lines and send nothing. The same field serves chats and agent
+    sessions. [GEN]
 
 ### The prompt queue (Q5)
 49. **Queueing.** While the shown session's answerer is busy (Working, No sign of life, or a chat
@@ -615,6 +694,8 @@ sessions and tickets is gathered in an agent inbox, without making the tool wind
     marker), Plans only (Plan)), **Model** (empty = Claude Code's default; SPEC-0357 behaviour 14's
     characters only) and **Start in terminal**. Start is SPEC-0357 behaviour 14 unchanged. [Atlas
     S12]
+    **v1.14:** Tab goes to Mode, Model and Start; Return or Space on Mode takes the next mode, on
+    Start it starts (behaviour 29). [GEN]
 58. **In the window.** A Claude Code session is a row of the switcher like any other and shows
     what the window knows: prompts, the reported mode (read-only in the toolbar, warning style when
     it differs from the one asked for, SPEC-0357 behaviour 17), notifications, turn ends with the
@@ -727,6 +808,20 @@ sessions and tickets is gathered in an agent inbox, without making the tool wind
     Newest ↓ → the dock (heading, then Details, Copy command, Open in diff viewer, Don't allow tell
     why, Don't allow, Allow once — the last a Tab stop in every setting, behaviour 30) → Stop → the
     queue (one stop; ↑/↓ between items) → the composer's chips → + → field → Mode → Model → Send.
+    **v1.8:** With nothing waiting, Tab and ⇧Tab go between the field and Mode; while a request
+    waits they go between the field and the request's buttons, and Mode follows once it is answered.
+    **v1.9:** ⇧Tab from the field goes to the transcript's newest row that opens (Start details, a
+    thought, Show full text): ↑/↓ and Home/End go between such rows and bring them into view,
+    Return or Space opens or closes the row, Tab goes back to the field and ⇧Tab on to Mode.
+    **v1.11:** Model is the stop after Mode: Tab goes field → Mode → Model → field, ⇧Tab the other
+    way; a control the session does not have is left out.
+    **v1.12:** The round goes on to the header: field → Mode → Model → + → ⋯ → the transcript's
+    newest row that opens → field, in a chat field → + → ⋯ → Attach → field; ⇧Tab the other way.
+    Where no field is drawn the window itself is the first stop.
+    **v1.14:** The switcher is the stop before +; on the start card its controls stand in the place
+    of Mode and Model. While a request waits the round is the same, with the request's buttons in
+    the place of the transcript's rows: field → Mode → Model → switcher → + → ⋯ → the request's
+    buttons → field. This replaces v1.8.
     The field is the default focus when the window is shown by its action. Every focusable element
     draws the IDE's focus ring. [BP-22, S14 of the entries]
 70. **Not colour only.** Every status is told by icon shape and word; colour only supports it.
@@ -1056,8 +1151,46 @@ sessions and tickets is gathered in an agent inbox, without making the tool wind
   value, and choosing it opens the named fix; the menu ends with AI
   Settings… and has no "Sign-in Token" item (window test
   `ai_window::plus_menu_reasons_open_their_fix`).
+- **AK-44** v1.8 (macOS): with the keyboard alone the Mode control is reached from the composer, its
+  list opened, moved in and left; a mode without questions shows its question, no key presses
+  Switch, and a mode that asks is switched to; a switch known to be impossible shows its reason and
+  no Switch (behaviours 36, 37, 69).
 - **AK-38** Hand test 220 repeated with the Project Owner on the release that carries this spec's
   last PR: the window is understandable, every finding of hand test 220 is resolved (hand test 220).
+- **AK-45 (v1.9)** After an agent's start the transcript shows one closed row "Start details" and
+  no line of the start; it opens and closes with the mouse alone and with the keyboard alone, as
+  do a thought and a shortened text; a refusal stays visible (behaviours 40, 69).
+- **AK-46 (v1.10)** An agent's message with a heading, bold text, a list and a fenced block is drawn
+  without its marks, shortened and in full; a web link in it is no link, a code block has no button,
+  a secret split by marks is masked (behaviour 43).
+- **AK-47 (v1.11)** With the keyboard alone the Model control is reached from the composer through
+  Mode, its list opened, moved in, left without a choice and used to change the model; the
+  explanation of an agent that sets its model itself opens, its buttons are reached and it closes;
+  the same with the mouse alone (behaviours 38, 39, 69).
+- **AK-48 (v1.12)** With the keyboard alone + is reached from the message field, its list opened,
+  moved in and left, an agent started from it and the message typed without a click; the session is
+  closed from ⋯; in the chat Attach is reached, its list opened and an item chosen; Return in an
+  open list never sends the question; a program's Return starts no agent; the same with the mouse
+  alone (behaviours 3, 4, 69).
+- **AK-49 (v1.13)** A long line is drawn in several rows in a wide and in more rows in a narrow
+  window; the field grows to 8 rows and then scrolls with the caret in view; ↑ and ↓ go by rows; a
+  click reaches a lower row; ⇧Return and a paste of several lines keep the lines and send nothing;
+  Return sends the text unchanged (behaviour 48a).
+- **AK-50 (v1.14)** With the keyboard alone the switcher is reached from the message field, its list
+  opened, left, filtered and used to show another session, whose message is typed without a click;
+  its New agent session goes on in +; the same with the mouse alone (behaviours 13, 69).
+- **AK-51 (v1.14)** With the keyboard alone Find Agents is opened, a program added and the dialog
+  closed; the Return that opened it, a held one and one a program sent add nothing; the same with
+  the mouse alone (behaviours 3, 29).
+- **AK-52 (v1.14)** With the keyboard alone the start card's mode and model are set and Claude Code
+  is started; a held Return and one a program sent start nothing; the same with the mouse alone
+  (behaviours 29, 57).
+- **AK-53 (v1.14)** While a request waits, Tab goes from the message field through Model, the
+  switcher, + and ⋯ to the request's buttons and back; nothing on the way answers the request
+  (behaviours 30, 69).
+- **AK-54 (v1.14)** With the keyboard alone an earlier Claude Code session is continued, a headless
+  CLI run once and a confined terminal started, and each of the three dialogs is cancelled; a held
+  Return and one a program sent start nothing; the same with the mouse alone (behaviours 3, 15, 29).
 
 ## Out of scope
 - Chat sessions and queues kept across a restart; searching across sessions.

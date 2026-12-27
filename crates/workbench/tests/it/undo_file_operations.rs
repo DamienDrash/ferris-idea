@@ -96,7 +96,7 @@ fn select(bench: &Bench, cx: &mut VisualTestContext, path: &str) {
 
 /// Presses a chord as the macOS application does: the window's key dispatch first; a chord
 /// nothing there took goes to the menu bar, whose key equivalent carries out `action`.
-fn chord(bench: &Bench, cx: &mut VisualTestContext, keystroke: &str, action: &str) {
+fn chord(bench: &Bench, cx: &mut VisualTestContext, keystroke: &'static str, action: &str) {
     let key = gpui::Keystroke::parse(keystroke).unwrap();
     let taken = cx.update(|window, cx| window.dispatch_keystroke(key, cx));
     cx.run_until_parked();
@@ -491,4 +491,64 @@ fn the_agent_tool_takes_a_step_back_without_a_question(cx: &mut TestAppContext) 
             .contains("unknown action")
     );
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// `SPEC-0275` AK-53 (v28, behaviour 38): the keys alone, without a menu bar that takes them, as
+/// on Linux and Windows. The last file is deleted in the tree with no editor open, ⌘Z asks and
+/// brings it back, ⇧⌘Z asks and deletes it again; typed text is not undone from the tree.
+#[gpui::test]
+fn the_keys_undo_and_redo_in_the_tree_without_a_menu_bar(cx: &mut TestAppContext) {
+    use crate::undo_redo::{done, until, window_of};
+    for in_process in [false, true] {
+        let root = crate::undo_redo::workspace(
+            &format!("tree-keys-{in_process}"),
+            &[("only.txt", "one\n")],
+        );
+        cx.update(|cx| cx.set_global(ferris_idea_workbench::dialogs::DrawnConfirmations));
+        let (bench, cx) = window_of(&root, in_process, cx);
+        let file = root.join("only.txt");
+        until(cx, "the tree lists the file", |cx| {
+            bench.update(cx, |b, cx| {
+                b.project_tree_call(&serde_json::json!({"action": "select", "path": file}), cx)
+                    .is_ok()
+            })
+        });
+        focus_tree(&bench, cx);
+        key(cx, "delete");
+        key(cx, "enter");
+        assert!(!file.exists(), "deleted by keyboard");
+        assert!(tabs(&bench, cx).is_empty(), "no editor is open");
+
+        key(cx, "cmd-z");
+        let (message, _, _) = question(&bench, cx).expect("the key asks as the menu does");
+        assert!(message.starts_with("Undo Delete"), "{message}");
+        key(cx, "escape");
+        assert!(!file.exists(), "Cancel changes nothing");
+        key(cx, "cmd-z");
+        key(cx, "enter");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "one\n");
+
+        key(cx, "cmd-shift-z");
+        let (message, _, _) = question(&bench, cx).expect("Redo asks too");
+        assert!(message.starts_with("Redo Delete"), "{message}");
+        key(cx, "enter");
+        assert!(!file.exists(), "deleted again");
+        key(cx, "cmd-shift-z");
+        assert_eq!(question(&bench, cx), None);
+        assert_eq!(status(&bench, cx), "Nothing to redo in the project tree");
+        key(cx, "cmd-z");
+        key(cx, "enter");
+        assert!(file.is_file());
+
+        // Typed text is the editor's: the key in the tree asks about the file's step or says
+        // that there is none, and the text stays.
+        let editor = crate::undo_redo::open(&bench, cx, &file);
+        cx.simulate_input("zz");
+        cx.run_until_parked();
+        focus_tree(&bench, cx);
+        key(cx, "cmd-z");
+        assert_eq!(status(&bench, cx), "Nothing to undo in the project tree");
+        assert_eq!(crate::undo_redo::text(&editor, cx), "zzone\n");
+        done(&root);
+    }
 }

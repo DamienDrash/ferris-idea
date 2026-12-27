@@ -269,9 +269,7 @@ pub fn fallback_path(path: Option<&OsStr>, dirs: &[PathBuf]) -> Option<(OsString
 
 /// `program` in the folders of the search path `path`.
 pub fn find_in(path: &OsStr, program: &str) -> Option<PathBuf> {
-    std::env::split_paths(path)
-        .map(|d| d.join(program))
-        .find(|p| p.is_file())
+    crate::program_path::find_in(path, program)
 }
 
 /// Decides and, when needed, asks the login shell (behaviours 2–8). Changes nothing: the caller

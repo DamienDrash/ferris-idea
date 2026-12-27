@@ -254,7 +254,7 @@ impl TicketsToolView {
                     .effects(&[Effect::None]),
             )
             .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
-                window.focus(&this.focus);
+                window.focus(&this.focus, cx);
                 click(this, window, cx);
             }))
             .into_any_element()
@@ -424,7 +424,7 @@ impl TicketsToolView {
             f.update(cx, |f, cx| f.set_text(&t, cx));
             f
         });
-        window.focus(&fields[0].read(cx).focus());
+        window.focus(&fields[0].read(cx).focus(), cx);
         self.iter_form = None;
         self.form = Some(Form {
             id,
@@ -533,7 +533,7 @@ impl TicketsToolView {
     pub fn cancel_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.form = None;
         self.note = None;
-        window.focus(&self.focus);
+        window.focus(&self.focus, cx);
         cx.notify();
     }
 
@@ -683,7 +683,7 @@ impl TicketsToolView {
         if self.todo_add.read(cx).focus().is_focused(window) {
             match k.key.as_str() {
                 "enter" => self.add_todo(cx),
-                "escape" => window.focus(&self.focus),
+                "escape" => window.focus(&self.focus, cx),
                 _ => return,
             }
             cx.stop_propagation();
@@ -692,7 +692,7 @@ impl TicketsToolView {
         if self.comment.read(cx).focus().is_focused(window) {
             match k.key.as_str() {
                 "enter" if !k.modifiers.shift && !k.modifiers.alt => self.send_comment(cx),
-                "escape" => window.focus(&self.focus),
+                "escape" => window.focus(&self.focus, cx),
                 _ => return,
             }
             cx.stop_propagation();
@@ -762,7 +762,7 @@ impl TicketsToolView {
                     .effects(&[Effect::None]),
             )
             .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
-                window.focus(&this.focus);
+                window.focus(&this.focus, cx);
                 if name == REFRESH.name {
                     cx.emit(TicketsEvent::Refresh);
                 } else if let Some(at) = VIEWS.iter().position(|v| v.name == name) {
@@ -1303,7 +1303,7 @@ impl TicketsToolView {
                                 cx.new(|_| crate::remote_view::DragGhost(d.title.clone()))
                             })
                             .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
-                                window.focus(&this.focus);
+                                window.focus(&this.focus, cx);
                                 this.drag_from = None;
                                 this.model.select_id(id.clone());
                                 cx.notify();
@@ -1413,14 +1413,14 @@ impl Render for TicketsToolView {
                                     .effects(&[Effect::None]),
                             )
                             .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
-                                window.focus(&this.focus);
+                                window.focus(&this.focus, cx);
                                 this.select(i, cx);
                             }))
                     })
                     .collect::<Vec<_>>()
             }),
         )
-        .track_scroll(self.scroll.clone())
+        .track_scroll(&self.scroll)
         .px_1()
         .size_full();
         let show_closed = self.model.show_closed();

@@ -250,7 +250,7 @@ fn lines_go_around_boxes_and_editor_exports(cx: &mut TestAppContext) {
     assert_eq!(breaches(&moved), Vec::<String>::new());
 
     // ⌥E, down to yEd GraphML, Enter; then draw.io.
-    cx.update(|window, cx| window.focus(&er.read(cx).focus()));
+    cx.update(|window, cx| window.focus(&er.read(cx).focus(), cx));
     let clipboard = |cx: &mut VisualTestContext| cx.read_from_clipboard().and_then(|i| i.text());
     for (downs, label, file, expected) in [
         (

@@ -58,8 +58,8 @@ folder, SPEC-0270), `FERRIS_IDEA_PLUGINS` (plugin folder, SPEC-0104) and `FERRIS
 | Command | Why | Source |
 |---|---|---|
 | `ferris-idea drive [--project <folder>] [--json] <verb> …` and UI scripts (`kind = "ui-script"`) | the UI driver is Experimental; exit codes 0, 1, 2, 3 as specified | [SPEC-0319](specifications/SPEC-0319-ui-driver.md) behavior 30 |
-| `ferris-idea serve …` (`--stdio`, `--attach`, `--pair`, `--devices`, `--revoke`, `--rights`, `--device-log`, `--access-off`, `--wss…`) | remote projects are Experimental, paired devices In progress | SPEC-0317, SPEC-0321, SPEC-0324, [ADR-0026](adr/0026-session-protocol-window-and-serve.md) |
-| `ferris-idea device pair \| hosts \| forget \| add-path \| call …` | paired devices, In progress | SPEC-0321 |
+| `ferris-idea serve …` (`--stdio`, `--attach`, `--pair`, `--devices`, `--revoke`, `--rights`, `--device-log`, `--access-off`, `--wss…`) | remote projects are Experimental, paired devices Experimental | SPEC-0317, SPEC-0321, SPEC-0324, [ADR-0026](adr/0026-session-protocol-window-and-serve.md) |
+| `ferris-idea device pair \| hosts \| forget \| add-path \| call …` | paired devices, Experimental | SPEC-0321 |
 | `ferris-idea <domain> <verb> …`, `ferris-idea capabilities` | generated from the capability registry; ids follow the rule above, output and options may still change | SPEC-0361 |
 | `ferris-idea-serve`, the headless backend binary | started by the window on a host; it is the window's own build | SPEC-0321 behavior 1 |
 

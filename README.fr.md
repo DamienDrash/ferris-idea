@@ -1,4 +1,4 @@
-<!-- translation-of: README.md blob: 3440adce0c0da78e1889b80e4700287804bcf0b7 review: needed -->
+<!-- translation-of: README.md blob: 4b5f219895d7a0a3adf5aa9b2fc7d6f22a07a06f review: needed -->
 <!-- Ce fichier est une traduction française de README.md. En cas de divergence, la version anglaise fait foi. -->
 <p align="center">
   <picture>
@@ -104,7 +104,7 @@ brew install --cask damiendrash/tap/ferris-idea
 | Linux, x86_64 et aarch64 | AppImage, paquet Debian ou archive dans la [dernière version publiée](https://github.com/DamienDrash/ferris-idea/releases/latest) ; non signés ; la fenêtre n'est pas vérifiée sur un vrai bureau Linux |
 | Windows 11, x64 | un ZIP non signé, [une préversion](https://damiendrash.github.io/ferris-idea/start/windows-preview/) (en anglais) sans programme d'installation |
 | Conteneur, sans fenêtre | `docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea` démarre le serveur MCP pour le dossier |
-| Téléphone et tablette | des applications qui se connectent à votre ordinateur, [En cours](https://damiendrash.github.io/ferris-idea/guides/remote/phone-and-tablet/) (en anglais) |
+| Téléphone et tablette | des applications qui se connectent à votre ordinateur, [Expérimental](https://damiendrash.github.io/ferris-idea/guides/remote/phone-and-tablet/) (en anglais) |
 
 Les commandes pour chaque système et la façon de vérifier un téléchargement :
 [Installer Ferris IDEA](https://damiendrash.github.io/ferris-idea/fr/start/install/). Suivez ensuite
@@ -132,9 +132,13 @@ modifications : [CHANGELOG.md](CHANGELOG.md) (en anglais).
 ## État
 
 **Fonctionne** (Works) signifie implémenté, testé et utilisable aujourd'hui, sans être peaufiné.
-**Expérimental** (Experimental) signifie implémenté, mais incomplet ou instable. **En cours** (In progress) signifie que des éléments existent : ne comptez pas encore dessus. C'est aujourd'hui le cas de la
-fenêtre sous Linux, du serveur auto-hébergé, des salles de projet et des applications pour téléphone et
-tablette.
+**Expérimental** (Experimental) signifie implémenté, mais incomplet ou instable. **En cours** (In progress) signifie que des éléments existent : ne comptez pas encore dessus.
+
+La fenêtre sous Linux, le serveur auto-hébergé, les salles de projet et les applications pour téléphone et tablette
+sont au stade **Expérimental** (Experimental). Ne comptez pas encore dessus lorsque vos données ou votre sécurité en
+dépendent : la fenêtre sous Linux n'a été vue que sur des écrans virtuels et dans des machines virtuelles, le serveur
+n'a fait l'objet d'aucun audit de sécurité indépendant, et les fichiers publiés des applications n'ont pas été installés
+sur un appareil réel.
 
 Seules certaines parties de la fenêtre sont décrites aux lecteurs d'écran. Ce qui a été ajouté depuis la
 version 1.6 n'a pas encore été comparé côte à côte. Toutes les lacunes connues :

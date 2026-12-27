@@ -94,7 +94,7 @@ brew install --cask damiendrash/tap/ferris-idea
 | Linux, x86_64 and aarch64 | AppImage, Debian package or archive on the [latest release](https://github.com/DamienDrash/ferris-idea/releases/latest); unsigned; the window is not verified on a real Linux desktop |
 | Windows 11, x64 | an unsigned ZIP, [a preview](https://damiendrash.github.io/ferris-idea/start/windows-preview/) without an installer |
 | Container, no window | `docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea` starts the MCP server for the folder |
-| Phone and tablet | apps that connect to your computer, [In progress](https://damiendrash.github.io/ferris-idea/guides/remote/phone-and-tablet/) |
+| Phone and tablet | apps that connect to your computer, [Experimental](https://damiendrash.github.io/ferris-idea/guides/remote/phone-and-tablet/) |
 
 Commands for each system, and how to check a download:
 [Install Ferris IDEA](https://damiendrash.github.io/ferris-idea/start/install/). Then take
@@ -120,8 +120,12 @@ In plain words: [What's new](https://damiendrash.github.io/ferris-idea/whats-new
 ## Status
 
 **Works** means implemented, tested and usable today, not polished. **Experimental** means implemented,
-but incomplete or unstable. **In progress** means that parts exist: do not rely on them yet. Today that is
-the window on Linux, the self-hosted server, project rooms, and the phone and tablet apps.
+but incomplete or unstable. **In progress** means that parts exist: do not rely on them yet.
+
+The window on Linux, the self-hosted server, project rooms, and the phone and tablet apps are
+**Experimental**. Do not rely on them yet where your data or your security depends on them: the Linux window
+was seen only on virtual displays and in virtual machines, the server has had no independent security
+review, and the release files of the apps were not installed on a real device.
 
 Only parts of the window are described to screen readers. What was added since version 1.6 was not
 compared side by side yet. Every known gap:

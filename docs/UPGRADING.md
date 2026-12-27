@@ -46,7 +46,7 @@ shared by both versions. How to install both programs side by side: *open*.
 
 ## Self-hosted server
 
-The self-hosted server is In progress. These steps are the plan, not tested instructions.
+The self-hosted server is Experimental. These steps are the plan, not tested instructions.
 
 1. Tell the people who use the server, and stop it.
 2. Back up these parts together, while the server is stopped:

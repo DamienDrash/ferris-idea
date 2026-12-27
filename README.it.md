@@ -1,4 +1,4 @@
-<!-- translation-of: README.md blob: 3440adce0c0da78e1889b80e4700287804bcf0b7 review: needed -->
+<!-- translation-of: README.md blob: 4b5f219895d7a0a3adf5aa9b2fc7d6f22a07a06f review: needed -->
 <!-- Questo file è una traduzione italiana di README.md. In caso di divergenza fa fede la versione inglese. -->
 <p align="center">
   <picture>
@@ -104,7 +104,7 @@ brew install --cask damiendrash/tap/ferris-idea
 | Linux, x86_64 e aarch64 | AppImage, pacchetto Debian o archivio nell'[ultima versione pubblicata](https://github.com/DamienDrash/ferris-idea/releases/latest); non firmati; la finestra non è verificata su un vero desktop Linux |
 | Windows 11, x64 | uno ZIP non firmato, [un'anteprima](https://damiendrash.github.io/ferris-idea/start/windows-preview/) (in inglese) senza programma di installazione |
 | Contenitore, senza finestra | `docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea` avvia il server MCP per la cartella |
-| Telefono e tablet | app che si collegano al tuo computer, [In corso](https://damiendrash.github.io/ferris-idea/guides/remote/phone-and-tablet/) (in inglese) |
+| Telefono e tablet | app che si collegano al tuo computer, [Sperimentale](https://damiendrash.github.io/ferris-idea/guides/remote/phone-and-tablet/) (in inglese) |
 
 I comandi per ogni sistema e come verificare un download:
 [Installare Ferris IDEA](https://damiendrash.github.io/ferris-idea/it/start/install/). Poi segui
@@ -131,8 +131,12 @@ le modifiche: [CHANGELOG.md](CHANGELOG.md) (in inglese).
 ## Stato
 
 **Funziona** (Works) significa implementato, testato e utilizzabile oggi, non rifinito. **Sperimentale** (Experimental) significa implementato, ma incompleto o instabile. **In corso** (In progress) significa che
-ne esistono delle parti: non farci ancora affidamento. Oggi è il caso della finestra su Linux, del server
-self-hosted, delle stanze di progetto e delle app per telefono e tablet.
+ne esistono delle parti: non farci ancora affidamento.
+
+La finestra su Linux, il server self-hosted, le stanze di progetto e le app per telefono e tablet sono a livello
+**Sperimentale** (Experimental). Non farci ancora affidamento quando ne dipendono i tuoi dati o la tua sicurezza: la
+finestra su Linux è stata vista solo su schermi virtuali e in macchine virtuali, il server non ha avuto alcuna revisione
+di sicurezza indipendente e i file di rilascio delle app non sono stati installati su un dispositivo reale.
 
 Solo alcune parti della finestra sono descritte ai lettori di schermo. Quanto è stato aggiunto dalla
 versione 1.6 non è ancora stato confrontato fianco a fianco. Tutte le lacune note:

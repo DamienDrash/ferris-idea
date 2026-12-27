@@ -40,11 +40,11 @@ Installing a download and trusting its window are two questions, so they have tw
 |---|---|---|
 | macOS on Apple Silicon | <Status is="works" /> signed and notarized | <Status is="works" /> for the two workflows; checked on one Mac with macOS 27 |
 | macOS on Intel | <Status is="planned" /> | — |
-| Linux x86_64 and aarch64 | <Status is="works" /> unsigned, with checksums and build provenance | <Status is="in-progress" /> not checked on a real desktop |
+| Linux x86_64 and aarch64 | <Status is="works" /> unsigned, with checksums and build provenance | <Status is="experimental" /> not checked on a real desktop; seen only on virtual displays and in virtual machines |
 | Windows 11 on x64 | <Status is="experimental" /> unsigned ZIP | <Status is="experimental" /> a preview |
 | Container, Linux x86_64 and aarch64 | <Status is="works" /> | no window; MCP server only |
-| Android 9 or later, arm64 | <Status is="experimental" /> signed with the project's key | <Status is="in-progress" /> run on an emulator only |
-| iPhone and iPad, iOS 17 or later | <Status is="experimental" /> unsigned | <Status is="in-progress" /> run in the simulator only |
+| Android 9 or later, arm64 | <Status is="experimental" /> signed with the project's key | <Status is="experimental" /> run on an emulator only |
+| iPhone and iPad, iOS 17 or later | <Status is="experimental" /> unsigned | <Status is="experimental" /> development builds ran on one real iPhone |
 
 Ferris IDEA does not look for updates. Homebrew and AppImageUpdate can update it from outside. How to
 get each download: [Install](/start/install/).
@@ -88,8 +88,11 @@ is shown until the window appears.
 
 ### Phones and tablets
 
-- Neither app has been run on a real device by the project. Scanning the pairing code was not tried
-  with a camera.
+- The Android app has run on an emulator only.
+- Development builds of the iPhone app ran on one real iPhone in December 2026: a project on the phone
+  with typing, saving and a SQLite query (16 December), and pairing by camera over Wi-Fi and work on a
+  paired project (22 and 23 December).
+- The files of a release have not been installed on a real device.
 - Neither app is in a store. An iPhone installs the file only after you sign it with your own Apple
   account.
 - The iPhone app is not offered in France; [Install](/start/install/#iphone) says why.
@@ -171,10 +174,11 @@ What rights and the sandbox do not cover has its own place:
 | Feature | Status | Limits |
 |---|---|---|
 | Files on an SSH host, projects over SSH | <Status is="experimental" /> | keep the window and the host at the same version: an older host is refused; missing are Replace in Files, the merge view, changelists, commit message history, bookmarks, TODO and scratch files |
-| Debugging on the host, Windows, WSL, containers and pods as hosts, paired devices | <Status is="in-progress" /> | no proof in the window yet |
+| Debugging on the host, Windows, WSL, containers and pods as hosts, a window as the guest of a paired host | <Status is="in-progress" /> | no proof in the window yet |
+| Paired devices, as the phone apps use them | <Status is="experimental" /> | tried by hand with one iPhone, and from a terminal with a virtual machine as the second computer |
 | Your own relay for devices that cannot reach each other | <Status is="in-progress" /> | a separate program; none of the downloads contains it, you build it from source |
-| Project rooms | <Status is="in-progress" /> | the window parts are not hand-tested |
-| Self-hosted server and its web page | <Status is="in-progress" /> | read-only until you raise `organisation.max_role`; no debugger; no Git actions outside a terminal |
+| Project rooms | <Status is="experimental" /> | the window parts are not hand-tested |
+| Self-hosted server and its web page | <Status is="experimental" /> | read-only until you raise `organisation.max_role`; no debugger; no Git actions outside a terminal; no independent security review |
 
 ### Settings, plugins and language
 

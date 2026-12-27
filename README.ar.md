@@ -1,4 +1,4 @@
-<!-- translation-of: README.md blob: 4b5f219895d7a0a3adf5aa9b2fc7d6f22a07a06f review: needed -->
+<!-- translation-of: README.md blob: 27849bb81d2ffb10eed24629e7b4093e7e603ec7 review: needed -->
 <!-- هذا الملف ترجمة عربية لملف README.md. حيث يختلف النصان، يُعتمد النص الإنجليزي. يسجّل السطر السابق النسخة الإنجليزية التي تُرجمت (معرّف Git blob). -->
 <p align="center">
   <picture>
@@ -111,7 +111,7 @@ brew install --cask damiendrash/tap/ferris-idea
 | Linux، ‏x86_64 وaarch64 | AppImage أو حزمة Debian أو أرشيف في [أحدث إصدار](https://github.com/DamienDrash/ferris-idea/releases/latest)؛ غير موقّعة؛ النافذة غير متحقَّق منها على سطح مكتب Linux حقيقي |
 | Windows 11، ‏x64 | ملف ZIP غير موقّع، [نسخة معاينة](https://damiendrash.github.io/ferris-idea/start/windows-preview/) (بالإنجليزية) بلا مثبّت |
 | حاوية، دون نافذة | الأمر `docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea` يشغّل خادم MCP للمجلد |
-| الهاتف والجهاز اللوحي | تطبيقات تتصل بحاسوبك، [تجريبي](https://damiendrash.github.io/ferris-idea/guides/remote/phone-and-tablet/) (بالإنجليزية) |
+| الهاتف والجهاز اللوحي | تطبيقات تتصل بحاسوبك، [تجريبي](https://damiendrash.github.io/ferris-idea/guides/remote/phone-and-tablet/) (بالإنجليزية)؛ [النسخة التجريبية لـ iPhone](https://damiendrash.github.io/ferris-idea/ar/start/install/#iphone) |
 
 الأوامر لكل نظام، وكيفية التحقق من الملف المنزَّل: [تثبيت Ferris IDEA](https://damiendrash.github.io/ferris-idea/ar/start/install/). ثم اتبع
 [أول عشر دقائق لك](https://damiendrash.github.io/ferris-idea/start/first-ten-minutes/) (بالإنجليزية). خوادم اللغات ومحوّلات التنقيح

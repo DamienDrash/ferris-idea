@@ -1,4 +1,4 @@
-<!-- translation-of: README.md blob: 4b5f219895d7a0a3adf5aa9b2fc7d6f22a07a06f review: needed -->
+<!-- translation-of: README.md blob: 27849bb81d2ffb10eed24629e7b4093e7e603ec7 review: needed -->
 <!-- Този файл е превод на README.md на български език. Където двата текста се различават, важи английският. Първият ред записва английската версия (git blob), от която е направен преводът. -->
 <p align="center">
   <picture>
@@ -102,7 +102,7 @@ brew install --cask damiendrash/tap/ferris-idea
 | Linux, x86_64 и aarch64 | AppImage, Debian пакет или архив от [последната версия](https://github.com/DamienDrash/ferris-idea/releases/latest); без подпис; прозорецът не е проверен на истински Linux десктоп |
 | Windows 11, x64 | ZIP без подпис, [предварителна версия](https://damiendrash.github.io/ferris-idea/start/windows-preview/) без инсталатор |
 | Контейнер, без прозорец | `docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea` стартира MCP сървъра за папката |
-| Телефон и таблет | приложения, които се свързват с твоя компютър, [Експериментално](https://damiendrash.github.io/ferris-idea/guides/remote/phone-and-tablet/) |
+| Телефон и таблет | приложения, които се свързват с твоя компютър, [Експериментално](https://damiendrash.github.io/ferris-idea/guides/remote/phone-and-tablet/); [бета версия за iPhone](https://damiendrash.github.io/ferris-idea/bg/start/install/#iphone) |
 
 Командите за всяка система и как да провериш изтегления файл:
 [Инсталиране на Ferris IDEA](https://damiendrash.github.io/ferris-idea/start/install/). След това мини

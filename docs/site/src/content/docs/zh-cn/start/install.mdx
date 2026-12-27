@@ -1,5 +1,5 @@
 ---
-# translation-of: docs/site/src/content/docs/start/install.mdx blob: 4a5ff540650e39b821d386259626c0313e7a0e92 review: needed
+# translation-of: docs/site/src/content/docs/start/install.mdx blob: d9ec4cd25278271e6b0509db618809142adef2b8 review: needed
 title: 安装 Ferris IDEA
 seoTitle: 在 macOS、Linux 或 Windows 上安装 Ferris IDEA
 description: 安装签名的 macOS 应用、Linux 安装包、Windows 预览版，或者以容器方式运行无界面的 MCP 服务器，并校验下载的文件。
@@ -22,7 +22,7 @@ Ferris IDEA 不需要账号、许可证密钥或登录。在下面选择你的�
 | x64 版 Windows 11 | `ferris-idea-1.16.0-windows-x86_64-unsigned.zip` | 否 | <Status is="experimental" /> |
 | 容器，没有窗口 | `ghcr.io/damiendrash/ferris-idea:1.16.0` | 否 | <Status is="works" /> |
 | Android 9 或更高版本，arm64 | `ferris-idea-1.16.0-android-arm64.apk` | 用项目自己的密钥 | <Status is="experimental" /> |
-| iPhone 和 iPad，iOS 17 或更高版本 | `ferris-idea-1.16.0-ios-unsigned.ipa` | 否：由你自己签名 | <Status is="experimental" /> |
+| iPhone 和 iPad，iOS 17 或更高版本 | [TestFlight](https://testflight.apple.com/join/9FNfcATK), `ferris-idea-1.16.0-ios-unsigned.ipa` | TestFlight：是；文件：否，由你自己签名 | <Status is="experimental" /> |
 
 最后一列说的是下载文件，而不是窗口：窗口只在 macOS 上验证过，手机应用为实验性（Experimental，见
 [状态与已知限制](/zh-cn/start/status-and-limits/#platforms)，英文）。没有面向 Intel 处理器 Mac 的构建，也没有面向 Arm 版 Windows 的构建。
@@ -111,6 +111,10 @@ Windows 上不能用。
 补全、导航和调试依靠按语言各安装一次的程序，例如语言服务器。[最初的十分钟](/zh-cn/start/first-ten-minutes/)（英文）用一个小项目带你完成。
 
 ## iPhone
+
+**最简单的方式是公开测试版。**安装 Apple 用于测试版本的应用 [TestFlight](https://apps.apple.com/app/testflight/id899247664)，然后在 iPhone 或 iPad 上打开
+[此邀请链接](https://testflight.apple.com/join/9FNfcATK)。该构建版本已由 Apple 审核并签名，TestFlight 也会为你提供下一个版本。
+测试版最多接受 1000 名测试者，每个构建版本在上传 90 天后停止运行。不在法国提供：请先阅读下方说明。
 
 iPhone 应用需要 iOS 17 或更高版本，未在 App Store 上架。自 v1.16.0 起，[最新发布](https://github.com/DamienDrash/ferris-idea/releases/latest)中包含
 `ferris-idea-<version>-ios-unsigned.ipa` 及其 `.sha256` 文件。**iPhone 无法直接安装该文件：**它没有签名，必须先用你自己的 Apple 账户签名。

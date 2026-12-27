@@ -1,5 +1,5 @@
 ---
-# translation-of: docs/site/src/content/docs/start/install.mdx blob: 4a5ff540650e39b821d386259626c0313e7a0e92 review: needed
+# translation-of: docs/site/src/content/docs/start/install.mdx blob: d9ec4cd25278271e6b0509db618809142adef2b8 review: needed
 title: Установка Ferris IDEA
 seoTitle: "Установка Ferris IDEA на macOS, Linux или Windows"
 description: Установите подписанное приложение для macOS, пакеты Linux, версию для Windows или MCP-сервер в контейнере и проверьте скачанное.
@@ -24,7 +24,7 @@ In progress — В разработке.
 | Windows 11 на x64 | `ferris-idea-1.16.0-windows-x86_64-unsigned.zip` | нет | <Status is="experimental" /> |
 | Контейнер, без окна | `ghcr.io/damiendrash/ferris-idea:1.16.0` | нет | <Status is="works" /> |
 | Android 9 или новее, arm64 | `ferris-idea-1.16.0-android-arm64.apk` | собственным ключом проекта | <Status is="experimental" /> |
-| iPhone и iPad, iOS 17 или новее | `ferris-idea-1.16.0-ios-unsigned.ipa` | нет: вы подписываете сами | <Status is="experimental" /> |
+| iPhone и iPad, iOS 17 или новее | [TestFlight](https://testflight.apple.com/join/9FNfcATK), `ferris-idea-1.16.0-ios-unsigned.ipa` | TestFlight: да; файл: нет, вы подписываете сами | <Status is="experimental" /> |
 
 Последний столбец относится к загружаемому файлу, а не к окну: окно проверено только на macOS, а
 приложения для телефона — экспериментальные
@@ -126,6 +126,12 @@ release workflow проекта; для неё нужна [командная с
 делает это на небольшом проекте.
 
 ## iPhone
+
+**Проще всего — публичная бета-версия.** Установите [TestFlight](https://apps.apple.com/app/testflight/id899247664),
+приложение Apple для тестовых версий, и откройте [это приглашение](https://testflight.apple.com/join/9FNfcATK)
+на своём iPhone или iPad. Apple проверила сборку и подписывает её, а TestFlight предложит вам следующую.
+Бета-версия принимает до 1000 тестировщиков, а сборка перестаёт работать через 90 дней после загрузки.
+Во Франции она не предлагается: сначала прочитайте примечание ниже.
 
 Приложению для iPhone нужна iOS 17 или новее, и его нет в App Store. Начиная с v1.16.0
 [последний релиз](https://github.com/DamienDrash/ferris-idea/releases/latest) содержит его как

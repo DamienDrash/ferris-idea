@@ -1,5 +1,5 @@
 ---
-# translation-of: docs/site/src/content/docs/start/install.mdx blob: 4a5ff540650e39b821d386259626c0313e7a0e92 review: needed
+# translation-of: docs/site/src/content/docs/start/install.mdx blob: d9ec4cd25278271e6b0509db618809142adef2b8 review: needed
 title: Ferris IDEA installieren
 seoTitle: "Ferris IDEA auf macOS, Linux oder Windows installieren"
 description: Installiere die signierte macOS-App, die Linux-Pakete, die Windows-Vorschau oder den Headless-MCP-Server als Container und prüfe deinen Download.
@@ -25,7 +25,7 @@ Arbeit.
 | Windows 11 auf x64 | `ferris-idea-1.16.0-windows-x86_64-unsigned.zip` | nein | <Status is="experimental" /> |
 | Container, ohne Fenster | `ghcr.io/damiendrash/ferris-idea:1.16.0` | nein | <Status is="works" /> |
 | Android 9 oder neuer, arm64 | `ferris-idea-1.16.0-android-arm64.apk` | mit dem eigenen Schlüssel des Projekts | <Status is="experimental" /> |
-| iPhone und iPad, iOS 17 oder neuer | `ferris-idea-1.16.0-ios-unsigned.ipa` | nein: du signierst selbst | <Status is="experimental" /> |
+| iPhone und iPad, iOS 17 oder neuer | [TestFlight](https://testflight.apple.com/join/9FNfcATK), `ferris-idea-1.16.0-ios-unsigned.ipa` | TestFlight: ja; die Datei: nein, du signierst selbst | <Status is="experimental" /> |
 
 Die letzte Spalte bezieht sich auf den Download, nicht auf das Fenster: Das Fenster ist nur auf macOS
 geprüft, und die Apps für das Smartphone sind Experimentell
@@ -129,6 +129,12 @@ installierst, etwa einem Language Server.
 [Deine ersten zehn Minuten](/de/start/first-ten-minutes/) (Englisch) macht das mit einem kleinen Projekt.
 
 ## iPhone
+
+**Am einfachsten geht es über die öffentliche Beta.** Installiere [TestFlight](https://apps.apple.com/app/testflight/id899247664),
+Apples App für Testversionen, und öffne auf deinem iPhone oder iPad
+[diese Einladung](https://testflight.apple.com/join/9FNfcATK). Apple hat den Build geprüft und signiert ihn, und
+TestFlight bietet dir den nächsten an. Die Beta nimmt bis zu 1000 Tester auf, und ein Build läuft 90 Tage
+nach dem Hochladen ab. In Frankreich wird sie nicht angeboten: Lies zuerst den Hinweis unten.
 
 Die iPhone-App braucht iOS 17 oder neuer und steht nicht im App Store. Seit v1.16.0 enthält das
 [neueste Release](https://github.com/DamienDrash/ferris-idea/releases/latest) sie als

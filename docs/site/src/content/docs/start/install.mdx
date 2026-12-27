@@ -22,7 +22,7 @@ carries over to every command on this site. The file names are those of version 
 | Windows 11 on x64 | `ferris-idea-1.16.0-windows-x86_64-unsigned.zip` | no | <Status is="experimental" /> |
 | Container, without a window | `ghcr.io/damiendrash/ferris-idea:1.16.0` | no | <Status is="works" /> |
 | Android 9 or later, arm64 | `ferris-idea-1.16.0-android-arm64.apk` | with the project's own key | <Status is="experimental" /> |
-| iPhone and iPad, iOS 17 or later | `ferris-idea-1.16.0-ios-unsigned.ipa` | no: you sign it yourself | <Status is="experimental" /> |
+| iPhone and iPad, iOS 17 or later | [TestFlight](https://testflight.apple.com/join/9FNfcATK), `ferris-idea-1.16.0-ios-unsigned.ipa` | TestFlight: yes; the file: no, you sign it yourself | <Status is="experimental" /> |
 
 The last column is about the download, not the window: the window is verified on macOS only, and the phone
 apps are Experimental ([Status and known limits](/start/status-and-limits/#platforms)). There is no build for Macs with
@@ -121,6 +121,12 @@ Completion, navigation and debugging come from programs you install once per lan
 language server. [Your first ten minutes](/start/first-ten-minutes/) does that with a small project.
 
 ## iPhone
+
+**The simplest way is the public beta.** Install [TestFlight](https://apps.apple.com/app/testflight/id899247664), Apple's app for test
+versions, and open [this invitation](https://testflight.apple.com/join/9FNfcATK) on your iPhone or iPad. Apple
+reviewed the build and signs it, and TestFlight offers you the next one. The beta takes up to 1000
+testers, and a build stops working 90 days after its upload. It is not offered in France: read the
+notice below first.
 
 The iPhone app needs iOS 17 or later and is not in the App Store. Since v1.16.0 the
 [latest release](https://github.com/DamienDrash/ferris-idea/releases/latest) holds it as

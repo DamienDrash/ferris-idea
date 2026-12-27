@@ -1,4 +1,4 @@
-<!-- translation-of: README.md blob: 4b5f219895d7a0a3adf5aa9b2fc7d6f22a07a06f review: needed -->
+<!-- translation-of: README.md blob: 27849bb81d2ffb10eed24629e7b4093e7e603ec7 review: needed -->
 <!-- Diese Datei ist eine deutsche Übersetzung von README.md. Wo beide voneinander abweichen, gilt die englische Fassung. Die Zeile darüber hält fest, welche englische Fassung (Git-Blob) übersetzt wurde. -->
 <p align="center">
   <picture>
@@ -103,7 +103,7 @@ brew install --cask damiendrash/tap/ferris-idea
 | Linux, x86_64 und aarch64 | AppImage, Debian-Paket oder Archiv im [neuesten Release](https://github.com/DamienDrash/ferris-idea/releases/latest); unsigniert; das Fenster ist nicht auf einem echten Linux-Desktop geprüft |
 | Windows 11, x64 | ein unsigniertes ZIP, [eine Vorschau](https://damiendrash.github.io/ferris-idea/start/windows-preview/) ohne Installer |
 | Container, ohne Fenster | `docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea` startet den MCP-Server für den Ordner |
-| Smartphone und Tablet | Apps, die sich mit deinem Computer verbinden, [Experimentell](https://damiendrash.github.io/ferris-idea/guides/remote/phone-and-tablet/) |
+| Smartphone und Tablet | Apps, die sich mit deinem Computer verbinden, [Experimentell](https://damiendrash.github.io/ferris-idea/guides/remote/phone-and-tablet/); [iPhone-Beta](https://damiendrash.github.io/ferris-idea/de/start/install/#iphone) |
 
 Befehle für jedes System und wie du einen Download prüfst:
 [Ferris IDEA installieren](https://damiendrash.github.io/ferris-idea/start/install/). Danach folgen

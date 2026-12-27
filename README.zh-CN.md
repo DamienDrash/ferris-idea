@@ -1,4 +1,4 @@
-<!-- translation-of: README.md blob: 4b5f219895d7a0a3adf5aa9b2fc7d6f22a07a06f review: needed -->
+<!-- translation-of: README.md blob: 27849bb81d2ffb10eed24629e7b4093e7e603ec7 review: needed -->
 <!-- 本文件是 README.md 的简体中文译文。两者不一致时以英文版为准。上一行记录了翻译所依据的英文版本（git blob）。 -->
 <p align="center">
   <picture>
@@ -100,7 +100,7 @@ brew install --cask damiendrash/tap/ferris-idea
 | Linux，x86_64 和 aarch64 | [最新发布](https://github.com/DamienDrash/ferris-idea/releases/latest)中的 AppImage、Debian 包或压缩包；未签名；窗口尚未在真实的 Linux 桌面上验证 |
 | Windows 11，x64 | 一个未签名的 ZIP，[预览版](https://damiendrash.github.io/ferris-idea/start/windows-preview/)（英文），没有安装程序 |
 | 容器，没有窗口 | `docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea` 为该文件夹启动 MCP 服务器 |
-| 手机和平板 | 连接到你电脑的应用，[实验性](https://damiendrash.github.io/ferris-idea/guides/remote/phone-and-tablet/)（英文） |
+| 手机和平板 | 连接到你电脑的应用，[实验性](https://damiendrash.github.io/ferris-idea/guides/remote/phone-and-tablet/)（英文）；[iPhone 测试版](https://damiendrash.github.io/ferris-idea/zh-cn/start/install/#iphone) |
 
 各系统的命令，以及如何校验下载的文件：[安装 Ferris IDEA](https://damiendrash.github.io/ferris-idea/zh-cn/start/install/)。
 然后看看[最初的十分钟](https://damiendrash.github.io/ferris-idea/start/first-ten-minutes/)（英文）。语言服务器和调试适配器不包含在内；

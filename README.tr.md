@@ -1,4 +1,4 @@
-<!-- translation-of: README.md blob: 4b5f219895d7a0a3adf5aa9b2fc7d6f22a07a06f review: needed -->
+<!-- translation-of: README.md blob: 27849bb81d2ffb10eed24629e7b4093e7e603ec7 review: needed -->
 <!-- Bu dosya README.md dosyasının Türkçe çevirisidir. İkisi birbirinden farklı olduğunda İngilizce sürüm geçerlidir. Üstteki satır, hangi İngilizce sürümün (Git blob) çevrildiğini kaydeder. -->
 <p align="center">
   <picture>
@@ -103,7 +103,7 @@ brew install --cask damiendrash/tap/ferris-idea
 | Linux, x86_64 ve aarch64 | [en yeni sürümdeki](https://github.com/DamienDrash/ferris-idea/releases/latest) AppImage, Debian paketi veya arşiv; imzasız; pencere gerçek bir Linux masaüstünde doğrulanmadı |
 | Windows 11, x64 | imzasız bir ZIP, yükleyicisiz [bir önizleme](https://damiendrash.github.io/ferris-idea/start/windows-preview/) (İngilizce) |
 | Konteyner, penceresiz | `docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea` klasör için MCP sunucusunu başlatır |
-| Telefon ve tablet | bilgisayarına bağlanan uygulamalar, [Deneysel](https://damiendrash.github.io/ferris-idea/guides/remote/phone-and-tablet/) (İngilizce) |
+| Telefon ve tablet | bilgisayarına bağlanan uygulamalar, [Deneysel](https://damiendrash.github.io/ferris-idea/guides/remote/phone-and-tablet/) (İngilizce); [iPhone betası](https://damiendrash.github.io/ferris-idea/tr/start/install/#iphone) |
 
 Her sistem için komutlar ve indirilen dosyanın nasıl denetleneceği:
 [Ferris IDEA'yı kur](https://damiendrash.github.io/ferris-idea/tr/start/install/). Ardından

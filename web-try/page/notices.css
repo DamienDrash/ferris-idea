@@ -1,0 +1,9 @@
+/* The page of notices: text only, sizes after the browser's text size. */
+body { margin: 0; background: var(--layer-0-bg); color: var(--text-default); font: 1rem/1.5 Inter, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 56rem; margin: 0 auto; padding: 1.5rem 1rem 4rem; }
+h1 { font-size: 1.5rem; }
+details { border-top: 1px solid var(--control-border); }
+summary { padding: .5rem 0; cursor: pointer; font-weight: 600; }
+summary span { margin-left: .5rem; font-weight: 400; color: var(--text-muted); }
+pre { margin: 0 0 1rem; white-space: pre-wrap; overflow-wrap: anywhere; font: .85rem/1.5 "JetBrains Mono", Menlo, Consolas, monospace; }
+:focus-visible { outline: 2px solid var(--accent-brand-bg); outline-offset: 2px; }

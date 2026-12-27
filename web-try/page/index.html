@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types database-worker">
+<meta name="referrer" content="no-referrer">
+<meta name="description" content="Try the editor and the SQL console of Ferris IDEA in your browser, with a sample project. Nothing to install, nothing leaves the page.">
+<title>Try Ferris IDEA in your browser</title>
+<script src="start.js"></script>
+<link rel="icon" href="favicon.svg">
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="style.css">
+<script src="connection.js" defer></script>
+<script src="editor.js" defer></script>
+<script src="database.js" defer></script>
+<script src="console.js" defer></script>
+<script src="app.js" defer></script>
+</head>
+<body>
+<h1 class="sr">Try Ferris IDEA in the browser</h1>
+<div id="start" role="status">
+<p id="start-text">Loading the editor (about 1.2 MB) …</p>
+<p id="slow">If this stays, a part of the page did not arrive: load the page again.</p>
+<noscript><p>This page is a program that runs in your browser. It needs JavaScript and WebAssembly.</p></noscript>
+<p><a href="../start/install/">Install Ferris IDEA</a></p>
+</div>
+<div id="ide" hidden>
+<header id="bar">
+<button type="button" id="menu-open" aria-haspopup="menu" aria-expanded="false">☰ Menu</button>
+<span id="project"><span class="badge" aria-hidden="true">BO</span> bookshop</span>
+<button type="button" id="files-open" aria-controls="files">Project</button>
+<button type="button" id="save">Save</button>
+<span class="grow"></span>
+<button type="button" id="search-open">Search <kbd>Shift Shift</kbd></button>
+<button type="button" id="theme-open" aria-haspopup="menu" aria-expanded="false">Theme</button>
+</header>
+<div id="note" role="note"><p><b>Try it</b> A sample project in your browser's memory. Nothing you type leaves this page, and it is gone when you close the page. <span id="small-screen">This is a reduced view for a small screen.</span> <a href="../start/install/">Install the Program</a></p><button type="button" id="note-close" aria-label="Close this note">Close</button></div>
+<div id="work">
+<nav id="left" class="side" aria-label="Left side bar">
+<button type="button" id="project-button" aria-pressed="true" aria-controls="files">Project<kbd></kbd></button>
+</nav>
+<section id="files" class="island" aria-labelledby="files-title">
+<div class="head"><h2 id="files-title">Project</h2><button type="button" id="files-hide" aria-label="Hide Project">Hide</button></div>
+<ul id="tree" role="tree" aria-label="Project files"></ul>
+</section>
+<div id="middle">
+<main id="editor" class="island" aria-label="Editor">
+<div id="tabs" role="tablist" aria-label="Open files"></div>
+<div id="sql-bar" hidden><button type="button" id="run">Run <kbd></kbd></button><span>on SQLite in this page's memory</span></div>
+<div id="empty"><p>No file is open.</p><button type="button" id="empty-search">Search</button></div>
+<div id="scroll" hidden>
+<div id="gutter" aria-hidden="true"></div>
+<div id="sheet">
+<div id="caret-row" aria-hidden="true"></div>
+<div id="fault-row" aria-hidden="true" hidden></div>
+<textarea id="text" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off" aria-roledescription="editor" aria-describedby="leave"></textarea>
+<pre id="code" aria-hidden="true"></pre>
+</div>
+</div>
+<p id="leave" class="sr"></p>
+</main>
+<section id="result" class="island" aria-labelledby="result-title" hidden>
+<div class="head"><h2 id="result-title">Result</h2><code id="asked"></code><button type="button" id="cancel" hidden>Cancel <kbd></kbd></button><button type="button" id="result-hide" aria-label="Hide Result">Hide</button></div>
+<div id="wrong" hidden><p id="message" role="alert"></p><button type="button" id="to-place"></button></div>
+<div id="grid" role="region" aria-label="Rows" tabindex="0" hidden></div>
+<p id="outcome" role="status"></p>
+<p id="instead" hidden><a class="button" href="../start/install/">Install the Program</a></p>
+</section>
+</div>
+<section id="guide" class="island" aria-labelledby="guide-title">
+<div class="head"><h2 id="guide-title">Guide</h2><button type="button" id="guide-hide" aria-label="Hide Guide">Hide</button></div>
+<div class="body">
+<h3>Your first minute</h3>
+<ol id="steps"></ol>
+<h3>About this page</h3>
+<p>A sample project in your browser's memory. Nothing you type leaves this page, and it is gone when you close the page.</p>
+<h3>Only in the installed program</h3>
+<p>This page is the editor and one small database, and a browser cannot start programs on your computer. These need the installed program:</p>
+<ul>
+<li>terminal, build, run and tests</li>
+<li>debugger</li>
+<li>language servers: completion by type, renaming across files, quick fixes</li>
+<li>Git</li>
+<li>other databases, such as PostgreSQL and MySQL, and editing rows in the result</li>
+<li>AI agents</li>
+</ul>
+<p><a class="button" href="../start/install/">Install the Program</a></p>
+<p><a href="notices.html" target="_blank" rel="noopener">Licences of the parts of this page (opens beside it)</a></p>
+</div>
+</section>
+<section id="database" class="island" aria-labelledby="database-title" hidden>
+<div class="head"><h2 id="database-title">Database</h2><button type="button" id="database-hide" aria-label="Hide Database">Hide</button></div>
+<div class="body">
+<p>The sample's bookshop in SQLite, a real database in this page's memory. Ask it anything in an SQL file.</p>
+<button type="button" id="questions">Open questions.sql</button>
+<div id="tables"></div>
+<button type="button" id="start-over">Start Over</button>
+</div>
+</section>
+<nav id="right" class="side" aria-label="Right side bar">
+<button type="button" id="guide-button" aria-pressed="true" aria-controls="guide">Guide<kbd></kbd></button>
+<button type="button" id="database-button" aria-pressed="false" aria-controls="database">Database<kbd></kbd></button>
+</nav>
+</div>
+<footer id="status"><span id="answer" role="status"></span><span id="language"></span><span id="place"></span></footer>
+</div>
+<div id="menu" role="menu" hidden></div>
+<dialog id="search" aria-label="Search">
+<input id="query" type="text" role="combobox" aria-expanded="true" aria-controls="hits" aria-autocomplete="list" aria-label="Search files, symbols, text and actions" placeholder="Files, symbols, text and actions" autocomplete="off" spellcheck="false">
+<div id="hits" role="listbox" aria-label="Found"></div>
+<div class="foot"><span id="found" role="status"></span><button type="button" id="search-close">Close</button></div>
+</dialog>
+<dialog id="keys" aria-labelledby="keys-title">
+<h2 id="keys-title">Keyboard Shortcuts</h2>
+<table><tbody id="key-rows"></tbody></table>
+<div class="foot"><span></span><button type="button" id="keys-close">Close</button></div>
+</dialog>
+</body>
+</html>

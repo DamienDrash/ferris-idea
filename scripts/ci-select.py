@@ -98,8 +98,9 @@ INPUTS = [
 WHOLE = ('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'rust-toolchain', 'clippy.toml',
          '.clippy.toml', 'rustfmt.toml', '.rustfmt.toml')
 WHOLE_DIRS = ('.cargo/', '.config/', 'tests/', 'vendor/')
-# Paths no workspace crate builds from or reads (fuzz/ and mobile/ are outside the workspace).
-NO_CRATE_DIRS = ('scripts/', '.github/', '.claude/', 'fuzz/', 'mobile/')
+# Paths no workspace crate builds from or reads (fuzz/, mobile/ and web-try/ are outside the
+# workspace; what web-try/ is built from is checked in the gate by scripts/ci-web-try.py).
+NO_CRATE_DIRS = ('scripts/', '.github/', '.claude/', 'fuzz/', 'mobile/', 'web-try/')
 NO_CRATE = ('.gitattributes', '.gitignore', 'deny.toml', 'NOTICE')
 
 class LockError(Exception):

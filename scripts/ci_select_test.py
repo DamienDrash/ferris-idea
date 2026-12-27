@@ -151,6 +151,19 @@ class LockSelection(unittest.TestCase):
         self.assertEqual(s.crates, {'docs-tool', 'core', 'net', 'app', 'vault'})
 
 
+class PathSelection(unittest.TestCase):
+    def test_the_page_in_the_browser_selects_no_crate(self):
+        s = Selection(WS, ['web-try/page/app.js', 'web-try/engine/Cargo.lock', 'web-try/engine/build.rs'])
+        self.assertEqual((s.mode, s.crates), ('lint', set()))
+
+    def test_the_page_with_a_crate_selects_that_crate_alone(self):
+        s = Selection(WS, ['web-try/engine/taken.rs', 'crates/vault/src/lib.rs'])
+        self.assertEqual((s.mode, s.crates), ('crates', {'vault'}))
+
+    def test_an_unknown_folder_still_tests_everything(self):
+        self.assertEqual(Selection(WS, ['web-trying/x']).mode, 'full')
+
+
 def closure(graph, start):
     seen, todo = set(), [start]
     while todo:

@@ -488,6 +488,8 @@ jobs:
           apk="ferris-idea-$v-android-arm64.apk"
           # The same for the iPhone app, which has no signature (its users sign it).
           ipa="ferris-idea-$v-ios-unsigned.ipa"
+          # A separate signed Intel DMG is optional and needs its checksum.
+          intel="FerrisIDEA-$v-macos-x86_64.dmg"
           # Nor is the Windows preview: its three files are there together or not at all.
           win="ferris-idea-$v-windows-x86_64-unsigned"
           win_provenance="ferris-idea-$v-windows.intoto.jsonl"
@@ -495,6 +497,7 @@ jobs:
             if grep -qxF -e "$win.zip" -e "$win.sha256" -e "$win_provenance" present; then
               printf '%s\n' "$win.zip" "$win.sha256" "$win_provenance"
             fi
+            if grep -qxF -e "$intel" -e "$intel.sha256" present; then printf '%s\n' "$intel" "$intel.sha256"; fi
             if grep -qxF -e "$apk" -e "$apk.sha256" present; then printf '%s\n' "$apk" "$apk.sha256"; fi
             if grep -qxF -e "$ipa" -e "$ipa.sha256" present; then printf '%s\n' "$ipa" "$ipa.sha256"; fi
             printf '%s\n' \

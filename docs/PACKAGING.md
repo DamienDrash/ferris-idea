@@ -139,8 +139,9 @@ The bundle identifier `dev.ferrisidea.mobile` belongs to that team: others choos
 
 ## Not in a release yet
 
-- **macOS on Intel (x86_64 or universal DMG): Planned.** `scripts/release-macos.sh` builds for the
-  architecture of the Mac it runs on.
+- **macOS on Intel (x86_64 DMG): Experimental.** The maintainer can add a
+  [signed Intel download](RELEASE_MACOS.md#optional-intel-download-experimental) before finalizing.
+  The window still needs testing on an Intel Mac.
 - **Windows beyond the preview: Planned.** A signature (the maintainer decided on 2026-12-01 to publish
   unsigned until a code-signing certificate exists), the per-user MSI of
   [ADR-0036](adr/0036-windows-support.md) section 6, and a build for Arm. The build is refused
@@ -167,7 +168,7 @@ the release can change.
    its checksum file to the draft ([RELEASE_MACOS.md](RELEASE_MACOS.md)):
 
    ```sh
-   scripts/release-macos.sh --check --upload   # also checks that vX.Y.Z is a draft without a DMG
+   scripts/release-macos.sh --check --upload   # also checks that vX.Y.Z is a draft without this DMG
    scripts/release-macos.sh --upload           # build, sign, notarize, staple, check, upload to the draft
    ```
 

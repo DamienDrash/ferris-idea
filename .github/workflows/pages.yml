@@ -1,6 +1,7 @@
 # The documentation website (docs/site/, ADR-0039): checked on every pull request that changes it,
 # built and deployed to GitHub Pages from main, and rebuilt when a release is published, so its
-# generated references describe the newest release. Rules: GitHub-hosted runners only, the run's
+# generated references describe the newest release. The page to try the editor in the browser
+# (web-try/, SPEC-0390) is built and tested in the same run and published beside it, as try/. Rules: GitHub-hosted runners only, the run's
 # own token only, no pull_request_target, no dependency cache (nothing from one run feeds the
 # next). Every `uses:` names a full commit id with its release tag in a comment (looked up on
 # 2026-12-04).
@@ -20,6 +21,26 @@ on:
       - crates/ui/src/menus.rs
       - CHANGELOG.md
       - .github/workflows/pages.yml
+      # The page to try the editor in the browser and what it is built from. The files of crates/ below
+      # are those of web-try/engine/taken.rs; web-try/test/workflow.py fails when one is missing here.
+      - web-try/**
+      - crates/editor/**
+      - crates/languages/queries/**
+      - crates/languages/src/lib.rs
+      - crates/languages/src/syntax.rs
+      - crates/languages/src/folding.rs
+      - crates/languages/src/java_reassigned.rs
+      - crates/core/src/fuzzy.rs
+      - crates/ui/src/theme.rs
+      - crates/database/src/lib.rs
+      - crates/database/src/script.rs
+      - crates/database/src/sql_colours.rs
+      - crates/database/src/completion.rs
+      - crates/workbench/src/sql_console_model.rs
+      - crates/ui/themes/LICENSE-Nord.txt
+      - LICENSES/Apache-2.0.txt
+      - Cargo.toml
+      - rust-toolchain.toml
   push:
     branches: [main]
   release:
@@ -65,6 +86,25 @@ jobs:
           SITE_GOOGLE_VERIFICATION: ${{ vars.SITE_GOOGLE_VERIFICATION }}
           SITE_BING_VERIFICATION: ${{ vars.SITE_BING_VERIFICATION }}
         run: docs/site/scripts/check.sh
+      # The page to try the editor: after the site's check, which judges links and policies by the
+      # site's rules, while this page has a policy of its own. The toolchain is the version
+      # rust-toolchain.toml names, clang and Chrome are the runner image's.
+      - name: Toolchain of the page to try the editor
+        run: |
+          version=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$version" --profile minimal --target wasm32-unknown-unknown --component llvm-tools
+          clang --print-targets | grep -w wasm32
+      - name: Build the page to try the editor
+        run: |
+          python3 -I web-try/test/workflow.py
+          web-try/build.sh
+      - name: Test the page to try the editor in Chrome
+        run: node web-try/test/try.mjs
+      - name: Put the page beside the site
+        run: |
+          test ! -e docs/site/dist/try
+          cp -R web-try/dist docs/site/dist/try
+          test -f docs/site/dist/start/install/index.html
       - if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:

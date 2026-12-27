@@ -9,7 +9,7 @@ The desktop application has its own rules: [APPLICATION_UI.md](APPLICATION_UI.md
 |---|---|
 | Product name | **Ferris IDEA** (formerly IDECraft, renamed on 2026-11-22) |
 | Technical short name | `ferris-idea` (program, crates `ferris-idea-*`, config folder `~/.config/ferris-idea`, project folder `.ferris-idea/`, environment prefix `FERRIS_IDEA_`, bundle identifier `dev.ferrisidea.FerrisIDEA`); in use from rebranding step 2, until then the technical names are still `ferris-idea` (§2) |
-| Repositories | public `ferris-idea` (`github.com/DamienDrash/ferris-idea`), development `ferris-idea-dev` (private) |
+| Repositories | public `ferris-idea` (`github.com/DamienDrash/ferris-idea`); development happens in a private repository |
 | Primary tagline | **Your IDE. Your database. Your model.** (chosen by the project owner on 2026-11-16 from four proposals; it replaces "The IDE for developers." and the proposal of 2026-11-14) |
 | Tagline line two | A Rust-native IDE with a built-in SQL client, where you and the AI you choose build software together. ("The AI you choose": a local model or any endpoint through the AI Assistant's OpenAI-compatible setting, or an agent such as a CLI tool over MCP; see License term) |
 | Secondary description | Rust-native. Rights granted per workspace. You keep the window. (short descriptor for places without room for line two; the README head uses line two) |

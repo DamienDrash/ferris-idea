@@ -42,7 +42,8 @@ WHOLE = ('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'rust-toolchain', 'c
          '.clippy.toml', 'rustfmt.toml', '.rustfmt.toml')
 WHOLE_DIRS = ('.cargo/', '.config/', 'tests/', 'vendor/', 'scripts/ci')
 DOC_DIRS = ('docs/', 'changelog.d/', 'roadmap.d/', 'reports/')
-NO_CRATE_DIRS = ('scripts/', '.github/', '.claude/', 'fuzz/', 'mobile/', 'packaging-notes/')
+NO_CRATE_DIRS = ('scripts/', '.github/', '.claude/', 'fuzz/', 'mobile/', 'packaging-notes/',
+                 'web-try/')  # web-try/: outside the workspace, scripts/ci-web-try.py checks it in the gate
 NO_CRATE = ('.gitattributes', '.gitignore', 'deny.toml', 'NOTICE')
 
 
@@ -145,6 +146,8 @@ def selftest():
         (['weird/file'], 'all', ''),
         (['docs/x.md', 'README.md', 'roadmap.d/b.md'], 'docs', ''),
         (['scripts/janitor.sh', '.github/workflows/x.yml', 'docs/y.md'], 'lint', ''),
+        (['web-try/page/app.js', 'web-try/engine/Cargo.lock', 'web-try/engine/build.rs'], 'lint', ''),
+        (['web-try/README.md', 'crates/d/src/lib.rs'], 'rdeps', 'rdeps(=d)'),
         (['packaging/icons/a.svg'], 'rdeps', 'rdeps(=ferris-idea-ui)'),
         (['docs/design/assets/m.svg', 'crates/d/src/lib.rs'], 'rdeps', 'rdeps(=d) | package(=ferris-idea-ui)'),
         (['docs/formats/s.json'], 'all', ''),  # core is not in this workspace: placed nowhere

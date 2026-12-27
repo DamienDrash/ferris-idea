@@ -2,7 +2,8 @@
 """The version and the tool counts that files outside Cargo.toml repeat (AGENTS.md rule 11).
 
     python3 -I scripts/version.py set X.Y.Z    the daily version cut: writes the version into
-                                               Cargo.toml and Cargo.lock, server.json (version,
+                                               Cargo.toml and Cargo.lock, the lock file of the
+                                               page in the browser, server.json (version,
                                                bundle URL and SHA-256 of scripts/mcpb/build.py)
                                                and the README's tool counts with their version
     python3 -I scripts/version.py check        fails when one of them is behind (check-docs.sh)
@@ -15,6 +16,8 @@ crates/mcp/src/tool_list.rs keeps that equal to the served list), the domain of 
 
 - `server.json`: the version of `[workspace.package]`, the bundle URL of that version, a
   description of at most 100 characters (MCP Registry);
+- `web-try/engine/Cargo.lock`, outside the workspace: that version for each crate of `crates/` in it
+  (its build runs with `--locked` and refuses another one);
 - rounded claims ("more than 400 …", "400+ …") in the README, llms-install.md, server.json, the
   bundle manifest (scripts/mcpb/build.py) and docs/COMPARISON.md: the count rounded down to a hundred, so they change only
   every hundred tools and no pull request that adds a tool has to touch them;
@@ -50,6 +53,9 @@ DOMAIN_ROW = re.compile(r'^(\| `([a-z]+)` \|[^\n]*\| )(\d+)( \|)$', re.M)
 ROUNDED_FILES = ['README.md', 'llms-install.md', 'server.json', 'scripts/mcpb/build.py',
                  'docs/COMPARISON.md']
 SERVER = 'io.github.DamienDrash/ferris-idea'
+# The page in the browser is built outside the workspace and has a lock file of its own (SPEC-0390).
+PAGE_LOCK = 'web-try/engine/Cargo.lock'
+LOCK_ENTRY = re.compile(r'(\[\[package\]\]\nname = "([^"]+)"\nversion = ")([^"]+)("\n(?!source = ))')
 RELEASES = 'https://github.com/DamienDrash/ferris-idea/releases/download'
 
 
@@ -62,6 +68,21 @@ def cargo_version():
     if not m:
         sys.exit('Cargo.toml: no version under [workspace.package]')
     return m.group(1)
+
+
+def own_crates():
+    """The crates of crates/ that take the workspace's version."""
+    texts = [f.read_text(encoding='utf-8') for f in ROOT.glob('crates/*/Cargo.toml')]
+    return {re.search(r'^name = "([^"]+)"', t, re.M).group(1) for t in texts if re.search(r'^version\.workspace = true', t, re.M)}
+
+
+def lock_behind(lock, version, own):
+    """The own crates of a lock file that have another version, as (name, version)."""
+    return [(m.group(2), m.group(3)) for m in LOCK_ENTRY.finditer(lock) if m.group(2) in own and m.group(3) != version]
+
+
+def write_lock(lock, version, own):
+    return LOCK_ENTRY.sub(lambda m: m.group(1) + (version if m.group(2) in own else m.group(3)) + m.group(4), lock)
 
 
 def count(src=None):
@@ -116,6 +137,8 @@ def problems(version=None):
         errors.append(f'server.json: the package is not the bundle of v{version} ({url})')
     if len(server.get('description', '')) > 100:
         errors.append('server.json: the description has more than 100 characters (MCP Registry)')
+    for name, old in lock_behind(read(PAGE_LOCK), version, own_crates()):
+        errors.append(f'{PAGE_LOCK}: {name} {old}, Cargo.toml {version} (scripts/version.py set {version})')
     for f in ROUNDED_FILES:
         for line, n in claims(read(f)):
             if n != rounded(total):
@@ -148,6 +171,7 @@ def set_version(version):
     cargo = re.sub(r'(\[workspace\.package\]\s*\nversion = ")[^"]+(")', rf'\g<1>{version}\g<2>', cargo, 1)
     (ROOT / 'Cargo.toml').write_text(cargo, encoding='utf-8')
     subprocess.run(['cargo', 'update', '--workspace', '--offline'], cwd=ROOT, check=True)
+    (ROOT / PAGE_LOCK).write_text(write_lock(read(PAGE_LOCK), version, own_crates()), encoding='utf-8')
     server = json.loads(read('server.json'))
     server['version'] = version
     server['packages'] = [{
@@ -163,7 +187,7 @@ def set_version(version):
     errors = problems(version)
     for e in errors:
         print(e)
-    print(f'v{version}: Cargo.toml, Cargo.lock, server.json, README ({total} tools)'
+    print(f'v{version}: Cargo.toml, Cargo.lock, {PAGE_LOCK}, server.json, README ({total} tools)'
           + (f'; {len(errors)} problem(s) left to fix by hand' if errors else ''))
     return 1 if errors else 0
 
@@ -187,6 +211,16 @@ def selftest():
                                   'const TOOL_GROUPS: &[(&str, crate::groups::Group)] =\n'
                                   '    &[("two", crate::groups::Group::Ide)];\n')
         assert count(src) == (2, {'git': 1, 'ui': 1}), count(src)
+    lock = ('version = 4\n\n[[package]]\nname = "ferris-idea-editor"\nversion = "1.5.1"\ndependencies = [\n "ropey",\n]\n\n'
+            '[[package]]\nname = "ferris-idea-try"\nversion = "0.0.0"\n\n'
+            '[[package]]\nname = "ropey"\nversion = "1.5.1"\nsource = "registry+x"\n\n'
+            '[[package]]\nname = "ferris-idea-ui"\nversion = "1.5.1"\nsource = "registry+x"\n')
+    own = {'ferris-idea-editor', 'ferris-idea-ui', 'ferris-idea-core'}
+    assert lock_behind(lock, '1.6.0', own) == [('ferris-idea-editor', '1.5.1')], lock_behind(lock, '1.6.0', own)
+    raised = write_lock(lock, '1.6.0', own)
+    assert raised == lock.replace('1.5.1', '1.6.0', 1), raised
+    assert lock_behind(raised, '1.6.0', own) == []
+    assert 'ferris-idea-editor' in own_crates() and 'ferris-idea-try' not in own_crates()
     print('selftest ok')
 
 

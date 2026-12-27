@@ -1,0 +1,7 @@
+{
+  "window": "Christmas",
+  "from": "2026-12-01",
+  "books": ["The Tin Lighthouse", "Maps of Rain", "A Year of Bread"],
+  "lights": true,
+  "width": 240
+}

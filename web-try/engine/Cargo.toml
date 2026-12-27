@@ -1,0 +1,37 @@
+[package]
+name = "ferris-idea-try"
+description = "The engine of the page for trying the editor in the browser: the editor and syntax code of the desktop on wasm32"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+license = "Apache-2.0"
+publish = false
+
+# Outside the workspace: it exports C names for the page, which `unsafe_code = "forbid"` rules out.
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+ferris-idea-editor = { path = "../../crates/editor" }
+rusqlite = { version = "0.44", default-features = false, features = ["ffi-sqlite-wasm-rs", "limits", "serialize"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tree-sitter = "0.26"
+tree-sitter-language = "0.1"
+tree-sitter-java = "0.23"
+tree-sitter-javascript = "0.25"
+tree-sitter-json = "0.24"
+tree-sitter-md = "0.5"
+tree-sitter-python = "0.25"
+tree-sitter-xml = "0.7"
+tree-sitter-yaml = "0.7"
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

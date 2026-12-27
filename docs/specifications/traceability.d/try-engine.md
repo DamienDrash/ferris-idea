@@ -1,0 +1,2 @@
+| SPEC-0390/AK-12 | `web-try/engine/src/lib.rs` (`reserve`, `call`), `web-try/engine/src/alloc.rs` | `web-try/engine/src/calls.rs`: `a_length_of_the_page_is_never_trusted`, `places_beyond_the_text_are_refused_or_moved_to_its_end`; `alloc::tests`; `web-try/test/engine.mjs` |
+| SPEC-0390/AK-13 | `web-try/engine/build.rs`, `web-try/engine/taken.rs`, `web-try/README.md` | `web-try/engine/src/calls.rs`: `the_readme_names_every_file_taken_from_the_desktop`; a build without `fuzzy.rs` and one with a changed `theme.rs`, by hand 2026-12-26 |

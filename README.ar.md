@@ -1,4 +1,4 @@
-<!-- translation-of: README.md blob: 3440adce0c0da78e1889b80e4700287804bcf0b7 review: needed -->
+<!-- translation-of: README.md blob: 4b5f219895d7a0a3adf5aa9b2fc7d6f22a07a06f review: needed -->
 <!-- هذا الملف ترجمة عربية لملف README.md. حيث يختلف النصان، يُعتمد النص الإنجليزي. يسجّل السطر السابق النسخة الإنجليزية التي تُرجمت (معرّف Git blob). -->
 <p align="center">
   <picture>
@@ -111,7 +111,7 @@ brew install --cask damiendrash/tap/ferris-idea
 | Linux، ‏x86_64 وaarch64 | AppImage أو حزمة Debian أو أرشيف في [أحدث إصدار](https://github.com/DamienDrash/ferris-idea/releases/latest)؛ غير موقّعة؛ النافذة غير متحقَّق منها على سطح مكتب Linux حقيقي |
 | Windows 11، ‏x64 | ملف ZIP غير موقّع، [نسخة معاينة](https://damiendrash.github.io/ferris-idea/start/windows-preview/) (بالإنجليزية) بلا مثبّت |
 | حاوية، دون نافذة | الأمر `docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea` يشغّل خادم MCP للمجلد |
-| الهاتف والجهاز اللوحي | تطبيقات تتصل بحاسوبك، [قيد العمل](https://damiendrash.github.io/ferris-idea/guides/remote/phone-and-tablet/) (بالإنجليزية) |
+| الهاتف والجهاز اللوحي | تطبيقات تتصل بحاسوبك، [تجريبي](https://damiendrash.github.io/ferris-idea/guides/remote/phone-and-tablet/) (بالإنجليزية) |
 
 الأوامر لكل نظام، وكيفية التحقق من الملف المنزَّل: [تثبيت Ferris IDEA](https://damiendrash.github.io/ferris-idea/ar/start/install/). ثم اتبع
 [أول عشر دقائق لك](https://damiendrash.github.io/ferris-idea/start/first-ten-minutes/) (بالإنجليزية). خوادم اللغات ومحوّلات التنقيح
@@ -137,8 +137,11 @@ brew install --cask damiendrash/tap/ferris-idea
 ## الحالة
 
 **يعمل** (Works) تعني أنه مُنفَّذ ومُختبَر وقابل للاستخدام اليوم، دون صقل. **تجريبي** (Experimental) تعني أنه مُنفَّذ لكنه ناقص أو غير مستقر.
-**قيد العمل** (In progress) تعني أن أجزاء منه موجودة: لا تعتمد عليها بعد. وهي اليوم النافذة على Linux، والخادم المستضاف ذاتيًا، وغرف المشروع،
-وتطبيقا الهاتف والجهاز اللوحي.
+**قيد العمل** (In progress) تعني أن أجزاء منه موجودة: لا تعتمد عليها بعد.
+
+النافذة على Linux، والخادم المستضاف ذاتيًا، وغرف المشروع، وتطبيقا الهاتف والجهاز اللوحي **تجريبية** (Experimental). لا
+تعتمد عليها بعد حيث تتوقف عليها بياناتك أو أمانك: لم تُشاهَد النافذة على Linux إلا على شاشات افتراضية وفي آلات افتراضية، ولم
+يخضع الخادم لمراجعة أمنية مستقلة، ولم تُثبَّت ملفات الإصدار الخاصة بالتطبيقين على جهاز حقيقي.
 
 لا تُوصف لقارئات الشاشة إلا أجزاء من النافذة. ما أُضيف منذ الإصدار 1.6 لم يُقارن جنبًا إلى جنب بعد. كل الثغرات المعروفة:
 [الحالة والحدود المعروفة](https://damiendrash.github.io/ferris-idea/start/status-and-limits/) (بالإنجليزية).

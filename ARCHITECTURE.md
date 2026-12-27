@@ -182,7 +182,7 @@ graph TD
 | `crates/host` | `ferris-idea-host` | the functions of a remote project that run on the host (`SPEC-0318`): language servers, inspections, search, Git, terminals, runs, port forwarding and the debug-adapter start, bound into `ferris-idea serve`; paths that leave the project folder are refused | no TCP listener of its own; servers and adapters over standard input and output |
 | `crates/serve` | `ferris-idea-serve` | the headless backend `ferris-idea serve` (`SPEC-0317`, `SPEC-0321`, ADR-0026): `--stdio` for the SSH channel, `--attach`, `--pair` for hosts without SSH, `--wss` for browsers, device list and revoke | no windowing toolkit |
 | `crates/pairing` | `ferris-idea-pairing` | the paired channel (`SPEC-0321`, ADR-0025 §1b, §1c): hybrid Noise handshake with ML-KEM-1024, encrypted channel, key store, pairing with a short code, the listener of `ferris-idea serve --pair` | `snow`, `libcrux-ml-kem` |
-| `crates/web` | `ferris-idea-web` | the WebSocket endpoint of `ferris-idea serve --wss` (`SPEC-0325`): TLS 1.3 with the hybrid group X25519MLKEM768 only, origin and host checks, authentication before the backend, sign-in, and the page the browser loads (In progress) | `rustls` |
+| `crates/web` | `ferris-idea-web` | the WebSocket endpoint of `ferris-idea serve --wss` (`SPEC-0325`): TLS 1.3 with the hybrid group X25519MLKEM768 only, origin and host checks, authentication before the backend, sign-in, and the page the browser loads (Experimental) | `rustls` |
 | `crates/mobile` | `ferris-idea-mobile` | shared core of the mobile apps (ADR-0029, `SPEC-0326`): pair with a machine running `ferris-idea serve --pair`, list and read the files of its project; keys go through the platform keychain | `uniffi` bindings for Swift and Kotlin; allows `unsafe` for the generated bindings. Besides it, `unsafe` is only in `crates/win-acl` (Windows access lists, ADR-0036 D3) and in the binary crate `crates/app`, which does not apply the workspace lints (process start-up and macOS AppKit calls, six files); `crates/win-acl/tests/no_unsafe_elsewhere.rs` keeps it so |
 | `crates/hybrid-kx` | `ferris-idea-hybrid-kx` | the hybrid post-quantum key exchange `X25519MLKEM768` as a `rustls` group (`SPEC-0325`), for the web endpoint and the Git connections of the mobile core | no other workspace crate |
 | `crates/win-acl` | `ferris-idea-win-acl` | owner-only files and folders on Windows (ADR-0036 decision 3.1, D3): creates them with a protected access control list that has one entry for the current user, restricts existing ones, checks a file the user brings (TLS key); empty on other systems | `windows-sys` (pinned); the only crate whose own code may use `unsafe`, in one module, every block with a `SAFETY:` comment |
@@ -217,7 +217,7 @@ graph TD
 | MCP HTTP server | the window, when the setting `mcp.http` is on (off by default; the user switches it on in Settings › Tools › AI Assistant) | threads inside the window process: Streamable HTTP on `127.0.0.1` at a port the system picks, a bearer token per start, `Host`/`Origin` checks, a discovery file (mode 0600) in the user's settings folder; serves every open project and sees unsaved editor text (`SPEC-0220`, `SPEC-0221`) |
 | `ferris-idea open <folder>` | the user or scripts | headless summary of a workspace, then exits |
 | `ferris-idea serve [<folder>] --stdio` | the window, over the system `ssh` on a remote host | the headless backend of a remote project: session protocol on standard input and output, owns the documents, keeps a session for a reattach after a broken connection (`SPEC-0317`, ADR-0026). It is not an MCP server |
-| `ferris-idea serve` with `--pair`, `--wss`, `--attach`, `--devices` or `--revoke` | the user | the encrypted listener for hosts without SSH and paired devices, the WebSocket endpoint, the bridge to a waiting session, the device list. Both listeners bind `127.0.0.1` unless the network is allowed explicitly (`SPEC-0321`, `SPEC-0325`; In progress) |
+| `ferris-idea serve` with `--pair`, `--wss`, `--attach`, `--devices` or `--revoke` | the user | the encrypted listener for hosts without SSH and paired devices, the WebSocket endpoint, the bridge to a waiting session, the device list. Both listeners bind `127.0.0.1` unless the network is allowed explicitly (`SPEC-0321`, `SPEC-0325`; Experimental) |
 | `ferris-idea drive <verb> …` | the user or scripts | the UI driver from a shell: talks to a running window; external driving is off by default (`SPEC-0319`; In progress) |
 | `ferris-idea trust` with `status`, `add`, `list` or `remove` | the user | reads and changes the store of trusted project folders, then exits (`SPEC-0278`) |
 | `ferris-idea quit` with `--save-all`, `--discard` or `--force` | the user or scripts | asks the running window to quit, then exits |
@@ -230,7 +230,7 @@ graph TD
 | `git`, `ssh`, `kubectl`, profilers | the operations that need them | short-lived children; port forwards (`kubectl port-forward`) last until stopped or the IDE exits |
 | plugins | a plugin action | no process: a fresh `wasmi` instance inside the calling process per call |
 | database sessions | a connection | no process: native drivers inside the IDE process |
-| mobile apps (`mobile/ios`, `mobile/android`) | the user, in a simulator or emulator | native shells over `crates/mobile`; they reach a machine through the paired channel (In progress) |
+| mobile apps (`mobile/ios`, `mobile/android`) | the user | native shells over `crates/mobile`; they reach a machine through the paired channel (Experimental) |
 
 ## Data flow for an edit
 
@@ -301,9 +301,10 @@ operations take a cancellation handle and return stable error codes, no global w
 Remote work is the second direction, and part of it is on `main` already
 ([docs/architecture/REMOTE_AND_MOBILE.md](docs/architecture/REMOTE_AND_MOBILE.md), network rules in
 [ADR-0025](docs/adr/0025-network-security-for-remote-connections.md)): remote projects on
-`ferris-idea serve` (Experimental); remote debugging, more host types, paired devices and project
-rooms for working together (In progress); mobile apps (In
-progress, simulator and emulator only); a web IDE in the browser (In progress: the self-hosted server
+`ferris-idea serve` (Experimental); paired devices and project rooms for working together
+(Experimental); remote debugging and more host types (In progress); mobile apps (Experimental: Android on
+an emulator only, development builds of the iPhone app also on one real iPhone); a web IDE in the browser
+(Experimental: the self-hosted server
 brings a page with files, editor and terminal, [ADR-0028](docs/adr/0028-web-client-rendering.md)).
 
 ## Technology evaluation

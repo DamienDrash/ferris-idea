@@ -1,4 +1,4 @@
-<!-- translation-of: README.md blob: 3440adce0c0da78e1889b80e4700287804bcf0b7 review: needed -->
+<!-- translation-of: README.md blob: 4b5f219895d7a0a3adf5aa9b2fc7d6f22a07a06f review: needed -->
 <!-- Este archivo es una traducción al español de README.md. En caso de discrepancia, prevalece la versión en inglés. -->
 <p align="center">
   <picture>
@@ -104,7 +104,7 @@ brew install --cask damiendrash/tap/ferris-idea
 | Linux, x86_64 y aarch64 | AppImage, paquete Debian o archivo en la [última versión publicada](https://github.com/DamienDrash/ferris-idea/releases/latest); sin firmar; la ventana no está verificada en un escritorio Linux real |
 | Windows 11, x64 | un ZIP sin firmar, [una versión preliminar](https://damiendrash.github.io/ferris-idea/start/windows-preview/) (en inglés) sin instalador |
 | Contenedor, sin ventana | `docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea` inicia el servidor MCP para la carpeta |
-| Teléfono y tableta | aplicaciones que se conectan a tu ordenador, [En curso](https://damiendrash.github.io/ferris-idea/guides/remote/phone-and-tablet/) (en inglés) |
+| Teléfono y tableta | aplicaciones que se conectan a tu ordenador, [Experimental](https://damiendrash.github.io/ferris-idea/guides/remote/phone-and-tablet/) (en inglés) |
 
 Comandos para cada sistema y cómo comprobar una descarga:
 [Instalar Ferris IDEA](https://damiendrash.github.io/ferris-idea/es/start/install/). Después sigue
@@ -131,8 +131,12 @@ Todos los cambios: [CHANGELOG.md](CHANGELOG.md) (en inglés).
 ## Estado
 
 **Funciona** (Works) significa implementado, probado y utilizable hoy, sin estar pulido.
-**Experimental** (Experimental) significa implementado, pero incompleto o inestable. **En curso** (In progress) significa que existen partes: todavía no cuentes con ellas. Hoy es el caso de la ventana en Linux,
-el servidor autoalojado, las salas de proyecto y las aplicaciones para teléfono y tableta.
+**Experimental** (Experimental) significa implementado, pero incompleto o inestable. **En curso** (In progress) significa que existen partes: todavía no cuentes con ellas.
+
+La ventana en Linux, el servidor autoalojado, las salas de proyecto y las aplicaciones para teléfono y tableta están en
+fase **Experimental** (Experimental). Todavía no cuentes con ellas cuando tus datos o tu seguridad dependan de ello: la ventana
+en Linux solo se ha visto en pantallas virtuales y en máquinas virtuales, el servidor no ha tenido ninguna revisión de
+seguridad independiente y los archivos publicados de las aplicaciones no se han instalado en un dispositivo real.
 
 Solo algunas partes de la ventana se describen a los lectores de pantalla. Lo añadido desde la versión 1.6
 todavía no se ha comparado lado a lado. Todas las carencias conocidas:

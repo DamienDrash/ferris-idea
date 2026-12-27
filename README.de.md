@@ -1,4 +1,4 @@
-<!-- translation-of: README.md blob: 3440adce0c0da78e1889b80e4700287804bcf0b7 review: needed -->
+<!-- translation-of: README.md blob: 4b5f219895d7a0a3adf5aa9b2fc7d6f22a07a06f review: needed -->
 <!-- Diese Datei ist eine deutsche Übersetzung von README.md. Wo beide voneinander abweichen, gilt die englische Fassung. Die Zeile darüber hält fest, welche englische Fassung (Git-Blob) übersetzt wurde. -->
 <p align="center">
   <picture>
@@ -103,7 +103,7 @@ brew install --cask damiendrash/tap/ferris-idea
 | Linux, x86_64 und aarch64 | AppImage, Debian-Paket oder Archiv im [neuesten Release](https://github.com/DamienDrash/ferris-idea/releases/latest); unsigniert; das Fenster ist nicht auf einem echten Linux-Desktop geprüft |
 | Windows 11, x64 | ein unsigniertes ZIP, [eine Vorschau](https://damiendrash.github.io/ferris-idea/start/windows-preview/) ohne Installer |
 | Container, ohne Fenster | `docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea` startet den MCP-Server für den Ordner |
-| Smartphone und Tablet | Apps, die sich mit deinem Computer verbinden, [In Arbeit](https://damiendrash.github.io/ferris-idea/guides/remote/phone-and-tablet/) |
+| Smartphone und Tablet | Apps, die sich mit deinem Computer verbinden, [Experimentell](https://damiendrash.github.io/ferris-idea/guides/remote/phone-and-tablet/) |
 
 Befehle für jedes System und wie du einen Download prüfst:
 [Ferris IDEA installieren](https://damiendrash.github.io/ferris-idea/start/install/). Danach folgen
@@ -132,8 +132,12 @@ In einfachen Worten: [Was ist neu](https://damiendrash.github.io/ferris-idea/wha
 
 **Funktioniert** (Works) heißt: heute implementiert, getestet und benutzbar, aber nicht ausgefeilt.
 **Experimentell** (Experimental) heißt: implementiert, aber unvollständig oder instabil. **In Arbeit**
-(In progress) heißt, dass Teile existieren: Verlass dich noch nicht darauf. Heute gilt das für das Fenster
-unter Linux, den selbst gehosteten Server, Projekträume und die Apps für Smartphone und Tablet.
+(In progress) heißt, dass Teile existieren: Verlass dich noch nicht darauf.
+
+Das Fenster unter Linux, der selbst gehostete Server, Projekträume und die Apps für Smartphone und Tablet sind
+**Experimentell** (Experimental). Verlass dich noch nicht darauf, wo deine Daten oder deine Sicherheit davon abhängen:
+Das Fenster unter Linux wurde nur auf virtuellen Bildschirmen und in virtuellen Maschinen gesehen, der Server hat keine
+unabhängige Sicherheitsprüfung, und die Release-Dateien der Apps wurden nicht auf einem echten Gerät installiert.
 
 Nur Teile des Fensters werden Screenreadern beschrieben. Was seit Version 1.6 hinzugekommen ist, wurde
 noch nicht direkt verglichen. Jede bekannte Lücke:

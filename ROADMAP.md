@@ -65,7 +65,7 @@ the feature status words: Done, In progress, Planned, Not reached.
 | M11 | Hosting agents (MCP, Agent Client Protocol) | Done |
 | M12–M15 | Several agents, project organisation, knowledge graph, agent intelligence | Done |
 | M16 | Remote control of the local app from paired devices | Done |
-| M17 | Mobile apps for iOS and Android | Done: tested on a simulator and an emulator; not in an app store |
+| M17 | Mobile apps for iOS and Android | Done: tested on a simulator and an emulator, development builds of the iPhone app also on one real iPhone; not in an app store |
 | M18 | Web IDE in the browser and self-hosting | Done; the web page has no debugger yet |
 | M19 | Harness: Ferris IDEA as the place where developers and the AI of their choice build software together ([ADR-0023](docs/adr/0023-ferris-idea-as-agent-harness.md)) | Done |
 | M20 | Project cockpit, tickets for people and agents, boards to choose from | Done |
@@ -95,7 +95,7 @@ Items of M25 and M28 that are under way are **In progress**; everything else her
 |---|---|
 | macOS (Apple Silicon) desktop window | Works |
 | Signed and notarized macOS download on GitHub releases | Works (since v1.0.0) |
-| Linux desktop window: the window self-test passed once on a virtual X display | In progress |
+| Linux desktop window: the window self-test passed once on a virtual X display | Experimental |
 | Linux release files (archives, AppImage, .deb) with build provenance from the public release workflow | Works |
 | Package managers: Homebrew cask | Works |
 | Package managers: AUR (the package is ready, no new accounts there at the moment) | Planned |

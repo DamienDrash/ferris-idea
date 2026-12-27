@@ -152,8 +152,8 @@ Windows 11, ready after 1.1 s with 169 MB, against 13.2 s and 2,011 MB for Intel
 It notes that IntelliJ IDEA analyses Python more deeply. Ferris IDEA was not measured
 that way, so no speeds are compared here.
 
-**Phones.** Both projects have iOS and Android apps that work on a paired computer. Ferris IDEA's run
-in a simulator and an emulator only so far.
+**Phones.** Both projects have iOS and Android apps that work on a paired computer. Ferris IDEA's are
+Experimental: Android ran on an emulator only, development builds of the iPhone app also on one real iPhone.
 
 ## What others have and Ferris IDEA does not (yet)
 

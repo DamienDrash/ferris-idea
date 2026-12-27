@@ -1,4 +1,4 @@
-<!-- translation-of: README.md blob: 3440adce0c0da78e1889b80e4700287804bcf0b7 review: needed -->
+<!-- translation-of: README.md blob: 4b5f219895d7a0a3adf5aa9b2fc7d6f22a07a06f review: needed -->
 <!-- 本文件是 README.md 的简体中文译文。两者不一致时以英文版为准。上一行记录了翻译所依据的英文版本（git blob）。 -->
 <p align="center">
   <picture>
@@ -100,7 +100,7 @@ brew install --cask damiendrash/tap/ferris-idea
 | Linux，x86_64 和 aarch64 | [最新发布](https://github.com/DamienDrash/ferris-idea/releases/latest)中的 AppImage、Debian 包或压缩包；未签名；窗口尚未在真实的 Linux 桌面上验证 |
 | Windows 11，x64 | 一个未签名的 ZIP，[预览版](https://damiendrash.github.io/ferris-idea/start/windows-preview/)（英文），没有安装程序 |
 | 容器，没有窗口 | `docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea` 为该文件夹启动 MCP 服务器 |
-| 手机和平板 | 连接到你电脑的应用，[开发中](https://damiendrash.github.io/ferris-idea/guides/remote/phone-and-tablet/)（英文） |
+| 手机和平板 | 连接到你电脑的应用，[实验性](https://damiendrash.github.io/ferris-idea/guides/remote/phone-and-tablet/)（英文） |
 
 各系统的命令，以及如何校验下载的文件：[安装 Ferris IDEA](https://damiendrash.github.io/ferris-idea/zh-cn/start/install/)。
 然后看看[最初的十分钟](https://damiendrash.github.io/ferris-idea/start/first-ten-minutes/)（英文）。语言服务器和调试适配器不包含在内；
@@ -125,7 +125,10 @@ brew install --cask damiendrash/tap/ferris-idea
 ## 状态
 
 **可用**（Works）指已实现、有测试、今天就能用，但未经打磨。**实验性**（Experimental）指已实现，但不完整或不稳定。
-**开发中**（In progress）指部分内容已经存在：请暂时不要依赖它们。目前属于这一类的是 Linux 上的窗口、自托管服务器、项目房间，以及手机和平板应用。
+**开发中**（In progress）指部分内容已经存在：请暂时不要依赖它们。
+
+Linux 上的窗口、自托管服务器、项目房间以及手机和平板应用目前为**实验性**（Experimental）。凡是关系到你的数据或安全的地方，请暂时
+不要依赖它们：Linux 上的窗口只在虚拟显示器和虚拟机中看过，服务器未经独立安全审查，应用的发布文件也没有在真机上安装过。
 
 窗口只有部分内容能被屏幕阅读器读出。1.6 版之后新增的内容尚未做并排对比。所有已知的不足：
 [状态与已知限制](https://damiendrash.github.io/ferris-idea/start/status-and-limits/)（英文）。

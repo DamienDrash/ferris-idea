@@ -1,4 +1,4 @@
-<!-- translation-of: README.md blob: 3440adce0c0da78e1889b80e4700287804bcf0b7 review: needed -->
+<!-- translation-of: README.md blob: 4b5f219895d7a0a3adf5aa9b2fc7d6f22a07a06f review: needed -->
 <!-- Bu dosya README.md dosyasının Türkçe çevirisidir. İkisi birbirinden farklı olduğunda İngilizce sürüm geçerlidir. Üstteki satır, hangi İngilizce sürümün (Git blob) çevrildiğini kaydeder. -->
 <p align="center">
   <picture>
@@ -103,7 +103,7 @@ brew install --cask damiendrash/tap/ferris-idea
 | Linux, x86_64 ve aarch64 | [en yeni sürümdeki](https://github.com/DamienDrash/ferris-idea/releases/latest) AppImage, Debian paketi veya arşiv; imzasız; pencere gerçek bir Linux masaüstünde doğrulanmadı |
 | Windows 11, x64 | imzasız bir ZIP, yükleyicisiz [bir önizleme](https://damiendrash.github.io/ferris-idea/start/windows-preview/) (İngilizce) |
 | Konteyner, penceresiz | `docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea` klasör için MCP sunucusunu başlatır |
-| Telefon ve tablet | bilgisayarına bağlanan uygulamalar, [Geliştiriliyor](https://damiendrash.github.io/ferris-idea/guides/remote/phone-and-tablet/) (İngilizce) |
+| Telefon ve tablet | bilgisayarına bağlanan uygulamalar, [Deneysel](https://damiendrash.github.io/ferris-idea/guides/remote/phone-and-tablet/) (İngilizce) |
 
 Her sistem için komutlar ve indirilen dosyanın nasıl denetleneceği:
 [Ferris IDEA'yı kur](https://damiendrash.github.io/ferris-idea/tr/start/install/). Ardından
@@ -130,8 +130,12 @@ Sade bir dille: [Yenilikler](https://damiendrash.github.io/ferris-idea/whats-new
 ## Durum
 
 **Çalışıyor** (Works), uygulanmış, test edilmiş ve bugün kullanılabilir demektir, cilalanmış demek değildir. **Deneysel** (Experimental),
-uygulanmış ama eksik veya kararsız demektir. **Geliştiriliyor** (In progress), bazı parçaların var olduğu anlamına gelir: onlara henüz
-güvenme. Bugün bunlar Linux'taki pencere, kendi barındırdığın sunucu, proje odaları ve telefon ile tablet uygulamalarıdır.
+uygulanmış ama eksik veya kararsız demektir. **Geliştiriliyor** (In progress), bazı parçaların var olduğu anlamına gelir: onlara henüz güvenme.
+
+Linux'taki pencere, kendi barındırdığın sunucu, proje odaları ve telefon ile tablet uygulamaları **Deneysel**
+(Experimental) durumdadır. Verilerin veya güvenliğin onlara bağlı olduğu yerde henüz güvenme: Linux'taki pencere yalnızca
+sanal ekranlarda ve sanal makinelerde görüldü, sunucu bağımsız bir güvenlik incelemesinden geçmedi ve uygulamaların
+sürüm dosyaları gerçek bir cihaza yüklenmedi.
 
 Pencerenin yalnızca bazı bölümleri ekran okuyuculara tanımlanıyor. 1.6 sürümünden sonra eklenenler henüz yan yana karşılaştırılmadı. Bilinen
 her eksik: [Durum ve bilinen sınırlar](https://damiendrash.github.io/ferris-idea/start/status-and-limits/) (İngilizce).

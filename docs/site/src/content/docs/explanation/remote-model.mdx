@@ -38,12 +38,14 @@ Your account on the host decides what the backend may do. It is not a sandbox.
 | Way | Good for | How the two sides know each other | Status |
 |---|---|---|---|
 | **SSH** | a server you already reach with `ssh` | your SSH keys and `known_hosts` | <Status is="experimental" /> |
-| **Pairing** | a phone, a tablet or a machine without SSH | a short code and six digits you compare once, then stored keys | <Status is="in-progress" /> |
-| **Browser** | a self-hosted server | a passkey or the sign-in of your organization, over TLS 1.3 | <Status is="in-progress" /> |
+| **Pairing** | a phone, a tablet or a machine without SSH | a short code and six digits you compare once, then stored keys | <Status is="experimental" /> |
+| **Browser** | a self-hosted server | a passkey or the sign-in of your organization, over TLS 1.3 | <Status is="experimental" /> |
 
 With SSH, the backend opens no port. A paired host listens on its own machine only, until you allow the
 network. An SSH session has all rights of your account; a paired device starts with viewing and gets
-what you grant. The full rules are in [How remote connections are
+what you grant. A window as
+the guest of a paired host is still <Status is="in-progress" />. Pairing and the browser way have had no independent
+security review: do not rely on them yet where data or security depend on it. The full rules are in [How remote connections are
 protected](/guides/remote/security/).
 
 ### If the devices cannot reach each other

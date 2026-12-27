@@ -1,5 +1,5 @@
 ---
-# translation-of: docs/site/src/content/docs/start/install.mdx blob: 4f2291dbd72134013d467ca8d93f79c79db37ddc review: needed
+# translation-of: docs/site/src/content/docs/start/install.mdx blob: 4a5ff540650e39b821d386259626c0313e7a0e92 review: needed
 title: 安装 Ferris IDEA
 seoTitle: 在 macOS、Linux 或 Windows 上安装 Ferris IDEA
 description: 安装签名的 macOS 应用、Linux 安装包、Windows 预览版，或者以容器方式运行无界面的 MCP 服务器，并校验下载的文件。
@@ -24,7 +24,7 @@ Ferris IDEA 不需要账号、许可证密钥或登录。在下面选择你的�
 | Android 9 或更高版本，arm64 | `ferris-idea-1.16.0-android-arm64.apk` | 用项目自己的密钥 | <Status is="experimental" /> |
 | iPhone 和 iPad，iOS 17 或更高版本 | `ferris-idea-1.16.0-ios-unsigned.ipa` | 否：由你自己签名 | <Status is="experimental" /> |
 
-最后一列说的是下载文件，而不是窗口：窗口只在 macOS 上验证过，手机应用仍在开发中（In progress，见
+最后一列说的是下载文件，而不是窗口：窗口只在 macOS 上验证过，手机应用为实验性（Experimental，见
 [状态与已知限制](/zh-cn/start/status-and-limits/#platforms)，英文）。没有面向 Intel 处理器 Mac 的构建，也没有面向 Arm 版 Windows 的构建。
 
 ## 安装
@@ -114,7 +114,7 @@ Windows 上不能用。
 
 iPhone 应用需要 iOS 17 或更高版本，未在 App Store 上架。自 v1.16.0 起，[最新发布](https://github.com/DamienDrash/ferris-idea/releases/latest)中包含
 `ferris-idea-<version>-ios-unsigned.ipa` 及其 `.sha256` 文件。**iPhone 无法直接安装该文件：**它没有签名，必须先用你自己的 Apple 账户签名。
-项目在 iOS 模拟器中测试该应用；尚未试过把该文件安装到 iPhone 上。
+项目在 iOS 模拟器中测试该应用，开发版本也在一台 iPhone 真机上运行过；尚未试过把该文件安装到 iPhone 上。
 
 **不在法国提供。** iPhone 应用包含加密功能，而法国法规对提供此类应用可能要求的申报尚未提交。因此，该应用不提供给在法国使用，你也不得在法国通过
 TestFlight 或发布文件安装它。TestFlight 无法把某个国家排除在公开链接之外，因此项目无法从技术上阻止安装。任何人仍在法国安装该应用，须自行承担责任；

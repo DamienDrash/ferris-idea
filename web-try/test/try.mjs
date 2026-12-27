@@ -42,11 +42,18 @@ function heard(method, params) {
   if (method === "Page.loadEventFired") loaded?.();
 }
 async function chromium() {
-  const program = [process.env.FERRIS_IDEA_TEST_CHROMIUM, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/chromium", "/usr/bin/google-chrome"].find((p) => p && existsSync(p));
+  // Chrome before Chromium: Ubuntu 24.04 lets only the packaged Chrome use its sandbox.
+  const program = [process.env.FERRIS_IDEA_TEST_CHROMIUM, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium"].find((p) => p && existsSync(p));
   const profile = mkdtempSync(join(tmpdir(), "ferris-try-"));
-  const browser = spawn(program, ["--headless=new", "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check", "--disable-background-networking", "--disable-sync", "--use-mock-keychain", "--password-store=basic", `--user-data-dir=${profile}`, "about:blank"], { stdio: "ignore" });
+  const browser = spawn(program, ["--headless=new", "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check", "--disable-background-networking", "--disable-sync", "--use-mock-keychain", "--password-store=basic", `--user-data-dir=${profile}`, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
+  let said = "";
+  browser.stderr.on("data", (text) => { said = (said + text).slice(-4000); });
   const port = join(profile, "DevToolsActivePort");
-  for (let n = 0; n < 1200 && !(existsSync(port) && readFileSync(port, "utf8").includes("\n")); n++) await sleep(50);
+  for (let n = 0; n < 1200 && browser.exitCode === null && browser.signalCode === null && !(existsSync(port) && readFileSync(port, "utf8").includes("\n")); n++) await sleep(50);
+  if (!existsSync(port)) {
+    browser.kill("SIGKILL");
+    throw new Error(`${program} did not start (exit ${browser.exitCode ?? browser.signalCode}):\n${said}`);
+  }
   const [number, path] = readFileSync(port, "utf8").trim().split("\n");
   const ws = new WebSocket(`ws://127.0.0.1:${number}${path}`);
   await new Promise((done, fail) => { ws.onopen = done; ws.onerror = fail; });

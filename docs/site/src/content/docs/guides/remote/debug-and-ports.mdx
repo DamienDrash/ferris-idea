@@ -18,7 +18,7 @@ and opened in your browser. Remote debugging is <Status is="in-progress" />; por
 <FlowDiagram
   label="How a remote debug session travels"
   steps={[
-    { title: 'Debug in the window', text: 'Debug, ⌃⇧D or a run marker asks the backend for the plan of the configuration.' },
+    { title: 'Debug in the window', text: 'Debug in the toolbar or a run marker asks the backend for the plan of the configuration.' },
     { title: 'Trust on the host', text: 'A launch runs project code, so the host project must be trusted.', no: 'Refused with the trust message; attaching still works.' },
     { title: 'Adapter on the host', text: 'The backend starts the debug adapter on the host, over its standard input and output or a private socket in a 0700 folder.' },
     { title: 'Session stream', text: 'Debug messages pass unchanged through the SSH or paired session.' },
@@ -30,11 +30,10 @@ and opened in your browser. Remote debugging is <Status is="in-progress" />; por
 ## Debug a program on the host
 
 1. Open the remote project and set breakpoints in its files as usual.
-2. Start the configuration with **Debug** in the toolbar, <kbd>⌃</kbd><kbd>⇧</kbd><kbd>D</kbd>, or
+2. Start the configuration with **Debug** in the toolbar, <kbd>⌃</kbd><kbd>⇧</kbd><kbd>D</kbd> on macOS, or
    the **Debug** item of a run marker in the gutter.
 3. The Debug tool window opens. Stop, Rerun, stepping, variables, evaluation, Set Value, watches
-   and Java hot swap work as in a local session.
-   {/* link: /guides/run-debug/debug/ */}
+   and Java hot swap work as in [a local session](/guides/run-debug/debug/).
 
 The adapters are those installed on the host: lldb-dap, debugpy, kotlin-debug-adapter, js-debug,
 Delve and java-debug (inside the host's jdtls). The `language_servers` tool and each language guide
@@ -44,7 +43,7 @@ here.
 
 ## Attach to a process, a container or a pod on the host
 
-**Run › Attach to Process…** (<kbd>⌥</kbd><kbd>⇧</kbd><kbd>F5</kbd>) in a remote project lists the
+**Run › Attach to Process…** (<kbd>⌥</kbd><kbd>⇧</kbd><kbd>F5</kbd>, <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>F5</kbd>) in a remote project lists the
 processes of your account on the host. Instead of picking one you can type a target:
 
 | You type | Attaches to |

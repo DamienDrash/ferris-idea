@@ -1,0 +1,87 @@
+---
+title: Get code suggested while you type
+seoTitle: Inline completion with your own or a local model
+description: Switch on gray code suggestions at the caret from your own API or a local model, take them by word, line or whole, and see how much code is sent.
+sidebar:
+  order: 1.6
+---
+import ShortcutFinder from '../../../../components/ShortcutFinder.astro';
+import Status from '../../../../components/Status.astro';
+import { Steps } from '@astrojs/starlight/components';
+
+Inline completion shows a gray suggestion after your caret when you pause. <kbd>Tab</kbd> takes it. It
+is off until you switch it on, and it uses a model you choose. It is <Status is="experimental" />.
+
+You need a service set up for [AI Chat](/guides/ai/ai-chat/), or an endpoint of its own. **A Claude
+plan does not work here:** with it you need an API or a local model for suggestions.
+
+## Switch it on
+
+<Steps>
+
+1. Open the settings and go to **Tools › AI Assistant**.
+
+   <ShortcutFinder ids={['ShowSettings']} />
+
+2. Switch on **Use AI features**, then **Suggest code at the caret** under **Inline completion**.
+3. Choose in **Completion uses** where suggestions come from: **Same as chat**, **OpenAI-compatible
+   API** or **Other endpoint…**, which shows a field **Completion endpoint**.
+4. Name a **Completion model** if it should differ from the chat's. A small, fast model fits better
+   here than a large one.
+5. Choose **Apply**, or press <kbd>Return</kbd>. Then type in a code file and pause.
+
+</Steps>
+
+About half a second after the last key, a gray suggestion appears at the caret.
+
+### Choose the request style
+
+- **Chat** works with every OpenAI-compatible service.
+- **Fill in the middle** sends the code before and after the caret to `/completions`, for models
+  trained for that. The server must support a `suffix`.
+
+## Take a suggestion
+
+| To | macOS | Linux and Windows |
+|---|---|---|
+| take all of it | <kbd>Tab</kbd> | <kbd>Tab</kbd> |
+| take the next word | <kbd>⌥</kbd><kbd>→</kbd> | <kbd>Ctrl</kbd><kbd>→</kbd> |
+| take the next line | <kbd>⌘</kbd><kbd>→</kbd> | <kbd>End</kbd> |
+| see the next or previous one | <kbd>⌥</kbd><kbd>]</kbd> or <kbd>⌥</kbd><kbd>[</kbd> | <kbd>Alt</kbd><kbd>]</kbd> or <kbd>Alt</kbd><kbd>[</kbd> |
+| ask for one now | <kbd>⇧</kbd><kbd>⌥</kbd><kbd>\\</kbd> | <kbd>Shift</kbd><kbd>Alt</kbd><kbd>\\</kbd> |
+| hide it | <kbd>Escape</kbd> | <kbd>Escape</kbd> |
+
+On a keyboard layout without a direct <kbd>[</kbd> or <kbd>]</kbd>, use <kbd>⌃</kbd><kbd>⌥</kbd> with
+<kbd>.</kbd> and <kbd>,</kbd> on macOS, or <kbd>Alt</kbd> with the same keys elsewhere. You can change
+these keys in **Settings › Keymap**.
+
+Asking for one also works while **Suggest code at the caret** is off, as long as **Use AI features** is
+on. That way code is sent only when you press the key.
+
+## What is sent
+
+Up to 4,000 characters before the caret and 4,000 after it go to the endpoint, while automatic
+suggestions are on after every pause that qualifies. Known forms of secrets are masked first. If a
+secret stands on the caret's own line, the whole line is masked. A secret in a form Ferris IDEA does
+not know goes through.
+
+With your own API, each of these requests is billed.
+
+## If it does not work
+
+- **Nothing appears.** Suggestions need one caret, no selection, and nothing but closing brackets,
+  quotes, `;`, `,` or spaces after it on the line.
+- **"No inline suggestion: the AI Assistant is off (Settings › Tools › AI Assistant)"** Switch on
+  **Use AI features**.
+- **"No inline suggestion: name an endpoint and a model in Settings › Tools › AI Assistant"** Fill in
+  both fields, or choose **Same as chat**.
+- **"Inline completion never uses your Claude plan. Choose an API to switch it on."** Pick another
+  entry in **Completion uses**.
+- **It is slow.** A request ends after 20 seconds without a suggestion. Try a smaller model.
+- **The other endpoint refuses the key.** There is no key field for it. It uses the key stored for
+  its host, so set that host up under **Chat** once.
+
+## Next
+
+- [Chat with a model about your code](/guides/ai/ai-chat/)
+- [Code completion from the language server](/guides/project/code-completion/), which needs no AI

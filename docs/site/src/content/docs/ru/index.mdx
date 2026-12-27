@@ -1,69 +1,67 @@
 ---
-# translation-of: docs/site/src/content/docs/index.mdx blob: 872e757d1ab5f51aeaa5e858a0f36d1ae9ec2cc0 review: needed
+# translation-of: docs/site/src/content/docs/index.mdx blob: 9d797e87b2c2d94ec64d950c45489515a1b64c17 review: needed
 title: Документация Ferris IDEA
-seoTitle: "Ferris IDEA: открытая IDE на Rust с SQL-клиентом"
-description: "Ferris IDEA — IDE с открытым исходным кодом на Rust: редактор, отладчик, Git и SQL-клиент в одном окне, а её функции доступны ИИ-агентам через MCP."
-template: splash
+seoTitle: "Ferris IDEA: открытая IDE на Rust со встроенным SQL-клиентом"
+description: "Ferris IDEA — открытая IDE на Rust: редактор, отладчик, Git и SQL-клиент в одном окне, а её операции доступны ИИ-агентам по MCP."
+tableOfContents: false
 editUrl: false
 hero:
-  title: "Ferris IDEA: IDE с открытым исходным кодом на Rust"
-  tagline: Твоя IDE. Твоя база данных. Твоя модель. Rust-нативная IDE со встроенным SQL-клиентом, в которой ты и выбранный тобой ИИ вместе создаёте программы.
+  title: "Ferris IDEA: IDE с открытым кодом, написанная на Rust"
+  tagline: Редактор, отладчик, Git и SQL-клиент в одном окне. ИИ-агенты, которых вы подключаете, выполняют те же операции с правами, которые вы им выдаёте.
   actions:
     - text: Установить Ferris IDEA
       link: start/install/
       icon: right-arrow
-    - text: Обзор MCP-инструментов
-      link: reference/mcp-tools/
-      variant: minimal
+    - text: Попробовать в браузере (на английском)
+      link: https://damiendrash.github.io/ferris-idea/try/
+      variant: secondary
     - text: Исходный код на GitHub
       link: https://github.com/DamienDrash/ferris-idea
       icon: external
       variant: minimal
 ---
-import { CardGrid, LinkCard } from '@astrojs/starlight/components';
 import Screenshot from '../../../components/Screenshot.astro';
-import hero from '../../../assets/shots/java-debugger.webp';
+import Ways from '../../../components/Ways.astro';
+import hero from '../../../../../images/hero-dark.webp';
 import tools from '../../../generated/mcp-tools.json';
+
+{/* The light picture is shown in the light theme as soon as docs/images/hero-light.webp exists. */}
+export const light = Object.values(import.meta.glob('../../../../../images/hero-light.webp', { eager: true, import: 'default' }))[0];
+
+{/* Links in the hero are not rewritten for the base path: they are written relative. */}
+
+## Что вы хотите сделать?
+
+<Ways items={[
+  { goal: 'Установить', text: 'macOS, Linux, предварительная версия для Windows или контейнер без окна.', to: 'start/install' },
+  { goal: 'Сделать первые шаги', text: 'Открыть проект, довериться ему и приступить к работе (на английском).', to: ['start/first-ten-minutes', 'start/first-project'] },
+  { goal: 'Подключить ИИ-агента', text: 'Claude Code, Cursor или другой MCP-клиент и его первое право.', to: 'start/connect-an-agent' },
+  { goal: 'Работать с базой данных', text: 'Подключиться к PostgreSQL, MySQL, MariaDB или SQLite, выполнять запросы и редактировать (на английском).', to: 'guides/databases/sql-client' },
+  { goal: 'Разместить для команды', text: 'Сервер на Linux, который открывают в браузере. В разработке (на английском).', to: ['guides/self-hosting/install-the-server', 'guides/remote/self-host'] },
+  { goal: 'Узнать, что не доделано', text: 'Что работает, что экспериментально и чего не хватает (на английском).', to: ['start/status-and-limits', 'https://github.com/DamienDrash/ferris-idea#development-status'] },
+]} />
 
 <Screenshot
   src={hero}
+  light={light}
   wide
   priority
-  alt="Окно Ferris IDEA с небольшим Java-проектом: слева дерево Project, редактор остановлен на точке останова в Warehouse.java, рядом с кодом показаны значения переменных, ниже окно инструментов Debug с двумя кадрами стека и переменными batch, ordered, item, fresh, this и items"
-  what="Java-программа, остановленная на точке останова, со значениями переменных в строке и окном инструментов Debug"
-  how="демо-проект, тема Ferris IDEA Dark"
-  build="отладочная сборка коммита 970f18e3"
-  date="2026-11-14"
+  alt="Окно Ferris IDEA с небольшим Python-проектом: слева дерево Project, редактор остановлен на точке останова в pricing.py, значения discount и goods показаны рядом с кодом, справа AI Chat с запросом демонстрационного агента на изменение одного файла, его diff и кнопками Don't allow, Don't allow, tell why… и Allow once, а ниже — окно Debug с тремя кадрами стека и переменными discount, goods и lines"
+  what="Python-программа, остановленная на точке останова, и изменение от агента, ожидающее вашего ответа"
+  how="вымышленный проект и демонстрационный агент, отрисовано вне экрана"
+  build="отладочная сборка из исходного кода v1.16.0"
+  date="2026-12-27"
 />
 
-{/* Links in component props and in the hero are not rewritten for the base path: on this page
-    they are written relative to /ru/ (CONTRIBUTING-CONTENT.md). */}
+Ferris IDEA — настольная IDE с анализом кода через языковые серверы, которые вы устанавливаете сами,
+отладчиком, Git, инструментами для баз данных, HTTP-клиентом и терминалом. Она распространяется под
+Apache License 2.0: без цены, учётной записи и проверки лицензии. Окно проверено на macOS с Apple
+Silicon; есть пакеты для Linux и предварительная версия для Windows.
 
-Ferris IDEA — десктопная IDE с открытым исходным кодом, написанная на Rust: редактор, анализ кода
-через языковые серверы, отладчик, Git, инструменты для баз данных (SQL-клиент), HTTP-клиент и
-терминал в одном окне. Те же возможности доступны подключённым тобой ИИ-агентам как MCP-инструменты,
-и каждый инструмент, который что-то меняет, сначала проверяет выданные тобой права.
+## Что-нибудь найти
 
-:::note
-Русские страницы — перевод английской документации; если они расходятся, действует английская
-версия. Перевод подготовлен с помощью ИИ и ещё не проверен носителем языка. Страницы без перевода
-показываются на английском.
-:::
-
-Ferris IDEA распространяется по лицензии Apache 2.0: без цены, без учётной записи и без проверки лицензии. Окно проверено на macOS с Apple Silicon; есть пакеты для Linux и предварительная версия для Windows.
-
-## С чего начать
-
-<CardGrid>
-  <LinkCard title="Первые шаги" href="start/install/" description="Установка на macOS или Linux или сервер без окна в контейнере." />
-  <LinkCard title="Подключить ИИ-агента" href="start/connect-an-agent/" description="Подключи Claude Code, Cursor или другой MCP-клиент к проекту и выдай первое право." />
-  <LinkCard title="SQL-клиент" href="guides/databases/sql-client/" description="Подключись к PostgreSQL, MySQL, MariaDB или SQLite, выполняй запросы, правь данные и сравнивай схемы (на английском)." />
-  <LinkCard title="MCP-сервер для ИИ-агентов" href="guides/ai/mcp-server/" description="Что агент может делать через IDE: переименовывать символы, отлаживать, выполнять SQL и работать с Git (на английском)." />
-  <LinkCard title="Планирование на досках" href="guides/planning/boards/" description="Одни и те же тикеты списком, на Kanban, Scrum, Gantt или в матрице Эйзенхауэра (на английском)." />
-  <LinkCard title="MCP-инструменты" href="reference/mcp-tools/" description={`Все ${tools.count || ''} инструменты, которые может вызвать агент, с их аргументами и нужными им правами (на английском).`} />
-  <LinkCard title="Сочетания клавиш" href="reference/keyboard-shortcuts/" description="Найди сочетание по названию действия или нажми клавиши, чтобы найти действие (на английском)." />
-  <LinkCard title="Как проверяется вызов агента" href="explanation/agent-calls/" description="Права, пробные запуски (dry run), доверие к проекту и журнал изменяющих вызовов (на английском)." />
-  <LinkCard title="Стоимость и сравнение" href="explanation/comparison/" description="Сколько стоит лицензия каждой IDE для твоей команды, бок о бок (на английском)." />
-  <LinkCard title="Вопросы и ответы" href="faq/" description="Безопасность, агенты и модели, работа без сети, стоимость и лицензия." />
-  <LinkCard title="Ferris IDEA и другие IDE" href="explanation/other-ides/" description="Чем она отличается от IntelliJ IDEA, DataGrip, Visual Studio Code и Zed (на английском)." />
-</CardGrid>
+- [Сочетания клавиш](/ru/reference/keyboard-shortcuts/): найти сочетание по названию или нажать клавиши, чтобы узнать действие (на английском).
+- [MCP-инструменты](/ru/reference/mcp-tools/): все {tools.count || ''} операций, которые может вызвать агент, с нужными правами (на английском).
+- [Командная строка](/ru/reference/cli/): все команды программы (на английском).
+- [Переход с другой IDE](/ru/guides/settings/import-from-other-ides/) и [чем отличается Ferris IDEA](/ru/explanation/other-ides/) (на английском).
+- [Что нового](/ru/whats-new/) в текущей версии (на английском).

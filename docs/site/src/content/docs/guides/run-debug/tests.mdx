@@ -15,6 +15,9 @@ passed and failed tests. The test runner and the result tree are <Status is="wor
 
 <Tour id="python-tests" />
 
+You need a trusted project (**File › Trust Project…**) and the test runner itself, installed the way
+your project does it.
+
 ## Which test runners
 
 | Language | Runner | Report it reads |
@@ -34,12 +37,12 @@ Plain `unittest` for Python, Mocha, Node's own test runner, NUnit and xUnit are 
    functions and `Test…` classes, Vitest and Jest `describe`, `it` and `test`, Go `TestXxx`,
    Rust `#[test]` and `#[tokio::test]`, JUnit methods and classes.
 2. Click ▶, or put the caret in the test and choose **Run › Run Current File**
-   (<kbd>⌃</kbd><kbd>⇧</kbd><kbd>R</kbd>). Only that test runs.
+   (<kbd>⌃</kbd><kbd>⇧</kbd><kbd>R</kbd>, <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>F10</kbd>). Only that test runs.
 3. The Run tool window opens with the result tree beside the output.
 
 ## Run the whole suite
 
-Choose the detected test configuration in **Run › Run…** (<kbd>⌃</kbd><kbd>⌥</kbd><kbd>R</kbd>):
+Choose the detected test configuration in **Run › Run…** (<kbd>⌃</kbd><kbd>⌥</kbd><kbd>R</kbd>, <kbd>Alt</kbd><kbd>Shift</kbd><kbd>F10</kbd>):
 **cargo test**, **pytest**, **vitest**, **jest**, **go test**, **mvn test** or **gradle test**.
 For your own command, create a configuration of kind **Test** with its report format and file
 ([Run configurations](/guides/run-debug/run-configurations/)).
@@ -60,12 +63,12 @@ The toolbar:
 | Button | What it does |
 |---|---|
 | Show Passed | shows or hides passed tests |
-| Rerun Failed Tests | runs only the tests that failed, as a temporary configuration "Failed tests of *name*"; greyed, with the reason in its tooltip, when the runner cannot select tests |
+| Rerun Failed Tests | runs only the tests that failed, as a temporary configuration "Failed tests of *name*"; grayed, with the reason in its tooltip, when the runner cannot select tests |
 | Sort | in the runner's order, alphabetically or by time |
 | Expand All, Collapse All | the whole tree |
 | Test History | the last ten runs of this configuration |
 
-**Run › Rerun Tests** (<kbd>⌃</kbd><kbd>⌘</kbd><kbd>R</kbd>) reruns every test tab.
+**Run › Rerun Tests** (<kbd>⌃</kbd><kbd>⌘</kbd><kbd>R</kbd>, <kbd>Alt</kbd><kbd>Shift</kbd><kbd>R</kbd>) reruns every test tab.
 
 Test history is kept beside your settings, never in the project, and holds only the tree, not the
 output. There is no export of results.
@@ -73,7 +76,7 @@ output. There is no export of results.
 ## Debug a test
 
 Put the caret in the test and choose **Run › Debug Current File**
-(<kbd>⌃</kbd><kbd>⇧</kbd><kbd>D</kbd>). For Jest the ▶ menu also has **Debug**. Debugging is
+(<kbd>⌃</kbd><kbd>⇧</kbd><kbd>D</kbd> on macOS; no key on Linux and Windows). For Jest the ▶ menu also has **Debug**. Debugging is
 described in [Debug a program](/guides/run-debug/debug/).
 
 ## Coverage
@@ -81,7 +84,7 @@ described in [Debug a program](/guides/run-debug/debug/).
 Ferris IDEA has no coverage runner: there is no "Run with Coverage" and no coverage in the editor
 gutter. If your build writes an LCOV or Cobertura report (for example `coverage/lcov.info` or
 `coverage.xml`), the project cockpit can show its line coverage as a tile
-in its Cockpit tool window.{/* link: /guides/planning/cockpit/ */}
+in its [Cockpit tool window](/guides/planning/cockpit/).
 
 ## When it does not work
 
@@ -90,7 +93,7 @@ in its Cockpit tool window.{/* link: /guides/planning/cockpit/ */}
   format and the file.
 - **pytest: "No module named pytest"**: install pytest into the selected interpreter
   ([Python](/guides/languages/python/#choose-the-interpreter)).
-- **Rerun Failed Tests is greyed**: its tooltip names why, for example a runner that cannot pick
+- **Rerun Failed Tests is grayed**: its tooltip names why, for example a runner that cannot pick
   single tests.
 
 ## Shortcuts

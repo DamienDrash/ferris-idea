@@ -25,13 +25,15 @@ passwords in the keychain, TLS and SSH tunnels: <Status is="works" />.
 ## Add a connection
 
 1. Open the **Database** tool window from the stripe on the right.
-2. Click **+** (New Data Source…) in its toolbar, or press <kbd>⌘</kbd><kbd>N</kbd>
-   (<kbd>Ctrl</kbd><kbd>N</kbd>) in the tree. You can also right-click the tree and choose
-   **New › Data Source…**. The **New Connection** dialog opens on its **General** page.
-3. Choose the **System**. Type to filter the list by name; <kbd>↑</kbd> <kbd>↓</kbd> and
-   <kbd>↩</kbd> pick one. The line below the list says how well that system is tested, for example
-   "Tested with 18.6" for PostgreSQL or "Beta: Ferris IDEA has not tested this system against a
-   server".
+2. Click **New Data Source…**. The button stands in the window while there is no connection yet;
+   later, click **+** in its toolbar or press <kbd>⌘</kbd><kbd>N</kbd>
+   (<kbd>Ctrl</kbd><kbd>N</kbd>) in the tree. **Tools › Database › New Data Source…** and Search
+   Everywhere do the same. The **New Connection** dialog opens on its **General** page.
+3. Choose the **System**. SQLite and DuckDB, which need no server, stand first. Type to filter the
+   list by name; <kbd>↑</kbd> <kbd>↓</kbd> and <kbd>↩</kbd> pick one. The line below the list says
+   how well that system is tested, for example "Tested with PostgreSQL 18.6 (local reference
+   server)" or "Beta: Ferris IDEA has not tested this system against a server". Ten systems of the
+   list [cannot be connected](/guides/databases/systems/#listed-not-connectable-yet).
 4. Give it a **Name**, then fill **Host**, **Port**, **Database** and **User**. An empty port
    means the system's default (5432 for PostgreSQL, 3306 for MySQL and MariaDB, 1433 for SQL
    Server).
@@ -59,6 +61,8 @@ sqlserver://app@db.example.com:1433/shop
 oracle://app@db.example.com:1521/FREEPDB1
 sqlite:data/shop.db
 duckdb:data/analytics.duckdb
+mongodb://app@db.example.com:27017/shop
+redis://db.example.com:6379/0
 ```
 
 The schemes of the other built-in systems work as well (`cockroachdb://`, `tidb://`,
@@ -69,9 +73,14 @@ URLs (`jdbc:…`) are not read here; see
 
 ## Connect to a SQLite or DuckDB file
 
+If the file is in the project, double-click it in the project tree, or right-click it and choose
+**Add as Data Source…**. The dialog opens filled in; nothing connects before you click **Save**.
+
+Otherwise:
+
 1. Choose **SQLite** (or **DuckDB**) as the system. The host fields give way to **File**.
-2. Type the path. A relative path is read from the project folder, so `data/shop.db` keeps working
-   when the project moves.
+2. Click **Choose…** and pick the file, or type the path. A relative path is read from the project
+   folder, so `data/shop.db` keeps working when the project moves.
 3. If the file does not exist yet, click **Create File**. It is created with mode 600, never over
    an existing file and never in a folder that does not exist. **Test Connection** never creates a
    file.
@@ -114,7 +123,8 @@ path = "data/shop.db"
 
 ## Secure the connection with TLS
 
-The **SSH/SSL** page sets the TLS mode with the **SSL** button, which steps through the modes:
+The **SSH/SSL** page sets the TLS mode with the **SSL** button, which steps through the modes. While
+a weaker mode is chosen, **Use verify-full** goes back to the strictest one.
 
 | Mode | What it does |
 |---|---|
@@ -153,11 +163,12 @@ server's own host name through the tunnel.
 ## Set the connection's options
 
 - **Read-only** on the General page keeps every console and agent of this connection to reading.
-- **Colour** steps through red, orange, yellow, green, blue, violet, grey and none, and marks the
+- **Colour** steps through red, orange, yellow, green, blue, violet, gray and none, and marks the
   connection in the Database tree, for example red for production.
 - **Comment** is shown in the connection's quick documentation.
 - On the **Options** page: **Auto-commit in consoles and editors** (on by default; off starts
-  consoles in manual transactions), **Startup script** (SQL run after connecting), **Connect
+  consoles in manual transactions), **Startup script** (SQL run after connecting, only in a project
+  you [trust](/start/first-project/#trust-the-project-or-keep-safe-mode)), **Connect
   timeout** (10 seconds when empty), **Query timeout** and **Keep-alive** in seconds, and
   **Schemas**, a filter such as `app*, audit` (all schemas when empty).
 - The query timeout is applied by PostgreSQL, MySQL and MariaDB; SQLite, SQL Server, Oracle and
@@ -182,7 +193,7 @@ changed since the test".
 
 ## Bring connections from IntelliJ IDEA
 
-When the project has the reference IDE's `.idea/dataSources.xml`, the Database tool window lists
+When the project has IntelliJ IDEA's `.idea/dataSources.xml`, the Database tool window lists
 its data sources under "From the project's .idea, not added yet", each with **Add…**. Add fills the
 dialog with the name, system and file or host, port and database; you enter the user and password.
 SQLite, PostgreSQL, MySQL, MariaDB and SQL Server sources are read; TLS is set to `verify-full`
@@ -210,8 +221,8 @@ files next to it; see [Database systems](/guides/databases/systems/).
 - **Host key refused**: connect once with `ssh` in a terminal and check the key, so that it is in
   your `known_hosts`.
 - **SQLite "locked"**: another program holds a write lock for longer than SQLite's 5 second wait.
-- **"needs the ODBC route, which Ferris IDEA does not have yet"**: systems such as Db2 or Snowflake
-  are in the catalogue but cannot be connected yet.
+- **"needs the ODBC route, which Ferris IDEA does not have yet"**: ten systems, such as Db2 or
+  Snowflake, are in the list but [cannot be connected](/guides/databases/systems/#listed-not-connectable-yet).
 
 To report a problem with one database system, use **Tools › Database › Report a Problem with This
 Database…**. It builds the report on your machine, replaces host, database and user names with

@@ -1,8 +1,8 @@
 ---
-# translation-of: docs/site/src/content/docs/start/install.mdx blob: b2327226d12ddbd7bdb622658c6d1ae160cfa585 review: needed
+# translation-of: docs/site/src/content/docs/start/install.mdx blob: 4f2291dbd72134013d467ca8d93f79c79db37ddc review: needed
 title: Ferris IDEA installieren
-seoTitle: "Ferris IDEA auf macOS oder Linux installieren"
-description: Installiere die signierte macOS-App, die Linux-Pakete oder den Headless-MCP-Server als Container, und prüfe, was du heruntergeladen hast.
+seoTitle: "Ferris IDEA auf macOS, Linux oder Windows installieren"
+description: Installiere die signierte macOS-App, die Linux-Pakete, die Windows-Vorschau oder den Headless-MCP-Server als Container und prüfe deinen Download.
 sidebar:
   order: 1
 ---
@@ -10,71 +10,144 @@ import Command from '../../../../components/Command.astro';
 import Status from '../../../../components/Status.astro';
 
 Ferris IDEA braucht kein Konto, keinen Lizenzschlüssel und keine Anmeldung. Wähle unten deine
-Plattform; die Wahl gilt für jeden Befehl auf dieser Website. Die Statuswörter bleiben englisch:
-**Works** (funktioniert), **Experimental** (experimentell), **In progress** (in Arbeit), **Planned**
-(geplant), **Not planned** (nicht geplant).
+Plattform; die Wahl gilt für jeden Befehl auf dieser Website. Die Dateinamen sind die der Version
+1.16.0 (2026-12-26); alle liegen auf ihrer
+[Release-Seite](https://github.com/DamienDrash/ferris-idea/releases/tag/v1.16.0). Die Statusangaben
+bleiben englisch: Works heißt Funktioniert, Experimental heißt Experimentell, In progress heißt In
+Arbeit.
 
-| Plattform | Was du bekommst | Status |
-|---|---|---|
-| macOS auf Apple Silicon | das Fenster und den Befehl `ferris-idea`, signiert und notarisiert | <Status is="works" /> |
-| iPhone, iOS 17+ | die Mobil-App als unsignierte IPA, die du selbst signierst, oder aus dem Quellcode gebaut, seit v1.16.0; nur im Simulator getestet | <Status is="experimental" /> |
-| Linux x86_64 und aarch64 | AppImage, Debian-Paket oder portables Archiv; das Fenster ist nur auf macOS geprüft | <Status is="works" /> |
-| Container (Linux x86_64 und aarch64) | der Headless-MCP-Server für einen eingehängten Ordner, ohne Fenster | <Status is="works" /> |
-| Android 9 oder neuer, arm64 | die mobile App als APK, seit v1.16.0; nur auf einem Emulator gelaufen | <Status is="experimental" /> |
-| Windows 11 x64 | eine unsignierte Vorschau als ZIP, seit v1.16.0; nur in virtuellen Maschinen ausprobiert; kein Installer | <Status is="experimental" /> |
+| Plattform | Datei des Releases | Signiert | Der Download |
+|---|---|---|---|
+| macOS auf Apple Silicon | `FerrisIDEA-1.16.0-macos-arm64.dmg` | Developer ID, von Apple notarisiert | <Status is="works" /> |
+| Debian 13, Ubuntu 24.04 oder neuer | `ferris-idea_1.16.0_amd64-unsigned.deb`, `…_arm64-unsigned.deb` | nein | <Status is="works" /> |
+| Anderes Linux mit glibc 2.39 oder neuer | `ferris-idea-1.16.0-x86_64-unsigned.AppImage`, `…-aarch64-unsigned.AppImage` | nein | <Status is="works" /> |
+| Dasselbe, entpackt | `ferris-idea-1.16.0-linux-x86_64-unsigned.tar.gz`, `…-aarch64-unsigned.tar.gz` | nein | <Status is="works" /> |
+| Windows 11 auf x64 | `ferris-idea-1.16.0-windows-x86_64-unsigned.zip` | nein | <Status is="experimental" /> |
+| Container, ohne Fenster | `ghcr.io/damiendrash/ferris-idea:1.16.0` | nein | <Status is="works" /> |
+| Android 9 oder neuer, arm64 | `ferris-idea-1.16.0-android-arm64.apk` | mit dem eigenen Schlüssel des Projekts | <Status is="experimental" /> |
+| iPhone und iPad, iOS 17 oder neuer | `ferris-idea-1.16.0-ios-unsigned.ipa` | nein: du signierst selbst | <Status is="experimental" /> |
+
+Die letzte Spalte bezieht sich auf den Download, nicht auf das Fenster: Das Fenster ist nur auf macOS
+geprüft, und die Apps für das Smartphone sind In Arbeit
+([Stand und bekannte Grenzen](/de/start/status-and-limits/#platforms), Englisch). Es gibt keinen Build
+für Macs mit Intel-Prozessor und keinen für Windows auf Arm.
 
 ## Installieren
 
 <Command
   macos="brew install --cask damiendrash/tap/ferris-idea"
-  linux={'# Debian 13, Ubuntu 24.04 or later; download the .deb for your architecture first\nsudo apt install ./ferris-idea_*_amd64-unsigned.deb\n\n# or the AppImage, on any distribution with glibc 2.39 or later\nchmod +x ferris-idea-*-x86_64-unsigned.AppImage\n./ferris-idea-*-x86_64-unsigned.AppImage'}
-  container={'docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea'}
+  linux={'# Debian and Ubuntu; on an Arm machine replace amd64 by arm64\ncurl -LO https://github.com/DamienDrash/ferris-idea/releases/download/v1.16.0/ferris-idea_1.16.0_amd64-unsigned.deb\nsudo apt install ./ferris-idea_1.16.0_amd64-unsigned.deb'}
+  container={'docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea:1.16.0'}
 />
 
-- **macOS ohne Homebrew:** Lade `FerrisIDEA-<version>-macos-arm64.dmg` aus dem
-  [neuesten Release](https://github.com/DamienDrash/ferris-idea/releases/latest), öffne es und zieh
-  Ferris IDEA in den Ordner „Programme“. Das Kommandozeilenprogramm liegt in der App:
-  `/Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea`.
-- **Die Linux-Dateien** liegen im [neuesten Release](https://github.com/DamienDrash/ferris-idea/releases/latest):
-  `ferris-idea_<version>_amd64-unsigned.deb` und `…_arm64-unsigned.deb`,
-  `ferris-idea-<version>-x86_64-unsigned.AppImage` und `…-aarch64-unsigned.AppImage` sowie die
-  portablen Archive `ferris-idea-<version>-linux-x86_64-unsigned.tar.gz` und `…-aarch64-unsigned.tar.gz`.
-  Das Debian-Paket braucht Debian 13 oder Ubuntu 24.04 und neuer, das AppImage glibc 2.39 oder neuer.
-- **Der Container** startet den MCP-Server über Standardein- und -ausgabe für den Ordner, der unter
-  `/workspace` eingehängt ist. Er hat kein Fenster und keines der Programme, die Werkzeuge starten
-  (Git, Compiler, Language Server, Debugger); diese Werkzeuge melden, dass das Programm fehlt.
-  Dateien, die er in den eingehängten Ordner schreibt, gehören dem Benutzer 65532, außer du ergänzt
-  `--user "$(id -u):$(id -g)"`.
+### macOS ohne Homebrew
 
-## Prüfen, was du heruntergeladen hast
+Lade das `.dmg`, öffne es und zieh **FerrisIDEA** nach **Programme**. Homebrew legt außerdem den Befehl
+`ferris-idea` in deinen `PATH`. Nach einer manuellen Installation lautet der Befehl
+`/Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea`.
 
-Die macOS-App ist mit einer Developer ID signiert, notarisiert und mit angeheftetem Ticket (stapled)
-versehen; macOS prüft sie beim Öffnen. Die Linux-Dateien tragen `-unsigned` im Namen: Für sie bürgen
-die Build-Provenienz (build provenance), die GitHub für den Release-Workflow aufzeichnet, und die
-Prüfsummen des Releases.
+### AppImage
+
+Eine Datei, nichts zu installieren:
+
+```sh
+curl -LO https://github.com/DamienDrash/ferris-idea/releases/download/v1.16.0/ferris-idea-1.16.0-x86_64-unsigned.AppImage
+chmod +x ferris-idea-1.16.0-x86_64-unsigned.AppImage
+./ferris-idea-1.16.0-x86_64-unsigned.AppImage
+```
+
+### Portables Archiv
+
+Das Archiv läuft dort, wo du es entpackst, oder installiert sich ohne Administratorrechte für deinen
+Benutzer:
+
+```sh
+tar xzf ferris-idea-1.16.0-linux-x86_64-unsigned.tar.gz
+cd ferris-idea-1.16.0-linux-x86_64
+./install.sh
+```
+
+`install.sh` kopiert das Programm, den Menüeintrag und die Icons nach `~/.local`. `~/.local/bin` muss in
+deinem `PATH` liegen; das Skript sagt es, wenn das nicht der Fall ist. Die `README.md` im Archiv nennt die
+Bibliotheken, die das Fenster braucht. Das Debian-Paket bringt sie mit.
+
+### Windows
+
+Das ZIP hat keinen Installer: Du entpackst es und startest `ferris-idea.exe`. Lies zuerst die
+[Windows-Vorschau](/de/start/windows-preview/) (Englisch); sie listet auf, was dort nicht funktioniert.
+
+### Container
+
+Der Container ist der MCP-Server für Coding-Agenten, für den unter `/workspace` eingehängten Ordner. Er
+hat kein Fenster, kein Git, keine Compiler, keine Language Server und keine Debugger; ein Werkzeug, das
+eines davon braucht, meldet, dass es fehlt. Neue Dateien gehören dem Benutzer 65532, außer du ergänzt
+`--user "$(id -u):$(id -g)"`.
+
+### Android
+
+Android fragt dich um Erlaubnis, eine App zu installieren, die nicht aus einem Store kommt. Prüfe zuerst
+die Datei, wie unten beschrieben. Was die App tut:
+[Smartphone und Tablet](/de/guides/remote/phone-and-tablet/) (Englisch).
+
+## Den Download prüfen
+
+macOS prüft Signatur und Notarisierung selbst, wenn du die App öffnest. Bei jeder anderen Datei
+vergleichst du die Prüfsumme mit `SHA256SUMS` des Releases. Die Attestierung zeigt, dass der
+Release-Workflow des Projekts die Linux- und Windows-Dateien gebaut hat; dafür brauchst du die
+[GitHub-Kommandozeile](https://cli.github.com).
 
 <Command
-  linux={'sha256sum -c --ignore-missing SHA256SUMS\ngh attestation verify ferris-idea_*_amd64-unsigned.deb --repo DamienDrash/ferris-idea'}
-  container="gh attestation verify oci://ghcr.io/damiendrash/ferris-idea:latest --repo DamienDrash/ferris-idea"
+  macos={'codesign --verify --deep --strict --verbose=2 /Applications/FerrisIDEA.app\nspctl --assess --type execute --verbose /Applications/FerrisIDEA.app'}
+  linux={'curl -LO https://github.com/DamienDrash/ferris-idea/releases/download/v1.16.0/SHA256SUMS\nsha256sum -c --ignore-missing SHA256SUMS\ngh attestation verify ferris-idea_1.16.0_amd64-unsigned.deb --repo DamienDrash/ferris-idea'}
+  windows={'(Get-FileHash -Algorithm SHA256 .\\ferris-idea-1.16.0-windows-x86_64-unsigned.zip).Hash.ToLower()\nGet-Content .\\ferris-idea-1.16.0-windows-x86_64-unsigned.sha256'}
+  container="gh attestation verify oci://ghcr.io/damiendrash/ferris-idea:1.16.0 --repo DamienDrash/ferris-idea"
 />
 
-## Prüfen, dass es läuft
+Unter Windows müssen beide Zeilen denselben Wert zeigen. Das Zertifikat der APK kannst du mit dem in der
+[Sicherheitsrichtlinie](https://github.com/DamienDrash/ferris-idea/blob/v1.16.0/SECURITY.md#verifying-a-download)
+des Projekts vergleichen (Englisch).
+
+## Zum ersten Mal starten
+
+1. Starte **Ferris IDEA** aus dem Ordner Programme oder dem Menü deines Desktops, oder führe
+   `ferris-idea launch` in einem Terminal aus.
+2. Das Fenster **Willkommen bei Ferris IDEA** öffnet sich. **Öffnen** wählt einen Ordner, **Neues
+   Projekt** legt einen an.
+3. Um zu sehen, welche Version du hast, frag das Programm:
 
 <Command
   macos="/Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea --version"
   linux="ferris-idea --version"
-  container="docker run --rm ghcr.io/damiendrash/ferris-idea --version"
+  windows=".\ferris-idea.exe --version"
+  container="docker run --rm ghcr.io/damiendrash/ferris-idea:1.16.0 --version"
 />
 
-Die Antwort nennt die Version und die Stufe, zum Beispiel `ferris-idea 1.6.0 (stable)`.
+Die Antwort ist `ferris-idea 1.16.0 (stable)`.
+
+Vervollständigung, Navigation und Debugging kommen aus Programmen, die du einmal je Sprache
+installierst, etwa einem Language Server.
+[Deine ersten zehn Minuten](/de/start/first-ten-minutes/) (Englisch) macht das mit einem kleinen Projekt.
 
 ## iPhone
 
-Die iPhone-App braucht iOS 17 oder neuer und steht nicht im App Store. Seit v1.16.0 enthält das Release sie als `ferris-idea-<version>-ios-unsigned.ipa` mit einer `.sha256`-Datei. **So installiert ein iPhone diese Datei nicht:** Sie ist nicht signiert und muss zuerst mit deinem eigenen Apple-Account signiert werden. Die Installation dieser Datei auf einem iPhone ist nicht erprobt.
+Die iPhone-App braucht iOS 17 oder neuer und steht nicht im App Store. Seit v1.16.0 enthält das
+[neueste Release](https://github.com/DamienDrash/ferris-idea/releases/latest) sie als
+`ferris-idea-<version>-ios-unsigned.ipa` mit einer `.sha256`-Datei. **So, wie sie ist, installiert ein
+iPhone diese Datei nicht:** Sie hat keine Signatur und muss zuerst mit deinem eigenen Apple-Account
+signiert werden. Das Projekt testet die App im iOS-Simulator; die Installation dieser Datei auf einem
+iPhone ist nicht erprobt.
 
-**Kein Angebot in Frankreich.** Die iPhone-App enthält Verschlüsselung, und die Erklärung, die französische Vorschriften dafür verlangen können, wurde nicht abgegeben. Die App wird deshalb nicht zur Nutzung in Frankreich angeboten und darf dort weder über TestFlight noch aus der Release-Datei installiert werden. TestFlight kann bei einem öffentlichen Link kein Land ausschließen, das Projekt kann eine Installation also technisch nicht verhindern. Wer die App in Frankreich trotzdem installiert, tut das auf eigene Verantwortung; soweit das Gesetz es zulässt, übernimmt das Projekt dafür keine Haftung.
+**Kein Angebot in Frankreich.** Die iPhone-App enthält Verschlüsselung, und die Erklärung, die
+französische Vorschriften für ihre Bereitstellung verlangen können, wurde nicht abgegeben. Die App wird
+deshalb nicht zur Nutzung in Frankreich angeboten, und du darfst sie dort weder über TestFlight noch aus
+der Release-Datei installieren. TestFlight kann bei einem öffentlichen Link kein Land ausschließen, das
+Projekt kann eine Installation also technisch nicht verhindern. Wer die App in Frankreich trotzdem
+installiert, tut das auf eigene Verantwortung; soweit das Gesetz es zulässt, übernimmt das Projekt dafür
+keine Haftung.
 
-**Mit Xcode bauen und installieren** (Apples Weg für einen kostenlosen Apple-Account), auf einem Mac mit Xcode, XcodeGen, Rust und Python 3:
+**Mit Xcode bauen und installieren.** Das ist Apples Weg für einen kostenlosen Apple-Account. Du brauchst
+einen Mac mit Xcode, [XcodeGen](https://github.com/yonaskolb/XcodeGen), Rust über
+[rustup](https://rustup.rs), Python 3 und einen Checkout des Quellcodes:
 
 ```sh
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim
@@ -82,24 +155,32 @@ scripts/build-mobile.sh ios
 (cd mobile/ios && xcodegen)
 ```
 
-Öffne `mobile/ios/FerrisIDEA.xcodeproj`, wähle beim Target `FerrisIDEAMobile` unter **Signing & Capabilities** die automatische Signierung, dein Team und eine eigene Bundle-ID (die des Projekts ist vergeben), wähle dein iPhone und drücke **Run**. Meldet Xcode eine widersprüchliche Signieridentität, setze **Code Signing Identity** in **Build Settings** auf `Apple Development`. Schalte auf dem iPhone den [Entwicklermodus](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device) ein.
+1. Öffne `mobile/ios/FerrisIDEA.xcodeproj`. Schalte beim Target `FerrisIDEAMobile` unter
+   **Signing & Capabilities** **Automatically manage signing** ein, wähle dein Team und gib eine eigene
+   Bundle-ID ein: die des Projekts ist vergeben. Meldet Xcode eine widersprüchliche Signieridentität,
+   setze **Code Signing Identity** in **Build Settings** auf `Apple Development`.
+2. Wähle dein iPhone und drücke **Run**.
+3. Schalte auf dem iPhone den [Entwicklermodus](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device) unter **Settings** > **Privacy & Security** ein.
 
-**Grenzen eines kostenlosen Accounts** ([laut Apple](https://developer.apple.com/support/compare-memberships/), gelesen am 2026-12-26): Die Signatur läuft nach 7 Tagen ab; höchstens 3 Apps, 3 Geräte und 10 App-IDs, die nach 7 Tagen verfallen.
+**Grenzen eines kostenlosen Accounts**, wie [Apple sie beschreibt](https://developer.apple.com/support/compare-memberships/) (gelesen am 2026-12-26): Die Signatur
+läuft nach 7 Tagen ab, dann baust und installierst du erneut; höchstens 3 Apps und 3 Geräte; höchstens
+10 App-IDs, die nach 7 Tagen verfallen.
 
-**Die Release-Datei selbst signieren:** Mitglieder des Apple Developer Program können das mit `codesign` und eigenem Profil. Werkzeuge von Dritten verlangen deine Apple-Anmeldung und bekommen damit Zugriff auf deinen Account. Das Projekt empfiehlt keines davon und steht mit keinem in Verbindung.
+**Die Release-Datei selbst signieren.** Mitglieder des Apple Developer Program können sie mit `codesign`
+und einem eigenen Provisioning-Profil signieren. Auch Werkzeuge von Dritten bieten das an. Sie fragen
+nach deiner Apple-Anmeldung und bekommen damit Zugriff auf deinen Account. Das Projekt empfiehlt keines
+davon und steht mit keinem in Verbindung. Unter einem anderen Team oder Bezeichner signiert, ist die App
+für das iPhone eine neue App: Kopple sie erneut mit deinem Computer.
 
 ## Aus dem Quellcode bauen
 
-Zum Bauen brauchst du Git, die stabile Rust-Toolchain mit `rustfmt` und `clippy` (Rust 1.89 oder
-neuer, über [rustup](https://rustup.rs)), auf macOS die Xcode Command Line Tools und auf Linux einen
-C- und C++-Compiler, `pkg-config`, die OpenSSL-Header und die Bibliotheken des Fenster-Toolkits. Die
-vollständige Liste und die Schritte stehen im README-Abschnitt
-[Build from Source](https://github.com/DamienDrash/ferris-idea#build-from-source) (Englisch).
+Zum Bauen brauchst du Git, Rust 1.100 oder neuer mit `rustfmt` und `clippy` (über
+[rustup](https://rustup.rs)), auf macOS die Xcode Command Line Tools und auf Linux einen C- und
+C++-Compiler, `pkg-config`, die OpenSSL-Header und die Bibliotheken des Fenster-Toolkits. Die
+vollständige Liste und die Schritte stehen in
+[CONTRIBUTING.md](https://github.com/DamienDrash/ferris-idea/blob/main/CONTRIBUTING.md#build-from-source) (Englisch).
 
 ## Wie es weitergeht
 
-- Das erste Projekt öffnen: [Dein erstes Projekt](/de/start/first-project/) (Englisch).
-- Einen Agenten verbinden: [KI-Agenten verbinden](/de/start/connect-an-agent/).
-- Jeder Befehl des Programms: [Kommandozeile](/de/reference/cli/) (Englisch).
-- Was ein Agent in deinen Projekten darf und wie du es ihm erlaubst:
-  [Wie der Aufruf eines Agenten geprüft wird](/de/explanation/agent-calls/) (Englisch).
+- [Deine ersten zehn Minuten](/de/start/first-ten-minutes/): vom leeren Ordner bis zum Commit (Englisch).
+- [Aktualisieren und deinstallieren](/de/start/update-and-uninstall/): neue Versionen und wo deine Einstellungen liegen (Englisch).

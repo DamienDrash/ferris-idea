@@ -45,6 +45,7 @@ their own in Ferris IDEA, so run configurations are ones you write
 
 - The free intelephense has no rename, implementations, type declarations, code actions or type
   hierarchy. Rename then says "intelephense does not offer renaming".
+- phpactor is not started in a project you have not trusted; intelephense is.
 - No project model, debugger or test runner.
 
 ## Ruby
@@ -62,7 +63,8 @@ their own in Ferris IDEA, so run configurations are ones you write
   `.tool-versions`, `mise.toml` or the Gemfile's `ruby` line, and finds versions installed with
   rbenv, rvm, chruby, asdf and mise. The servers are looked for in that Ruby's `bin`, the gem
   folders, then the `PATH`.
-- ruby-lsp is not started in a project you have not trusted, because it runs Bundler.
+- Neither server is started in a project you have not trusted: both can run code of the project's
+  gems.
 - Formatting and style checks need RuboCop or Syntax Tree in the project.
 - No build model, debugger or test runner: Ruby projects get no detected run configurations.
 
@@ -77,7 +79,7 @@ their own in Ferris IDEA, so run configurations are ones you write
 
 - Ferris IDEA adds its own features that need no server: go from a `class` or `id` in HTML to its
   CSS rule, complete class names and ids from the project's style sheets, rename a class or id
-  across files, and colour swatches in the gutter.
+  across files, and color swatches in the gutter.
 - Angular templates get the Angular server when `angular.json` exists; see
   [JavaScript and TypeScript](/guides/languages/javascript-typescript/).
 
@@ -101,13 +103,14 @@ For these, a server is registered and syntax highlighting works; they are not ch
 | R | the `languageserver` package | `install.packages("languageserver")` in R |
 
 Formatting notes: Markdown is formatted by Ferris IDEA itself, whole files only; Shell needs
-`shfmt`; Scala needs a `.scalafmt.conf`; Groovy has no formatter. metals, sourcekit-lsp,
-lua-language-server and the R server are not started in a project you have not trusted.
+`shfmt`; Scala needs a `.scalafmt.conf`; Groovy has no formatter. The servers for Groovy, Scala,
+Swift, Lua and R are not started in a project you have not trusted; see
+[In a project you have not trusted](/guides/languages/overview/#in-a-project-you-have-not-trusted).
 
 ## A language that is not listed
 
 Ferris IDEA starts only the servers it knows. A language that is not in this list gets no code
-insight; a plugin {/* link: /guides/plugins/plugins/ */} can add a file type, completion and inspections.
+insight; a [plugin](/guides/plugins/plugins/) can add a file type, completion and inspections.
 
 ## For agents
 

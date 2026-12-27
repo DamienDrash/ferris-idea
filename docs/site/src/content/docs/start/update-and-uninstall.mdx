@@ -1,0 +1,101 @@
+---
+title: Update and uninstall
+seoTitle: Update or uninstall Ferris IDEA
+description: Update Ferris IDEA for each way of installing it, remove it again, and find the settings, caches, logs, passwords and project files it leaves behind.
+sidebar:
+  order: 6
+---
+import Command from '../../../components/Command.astro';
+
+Ferris IDEA never looks for updates by itself. You update it the way you installed it, and your
+settings and projects stay as they are. New versions are on the
+[release page](https://github.com/DamienDrash/ferris-idea/releases/latest).
+
+## Update
+
+Save your work and quit Ferris IDEA first. `ferris-idea quit --save-all` does both from a terminal.
+
+| Installed with | Update |
+|---|---|
+| Homebrew | `brew update`, then `brew upgrade --cask ferris-idea` |
+| `.dmg` | download the new one and replace **FerrisIDEA** in **Applications** |
+| `.deb` | download the new one and run `sudo apt install ./<file>.deb`; there is no package source to update from |
+| AppImage | download the new file, or use a tool such as AppImageUpdate, which fetches only what changed |
+| Portable archive | unpack the new one and run its `./install.sh` again |
+| Windows ZIP | unpack the new one into a new folder and delete the old folder |
+| Container | `docker pull ghcr.io/damiendrash/ferris-idea:<version>` |
+| Android | install the new APK over the old app |
+| iPhone and iPad | build or sign the new version as you did the first |
+
+Then ask `ferris-idea --version`. A paired computer and the window that connects to it should have
+the same version, so update both.
+
+To keep a way back, copy your settings folder before you update.
+
+## Uninstall
+
+<Command
+  macos={'brew uninstall --cask ferris-idea\n\n# the same, and settings, caches and logs go to the Trash\nbrew uninstall --cask --zap ferris-idea'}
+  linux={'# the Debian package\nsudo apt remove ferris-idea\n\n# the portable archive, from its unpacked folder\n./install.sh --uninstall'}
+  container="docker image rm ghcr.io/damiendrash/ferris-idea:1.16.0"
+/>
+
+Without a package manager, delete what you put there: **FerrisIDEA** in **Applications**, the AppImage
+file, or the unpacked Windows folder. If you gave `install.sh` a `--prefix`, give it again with
+`--uninstall`. It removes exactly the files it installed.
+
+On a phone, use **Forget** for each paired computer and **Forget the token of this host** for Git
+before you delete the app. An iPhone may keep keychain entries after an app is gone.
+
+## What stays behind
+
+Apart from Homebrew's `--zap`, uninstalling removes the program only.
+
+| What | macOS | Linux | Windows |
+|---|---|---|---|
+| Settings, trusted projects, agents' rights, the vault | `~/.config/ferris-idea` | `~/.config/ferris-idea` | `%USERPROFILE%\.config\ferris-idea` |
+| Caches | `~/Library/Caches/ferris-idea` | `~/.cache/ferris-idea` | `%USERPROFILE%\.cache\ferris-idea` |
+| Logs | `~/Library/Logs/FerrisIDEA` | `~/.local/state/ferris-idea/log` | `%LOCALAPPDATA%\Ferris IDEA\Logs` |
+
+`FERRIS_IDEA_CONFIG_DIR` moves the settings folder, `FERRIS_IDEA_LOG_DIR` the logs. The variables
+`XDG_CONFIG_HOME`, `XDG_CACHE_HOME` and, on Linux, `XDG_STATE_HOME` count as well.
+
+### Passwords and keys
+
+Passwords are not in these folders. They are in the login keychain on macOS and in the desktop's
+keyring (Secret Service) on Linux, and in the Credential Manager on Windows. No uninstaller removes
+them, `--zap` included. To delete them, open **Keychain Access** on macOS, your keyring's program on
+Linux or **Credential Manager** on Windows and look for `ferris-idea`:
+
+| Entry | Holds |
+|---|---|
+| `ferris-idea` | database passwords |
+| `ferris-idea-ai` | API keys of AI providers |
+| `ferris-idea-vault-key` | the key that opens the vault |
+| `ferris-idea-trackers`, `ferris-idea-cockpit` | tokens of connected issue trackers and of the cockpit |
+| `ferris-idea-remote` | the key this computer shows to paired devices |
+
+Without the entry `ferris-idea-vault-key` nobody can open the vault in the settings folder again.
+
+### The project folder
+
+Each project you worked on has a folder `.ferris-idea/`: run configurations, bookmarks, database
+connections without passwords, and local state such as the
+[local history](/guides/project/local-history/) and the log of agents' calls. Deleting it removes the
+local history for good. Run configurations and bookmarks may be committed and shared with others, so
+look at `git status` before you delete them.
+
+## If it does not work
+
+- **Homebrew says the cask is not installed.** You installed from the `.dmg`; delete the app in
+  **Applications**.
+- **`error: no Ferris IDEA install in …`** from `install.sh --uninstall`: it was installed elsewhere.
+  Add the same `--prefix`.
+- **A new version refuses a settings file as `written by a newer Ferris IDEA`.** You went back to an
+  older version. Put your copy of the settings folder back.
+
+## Next
+
+- [Install Ferris IDEA](/start/install/)
+- [Files and folders](/reference/files-and-folders/): every file Ferris IDEA writes, and what to back up.
+- [Settings](/guides/settings/settings/)

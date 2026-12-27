@@ -1,58 +1,67 @@
 ---
-# translation-of: docs/site/src/content/docs/index.mdx blob: 872e757d1ab5f51aeaa5e858a0f36d1ae9ec2cc0 review: needed
+# translation-of: docs/site/src/content/docs/index.mdx blob: 9d797e87b2c2d94ec64d950c45489515a1b64c17 review: needed
 title: Документация на Ferris IDEA
 seoTitle: "Ferris IDEA: IDE с отворен код на Rust и SQL клиент"
-description: "Ferris IDEA е IDE с отворен код, написана на Rust: редактор, дебъгер, Git и вграден SQL клиент в един прозорец, с функции, достъпни за AI агенти през MCP."
-template: splash
+description: "Ferris IDEA е IDE с отворен код на Rust: редактор, дебъгер, Git и вграден SQL клиент в един прозорец, чиито операции са достъпни за AI агенти през MCP."
+tableOfContents: false
 editUrl: false
 hero:
   title: "Ferris IDEA: IDE с отворен код, написана на Rust"
-  tagline: Твоята IDE. Твоята база данни. Твоят модел. IDE, написана изцяло на Rust, с вграден SQL клиент, в която ти и избраният от теб AI създавате софтуер заедно.
+  tagline: Редактор, дебъгер, Git и SQL клиент в един прозорец. AI агентите, които свързваш, ползват същите операции, с права, които ти даваш.
   actions:
     - text: Инсталирай Ferris IDEA
       link: start/install/
       icon: right-arrow
-    - text: Разгледай MCP инструментите
-      link: reference/mcp-tools/
-      variant: minimal
-    - text: Изходен код в GitHub
+    - text: Пробвай в браузъра (на английски)
+      link: https://damiendrash.github.io/ferris-idea/try/
+      variant: secondary
+    - text: Изходният код в GitHub
       link: https://github.com/DamienDrash/ferris-idea
       icon: external
       variant: minimal
 ---
-import { CardGrid, LinkCard } from '@astrojs/starlight/components';
 import Screenshot from '../../../components/Screenshot.astro';
-import hero from '../../../assets/shots/java-debugger.webp';
+import Ways from '../../../components/Ways.astro';
+import hero from '../../../../../images/hero-dark.webp';
 import tools from '../../../generated/mcp-tools.json';
+
+{/* The light picture is shown in the light theme as soon as docs/images/hero-light.webp exists. */}
+export const light = Object.values(import.meta.glob('../../../../../images/hero-light.webp', { eager: true, import: 'default' }))[0];
+
+{/* Links in the hero are not rewritten for the base path: they are written relative. */}
+
+## Какво искаш да направиш?
+
+<Ways items={[
+  { goal: 'Да я инсталираш', text: 'macOS, Linux, предварителна версия за Windows или контейнер без прозорец.', to: 'start/install' },
+  { goal: 'Да направиш първите стъпки', text: 'Отваряш проект, даваш му доверие и се захващаш (на английски).', to: ['start/first-ten-minutes', 'start/first-project'] },
+  { goal: 'Да свържеш AI агент', text: 'Claude Code, Cursor или друг MCP клиент и първото му право.', to: 'start/connect-an-agent' },
+  { goal: 'Да работиш с база данни', text: 'Свързване с PostgreSQL, MySQL, MariaDB или SQLite, заявки и редактиране (на английски).', to: 'guides/databases/sql-client' },
+  { goal: 'Да я хостваш за екипа си', text: 'Linux сървър, който хората отварят в браузъра. В процес на разработка (на английски).', to: ['guides/self-hosting/install-the-server', 'guides/remote/self-host'] },
+  { goal: 'Да видиш какво не е довършено', text: 'Какво работи, какво е експериментално и какво липсва (на английски).', to: ['start/status-and-limits', 'https://github.com/DamienDrash/ferris-idea#development-status'] },
+]} />
 
 <Screenshot
   src={hero}
+  light={light}
   wide
   priority
-  alt="Прозорец на Ferris IDEA с малък Java проект: дървото Project вляво, редакторът е спрял на точка на прекъсване в Warehouse.java и до кода се виждат стойностите на променливите, а отдолу е инструменталният прозорец Debug с два стекови кадъра и променливите batch, ordered, item, fresh, this и items"
-  what="Java програма, спряла на точка на прекъсване, със стойности в кода и инструменталния прозорец Debug"
-  how="демонстрационен проект, тема Ferris IDEA Dark"
-  build="debug build на commit 970f18e3"
-  date="2026-11-14"
+  alt="Прозорец на Ferris IDEA с малък Python проект: вляво дървото Project, редакторът е спрял на точка на прекъсване в pricing.py със стойностите на discount и goods до кода, вдясно AI Chat със заявка от демонстрационен агент да редактира един файл, нейния diff и бутоните Don't allow, Don't allow, tell why… и Allow once, а под тях прозорецът Debug с три стекови кадъра и променливите discount, goods и lines"
+  what="Python програма, спряна на точка на прекъсване, и редакция от агент, която чака твоя отговор"
+  how="измислен проект и демонстрационен агент, начертано извън екрана"
+  build="debug компилация от изходния код на v1.16.0"
+  date="2026-12-27"
 />
 
-{/* Links in component props and in the hero are not rewritten for the base path: on this page
-    they are written relative to /bg/ (CONTRIBUTING-CONTENT.md). */}
+Ferris IDEA е настолна IDE с анализ на кода чрез езикови сървъри, които инсталираш сам, дебъгер, Git,
+инструменти за бази данни, HTTP клиент и терминал. Тя е под Apache License 2.0, без цена, акаунт и
+проверка на лиценз. Прозорецът е проверен на macOS с Apple Silicon; има пакети за Linux и
+предварителна версия за Windows.
 
-Българските страници на този сайт са превод на английската документация; при разлика важи английският текст. Страниците, които още не са преведени, се показват на английски.
+## Потърси нещо
 
-Ferris IDEA е под Apache License 2.0, без цена, без акаунт и без проверка на лиценз. Прозорецът е проверен на macOS с Apple Silicon; има пакети за Linux и предварителна версия за Windows.
-
-## Откъде да започнеш
-
-<CardGrid>
-  <LinkCard title="Първи стъпки" href="start/install/" description="Инсталиране на macOS или Linux или стартиране на сървъра без интерфейс в контейнер." />
-  <LinkCard title="SQL клиент" href="guides/databases/sql-client/" description="Свържи се с PostgreSQL, MySQL, MariaDB или SQLite, пускай заявки, редактирай данни и сравнявай схеми (на английски)." />
-  <LinkCard title="MCP сървър за програмиращи агенти" href="guides/ai/mcp-server/" description="Какво може агентът чрез IDE: преименуване на символи, дебъгване, SQL и Git (на английски)." />
-  <LinkCard title="Планиране на работата с табла" href="guides/planning/boards/" description="Едни и същи задачи като списък, Kanban, Scrum, Gantt или матрица на Айзенхауер (на английски)." />
-  <LinkCard title="MCP инструменти" href="reference/mcp-tools/" description={`Всички ${tools.count || ''} инструмента, които агентът може да извика, с аргументите им и нужните права (на английски).`} />
-  <LinkCard title="Клавишни комбинации" href="reference/keyboard-shortcuts/" description="Намери всяка комбинация по име или натисни клавишите, за да намериш действието (на английски)." />
-  <LinkCard title="Как се проверява извикване от агент" href="explanation/agent-calls/" description="Права, пробни изпълнения (dry run), доверие към проекта и журнал на променящите извиквания (на английски)." />
-  <LinkCard title="Разходи и сравнение" href="explanation/comparison/" description="Колко струва лицензът на всяка IDE за твоя екип, една до друга (на английски)." />
-  <LinkCard title="Ferris IDEA и други IDE" href="explanation/other-ides/" description="По какво се различава от IntelliJ IDEA, DataGrip, Visual Studio Code и Zed (на английски)." />
-</CardGrid>
+- [Клавишни комбинации](/bg/reference/keyboard-shortcuts/): намери комбинация по име или натисни клавишите, за да откриеш действието (на английски).
+- [MCP инструменти](/bg/reference/mcp-tools/): всички {tools.count || ''} операции, които агент може да извика, с нужните им права (на английски).
+- [Команден ред](/bg/reference/cli/): всяка команда на програмата (на английски).
+- [Идваш от друга IDE](/bg/guides/settings/import-from-other-ides/) и [с какво Ferris IDEA се различава](/bg/explanation/other-ides/) (на английски).
+- [Какво ново](/bg/whats-new/) в текущата версия (на английски).

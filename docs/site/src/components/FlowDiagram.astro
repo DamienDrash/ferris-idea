@@ -125,7 +125,7 @@ const { label, steps, caption } = Astro.props;
 		border-radius: var(--fi-radius);
 		background: var(--fi-surface);
 		font-size: var(--sl-text-sm);
-		transition: border-color 300ms var(--fi-ease), opacity 300ms var(--fi-ease), transform 300ms var(--fi-ease);
+		transition: border-color 300ms var(--fi-ease);
 	}
 	.fi-flow__card strong {
 		color: var(--fi-text);
@@ -151,20 +151,15 @@ const { label, steps, caption } = Astro.props;
 		font-size: var(--sl-text-xs);
 		color: var(--fi-text-muted);
 	}
-	/* Animated only once a script has set it up and the reader allows motion. */
+	/* Animated only once a script has set it up and the reader allows motion. The text is readable from
+	   the start; only borders, numbers and the line light up. */
 	.fi-flow.is-armed .fi-flow__step {
 		--fi-flow-line: 0;
-	}
-	.fi-flow.is-armed .fi-flow__card {
-		opacity: 0.35;
-		transform: translateX(-4px);
 	}
 	.fi-flow.is-armed .fi-flow__step.is-lit {
 		--fi-flow-line: 1;
 	}
 	.fi-flow.is-armed .fi-flow__step.is-lit .fi-flow__card {
-		opacity: 1;
-		transform: none;
 		border-color: var(--fi-accent);
 	}
 	.fi-flow.is-armed .fi-flow__step.is-lit .fi-flow__n {

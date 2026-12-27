@@ -9,14 +9,16 @@ are in US dollars without taxes, as their pages showed them. Regional prices, ta
 the sources did not say. If something here is out of date or wrong, please
 [open an issue](https://github.com/DamienDrash/ferris-idea/issues) with a source.
 
-Ferris IDEA's own column describes v1.5.1, except in [Ferris IDEA and OpenIDEA](#ferris-idea-and-openidea)
-(v1.15.1, read on 22 December 2026). The other sections compare cost and terms. They do not say that
-Ferris IDEA does what the other products do: rebuilding the functional scope of IntelliJ IDEA
-Ultimate, database tools included, is the project's target, and how far it has come is measured in
-[Development Status](../README.md#development-status) and in [PARITY.md](research/PARITY.md)
-(German). On 2026-12-03, `scripts/parity.sh` gave a feature-presence score of 98.5 % across 57
-rows, 94.9 % of the weight compared side by side with the reference. The score is the project's own
-weighted checklist of whether a feature exists and can be used, not a measure of quality.
+Ferris IDEA's own column describes v1.16.0 and was checked on 27 December 2026. The other products
+were not read again; [OpenIDEA](#ferris-idea-and-openidea) was read on 22 December 2026. The
+sections on cost and terms do not say that Ferris IDEA does what the other products do: rebuilding
+the functional scope of IntelliJ IDEA Ultimate, database tools included, is the project's target, and
+how far it has come is in
+[Status and known limits](https://damiendrash.github.io/ferris-idea/start/status-and-limits/) and in
+[PARITY.md](research/PARITY.md) (German). On 2026-12-03, `scripts/parity.sh` gave a feature-presence
+score of 98.5 % across 57 rows, 94.9 % of the weight compared side by side with the reference. The
+score is the project's own weighted checklist of whether a feature exists and can be used, not a
+measure of quality.
 
 ## Prices
 
@@ -95,8 +97,8 @@ licenses.
 | **Account** | none | for the subscription: JetBrains Account, activation code or license server | same as IntelliJ IDEA | *unknown* for the editor; Copilot needs a GitHub account | yes, for the plans | not stated for the editor; hosted AI and collaboration are services | *unknown* |
 | **Telemetry** | none found by static reading of the code (traffic of the running window not watched) | off by default in release builds except automatic error reports; no data collection without the Ultimate subscription | non-commercial license: anonymous data collected, detailed code-related data on by default and can be switched off | collected unless `telemetry.telemetryLevel` is `off` | *unknown* | can be switched off in settings; default not stated | *unknown* |
 | **AI and where it runs** | no AI of its own: any agent you bring drives more than 500 MCP tools; optional chat and inline completion against your own endpoint, local or hosted (Experimental) | JetBrains AI with hosted models, your own keys, or agents over ACP | as IntelliJ IDEA | Copilot (hosted) or other extensions | hosted agents and models | hosted on Pro, or your own keys and external agents | *none named on the home page* |
-| **Database tools** | built in: SQL against PostgreSQL and MySQL Works; 13 connectors tested live, 28 never run against the real system | built in; limited without the Ultimate subscription | the product's purpose | *not checked* | *not checked* | *not checked* | *not checked* |
-| **Remote development** | SSH hosts and remote projects: Experimental; remote debugging In progress | SSH and JetBrains Gateway; the license needed is not stated on the page read | *not checked* | Remote - SSH extension | *not checked* | over SSH | *not checked* |
+| **Database tools** | built in: SQL against PostgreSQL and MySQL Works; 41 connectors: 13 tested live, 18 that can connect but never ran against the real system, 10 that cannot connect yet | built in; limited without the Ultimate subscription | the product's purpose | *not checked* | *not checked* | *not checked* | *not checked* |
+| **Remote development** | SSH hosts and remote projects: Experimental; remote debugging In progress; devices that cannot reach each other can meet at a relay you host yourself (built from source) | SSH and JetBrains Gateway; the license needed is not stated on the page read | *not checked* | Remote - SSH extension | *not checked* | over SSH | *not checked* |
 | **Platforms** | macOS on Apple Silicon (signed); Linux packages unsigned, window not verified on a real desktop; Windows x64 as an unsigned preview | Windows, macOS, Linux | Windows, macOS, Linux | Windows, macOS, Linux | macOS download shown; others *not checked* | macOS (Apple Silicon), Windows, Linux | *not listed on the home page* |
 
 ### Sources
@@ -127,21 +129,22 @@ licenses.
 
 [OpenIDEA](https://github.com/l0ng-ai/openidea) is an open-source IDE with a Rust core that follows the
 IntelliJ way of working. Read on **22 December 2026** at commit `b6a3122` (v0.1.62), from its README,
-its documentation and its source; Ferris IDEA at v1.15.1. OpenIDEA was not installed or run for this
+its documentation and its source; Ferris IDEA at v1.16.0. OpenIDEA was not installed or run for this
 comparison. *None found* means that its documentation does not mention the feature; it may exist.
-The table is in the [README](../README.md#ferris-idea-and-openidea); here is where each row comes from.
+The table is in
+[Ferris IDEA and other IDEs](https://damiendrash.github.io/ferris-idea/explanation/other-ides/); here is where each row comes from.
 
 | Row | OpenIDEA | Ferris IDEA |
 |---|---|---|
 | Window | [`src-tauri/Cargo.toml`](https://github.com/l0ng-ai/openidea/blob/b6a312223af44b14614c632310bc2d0ef60f8f22/src-tauri/Cargo.toml) (Tauri), [`package.json`](https://github.com/l0ng-ai/openidea/blob/b6a312223af44b14614c632310bc2d0ef60f8f22/package.json) (CodeMirror) | GPUI, [ARCHITECTURE.md](../ARCHITECTURE.md) |
 | Measured against IntelliJ IDEA | [benchmark in its README](https://github.com/l0ng-ai/openidea/blob/b6a312223af44b14614c632310bc2d0ef60f8f22/README.md#benchmark) | [PARITY.md](research/PARITY.md), `scripts/parity.sh` |
-| MCP tools | [64 in the tool table and 5 for dev containers](https://github.com/l0ng-ai/openidea/blob/b6a312223af44b14614c632310bc2d0ef60f8f22/docs/en/guide/mcp.mdx) | 505, `ferris-idea capabilities` |
+| MCP tools | [64 in the tool table and 5 for dev containers](https://github.com/l0ng-ai/openidea/blob/b6a312223af44b14614c632310bc2d0ef60f8f22/docs/en/guide/mcp.mdx) | 507, listed under [MCP tools](https://damiendrash.github.io/ferris-idea/reference/mcp-tools/) |
 | MCP without a running IDE, agent rights, SQL by an agent | [MCP server: Background projects, Safety, Limits](https://github.com/l0ng-ai/openidea/blob/b6a312223af44b14614c632310bc2d0ef60f8f22/docs/en/guide/mcp.mdx) | [SPEC-0053](specifications/SPEC-0053-agent-permissions.md), [SPEC-0012](specifications/SPEC-0012-sql-over-mcp.md) |
-| Databases | [Database, with its section Not supported](https://github.com/l0ng-ai/openidea/blob/b6a312223af44b14614c632310bc2d0ef60f8f22/docs/en/guide/database.mdx); a comparison of two schemas is not mentioned | [README, Database tools](../README.md#features) |
-| Kubernetes | [Services, Not supported](https://github.com/l0ng-ai/openidea/blob/b6a312223af44b14614c632310bc2d0ef60f8f22/docs/en/guide/services.mdx); its plugin catalogue lists one | README, HTTP client, terminal, containers |
-| Tickets, working together live | none found; [GitHub issues are listed as not supported](https://github.com/l0ng-ai/openidea/blob/b6a312223af44b14614c632310bc2d0ef60f8f22/docs/en/guide/github.mdx) | README, Tickets; Collaboration |
-| Agents in the window | [Agents](https://github.com/l0ng-ai/openidea/blob/b6a312223af44b14614c632310bc2d0ef60f8f22/docs/en/guide/agents.mdx) | README, Plugins, the AI Assistant and agents |
-| Platforms, updates | [Install](https://github.com/l0ng-ai/openidea/blob/b6a312223af44b14614c632310bc2d0ef60f8f22/docs/en/guide/install.mdx); macOS builds signed and notarized, Windows builds not signed | README, Platforms and Requirements |
+| Databases | [Database, with its section Not supported](https://github.com/l0ng-ai/openidea/blob/b6a312223af44b14614c632310bc2d0ef60f8f22/docs/en/guide/database.mdx); a comparison of two schemas is not mentioned | [Use Ferris IDEA as a SQL client](https://damiendrash.github.io/ferris-idea/guides/databases/sql-client/) |
+| Kubernetes | [Services, Not supported](https://github.com/l0ng-ai/openidea/blob/b6a312223af44b14614c632310bc2d0ef60f8f22/docs/en/guide/services.mdx); its plugin catalogue lists one | [Containers](https://damiendrash.github.io/ferris-idea/guides/remote/containers/) |
+| Tickets, working together live | none found; [GitHub issues are listed as not supported](https://github.com/l0ng-ai/openidea/blob/b6a312223af44b14614c632310bc2d0ef60f8f22/docs/en/guide/github.mdx) | [Tickets](https://damiendrash.github.io/ferris-idea/guides/planning/tickets/), [work together](https://damiendrash.github.io/ferris-idea/guides/team/work-together/) |
+| Agents in the window | [Agents](https://github.com/l0ng-ai/openidea/blob/b6a312223af44b14614c632310bc2d0ef60f8f22/docs/en/guide/agents.mdx) | [Agents in the window](https://damiendrash.github.io/ferris-idea/guides/ai/agents/) |
+| Platforms, updates | [Install](https://github.com/l0ng-ai/openidea/blob/b6a312223af44b14614c632310bc2d0ef60f8f22/docs/en/guide/install.mdx); macOS builds signed and notarized, Windows builds not signed | [Install](https://damiendrash.github.io/ferris-idea/start/install/) |
 | Coverage, notebooks, Vim, Perforce | [Coverage](https://github.com/l0ng-ai/openidea/blob/b6a312223af44b14614c632310bc2d0ef60f8f22/docs/en/guide/coverage.mdx) · [Notebooks](https://github.com/l0ng-ai/openidea/blob/b6a312223af44b14614c632310bc2d0ef60f8f22/docs/en/guide/notebook.mdx) · [Vim](https://github.com/l0ng-ai/openidea/blob/b6a312223af44b14614c632310bc2d0ef60f8f22/docs/en/guide/vim.mdx) · [Perforce](https://github.com/l0ng-ai/openidea/blob/b6a312223af44b14614c632310bc2d0ef60f8f22/docs/en/guide/perforce.mdx) | not in Ferris IDEA |
 
 **Speed and memory.** OpenIDEA publishes its own benchmark: a Python project of about 770 files on
@@ -154,7 +157,7 @@ in a simulator and an emulator only so far.
 
 ## What others have and Ferris IDEA does not (yet)
 
-To be fair about the gaps, as of v1.15.1:
+To be fair about the gaps, as of v1.16.0:
 
 | Gap | Who has it |
 |---|---|
@@ -168,4 +171,5 @@ To be fair about the gaps, as of v1.15.1:
 | Hosted AI included in a plan | JetBrains AI, GitHub Copilot, Grok Build, Zed Pro; Ferris IDEA uses the model or agent you bring |
 | Private support | JetBrains commercial licenses (private tickets); JetBrains AI Business (first response within 4 hours for critical requests); Ferris IDEA has public issues only |
 
-The full list of known gaps is in [Development Status](../README.md#development-status).
+The full list of known gaps is in
+[Status and known limits](https://damiendrash.github.io/ferris-idea/start/status-and-limits/).

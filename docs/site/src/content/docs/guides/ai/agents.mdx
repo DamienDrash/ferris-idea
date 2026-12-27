@@ -1,11 +1,152 @@
 ---
-title: "Run coding agents"
-description: "Start Claude Code or an ACP agent from the Agents tab, approve requests, and follow their changes."
-draft: true
+title: Run coding agents
+seoTitle: Run Claude Code and ACP agents in the IDE
+description: Start Claude Code or another agent in the window, choose how much it may do alone, answer its requests, follow its changes, and stop it at any time.
 sidebar:
   order: 2
 ---
+import Screenshot from '../../../../components/Screenshot.astro';
+import approvalShot from '../../../../assets/shots/agent-approval.webp';
+import { Steps } from '@astrojs/starlight/components';
+import ShortcutFinder from '../../../../components/ShortcutFinder.astro';
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import Status from '../../../../components/Status.astro';
 
-{/* Draft: not published until `draft: true` is removed. Brief: docs/site/CONTRIBUTING-CONTENT.md, section "ai". */}
+Ferris IDEA can run a coding agent in its own window, beside your code. You give it a task, it asks
+before it changes something, and you see each change as a diff. Agents in the window are
+<Status is="experimental" />.
 
-This page is being written.
+Ferris IDEA brings no agent and no model. You need one of these:
+
+| Agent | What you need | Where it runs |
+|---|---|---|
+| **Claude Agent** | Claude Code installed, and your Claude plan | macOS, in a sandbox |
+| **Claude Code in Terminal…** | Claude Code installed | a terminal tab, on macOS and Linux; not tested on Windows |
+| An agent that speaks ACP, the Agent Client Protocol | its program and one entry in a file | macOS; Linux only without network access |
+
+On Linux v1.16.0 refuses a sandbox that lists network hosts. The Claude Agent and other agents that
+call a model on the network therefore do not start there. On Windows there is no sandbox for agents,
+so the terminal is the only way there.
+
+## Start an agent
+
+<Steps>
+
+1. Open the project and trust it. In a project you have not trusted, the Claude Agent has only Ferris
+   IDEA's own tools.
+2. Open **Tools › AI Assistant › AI Chat**, or use the shortcut in the table below.
+3. Click **+** and choose **Claude Agent**. If something is missing, the entry says so: **Install…** or
+   **Set up…** leads you there. On macOS it asks once for a sign-in token, because the sandbox cannot
+   open your keychain.
+4. If you have a Claude configuration of your own, choose whether this session uses it. **Run without
+   it** is chosen at first.
+5. Type the task and press <kbd>Return</kbd>. The status line shows **Working**.
+
+</Steps>
+
+With the keyboard, open the chat through **Find Action**, move to **+** with <kbd>Tab</kbd>, open it with
+<kbd>Space</kbd>, and choose with the arrow keys and <kbd>Return</kbd>.
+
+<ShortcutFinder ids={['GotoAction', 'FerrisIDEA.AiChat', 'FerrisIDEA.AiNextNeedsYou', 'FerrisIDEA.AiPreviousNeedsYou', 'FerrisIDEA.AiStop']} />
+
+If the entries are missing or gray, switch on **Use AI features** in **Settings › Tools › AI Assistant**.
+
+### Add another agent
+
+**+ › Find Agents on This Computer…** looks for Gemini CLI, Antigravity and the ACP adapters of Claude
+Code and Codex. **Add** writes an entry for you. For any other ACP agent, choose
+**+ › Edit Agent Configuration** and add it by hand:
+
+```toml
+[[agent]]
+id = "reviewer"
+name = "Reviewer"
+command = "/usr/local/bin/my-agent"
+args = ["acp"]
+
+[agent.sandbox]
+hosts = ["api.example.com"]
+```
+
+`command` is an absolute path. `hosts` lists the only addresses the agent may reach; without it, the
+agent has no network. The project is developed with Claude Code; other agents get less testing.
+
+## Choose how much it may do alone
+
+The **Mode** control below the conversation sets this:
+
+- **Asks before changes** is where a new session starts.
+- **Edits without asking** changes files on its own and may still ask before a command.
+- **Plans only** reads and answers with a plan.
+- Modes marked **no questions** come from the agent. You have to confirm with **Switch to No questions**,
+  and they end with the session.
+
+[Rights](/guides/ai/rights/) come on top for the Claude Agent. Without the right `write` it asks for each
+change. Without `run` it cannot start commands, and without `http` it has no web tools.
+
+## Answer an agent that needs you
+
+The status says what an agent waits for:
+
+- **Needs approval**: it wants to do one thing and waits for your yes.
+- **Needs input**: it has a question.
+- **Sign-in needed**: its own login has run out.
+
+<Steps>
+
+1. Press <kbd>F2</kbd> in the chat to go to the next session that needs you, or open **Tools › AI Assistant ›
+   Agent Inbox** for all of them.
+2. Read the request. It shows the command, or the files with their changes.
+3. Choose **Allow once**, **Don't allow**, or **Don't allow, tell why…**. The status goes back to
+   **Working**.
+
+</Steps>
+
+<Screenshot src={approvalShot} alt="The AI Chat on the right of the window with the status Needs approval and the card Demo agent wants to edit 1 file: a diff of shop/pricing.py with one removed and two added lines, the buttons Don't allow, Don't allow, tell why… and Allow once, and the note Only you can approve: click to allow" what="An edit request, from a scripted demo agent without a model" how="drawn off-screen" build="debug build of the v1.16.0 source" date="2026-12-27" />
+
+There is no "allow always". At first **Allow once** takes only a click, so that no agent and no stray key can
+say yes for you. To approve with the keyboard, set **Approve with the keyboard** in **Settings › Tools › AI
+Assistant** to pressing Space twice or to a system check.
+
+An agent in a terminal tab asks in that tab. **Show terminal** brings you there.
+
+## Follow and undo its changes
+
+After each turn that changed files, a card lists them. **Review changes** (<kbd>⌘</kbd><kbd>D</kbd> on macOS,
+<kbd>Ctrl</kbd><kbd>D</kbd> on Linux) opens the diff. **Undo turn** takes the last turn's file changes back.
+
+Agents that Ferris IDEA hosts work in a Git worktree of their own, `.ferris-idea/worktrees/<id>` on the
+branch `agent/<id>`. Your files stay as they are until you take the work over; see
+[Review an agent's changes](/guides/ai/review-changes/).
+
+The sandbox lets such an agent write in its workspace and a temporary folder, read its program files and
+what you listed, and reach the hosts you listed. The Claude Agent can also write Claude Code's own
+settings, `~/.claude`, and reach `api.anthropic.com`. **Claude Code in Terminal…** has neither sandbox
+nor worktree from Ferris IDEA: it runs like any program in your terminal.
+
+## Stop
+
+- **One turn:** press <kbd>Esc</kbd> in the chat, click **Stop** in the status line, or use the stop shortcut
+  above. The status becomes **Stopped**; the conversation stays.
+- **Everything:** choose **Tools › Stop All Agents**. No agent starts and no agent's change is done, in any
+  project and also after a restart, until you choose **Tools › Resume Agents**.
+
+Both menu entries are found by **Find Action** too.
+
+## If it does not work
+
+- **Claude Code is not installed.** Install it, then choose **Claude Agent** again.
+- **The agent is not started, with a word about the sandbox.** On Linux, remove `hosts` or use the terminal
+  way. On Windows, use the terminal way.
+- **No sign of life.** The agent has sent nothing for 30 seconds. It may be thinking; stop it if it stays so.
+- **It cannot reach a server.** Add the host to `hosts` and start a new session.
+
+## The tools for this
+
+An agent with the right `agents` can start and lead others:
+
+<ToolExplorer names={['agent_host_list', 'agent_host_start', 'agent_host_prompt', 'agent_host_read', 'agent_host_stop', 'agent_worktrees']} />
+
+Next: [review an agent's changes](/guides/ai/review-changes/) or set
+[schedules and budgets](/guides/ai/schedules-and-budgets/). What a session did, call by call, and what agents
+remember: [See what agents remember and did](/guides/ai/memory-and-history/).

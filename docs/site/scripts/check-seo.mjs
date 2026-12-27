@@ -25,7 +25,8 @@ const DOCS = new URL('../src/content/docs/', import.meta.url).pathname;
 
 const problems = [];
 const problem = (page, text) => problems.push(`/${page.path ?? page}: ${text}`);
-const all = [...builtPages(dist)].filter((p) => p.path !== '404.html');
+// Not the page for an address that does not exist, nor its copy below each language: noindex, no canonical address.
+const all = [...builtPages(dist)].filter((p) => !/^(404\.html|[a-z-]+\/404)$/.test(p.path));
 const byUrl = new Map(all.map((p) => [address(p.path), p]));
 
 const locale = (path) => (path.split('/')[0] in LOCALES ? path.split('/')[0] : null);

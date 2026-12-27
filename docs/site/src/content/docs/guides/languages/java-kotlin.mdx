@@ -27,12 +27,15 @@ configurations, and debugs on the JVM with hot swap for Java. Java and Kotlin su
 
   <Command
     macos="brew install jdtls"
-    note="The install hint Ferris IDEA names in language_servers, version 1.6.0."
+    note="The install hint Ferris IDEA names in language_servers, version 1.16.0."
   />
 
 - **kotlin-language-server** for Kotlin:
 
   <Command macos="brew install kotlin-language-server" />
+
+  On Linux, unpack `server.zip` of its [release](https://github.com/fwcd/kotlin-language-server/releases)
+  and put its `bin` folder on the `PATH`.
 
 - **java-debug** for debugging Java: the plugin jar `com.microsoft.java.debug.plugin-0.53.x.jar`
   of the java-debug project in `~/.local/opt/java-debug`, or its path in the environment variable
@@ -40,6 +43,10 @@ configurations, and debugs on the JVM with hot swap for Java. Java and Kotlin su
 - **kotlin-debug-adapter** for debugging Kotlin: unpack its release so that
   `~/.local/opt/kotlin-debug-adapter-<version>/adapter/bin/kotlin-debug-adapter` exists, or put it
   on the `PATH`, or name it in `FERRIS_IDEA_KOTLIN_DEBUG`.
+- **A trusted project.** In a project you have not trusted, neither jdtls nor
+  kotlin-language-server is started, and nothing is built, run or debugged: annotation processors
+  and build files are programs of the project. **Trust Project…** in the banner above the
+  editor, or **File › Trust Project…**, starts them.
 
 **Settings › Build, Execution, Deployment › Build Tools** shows which JDKs were found, which one
 fits the project and why, and whether Maven and Gradle come from the project's wrapper, the
@@ -50,11 +57,10 @@ fits the project and why, and whether Maven and Gradle come from the project's w
 Ferris IDEA reads `pom.xml`, `build.gradle` and `build.gradle.kts`, with their modules and
 dependencies. **View › Tool Windows › Maven** and **Gradle** show the modules, their tasks and the
 dependency tree. A project saved by IntelliJ IDEA (`.idea` or `.ipr`) also brings its modules,
-source roots, libraries and run configurations when you open it.{/* link: /start/first-project/ */}
+source roots, libraries and run configurations when you open it.
 
 When the build file names Lombok, its jar from the local Maven or Gradle cache is passed to jdtls,
-so the generated getters and builders are known. In a project you have not trusted, Lombok is not
-loaded and kotlin-language-server is not started, because it runs the build.
+so the generated getters and builders are known.
 
 ## What you get in the editor
 
@@ -62,16 +68,16 @@ loaded and kotlin-language-server is not started, because it runs the build.
   find usages and inspections from the servers, plus Ferris IDEA's own Java and Kotlin
   inspections (string or array compared with `==`, ignored results, integer division, unused
   imports, locals, parameters and private members, empty `catch`, and others).
-- **Code › Generate…** (<kbd>⌘</kbd><kbd>N</kbd>): for Java Constructor, Getter, Setter, Getter
+- **Code › Generate…** (<kbd>⌘</kbd><kbd>N</kbd>, <kbd>Alt</kbd><kbd>Insert</kbd>): for Java Constructor, Getter, Setter, Getter
   and Setter, `equals()` and `hashCode()`, `toString()`, Override, Implement and Delegate Methods,
   Test… and Copyright; for Kotlin Secondary Constructor, `equals()` and `hashCode()`, `toString()`,
   Override and Implement Members.
-- **Code › Override Methods…** (<kbd>⌃</kbd><kbd>O</kbd>), **Implement Methods…**
-  (<kbd>⌃</kbd><kbd>I</kbd>), **Delegate Methods…** and **Surround With…**
-  (<kbd>⌥</kbd><kbd>⌘</kbd><kbd>T</kbd>; Java only).
-- **Code › Optimize Imports** (<kbd>⌃</kbd><kbd>⌥</kbd><kbd>O</kbd>) for Java is Ferris IDEA's own:
+- **Code › Override Methods…** (<kbd>⌃</kbd><kbd>O</kbd>, <kbd>Ctrl</kbd><kbd>O</kbd>), **Implement Methods…**
+  (<kbd>⌃</kbd><kbd>I</kbd>, <kbd>Ctrl</kbd><kbd>I</kbd>), **Delegate Methods…** and **Surround With…**
+  (<kbd>⌥</kbd><kbd>⌘</kbd><kbd>T</kbd>, <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>T</kbd>; Java only).
+- **Code › Optimize Imports** (<kbd>⌃</kbd><kbd>⌥</kbd><kbd>O</kbd>, <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>O</kbd>) for Java is Ferris IDEA's own:
   it removes unused imports and sorts the rest, and never collapses imports into `*`.
-- **Reformat Code** (<kbd>⌥</kbd><kbd>⌘</kbd><kbd>L</kbd>) formats through the server. For Kotlin a
+- **Reformat Code** (<kbd>⌥</kbd><kbd>⌘</kbd><kbd>L</kbd>, <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>L</kbd>) formats through the server. For Kotlin a
   selection is formatted as part of the whole file.
 - **Refactor**: rename, Extract Variable, Constant, Field, Parameter and Method, and Inline,
   including three variants of Inline Method, for Java. Kotlin has rename and the server's code
@@ -91,7 +97,7 @@ The run list shows under "Detected from build files":
 Test configurations read the JUnit reports (`target/surefire-reports`, `build/test-results/test`)
 into the result tree; see [Run tests](/guides/run-debug/tests/).
 
-**Run › Run Current File** (<kbd>⌃</kbd><kbd>⇧</kbd><kbd>R</kbd>):
+**Run › Run Current File** (<kbd>⌃</kbd><kbd>⇧</kbd><kbd>R</kbd>, <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>F10</kbd>):
 
 | Caret in | Command |
 |---|---|
@@ -105,9 +111,9 @@ into the result tree; see [Run tests](/guides/run-debug/tests/).
 
 ## Debug
 
-1. Set a breakpoint (<kbd>⌘</kbd><kbd>F8</kbd>). On a Java method header it becomes a method
+1. Set a breakpoint (<kbd>⌘</kbd><kbd>F8</kbd>, <kbd>Ctrl</kbd><kbd>F8</kbd>). On a Java method header it becomes a method
    breakpoint, drawn as a diamond.
-2. **Run › Debug Current File** (<kbd>⌃</kbd><kbd>⇧</kbd><kbd>D</kbd>) on a class with `main`.
+2. **Run › Debug Current File** (<kbd>⌃</kbd><kbd>⇧</kbd><kbd>D</kbd> on macOS; no key on Linux and Windows) on a class with `main`.
    Java runs under java-debug inside jdtls; Kotlin under kotlin-debug-adapter.
 3. Java gets the full set: exception breakpoints by class, field watchpoints, thread selection
    with states and groups, and hot swap. kotlin-debug-adapter does not evaluate conditions, hit
@@ -115,7 +121,7 @@ into the result tree; see [Run tests](/guides/run-debug/tests/).
    the debug console says so.
 
 **Hot swap (Java):** save a changed Java file while the session runs. A bar shows
-"Code changed" with **Reload Changed Classes** (<kbd>⌃</kbd><kbd>⌥</kbd><kbd>⇧</kbd><kbd>F9</kbd>).
+"Code changed" with **Reload Changed Classes** (<kbd>⌃</kbd><kbd>⌥</kbd><kbd>⇧</kbd><kbd>F9</kbd>, <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>Shift</kbd><kbd>F9</kbd>).
 Details and limits: [Attach and hot swap](/guides/run-debug/attach-and-hot-swap/#reload-changed-java-classes).
 
 To debug a JVM that is already running with a JDWP port, use Attach to Process with `host:port`.
@@ -128,8 +134,8 @@ To debug a JVM that is already running with a JDWP port, use Attach to Process w
   `~/.local/opt/java-debug`.
 - **"Cannot debug Kotlin: kotlin-debug-adapter is missing …"**: unpack its release into
   `~/.local/opt` or set `FERRIS_IDEA_KOTLIN_DEBUG`.
-- **Kotlin has no code insight in a new project**: kotlin-language-server is not started in safe
-  mode; trust the project.
+- **Java or Kotlin has no code insight in a new project**: jdtls and kotlin-language-server are not
+  started in safe mode; trust the project.
 
 ## Shortcuts
 

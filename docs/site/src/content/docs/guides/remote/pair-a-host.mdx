@@ -3,7 +3,7 @@ title: Pair a host without SSH
 seoTitle: Pair a remote host without SSH
 description: Start the headless backend with ferris-idea serve --pair, pair a window or device with a short code and six digits, give each device its rights, and revoke it.
 sidebar:
-  order: 4
+  order: 5
 ---
 import Command from '../../../../components/Command.astro';
 import FlowDiagram from '../../../../components/FlowDiagram.astro';
@@ -29,10 +29,14 @@ the window's pairing dialog are still to be checked.
   caption="The code is used once; the six digits catch a machine in the middle that the code alone could not."
 />
 
+A phone or tablet, or the project open in your own window? Then you need no command:
+[Phone and tablet](/guides/remote/phone-and-tablet/).
+
 ## Start the backend on the host
 
-The program on the host is `ferris-idea` or the headless `ferris-idea-serve`, which has no window
-toolkit (both take the same arguments). A paired backend serves exactly one project folder:
+The program on the host is `ferris-idea` or, on Linux, the headless `ferris-idea-serve` without window
+libraries (both take the same arguments). A release has it as
+[an archive of its own](/guides/self-hosting/install-the-server/#download-and-check-the-archive). A paired backend serves exactly one project folder:
 
 <Command
   macos="ferris-idea serve ~/Projects/demo-shop --pair"
@@ -102,119 +106,38 @@ copies an existing pin to such a second path without new digits.
 
 ## Choose what a device may do
 
-A paired device gets only `view` unless you add rights at the prompt or with `--grant`. A session
-on the paired channel has exactly its device's rights; anything else is refused with
-`not_granted` and logged.
-
-| Right | Allows |
-|---|---|
-| `view` | read files, open buffers, problems, test results (always granted) |
-| `edit` | change buffers and save |
-| `run` | run configurations, terminals |
-| `debug` | debug sessions |
-| `vcs-write` | commit, branch, merge |
-| `push` | push to a Git remote |
-| `ports` | forward ports |
-| `agents` | use the host project's agent tools, within the host project's own agent rights |
-
-**Viewing starts nothing on the host.** A device with only `view`, or `view` and `edit`, starts no
-language server and no Git program there. It gets completion, hover and problems from a language server
-that is already running because someone with more rights opened such a file. Without one, the answer
-says that the server is not running. Outgoing commits, stashes and patches need `run` or `vcs-write`.
-Before the release after v1.15.0, such a device could start both; until you update, give access only to
-projects whose code you trust.
-
-Change them on the host while it runs:
-
-<Command
-  macos={`ferris-idea serve --devices
-ferris-idea serve --rights 15d97a2ef3bb44c0 view,edit
-ferris-idea serve --revoke 15d97a2ef3bb44c0
-ferris-idea serve --device-log
-ferris-idea serve --access-off`}
-  linux={`ferris-idea-serve serve --devices
-ferris-idea-serve serve --rights 15d97a2ef3bb44c0 view,edit
-ferris-idea-serve serve --revoke 15d97a2ef3bb44c0
-ferris-idea-serve serve --device-log
-ferris-idea-serve serve --access-off`}
-  note="Lists the devices, narrows one, revokes one, shows the newest access log lines, and switches remote access off."
-/>
-
-- **Narrowing** a device's rights ends its sessions within a second (its terminals, runs and
-  debug sessions end with them); it reconnects with the new rights. Widening applies at once.
-- **Revoking** removes the device's key, puts its fingerprint on a revocation list and closes its
-  sessions within a second. A revoked key cannot connect again, even if an old device list is
-  restored.
-- **`--access-off`** closes every device session and stops the listener; start `--pair` again to
-  switch it back on.
-- **The access log** `remote/audit.jsonl` records every request of a device (time, device, method,
-  target, outcome), refused ones included, never content.
+A paired device gets only `view` unless you add rights at the prompt or with `--grant`. Anything else is refused
+with `not_granted` and logged. The list of rights, how to change them on a running host and how to revoke a lost
+device: [Manage paired devices](/guides/remote/paired-devices/).
 
 ## Where the keys are kept
 
 The host's private key and the pinned keys of devices are in the system keychain: the Keychain on
 macOS, the Credential Manager on Windows, the Secret Service on Linux with a desktop session. A
 locked or unreachable keychain stops the start with what to do; there is no silent fallback to a
-file. On a Linux or Unix server without a Secret Service the key is kept in a file like an OpenSSH
-host key, `~/.config/ferris-idea/remote/serve-key`, and the start line says so. `serve` checks that
-file and its folder at every start (owner-only modes, owned by you, no symbolic link) and refuses
-to start with status 78, naming the path and the fix, if anything is wrong. It never repairs
-modes itself. On such a machine with a desktop session, `--key-file` chooses the file explicitly.
+file. On a server without a desktop session `serve --pair` therefore ends with status 78, unless you
+choose one of these:
+
+- **A systemd credential** for the audit log, as [the self-hosted server](/guides/self-hosting/install-the-server/#create-the-servers-key)
+  uses it.
+- **`--key-file`**: the keys lie in files that only you can read, on the same disk as the data they
+  protect. That is weaker, and the start says so. Give the same option to `--devices`, `--rights`
+  and `--revoke`. On macOS, and on Linux with a desktop session, it moves only the keys for paired
+  devices; the key of the audit log and of sign-in stays in the system keychain.
+
+The host's own key is then the file `~/.config/ferris-idea/remote/serve-key`. `serve` checks the file and its folder at
+every start and refuses to start, naming the path and the fix, when others can read it.
 
 ## For a browser: the WebSocket endpoint
 
-<Status is="in-progress" /> `ferris-idea serve <folder> --wss --wss-cert <file> --wss-key <file>`
-serves the same backend over WebSocket with TLS 1.3 and the hybrid post-quantum group
-`X25519MLKEM768` only, for the web client it ships. Open the server's address in a browser and sign
-in with the web access secret of the start, a room link or a passkey. Signing in with a passkey is
-tested in Chrome 159 with a simulated authenticator (2026-12-21), not yet with a real one.
+<Status is="in-progress" /> `serve <folder> --wss --wss-cert <file> --wss-key <file>` serves the folder to browsers over TLS
+1.3, on `127.0.0.1` unless you allow the network. Sign in with the web access secret of the start, a room link or a
+passkey.
 
-### A server for several people
-
-<Status is="in-progress" /> `ferris-idea-serve selfhost --config <file>` serves every project in its
-data folder from one configuration file. It does not isolate the projects from the server yet, so it
-runs no program for them, whoever is signed in: no language server, terminal, run, or Git hook or
-filter. People can read files, search, and see the Git status, history and differences. Everything
-else answers that the server runs no programs for a project until each project has an isolated workspace.
-Versions 1.14.0 and 1.15.0 could start such programs for people who may only view: update before you
-let others sign in.
-
-### Let people sign in with a passkey
-
-Passkeys belong to a host name, so name the server's address with `--wss-origin https://<name>`;
-without it they work only at `localhost`. Then, on the server and as the owner of its state folder:
-
-<Command
-  macos={`ferris-idea serve --add-person "Ada"
-ferris-idea serve --enrol <person id>`}
-  linux={`ferris-idea-serve serve --add-person "Ada"
-ferris-idea-serve serve --enrol <person id>`}
-  note="Adds a person and shows their enrolment code once; it works one time and for one hour."
-/>
-
-Hand the code over in person or over a channel you trust. The person types it into **Register a
-passkey** on the sign-in page and signs in with the passkey from then on. **Sign out** ends the
-session and its connection within a second.
-
-- **Without a project room a signed-in person may only look.** In a folder that has a room the page
-  asks them once for a room link, before it shows anything of the project. Their role in the room
-  limits what they may do, within `--wss-rights` (`view` by default). The owner's web access secret keeps the rights of `--wss-rights` in both
-  cases. Signed-in people also need a passkey sign-in of the last 12 hours for terminals, runs, the
-  debugger, agents, ports and administering the room.
-- **A further passkey:** make the person a new code with `--enrol`; the sign-in page always asks for
-  one. Without a code the server accepts a further passkey only from a person who signed in with a
-  passkey in the last 10 minutes, and only while that session is still signed in.
-- **A lost device:** `--passkeys <person id>` lists a person's passkeys with their last use, and
-  `--remove-passkey <person id> <passkey>` removes one and signs the person out everywhere within a
-  second. The only passkey goes only with `--last-passkey`; hand out a new code then.
-  `--remove-person <person id>` takes a person's access away altogether.
-- **Administrators of the organisation:** `--make-admin <person id>` names one,
-  `--revoke-admin <person id>` takes it back, and `--people` marks them. The last one can be neither
-  revoked nor removed. The role gives no rights in a project; those come from the project's room.
-- An open page nobody uses is signed out after 30 minutes.
-- Adding a person, making a code, registering a passkey, signing in and signing out are records of
-  the server's audit log. A person, code, passkey or session whose record cannot be written is not
-  created.
+<span id="let-people-sign-in-with-a-passkey"></span>For several people or projects use the
+[self-hosted server](/guides/self-hosting/install-the-server/). Unlike `serve --wss`, it runs programs only in isolated
+workspaces, and only when you allow it. [People and sign-in](/guides/self-hosting/people-and-sign-in/) has the commands for
+passkeys; they work for both.
 
 ## When it does not work
 
@@ -223,6 +146,7 @@ session and its connection within a second.
 | The pairing is declined: standard input is not a terminal | Only a person at a terminal can confirm the digits. Start `serve --pair` in a terminal, not from a service manager. |
 | A changed host key | The host's key differs from the pinned one: a new installation, a deleted key file, or someone in the middle. Find out which before you forget the pin and pair again. |
 | `refusing to start: the key file … can be read by group or others` | Run the `chmod` the message names, or delete the file and pair your devices again if someone else may have read it. |
+| `no key store and no systemd credential`, status 78 | See [Where the keys are kept](#where-the-keys-are-kept). |
 | `the system keychain cannot be read` | Unlock the keychain or log in to the desktop session. |
 | A non-loopback address is refused | Add `--allow-network` when you mean it. |
 | `not_granted` for an action | The device lacks the right; widen it with `serve --rights`. |
@@ -232,6 +156,6 @@ session and its connection within a second.
 An agent can list paired hosts, start a pairing in the window and forget a pin; the digits are
 confirmed only by you in the window, so without a window `remote_pair_start` is refused. On the
 host, agents can list, narrow and revoke devices and switch access off, but no tool can widen a
-right or switch remote access on.
+right or switch remote access on: [Manage paired devices](/guides/remote/paired-devices/#for-agents).
 
-<ToolExplorer names={['remote_hosts_paired', 'remote_pair_start', 'remote_pair_forget', 'remote_pair_add_path', 'remote_host_probe', 'device_list', 'device_restrict', 'device_revoke', 'device_log', 'remote_access_status', 'remote_access_off']} />
+<ToolExplorer names={['remote_hosts_paired', 'remote_pair_start', 'remote_pair_forget', 'remote_pair_add_path', 'remote_host_probe']} />

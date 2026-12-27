@@ -5,6 +5,8 @@ description: "Work on Python projects in Ferris IDEA: virtual environments, uv a
 sidebar:
   order: 2
 ---
+import Screenshot from '../../../../components/Screenshot.astro';
+import completionShot from '../../../../assets/shots/completion.webp';
 import Command from '../../../../components/Command.astro';
 import Tour from '../../../../components/Tour.astro';
 import ToolExplorer from '../../../../components/ToolExplorer.astro';
@@ -17,6 +19,8 @@ debugpy. Python support is <Status is="works" />; its limits are listed under
 [Limits](#limits).
 
 <Tour id="python-tests" />
+
+<Screenshot src={completionShot} alt="The editor with the completion list open after lines[0]. in orders.py: article of type str, price of type float and quantity of type int come first, followed by special Python attributes, with a hint for insert and replace at the bottom" what="Completion of a data class's fields with basedpyright, in a made-up project" how="drawn off-screen" build="debug build of the v1.16.0 source" date="2026-12-27" />
 
 ## Before you start
 
@@ -31,8 +35,11 @@ debugpy. Python support is <Status is="works" />; its limits are listed under
   <Command
     macos="npm install -g pyright"
     linux="npm install -g pyright"
-    note="One of the three; the install commands Ferris IDEA names in language_servers, version 1.6.0."
+    note="One of the three; the install commands Ferris IDEA names in language_servers, version 1.16.0."
   />
+
+  In a project you have not trusted, only pyright starts, and it uses the Python on your `PATH`
+  instead of the project's environment. basedpyright and pylsp wait until you trust the project.
 
 - **debugpy** for debugging, in the `python3` that is first on your `PATH` (the debug adapter
   is started with it):
@@ -42,8 +49,14 @@ debugpy. Python support is <Status is="works" />; its limits are listed under
     linux="python3 -m pip install debugpy"
   />
 
+  The Python of Homebrew, Debian and Ubuntu refuses this with `externally-managed-environment`. Then
+  put the tools in [a folder of their own](/start/first-ten-minutes/#2-install-the-language-server-and-the-debugger) and
+  start Ferris IDEA with that folder first on the `PATH`.
+
 - Optionally **ruff** or **black** for formatting, and **pytest** for the test tree, in the
   project's environment.
+- **A trusted project** to run files and tests, debug, create an environment or install packages:
+  click **Trust Project…** in the banner above the editor, or choose **File › Trust Project…**.
 
 ## Choose the interpreter
 
@@ -85,7 +98,7 @@ PyPI and installs. The installer follows the project:
 ## Run a file
 
 1. Open a file with `if __name__ == "__main__":`. The gutter shows ▶ on that line.
-2. **Run › Run Current File** (<kbd>⌃</kbd><kbd>⇧</kbd><kbd>R</kbd>) runs it with the selected
+2. **Run › Run Current File** (<kbd>⌃</kbd><kbd>⇧</kbd><kbd>R</kbd>, <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>F10</kbd>) runs it with the selected
    interpreter; the output appears in the Run tool window.
 
 For arguments, environment variables or another working folder, add a **Python file**
@@ -104,8 +117,8 @@ Plain `unittest` runs are not read into the tree.
 
 ## Debug
 
-1. Set a breakpoint (<kbd>⌘</kbd><kbd>F8</kbd>).
-2. **Run › Debug Current File** (<kbd>⌃</kbd><kbd>⇧</kbd><kbd>D</kbd>). The program runs with the
+1. Set a breakpoint (<kbd>⌘</kbd><kbd>F8</kbd>, <kbd>Ctrl</kbd><kbd>F8</kbd>).
+2. **Run › Debug Current File** (<kbd>⌃</kbd><kbd>⇧</kbd><kbd>D</kbd> on macOS; no key on Linux and Windows). The program runs with the
    selected interpreter under debugpy and stops at the breakpoint.
 3. Step, look at variables and evaluate as described in [Debug a program](/guides/run-debug/debug/).
    **Show Referring Objects…** in the Variables menu works for Python only.
@@ -115,18 +128,18 @@ To debug a process that is already running, or one started with `debugpy --liste
 
 ## Format and organize imports
 
-- **Reformat Code** (<kbd>⌥</kbd><kbd>⌘</kbd><kbd>L</kbd>) uses the first of: ruff in the selected
+- **Reformat Code** (<kbd>⌥</kbd><kbd>⌘</kbd><kbd>L</kbd>, <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>L</kbd>) uses the first of: ruff in the selected
   environment, ruff on the `PATH`, black in the environment, black on the `PATH`. Ferris IDEA
   installs neither. In a project you have not trusted, the environment's tools do not run.
-- **Code › Optimize Imports** (<kbd>⌃</kbd><kbd>⌥</kbd><kbd>O</kbd>) runs
+- **Code › Optimize Imports** (<kbd>⌃</kbd><kbd>⌥</kbd><kbd>O</kbd>, <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>O</kbd>) runs
   `ruff check --select F401,I --fix-only` when ruff is there. Without ruff it removes the imports
   the server marks unused and sorts nothing.
 
 ## Refactor
 
 pyright offers no extract or inline, so Ferris IDEA does these itself: **Extract Variable**
-(<kbd>⌥</kbd><kbd>⌘</kbd><kbd>V</kbd>), **Extract Constant**, **Extract Method**
-(<kbd>⌥</kbd><kbd>⌘</kbd><kbd>M</kbd>) and **Inline Variable** (<kbd>⌥</kbd><kbd>⌘</kbd><kbd>N</kbd>).
+(<kbd>⌥</kbd><kbd>⌘</kbd><kbd>V</kbd>, <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>V</kbd>), **Extract Constant**, **Extract Method**
+(<kbd>⌥</kbd><kbd>⌘</kbd><kbd>M</kbd>, <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>M</kbd>) and **Inline Variable** (<kbd>⌥</kbd><kbd>⌘</kbd><kbd>N</kbd>, <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>N</kbd>).
 Rename comes from the server.
 
 ## Limits
@@ -145,7 +158,8 @@ Rename comes from the server.
 - **"Cannot debug Python: debugpy is not installed (pip install debugpy)"**: install debugpy into
   the `python3` on your `PATH`, not only into the project's environment.
 - **Imports are marked unresolved**: the selected interpreter is not the one with the packages;
-  click the interpreter in the status bar and choose the project's environment.
+  click the interpreter in the status bar and choose the project's environment. In a project you
+  have not trusted, packages of its environment stay unresolved until you trust it.
 
 ## Shortcuts
 

@@ -1,6 +1,7 @@
 # Releasing the macOS download
 
-**Status:** v1 · 2026-11-17 · Experimental: not yet run with a Developer ID. How the signed and notarized macOS download of a release is built
+**Status:** v1 · 2026-11-17 · in use: the macOS downloads of the releases are signed with the Developer ID
+and notarized this way. How the signed and notarized macOS download of a release is built
 ([SPEC-0282](specifications/SPEC-0282-macos-app-bundle.md) v3, behaviours 4a and 9–15).
 
 The download is a DMG with `FerrisIDEA.app`, signed with the project's Developer ID, notarized by

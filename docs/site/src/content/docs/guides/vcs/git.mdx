@@ -17,7 +17,7 @@ your changes, the gutter marks them line by line, and a commit runs your reposit
 Git from status to rebase, with hooks: <Status is="works" />. Changelists and the commit message
 history: <Status is="experimental" />.
 
-<Screenshot src={commitShot} alt="The Commit tool window on the left lists OrderController.java ticked under Changes and Discount.java unticked under Unversioned Files; below them the Amend last commit switch with the last commit, the empty Commit message field and the buttons Commit and Commit and Push…" what="Commit tool window with one changed and one new file in a throwaway demo project" how="ferris-idea drive screenshot" build="v1.6.0 release build" date="2026-12-04" />
+<Screenshot src={commitShot} alt="The Commit tool window on the left with pricing.py and test_pricing.py ticked under Changes, the message Refuse discounts outside 0 to 100 and the buttons Commit and Commit and Push…; on the right the side-by-side diff of pricing.py, HEAD beside the working copy, with two added lines" what="Two changed files ready to commit, and the diff of one of them, in a made-up project" how="drawn off-screen" build="debug build of the v1.16.0 source" date="2026-12-27" />
 
 ## Before you start
 
@@ -28,6 +28,9 @@ history: <Status is="experimental" />.
   network operations, stash, rebase, cherry-pick, revert and reset call the `git` on your `PATH`.
 - **Your name and e-mail** in Git's configuration (`git config --global user.name` and
   `user.email`).
+- **A trusted project**, to change anything. In a project you have not trusted, Ferris IDEA only
+  reads the repository, because running Git could start programs the repository names (filters,
+  hooks, helpers). See [In a project you have not trusted](#in-a-project-you-have-not-trusted).
 
 ## Review what changed
 
@@ -38,15 +41,15 @@ place of the Project tree, with the focus in the message field.
 - Changed files are listed under **Changes**, new files under **Unversioned Files**. Tracked files
   are ticked, unversioned ones are not.
 - Files with unsaved changes in an editor are listed too and saved before the commit.
-- **Group By** shows the files by **Directory** (<kbd>⌃</kbd><kbd>P</kbd>) or **Module**
-  (<kbd>⌃</kbd><kbd>M</kbd>). <kbd>F4</kbd> opens a file in the editor.
+- **Group By** shows the files by **Directory** (<kbd>⌃</kbd><kbd>P</kbd>, <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>P</kbd>) or **Module**
+  (<kbd>⌃</kbd><kbd>M</kbd>, <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>M</kbd>). <kbd>F4</kbd> opens a file in the editor.
 - The list follows changes made outside Ferris IDEA within two seconds.
 
 ### Read the diff
 
 Double-click a file, or select it and press <kbd>⌘</kbd><kbd>D</kbd> (<kbd>Ctrl</kbd><kbd>D</kbd>).
 The diff opens as a tab with **HEAD** on the left and **Working copy** on the right, with syntax
-colours and changed words marked.
+colors and changed words marked.
 
 - <kbd>U</kbd> or the switch in the header changes to a unified view; the choice is remembered.
 - <kbd>F7</kbd> and <kbd>⇧</kbd><kbd>F7</kbd> go to the next and previous change. At the last
@@ -54,7 +57,7 @@ colours and changed words marked.
 - The **»** arrows take a HEAD block into your working copy. Only the working copy can be changed;
   HEAD, branches and stashes are read-only.
 
-To compare any two files, select both in the Project tree and press <kbd>⌘</kbd><kbd>D</kbd>. To
+To compare any two files, select both in the Project tree and press <kbd>⌘</kbd><kbd>D</kbd> (<kbd>Ctrl</kbd><kbd>D</kbd>). To
 compare the current file with another branch, use **Git › Compare with Branch…** in the editor's
 context menu.
 
@@ -75,12 +78,17 @@ were deleted, against the last commit. Click a marker to open the change bar:
 ## Commit
 
 1. Tick the files to commit.
-2. Type the message. <kbd>⌃</kbd><kbd>M</kbd> in the field opens the last 25 messages of this
+2. Type the message. <kbd>⌃</kbd><kbd>M</kbd> (<kbd>Ctrl</kbd><kbd>M</kbd>) in the field opens the last 25 messages of this
    project.
 3. Click **Commit** or press <kbd>⌘</kbd><kbd>↩</kbd> (<kbd>Ctrl</kbd><kbd>Enter</kbd>).
    **Commit and Push…** commits and then opens the push dialog.
 
-Only the ticked files go into the commit; other changes, staged or not, stay as they are.
+By keyboard alone: <kbd>Tab</kbd> goes from the file list to **Amend last commit**, the message,
+**Commit** and **Commit and Push…**, then round again; <kbd>⇧</kbd><kbd>Tab</kbd> goes back. In
+the list, <kbd>↑</kbd> and <kbd>↓</kbd> choose a file and <kbd>Space</kbd> ticks it.
+
+Only the ticked files go into the commit; other changes, staged or not, stay as they are. Line
+endings and content filters are applied as `git add` applies them.
 
 ### Amend the last commit
 
@@ -90,7 +98,7 @@ message, or add files. The author is kept unless you set one.
 
 ### Commit options
 
-The gear button (<kbd>⌃</kbd><kbd>O</kbd>) opens the options: **Author**, as `Name <email>`, and
+The gear button (<kbd>⌃</kbd><kbd>O</kbd>, <kbd>Ctrl</kbd><kbd>O</kbd>) opens the options: **Author**, as `Name <email>`, and
 **Run Git hooks** when the repository has hooks.
 
 ## Run your Git hooks
@@ -112,7 +120,7 @@ The gutter's one-change commit runs the hooks too. `pre-push` is run by Git itse
 
 ## Roll back changes
 
-Select files in the Commit tool window and click **Rollback** (<kbd>⌥</kbd><kbd>⌘</kbd><kbd>Z</kbd>).
+Select files in the Commit tool window and click **Rollback** (<kbd>⌥</kbd><kbd>⌘</kbd><kbd>Z</kbd>, <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>Z</kbd>).
 A strip in the window asks to confirm, with an option to also delete files you added (off by
 default). Unversioned files are never rolled back.
 
@@ -123,12 +131,26 @@ Ferris IDEA, Git does not know them. With more than the default list **Changes**
 window shows one group per list.
 
 - **New Changelist…** and **Delete Changelist** are in the **Changelists** button of the toolbar.
-- **Move to Another Changelist…** (<kbd>⇧</kbd><kbd>⌘</kbd><kbd>M</kbd>) moves the selected files.
-- **Set Active Changelist** (<kbd>⌃</kbd><kbd>Space</kbd>) chooses where new changes go.
+- **Move to Another Changelist…** (<kbd>⇧</kbd><kbd>⌘</kbd><kbd>M</kbd>, <kbd>Alt</kbd><kbd>Shift</kbd><kbd>M</kbd>) moves the selected files.
+- **Set Active Changelist** (<kbd>⌃</kbd><kbd>Space</kbd>, <kbd>Ctrl</kbd><kbd>Space</kbd>) chooses where new changes go.
 - **Edit Changelist…** (<kbd>F2</kbd>) renames it.
 
 A file belongs to one list as a whole; there are no partial changelists. Up to 100 lists, kept in
 `.ferris-idea/changelists.toml`.
+
+## In a project you have not trusted
+
+You can look at status, file colors, the gutter, diffs, annotations, the log and the list of
+branches. Committing, staging, rolling back, switching or creating a branch, merging, rebasing,
+stashing, tagging, undoing, fetching, pulling and pushing are refused with "Safe mode: … is not
+trusted, so Ferris IDEA only reads its repository", and nothing is changed.
+
+Some views show less: files kept in Git LFS may appear as modified, changes inside a submodule do not
+appear, and the counters of incoming and outgoing commits, upstreams, tags and recent branches are
+left out.
+
+To work in the repository, click **Trust Project…** in the banner above the editor, or choose
+**File › Trust Project…**. Hooks run only in a trusted project.
 
 ## What is not there
 
@@ -137,6 +159,8 @@ commit signing, no code analysis before a commit, no shelf, and no other version
 
 ## When it does not work
 
+- **"Safe mode: … is not trusted, so Ferris IDEA only reads its repository"**: trust the project
+  first, as described above.
 - **"Commit blocked by … hook"**: read the hook's output under the message, fix the problem and
   commit again, or untick **Run Git hooks** if you mean to skip it.
 - **A file is missing from the list**: it is ignored by `.gitignore`, or it lies in a nested

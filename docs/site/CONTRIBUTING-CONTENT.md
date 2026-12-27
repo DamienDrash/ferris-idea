@@ -125,7 +125,10 @@ Each section names its pages, the sources to read first and the building blocks 
 draft pages already exist with their title and description; turn a draft into a page, add pages
 as the use case needs them, and remove `draft: true` when the page meets the quality bar.
 
-Sources for every section: the README's Features table and its status words, the
+The place of a page in the menu is a line in `src/sidebar.mjs`.
+
+Sources for every section: the page
+[Status and known limits](https://damiendrash.github.io/ferris-idea/start/status-and-limits/), the
 [CHANGELOG](../../CHANGELOG.md) for what changed when, the
 [feature matrix](../research/FEATURE_MATRIX.md), the specifications under
 [docs/specifications](../specifications/README.md) (their behaviours are the exact rules), and the
@@ -144,8 +147,7 @@ Get started: `start/install` (done), `start/window-tour` (done), `start/first-pr
   [SPEC-0048](../specifications/SPEC-0048-project-model.md),
   [SPEC-0355](../specifications/SPEC-0355-welcome-window.md). Blocks: `Tour`, `ShortcutFinder ids`.
 - **connect-an-agent:** Claude Code and any MCP client, over stdio and HTTP, the first grant, the
-  first refused call and the log. Sources: the README section "Try It in Five Minutes",
-  [llms-install.md](../../llms-install.md),
+  first refused call and the log. Sources: [llms-install.md](../../llms-install.md),
   [SPEC-0006](../specifications/SPEC-0006-mcp-server.md),
   [SPEC-0221](../specifications/SPEC-0221-mcp-http-transport.md),
   [SPEC-0053](../specifications/SPEC-0053-agent-permissions.md),
@@ -167,7 +169,7 @@ debug adapter to install with the exact command (the MCP tool `language_servers`
 project model, run, test and debug, formatting and linting. Sources: SPEC-0023, SPEC-0024,
 SPEC-0042, SPEC-0050 to SPEC-0052, SPEC-0097, SPEC-0122, SPEC-0123, SPEC-0132, SPEC-0139 to
 SPEC-0141, SPEC-0168, SPEC-0170, SPEC-0171, SPEC-0185, SPEC-0320, SPEC-0329, SPEC-0330, and the
-README table of language servers. Blocks: `Command` for installs, `Tour` for one round trip per
+table of language servers in `guides/languages/overview`. Blocks: `Command` for installs, `Tour` for one round trip per
 language (open, complete, run, debug).
 
 ### databases
@@ -238,7 +240,7 @@ present). Blocks: `Tour` (a session from prompt to approved change), `FlowDiagra
 
 ### planning
 
-Tickets, the five board views (done: `guides/planning/boards`), the task graph, iterations, the
+Tickets, the board views (done: `guides/planning/boards`), the task graph, iterations, the
 cockpit. Sources: SPEC-0351, SPEC-0352, SPEC-0359, ADR-0034. Blocks: `Tour`, `ToolExplorer
 names`.
 
@@ -258,12 +260,11 @@ SPEC-0303, SPEC-0337, [docs/formats](../formats/README.md). Blocks: `ShortcutFin
 
 ### explanation
 
-`explanation/agent-calls` and `explanation/comparison` are done. Still to write:
-`architecture` (the parts, for users: [ARCHITECTURE.md](../../ARCHITECTURE.md)),
-`security-and-privacy` (what leaves the machine, trust, secrets, the remote paths:
+Every page of this section is written: `agent-calls`, `architecture`, `comparison`, `other-ides`,
+`parity`, `privacy`, `remote-model` and `security-and-privacy`. Sources: [ARCHITECTURE.md](../../ARCHITECTURE.md),
 [SECURITY_ASSURANCE.md](../architecture/SECURITY_ASSURANCE.md), [SECURITY.md](../../SECURITY.md),
-ADR-0025), `remote-model` (ADR-0026, SPEC-0317, SPEC-0321), `ai-providers` (SPEC-0143,
-SPEC-0350: local models, endpoints, agents; what each sees and costs). Blocks: `FlowDiagram`.
+[COMPARISON.md](../COMPARISON.md), ADR-0025, ADR-0026, SPEC-0317, SPEC-0321. Which model or service sees
+what, and what it costs, is on `guides/ai/ai-chat`. Blocks: `FlowDiagram`.
 
 ### reference
 

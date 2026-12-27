@@ -1,10 +1,11 @@
 ---
 title: Ferris IDEA and other IDEs
 seoTitle: Compared with IntelliJ IDEA, VS Code and Zed
-description: How Ferris IDEA differs from IntelliJ IDEA, DataGrip, Visual Studio Code and Zed in license, AI, database tools and platforms, and what it does not have.
+description: How Ferris IDEA differs from IntelliJ IDEA, DataGrip, VS Code, Zed and OpenIDEA in license, AI, database tools and platforms, and what it does not have.
 sidebar:
   order: 6
 ---
+import Status from '../../../components/Status.astro';
 
 This page says where Ferris IDEA differs from IDEs and editors you may know, and when one of them is
 the better choice. Facts about other products were read from their vendors' pages on 3 December 2026;
@@ -13,14 +14,17 @@ the sources are in
 
 ## At a glance
 
-| | Ferris IDEA | IntelliJ IDEA Ultimate | DataGrip | Visual Studio Code | Zed |
-|---|---|---|---|---|---|
-| **License** | open source, Apache-2.0 | proprietary; the community platform is Apache-2.0 | proprietary | Microsoft product license; source MIT | open source, GPL-3.0-or-later with Apache-2.0 parts |
-| **AI** | none of its own; the agent you bring uses the IDE's MCP tools | JetBrains AI, your own keys, or agents over ACP | as IntelliJ IDEA | Copilot or other extensions | hosted, your own keys, or external agents |
-| **Database tools** | built in | built in | the product's purpose | *not checked* | *not checked* |
-| **Platforms** | macOS on Apple Silicon; Linux packages and a Windows preview, both unsigned | Windows, macOS, Linux | Windows, macOS, Linux | Windows, macOS, Linux | Windows, macOS (Apple Silicon), Linux |
+| | Ferris IDEA | IntelliJ IDEA Ultimate | DataGrip | Visual Studio Code | Grok Build (formerly Cursor) | Zed |
+|---|---|---|---|---|---|---|
+| **License** | open source, Apache-2.0 | proprietary; the community platform is Apache-2.0 | proprietary | Microsoft product license; source MIT; Copilot proprietary | proprietary | open source, GPL-3.0-or-later with Apache-2.0 parts |
+| **Account** | none | for the subscription | for the subscription | for Copilot | yes | for hosted AI |
+| **Telemetry** | none found in the code | off by default except error reports | collected under the non-commercial license | on until switched off | *unknown* | can be switched off |
+| **AI** | the agent or model you bring, over 507 MCP tools or your own endpoint | JetBrains AI, your own keys, or agents over ACP | as IntelliJ IDEA | Copilot or other extensions | hosted | hosted, your own keys, or external agents |
+| **Database tools** | built in; SQL on PostgreSQL and MySQL <Status is="works" /> | built in | the product's purpose | *not checked* | *not checked* | *not checked* |
+| **Platforms** | macOS on Apple Silicon; Linux packages and a Windows preview, both unsigned | Windows, macOS, Linux | Windows, macOS, Linux | Windows, macOS, Linux | macOS download shown; others *not checked* | Windows, macOS (Apple Silicon), Linux |
 
-What the licenses cost for a team: [Costs and comparison](/explanation/comparison/).
+What the licenses cost for a team: [Costs and comparison](/explanation/comparison/). How far Ferris
+IDEA covers IntelliJ IDEA's scope: [Parity with IntelliJ IDEA](/explanation/parity/).
 
 ## What is different by design
 
@@ -35,11 +39,49 @@ What the licenses cost for a team: [Costs and comparison](/explanation/compariso
 ## When another IDE is the better choice
 
 - You need a signed Windows build, or a window verified on Linux desktops.
+- You need an IDE proven by years of daily use, or a language outside the
+  [two stable workflows](/start/status-and-limits/) without rough edges.
 - You depend on a plugin or an extension: Ferris IDEA has no plugin ecosystem.
 - You use a screen reader: only parts of the window are covered so far.
-- You need private support, an independent security review, or years of use by many developers behind
-  the program. Ferris IDEA's first commit is from 2026-10-30, its code was written almost entirely by AI
+- You need private support or an independent security review. Ferris IDEA's first commit is from 2026-10-30, its code was written almost entirely by AI
   agents, and no person has read all of it.
+
+## Ferris IDEA and OpenIDEA
+
+[OpenIDEA](https://github.com/l0ng-ai/openidea) is another open-source project that rebuilds the
+IntelliJ way of working around Rust. Both are under Apache-2.0, both are young, both are built to
+work with agents. They made different decisions:
+
+| | Ferris IDEA | OpenIDEA |
+|---|---|---|
+| **Window** | drawn natively on the GPU by Rust (GPUI), no web view | Rust core; the interface is React and CodeMirror in the system's web view (Tauri) |
+| **Measured against IntelliJ IDEA** | a public checklist, 53 of 57 areas checked side by side | a published speed and memory benchmark; no feature checklist found |
+| **MCP tools for outside agents** | 507 | 69 documented |
+| **MCP without a running IDE** | yes: stdio, or a container | the app must be running; it can serve projects without a window |
+| **What an agent may do** | 21 rights per workspace, 4 per database connection, dry runs, a local log of changing calls | server and single tools on or off, project trust, a question before running, building and SQL |
+| **SQL by an agent** | reads and writes, each under its own permission; writes preview first | read-only statements, each confirmed |
+| **Databases** | ER diagrams, query plan, **schema comparison with a migration script**; MongoDB and Redis (Experimental) | ER diagrams, query plan, any JDBC driver; no native MongoDB or Redis drivers |
+| **Kubernetes** | built in, through `kubectl` (Experimental) | through a plugin |
+| **Tickets and boards** | Kanban, Scrum, Gantt and more (Experimental) | none found |
+| **Working together live** | project rooms with roles and per-person undo (In progress) | none found |
+| **Agents in the window** | Claude Code and ACP agents, worktrees, schedules (Experimental) | command-line and ACP agents, worktrees, automations |
+| **Platforms** | macOS on Apple Silicon signed; Linux packages; Windows x64 as an unsigned preview | **macOS, Windows and Linux**, x64 and arm64 |
+| **Language tools** | you install servers and debuggers | **installed from the IDE, 60+ languages** |
+| **Plugins** | WebAssembly sandbox, no marketplace | WebAssembly sandbox, **with a plugin catalog** |
+| **Also there** | | coverage view, Jupyter notebooks, Vim mode, Perforce, updates from inside the app |
+
+**Choose Ferris IDEA** if you want the database tools and refactorings checked against IntelliJ IDEA,
+an agent that operates the whole IDE under rights you can read, and planning in the same window.
+**Choose OpenIDEA** if you need more than a preview on Windows today, language tools that install
+themselves, or a plugin catalog.
+
+Read on 2026-12-22 from OpenIDEA's own README, documentation and source at commit
+[b6a3122](https://github.com/l0ng-ai/openidea/tree/b6a312223af44b14614c632310bc2d0ef60f8f22)
+(v0.1.62); the column for Ferris IDEA is v1.16.0. "None found" means its documentation does not mention
+it. Tool counts say nothing about depth. Ferris IDEA has not been measured in OpenIDEA's benchmark, so
+this page compares no speeds. The source of each row:
+[docs/COMPARISON.md](https://github.com/DamienDrash/ferris-idea/blob/main/docs/COMPARISON.md#ferris-idea-and-openidea).
+Something wrong or out of date? [Open an issue](https://github.com/DamienDrash/ferris-idea/issues).
 
 ## Coming from an IntelliJ-based IDE
 

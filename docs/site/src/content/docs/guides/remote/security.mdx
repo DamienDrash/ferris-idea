@@ -3,7 +3,7 @@ title: How remote connections are protected
 seoTitle: Security of remote development connections
 description: What Ferris IDEA requires of every remote path, post-quantum key exchange, pinned keys, no plaintext, nothing listening openly, and how to check and act on it.
 sidebar:
-  order: 7
+  order: 8
 ---
 import Command from '../../../../components/Command.astro';
 import Status from '../../../../components/Status.astro';
@@ -11,8 +11,8 @@ import Status from '../../../../components/Status.astro';
 Every path from your window to code on another machine is encrypted and authenticated in both
 directions, and Ferris IDEA refuses a connection rather than weakening it. This page lists the rules
 in plain words, how to check your set-up against them, and what to do when one refuses. The
-design and threat model behind it is the project's decision record on network security for remote
-connections (ADR-0025).
+design and threat model behind it is the project's
+[decision record on network security for remote connections](https://github.com/DamienDrash/ferris-idea/blob/main/docs/adr/0025-network-security-for-remote-connections.md).
 
 :::caution[No independent review yet]
 The cryptographic building blocks come from libraries (`snow`, `libcrux-ml-kem`, `ring`,
@@ -28,11 +28,11 @@ anything that matters until someone independent has reviewed them.
 | **Three kinds of channel, all encrypted** | SSH for hosts with an SSH server; the paired channel (Noise with ML-KEM-1024) for [paired hosts](/guides/remote/pair-a-host/); TLS 1.3 for the WebSocket endpoint. There is no plaintext path in any build and no setting that adds one. |
 | **Post-quantum key exchange, always** | Every `ssh` that Ferris IDEA starts, for projects, terminals, files, Docker over SSH, database tunnels and Git, offers only `mlkem768x25519-sha256` and `sntrup761x25519-sha512`. The paired channel combines X25519 with ML-KEM-1024; the WebSocket endpoint accepts only `X25519MLKEM768`. A recorded session stays confidential even if one of the two methods is broken later. |
 | **Keys are pinned, never accepted on the fly** | SSH host keys come from your `known_hosts`; an unknown or changed key is refused, never accepted from inside Ferris IDEA. A paired host's key is pinned after you compared six digits on both sides. |
-| **No passwords through Ferris IDEA** | SSH uses your keys and agent; Ferris IDEA never asks for, reads or stores a password, passphrase or private SSH key. |
-| **Nothing listens openly** | The SSH backend opens no TCP port. A paired listener exists only while you run `serve --pair`, binds `127.0.0.1` unless you add `--allow-network`, and answers nothing but handshakes from pinned keys. |
+| **No passwords through Ferris IDEA** | Remote projects and hosts use your SSH keys and agent; Ferris IDEA never asks for, reads or stores a password, passphrase or private SSH key for them. Git can use an entry of your vault, only after you allow it. |
+| **Nothing listens openly** | The SSH backend opens no TCP port. A paired listener exists only while you run `serve --pair`, pair a device from the window or share a project. It binds `127.0.0.1` unless you allow the network, and answers nothing but handshakes. The browser endpoint of a [self-hosted server](/guides/self-hosting/install-the-server/) follows the same rule. |
 | **Unprotected protocols stay local** | Debug adapters, language servers and database ports on a host are reached through the encrypted session. A port you forward binds to your loopback address only; debug ports are never forwarded. |
 | **Rights per device, deny by default** | An SSH session has your account's rights. A paired device gets `view` until you grant more, and a narrowed or revoked device loses its sessions within a second. |
-| **Every remote action is logged** | The side that acts writes time, peer, method, target and outcome to `remote/audit.jsonl`, never content or secrets. The log stays on that machine. |
+| **Every remote action is logged** | The side that acts writes time, peer, method, target and outcome, never content or secrets. The log is `remote/audit.jsonl`; a listener of `serve --pair` or a self-hosted server encrypts it. It stays on that machine. |
 | **Paths stay inside the project** | Paths on the wire are relative to the project folder; `..`, absolute paths and links leading out are refused in both directions, and the host cannot make your window write outside its own state. |
 
 ## Check your set-up
@@ -51,8 +51,8 @@ anything that matters until someone independent has reviewed them.
    `FERRIS_IDEA_SSH_KEX=mlkem` Ferris IDEA allows ML-KEM only.
 3. **Jump hosts use `ProxyJump`.** Every hop of a `ProxyJump` gets the same options and must
    negotiate a post-quantum method itself. A `ProxyCommand` of your own runs a program Ferris IDEA
-   cannot hold to the rule, so it is refused unless you switch on `ssh.allowOwnProxyCommand` in
-   Settings; each such connection is then written to `ssh-proxy-command.log`.
+   cannot hold to the rule, so it is refused unless you tick **Allow a ProxyCommand from the SSH
+   configuration** in **Settings › Version Control**; each such connection is then written to `ssh-proxy-command.log`.
 4. **Compare digits for real.** When pairing, read the six digits on both screens. A machine in
    the middle produces different digits on the two sides.
 
@@ -60,7 +60,8 @@ anything that matters until someone independent has reviewed them.
 
 Git over SSH to Azure DevOps hosts may fall back to two classical Diffie-Hellman groups after the
 post-quantum methods, because those servers offer nothing else. It is on by default for those
-hosts only and can be switched off with the setting `git.ssh.allowClassicKexForAzureDevOps`.
+hosts only and can be switched off: **Allow a classical SSH key exchange for Azure DevOps** in
+**Settings › Version Control**.
 
 ## When a connection is refused
 
@@ -79,4 +80,6 @@ hosts only and can be switched off with the setting `git.ssh.allowClassicKexForA
 - Paired hosts and devices: <Status is="in-progress" />
 - WebSocket endpoint for a browser: <Status is="in-progress" />, run in Chrome 159 with
   simulated passkeys (2026-12-22), not yet with a real passkey or an input method
-- A relay for devices that cannot reach each other: <Status is="planned" />
+- A relay of your own for devices that cannot reach each other: <Status is="in-progress" />. The program
+  `ferris-idea-relay` is in the source code and in no download; it forwards encrypted data and holds no session keys.
+  The project runs no relay.

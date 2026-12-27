@@ -1,7 +1,7 @@
 ---
 title: Plan work on boards
 seoTitle: Kanban, Scrum and Gantt boards in the IDE
-description: See the same tickets as a list, a Kanban board, a Scrum iteration, a Gantt schedule or an Eisenhower matrix, and move them through their states.
+description: See the same tickets as a list, a Kanban board, a Scrum iteration, a Gantt schedule or one of six more views, and move them on.
 sidebar:
   order: 2
 ---
@@ -9,14 +9,31 @@ import Tour from '../../../../components/Tour.astro';
 import ToolExplorer from '../../../../components/ToolExplorer.astro';
 import Status from '../../../../components/Status.astro';
 
-The Tickets tool window shows one set of tickets in five views. Every view reads the same
+The Tickets tool window shows one set of [tickets](/guides/planning/tickets/) in ten views. Every view reads the same
 tickets, so a change in one shows in all of them, and an agent sees the same states you do.
 Tickets, planning and the cockpit are <Status is="experimental" />.
 
 Open it with **View › Tool Windows › Tickets**. The toolbar switches the view; **Show Closed**
-adds the tickets that are done, failed or cancelled.
+adds the tickets that are done, failed or canceled.
 
 <Tour id="ticket-boards" />
+
+## Choose a view
+
+| View | Shows |
+|---|---|
+| **List** | all tickets, newest first |
+| **Kanban** | a column per state |
+| **Scrum** | the backlog, one iteration, its burndown and the velocity |
+| **Scrumban** | a Kanban board for one iteration, with the backlog beside it |
+| **Gantt** | the schedule, with dependencies and the critical path |
+| **Eisenhower** | open tickets by importance and urgency |
+| **Flow** | how many tickets were in each state, day by day |
+| **Lean** | throughput, waiting time, cycle times and a Kaizen board for improvements |
+| **To do** | a checklist with due dates; **Show timeline** adds the Gantt bars |
+| **Roadmap** | epics and milestones by month or quarter |
+
+Lean needs at least three finished tickets for its middle values; before that it says there is not enough data.
 
 ## Move a ticket to another state
 
@@ -27,12 +44,23 @@ adds the tickets that are done, failed or cancelled.
 
 Each column of an open state can have a limit from 1 to 99: **+** in the column header sets or
 raises it, **−** lowers it, and **−** at 1 removes it. A column over its limit shows its header in
-the warning colour with "over the limit by n". The limit warns; it never refuses a move.
+the warning color with "over the limit by n". The limit warns; it never refuses a move.
+
+## Join columns into a stage
+
+**Stages…** in the Kanban toolbar joins neighbouring columns under one name, for example *Doing* for assigned, in progress and
+in review. A stage has one limit for all its columns, and it replaces theirs. The states themselves stay as they are.
+
+## Compare the plan with an earlier one
+
+In the Gantt view, **Save Baseline…** keeps a copy of today's schedule under a name. Later, choose it under **Baseline** to see what
+moved. A saved baseline does not change.
 
 ## Let an agent plan with you
 
 An agent reads the same tickets through MCP tools. Reading needs no right; creating, commenting
 and moving tickets need the right `ticket-write`, and changing a board's settings needs `settings`.
-You grant rights per workspace.
+A change of priority, plan or order also asks you in the window each time.
+You [grant rights](/guides/ai/rights/) per workspace.
 
-<ToolExplorer names={['ticket_list', 'ticket_show', 'ticket_board', 'ticket_scrum', 'gantt_schedule', 'ticket_eisenhower', 'ticket_create', 'ticket_update', 'ticket_comment', 'task_ready', 'task_why_blocked']} />
+<ToolExplorer names={['ticket_list', 'ticket_show', 'ticket_board', 'ticket_scrum', 'gantt_schedule', 'ticket_eisenhower', 'ticket_flow', 'ticket_lean', 'ticket_roadmap', 'gantt_baseline', 'ticket_create', 'ticket_update', 'ticket_comment', 'task_ready', 'task_why_blocked']} />

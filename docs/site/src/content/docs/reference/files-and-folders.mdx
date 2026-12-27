@@ -1,0 +1,139 @@
+---
+title: Files and folders
+seoTitle: Where settings, logs and passwords are kept
+description: Where Ferris IDEA keeps settings, caches, logs and passwords on macOS, Linux and Windows, and what the .ferris-idea folder of a project holds.
+sidebar:
+  order: 6
+---
+Ferris IDEA writes to four places: a settings folder, a cache folder and a log folder of your user
+account, and the folder `.ferris-idea/` in each project. Passwords and keys go to the system's
+password store. This page lists them for backing up, moving to another computer, sharing a project
+and removing the program.
+
+## Folders of your account
+
+| | macOS | Linux | Windows |
+|---|---|---|---|
+| **Settings** | `~/.config/ferris-idea` | `~/.config/ferris-idea` | `%USERPROFILE%\.config\ferris-idea` |
+| **Cache** | `~/Library/Caches/ferris-idea` | `~/.cache/ferris-idea` | `%USERPROFILE%\.cache\ferris-idea` |
+| **Logs** | `~/Library/Logs/FerrisIDEA` | `~/.local/state/ferris-idea/log` | `%LOCALAPPDATA%\Ferris IDEA\Logs` |
+| **Passwords and keys** | login keychain | Secret Service, such as GNOME Keyring or KWallet | Credential Manager |
+
+On Windows, a `HOME` variable that is set takes the place of `%USERPROFILE%`. Folders appear when
+something is first written to them.
+
+### Move a folder
+
+Set these variables before the program starts, for the window and for the command line alike:
+
+| Variable | What it does |
+|---|---|
+| `FERRIS_IDEA_CONFIG_DIR` | the settings folder itself |
+| `FERRIS_IDEA_LOG_DIR` | the log folder itself |
+| `XDG_CONFIG_HOME`, `XDG_CACHE_HOME` | the parent folder of the settings or the cache; `ferris-idea` is added. They count on every system. |
+| `XDG_STATE_HOME` | the parent folder of the logs, on Linux only; `ferris-idea/log` is added |
+
+`FERRIS_IDEA_CONFIG_DIR` moves neither the cache nor the passwords.
+
+## What the settings folder holds
+
+Files appear when you use the feature.
+
+| File or folder | What it holds |
+|---|---|
+| `settings.toml`, `keymaps/`, `window-layouts.json` | your settings, changed shortcuts and saved layouts: [File formats](/reference/file-formats/) |
+| `trusted-projects.toml` | the projects and folders whose code may run |
+| `agent-permissions.toml` | [what agents may do](/guides/ai/rights/) in each project |
+| `agent-host.toml`, `agent-schedule.toml`, `agent-watch.toml`, `agent-budget.json`, `merge-queue.toml` | agents that run in the window: set-up, schedules, limits and what was used |
+| `session-history/`, `memory.toml`, `knowledge/` | [recorded agent sessions, notes for agents](/guides/ai/memory-and-history/), and the knowledge graph of each project |
+| `tickets/`, `tickets.toml`, `ticket-boards.toml`, `trackers.toml`, `cockpit.toml` | private tickets, where each project keeps its tickets, boards, links to trackers, the cockpit |
+| `vault/` | the entries of [the vault](/guides/ai/vault/), encrypted, and its audit log. The key is in the system's password store. |
+| `plugins/`, `connectors/`, `dictionaries/` | what you added yourself |
+| `scratches/`, `sql-history/`, `recent-projects` | scratch files, the statements you ran per connection, the last projects |
+| `ssh/config` | SSH hosts you added in Ferris IDEA. Your own `~/.ssh/config` is read and never written. |
+| `remote/` | paired computers, recent remote projects, and in `recovery/` the text that was not saved when the window closed unexpectedly |
+| `mcp-http/` | address and access token of each open window that serves agents over HTTP. The token changes at every start; do not share the file. |
+
+Names that end in `.lock` or `.next` belong to the file beside them.
+
+## What the cache and the logs hold
+
+The **cache** has indexes, sources of libraries, definitions of database objects you opened, a
+Chrome profile per project for debugging pages, and in `remote/` copies of the files you opened from
+hosts. Quit Ferris IDEA before you delete it. The programs you start, such as language servers, keep
+caches of their own elsewhere.
+
+The **log** folder has short text files for single areas, such as `environment.log` for the
+variables taken from your shell (their source and number, never a value) and
+`keyboard-diagnostics.log`. When a log is larger than 1 MiB, the next line starts a new one and the
+old one is kept as `<name>.1`. What agents changed is not here but in each project's `agent-log.jsonl`.
+
+## Passwords and keys
+
+Search the password store for these names:
+
+| Name | What it is |
+|---|---|
+| `ferris-idea` | passwords of databases, MongoDB and Redis |
+| `ferris-idea-ai` | keys of AI providers |
+| `ferris-idea-trackers`, `ferris-idea-cockpit` | access tokens for ticket trackers and for the cockpit |
+| `ferris-idea-vault-key` | the key that opens the vault |
+| `ferris-idea-remote` | the keys of paired computers and devices |
+
+Database passwords are never written to a file: on Linux without an unlocked password store, saving
+one is refused. These are in plain files:
+
+- **The key for paired devices, on Linux.** Without a desktop session there is no password store, so
+  `ferris-idea serve --pair` keeps its key in `remote/serve-key` of the settings folder, readable
+  only for your account. It starts there only with a systemd credential or `--key-file`; on a desktop
+  `--key-file` chooses the same file. [Where the keys are kept](/guides/remote/pair-a-host/#where-the-keys-are-kept)
+- **What you write into files yourself**, such as `http-client.private.env.json` for HTTP requests.
+  Ferris IDEA does not add that file to `.gitignore` for you.
+
+## The project folder
+
+`.ferris-idea/` lies in the project's main folder. Ferris IDEA writes a `.gitignore` into it that lists
+the files of one person or one computer. Change the first line of that file, and Ferris IDEA leaves
+it alone from then on.
+
+**Not ignored: commit them if your team wants them**
+
+| File or folder | What it holds |
+|---|---|
+| `run.toml` | run configurations. Look for secrets in environment variables before you commit it. |
+| `connections.toml`, `stores.toml` | connections with host and user name, without passwords |
+| `consoles/`, `sql-files.toml` | SQL consoles, and which connection a file uses |
+| `bookmarks.toml`, `breakpoints.toml`, `special-breakpoints.json`, `debug-renderers.json` | bookmarks, breakpoints, and how the debugger shows values |
+| `file-types.toml`, `highlighting.json`, `grammar-ignore.toml`, `copyright.txt`, `entry-points.toml` | file types, highlighting per file, ignored grammar findings, the copyright notice, API folders of a library |
+| `build-tools.toml`, `check-gates.toml`, `python.toml` | build tools, the checks a change has to pass (format, build, tests), the Python interpreter, which is often a path of your computer |
+| `rules/`, `memory/team.toml` | rules and shared notes for agents |
+| `work/` | tickets, if you chose to keep them in the repository |
+| `diagrams/` | exported diagrams |
+| `attribution.json` | which lines an agent wrote, as checksums without the text. It is yours alone; add it to `.gitignore` if you do not want it in commits. |
+
+**Ignored: they stay on your computer**
+
+| File or folder | What it holds |
+|---|---|
+| `history/` | [local history](/guides/project/local-history/): earlier versions of your files for 30 days, and files deleted in the Project window |
+| `agent-log.jsonl` | one line for each changing call of an agent, without contents |
+| `editor-tabs.json`, `tool-windows.json`, `terminal-sessions.json`, `run-pins.json`, `recent-files` | what the window had open |
+| `changelists.toml`, `branch-favorites.toml`, `commit-messages.toml` | changelists, favorite branches, your last commit messages |
+| `worktrees/`, `change-sets/`, `merge-queue.json`, `inbox-marks.json`, `claude-code-sessions.json` | the work of agents before you accept it |
+| `run/`, `profiles/`, `deps/`, `pytest.xml`, `jest.json`, `vitest.json`, `generated-requests.http` | output of runs, tests, the profiler and other tools |
+
+An older `.gitignore` gets the missing entries added while its first line is unchanged. A file that Git
+already tracks stays tracked: `git rm --cached .ferris-idea/<file>` ends that.
+
+## Back up, move or remove
+
+- **Back up:** the settings folder, and `.ferris-idea/` of each project that is not in Git. `history/`
+  is the only copy of the versions in it. Passwords are not in the backup, and `vault/` does not
+  open without its key from the password store.
+- **Move to another computer:** export your settings as
+  [described here](/guides/settings/settings/#move-your-settings-to-another-machine), then enter
+  passwords and pair devices again.
+- **Remove everything:** uninstall the program, then delete the three folders of your account, the
+  entries in the password store and `.ferris-idea/` in your projects. On macOS,
+  `brew uninstall --zap --cask ferris-idea` removes the app with settings, cache and logs; the
+  passwords and the projects stay.

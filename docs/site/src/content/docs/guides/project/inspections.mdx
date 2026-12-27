@@ -28,7 +28,7 @@ and Inspect Code: <Status is="works" />.
 
 ## Read the problems of a file
 
-- Errors, warnings and weak warnings are underlined in their colors; unused code is drawn grey.
+- Errors, warnings and weak warnings are underlined in their colors; unused code is drawn gray.
 - The indicator at the top right of the editor counts them (a check mark when there are none). Its
   arrows go to the previous and next error, and a click opens the **Problems** tool window.
 - The stripe at the right edge marks every problem of the file; click a mark to go there.
@@ -37,8 +37,9 @@ and Inspect Code: <Status is="works" />.
 - <kbd>F2</kbd> and <kbd>⇧</kbd><kbd>F2</kbd> step to the next and previous error, or to warnings if
   the file has no errors.
 
-To quieten a file, set its **highlighting level** to None, Syntax, Essential or All (the default).
-The choice is kept per file in `.ferris-idea/highlighting.json`.
+To quieten a file, point at the indicator at the top right and choose a **Highlighting level**: None,
+Syntax, Essential or All (the default). By keyboard, <kbd>⌃</kbd><kbd>⌥</kbd><kbd>⇧</kbd><kbd>H</kbd>
+(<kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>Shift</kbd><kbd>H</kbd>) opens the same list. The choice is kept per file in `.ferris-idea/highlighting.json`.
 
 ## Fix a problem with context actions
 
@@ -50,9 +51,9 @@ The choice is kept per file in `.ferris-idea/highlighting.json`.
    preview the change next to the list.
 4. <kbd>↩</kbd> applies the action. An action that changes several files is undone as one.
 
-Actions the server offers but cannot apply here are shown greyed, with the server's reason. On a
+Actions the server offers but cannot apply here are shown grayed, with the server's reason. On a
 line with a run marker the list also offers **Run**, **Debug** and **Profile**. <kbd>⌥</kbd><kbd>⇧</kbd><kbd>↩</kbd>
-applies the first quick fix without opening the list. If there is nothing to offer:
+(<kbd>Alt</kbd><kbd>Shift</kbd><kbd>Enter</kbd>) applies the first quick fix without opening the list. If there is nothing to offer:
 `No context actions available here.`
 
 For an action of Ferris IDEA's own inspections, the submenu (<kbd>→</kbd>) offers **Disable

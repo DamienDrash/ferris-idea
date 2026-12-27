@@ -8,7 +8,7 @@ sidebar:
 import Status from '../../../components/Status.astro';
 
 Every capability an agent can call over MCP is also a command and a call from Rust. The commands
-<Status is="works" /> are generated from the capability registry, so a new capability is a
+<Status is="experimental" /> are generated from the capability registry, so a new capability is a
 command without extra work. The Rust library <Status is="experimental" /> is an early preview
 (version 0.0.x): its API will change.
 
@@ -67,13 +67,12 @@ branch on it:
 | 6 | `withheld` | a file that commonly holds secrets |
 | 7 | `refused` | a guarded action was refused |
 | 8 | `safe_mode` | the project is not trusted |
-| 9 | `cancelled` | the call was cancelled |
+| 9 | `cancelled` | the call was canceled |
 
 ## Shell completion
 
-<Status is="in-progress" /> The next version adds `ferris-idea completions bash|zsh|fish`. It
-prints a completion script generated from the registry: the domains, a domain's verbs and a
-verb's options. The script is plain text; completing a word starts no program. To use it:
+`ferris-idea completions bash|zsh|fish` prints a completion script for your shell, generated from the registry: the domains, a domain's verbs and a verb's
+options. The script is plain text; completing a word starts no program. To use it:
 
 ```sh
 # bash, in ~/.bashrc
@@ -119,12 +118,14 @@ above (`ErrorCode::exit_status` gives the status). Branch on the code, not on th
 message. `capabilities()` lists the registry and `capability(id)` gives one capability with its
 input schema.
 
-### Version 0.0.2
+### What each version holds
 
-<Status is="in-progress" /> Version 0.0.2 adds, with the same rights:
+crates.io has three versions: 0.0.1, 0.0.2 (2026-12-07) and 0.0.3 (2026-12-09), the current one.
+
+Version 0.0.2 added, with the same rights:
 
 - **Timeouts.** `Client::set_timeout` limits every call, `Call::wait_timeout` one call. A call over
-  its time is cancelled in Ferris IDEA and returns `Error::TimedOut`.
+  its time is canceled in Ferris IDEA and returns `Error::TimedOut`.
 - **Cancellation.** `Client::start` returns a `Call` at once; its `Canceller` cancels it from
   another thread. Dropping a call before its answer cancels it, so no work keeps running for a
   caller that gave up.
@@ -137,8 +138,6 @@ input schema.
 - **The crate `ferris-idea`**: the same library under the program's name
   (`use ferris_idea::Client`). It has no binary, so `cargo install ferris-idea` never puts a second
   `ferris-idea` before the program on `PATH`.
-
-### Version 0.0.3
 
 Version 0.0.3 calls the capabilities by their `domain.verb` ids (for example `git.status` instead
 of `git.git_status`). Version 0.0.2 keeps working: Ferris IDEA accepts the old ids until

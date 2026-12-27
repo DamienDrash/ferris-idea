@@ -1,0 +1,192 @@
+---
+title: Workspaces for running programs
+seoTitle: Isolated workspaces on your own server
+description: Let people run terminals, programs and AI agents of a project in a container on your server, with a network allowlist, size limits and monthly budgets.
+sidebar:
+  order: 3
+---
+import { Steps } from '@astrojs/starlight/components';
+import Status from '../../../../components/Status.astro';
+
+A workspace is a container in which the code of one project runs. With it people open terminals and start run
+configurations from the web page. Workspaces are off until you switch them on, and
+<Status is="in-progress" />: the page has no debugger yet.
+
+## What a workspace isolates
+
+Everybody who may run something in a project shares its one workspace. It holds the project's code away from the
+server, the host and other projects. It does **not** hold the people of one project apart: a Runner can read
+everything in the workspace, other people's terminals included.
+
+## Choose a set-up
+
+Take one of these two. The defaults alone start nothing, because gVisor cannot enforce size limits on a rootless
+engine.
+
+| | gVisor, engine as root | Container, rootless engine |
+|---|---|---|
+| Between project code and the host | gVisor, a kernel of its own | nothing but the shared kernel |
+| Who takes over the server's account | controls the host | has that account only |
+| Take it when | you do not trust all code in the projects | you trust the code |
+
+A project's code includes its dependencies and their install scripts. **If you are unsure, take gVisor on a virtual
+machine that does nothing else.**
+
+Both were measured on Ubuntu 24.04 on arm64 with cgroup v2, Docker Engine 29.10.2 and gVisor release-20261222.0. Other
+processors and engines, Docker Desktop and Podman are not tested.
+
+## Before you start
+
+- A [running server](/guides/self-hosting/install-the-server/) with [rooms and roles](/guides/self-hosting/people-and-sign-in/#choose-what-people-may-do).
+- Docker Engine on the same machine, and a registry it can read.
+- Enough room: a workspace gets 2 processors and 4096 MiB by default, and up to four run at once. At least 2 GiB must
+  stay free on the disk of the data folder.
+
+## Switch workspaces on
+
+<Steps>
+
+1. **Prepare the engine.**
+
+   *gVisor:* [install it](https://gvisor.dev/docs/user_guide/install/), register `runsc` with Docker without
+   `--ignore-cgroups`, and let the server's account use the engine. Access to this socket is root on the host.
+
+   ```sh
+   sudo usermod -aG docker ferris-idea
+   ```
+
+   ```toml
+   [workspaces]
+   isolation = "gvisor"
+   engine = "/run/docker.sock"
+   ```
+
+   *Rootless:* run [Docker in rootless mode](https://docs.docker.com/engine/security/rootless/) as the server's
+   account, which first needs subordinate ids and a session that stays. Take a range no other account has:
+
+   ```sh
+   sudo usermod --add-subuids 300000-365535 --add-subgids 300000-365535 ferris-idea
+   sudo loginctl enable-linger ferris-idea
+   ```
+
+   ```toml
+   [workspaces]
+   isolation = "container"
+   ```
+
+2. **Build the gateway image.** The gateway is the workspace's only way to the network. No finished image is published.
+   Put the server's `ferris-idea-serve` alone into an empty folder and use the project's
+   [Dockerfile](https://github.com/DamienDrash/ferris-idea/blob/v1.16.0/packaging/gateway/Dockerfile):
+
+   ```sh
+   docker build -t registry.example.org/ferris-idea-gateway:1.16.0 -f Dockerfile <folder>
+   docker push registry.example.org/ferris-idea-gateway:1.16.0
+   ```
+
+3. **Name the images** by the digest that `docker push` prints. A tag alone is refused, because it can be moved.
+
+   ```toml
+   [workspaces]
+   gateway_image = "registry.example.org/ferris-idea-gateway@sha256:<64 hex digits>"
+   default_image = "docker.io/library/python@sha256:<64 hex digits>"
+   ```
+
+   `default_image` is for projects without a `.devcontainer/devcontainer.json`. A workspace image needs `/bin/sh`,
+   glibc 2.39 or later and the tools of the project; Alpine does not work.
+
+4. **Allow running** and restart the service. The start summary shows what you loosened.
+
+   ```toml
+   [organisation]
+   max_role = "admin"
+   ```
+
+   With `runner` only you as the owner could start programs, because nobody could give other people the role Runner.
+
+5. **Try it.** Sign in with a passkey as a Runner of the room. Choose the state in the bar, **Workspace stopped**, then
+   **Start Workspace**. When it is running, choose **Terminal** and **New Terminal**.
+
+</Steps>
+
+To switch them off again, remove `max_role` and restart. The server stops what still runs.
+
+## Open the network only where needed
+
+A workspace reaches nothing outside until you list it, host by host:
+
+```toml
+[workspaces]
+egress_allow = ["pypi.org:443", "files.pythonhosted.org:443"]
+```
+
+Every host is open to all code in every workspace. A host that takes uploads is a way out for your data. Wildcards,
+loopback and cloud metadata addresses are refused.
+
+To let a person open a port of their program in the browser, set up
+[previews](https://github.com/DamienDrash/ferris-idea/blob/v1.16.0/docs/SELF_HOSTING.md#previews). They need a separate
+domain; without them no port is reachable.
+
+## Set limits and budgets
+
+```toml
+[workspaces]
+vcpus = 2
+memory_mib = 4096
+max_running = 4
+idle_minutes = 30
+max_hours = 12
+
+[organisation]
+budget_vcpu_hours = 500
+budget_gib_hours = 1000
+budget_vcpu_hours_per_person = 50
+budget_gib_hours_per_person = 100
+```
+
+The values under `[workspaces]` are the defaults. Budgets count per calendar month in UTC and have no default, so without them
+use is not capped. People are told at 80 %; at 100 % the workspaces stop and no new one starts. A project folder has no
+quota: put the data folder on a disk of its own.
+
+When a workspace stops, saved files and unsaved text stay. Programs, and what was installed outside the project, are gone.
+
+## Let people start AI agents
+
+AI is off by default. With `own_key` each person hands over a provider key of their own:
+
+```toml
+[organisation]
+max_role = "admin"
+ai = "own_key"
+ai_providers = ["anthropic"]
+
+[[agents]]
+id = "my-agent"
+name = "My agent"
+image = "registry.example.org/my-agent@sha256:<64 hex digits>"
+command = ["/usr/local/bin/my-agent", "--acp"]
+provider = "anthropic"
+```
+
+The program must speak the Agent Client Protocol. People enter their key on the page under **Agents**. The server keeps it
+in memory until they sign out, and never gives it to the agent: that gets a credential of its own, which works only through
+the server. The agent runs in a separate container and works on a branch `agent/<name>`. What it reads of the project
+goes to the provider.
+
+Do not list the provider in `egress_allow`; programs could then reach it past the server.
+
+## If it does not work
+
+| What the page or the log says | What to do |
+|---|---|
+| gVisor cannot limit a workspace's size on a rootless engine | Choose one of the two set-ups. |
+| the engine does not offer gVisor | Register `runsc` with Docker. |
+| the engine does not enforce the limit | Remove `--ignore-cgroups`; the host needs cgroup v2. |
+| no image, or `workspaces.builder_image` is not set | Name an image by its digest. [Building from a Dockerfile](https://github.com/DamienDrash/ferris-idea/blob/v1.16.0/docs/SELF_HOSTING.md#projects-with-a-dockerfile) needs more. |
+| a download fails inside the workspace | The host is missing in `egress_allow`. |
+
+[More reasons and what each threat leaves open](https://github.com/DamienDrash/ferris-idea/blob/v1.16.0/docs/SELF_HOSTING.md#what-a-workspace-protects-and-what-it-does-not).
+
+## Next
+
+- [Back up and upgrade](/guides/self-hosting/back-up-and-upgrade/): the gateway image is part of every upgrade
+- [Dev containers](/guides/remote/dev-containers/): what a `devcontainer.json` may say

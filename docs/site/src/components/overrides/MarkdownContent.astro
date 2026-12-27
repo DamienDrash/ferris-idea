@@ -1,0 +1,25 @@
+---
+// Starlight's page content, with the weight its words have in the search (src/lib/search-weight.mjs).
+// Pagefind gives every heading a weight of its own, so the headings need the page's weight too.
+import Default from '@astrojs/starlight/components/MarkdownContent.astro';
+import { pagePath, searchWeight } from '../../lib/search-weight.mjs';
+
+const weight = searchWeight(pagePath(Astro.url, import.meta.env.BASE_URL, Astro.locals.starlightRoute.locale));
+const html =
+	weight &&
+	(await Astro.slots.render('default')).replace(/<h([2-6])(?=[\s>])/g, `<h$1 data-pagefind-weight="${weight.heading ?? weight.text}"`);
+---
+
+{
+	weight ? (
+		<div data-pagefind-weight={weight.text}>
+			<Default>
+				<Fragment set:html={html} />
+			</Default>
+		</div>
+	) : (
+		<Default>
+			<slot />
+		</Default>
+	)
+}

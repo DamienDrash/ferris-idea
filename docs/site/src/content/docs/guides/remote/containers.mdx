@@ -36,7 +36,7 @@ host is <Status is="in-progress" />.
 
 | Key | On a container |
 |---|---|
-| <kbd>Enter</kbd> or <kbd>l</kbd> | Logs: the output, followed live with time stamps (up to 20 000 lines kept); <kbd>⌘</kbd><kbd>S</kbd> in the pane saves it to a file in the project |
+| <kbd>Enter</kbd> or <kbd>l</kbd> | Logs: the output, followed live with time stamps (up to 20 000 lines kept); <kbd>⌘</kbd><kbd>S</kbd> (<kbd>Ctrl</kbd><kbd>S</kbd>) in the pane saves it to a file in the project |
 | <kbd>i</kbd> | Details: image, command, environment, ports, mounts; values of secret-looking names are masked |
 | <kbd>t</kbd> | Processes inside the container |
 | <kbd>b</kbd> | Files: browse the container's folders and read a file as text |
@@ -101,11 +101,8 @@ container's system and processor next to the program (`backends/` or `FERRIS_IDE
 This has been tested with a stand-in `docker` program in the test suite; a run against a real
 engine and cluster from the window is still open.
 
-### Dev Containers
-
-<Status is="not-planned" /> for now: Ferris IDEA does not read `devcontainer.json`, build an image
-from it or start a container for you. Start the container yourself (for example with Compose
-above) and open its folder with `docker://`.
+A project that brings a `devcontainer.json` can have its container started from it:
+[Dev containers](/guides/remote/dev-containers/).
 
 ## When it does not work
 

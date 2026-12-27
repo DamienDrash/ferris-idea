@@ -14,21 +14,27 @@ run before it. Ferris IDEA suggests configurations from your build files, and ke
 write in `.ferris-idea/run.toml` in the project, where you can commit them. Run configurations are
 <Status is="works" />; Run Anything is <Status is="experimental" />.
 
+## Before you start
+
+You need a project folder with something to run, and you must have trusted it: in safe mode nothing
+runs, and the Edit Configurations dialog only shows what is there. **Trust Project…** is in the
+banner above the editor and in the **File** menu.
+
 ## Run something right away
 
-- **Run › Run Current File** (<kbd>⌃</kbd><kbd>⇧</kbd><kbd>R</kbd>) runs what fits the caret: a
+- **Run › Run Current File** (<kbd>⌃</kbd><kbd>⇧</kbd><kbd>R</kbd>, <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>F10</kbd>) runs what fits the caret: a
   `main`, a script, a test function or a whole test file. The language pages list the commands per
   language, for example [Rust](/guides/languages/rust/#run-and-test).
 - The ▶ in the gutter does the same for one line.
-- **Run › Run…** (<kbd>⌃</kbd><kbd>⌥</kbd><kbd>R</kbd>) opens the list of configurations.
+- **Run › Run…** (<kbd>⌃</kbd><kbd>⌥</kbd><kbd>R</kbd>, <kbd>Alt</kbd><kbd>Shift</kbd><kbd>F10</kbd>) opens the list of configurations.
 
-Each start opens a tab in the **Run** tool window (<kbd>⌘</kbd><kbd>4</kbd>). The first line is the
-command line, error output is shown in the error colour, and the run ends with
+Each start opens a tab in the **Run** tool window (<kbd>⌘</kbd><kbd>4</kbd>, <kbd>Alt</kbd><kbd>4</kbd>). The first line is the
+command line, error output is shown in the error color, and the run ends with
 "Process finished with exit code *n*". Modified files are saved before every start.
 
 ## Choose a configuration
 
-**Run › Run…** and **Run › Debug…** (<kbd>⌃</kbd><kbd>⌥</kbd><kbd>D</kbd>) open the same list,
+**Run › Run…** and **Run › Debug…** (<kbd>⌃</kbd><kbd>⌥</kbd><kbd>D</kbd>, <kbd>Alt</kbd><kbd>Shift</kbd><kbd>F9</kbd>) open the same list,
 also reachable from the run widget at the top of the window:
 
 | Heading | What it holds |
@@ -46,7 +52,7 @@ detected one.
 ## Create or edit a configuration
 
 1. **Run › Edit Configurations…**. The dialog "Run/Debug Configurations" opens.
-2. **Add** (<kbd>⌘</kbd><kbd>N</kbd>) and choose a type: Command, Shell script, Node.js file,
+2. **Add** (<kbd>⌘</kbd><kbd>N</kbd>, <kbd>Ctrl</kbd><kbd>N</kbd>) and choose a type: Command, Shell script, Node.js file,
    npm script, Python file, Cargo, Maven, Gradle, Go test or pytest.
 3. Fill in the form:
 
@@ -68,7 +74,7 @@ detected one.
 
 Problems show under the field they belong to while you type. **Edit templates per type…** sets
 the defaults a new configuration of that type starts with, including the interpreter for Python
-and Node.js. In a project you have not trusted the dialog only shows.
+and Node.js.
 
 ### What `run.toml` looks like
 
@@ -98,24 +104,24 @@ seconds for a local port. When a step fails, the chain stops with "Run stopped: 
 
 ## Rerun and stop
 
-- In the Run tool window: **Rerun** (<kbd>⌘</kbd><kbd>R</kbd>) and **Stop**
-  (<kbd>⌘</kbd><kbd>F2</kbd>). Stop ends the whole process group, first politely, after three
+- In the Run tool window: **Rerun** (<kbd>⌘</kbd><kbd>R</kbd>, <kbd>Ctrl</kbd><kbd>F5</kbd>) and **Stop**
+  (<kbd>⌘</kbd><kbd>F2</kbd>, <kbd>Ctrl</kbd><kbd>F2</kbd>). Stop ends the whole process group, first politely, after three
   seconds by force.
 - Starting a configuration that is still running asks **Stop and Rerun** or **Cancel**, unless it
   allows multiple instances; then the new run gets its own tab, "*name* (2)".
-- **Send EOF** (<kbd>⌘</kbd><kbd>D</kbd> in the Run tool window) closes the program's input.
+- **Send EOF** (<kbd>⌘</kbd><kbd>D</kbd> or <kbd>Ctrl</kbd><kbd>D</kbd> in the Run tool window) closes the program's input.
 - The ⋮ menu of the Run tool window has **Copy Command Line** and **Open Run Configuration**.
 
 The Run console keeps the last 10,000 lines. It does not turn file names in the output into links
-and shows no ANSI colours; the debug console does follow Java and Python stack traces.
+and shows no ANSI colors; the debug console does follow Java and Python stack traces.
 
 ## Run Anything
 
-Press <kbd>⌃</kbd> twice. Type a command line and press <kbd>↩</kbd>: it runs in the project folder
+Press <kbd>⌃</kbd> (<kbd>Ctrl</kbd>) twice. Type a command line and press <kbd>↩</kbd>: it runs in the project folder
 as a temporary configuration. The list also offers your run configurations and the last 20
 commands. The command is split as a shell would split it, but nothing is expanded; use a Shell
 script configuration for pipes and variables. In a remote project Run Anything runs typed commands
-on this machine only, so it refuses them there; use the Terminal tool window.{/* link: /guides/terminal/terminal/ */}
+on this machine only, so it refuses them there; use the [terminal](/guides/terminal/terminal/).
 
 ## What is not there
 
@@ -130,6 +136,6 @@ on this machine only, so it refuses them there; use the Terminal tool window.{/*
 
 Listing needs no right. Running needs the right `run` and a trusted project; editing `run.toml`
 also needs `write`. Each tool does a dry run unless the agent asks otherwise, and every real run is
-written to the agent log. You grant rights per workspace.{/* link: /guides/ai/rights/ */}
+written to the agent log. You [grant rights](/guides/ai/rights/) per workspace.
 
 <ToolExplorer names={['run_configurations', 'run_configuration', 'run_configuration_edit', 'run_command', 'run_markers', 'run_output', 'project_model', 'build_project']} />

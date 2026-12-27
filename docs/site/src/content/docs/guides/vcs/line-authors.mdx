@@ -1,0 +1,89 @@
+---
+title: See which lines an agent wrote
+seoTitle: "Line Authors: which lines an AI agent wrote"
+description: Show beside each line of a file whether an AI agent wrote it, you changed it since opening the file, or nothing is recorded, and what that leaves out.
+sidebar:
+  order: 6
+---
+import Screenshot from '../../../../components/Screenshot.astro';
+import authorsShot from '../../../../assets/shots/line-authors.webp';
+import ShortcutFinder from '../../../../components/ShortcutFinder.astro';
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import Status from '../../../../components/Status.astro';
+
+**Line Authors** puts a column beside the line numbers that says who wrote each line: which agent, you,
+or unknown. Git blame cannot tell you that, because an agent's work is usually committed under your name.
+This is <Status is="experimental" />.
+
+You need a project on this computer, and an agent that changes files with the tools of Ferris IDEA
+([Connect an AI agent](/start/connect-an-agent/)). Git is not needed.
+
+## Show the authors
+
+1. Open the file.
+2. With the mouse, right-click the line numbers and choose **Show Line Authors**. With the keyboard,
+   open Find Action (<kbd>⇧</kbd><kbd>⌘</kbd><kbd>A</kbd>, <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>A</kbd>), type
+   `Line Authors` and press <kbd>↩</kbd>. The menu has it as **Git › Current File › Line Authors**.
+3. The column opens. Each line says one of these:
+
+   | Label | Meaning |
+   |---|---|
+   | the name of an agent, on a color | the agent wrote or last changed the line; each agent keeps its color within the file |
+   | **You** | you changed the line in this editor since you opened the file |
+   | **unknown** | nothing is recorded about the line |
+
+4. Point at a line for more: the agent's full name, the time, and the change set if there was one.
+5. To close the column, choose the same action again, or **Hide Line Authors** in the menu of the line
+   numbers.
+
+<Screenshot src={authorsShot} alt="The editor with the Line Authors column beside the line numbers of orders.py: most lines say unknown, four lines say Demo agent 1.0 on a blue background, one says You, and one names a second agent, Sample reviewer, on another blue" what="Line Authors with sample records of two made-up agents" how="drawn off-screen" build="debug build of the v1.16.0 source" date="2026-12-27" />
+
+The column belongs to one editor. It is off in every file you open, until you switch it on. It takes the
+place of [Annotate with Git Blame](/guides/vcs/history/#see-who-changed-each-line) and the other way
+round; an editor shows one of the two.
+
+The labels follow your work. If you change a line of an agent, it becomes yours; if you undo that, it is
+the agent's again. While the column is open, new writes of an agent appear within about a second.
+
+## What "unknown" means
+
+Ferris IDEA does not guess. A line is **unknown** when
+
+- it was there before an agent worked on the file;
+- you wrote it before you last opened the file;
+- another program wrote it, and that includes an agent's own editing tools or shell. Only changes made
+  through the tools of Ferris IDEA are recorded.
+
+So the column can show that an agent wrote a line. It cannot show that no agent did.
+
+Not recorded either: files over 2 MiB, files whose names commonly hold secrets, such as `.env`, and
+everything in `.ferris-idea/` and `.git/`.
+
+## Where the records are
+
+The records lie in the project, in `.ferris-idea/attribution.json`: names of agents, times and a
+fingerprint of each line, never the text. The file is not in the `.gitignore` that Ferris IDEA writes, so
+Git lists it as a new file. Commit it if others should see the authors too, or add it to your own
+`.gitignore`.
+
+## If it does not work
+
+- **Every line is unknown.** The agent changed the file with its own tools. Ask it to edit with the
+  `ferris-idea` tools, such as `replace_text_in_file`.
+- **"Open a file to see who wrote its lines".** No editor has the focus. Click into the file first.
+- **"Line authors are not available in a project on another machine yet".** The project is on a remote
+  host; the column works for local projects only.
+- **"Cannot show the line authors of …"** names the reason, for example that the file is not in the
+  project.
+
+## For agents
+
+`change_attribution` returns the same records and needs no right. Its `spans` name the agent for ranges of
+lines; the lines in no span are the unknown ones.
+
+<ToolExplorer names={['change_attribution', 'git_blame']} />
+
+## Next
+
+- [Read history and blame](/guides/vcs/history/): who committed a line, and when.
+- [Undo Git actions](/guides/vcs/undo-git-actions/): take back what was committed.

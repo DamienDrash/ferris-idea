@@ -131,8 +131,8 @@ Out of scope: problems in language servers, debug adapters, database servers and
 Ferris IDEA starts but does not ship (report those to their projects); a machine or user account that
 is already compromised; social engineering.
 
-The README lists these limits for users under
-[What the Model Does Not Cover](README.md#what-the-model-does-not-cover).
+The website lists these limits for users under
+[Known limits](https://damiendrash.github.io/ferris-idea/explanation/security-and-privacy/#known-limits).
 
 The security design in one place (assets, trust boundaries, principles, countermeasures, residual
 risks): [docs/architecture/SECURITY_ASSURANCE.md](docs/architecture/SECURITY_ASSURANCE.md).

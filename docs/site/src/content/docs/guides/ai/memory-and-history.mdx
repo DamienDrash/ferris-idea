@@ -1,0 +1,95 @@
+---
+title: See what agents remember and did
+seoTitle: Agent memory and session history in the IDE
+description: Read, correct and delete the notes agents keep about your project, and replay what an agent session did, call by call, on your own computer.
+sidebar:
+  order: 8
+---
+import Status from '../../../../components/Status.astro';
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+
+Agents that use Ferris IDEA's tools can keep notes between sessions, and Ferris IDEA records what each
+session did. Both stay in files on your computer. Three tool windows show them: **Memory**,
+**Session History** and **Knowledge**. All three are <Status is="experimental" />.
+
+## Before you start
+
+- [Connect an agent](/start/connect-an-agent/), or start one [in the window](/guides/ai/agents/).
+- The three windows work for a project on this computer, not for one on a remote host.
+
+Open each of them with **Find Action** (<kbd>⇧</kbd><kbd>⌘</kbd><kbd>A</kbd>,
+<kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>A</kbd>): type its name and press <kbd>Return</kbd>. With the mouse,
+use the **…** button (**More Tool Windows**) in the tool window bar. They are not in the **View** menu.
+
+## Correct what an agent remembers
+
+The **Memory** window lists the entries that agents and you wrote, in groups:
+
+| Group | Holds | Kept in |
+|---|---|---|
+| Task | hand-overs and progress of one task | your settings folder |
+| Project | conventions, decisions and pitfalls of this project | your settings folder |
+| Team | the same, for everybody who works on the project | `.ferris-idea/memory/team.toml` in the project, which Git can version |
+| User | your preferences, for every project | your settings folder |
+
+Each entry says who wrote it, when, from which source, how long it holds and how far it can be trusted:
+`yours`, `team`, `agent` or `untrusted`. Untrusted means that the text came from outside, such as a web
+page.
+
+- **Edit** changes the text; **Save** keeps it.
+- **Confirm as mine** makes an entry yours. No agent can do that. For a team entry the button is
+  **Confirm for the team**.
+- **Delete** removes the entry at once, without a question.
+
+An entry never grants a right, and an entry that looks like it holds a password or a token is refused.
+Notes an agent makes for its running session only are not in the list; they end with the session.
+
+To make an agent remember something, tell it: "Remember for this project that prices are stored in
+cents." It needs the right `write` for project, task and team entries, and `settings` for yours.
+
+## Replay a session
+
+The **Session History** window lists the sessions of the project, newest first, with the agent's name,
+the number of calls, errors and refusals, and the time they took. Select one:
+
+1. The summary shows its length, the check gates that passed or failed, and tokens and cost if the
+   agent reported them.
+2. The timeline has one row for each call: the tool, its arguments, the result and its duration. The
+   content of an answer is not recorded, only its size.
+3. **Play** shows the rows at the pace of the session, **Step** one at a time. **Speed** goes from 1× to
+   10×.
+
+Values that look like passwords or tokens are replaced before they are written. Still, the arguments can
+hold parts of your code. A record stays for 30 days, and at most 100 sessions are kept for a project.
+
+**Recording on** is the default. Click it to switch recording off for this project. **Delete** removes the
+selected session after a second click.
+
+## Look at the knowledge graph
+
+The **Knowledge** window lists facts about the project as **Nodes** and **Edges**: which module depends on
+which, which test covers what, why something was decided. Agents and Ferris IDEA's own analysis write
+them, each with its source and a reason to trust it. **Confirm** marks a fact as checked by you,
+**Retract…** withdraws it with a reason, and **Purge…** deletes it for good.
+
+## When it does not work
+
+- **"No memory entries for this project"**: no agent wrote one. Agents write notes only when they decide
+  to, or when you ask.
+- **"No agent sessions recorded for this project"**: no agent called a tool here, or recording is off.
+  Calls with `ferris-idea call` are not sessions; they are in the
+  [log of agent calls](/guides/ai/rights/).
+- **An entry you wrote into the file by hand does not appear**: a value is wrong, or it looks like a
+  secret. `memory_recall` names it under `problems`.
+
+## Next
+
+- [Review an agent's changes](/guides/ai/review-changes/): what it changed, by hunk.
+- [Files and folders](/reference/files-and-folders/): where the notes and the records are.
+
+## For agents
+
+Reading memory, sessions and the graph needs no right. Writing is a dry run unless the call says
+otherwise.
+
+<ToolExplorer names={['memory_recall', 'memory_write', 'memory_forget', 'session_history_list', 'session_history_read', 'session_history_settings', 'knowledge_get', 'knowledge_write']} />

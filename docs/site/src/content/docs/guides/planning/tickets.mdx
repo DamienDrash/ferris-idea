@@ -1,11 +1,101 @@
 ---
-title: "Track work in tickets"
-description: "Create tickets, move them through their states, and plan with dependencies."
-draft: true
+title: Track work in tickets
+seoTitle: Track tasks and bugs as tickets in the IDE
+description: Write tickets beside your code, move them through fixed states, plan dependencies, and let an agent work on them without giving it the last word.
 sidebar:
   order: 1
 ---
+import { Steps } from '@astrojs/starlight/components';
+import ShortcutFinder from '../../../../components/ShortcutFinder.astro';
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import Status from '../../../../components/Status.astro';
 
-{/* Draft: not published until `draft: true` is removed. Brief: docs/site/CONTRIBUTING-CONTENT.md, section "planning". */}
+A ticket is a task, a bug or a question that belongs to the project. Tickets are text files on your computer; you
+need no account and no server. Tickets are <Status is="experimental" />.
 
-This page is being written.
+You need a local project. For a project on a remote host, the Tickets window shows nothing yet.
+
+## Create your first ticket
+
+<Steps>
+
+1. Open **View › Tool Windows › Tickets**.
+2. Click **New** in the toolbar.
+3. Type a title. Choose the kind and the priority; everything else can wait.
+4. Click **Create**. The ticket stands in the list with a key such as `T-5326HY`, in the state `proposed`.
+
+</Steps>
+
+With the keyboard, open the window through **Find Action** and the word `Tickets`. <kbd>Tab</kbd> moves through the
+toolbar and the form, <kbd>Space</kbd> presses a button. In the list, <kbd>↑</kbd> and <kbd>↓</kbd> choose a ticket.
+
+<ShortcutFinder ids={['GotoAction']} />
+
+## Move a ticket on
+
+Select the ticket. Next to **Move to** are the states it can go to now:
+
+```text
+proposed → ready → assigned → in_progress → in_review → done
+```
+
+A ticket can also become `blocked`, `failed` or `cancelled`. `assigned` needs a name in **Assignee**, and `done` needs
+every acceptance criterion of the ticket to be met. If a state is missing under **Move to**, one of these is the reason.
+
+## Work with the list
+
+- **Find:** click in the list and type. The filter shows above it; <kbd>Esc</kbd> clears it.
+- **See finished tickets:** switch on **Show Closed**.
+- **Change:** **Edit** opens all fields, among them labels, estimate, iteration, start and due date.
+- **Comment:** write in the comment field below the ticket and press <kbd>Return</kbd>.
+- **Attach:** **Attach File…** copies a file into the ticket's folder.
+- **Take it elsewhere:** **Export** copies or saves the view as CSV or Markdown.
+
+Text that looks like a password or key is refused, in tickets and in text attachments. The same tickets also show as
+[boards](/guides/planning/boards/).
+
+## Say what depends on what
+
+A ticket can wait for others. In v1.16.0 the window shows these dependencies but does not set them. Ask an agent, or use
+the command line with your keys:
+
+```sh
+ferris-idea call ~/Projects/demo-shop task_depend '{
+  "key": "T-8GX5D5", "on": "T-5326HY", "dry_run": false
+}'
+```
+
+This needs the right `ticket-write`, see [Grant rights to an agent](/guides/ai/rights/). A circle of dependencies is refused.
+`task_ready` then lists what can start now, and `task_why_blocked` says what a ticket waits for.
+
+## Let an agent work on tickets
+
+A [connected agent](/start/connect-an-agent/) reads tickets without a right. With `ticket-write` it creates tickets,
+comments and moves them. Ask it, for example: "Take the next ready ticket and work on it."
+
+Some changes it cannot make alone, even with the right. The window asks you each time when an agent wants to finish or
+cancel a ticket, change its priority or plan, or rewrite text of someone else. Without an open window these changes are
+refused.
+
+Ticket text is passed on as data, not as an order. This does not stop every misleading text, so read a ticket from outside
+before you give it to an agent.
+
+## Where tickets are kept
+
+At first they are private, in your settings folder, and nobody else sees them. You can keep them in the repository instead,
+in `.ferris-idea/work/`. Then they are committed and shared through Git, like code. The switch is made by an agent's call of
+`ticket_store`, which needs the right `settings` and your yes in the window.
+
+## If it does not work
+
+- **The list is empty.** Clear the filter with <kbd>Esc</kbd>, and switch on **Show Closed**.
+- **Create does not save.** Read the line in the form; a title is missing, or the text looks like a secret.
+- **The agent is refused with "needs a person's confirmation".** Open the project in the window and connect the agent over
+  HTTP, or make the change yourself.
+
+## The tools for this
+
+<ToolExplorer names={['ticket_list', 'ticket_show', 'ticket_create', 'ticket_update', 'ticket_comment', 'task_depend', 'task_ready', 'task_why_blocked', 'ticket_store']} />
+
+Next: [plan work on boards](/guides/planning/boards/), or
+[sync with GitHub, GitLab, Jira or Linear](/guides/planning/tracker-sync/).

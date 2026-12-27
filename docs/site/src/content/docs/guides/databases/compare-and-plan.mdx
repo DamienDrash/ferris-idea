@@ -46,7 +46,8 @@ its rows are lost"; **Include** (<kbd>↩</kbd>) or **Cancel** (<kbd>Esc</kbd>).
 
 Click **Open Script** (**Tools › Database › Open Migration Script**). The script is written to
 `.ferris-idea/migrations/<source>-to-<target>.sql`, opens in the editor and is bound to the target
-connection. Read it, then run it like any SQL file with <kbd>⌘</kbd><kbd>↩</kbd>. The comparison
+connection. Read it, then run it like any SQL file with <kbd>⌘</kbd><kbd>↩</kbd>
+(<kbd>Ctrl</kbd><kbd>Enter</kbd>). The comparison
 itself never changes a database.
 
 The script runs in dependency order: drop views, foreign keys, indexes and tables, create tables,
@@ -70,11 +71,11 @@ history of applied migrations. The script is plain SQL that you keep in the proj
    **Tools › Database** as well.
 3. The **Plan** tab opens in the Services tool window.
 
-The plan has four views; <kbd>⌥</kbd><kbd>R</kbd> switches between them:
+The plan has four views; <kbd>⌥</kbd><kbd>R</kbd> (<kbd>Alt</kbd><kbd>R</kbd>) switches between them:
 
 - **Tree** (the default): one row per step with operation, table or index, conditions, estimated
   rows and cost; a measured plan adds the actual rows, time in milliseconds and loops. Full scans
-  are shown in the warning colour.
+  are shown in the warning color.
 - **Diagram**: boxes with operation, object and share of the cost. **Fit** and **100 %** set the
   zoom; Fit does not go below a readable 60 % when the plan opens.
 - **Flame**: the steps by **Total cost**, **Startup cost** or, for a measured plan, **Time**.
@@ -82,8 +83,8 @@ The plan has four views; <kbd>⌥</kbd><kbd>R</kbd> switches between them:
 
 Below the view, the selected step lists every field the database reported, its share, and hints:
 a full scan of an object with at least 1,000 rows, or an estimate off by a factor of 10 or more.
-Several hints fold into "2 more hints ▾" (<kbd>⌥</kbd><kbd>H</kbd>). <kbd>⌘</kbd><kbd>C</kbd>
-copies the plan.
+Several hints fold into "2 more hints ▾" (<kbd>⌥</kbd><kbd>H</kbd>, <kbd>Alt</kbd><kbd>H</kbd>).
+<kbd>⌘</kbd><kbd>C</kbd> (<kbd>Ctrl</kbd><kbd>C</kbd>) copies the plan.
 
 **Explain Analyze runs the statement.** It runs inside `BEGIN … ROLLBACK`, also for a query, and
 the tab says "Measured; the statement's changes were rolled back". Statements that change the

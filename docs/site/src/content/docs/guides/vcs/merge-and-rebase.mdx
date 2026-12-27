@@ -15,10 +15,14 @@ Merging, rebasing and cherry-picking start from the branch popup or the Git log.
 a conflict, the merge view opens by itself with your side, the result and their side. Merge,
 rebase, cherry-pick and the three-pane conflict view: <Status is="works" />.
 
+You need a repository in a project you trust; in safe mode all of this is refused and nothing
+changes ([In a project you have not
+trusted](/guides/vcs/git/#in-a-project-you-have-not-trusted)).
+
 ## Merge a branch
 
 1. Open the branch popup (click the branch in the main toolbar).
-2. Select the branch to merge and press <kbd>⌘</kbd><kbd>↩</kbd>, or choose **Merge 'feature' into
+2. Select the branch to merge and press <kbd>⌘</kbd><kbd>↩</kbd> (macOS), or choose **Merge 'feature' into
    'main'** from its submenu (<kbd>→</kbd>).
 
 The result is "up to date", a fast-forward, or a merge commit with the message
@@ -33,7 +37,7 @@ the merge is finished, the branch widget says so:
 ## Rebase a branch
 
 - **Onto another branch:** in the branch popup, select the target and press
-  <kbd>⌥</kbd><kbd>↩</kbd>, or choose **Rebase 'main' onto '…'**. **Checkout and Rebase onto
+  <kbd>⌥</kbd><kbd>↩</kbd> (<kbd>Alt</kbd><kbd>Enter</kbd>), or choose **Rebase 'main' onto '…'**. **Checkout and Rebase onto
   'main'** switches to a branch and rebases it in one step.
 - **While a rebase waits** for you (after a conflict), the branch widget says "Rebasing …" and the
   popup offers **Continue Rebase**, **Abort Rebase** and **Skip Commit**. The same actions are in
@@ -41,12 +45,12 @@ the merge is finished, the branch widget says so:
 
 ## Rework commits with an interactive rebase
 
-1. In the Git log, select the oldest commit to change and press <kbd>⌥</kbd><kbd>I</kbd>
+1. In the Git log, select the oldest commit to change and press <kbd>⌥</kbd><kbd>I</kbd> (<kbd>Alt</kbd><kbd>I</kbd>)
    (**Interactively Rebase from Here…**), or choose **Git › Interactively Rebase…** for the commits
    since the upstream.
 2. The dialog **Interactive Rebase onto …** lists the commits. For each, choose an action with a
    key: <kbd>P</kbd> pick, <kbd>R</kbd> reword, <kbd>S</kbd> squash, <kbd>F</kbd> fixup,
-   <kbd>D</kbd> drop. Move a commit with <kbd>⌥</kbd><kbd>↑</kbd> and <kbd>⌥</kbd><kbd>↓</kbd>.
+   <kbd>D</kbd> drop. Move a commit with <kbd>⌥</kbd><kbd>↑</kbd> (<kbd>Alt</kbd><kbd>↑</kbd>) and <kbd>⌥</kbd><kbd>↓</kbd> (<kbd>Alt</kbd><kbd>↓</kbd>).
 3. The right side shows the selected commit's files and diff (<kbd>F7</kbd> through the changes).
 4. Press <kbd>↩</kbd> to start, <kbd>Esc</kbd> to cancel.
 
@@ -59,7 +63,7 @@ For a single commit, the Git log's context menu has shortcuts: **Edit Commit Mes
 
 ## Cherry-pick a commit
 
-In the Git log, select a commit of another branch and press <kbd>⌥</kbd><kbd>↩</kbd> or choose
+In the Git log, select a commit of another branch and press <kbd>⌥</kbd><kbd>↩</kbd> (<kbd>Alt</kbd><kbd>Enter</kbd>) or choose
 **Cherry-Pick**. The change is applied to the current branch as a new commit. One commit at a time;
 a conflict stops it, and the branch widget says "Cherry-picking" until you continue, skip or abort.
 
@@ -98,9 +102,11 @@ whole side.
 
 <ShortcutFinder ids={['NextDiff', 'PreviousDiff', 'Diff.ApplyLeftSide', 'Diff.ApplyRightSide']} />
 
-The keys in the popup and the log (<kbd>⌘</kbd><kbd>↩</kbd> merge, <kbd>⌥</kbd><kbd>↩</kbd>
-rebase or cherry-pick, <kbd>⌥</kbd><kbd>I</kbd> interactive rebase) belong to those views and are
+The keys in the popup and the log (<kbd>⌘</kbd><kbd>↩</kbd> merge, <kbd>⌥</kbd><kbd>↩</kbd> or <kbd>Alt</kbd><kbd>Enter</kbd> rebase or
+cherry-pick, <kbd>⌥</kbd><kbd>I</kbd> or <kbd>Alt</kbd><kbd>I</kbd> interactive rebase) belong to those views and are
 not in the keymap.
+
+Went wrong? [Undo Git actions](/guides/vcs/undo-git-actions/).
 
 ## For agents
 

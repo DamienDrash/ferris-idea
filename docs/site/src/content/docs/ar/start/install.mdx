@@ -1,75 +1,131 @@
 ---
-# translation-of: docs/site/src/content/docs/start/install.mdx blob: b2327226d12ddbd7bdb622658c6d1ae160cfa585 review: needed
+# translation-of: docs/site/src/content/docs/start/install.mdx blob: 4f2291dbd72134013d467ca8d93f79c79db37ddc review: needed
 title: تثبيت Ferris IDEA
-seoTitle: "تثبيت Ferris IDEA على macOS أو Linux"
-description: ثبّت تطبيق macOS الموقّع، أو حزم Linux، أو خادم MCP دون واجهة كحاوية، وتحقق مما نزّلته.
+seoTitle: تثبيت Ferris IDEA على macOS أو Linux أو Windows
+description: ثبّت تطبيق macOS الموقّع، أو حزم Linux، أو معاينة Windows، أو خادم MCP دون واجهة كحاوية، وتحقق مما نزّلته.
 sidebar:
   order: 1
 ---
 import Command from '../../../../components/Command.astro';
 import Status from '../../../../components/Status.astro';
 
-لا يحتاج Ferris IDEA إلى حساب ولا إلى مفتاح ترخيص ولا إلى تسجيل دخول. اختر منصتك أدناه؛ ينطبق اختيارك على كل أمر في
-هذا الموقع. تبقى كلمات الحالة بالإنجليزية: **Works** (يعمل)، و**Experimental** (تجريبي)، و**In progress** (قيد
-العمل)، و**Planned** (مخطط له)، و**Not planned** (غير مخطط له).
+لا يحتاج Ferris IDEA إلى حساب ولا إلى مفتاح ترخيص ولا إلى تسجيل دخول. اختر منصتك أدناه؛ ينطبق اختيارك على كل أمر في هذا الموقع. أسماء
+الملفات هي أسماء الإصدار 1.16.0 (2026-12-26)؛ وكلها في
+[صفحة ذلك الإصدار](https://github.com/DamienDrash/ferris-idea/releases/tag/v1.16.0). تظهر شارات الحالة بالإنجليزية: Works (يعمل)،
+وExperimental (تجريبي)، وIn progress (قيد العمل).
 
-| المنصة | ما تحصل عليه | الحالة |
-|---|---|---|
-| macOS على Apple Silicon | النافذة والأمر `ferris-idea`، موقّعان وموثّقان (notarized) | <Status is="works" /> |
-| iPhone, iOS 17+ | تطبيق الهاتف كملف IPA غير موقّع توقّعه بنفسك، أو مبنيًّا من الشيفرة، منذ v1.16.0؛ اختُبر في المحاكي فقط | <Status is="experimental" /> |
-| Linux ‏x86_64 وaarch64 | ‏AppImage أو حزمة Debian أو أرشيف محمول؛ النافذة متحقَّق منها على macOS فقط | <Status is="works" /> |
-| حاوية (Linux ‏x86_64 وaarch64) | خادم MCP دون واجهة لمجلد مركّب، دون نافذة | <Status is="works" /> |
-| Android 9 أو أحدث، arm64 | تطبيق الهاتف كملف APK، منذ v1.16.0؛ شُغّل على محاكٍ فقط | <Status is="experimental" /> |
-| Windows 11 x64 | نسخة معاينة غير موقّعة بصيغة ZIP، منذ v1.16.0؛ جُرّبت في آلات افتراضية فقط؛ بلا مثبّت | <Status is="experimental" /> |
+| المنصة | الملف في الإصدار | موقّع | التنزيل |
+|---|---|---|---|
+| macOS على Apple silicon | `FerrisIDEA-1.16.0-macos-arm64.dmg` | Developer ID، موثّق (notarized) من Apple | <Status is="works" /> |
+| Debian 13 أو Ubuntu 24.04 أو أحدث | `ferris-idea_1.16.0_amd64-unsigned.deb`، `…_arm64-unsigned.deb` | لا | <Status is="works" /> |
+| أنظمة Linux أخرى مع glibc 2.39 أو أحدث | `ferris-idea-1.16.0-x86_64-unsigned.AppImage`، `…-aarch64-unsigned.AppImage` | لا | <Status is="works" /> |
+| الشيء نفسه، مفكوكًا | `ferris-idea-1.16.0-linux-x86_64-unsigned.tar.gz`، `…-aarch64-unsigned.tar.gz` | لا | <Status is="works" /> |
+| Windows 11 على x64 | `ferris-idea-1.16.0-windows-x86_64-unsigned.zip` | لا | <Status is="experimental" /> |
+| حاوية، دون نافذة | `ghcr.io/damiendrash/ferris-idea:1.16.0` | لا | <Status is="works" /> |
+| Android 9 أو أحدث، arm64 | `ferris-idea-1.16.0-android-arm64.apk` | بمفتاح المشروع نفسه | <Status is="experimental" /> |
+| iPhone وiPad، iOS 17 أو أحدث | `ferris-idea-1.16.0-ios-unsigned.ipa` | لا: توقّعه بنفسك | <Status is="experimental" /> |
+
+العمود الأخير يخص التنزيل لا النافذة: النافذة متحقَّق منها على macOS فقط، وتطبيقات الهاتف قيد العمل (In progress،
+[الحالة والحدود المعروفة](/ar/start/status-and-limits/#platforms)، بالإنجليزية). لا يوجد بناء لأجهزة Mac بمعالج Intel ولا لـ Windows على Arm.
 
 ## التثبيت
 
 <Command
   macos="brew install --cask damiendrash/tap/ferris-idea"
-  linux={'# Debian 13, Ubuntu 24.04 or later; download the .deb for your architecture first\nsudo apt install ./ferris-idea_*_amd64-unsigned.deb\n\n# or the AppImage, on any distribution with glibc 2.39 or later\nchmod +x ferris-idea-*-x86_64-unsigned.AppImage\n./ferris-idea-*-x86_64-unsigned.AppImage'}
-  container={'docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea'}
+  linux={'# Debian and Ubuntu; on an Arm machine replace amd64 by arm64\ncurl -LO https://github.com/DamienDrash/ferris-idea/releases/download/v1.16.0/ferris-idea_1.16.0_amd64-unsigned.deb\nsudo apt install ./ferris-idea_1.16.0_amd64-unsigned.deb'}
+  container={'docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea:1.16.0'}
 />
 
-- **macOS دون Homebrew:** نزّل `FerrisIDEA-<version>-macos-arm64.dmg` من
-  [أحدث إصدار](https://github.com/DamienDrash/ferris-idea/releases/latest)، وافتحه، واسحب Ferris IDEA إلى مجلد
-  Applications. برنامج سطر الأوامر موجود داخل التطبيق:
-  `/Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea`.
-- **ملفات Linux** موجودة في [أحدث إصدار](https://github.com/DamienDrash/ferris-idea/releases/latest):
-  `ferris-idea_<version>_amd64-unsigned.deb` و`…_arm64-unsigned.deb`،
-  و`ferris-idea-<version>-x86_64-unsigned.AppImage` و`…-aarch64-unsigned.AppImage`، والأرشيفان المحمولان
-  `ferris-idea-<version>-linux-x86_64-unsigned.tar.gz` و`…-aarch64-unsigned.tar.gz`. تحتاج حزمة Debian إلى Debian 13
-  أو Ubuntu 24.04 أو أحدث، ويحتاج AppImage إلى glibc 2.39 أو أحدث.
-- **الحاوية** تشغّل خادم MCP عبر الإدخال والإخراج القياسيين للمجلد المركّب على `/workspace`. ليس لها نافذة، ولا
-  تحتوي أيًّا من البرامج التي تشغّلها الأدوات (Git، والمترجمات، وخوادم اللغات، ومنقّحات الأخطاء)؛ وتلك الأدوات تبلّغ
-  بأن البرنامج غير موجود. الملفات التي تكتبها في المجلد المركّب تعود ملكيتها للمستخدم 65532، ما لم تضف
-  `--user "$(id -u):$(id -g)"`.
+### macOS دون Homebrew
+
+نزّل ملف `.dmg`، وافتحه، واسحب **FerrisIDEA** إلى **Applications**. كما يضع Homebrew الأمر `ferris-idea` في `PATH`. بعد التثبيت اليدوي يكون
+الأمر `/Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea`.
+
+### AppImage
+
+ملف واحد، لا شيء يحتاج إلى تثبيت:
+
+```sh
+curl -LO https://github.com/DamienDrash/ferris-idea/releases/download/v1.16.0/ferris-idea-1.16.0-x86_64-unsigned.AppImage
+chmod +x ferris-idea-1.16.0-x86_64-unsigned.AppImage
+./ferris-idea-1.16.0-x86_64-unsigned.AppImage
+```
+
+### الأرشيف المحمول
+
+يعمل الأرشيف حيث تفكّه، أو يُثبَّت لمستخدمك دون صلاحيات المدير:
+
+```sh
+tar xzf ferris-idea-1.16.0-linux-x86_64-unsigned.tar.gz
+cd ferris-idea-1.16.0-linux-x86_64
+./install.sh
+```
+
+ينسخ `install.sh` البرنامج وعنصر القائمة والأيقونات إلى `~/.local`. يجب أن يكون `~/.local/bin` في `PATH`؛ وينبهك البرنامج النصي إن لم يكن.
+يسرد ملف `README.md` في الأرشيف المكتبات التي تحتاجها النافذة. أما حزمة Debian فتجلبها معها.
+
+### Windows
+
+ملف ZIP بلا مثبّت: تفكّه وتشغّل `ferris-idea.exe`. اقرأ أولًا [معاينة Windows](/ar/start/windows-preview/) (بالإنجليزية)؛ فهي تسرد ما لا يعمل
+هناك.
+
+### الحاوية
+
+الحاوية هي خادم MCP لوكلاء البرمجة، للمجلد المركّب على `/workspace`. ليس فيها نافذة ولا Git ولا مترجمات ولا خوادم لغات ولا منقّحات أخطاء؛
+والأداة التي تحتاج إلى أحدها تبلّغ بأنه غير موجود. الملفات الجديدة تعود للمستخدم 65532 ما لم تضف `--user "$(id -u):$(id -g)"`.
+
+### Android
+
+يطلب Android إذنك لتثبيت تطبيق من خارج المتجر. تحقّق من الملف أولًا كما هو موضّح أدناه. ما يفعله التطبيق:
+[الهاتف والجهاز اللوحي](/ar/guides/remote/phone-and-tablet/) (بالإنجليزية).
 
 ## تحقق مما نزّلته
 
-تطبيق macOS موقّع بـ Developer ID، وموثّق، ومدبّس (stapled)؛ ويتحقق منه macOS حين تفتحه. ملفات Linux تحمل `-unsigned`
-في أسمائها: ما يضمنها هو بيانات مصدر البناء (build provenance) التي يسجّلها GitHub لسير عمل الإصدار، والمجاميع
-الاختبارية (checksums) للإصدار.
+يتحقق macOS بنفسه من التوقيع والتوثيق حين تفتح التطبيق. أما أي ملف آخر فقارن مجموعه الاختباري (checksum) بملف `SHA256SUMS` في الإصدار.
+تُظهر شهادة الإثبات (attestation) أن سير عمل الإصدار الخاص بالمشروع هو الذي بنى ملفات Linux وWindows؛ وتحتاج إلى
+[سطر أوامر GitHub](https://cli.github.com).
 
 <Command
-  linux={'sha256sum -c --ignore-missing SHA256SUMS\ngh attestation verify ferris-idea_*_amd64-unsigned.deb --repo DamienDrash/ferris-idea'}
-  container="gh attestation verify oci://ghcr.io/damiendrash/ferris-idea:latest --repo DamienDrash/ferris-idea"
+  macos={'codesign --verify --deep --strict --verbose=2 /Applications/FerrisIDEA.app\nspctl --assess --type execute --verbose /Applications/FerrisIDEA.app'}
+  linux={'curl -LO https://github.com/DamienDrash/ferris-idea/releases/download/v1.16.0/SHA256SUMS\nsha256sum -c --ignore-missing SHA256SUMS\ngh attestation verify ferris-idea_1.16.0_amd64-unsigned.deb --repo DamienDrash/ferris-idea'}
+  windows={'(Get-FileHash -Algorithm SHA256 .\\ferris-idea-1.16.0-windows-x86_64-unsigned.zip).Hash.ToLower()\nGet-Content .\\ferris-idea-1.16.0-windows-x86_64-unsigned.sha256'}
+  container="gh attestation verify oci://ghcr.io/damiendrash/ferris-idea:1.16.0 --repo DamienDrash/ferris-idea"
 />
 
-## تحقق من أنه يعمل
+على Windows يجب أن يعرض السطران القيمة نفسها. ويمكن مقارنة شهادة ملف APK بالشهادة المذكورة في
+[سياسة الأمان](https://github.com/DamienDrash/ferris-idea/blob/v1.16.0/SECURITY.md#verifying-a-download) للمشروع.
+
+## تشغيله للمرة الأولى
+
+1. شغّل **Ferris IDEA** من مجلد Applications أو من قائمة سطح المكتب، أو نفّذ `ferris-idea launch` في طرفية.
+2. تنفتح النافذة **Welcome to Ferris IDEA**. يفتح **Open** مجلدًا، وينشئ **New Project** مشروعًا.
+3. لمعرفة الإصدار الذي لديك، اسأل البرنامج:
 
 <Command
   macos="/Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea --version"
   linux="ferris-idea --version"
-  container="docker run --rm ghcr.io/damiendrash/ferris-idea --version"
+  windows=".\ferris-idea.exe --version"
+  container="docker run --rm ghcr.io/damiendrash/ferris-idea:1.16.0 --version"
 />
 
-تذكر الإجابة الإصدار والمرحلة، مثل `ferris-idea 1.6.0 (stable)`.
+الإجابة هي `ferris-idea 1.16.0 (stable)`.
+
+يأتي الإكمال والتنقل والتنقيح من برامج تثبّتها مرة واحدة لكل لغة، مثل خادم لغة. يقوم [أول عشر دقائق لك](/ar/start/first-ten-minutes/)
+(بالإنجليزية) بذلك مع مشروع صغير.
 
 ## iPhone
 
-يحتاج تطبيق iPhone إلى iOS 17 أو أحدث، وليس في App Store. منذ v1.16.0 يتضمّنه الإصدار باسم `ferris-idea-<version>-ios-unsigned.ipa` مع ملف `.sha256`. **لا يثبّت iPhone هذا الملف كما هو:** فهو غير موقّع ويجب توقيعه أولًا بحساب Apple الخاص بك. لم يُجرَّب تثبيت هذا الملف على iPhone.
+يحتاج تطبيق iPhone إلى iOS 17 أو أحدث، وليس في App Store. منذ v1.16.0 يتضمّنه [أحدث إصدار](https://github.com/DamienDrash/ferris-idea/releases/latest)
+باسم `ferris-idea-<version>-ios-unsigned.ipa` مع ملف `.sha256`. **لا يثبّت iPhone هذا الملف كما هو:** فهو غير موقّع، ويجب توقيعه أولًا بحساب
+Apple خاص بك. يختبر المشروع التطبيق في محاكي iOS؛ ولم يُجرَّب تثبيت هذا الملف على iPhone.
 
-**البناء والتثبيت باستخدام Xcode** (طريق Apple للحساب المجاني) على Mac فيه Xcode وXcodeGen وRust وPython 3:
+**غير متاح في فرنسا.** يحتوي تطبيق iPhone على تشفير، ولم يُقدَّم التصريح الذي قد تشترطه القواعد الفرنسية لتوفيره. لذلك لا يُعرض التطبيق
+للاستخدام في فرنسا، ولا يجوز لك تثبيته هناك من TestFlight ولا من ملف الإصدار. لا يستطيع TestFlight استثناء بلد من رابط عام، ولذا لا يستطيع
+المشروع منع التثبيت تقنيًا. ومن يثبّت التطبيق في فرنسا رغم ذلك يفعله على مسؤوليته الخاصة؛ وبقدر ما يسمح به القانون لا يتحمل المشروع أي
+مسؤولية عن ذلك.
+
+**البناء والتثبيت باستخدام Xcode.** هذا طريق Apple للحساب المجاني. تحتاج إلى Mac فيه Xcode و[XcodeGen](https://github.com/yonaskolb/XcodeGen)
+وRust عبر [rustup](https://rustup.rs) وPython 3 ونسخة من الشيفرة المصدرية:
 
 ```sh
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim
@@ -77,23 +133,27 @@ scripts/build-mobile.sh ios
 (cd mobile/ios && xcodegen)
 ```
 
-افتح `mobile/ios/FerrisIDEA.xcodeproj`، وفي الهدف `FerrisIDEAMobile` تحت **Signing & Capabilities** فعّل التوقيع التلقائي واختر فريقك ومعرّف حزمة خاصًّا بك (معرّف المشروع محجوز)، ثم اختر iPhone واضغط **Run**. إذا أبلغ Xcode عن تعارض في هوية التوقيع فاضبط **Code Signing Identity** في **Build Settings** على `Apple Development`. فعّل [وضع المطوّر](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device) على iPhone.
+1. افتح `mobile/ios/FerrisIDEA.xcodeproj`. في الهدف `FerrisIDEAMobile` تحت **Signing & Capabilities** فعّل
+   **Automatically manage signing**، واختر فريقك، وأدخل معرّف حزمة خاصًّا بك: معرّف المشروع محجوز. إذا أبلغ Xcode عن تعارض في هوية التوقيع
+   فاضبط **Code Signing Identity** في **Build Settings** على `Apple Development`.
+2. اختر iPhone واضغط **Run**.
+3. على iPhone فعّل [وضع المطوّر](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device) تحت
+   **Settings** > **Privacy & Security**.
 
-**حدود الحساب المجاني** ([وفق Apple](https://developer.apple.com/support/compare-memberships/)، قُرئت في 2026-12-26): تنتهي صلاحية التوقيع بعد 7 أيام؛ وبحد أقصى 3 تطبيقات و3 أجهزة و10 معرّفات تطبيقات تنتهي بعد 7 أيام.
+**حدود الحساب المجاني** ([كما تصفها Apple](https://developer.apple.com/support/compare-memberships/)، قُرئت في 2026-12-26): تنتهي صلاحية
+التوقيع بعد 7 أيام، ثم تبني وتثبّت من جديد؛ بحد أقصى 3 تطبيقات و3 أجهزة؛ وبحد أقصى 10 معرّفات تطبيقات تنتهي بعد 7 أيام.
 
-**توقيع ملف الإصدار بنفسك:** يستطيع أعضاء Apple Developer Program ذلك باستخدام `codesign` وملف تعريف خاص بهم. أدوات الأطراف الثالثة تطلب تسجيل دخولك إلى Apple فتحصل بذلك على حق الوصول إلى حسابك. لا يوصي المشروع بأي منها ولا يرتبط بأي منها.
+**توقيع ملف الإصدار بنفسك.** يستطيع أعضاء Apple Developer Program توقيعه باستخدام `codesign` وملف تعريف التزويد الخاص بهم. وتعرض أدوات من
+أطراف ثالثة توقيعه أيضًا. إنها تطلب بيانات دخولك إلى Apple، ما يمنحها الوصول إلى حسابك. لا يوصي المشروع بأي منها ولا يرتبط بأي منها. وإذا
+وُقّع التطبيق تحت فريق أو معرّف آخر، فهو تطبيق جديد بالنسبة إلى iPhone: أعد إقرانه بحاسوبك.
 
 ## البناء من الشيفرة المصدرية
 
-يحتاج البناء إلى Git، وسلسلة أدوات Rust المستقرة مع `rustfmt` و`clippy` (Rust 1.89 أو أحدث، عبر
-[rustup](https://rustup.rs))، وعلى macOS أدوات سطر الأوامر لـ Xcode، وعلى Linux مترجم C وC++، و`pkg-config`،
-وترويسات OpenSSL، ومكتبات مجموعة أدوات النوافذ. القائمة الكاملة والخطوات في قسم README
-[Build from Source](https://github.com/DamienDrash/ferris-idea#build-from-source) (بالإنجليزية).
+يحتاج البناء إلى Git، وRust 1.100 أو أحدث مع `rustfmt` و`clippy` (عبر [rustup](https://rustup.rs))، وعلى macOS أدوات سطر الأوامر لـ Xcode،
+وعلى Linux مترجم C وC++، و`pkg-config`، وترويسات OpenSSL، ومكتبات مجموعة أدوات النوافذ. القائمة الكاملة والخطوات في
+[CONTRIBUTING.md](https://github.com/DamienDrash/ferris-idea/blob/main/CONTRIBUTING.md#build-from-source) (بالإنجليزية).
 
 ## الخطوة التالية
 
-- فتح أول مشروع: [مشروعك الأول](/ar/start/first-project/) (بالإنجليزية).
-- ربط وكيل: [ربط وكيل ذكاء اصطناعي](/ar/start/connect-an-agent/).
-- كل أوامر البرنامج: [سطر الأوامر](/ar/reference/cli/) (بالإنجليزية).
-- ما يجوز للوكيل فعله في مشاريعك، وكيف تمنحه ذلك:
-  [كيف يُفحص استدعاء الوكيل](/ar/explanation/agent-calls/) (بالإنجليزية).
+- [أول عشر دقائق لك](/ar/start/first-ten-minutes/) (بالإنجليزية): من مجلد فارغ إلى إيداع.
+- [التحديث وإلغاء التثبيت](/ar/start/update-and-uninstall/) (بالإنجليزية): الإصدارات الجديدة، ومكان إعداداتك.

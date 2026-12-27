@@ -1,0 +1,221 @@
+---
+title: Status and known limits
+seoTitle: Status and known limits of Ferris IDEA
+description: What works in Ferris IDEA v1.16.0, what is experimental or missing on macOS, Linux, Windows and phones, and what was never tested or reviewed.
+sidebar:
+  order: 9
+---
+import Status from '../../../components/Status.astro';
+
+This page lists what you can rely on in **v1.16.0** (26 December 2026) and what you cannot. It was
+checked on 27 December 2026.
+
+:::caution[The four things to know first]
+- "Stable" is a claim about **two workflows only**: a project in a priority language (Python,
+  JavaScript, TypeScript, Java, SQL), and SQL on PostgreSQL or MySQL.
+- The **window is verified on macOS on Apple Silicon only**.
+- The code was written almost entirely by AI agents since 2026-10-30, and **no person has read all
+  of it**.
+- There was **no external security review**.
+:::
+
+## The status words
+
+| Word | Meaning |
+|---|---|
+| <Status is="works" /> | Implemented, tested and usable today. It does not mean polished. |
+| <Status is="experimental" /> | Implemented, but incomplete or unstable. It may change. |
+| <Status is="in-progress" /> | Part of the code is there. Do not rely on it yet. |
+| <Status is="planned" /> | No code yet. |
+| <Status is="not-planned" /> | Left out by decision. |
+
+What was added since v1.6 has automated tests, but was not compared with IntelliJ IDEA. Treat it as
+Experimental unless a table below says otherwise.
+
+## Platforms
+
+Installing a download and trusting its window are two questions, so they have two columns.
+
+| Platform | The download | The window or app |
+|---|---|---|
+| macOS on Apple Silicon | <Status is="works" /> signed and notarized | <Status is="works" /> for the two workflows; checked on one Mac with macOS 27 |
+| macOS on Intel | <Status is="planned" /> | — |
+| Linux x86_64 and aarch64 | <Status is="works" /> unsigned, with checksums and build provenance | <Status is="in-progress" /> not checked on a real desktop |
+| Windows 11 on x64 | <Status is="experimental" /> unsigned ZIP | <Status is="experimental" /> a preview |
+| Container, Linux x86_64 and aarch64 | <Status is="works" /> | no window; MCP server only |
+| Android 9 or later, arm64 | <Status is="experimental" /> signed with the project's key | <Status is="in-progress" /> run on an emulator only |
+| iPhone and iPad, iOS 17 or later | <Status is="experimental" /> unsigned | <Status is="in-progress" /> run in the simulator only |
+
+Ferris IDEA does not look for updates. Homebrew and AppImageUpdate can update it from outside. How to
+get each download: [Install](/start/install/).
+
+### Linux
+
+- Tests without a window run on Linux. The window's self-test passed once, in a virtual machine on a
+  virtual X display. A real X11 or Wayland desktop is not verified.
+- The packages need glibc 2.39 or later: Debian 13, Ubuntu 24.04 or newer.
+
+### Windows preview
+
+The build opens its window once before it is offered. By hand it was tried only in virtual machines
+(Windows Server on x64, and Windows 11 on an Arm Mac), not on a Windows 11 PC.
+
+**Missing**
+
+- A signature, so Windows may show a warning; an installer; updates; a build for Arm.
+- **Send to Claude Code** and Claude Code's proposed changes as a diff.
+- Agent sessions in AI Chat, and the check runs of the merge queue. There is no sandbox for them on
+  Windows yet, and they never run without one. An agent you run yourself can still use the MCP tools.
+- Debugging JavaScript, TypeScript, Go, Java and pages in a browser, and debug adapters reached over
+  a network port. Python works. Rust and C++ have not been shown to work.
+- Profiling native programs. Java and Python profiling has not been tried.
+- A local Docker engine such as Docker Desktop, and a shell in a container.
+- Response scripts of HTTP requests that need your approval.
+- Recording a trace of UI automation.
+- Hosting a self-hosted server, adding a workspace to a running `ferris-idea serve`, and importing an
+  exported server.
+
+**Needs more than Windows brings**
+
+- **Projects over SSH:** the OpenSSH 9.5 of Windows 11 is refused, because it offers no post-quantum
+  key exchange. The `ssh.exe` of Git for Windows worked on a Windows Server machine. Its folder must
+  come before `C:\Windows\System32\OpenSSH` on the `PATH`.
+- **An Ed25519 key of the vault for Git over SSH** needs Win32-OpenSSH, installed as an administrator
+  in `%ProgramFiles%\OpenSSH`. That `ssh` then ignores your `~/.ssh/config`.
+
+The first start takes 2 to 3 seconds on one machine and 12 to 15 in a slow virtual machine. Nothing
+is shown until the window appears.
+
+### Phones and tablets
+
+- Neither app has been run on a real device by the project. Scanning the pairing code was not tried
+  with a camera.
+- Neither app is in a store. An iPhone installs the file only after you sign it with your own Apple
+  account.
+- The iPhone app is not offered in France; [Install](/start/install/#iphone) says why.
+
+## Features
+
+### Code
+
+| Feature | Status | Limits |
+|---|---|---|
+| Editor, search, tabs, splits, local history | <Status is="works" /> | |
+| Live templates, file properties, TODO, bookmarks, EditorConfig, named window layouts, Zoom IDE, Run Anything, `/` commands in Search Everywhere | <Status is="experimental" /> | |
+| Python, JavaScript, TypeScript, Java, Kotlin, SQL, Go, Rust, C, C++, PHP, Ruby, HTML, CSS | <Status is="works" /> | JavaScript and TypeScript without Prettier keep one-line blocks when you reformat |
+| JSON, XML, YAML, Markdown, TOML, Shell, Dockerfile, Groovy, Scala, SCSS, Less, Swift, Lua, R | <Status is="experimental" /> | highlighting and a registered language server; not checked further. Groovy has no formatter |
+| Spring, Jakarta EE, Quarkus, Micronaut | <Status is="works" /> | |
+| Rename, extract, inline, move a file | <Status is="works" /> | no inline for Python functions |
+| Change Signature, extract interface or superclass, pull members up, undo of a whole refactoring | <Status is="experimental" /> | |
+
+**You install the language tools.** Language servers and debug adapters are not part of the download.
+Ferris IDEA finds installed ones and names the install command for a missing one. The table of what to
+install is in [Languages](/guides/languages/overview/).
+
+### Run, debug and profile
+
+| Feature | Status | Limits |
+|---|---|---|
+| Debugger, breakpoints, test runner, run configurations | <Status is="works" /> | you install the debug adapters; one form serves every type of run configuration |
+| Profiler | <Status is="experimental" /> | |
+
+### Git
+
+| Feature | Status | Limits |
+|---|---|---|
+| Status, commit with hooks, branches, log, blame, merge, rebase, stash, cherry-pick, push, pull, conflicts | <Status is="works" /> | force push only with lease |
+| Changelists, message history, comparing two files, Line Authors, undo of Git actions | <Status is="experimental" /> | |
+| Other version control systems | — | there is no code for them |
+
+### Databases
+
+| Feature | Status | Limits |
+|---|---|---|
+| SQL console, results, data editing, schema tree, ER diagrams, schema comparison, query plan | <Status is="works" /> | on PostgreSQL, MySQL, MariaDB and SQLite, where they were compared with IntelliJ IDEA |
+| SQL Server, Oracle, DuckDB, CockroachDB, YugabyteDB, TimescaleDB, TiDB | <Status is="experimental" /> | run against a real server or engine; Oracle needs Oracle Instant Client |
+| 18 systems never run against a real server | <Status is="in-progress" /> | you can connect; expect faults |
+| 10 systems listed that cannot connect | <Status is="planned" /> | Db2, SAP ASE, Exasol, Vertica, Hive, Snowflake, BigQuery, DynamoDB, Cassandra, Couchbase |
+| MongoDB and Redis | <Status is="experimental" /> | run against a real server |
+
+SSH tunnels use your keys or the SSH agent, never a password. Splitting scripts at SQL Server's `GO`
+and Oracle's `/` is covered by tests only. Which system is in which group:
+[Database systems](/guides/databases/systems/).
+
+### HTTP, terminal and containers
+
+| Feature | Status | Limits |
+|---|---|---|
+| HTTP client | <Status is="works" /> | HTTP/1.1 only; the [guide](/guides/http/http-client/#what-is-not-there) lists what is missing |
+| Response scripts, cookies, Generate Request | <Status is="experimental" /> | |
+| Terminal | <Status is="works" /> | |
+| Containers, Compose, Kubernetes, dev containers | <Status is="experimental" /> | Kubernetes goes through `kubectl`; not hand-tested in full |
+
+### Agents and AI
+
+| Feature | Status | Limits |
+|---|---|---|
+| MCP server over standard input and output | <Status is="works" /> | tested with Claude Code; other clients are not tested |
+| The agent path as a whole, MCP over HTTP | <Status is="experimental" /> | tools only: no MCP resources, prompts, sampling or elicitation |
+| AI Chat, inline completion, agents in the window | <Status is="experimental" /> | off until you switch AI features on |
+| Agents operating the window | <Status is="experimental" /> | only elements that declare their effects; screenshots on macOS only; no scrolling |
+| Tickets, boards, cockpit, tracker sync | <Status is="experimental" /> | the cockpit shows pull requests from GitHub only |
+| Memory, session history and knowledge graph | <Status is="experimental" /> | projects on this computer only |
+| Vault for agents | <Status is="experimental" /> | a KeePassXC entry needs a URL: without one, KeePassXC up to 2.8.0 crashes |
+| Commands `ferris-idea <domain> <verb>` and the Rust SDK | <Status is="experimental" /> | the SDK's API will change |
+
+What rights and the sandbox do not cover has its own place:
+[Security model](/explanation/security-and-privacy/#known-limits). Read it before you grant `run`.
+
+### Remote work and teams
+
+| Feature | Status | Limits |
+|---|---|---|
+| Files on an SSH host, projects over SSH | <Status is="experimental" /> | keep the window and the host at the same version: an older host is refused; missing are Replace in Files, the merge view, changelists, commit message history, bookmarks, TODO and scratch files |
+| Debugging on the host, Windows, WSL, containers and pods as hosts, paired devices | <Status is="in-progress" /> | no proof in the window yet |
+| Your own relay for devices that cannot reach each other | <Status is="in-progress" /> | a separate program; none of the downloads contains it, you build it from source |
+| Project rooms | <Status is="in-progress" /> | the window parts are not hand-tested |
+| Self-hosted server and its web page | <Status is="in-progress" /> | read-only until you raise `organisation.max_role`; no debugger; no Git actions outside a terminal |
+
+### Settings, plugins and language
+
+| Feature | Status | Limits |
+|---|---|---|
+| Settings and keymaps | <Status is="works" /> | some pages of IntelliJ IDEA are missing. 384 of the 419 actions of its open macOS keymap exist; other keymaps are not measured |
+| Themes | <Status is="works" /> | Darcula, High Contrast and the eleven palettes are Experimental |
+| Plugins in a WebAssembly sandbox | <Status is="works" /> | no marketplace, no automatic updates |
+| Plugins of IntelliJ IDEA | <Status is="not-planned" /> | |
+| German, Bulgarian and Simplified Chinese interface | <Status is="experimental" /> | only the Welcome window, sharing, and Settings › Appearance; the rest is English |
+
+## Accessibility
+
+Screen readers get only the parts of the window that describe themselves, such as Settings, the
+Delete question and many tool windows. The editor's text, the Commit window and other views are not
+described yet. VoiceOver itself has not been tried.
+
+## How far it was tested
+
+- **By hand:** many newer features have only automated tests or partial runs by an AI agent, not a
+  person's. A round of 144 hand tests was open on 2026-11-10; it has not been recounted. Hand tests of
+  Ruby and of managing plugins failed on 2026-11-05. The faults were fixed, but no passing repeat is
+  recorded.
+- **Against IntelliJ IDEA:** 53 of 57 feature areas were compared.
+  [Parity with IntelliJ IDEA](/explanation/parity/) names the four that were not.
+- **Continuous integration** runs with the language tools switched off. Tests that need them are
+  skipped there, so a green run does not prove them.
+- **One fault without a known cause:** Go to File and Recent Files once showed nothing right after a
+  new project was trusted. Later runs did not show it again.
+- **Dependencies:** the check for known problems ignores several "unmaintained" notices that come
+  with the window toolkit. The reasons are in
+  [deny.toml](https://github.com/DamienDrash/ferris-idea/blob/main/deny.toml).
+
+## Support
+
+There are public issues, no private support and no promise of an answer. Only the latest release gets
+fixes. Some of the project's own records, such as the parity table, are in German.
+
+Found something this page should say? [Open an issue](https://github.com/DamienDrash/ferris-idea/issues).
+
+## Next
+
+- [Install Ferris IDEA](/start/install/)
+- [Ferris IDEA and other IDEs](/explanation/other-ides/), with cases where another one fits better

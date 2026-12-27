@@ -1,60 +1,67 @@
 ---
-# translation-of: docs/site/src/content/docs/index.mdx blob: 872e757d1ab5f51aeaa5e858a0f36d1ae9ec2cc0
+# translation-of: docs/site/src/content/docs/index.mdx blob: 9d797e87b2c2d94ec64d950c45489515a1b64c17 review: needed
 title: Ferris IDEA 文档
 seoTitle: "Ferris IDEA：用 Rust 编写、内置 SQL 客户端的开源 IDE"
-description: "Ferris IDEA 是一款用 Rust 编写的开源 IDE：编辑器、调试器、Git 和内置 SQL 客户端都在同一个窗口里，并通过 MCP 向 AI 智能体开放自己的操作，每次修改都要先检查你授予的权限。"
-template: splash
+description: "Ferris IDEA 是一款用 Rust 编写的开源 IDE：编辑器、调试器、Git 和内置 SQL 客户端都在同一个窗口里，它的操作通过 MCP 开放给 AI 智能体。"
+tableOfContents: false
 editUrl: false
 hero:
-  title: Ferris IDEA：用 Rust 编写的开源 IDE
-  tagline: 你的 IDE。你的数据库。你的模型。一款用 Rust 原生编写、内置 SQL 客户端的 IDE：你和你选择的 AI 在这里一起写软件。
+  title: "Ferris IDEA：用 Rust 编写的开源 IDE"
+  tagline: 编辑器、调试器、Git 和 SQL 客户端都在同一个窗口里。你接入的 AI 智能体使用同样的操作，受你授予的权限约束。
   actions:
     - text: 安装 Ferris IDEA
       link: start/install/
       icon: right-arrow
-    - text: 浏览 MCP 工具
-      link: reference/mcp-tools/
-      variant: minimal
+    - text: 在浏览器中试用（英文）
+      link: https://damiendrash.github.io/ferris-idea/try/
+      variant: secondary
     - text: GitHub 上的源码
       link: https://github.com/DamienDrash/ferris-idea
       icon: external
       variant: minimal
 ---
-import { CardGrid, LinkCard } from '@astrojs/starlight/components';
 import Screenshot from '../../../components/Screenshot.astro';
-import hero from '../../../assets/shots/java-debugger.webp';
+import Ways from '../../../components/Ways.astro';
+import hero from '../../../../../images/hero-dark.webp';
 import tools from '../../../generated/mcp-tools.json';
 
-<Screenshot
-  src={hero}
-  wide
-  priority
-  alt="Ferris IDEA 窗口打开一个小型 Java 项目：左侧是 Project 树，编辑器停在 Warehouse.java 的一个断点上，代码旁显示变量值；下方是 Debug 工具窗口，显示两个栈帧以及变量 batch、ordered、item、fresh、this 和 items"
-  what="Java 程序停在断点处，显示行内变量值和 Debug 工具窗口"
-  how="演示项目，主题 Ferris IDEA Dark"
-  build="提交 970f18e3 的调试构建"
-  date="2026-11-14"
-/>
+{/* The light picture is shown in the light theme as soon as docs/images/hero-light.webp exists. */}
+export const light = Object.values(import.meta.glob('../../../../../images/hero-light.webp', { eager: true, import: 'default' }))[0];
 
 {/* Links in component props and in the hero are not rewritten for the base path: on this page
     they are written relative to /zh-cn/ (CONTRIBUTING-CONTENT.md). */}
 
-Ferris IDEA 是一款用 Rust 编写的开源桌面 IDE：编辑器、基于语言服务器的代码智能、调试器、Git、数据库工具（SQL 客户端）、
-HTTP 客户端和终端都在同一个窗口里。它的操作同时以 MCP 工具的形式提供给你接入的 AI 智能体，每个会修改内容的工具都要先检查你授予的权限。
+## 你想做什么？
+
+<Ways items={[
+  { goal: '安装', text: 'macOS、Linux、Windows 预览版，或者不带窗口的容器。', to: 'start/install' },
+  { goal: '迈出第一步', text: '打开项目、信任它，然后开始工作（英文）。', to: ['start/first-ten-minutes', 'start/first-project'] },
+  { goal: '接入 AI 智能体', text: 'Claude Code、Cursor 或其他 MCP 客户端，以及它的第一项权限。', to: 'start/connect-an-agent' },
+  { goal: '使用数据库', text: '连接 PostgreSQL、MySQL、MariaDB 或 SQLite，查询和编辑（英文）。', to: 'guides/databases/sql-client' },
+  { goal: '为团队自托管', text: '一台让大家在浏览器中打开的 Linux 服务器。状态：开发中（英文）。', to: ['guides/self-hosting/install-the-server', 'guides/remote/self-host'] },
+  { goal: '查看尚未完成的部分', text: '哪些可用、哪些是实验性的、哪些还缺少（英文）。', to: ['start/status-and-limits', 'https://github.com/DamienDrash/ferris-idea#development-status'] },
+]} />
+
+<Screenshot
+  src={hero}
+  light={light}
+  wide
+  priority
+  alt="Ferris IDEA 窗口打开一个小型 Python 项目：左侧是 Project 树，编辑器停在 pricing.py 的一个断点上，代码旁显示 discount 和 goods 的值；右侧的 AI Chat 中是一个演示智能体要编辑一个文件的请求、它的 diff 以及按钮 Don't allow、Don't allow, tell why… 和 Allow once；下方是 Debug 工具窗口，显示三个栈帧以及变量 discount、goods 和 lines"
+  what="停在断点处的 Python 程序，以及一项等待你答复的智能体编辑"
+  how="虚构项目和演示智能体，离屏绘制"
+  build="v1.16.0 源码的调试构建"
+  date="2026-12-27"
+/>
+
+Ferris IDEA 是一款桌面 IDE：代码智能通过你安装的语言服务器提供，另有调试器、Git、数据库工具、HTTP 客户端和终端。它采用 Apache License 2.0，
+没有价格、不需要账号、也没有许可证检查。窗口已在搭载 Apple Silicon 的 macOS 上验证；另有 Linux 安装包和 Windows 预览版。
 本站的中文页面是英文文档的译文，以英文版为准；还没有翻译的页面以英文显示。
 
-Ferris IDEA 采用 Apache License 2.0，没有价格、不需要账号、也没有许可证检查。窗口已在搭载 Apple Silicon 的 macOS 上验证；另有 Linux 安装包和 Windows 预览版。
+## 查阅资料
 
-## 从哪里开始
-
-<CardGrid>
-  <LinkCard title="快速开始" href="start/install/" description="在 macOS 或 Linux 上安装，或者在容器中运行无界面服务器。" />
-  <LinkCard title="接入 AI 智能体" href="start/connect-an-agent/" description="把 Claude Code、Cursor 或其他 MCP 客户端接入项目，并授予第一项权限。" />
-  <LinkCard title="SQL 客户端" href="guides/databases/sql-client/" description="连接 PostgreSQL、MySQL、MariaDB 或 SQLite，执行查询、编辑数据、比较数据库结构（英文）。" />
-  <LinkCard title="面向编程智能体的 MCP 服务器" href="guides/ai/mcp-server/" description="智能体可以通过 IDE 做什么：重命名符号、调试、运行 SQL、使用 Git（英文）。" />
-  <LinkCard title="MCP 工具" href="reference/mcp-tools/" description={`智能体可以调用的全部 ${tools.count || ''} 个工具，以及它们的参数和所需权限（英文）。`} />
-  <LinkCard title="键盘快捷键" href="reference/keyboard-shortcuts/" description="按名称查找快捷键，或者按下按键查找对应的操作（英文）。" />
-  <LinkCard title="智能体的调用如何被检查" href="explanation/agent-calls/" description="权限、dry run、项目信任以及修改类调用的日志（英文）。" />
-  <LinkCard title="常见问题" href="faq/" description="安全、智能体与模型、离线使用、费用和许可证。" />
-  <LinkCard title="Ferris IDEA 与其他 IDE" href="explanation/other-ides/" description="它与 IntelliJ IDEA、DataGrip、Visual Studio Code 和 Zed 有什么不同（英文）。" />
-</CardGrid>
+- [键盘快捷键](/zh-cn/reference/keyboard-shortcuts/)（英文）：按名称查找快捷键，或者按下按键查找对应的操作。
+- [MCP 工具](/zh-cn/reference/mcp-tools/)（英文）：智能体可以调用的全部 {tools.count || ''} 项操作，以及它们需要的权限。
+- [命令行](/zh-cn/reference/cli/)（英文）：程序的每一条命令。
+- [从其他 IDE 迁移](/zh-cn/guides/settings/import-from-other-ides/)和 [Ferris IDEA 有何不同](/zh-cn/explanation/other-ides/)（英文）。
+- 当前版本的[新功能](/zh-cn/whats-new/)（英文）。

@@ -26,8 +26,9 @@ To find a name rather than text, such as every call of a function, use
 
 The three switches in the field are **Cc** (Match Case), **W** (Words) and **.\*** (Regex). The
 funnel limits the search to comments or string literals, or excludes them; **Edit › Search in
-Selection Only** searches inside the selection. <kbd>⌥</kbd><kbd>↓</kbd> opens the last 20 searches
-of the window. **New Line** (or <kbd>⌘</kbd><kbd>⇧</kbd><kbd>↩</kbd>) searches across lines.
+Selection Only** searches inside the selection. <kbd>⌥</kbd><kbd>↓</kbd> (<kbd>Alt</kbd><kbd>↓</kbd>) opens the last 20 searches
+of the window. **New Line** (or <kbd>⌘</kbd><kbd>⇧</kbd><kbd>↩</kbd>,
+<kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>Enter</kbd>) searches across lines.
 
 The **More** menu (⋮) holds **Add Selection for Next Occurrence**, **Select All Occurrences**
 (one caret on each match, to edit them all at once) and **Open Results in Find Window**.
@@ -73,7 +74,8 @@ disk.
    is exactly what will be replaced.
 3. Choose **Replace All**. The status bar says `Replaced 12 occurrences in 4 files`.
 
-Files open in an editor change there, unsaved, so <kbd>⌘</kbd><kbd>Z</kbd> takes the change back.
+Files open in an editor change there, unsaved, so <kbd>⌘</kbd><kbd>Z</kbd>
+(<kbd>Ctrl</kbd><kbd>Z</kbd>) takes the change back.
 Files that are not open are written to disk, and each one gets a
 [local history](/guides/project/local-history/) entry first, so you can restore it. Replacing never
 touches the files of Git, the `.ferris-idea` folder, symbolic links or files outside the project,

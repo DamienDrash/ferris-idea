@@ -36,13 +36,13 @@ The scripts set `ASTRO_TELEMETRY_DISABLED=1`: the site's build sends nothing to 
 | `src/content/docs/` | the pages (`.mdx`), one folder per section; a page with `draft: true` is not published |
 | `src/content/docs/<locale>/` | translated pages (`zh-cn`, `de`, `bg`), each marked with its English source (`docs/TRANSLATIONS.md`); a page without a translation is shown in English |
 | `src/locales/<locale>.json` | one translated language: its name, tag, direction, review state, footer notice and sidebar labels; `src/content/i18n/<lang>.json` holds Starlight's interface strings for a language Starlight does not ship |
-| `src/sidebar.mjs` | the information architecture: sections and guide groups |
+| `src/sidebar.mjs` | the menu: groups by what a visitor wants to do, each a list of pages from any folder; a new page that is not listed goes to the end of its folder's group |
 | `src/components/` | the building blocks below; `overrides/` replaces parts of Starlight (the footer) |
 | `src/content/tours/<id>/` | a tour: `script.json` (what to record), `tour.json` (what was recorded) and its frames |
 | `src/data/` | hand-written data: cost model (checked against `docs/COMPARISON.md`), notes per command |
 | `src/generated/` | written by `npm run gen`, not committed |
 | `src/styles/` | the theme from the brand tokens, and motion |
-| `src/lib/` | the per-page Content-Security-Policy, base-path links, text helpers, the cost model, and what search engines read |
+| `src/lib/` | the per-page Content-Security-Policy, base-path links, text helpers, the cost model, what search engines read, and how much a page counts in the site's search |
 | `scripts/` | `gen.mjs` and its parts, `check-links.mjs`, `check-seo.mjs`, `check.sh`, `record-tour.py` |
 
 ## Building blocks
@@ -60,6 +60,7 @@ operable, follow `prefers-reduced-motion`, and show their content without JavaSc
 | `CostCalculator` | license costs by developers and years | [Costs and comparison](src/content/docs/explanation/comparison.mdx) |
 | `FlowDiagram` | a process as stages lit in order, with refusals as branches | [How an agent's call is checked](src/content/docs/explanation/agent-calls.mdx) |
 | `CliReference` | every command of the program, from its own help | [Command line](src/content/docs/reference/cli.mdx) |
+| `Ways` | the ways into the documentation, a card per goal; a card takes the first page of its list that is published | [Home](src/content/docs/index.mdx) |
 | `Screenshot` | a real image with the caption the design system asks for | [Home](src/content/docs/index.mdx) |
 | `Status` | the five status words, with a shape as well as a colour | [Install](src/content/docs/start/install.mdx) |
 
@@ -84,6 +85,22 @@ Starlight's own components (`Aside` and `:::note`, `Tabs`, `Steps`, `Card`, `Lin
 - **Site verification.** `SITE_GOOGLE_VERIFICATION` and `SITE_BING_VERIFICATION`, set in the build's
   environment, put the consoles' meta tags on the home page.
 - **No robots.txt.** Only the one at the root of the host counts, and this site lives below it.
+
+## The site's own search
+
+Pagefind weighs a page's title 7 and its text 1. The pages of single MCP tools and the release notes
+name every topic of the guides, so `src/lib/search-weight.mjs` lowers them; the overrides
+`MarkdownContent` and `PageTitle` write the weight into the page. A tool is still found first by its
+own name. Try queries on a build, not in `npm run dev`, which has no search.
+The options under `pagefind` in `astro.config.mjs` count too: Starlight passes values of its own to
+Pagefind, so a script that calls Pagefind without them shows an order that no visitor sees.
+
+## The changelog
+
+`scripts/gen/changelog.mjs` writes `/changelog/`, the list of every version, and a page per minor version
+line (`/changelog/1-16/`) from `CHANGELOG.md`. The list keeps a heading per version, so links to a version
+from the time of the single page still work. `src/content/docs/whats-new.mdx` is written by hand: at
+each minor version it gets a section in plain words, and its `seoTitle` the new number.
 
 ## Rules the build enforces
 

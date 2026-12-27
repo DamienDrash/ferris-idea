@@ -5,7 +5,7 @@
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { GUIDES } from '../sidebar.mjs';
+import { MENU } from '../sidebar.mjs';
 import { lastModified, sourceOf } from './lastmod.mjs';
 
 const unescape = (s) =>
@@ -36,27 +36,22 @@ export function* builtPages(dist) {
   }
 }
 
-const SECTIONS = [
-  ['Get started', 'start/'],
-  ...GUIDES.map(([label, directory]) => [label, directory + '/']),
-  ['Explanation', 'explanation/'],
-  ['Reference', 'reference/'],
-  ['More', ''],
-];
-
+// The groups of the menu, in its order; what no group lists (the pages of the changelog) comes last.
 function llmsTxt(home, pages) {
-  const rest = new Set(pages.filter((p) => p !== home && !p.path.startsWith('reference/mcp-tools/')));
+  const rest = new Map(pages.filter((p) => p !== home && !p.path.startsWith('reference/mcp-tools/')).map((p) => [p.path, p]));
   const lines = [`# Ferris IDEA`, '', `> ${home.description}`, ''];
-  for (const [label, prefix] of SECTIONS) {
-    const own = [...rest].filter((p) => p.path.startsWith(prefix));
-    if (!own.length) continue;
+  const section = (label, own) => {
+    if (!own.length) return;
     lines.push(`## ${label}`, '');
-    for (const p of own) {
-      rest.delete(p);
-      lines.push(`- [${p.title.replace(/ \| Ferris IDEA$/, '')}](${p.canonical}): ${p.description}`);
-    }
+    for (const p of own) lines.push(`- [${p.title.replace(/ \| Ferris IDEA$/, '')}](${p.canonical}): ${p.description}`);
     lines.push('');
+  };
+  for (const { label, pages: listed } of MENU) {
+    const own = listed.map((path) => rest.get(path)).filter(Boolean);
+    for (const p of own) rest.delete(p.path);
+    section(label, own);
   }
+  section('More', [...rest.values()]);
   return lines.join('\n');
 }
 

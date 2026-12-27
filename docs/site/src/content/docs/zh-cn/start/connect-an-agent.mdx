@@ -1,68 +1,56 @@
 ---
-# translation-of: docs/site/src/content/docs/start/connect-an-agent.mdx blob: f53b72c88e581d1f69b8644b056481018285a0b4
+# translation-of: docs/site/src/content/docs/start/connect-an-agent.mdx blob: 6de533ed2732f0ab649c3e1be1c5e371247a9f63 review: needed
 title: 接入 AI 智能体
 seoTitle: "通过 MCP 接入 Claude Code 或 Cursor"
-description: 把 Claude Code、Cursor 或任何其他 MCP 客户端接入项目，看到第一次被拒绝的调用，授予权限，并在日志中找到这次调用。
+description: 把 Claude Code、Cursor 或任何其他 MCP 客户端接入项目，看到第一次修改被拒绝，授予权限，并在日志中找到这次调用。
 sidebar:
-  order: 4
+  order: 5
 ---
 import { Tabs, TabItem } from '@astrojs/starlight/components';
 import Command from '../../../../components/Command.astro';
-import FlowDiagram from '../../../../components/FlowDiagram.astro';
 import ToolExplorer from '../../../../components/ToolExplorer.astro';
 import Status from '../../../../components/Status.astro';
 
-Ferris IDEA 通过 Model Context Protocol（MCP）把自己的操作作为工具提供给 AI 智能体，也就是说它本身就是一个 MCP 服务器。
-你在智能体的配置中添加一项，智能体就能立即读取、搜索项目并预览修改。它做出的每一次修改都要检查你按项目授予的权限。
+你的智能体通过 Model Context Protocol（MCP）把 Ferris IDEA 的操作当作工具使用：搜索、重命名、测试、调试器、Git、数据库。它可以立即读取。
+要修改内容，它需要你按项目授予的权限。状态标签以英文显示：Works（可用）、Experimental（实验性）、In progress（开发中）。
 
-| 接入方式 | 状态 |
+你需要 Ferris IDEA（[安装](/zh-cn/start/install/)）、一个智能体和一个项目文件夹。不涉及 Ferris IDEA 的 API 密钥或账号。选择一种方式：
+
+| 你的智能体 | 方式 |
 |---|---|
-| 通过标准输入输出的 MCP（`ferris-idea mcp`），不需要窗口 | <Status is="works" /> |
-| 从运行中的窗口通过 HTTP 提供 MCP，可读取你尚未保存的编辑器内容 | <Status is="experimental" /> |
-| Claude Code 把窗口作为它的 IDE 连接，在窗口中显示 diff | <Status is="experimental" />（macOS 和 Linux） |
+| Claude Code | [一条命令](#claude-code)，<Status is="works" /> |
+| Cursor、VS Code、Claude Desktop 或其他 MCP 客户端 | [在其配置中添加一项](#any-other-mcp-client)；项目尚未测试这些客户端 |
+| 需要看到窗口中打开的内容，包括未保存的文本 | [通过 HTTP](#connect-over-http-with-the-window)，<Status is="experimental" /> |
 
-项目使用 Claude Code 开发并手动测试。其他客户端使用同样的服务器配置项，预期可以使用，但项目尚未测试。
+前两种方式不需要打开窗口：客户端自己启动 `ferris-idea mcp <folder>`。
 
-<FlowDiagram
-  label="你的第一次智能体会话"
-  steps={[
-    { title: '添加服务器', text: '客户端中的一个配置项：ferris-idea 程序、单词 mcp，以及项目的绝对路径。' },
-    { title: '智能体读取', text: '一开始提供九个核心工具：workspace_info、list_files、read_file、search_in_files 等。读取不需要权限。' },
-    { title: '智能体请求修改', text: '这次调用需要一项权限，例如 write。', no: '被拒绝：回答写明缺少的权限和需要添加的配置项。没有任何修改。' },
-    { title: '你授予权限', text: '在设置目录的 agent-permissions.toml 中添加一个 [[workspace]] 配置项。' },
-    { title: '调用通过并被记录', text: '.ferris-idea/agent-log.jsonl 中的一行记录了工具、检查的权限和结果。' },
-  ]}
-  caption="权限保存在你的设置目录中。项目内的文件永远不会给智能体授予任何权限。"
-/>
+## Claude Code
 
-## 开始之前
+1. 在终端中进入项目文件夹并添加服务器：
 
-- 已经安装 Ferris IDEA（[安装](/zh-cn/start/install/)）。MCP 客户端启动服务器时的 `PATH` 很短，所以下面每个配置项都使用程序的绝对路径：
-  macOS 上是 `/Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea`，Debian 包是 `/usr/bin/ferris-idea`，AppImage 则是你放置它的位置。
-- 项目目录已经存在。使用它的绝对路径。
-- 不需要 API 密钥、账号或环境变量。服务器运行在你的机器上，只与启动它的客户端通信。
+   <Command
+     macos='claude mcp add ferris-idea -- /Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea mcp "$PWD"'
+     linux='claude mcp add ferris-idea -- /usr/bin/ferris-idea mcp "$PWD"'
+     container={'claude mcp add ferris-idea -- docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea'}
+     windows={'claude mcp add ferris-idea -- C:\\Tools\\ferris-idea-1.16.0-windows-x86_64\\ferris-idea.exe mcp "$PWD"'}
+     note="Windows：在 PowerShell 中运行，路径为你解压 ZIP 的文件夹；这种写法未经测试。macOS 的写法于 2026-12-27 用 v1.16.0 和 Claude Code 2.1.341 测试过。"
+   />
 
-## 把服务器添加到客户端
+2. 运行 `claude mcp list`。它显示 `ferris-idea: … ✔ Connected`。
+3. 在该文件夹中启动 `claude` 并提问：“What is this project? Use the ferris-idea tools.”（这是什么项目？请使用 ferris-idea 工具。）
+
+加上 `--scope project` 时，配置项写入该文件夹的 `.mcp.json`，可以与他人共享。之后 Claude Code 会询问一次是否使用这个服务器。
+
+<a id="any-other-mcp-client"></a>
+## 其他 MCP 客户端
+
+客户端启动服务器时的 `PATH` 很短，所以要给出程序和项目的绝对路径。在 Linux 上，程序是 Debian 包提供的 `/usr/bin/ferris-idea` 或 AppImage 文件；
+在 Windows 上是解压目录中的 `ferris-idea.exe`。在 JSON 中，Windows 路径里的每个 `\` 要写成 `\\`。
 
 <Tabs syncKey="mcp-client">
-<TabItem label="Claude Code">
+<TabItem label="Cursor 和大多数客户端">
 
-在项目目录中运行：
-
-<Command
-  macos='claude mcp add ferris-idea -- /Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea mcp "$PWD"'
-  linux='claude mcp add ferris-idea -- /usr/bin/ferris-idea mcp "$PWD"'
-  container={'claude mcp add ferris-idea -- docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea'}
-  note="Tested with v1.6.0 on 2026-12-04."
-/>
-
-加上 `--scope project` 时，Claude Code 会把配置项写入该目录的 `.mcp.json`，与项目一起共享。之后它会询问一次是否使用这个服务器；
-下次在那里启动 `claude` 时回答即可。`claude mcp list` 显示服务器及其状态。
-
-</TabItem>
-<TabItem label="Cursor">
-
-把以下内容放进项目中的 `.cursor/mcp.json`，或者放进 `~/.cursor/mcp.json` 以用于所有项目：
+Cursor 读取项目中的 `.cursor/mcp.json`，或用于所有项目的 `~/.cursor/mcp.json`。许多其他客户端使用同样的格式：
 
 ```json
 {
@@ -75,22 +63,10 @@ Ferris IDEA 通过 Model Context Protocol（MCP）把自己的操作作为工具
 }
 ```
 
-在 Linux 上，`command` 是 `/usr/bin/ferris-idea`。这是 Cursor 自己的格式；项目尚未测试 Cursor。
-
-</TabItem>
-<TabItem label="Claude Desktop">
-
-从[最新发布](https://github.com/DamienDrash/ferris-idea/releases/latest)下载 `ferris-idea-mcp-<version>.mcpb` 并打开。Claude Desktop
-会安装这个扩展并询问 **Project folder**。这个包不包含 Ferris IDEA 本身，它会启动你已安装的那一个。如果 Ferris IDEA 安装在其他位置，
-请在扩展设置中填写 **Ferris IDEA program**。
-
-如果你更喜欢配置文件，可以把 Cursor 标签页中的 `mcpServers` 配置项写入 `claude_desktop_config.json`（macOS 上位于
-`~/Library/Application Support/Claude/`），然后重启 Claude Desktop。
-
 </TabItem>
 <TabItem label="VS Code">
 
-VS Code 读取工作区中的 `.vscode/mcp.json`，键名是 `servers`：
+在 `.vscode/mcp.json` 中：
 
 ```json
 {
@@ -104,25 +80,16 @@ VS Code 读取工作区中的 `.vscode/mcp.json`，键名是 `servers`：
 }
 ```
 
-这是 VS Code 自己的格式；项目尚未测试 VS Code。
+</TabItem>
+<TabItem label="Claude Desktop">
+
+从[发布页面](https://github.com/DamienDrash/ferris-idea/releases/tag/v1.16.0)下载 `ferris-idea-mcp-1.16.0.mcpb` 并打开。Claude Desktop
+会询问 **Project folder**。这个包启动你已安装的 Ferris IDEA；如果它不在通常的位置，请在扩展设置中填写 **Ferris IDEA program**。
 
 </TabItem>
-<TabItem label="其他客户端">
+<TabItem label="免安装">
 
-任何通过标准输入输出启动服务器的 MCP 客户端都可以使用这个配置项：
-
-```json
-{
-  "mcpServers": {
-    "ferris-idea": {
-      "command": "/absolute/path/to/ferris-idea",
-      "args": ["mcp", "/absolute/path/to/project"]
-    }
-  }
-}
-```
-
-没有安装 Ferris IDEA 时，容器可以为挂载的目录做同样的事（没有窗口，也不包含 Git、编译器或语言服务器等程序）：
+容器为挂载的文件夹提供服务。它没有 Git、编译器和语言服务器：
 
 ```json
 {
@@ -138,42 +105,37 @@ VS Code 读取工作区中的 `.vscode/mcp.json`，键名是 `servers`：
 </TabItem>
 </Tabs>
 
-重启客户端或重新加载它的服务器。向智能体提一个问题，例如 “What is this project? Use the ferris-idea tools.”（这是什么项目？请使用
-ferris-idea 工具。）它会根据 `workspace_info` 和 `list_files` 回答。
+重启客户端或重新加载它的服务器。它会列出 `ferris-idea` 的九个工具。这是有意的：其中的 `find_tools` 会搜索其余所有工具，并打开任务需要的那些。
+要从一开始就提供更多工具，在参数中加上工具组：`"--tools", "vcs,run"`，或者 `"--tools", "all"`。
 
-:::caution[不要擅自加上 `--trust`]
-`ferris-idea mcp <folder> --trust` 会在这次运行中信任该目录，于是项目的构建脚本和运行配置可能会被执行。请在看过项目之后再信任它：
-[信任项目](/zh-cn/start/first-project/#trust-the-project-or-keep-safe-mode)（英文）。
-:::
+<a id="connect-over-http-with-the-window"></a>
+## 通过 HTTP 连接，带窗口
 
-## 九个核心工具之外
+通过 HTTP 时，智能体处理的是你打开的编辑器中的文本，而不只是已保存的文件。
 
-一开始，智能体只看到九个核心工具和 `find_tools`；`find_tools` 会搜索程序的全部工具，并打开智能体需要的那些。要从一开始就提供更多工具，
-在参数中加上 `--tools` 和工具组：`["mcp", "/path/to/project", "--tools", "vcs,run"]`，或者 `all`。
+1. 在 Ferris IDEA 中打开 **Settings › Tools › AI Assistant**，打开 **Serve MCP to local agents over HTTP**。
+2. 打开[设置文件夹](/zh-cn/start/update-and-uninstall/#what-stays-behind)中 `mcp-http/` 里最新的文件。它包含地址（`url`）、现成的 `header` 行，
+   以及每个打开项目各一个 `url`。
+3. 把两者交给客户端。对于 Claude Code：
 
-工具组有 `core`、`files`、`navigation`、`editing`、`inspections`、`run`、`debug`、`vcs`、`database`、`web`、`containers`、`remote` 和
-`ide`。提供工具并不等于授权：会修改内容的工具仍然需要相应的权限。
+   ```sh
+   claude mcp add --transport http ferris-idea "http://127.0.0.1:<port>/mcp?tools=all" \
+     --header "Authorization: Bearer <token>"
+   ```
+
+只有这台电脑上的程序能访问该地址。端口和令牌在 Ferris IDEA 每次启动时都会改变，届时请更新配置项。请像对待密码一样对待令牌。
 
 ## 第一次被拒绝的调用，以及授权
 
-让智能体修改一个文件。调用会被拒绝，回答会说明该怎么做（以下为程序的英文原始输出）：
+让智能体修改一个文件。调用会被拒绝，回答会指出缺少什么：
 
 ```text
 not granted: this workspace does not grant agents the `write` right (create, change, move or
-delete files of the workspace); nobody was asked. Only the user can grant it: answer "Always for
-This Workspace" when the Ferris IDEA window asks a client of its MCP server over HTTP, or add to
-~/.config/ferris-idea/agent-permissions.toml:
-
-[[workspace]]
-path = "/Users/you/Projects/demo-shop"
-allow = ["write"]
-
-Use dry_run to see what would happen.
+delete files of the workspace); nobody was asked. …
 ```
 
-1. 打开设置目录中的 `agent-permissions.toml`：macOS 和 Linux 上是 `~/.config/ferris-idea/`（或 `$XDG_CONFIG_HOME/ferris-idea/`，
-   或 `FERRIS_IDEA_CONFIG_DIR` 指定的目录）。如果文件不存在，就创建它。
-2. 添加信息中给出的配置项。只授予任务需要的权限。
+1. 打开设置文件夹中的 `agent-permissions.toml`，在 macOS 和 Linux 上是 `~/.config/ferris-idea/`。如果文件不存在，就创建它。
+2. 添加项目和权限：
 
    ```toml
    [[workspace]]
@@ -181,77 +143,35 @@ Use dry_run to see what would happen.
    allow = ["write"]
    ```
 
-3. 再让智能体试一次。每次会话和每次调用都会重新读取这个文件，不需要重启。
+3. 再让智能体试一次。不需要重启任何东西，文件就会被修改。
 
-智能体可以用工具 `agent_permissions` 查看自己被授予了什么：它返回权限、读取的文件以及文件中的任何 `problem`。有错误的文件不授予任何权限，
-项目内的授权文件会被忽略。
+通过 HTTP 时，改由窗口询问你：**Deny**（默认）、**Allow Once** 或 **Always for This Workspace**，后者会替你写入配置项。
 
-会运行代码的权限 `run`、`debug` 和 `trust` 还需要项目已被信任。在安全模式（safe mode）下，无论有什么权限，调用都会以
-`Safe mode: … is not trusted` 被拒绝。
+编辑只需要 `write`。运行程序需要 `run`，提交需要 `vcs-write`。每项权限允许什么、哪些需要谨慎，见
+[向智能体授予权限](/zh-cn/guides/ai/rights/)（英文）。会运行代码的权限还需要[受信任的项目](/zh-cn/start/first-project/#trust-the-project-or-keep-safe-mode)（英文）。
 
-## 查看日志
-
-每次调用会修改内容的工具，都会在项目的 `.ferris-idea/agent-log.jsonl` 中留下一行，包括被拒绝的调用和 dry run：
-
-```json
-{"time":1796345464,"tool":"copy_file","caller":"mcp:claude-code","call":true,"changes":["files"],"dry_run":false,"rights":[{"right":"write","given":false}],"database":[],"targets":{"path":"src/main.rs","new_name":"copy.rs","dry_run":false},"lengths":{"target_dir":3},"result":"refused"}
-{"time":1796345470,"tool":"copy_file","caller":"mcp:claude-code","call":true,"changes":["files"],"dry_run":false,"rights":[{"right":"write","given":true}],"database":[],"targets":{"path":"src/main.rs","new_name":"copy.rs","dry_run":false},"lengths":{"target_dir":3},"result":"ok"}
-```
-
-`caller` 是 `mcp:` 加上客户端给出的名称，`result` 是 `ok`、`refused` 或 `error`。日志只记录名称和长度，从不记录文件内容、命令或值。
-这些检查如何配合：[智能体的调用如何被检查](/zh-cn/explanation/agent-calls/)（英文）。
-
-## 通过 HTTP 连接窗口
-
-<Status is="experimental" /> 通过标准输入输出时，智能体处理的是磁盘上的文件。要让它看到窗口中打开的内容（包括你尚未保存的文本），
-请通过 HTTP 把它连接到窗口：
-
-1. 在 Ferris IDEA 中打开 **Settings › Tools › AI Assistant**，打开 **Serve MCP to local agents over HTTP**。它会立即启动。
-2. 窗口只监听 `127.0.0.1`，端口由系统选择，每次启动都会生成新的 token。两者都写入设置目录中的 `mcp-http/<pid>.json`：`url`、`token`、
-   现成的 `header` 行，以及每个打开项目各自的 `url`。
-3. 把 URL 和请求头交给客户端。以 Claude Code 为例：
-
-   ```sh
-   claude mcp add --transport http ferris-idea "http://127.0.0.1:<port>/mcp?tools=all" \
-     --header "Authorization: Bearer <token>"
-   ```
-
-   `?tools=` 部分选择工具组；通过 HTTP 时，Claude Code 在 `find_tools` 之后不会重新加载工具列表。
-
-通过 HTTP 时，缺少权限不会立即被拒绝：窗口会询问你 **Allow "&lt;client&gt;" the right "write" in workspace "demo-shop"?**，
-选项为 **Deny**（默认）、**Allow Once** 和 **Always for This Workspace**；最后一项会替你把配置项写入授权文件。2 分钟内无人回答视为拒绝。
-
-不要把 token 贴到 issue 或聊天中。端口和 token 每次启动都会变化，重启 Ferris IDEA 后请更新客户端的配置项。
+每次修改内容的调用都会在项目的 `.ferris-idea/agent-log.jsonl` 中留下一行，记录工具、权限以及 `ok`、`refused` 或 `error`；其中不含文件内容。
 
 ## 在 Ferris IDEA 终端中使用 Claude Code
 
-在 Ferris IDEA 的终端标签页中启动 `claude`（**View › Tool Windows › Terminal**，macOS 上是 <kbd>⌥</kbd><kbd>F12</kbd>，
-Linux 上是 <kbd>Alt</kbd><kbd>F12</kbd>）。它会自动连接到窗口，状态栏显示 **Claude Code connected**。之后：
+在 macOS 和 Linux 上，从 Ferris IDEA 的终端标签页（<kbd>⌥</kbd><kbd>F12</kbd>、<kbd>Alt</kbd><kbd>F12</kbd>）启动的 `claude` 还会连接到窗口：
+状态栏显示 **Claude Code connected**，提议的修改会以带 **Accept** 和 **Reject** 的 diff 打开。这一连接是
+<Status is="experimental" />，并且独立于工具；要使用工具，仍需按上文添加 MCP 服务器。
 
-- Claude Code 提出的修改会以 diff 形式打开，标题为 **Claude Code proposes a change to …**，带有 **Accept** 和 **Reject**；只有在
-  **Accept** 之后 Claude Code 才会写入文件。
-- 编辑器右键菜单中的 **Send to Claude Code**（以及 **Tools › AI Assistant** 中的同名项）会发送选中的行。
+## 如果不起作用
 
-在 Ferris IDEA 之外启动时，Claude Code 会在 `/ide` 下列出这个窗口。这个连接与 MCP 是分开的：要使用工具，请按上文添加 MCP 服务器。
-它在 Windows 上不会启动。
+- **客户端显示服务器启动失败。** 在终端中运行配置项里的命令。它应当静默等待；<kbd>Ctrl</kbd><kbd>C</kbd> 结束它。如果提示找不到命令，说明路径错误。
+- **`… is a file, not a project folder`。** 请给出消息中指明的文件夹。
+- **`Safe mode: … is not trusted`。** 仅有权限不能运行项目代码。请信任项目。
+- **`withheld: '.env' is on the list of files whose names commonly hold secrets`。** 读取这类文件需要权限 `secret-read`。
+- **`no window: this MCP server runs without the Ferris IDEA window`。** 该工具需要通过 HTTP 连接。
+- **HTTP 返回 401。** Ferris IDEA 已重启。从 `mcp-http/` 中取新的令牌。
 
-## 出现问题时
+## 下一步
 
-- **客户端显示服务器启动失败。** 在终端中运行配置项里的命令。它应该静默等待；如果在没有客户端的情况下启动，它会以
-  `error: connection closed: initialize request` 结束，这说明程序和目录都是正确的。常见原因是相对路径，或者客户端在它的 `PATH` 中找不到程序。
-- **`… is a file, not a project folder`。** 配置项指向的是文件。请给出项目目录。
-- **`unknown tool group "…"`。** 信息中列出了已知的工具组。
-- **`not granted: …`。** 按上文添加信息中给出的配置项。
-- **`withheld: '.env' is on the list of files whose names commonly hold secrets`。** 读取这类文件需要 `secret-read` 权限。
-- **`Safe mode: … is not trusted`。** 请信任项目；仅有权限不足以运行它的代码。
-- **`no window: this MCP server runs without the Ferris IDEA window`。** 这个工具作用于窗口（编辑器标签页、关闭项目），需要通过 HTTP 连接。
-- **HTTP 返回 401。** token 已过期：Ferris IDEA 重启过。请从 `mcp-http/<pid>.json` 读取新的 token。连接被拒绝则说明设置未打开、窗口已关闭，
-  或端口已变化。
+- [智能体的调用如何被检查](/zh-cn/explanation/agent-calls/)（英文）：各项检查及其局限。
+- [MCP 工具](/zh-cn/reference/mcp-tools/)：每个工具及其所需的权限（英文）。
 
-## 面向智能体
+下面这些工具适合入门：
 
-核心工具集、读取和修改你的授权的工具，以及窗口连接（工具说明为英文）：
-
-<ToolExplorer names={['workspace_info', 'list_files', 'read_file', 'search_in_files', 'find_symbol_locations', 'file_diagnostics', 'replace_text_in_file', 'find_tools', 'agent_permissions', 'project_trust', 'claude_code_link', 'claude_code_mention']} />
-
-所有工具，可搜索：[MCP 工具](/zh-cn/reference/mcp-tools/)（英文）。
+<ToolExplorer names={['workspace_info', 'read_file', 'search_in_files', 'replace_text_in_file', 'find_tools', 'agent_permissions']} />

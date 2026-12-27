@@ -1,0 +1,108 @@
+---
+title: Undo Git actions
+seoTitle: "Undo a Git commit, reset or bad change"
+description: Take back the last commit, revert a pushed one, reset a branch, roll back files, and let an agent undo exactly the Git actions it made itself.
+sidebar:
+  order: 7
+---
+import ShortcutFinder from '../../../../components/ShortcutFinder.astro';
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import Status from '../../../../components/Status.astro';
+
+A commit too early, a change you regret, a branch at the wrong place: this page says which command
+takes it back, and what happens to your files. The commands in the window are <Status is="works" />.
+
+There is no single undo for all Git actions in the window: <kbd>⌘</kbd><kbd>Z</kbd> undoes edits in a
+file, not a commit. Choose by what went wrong:
+
+| What you want to take back | Command | Your files |
+|---|---|---|
+| the last commit, not pushed | **Undo Commit** | stay as they are, the changes are staged |
+| only its message, or a forgotten file | [**Amend last commit**](/guides/vcs/git/#amend-the-last-commit) | stay as they are |
+| a commit that is pushed | **Revert Commit** | a new commit takes the change back |
+| several commits | **Reset Current Branch to Here…** | your choice |
+| changes you have not committed | **Rollback** | go back to the last commit |
+
+You need a [trusted project](/start/first-project/#trust-the-project-or-keep-safe-mode) and, for the
+commands of the log, `git` on your `PATH`.
+
+## Undo the last commit
+
+1. Open the Git log: click **Git** at the edge of the window, or press <kbd>⌘</kbd><kbd>9</kbd>
+   (<kbd>Alt</kbd><kbd>9</kbd>).
+2. Right-click the newest commit of your branch. With the keyboard, select it with the arrow keys and
+   press <kbd>⇧</kbd><kbd>F10</kbd>.
+3. Choose **Undo Commit**. The commit disappears from the log, and its changes are in the Commit tool
+   window again.
+
+It is available for the last commit of the branch only, and not once the commit is pushed. When it is
+grayed, the last line of the menu says why.
+
+## Take back a pushed commit
+
+Others may already have it, so do not remove it. Select it in the log and choose **Revert Commit**. Git
+adds a commit that does the opposite, and you push that. If later changes conflict, the revert is
+stopped and nothing changes. A merge commit cannot be reverted here.
+
+## Go back several commits
+
+Select the commit you want to return to, choose **Reset Current Branch to Here…**, and then:
+
+| Mode | Later commits | Changes in your files |
+|---|---|---|
+| **Soft** | leave the branch | kept, and staged |
+| **Mixed** | leave the branch | kept, not staged |
+| **Hard** | leave the branch | gone; what you had not committed is stashed first |
+| **Keep** | leave the branch | local changes are kept; refused if they touch the same files |
+
+After **Hard**, the stash is called "Ferris IDEA: before hard reset to …". Bring it back with
+**Git › Unstash Changes…**. Do not reset commits you have pushed; the next push would be refused.
+
+## Throw away changes you have not committed
+
+- **Whole files:** select them in the Commit tool window and choose **Rollback**
+  (<kbd>⌥</kbd><kbd>⌘</kbd><kbd>Z</kbd>, <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>Z</kbd>). It asks before it
+  does it.
+- **Some lines:** click the colored bar beside them and choose **Rollback**. <kbd>⌘</kbd><kbd>Z</kbd>
+  brings them back.
+
+Rolled back too much? [Local history](/guides/project/local-history/) keeps earlier versions of the
+file, without Git.
+
+## Let an agent undo its own work
+
+<Status is="experimental" /> Git actions made in Ferris IDEA are noted in a journal in the repository's
+Git folder. With the tool `git_undo` an agent takes back what it did: a commit, an amend, a switch of
+branch, creating or deleting a branch. The branch and the files go back exactly, or the tool refuses
+and changes nothing. `redo` does it again.
+
+Say for example: "Undo your last commit, and show me first what would move." Unless the agent asks for
+the real run, the tool only shows it. After the undo of a commit its changes are staged.
+
+- An agent takes back only what it did itself in the same session. It cannot undo your actions or those
+  of another agent, and neither can it undo its own after you restarted it.
+- It needs the right `vcs-write`. For what rewrites more, such as history that is already pushed, it
+  also needs `vcs-history`, which is off unless you grant it.
+- It refuses if the branch moved in the meantime, or if a file it would change has unsaved edits.
+- There is no button for this journal in the window.
+
+## If it does not work
+
+- **Undo Commit is grayed.** The commit is pushed, is a merge, is the first of the repository, or is not
+  the last one on the checked-out branch.
+- **The commit you need is no longer in the log.** Git keeps it for a while. Run `git reflog` in the
+  [terminal](/guides/terminal/terminal/), find its id, and create a branch there with
+  `git branch rescue <id>`.
+- **An agent answers "you have nothing to undo in this session".** Another session made the commit. Use
+  **Undo Commit** in the log.
+
+## Keys and tools
+
+<ShortcutFinder ids={['ActivateVersionControlToolWindow', 'Vcs.RollbackChangedLines', 'CheckinProject']} />
+
+<ToolExplorer names={['git_undo', 'git_commit_action']} />
+
+## Next
+
+- [Read history and blame](/guides/vcs/history/)
+- [Merge, rebase and resolve conflicts](/guides/vcs/merge-and-rebase/)

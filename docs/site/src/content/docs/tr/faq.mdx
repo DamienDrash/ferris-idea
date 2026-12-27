@@ -1,75 +1,65 @@
 ---
-# translation-of: docs/site/src/content/docs/faq.mdx blob: 819c65b64951a70bde14cfdc0f6d05d40f940310 review: needed
+# translation-of: docs/site/src/content/docs/faq.mdx blob: 7eeed450a78f5229e1e822619a364885dce9dce7 review: needed
 title: Sorular ve yanıtlar
 seoTitle: "Güvenlik, maliyet ve yapay zekâ ajanları"
-description: Güvenlik, ajanlar ve modeller, çevrimdışı çalışma, maliyet, lisans ve Ferris IDEA'nın ne kadar ilerlediği hakkında kısa yanıtlar.
+description: Güvenlik, ajanlar ve modeller, çevrimdışı çalışma, maliyet, lisans ve Ferris IDEA'nın ne kadar ilerlediği üzerine kısa yanıtlar.
 ---
 
 ## Bir ajanın IDE'mi kullanmasına izin vermek güvenli mi?
 
-Bir kabukta (shell) olmayan denetimler ekler, ama risksiz değildir. Bir ajan, adları genellikle
-gizli bilgi içeren dosyalar dışında projeni sormadan okuyabilir. Bir veritabanına ancak o bağlantıya
-izin verdikten sonra ulaşır. Bir şeyi değiştiren her araç, çalışma alanı (workspace) başına verdiğin
-bir yetkiyi denetler, bunların bir kısmı önce önizleme gösterir, ve güvenilmeyen bir proje hiçbir kod
-çalıştırmayacak ve veritabanı bağlantılarını reddedecek şekilde yapılmıştır. Bir ajanın
-çalıştırdıkları korumalı alanda (sandbox) değildir: `run` yetkisiyle bir ajan programları senin
-kullanıcınla başlatır. [Bir ajanın çağrısı nasıl denetlenir](/tr/explanation/agent-calls/) (İngilizce)
-ayrıntıları ve sınırları anlatır.
+Bir kabukta (shell) olmayan denetimler ekler, ama risksiz değildir. Bir ajan, adları genellikle gizli
+bilgi içeren dosyalar dışında projeni sormadan okuyabilir. Bir veritabanına ancak o bağlantıya izin
+verdikten sonra ulaşır. Bir şeyi değiştiren her araç, çalışma alanı başına verdiğin bir yetkiyi
+denetler ve bu araçların bazıları önce bir önizleme gösterebilir. Güvenilmeyen bir proje hiçbir kod
+çalıştırmayacak ve veritabanı bağlantılarını reddedecek şekilde yapılmıştır. Bir ajanın `run` yetkisiyle
+başlattıkları korumalı alanda (sandbox) değildir: senin kullanıcınla çalışır. Ayrıntılar [Bir ajanın
+çağrısı nasıl denetlenir](/tr/explanation/agent-calls/) (İngilizce) sayfasında; sınırlar ise [güvenlik
+modelinde](/tr/explanation/security-and-privacy/#known-limits) (İngilizce) listeleniyor.
 
 ## Hangi ajanlar ve istemciler çalışır?
 
-MCP'yi standart girdi ve çıktı üzerinden ya da bearer token ile HTTP üzerinden konuşan her istemci.
-Proje Claude Code ile test ediliyor. Diğer istemcilerin çalışması bekleniyor, ancak henüz test
-edilmediler. Kurulum: [Bir yapay zekâ ajanı bağla](/tr/start/connect-an-agent/).
+MCP'yi standart girdi ve çıktı üzerinden ya da bearer token ile HTTP üzerinden konuşan her istemci. Proje Claude Code ile test ediliyor. Diğer
+istemcilerin çalışması bekleniyor, ancak test edilmediler.
 
 ## Ferris IDEA bir ajan veya model içeriyor mu?
 
-Kendine ait ne bir model ne de bir ajan içerir. Araçları, yetkileri ve denetimleri sağlar; ajan
-döngüsü bağladığın ajana aittir. AI Chat'in Agents sekmesi, kendin kurduğun ajanları başlatır,
-örneğin Claude Code'u ya da Agent Client Protocol konuşan bir ajanı, ve durumlarını, onaylarını ve
-değişikliklerini gösterir (**Experimental**). Yerleşik AI Assistant, kendi uç noktanla (endpoint)
-isteğe bağlı bir sohbettir.
+Kendine ait ne bir model ne de bir ajan içerir. Araçları, yetkileri ve denetimleri sağlar; ajan döngüsü bağladığın ajana aittir. AI Chat'in
+Agents sekmesi, Claude Code ya da Agent Client Protocol konuşan bir ajan gibi kendin kurduğun ajanları başlatır ve durumlarını, onaylarını ve
+değişikliklerini gösterir (Deneysel). [AI Chat](/tr/guides/ai/ai-chat/) (İngilizce) ise isteğe bağlıdır ve seçtiğin anahtarı, aboneliği ya da
+yerel modeli kullanır.
 
 ## Çevrimdışı çalışır mı?
 
-IDE, MCP sunucusu ve yerel araçlar ağa ve hesaba ihtiyaç duymaz. Ağı yalnızca senin istediklerin
-(Git uzak depoları, HTTP istekleri, paket dizinleri, uzak makineler, açarsan AI Assistant) ve Ferris
-IDEA'nın güvenilen bir projede senin için başlattığı araçlar kullanır.
+IDE, MCP sunucusu ve yerel araçlar ağa ve hesaba ihtiyaç duymaz. Ağı senin istediklerin (Git uzak depoları, HTTP istekleri, paket dizinleri,
+uzak makineler, açarsan AI Assistant) ve Ferris IDEA'nın senin için başlattığı araçlar kullanır. [Gizlilik](/tr/explanation/privacy/)
+(İngilizce) her durumu listeler. Kendi makinendeki bir modelle [AI Chat](/tr/guides/ai/ai-chat/#use-a-local-model) (İngilizce) de çevrimdışı
+çalışır.
 
 ## Bu web sitesi beni izliyor mu?
 
-Hayır. Çerez kullanmaz, analiz çalıştırmaz ve başka sunuculardan hiçbir şey yüklemez: yazı tipleri,
-arama ve betikler sitenin kendisinden gelir, ve her sayfadaki bir Content-Security-Policy başka hiçbir
-şeye izin vermez. Komutlar için seçtiğin işletim sistemi yalnızca tarayıcının yerel depolamasında
-(local storage) tutulur.
+Hayır. Çerez kullanmaz, analiz çalıştırmaz ve başka sunuculardan hiçbir şey yüklemez: yazı tipleri, arama ve betikler sitenin kendisinden gelir
+ve her sayfadaki bir Content-Security-Policy başka hiçbir şeye izin vermez. Komutlar için seçtiğin işletim sistemi yalnızca tarayıcının yerel
+depolamasında (local storage) tutulur.
 
 ## Ne kadar tutar?
 
-Ferris IDEA'nın fiyatı, deneme süresi ve ücretli katmanı yok. Getirdiğin ajanın veya modelin kendi
-maliyetleri vardır. [Maliyetler ve karşılaştırma](/tr/explanation/comparison/) (İngilizce), diğer
-IDE'lerin lisans maliyetlerini onunla yan yana koyar.
+Ferris IDEA'nın fiyatı, deneme süresi ve ücretli katmanı yoktur. Getirdiğin ajanın veya modelin kendi maliyetleri vardır.
+[Maliyetler ve karşılaştırma](/tr/explanation/comparison/) (İngilizce), diğer IDE'lerin lisans maliyetlerini yan yana koyar.
 
 ## Açık kaynak mı?
 
-Evet. 2026-11-25'ten beri Ferris IDEA, Apache License 2.0 altındadır: rakip bir ürün dahil, her
-amaçla kullanabilir, değiştirebilir ve dağıtabilirsin. Bu özet bağlayıcı değildir; geçerli olan
-İngilizce lisans metnidir. Ad ve logo kapsanmaz
+Evet. 2026-11-25'ten beri Ferris IDEA Apache License 2.0 altındadır: rakip bir ürün dahil her amaçla kullanabilir, değiştirebilir ve
+dağıtabilirsin. Ad ve logo kapsam dışındadır
 ([TRADEMARKS.md](https://github.com/DamienDrash/ferris-idea/blob/main/TRADEMARKS.md)).
 
-## Referans IDE'nin yerini tutar mı?
+## IntelliJ IDEA'nın yerini tutar mı?
 
-Hayır. Referans işlevsel hedefi tanımlar. Ferris IDEA, öncelikli iki iş akışı için günlük olarak
-kullanılabilir: öncelikli bir dildeki bir proje ve PostgreSQL veya MySQL ile SQL çalışması. Diğer
-birçok özellik referanstakinden daha az eksiksizdir.
+Hayır. İşlevsel hedefi IntelliJ IDEA tanımlar. Ferris IDEA, öncelikli iki iş akışı için günlük olarak kullanılabilir: öncelikli bir dildeki bir
+proje ve PostgreSQL veya MySQL ile SQL çalışması; diğer birçok özellik daha az eksiksizdir.
+[IntelliJ IDEA ile eşdeğerlik](/tr/explanation/parity/) (İngilizce) nelerin karşılaştırıldığını gösterir.
 
 ## Yapay zekâ ajanlarının yazdığı bir IDE'ye neden güveneyim?
 
-Güvenme; denetle. Her özelliğin bir durum sözcüğü var, eksikler README'de listeleniyor,
-spesifikasyonlar ve testler depoda, ve ajanların uyduğu kurallar
-[AGENTS.md](https://github.com/DamienDrash/ferris-idea/blob/main/AGENTS.md) içinde.
-
-## Ferris IDEA Türkçe olarak mevcut mu?
-
-Henüz değil. Uygulamanın kullanıcı arayüzü bugün yalnızca İngilizce. README ve bu web sitesinin bazı
-sayfaları Türkçeye çevrildi; geçerli olan İngilizce sürümdür. Bu çeviriler makine/yapay zekâ
-desteğiyle hazırlandı ve anadili Türkçe olan biri tarafından gözden geçirilmesi gerekiyor.
+Güvenme; denetle. Her özelliğin bir durum sözcüğü vardır, eksikler [Durum ve bilinen sınırlar](/tr/start/status-and-limits/) (İngilizce)
+sayfasında listelenir, spesifikasyonlar ve testler depodadır ve ajanların uyduğu kurallar
+[AGENTS.md](https://github.com/DamienDrash/ferris-idea/blob/main/AGENTS.md) içindedir.

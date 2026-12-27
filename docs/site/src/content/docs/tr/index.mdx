@@ -1,64 +1,68 @@
 ---
-# translation-of: docs/site/src/content/docs/index.mdx blob: 872e757d1ab5f51aeaa5e858a0f36d1ae9ec2cc0 review: needed
+# translation-of: docs/site/src/content/docs/index.mdx blob: 9d797e87b2c2d94ec64d950c45489515a1b64c17 review: needed
 title: Ferris IDEA belgeleri
 seoTitle: "Ferris IDEA: SQL istemcili, Rust ile açık kaynaklı IDE"
-description: "Ferris IDEA, Rust ile yazılmış açık kaynaklı bir IDE: düzenleyici, hata ayıklayıcı, Git ve SQL istemcisi tek pencerede; işlevleri MCP ile yapay zekâ ajanlarına açık."
-template: splash
+description: "Ferris IDEA, Rust ile yazılmış açık kaynaklı bir IDE: düzenleyici, hata ayıklayıcı, Git ve SQL istemcisi tek pencerede; MCP ile yapay zekâ ajanlarına açık."
+tableOfContents: false
 editUrl: false
 hero:
-  title: "Ferris IDEA: Rust ile yazılmış açık kaynaklı IDE"
-  tagline: Senin IDE'n. Senin veritabanın. Senin modelin. Yerleşik SQL istemcisi olan, Rust ile yazılmış yerel bir IDE; sen ve seçtiğin yapay zekâ birlikte yazılım geliştirirsiniz.
+  title: "Ferris IDEA: Rust ile yazılmış açık kaynaklı bir IDE"
+  tagline: Düzenleyici, hata ayıklayıcı, Git ve SQL istemcisi tek pencerede. Bağladığın yapay zekâ ajanları, verdiğin yetkiler altında aynı işlemleri kullanır.
   actions:
     - text: Ferris IDEA'yı kur
       link: start/install/
       icon: right-arrow
-    - text: MCP araçlarına göz at
-      link: reference/mcp-tools/
-      variant: minimal
+    - text: Tarayıcıda dene (İngilizce)
+      link: https://damiendrash.github.io/ferris-idea/try/
+      variant: secondary
     - text: GitHub'da kaynak kod
       link: https://github.com/DamienDrash/ferris-idea
       icon: external
       variant: minimal
 ---
-import { CardGrid, LinkCard } from '@astrojs/starlight/components';
 import Screenshot from '../../../components/Screenshot.astro';
-import hero from '../../../assets/shots/java-debugger.webp';
+import Ways from '../../../components/Ways.astro';
+import hero from '../../../../../images/hero-dark.webp';
 import tools from '../../../generated/mcp-tools.json';
 
-<Screenshot
-  src={hero}
-  wide
-  priority
-  alt="Küçük bir Java projesi açık Ferris IDEA penceresi: solda Project ağacı, editör Warehouse.java içindeki bir kesme noktasında durmuş ve değişken değerleri kodun yanında görünüyor; altında iki yığın çerçevesi (stack frame) ve batch, ordered, item, fresh, this ve items değişkenleriyle Debug araç penceresi"
-  what="Bir kesme noktasında duran Java programı, satır içi değerler ve Debug araç penceresiyle"
-  how="demo projesi, Ferris IDEA Dark teması"
-  build="970f18e3 commit'inin debug derlemesi"
-  date="2026-11-14"
-/>
+{/* The light picture is shown in the light theme as soon as docs/images/hero-light.webp exists. */}
+export const light = Object.values(import.meta.glob('../../../../../images/hero-light.webp', { eager: true, import: 'default' }))[0];
 
 {/* Links in component props and in the hero are not rewritten for the base path: on this page
     they are written relative to /tr/ (CONTRIBUTING-CONTENT.md). */}
 
-:::note
-Türkçe sayfalar İngilizce belgelerin makine/yapay zekâ desteğiyle hazırlanmış çevirileridir ve
-anadili Türkçe olan biri tarafından gözden geçirilmeleri gerekiyor. İngilizce sürümle farklı
-olduklarında İngilizce sürüm geçerlidir; çevrilmemiş sayfalar İngilizce görünür.
-:::
+## Ne yapmak istiyorsun?
 
-Ferris IDEA, Apache Lisansı 2.0 altındadır: ücret, hesap ve lisans denetimi yoktur. Pencere, Apple Silicon'lu macOS'ta doğrulandı; Linux paketleri ve bir Windows önizlemesi vardır.
+<Ways items={[
+  { goal: 'Kur', text: 'macOS, Linux, bir Windows önizlemesi ya da penceresiz bir konteyner.', to: 'start/install' },
+  { goal: 'İlk adımları at', text: 'Bir proje aç, ona güven ve işe koyul (İngilizce).', to: ['start/first-ten-minutes', 'start/first-project'] },
+  { goal: 'Bir yapay zekâ ajanı bağla', text: 'Claude Code, Cursor ya da başka bir MCP istemcisi ve ilk yetkisi.', to: 'start/connect-an-agent' },
+  { goal: 'Bir veritabanıyla çalış', text: 'PostgreSQL, MySQL, MariaDB veya SQLite\'a bağlan, sorgula ve düzenle (İngilizce).', to: 'guides/databases/sql-client' },
+  { goal: 'Ekibin için barındır', text: 'İnsanların tarayıcıda açtığı bir Linux sunucusu. Geliştiriliyor (İngilizce).', to: ['guides/self-hosting/install-the-server', 'guides/remote/self-host'] },
+  { goal: 'Neyin bitmediğini gör', text: 'Ne çalışıyor, ne deneysel ve ne eksik (İngilizce).', to: ['start/status-and-limits', 'https://github.com/DamienDrash/ferris-idea#development-status'] },
+]} />
 
-## Nereden başlamalı
+<Screenshot
+  src={hero}
+  light={light}
+  wide
+  priority
+  alt="Küçük bir Python projesi açık Ferris IDEA penceresi: solda Project ağacı, düzenleyici pricing.py içindeki bir kesme noktasında durmuş, discount ve goods değerleri kodun yanında; sağda AI Chat'te bir demo ajanının tek bir dosyayı düzenleme isteği, diff'i ve Don't allow, Don't allow, tell why… ile Allow once düğmeleri; altta üç yığın çerçevesi ve discount, goods, lines değişkenleriyle Debug araç penceresi"
+  what="Bir kesme noktasında duran Python programı ve yanıtını bekleyen bir ajan düzenlemesi"
+  how="uydurma proje ve demo ajanı, ekran dışında çizildi"
+  build="v1.16.0 kaynak kodunun hata ayıklama derlemesi"
+  date="2026-12-27"
+/>
 
-<CardGrid>
-  <LinkCard title="Başlarken" href="start/install/" description="macOS'a veya Linux'a kur, ya da başsız (headless) sunucuyu bir konteynerde çalıştır." />
-  <LinkCard title="Bir yapay zekâ ajanı bağla" href="start/connect-an-agent/" description="Claude Code'u, Cursor'u veya başka bir MCP istemcisini bir projeye bağla ve ilk yetkiyi ver." />
-  <LinkCard title="SQL istemcisi" href="guides/databases/sql-client/" description="PostgreSQL, MySQL, MariaDB veya SQLite'a bağlan, sorgula, veriyi düzenle ve şemaları karşılaştır (İngilizce)." />
-  <LinkCard title="Kodlama ajanları için MCP sunucusu" href="guides/ai/mcp-server/" description="Bir ajanın IDE üzerinden yapabildikleri: sembolleri yeniden adlandırmak, hata ayıklamak, SQL çalıştırmak ve Git kullanmak (İngilizce)." />
-  <LinkCard title="İşi panolarda planla" href="guides/planning/boards/" description="Aynı biletler liste, Kanban, Scrum, Gantt veya Eisenhower matrisi olarak (İngilizce)." />
-  <LinkCard title="MCP araçları" href="reference/mcp-tools/" description={`Bir ajanın çağırabildiği ${tools.count || 'tüm'} araç, argümanları ve gerektirdikleri yetkilerle (İngilizce).`} />
-  <LinkCard title="Klavye kısayolları" href="reference/keyboard-shortcuts/" description="Herhangi bir kısayolu adıyla bul, ya da eylemi bulmak için tuşlara bas (İngilizce)." />
-  <LinkCard title="Bir ajanın çağrısı nasıl denetlenir" href="explanation/agent-calls/" description="Yetkiler, dry run'lar, proje güveni ve değiştiren çağrıların günlüğü (İngilizce)." />
-  <LinkCard title="Maliyetler ve karşılaştırma" href="explanation/comparison/" description="Her IDE'nin lisansının ekibine maliyeti, yan yana (İngilizce)." />
-  <LinkCard title="Sorular ve yanıtlar" href="faq/" description="Güvenlik, ajanlar ve modeller, çevrimdışı çalışma, maliyet ve lisans." />
-  <LinkCard title="Ferris IDEA ve diğer IDE'ler" href="explanation/other-ides/" description="IntelliJ IDEA, DataGrip, Visual Studio Code ve Zed'den farkları (İngilizce)." />
-</CardGrid>
+Ferris IDEA bir masaüstü IDE'dir: kurduğun dil sunucuları üzerinden kod analizi, hata ayıklayıcı, Git, veritabanı araçları, bir HTTP istemcisi
+ve terminal. Apache License 2.0 altındadır; fiyatı, hesabı ve lisans denetimi yoktur. Pencere, Apple Silicon'lu macOS'ta doğrulandı; Linux
+paketleri ve bir Windows önizlemesi vardır. Türkçe sayfalar İngilizce belgelerin çevirisidir; farklılık olduğunda İngilizce metin geçerlidir,
+çevrilmemiş sayfalar İngilizce görünür.
+
+## Bir şeye bak
+
+- [Klavye kısayolları](/tr/reference/keyboard-shortcuts/) (İngilizce): birini adıyla bul ya da eylemi bulmak için tuşlara bas.
+- [MCP araçları](/tr/reference/mcp-tools/) (İngilizce): bir ajanın çağırabildiği {tools.count || ''} işlemin tümü, gerektirdikleri yetkilerle.
+- [Komut satırı](/tr/reference/cli/) (İngilizce): programın her komutu.
+- [Başka bir IDE'den geliyorsan](/tr/guides/settings/import-from-other-ides/) ve [Ferris IDEA'nın farkı](/tr/explanation/other-ides/) (İngilizce).
+- Güncel sürümdeki [yenilikler](/tr/whats-new/) (İngilizce).

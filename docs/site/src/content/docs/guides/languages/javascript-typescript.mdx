@@ -30,12 +30,12 @@ Extract Interface, Extract Superclass and Pull Members Up are <Status is="experi
   <Command
     macos="npm install -g typescript-language-server typescript@5"
     linux="npm install -g typescript-language-server typescript@5"
-    note="The install command Ferris IDEA names in language_servers, version 1.6.0."
+    note="The install command Ferris IDEA names in language_servers, version 1.16.0."
   />
 
   The TypeScript installed beside the server is used when the project has none of its own, so a
   project does not need `node_modules/typescript` for code insight. In a project you have not
-  trusted, the project's own TypeScript is never loaded.
+  trusted, the project's own TypeScript is never loaded and no type packages are downloaded.
 
 - **Framework servers**, when you use them:
 
@@ -44,6 +44,10 @@ Extract Interface, Extract Superclass and Pull Members Up are <Status is="experi
   | Vue | vue-language-server | `npm install -g @vue/language-server@2 typescript` |
   | Svelte | svelteserver | `npm install -g svelte-language-server` |
   | Angular templates | ngserver, only when `angular.json` exists | `npm install -g @angular/language-server` |
+
+  These three load code from the project, so they start only in a project you trust. The same holds
+  for scripts, tests, Prettier, ESLint and debugging. To trust a project, click **Trust Project…**
+  in the banner above the editor, or choose **File › Trust Project…**.
 
 - **js-debug** for debugging: unpack the `js-debug-dap` release of the vscode-js-debug project so
   that `~/.local/opt/js-debug-<version>/js-debug/src/dapDebugServer.js` exists (the newest such
@@ -62,7 +66,7 @@ Ferris IDEA takes the package manager from the `packageManager` field, else from
 
 1. Open the project. The run list shows **npm run *name*** for every script under
    "Detected from build files", plus **vitest** or **jest** when the project depends on them.
-2. **Run › Run Current File** (<kbd>⌃</kbd><kbd>⇧</kbd><kbd>R</kbd>) on a `.js`, `.mjs`, `.cjs`,
+2. **Run › Run Current File** (<kbd>⌃</kbd><kbd>⇧</kbd><kbd>R</kbd>, <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>F10</kbd>) on a `.js`, `.mjs`, `.cjs`,
    `.ts`, `.mts` or `.cts` file runs `node <file>`. TypeScript files run through Node's own type
    stripping, which needs Node 22.18 or later; `.tsx` and `.d.ts` files are not run, and
    TypeScript that needs a transform (enums, namespaces) fails in Node.
@@ -78,8 +82,8 @@ Mocha and Node's own test runner are not read into the tree.
 
 ## Debug
 
-1. Set a breakpoint (<kbd>⌘</kbd><kbd>F8</kbd>) in a `.js` or `.ts` file.
-2. **Run › Debug Current File** (<kbd>⌃</kbd><kbd>⇧</kbd><kbd>D</kbd>), or debug a script
+1. Set a breakpoint (<kbd>⌘</kbd><kbd>F8</kbd>, <kbd>Ctrl</kbd><kbd>F8</kbd>) in a `.js` or `.ts` file.
+2. **Run › Debug Current File** (<kbd>⌃</kbd><kbd>⇧</kbd><kbd>D</kbd> on macOS; no key on Linux and Windows), or debug a script
    configuration: npm, pnpm, Yarn and Bun scripts, `npm start` and `npm test` run under js-debug,
    which follows the child processes they start. A Jest ▶ offers **Debug** too; Jest is then run
    with `--runInBand`.
@@ -88,19 +92,19 @@ Mocha and Node's own test runner are not read into the tree.
 
 ## Format, lint and organize imports
 
-- **Reformat Code** (<kbd>⌥</kbd><kbd>⌘</kbd><kbd>L</kbd>) uses the project's Prettier for the
+- **Reformat Code** (<kbd>⌥</kbd><kbd>⌘</kbd><kbd>L</kbd>, <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>L</kbd>) uses the project's Prettier for the
   whole file in a trusted project, otherwise the language server. Without Prettier, the server
   keeps one-line blocks as they are.
-- **Code › Reformat with Prettier** (<kbd>⌥</kbd><kbd>⇧</kbd><kbd>⌘</kbd><kbd>P</kbd>) also covers
+- **Code › Reformat with Prettier** (<kbd>⌥</kbd><kbd>⇧</kbd><kbd>⌘</kbd><kbd>P</kbd>, <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>Shift</kbd><kbd>P</kbd>) also covers
   CSS, SCSS, Less, JSON, Markdown, YAML, HTML and GraphQL.
 - **Code › Fix ESLint Problems** applies ESLint's fixes. ESLint runs only when the project has a
   configuration (`eslint.config.*`, `.eslintrc*` or `eslintConfig` in `package.json`).
-- **Code › Optimize Imports** (<kbd>⌃</kbd><kbd>⌥</kbd><kbd>O</kbd>) uses the server's own
+- **Code › Optimize Imports** (<kbd>⌃</kbd><kbd>⌥</kbd><kbd>O</kbd>, <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>O</kbd>) uses the server's own
   "remove unused" and "sort imports", never ESLint or Prettier.
 
 ## Refactor
 
-Rename, Introduce Field and the server's extract actions come from the language server. Ferris
+Rename, **Extract Field…** and the server's extract actions come from the language server. Ferris
 IDEA adds Extract Interface, Extract Superclass and Pull Members Up for TypeScript classes, worked
 out from the syntax tree, and its own Extract Variable where the server offers none (TypeScript 7).
 
@@ -112,8 +116,8 @@ out from the syntax tree, and its own Extract Variable where the server offers n
   or the project is not trusted; run the package manager's install and trust the project.
 - **A TypeScript file does not run**: the Node version is older than 22.18, or the file needs a
   transform. Use a script with your loader instead.
-- **Vue files have no insight**: install the server with the command above
-  (`@vue/language-server@2`).
+- **Vue, Svelte or Angular files have no insight**: install the server with the command above (for
+  Vue, `@vue/language-server@2`), and trust the project; in safe mode these servers do not start.
 
 ## Shortcuts
 

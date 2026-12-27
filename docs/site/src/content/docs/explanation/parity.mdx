@@ -1,0 +1,65 @@
+---
+title: Parity with IntelliJ IDEA
+seoTitle: Which IntelliJ IDEA areas Ferris IDEA covers
+description: Which of 57 feature areas of IntelliJ IDEA Ultimate were compared side by side with Ferris IDEA, how the score is built, and what it does not say.
+sidebar:
+  order: 7
+---
+import Status from '../../../components/Status.astro';
+
+Ferris IDEA aims at the functional scope of IntelliJ IDEA Ultimate. To know how far it has come, the
+project keeps a checklist of 57 feature areas. This page shows its result, and what Ferris IDEA adds.
+
+## What was compared
+
+An area counts as compared only after Ferris IDEA was operated beside IntelliJ IDEA and the
+differences were written down.
+
+| Part of the IDE | Compared side by side | Still open |
+|---|---|---|
+| Projects, settings, editor, search, tabs, local history | 14 of 15 | IntelliJ IDEA's compatible keymap |
+| Code insight, inspections, quick fixes, navigation, languages and frameworks | 11 of 11 | |
+| Database tools: SQL console, data editing, ER diagrams, schema comparison, query plan | 11 of 11 | |
+| Debugger, refactoring, Git, terminal, run and test, HTTP client, plugins, AI | 14 of 17 | AI assistance; profiler, containers and remote; working together |
+| Themes, icons, window layout | 3 of 3 | |
+| **All areas** | **53 of 57** | all four can be used, but were not compared |
+
+## The score
+
+The feature-presence score is **98.5 %**, computed from the checklist of v1.16.0.
+
+- Each area has a weight from 1 to 5: how much a daily user would miss it.
+- Each area has a stage from 0 to 4: 0 % for nothing, then 10 %, 30 % and 70 %, and 100 % once it was
+  compared and its differences recorded.
+- The score is the weighted sum. The 53 compared areas hold 94.9 % of the weight.
+
+**What it does not say.** The project measures itself; weights and stages are its own judgment. The
+score says whether a feature exists and can be used. It does not measure depth, speed or polish. One
+area can stand for a lot, such as all of Java and Kotlin. "Compared" does not mean "the same": the
+recorded differences remain, for example settings pages that are missing. Features added since v1.6
+are not part of the comparison.
+
+Every area with its weight, stage and differences is in
+[PARITY.md](https://github.com/DamienDrash/ferris-idea/blob/main/docs/research/PARITY.md) (in German).
+What is missing for your platform: [Status and known limits](/start/status-and-limits/).
+
+## What Ferris IDEA adds
+
+| Addition | What it gives you | Status |
+|---|---|---|
+| **The IDE as tools for any agent** | code insight, debugger, databases, Git, containers and the window itself over MCP; also without a window, over standard input and output or as a container | <Status is="experimental" /> |
+| **Rights an agent cannot give itself** | 21 rights per workspace and 4 per database connection, all outside the project; each changing call leaves a line in a local log | <Status is="experimental" /> |
+| **Agents in the window** | Claude Code and agents over ACP in a sandbox and a Git worktree of their own, with a review per change, budgets and schedules; not on Windows | <Status is="experimental" /> |
+| **Planning beside the code** | tickets as text files with ten views, among them Kanban, Scrum, Gantt, Eisenhower and To do; sync with GitHub, GitLab, Jira and Linear | <Status is="experimental" /> |
+| **Project cockpit** | flow, agents, costs and pull requests on one page, with thresholds | <Status is="experimental" /> |
+| **Every capability as a command** | `ferris-idea <domain> <verb>` with JSON output, stable ids and a Rust SDK | <Status is="experimental" /> |
+| **Git actions you can take back** | reset, merge, rebase, stash and pull undone and redone, stashes and local changes included; with the tool [`git_undo`](/guides/vcs/undo-git-actions/), not with a command of the window | <Status is="experimental" /> |
+| **No strings** | Apache-2.0, no account, no trial, no license check | <Status is="works" /> |
+
+This table names what the project built beyond its checklist. It does not claim that IntelliJ IDEA has
+nothing similar.
+
+## Next
+
+- [Ferris IDEA and other IDEs](/explanation/other-ides/)
+- [Coming from another IDE](/guides/settings/import-from-other-ides/)

@@ -1,0 +1,172 @@
+---
+title: Back up and upgrade
+seoTitle: Back up, restore and upgrade the server
+description: Save the server's data and its key together, restore them, replace the program with a new version, and read its logs and audit log to see that it works.
+sidebar:
+  order: 4
+---
+import { Steps } from '@astrojs/starlight/components';
+import Status from '../../../../components/Status.astro';
+
+A usable backup of the server has four parts that belong together. This page shows how to save and restore them,
+how to change to a new version, and where to look when you want to know whether the server works. Self-hosting is
+<Status is="in-progress" />: try a restore before you rely on it.
+
+## Before you start
+
+You need a [server that runs as a service](/guides/self-hosting/install-the-server/), its shell function `fis`, and a
+place for backups that only you can read.
+
+## Keep a copy of the key
+
+The file in `/etc/credstore.encrypted` opens only on this machine. For another machine you need the key itself. This
+shows it on your screen, so nobody else should see that:
+
+```sh
+sudo systemd-creds decrypt --name=ferris-idea-identity-kek-1 \
+  /etc/credstore.encrypted/ferris-idea-identity-kek-1 - | base64
+```
+
+Put the line into your password manager, not beside the backup: with both, anybody reads the list of people, the audit
+log and the rooms.
+
+## Back up
+
+<Steps>
+
+1. Tell the people, then stop the service. Running workspaces end with it.
+
+   ```sh
+   sudo systemctl stop ferris-idea
+   ```
+
+2. Save the three folders in one archive:
+
+   ```sh
+   sudo sh -c 'umask 077; tar czf /root/ferris-idea-$(date +%F).tar.gz \
+     /etc/ferris-idea /var/lib/ferris-idea /var/lib/ferris-idea-keys'
+   ```
+
+   | Folder | Holds |
+   |---|---|
+   | `/etc/ferris-idea` | configuration, certificate and its key, other secrets |
+   | `/var/lib/ferris-idea` | projects, people, rooms, audit log, use of workspaces |
+   | `/var/lib/ferris-idea-keys` | what the server remembers of its newest state |
+
+3. Start the service again, and move the archive to another machine. The projects in it are readable, so encrypt it or
+   keep it where only you have access.
+
+   ```sh
+   sudo systemctl start ferris-idea
+   ```
+
+</Steps>
+
+**An export is not a backup.** `ferris-idea-serve export` writes everything the server holds into one archive, but leaves out keys
+and secrets, and there is no command to import it. Use it to hand out or keep the data. It holds the rooms in
+readable form.
+
+```sh
+fis export --config /etc/ferris-idea/selfhost.toml --out /var/lib/ferris-idea-keys/export.tar
+```
+
+## Restore
+
+<Steps>
+
+1. Install the **same version** of the program that wrote the backup, the account `ferris-idea` and the service file.
+
+2. On a new machine, encrypt the key for it. Paste the line from your password manager, then press
+   <kbd>Enter</kbd> and <kbd>Ctrl</kbd><kbd>D</kbd>.
+
+   ```sh
+   sudo install -d -m 700 /etc/credstore.encrypted
+   base64 -d | sudo systemd-creds encrypt --name=ferris-idea-identity-kek-1 - \
+     /etc/credstore.encrypted/ferris-idea-identity-kek-1
+   ```
+
+3. With the service stopped, move the existing three folders aside and unpack the archive:
+
+   ```sh
+   sudo tar xzpf ferris-idea-<date>.tar.gz -C /
+   sudo chown -R ferris-idea:ferris-idea /etc/ferris-idea /var/lib/ferris-idea /var/lib/ferris-idea-keys
+   ```
+
+4. Start the service, then check people and audit log. The first command lists your people, the second prints a number
+   and a hash.
+
+   ```sh
+   sudo systemctl start ferris-idea
+   fis serve --state-dir /var/lib/ferris-idea --people
+   fis serve --state-dir /var/lib/ferris-idea --audit-head
+   ```
+
+</Steps>
+
+**Always restore all parts of the same backup.** With an older data folder alone the server still starts, but refuses the
+list of people, and nobody can sign in with a passkey. Never run two servers from copies of one data folder.
+
+## Upgrade
+
+<Steps>
+
+1. Read *Changed* and *Security* in the [release notes](https://github.com/DamienDrash/ferris-idea/releases), and run
+   `ferris-idea-serve --deprecations`, which lists announced removals.
+
+2. [Download and check](/guides/self-hosting/install-the-server/#download-and-check-the-archive) the new archive.
+
+3. Make a backup as above, and leave the service stopped.
+
+4. Install the new program. If you use workspaces, also
+   [build the gateway image](/guides/self-hosting/workspaces/#switch-workspaces-on) from it and enter its new digest.
+
+   ```sh
+   sudo install -m 755 bin/ferris-idea-serve /usr/local/bin/
+   sudo systemctl start ferris-idea
+   journalctl -u ferris-idea -n 50
+   ```
+
+5. Look for the line `listening on`, sign in and open a project.
+
+</Steps>
+
+After any restart everybody signs in again, the owner's secret is a new one, Runners need their role again, and workspaces have to be
+started again. To go back, restore the backup with the old program; work done since is lost.
+
+**Which versions fit together?** Browsers always get their page from the server, so they need no update. The
+desktop window does not connect to this server. For its own backend on a host, see
+[Work on a remote host over SSH](/guides/remote/ssh/#when-it-does-not-work).
+
+## Look after the server
+
+- **Does it run?** There is no health address. Ask systemd, and fetch the sign-in page. The second command prints `200`; it needs
+  a `curl` with OpenSSL 3.5 or later.
+
+  ```sh
+  systemctl is-active ferris-idea
+  curl -sS -o /dev/null -w '%{http_code}\n' https://ide.example.org/
+  ```
+
+- **The log** is in the journal: `journalctl -u ferris-idea`. It holds no secrets of the server.
+- **The audit log** records sign-ins, changes of people and what they change or run, never contents. `--audit-head` checks all of it.
+  Note its number and hash somewhere else from time to time, so that you can show later that the log was not cut.
+  Records are kept for 365 days.
+- **The certificate** is read at the start. Restart the service after a renewal.
+- **The key** is due for replacement after 90 days, which the log says. Create `ferris-idea-identity-kek-2` like the first one, add a second
+  `LoadCredentialEncrypted=` line to the service and to `fis`, and restart. Keep the old key as long as you
+  keep backups made with it.
+- **If a key may have leaked,** replace it in the same way, then run `fis serve --state-dir /var/lib/ferris-idea --rekey`.
+
+## If it does not work
+
+| What you see | What to do |
+|---|---|
+| `is older than its key; restored from a backup?` | Restore the data folder and `/var/lib/ferris-idea-keys` from the same backup. |
+| `this is another key store than the one it was sealed with` | The key is not the one of this data. Take it from your password manager. |
+| `the audit log is changed` | Somebody or something changed the log. Keep a copy of the data folder before you go on. |
+| status 2 or 78 in `systemctl status` | The start was refused, and systemd does not try again. The log names each reason. |
+
+## Next
+
+- [Install the server](/guides/self-hosting/install-the-server/)
+- [How remote connections are protected](/guides/remote/security/)

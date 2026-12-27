@@ -81,10 +81,17 @@
 	--sl-color-orange-high: var(--fi-light-warning-light);
 	--sl-color-red-high: var(--fi-light-error-light);
 	--sl-color-blue-high: var(--fi-light-accent-primary-light);
+	--sl-color-purple-high: #6d4a72;
+	/* The backgrounds of notes, tips and cautions: pale here, so that their dark text can be read. */
+	--sl-color-green-low: #dce8d3;
+	--sl-color-orange-low: #f4e8cb;
+	--sl-color-red-low: #f3dadd;
+	--sl-color-blue-low: #e0e9f1;
+	--sl-color-purple-low: #e8deea;
 
 	--sl-color-bg-nav: var(--fi-light-background-light);
 	--sl-color-bg-sidebar: var(--fi-light-background-light);
-	--sl-color-bg-inline-code: #e1e6ee;
+	--sl-color-bg-inline-code: #e6eaf1;
 	--sl-color-hairline-light: var(--fi-light-border-default-light);
 	--sl-color-hairline: #dde2ea;
 
@@ -107,6 +114,19 @@ h1#_top {
 }
 .hero h1 {
 	letter-spacing: -0.02em;
+}
+/* The home page has the menu beside it: a low head, so the ways in are on the first screen. */
+@media (min-width: 50rem) {
+	[data-has-sidebar] .hero {
+		grid-template-columns: 100%;
+		padding-block: 1.5rem 0.5rem;
+	}
+	[data-has-sidebar] .hero h1 {
+		font-size: var(--sl-text-4xl);
+	}
+	[data-has-sidebar] .hero .copy > * {
+		max-width: none;
+	}
 }
 
 /* One focus style everywhere: a visible ring in the accent colour. */

@@ -3,7 +3,7 @@ title: Open your first project
 seoTitle: Open and trust your first project
 description: Open a folder, trust it or keep it in safe mode, see the modules Ferris IDEA reads from your build files, and find recent projects again.
 sidebar:
-  order: 2
+  order: 3
 ---
 import ShortcutFinder from '../../../components/ShortcutFinder.astro';
 import ToolExplorer from '../../../components/ToolExplorer.astro';
@@ -13,7 +13,8 @@ import Screenshot from '../../../components/Screenshot.astro';
 import safeShot from '../../../assets/shots/first-project-safe-mode.webp';
 
 A project in Ferris IDEA is a folder. There is no import step and no project file to create: open
-the folder, decide whether Ferris IDEA may run its code, and start working. Opening, trust and
+the folder, decide whether Ferris IDEA may run its code, and start working. For a guided start with a
+small sample, take [Your first ten minutes](/start/first-ten-minutes/) instead. Opening, trust and
 safe mode, recent projects and the Welcome window: <Status is="works" />.
 
 ## Before you start
@@ -39,7 +40,6 @@ Pick one of these ways in.
   <Command
     macos="/Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea ui ~/Projects/demo-shop"
     linux="ferris-idea ui ~/Projects/demo-shop"
-    note="Tested with v1.6.0 on 2026-12-04."
   />
 
   `ferris-idea ui` without a folder opens the current folder. Given a file instead of a folder, it
@@ -66,13 +66,18 @@ programs.
 | **Trust Project** | Trusts this folder. |
 | **Don't Open** (<kbd>Esc</kbd>) | The window does not open. |
 
-In safe mode a banner at the top of the editor says what was found and offers **Trust Project…**.
+In safe mode a banner at the top of the editor says what was found and offers **Trust Project…**. The
+same question is in **File › Trust Project…** and in Find Action (<kbd>⇧</kbd><kbd>⌘</kbd><kbd>A</kbd>,
+<kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>A</kbd>).
 
 <Screenshot src={safeShot} alt="Ferris IDEA window on the project demo-shop with a banner above the editor: Safe mode: this project's run configurations, tests and tasks are off until you trust it, and the button Trust Project…" what="A project opened in safe mode" how="ferris-idea drive screenshot" build="v1.6.0 release build" date="2026-12-04" />
 Until you trust the project, Ferris IDEA starts none of these:
 
-- build scripts and procedural macros (language servers start without them, or not at all where
-  the server would run project code: kotlin-language-server, Metals, SourceKit-LSP and others);
+- language servers that would run code of the project, among them rust-analyzer (Rust), jdtls (Java),
+  basedpyright (Python) and the servers for Kotlin, Scala, Swift, Vue, Svelte and Angular. So there
+  is no completion from them. pyright, gopls and the TypeScript servers start with the project's own
+  tools switched off;
+- build scripts and procedural macros;
 - build-tool sync, such as Maven and Gradle dependency resolution;
 - run configurations, tests, tasks, profiling and debugging;
 - ESLint and Prettier from the project's `node_modules`;
@@ -87,7 +92,7 @@ a project you download cannot trust itself.
 <Command
   macos={'ferris-idea trust status ~/Projects/demo-shop\nferris-idea trust add ~/Projects/demo-shop\nferris-idea trust add ~/Projects --folder\nferris-idea trust list\nferris-idea trust remove ~/Projects/demo-shop'}
   linux={'ferris-idea trust status ~/Projects/demo-shop\nferris-idea trust add ~/Projects/demo-shop\nferris-idea trust add ~/Projects --folder\nferris-idea trust list\nferris-idea trust remove ~/Projects/demo-shop'}
-  note="Tested with v1.6.0 on 2026-12-04."
+  note="Tested with v1.16.0 on macOS, 2026-12-27."
 />
 
 `trust status` answers `safe mode: … is not trusted` with one `found:` line per finding, or
@@ -138,8 +143,10 @@ give the **URL** and the **Location**, and choose **Clone**. The status bar show
 a **Cancel** button; when it is done, the clone opens in a new window and asks the trust question.
 
 - Only `https://…`, `ssh://…` and `user@host:path` addresses are accepted, without a password or
-  token in them. Git takes credentials from your credential helper or SSH agent and never asks.
-- The target folder must not exist yet. A clone that fails or is cancelled leaves no folder.
+  token in them. Git takes credentials from your credential helper or SSH agent, or, after you allow
+  it, from an entry of the Ferris IDEA vault; it never asks for a password itself
+  ([Credentials and SSH](/guides/vcs/remotes/#credentials-and-ssh)).
+- The target folder must not exist yet. A clone that fails or is canceled leaves no folder.
 - An SSH host whose key is not in `known_hosts` fails with a hint to add it; Ferris IDEA does not
   accept unknown host keys for you.
 
@@ -153,7 +160,7 @@ close the last project window. In it:
 
 - **Projects** lists recent projects with their folder and Git branch. Type to filter, <kbd>↑</kbd>
   <kbd>↓</kbd> and <kbd>↩</kbd> to open, <kbd>⌘</kbd><kbd>⌫</kbd> or **Remove from list** to drop a
-  row; the folder itself is not touched. A folder that no longer exists is shown greyed until you
+  row; the folder itself is not touched. A folder that no longer exists is shown grayed until you
   remove it.
 - **Remote Development › SSH** lists your SSH hosts: see [SSH](/guides/remote/ssh/).
 - **Customize** sets the theme, the editor color scheme and font size, compact mode and the keymap
@@ -182,7 +189,7 @@ To move between open project windows:
 - **`… is a file, not a project folder; its project is … — pass that folder`**: `ferris-idea mcp`,
   `call` and `open` take a folder. Pass the folder the message names.
 - **`Safe mode: … is not trusted, so Ferris IDEA runs none of its code …`**: a run, test or build
-  was asked for in an untrusted project. Choose **Trust Project…** in the banner or run
+  was asked for in an untrusted project. Choose **File › Trust Project…** or run
   `ferris-idea trust add <folder>`.
 - **`Safe mode: … is not trusted, so Ferris IDEA only reads its repository …`**: Git could start
   programs the repository names, such as filters and hooks. Trust the project to commit, switch
@@ -204,5 +211,5 @@ of recent projects `recent-projects`. Connect one: [Connect an AI agent](/start/
 
 ## Next
 
-- The parts of the window: [A tour of the window](/start/window-tour/).
+- The parts of the window: [A tour of the interface](/start/window-tour/).
 - Find your way in the code: [Navigate and search](/guides/project/navigate-and-search/).

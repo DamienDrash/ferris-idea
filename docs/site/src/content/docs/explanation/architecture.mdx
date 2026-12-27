@@ -1,11 +1,72 @@
 ---
-title: "How Ferris IDEA is built"
-description: "The parts of Ferris IDEA from the window to the services and the MCP server, for users."
-draft: true
+title: How Ferris IDEA is built
+seoTitle: Architecture of Ferris IDEA for users
+description: The parts of Ferris IDEA from the native window to language servers, databases and the MCP server, and why an agent sees the text you have not saved.
 sidebar:
   order: 1
 ---
+import FlowDiagram from '../../../components/FlowDiagram.astro';
 
-{/* Draft: not published until `draft: true` is removed. Brief: docs/site/CONTRIBUTING-CONTENT.md, section "explanation". */}
+Ferris IDEA is one program written in Rust. The same operations serve the window, the command line and
+AI agents. Knowing the parts helps when something does not start, or when you wonder what an agent
+can see.
 
-This page is being written.
+<FlowDiagram
+  label="From a key press or a tool call to the result"
+  steps={[
+    { title: 'You or an agent', text: 'A key, a menu entry, a command in a terminal, or an MCP tool call names an operation.' },
+    { title: 'Checks', text: 'Safe mode applies to everyone. A call of an agent also needs its right.', no: 'Refused: the project is not trusted, or the right is missing.' },
+    { title: 'Shared core', text: 'Open texts, project model, search index, Git, refactoring and database code.' },
+    { title: 'Programs beside it', text: 'Language servers, debug adapters, Git, formatters and shells run as processes of their own.' },
+    { title: 'Result', text: 'The window redraws; an agent gets structured data.' },
+  ]}
+  caption="An operation is written once and used by the window, the command line and agents."
+/>
+
+## The window
+
+The window draws itself on the graphics card with GPUI, the toolkit of the Zed editor. There is no web
+page inside. So screen readers see only what the window describes to them, which is
+[not everything yet](/start/status-and-limits/#accessibility).
+
+## Open texts are shared
+
+The window keeps every open text in one registry. Language servers and the agent tools read from
+it. An agent that works through your window therefore sees unsaved text, and its changes
+appear in your editor, where you can undo them.
+
+An agent connected to `ferris-idea mcp` without a window works on the files on disk.
+
+## Language support comes from outside
+
+Ferris IDEA colors code with its own syntax trees. Completion, errors and navigation come from language
+servers, and debugging from debug adapters. These are separate programs
+[you install](/guides/languages/overview/). If one stops, the editor goes on without its answers.
+
+SQL is the exception: its completion and inspections are part of Ferris IDEA. The database drivers
+are, too, except Oracle's client library.
+
+## Ways to start it
+
+| Command | What it is |
+|---|---|
+| `ferris-idea ui` | the window |
+| `ferris-idea mcp <folder>` | the tools for an agent, over standard input and output, without a window |
+| `ferris-idea <domain> <verb>` | one operation as a command, for scripts |
+| `ferris-idea serve` | the backend that owns a project on another machine |
+
+`ferris-idea capabilities` lists every operation with its rights and effects.
+
+## Where things are kept
+
+- **In the project:** `.ferris-idea/` with run configurations, database connections without
+  passwords, and code style.
+- **In your settings folder:** preferences, trusted folders, agent rights.
+- **In the system's key store:** passwords and API keys.
+
+## Next
+
+- [How an agent's call is checked](/explanation/agent-calls/)
+- [The remote model](/explanation/remote-model/)
+- [ARCHITECTURE.md](https://github.com/DamienDrash/ferris-idea/blob/main/ARCHITECTURE.md) for contributors:
+  crates, layers and decisions

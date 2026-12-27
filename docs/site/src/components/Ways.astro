@@ -1,0 +1,74 @@
+---
+/**
+ * Ways: the ways into the documentation, one card per goal. The whole card is the link.
+ *
+ *   <Ways items={[{ goal: 'Install it', text: 'macOS, Linux, Windows.', to: 'start/install' }]} />
+ *
+ * `to` is a page's address without slashes at its ends, or a list of them: the first page that is
+ * published is taken, so a card can name a page that is still being written and the page to show
+ * until then. An address with https:// is taken as it is. A card none of whose pages exists is left out.
+ * On a translated page the address stays without the language: the card leads to the page in that
+ * language, and a page without a translation shows its English text there with the translated menu.
+ */
+import { getCollection } from 'astro:content';
+import { withBase } from '../lib/base-links.mjs';
+
+interface Props {
+	items: { goal: string; text: string; to: string | string[] }[];
+}
+const pages = new Set((await getCollection('docs', ({ data }) => !data.draft)).map(({ id }) => id));
+const { locale } = Astro.locals.starlightRoute;
+const cards = Astro.props.items.flatMap(({ goal, text, to }) => {
+	const page = [to].flat().find((target) => target.startsWith('https://') || pages.has(target));
+	return page ? [{ goal, text, href: page.startsWith('https://') ? page : withBase(`/${locale ? `${locale}/` : ''}${page}/`) }] : [];
+});
+---
+
+<ul class="fi-ways">
+	{
+		cards.map(({ goal, text, href }) => (
+			<li>
+				<a href={href}>
+					<strong>{goal}</strong>
+					<span>{text}</span>
+				</a>
+			</li>
+		))
+	}
+</ul>
+
+<style>
+	.fi-ways {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(min(100%, 15.5rem), 1fr));
+		gap: 0.75rem;
+		padding: 0;
+		list-style: none;
+	}
+	.fi-ways li {
+		display: flex;
+		margin: 0;
+	}
+	.fi-ways a {
+		display: flex;
+		flex: 1;
+		flex-direction: column;
+		gap: 0.25rem;
+		padding: 0.85rem 1rem;
+		border: 1px solid var(--fi-border);
+		border-radius: var(--fi-radius);
+		background: var(--fi-surface);
+		text-decoration: none;
+	}
+	.fi-ways a:hover {
+		border-color: var(--fi-accent);
+	}
+	.fi-ways strong {
+		color: var(--sl-color-text-accent);
+	}
+	.fi-ways span {
+		font-size: var(--sl-text-sm);
+		line-height: 1.5;
+		color: var(--fi-text);
+	}
+</style>

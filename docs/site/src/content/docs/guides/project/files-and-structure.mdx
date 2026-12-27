@@ -34,7 +34,7 @@ to the active file in a small popup, for a quick move without the tree.
 
 The context menu of a row has **New** (File, Directory, and typed files such as Python File or
 Java Class), **Cut**, **Copy**, **Paste**, **Copy Path/Reference**, **Rename…**, **Delete…**,
-**Reveal in Finder** (on Linux **Open Containing Folder**), **Open in Terminal**, **Local History**
+**Reveal in Finder** (on Linux and Windows **Open Containing Folder**), **Open in Terminal**, **Local History**
 and **Git**. Several selected rows are handled together. Moving a file with **Refactor › Move…**
 updates its references where the language server can ([Refactor code](/guides/project/edit-and-refactor/#move-copy-and-safe-delete)).
 
@@ -45,8 +45,10 @@ one. A modified file shows ` *` after its name. When two tabs have the same file
 folder is added.
 
 - **Close** with <kbd>⌘</kbd><kbd>W</kbd> (<kbd>Ctrl</kbd><kbd>F4</kbd>). The context menu of a tab
-  closes others, all, those to the left or right, the unmodified ones or all but pinned ones;
-  unsaved changes are asked about once.
+  closes others, all, those to the left or right, the unmodified ones or all but pinned ones.
+- **Unsaved changes:** however you close a modified tab, a question names the file and offers
+  **Save**, **Don't Save** and **Cancel**; for several files at once it is one question with **Save
+  All**.
 - **Reopen** the last closed tab with **Window › Editor Tabs › Reopen Closed Tab**; up to 30 are
   remembered, each at its old place.
 - **Pin** a tab from its context menu: pinned tabs are never closed by the tab limit or by
@@ -57,11 +59,29 @@ folder is added.
   lists the hidden ones. At 30 tabs (the default limit) the oldest unchanged tab closes.
 
 **Settings › Editor › Editor Tabs** sets the placement (top or none), one row, squeezed tabs or
-several rows, a row of their own for pinned tabs, the close button, sorting, a preview tab, and
-the tab limit (1 to 100) with its rule: close unchanged tabs, or close the least used after saving.
+several rows, a row of their own for pinned tabs, the close button, sorting, and the tab limit
+(1 to 100) with its rule: close unchanged tabs, or close the least used after saving. **Preview tab**,
+off by default, shows a file you click once in the Project tree in one tab that the next click
+reuses; a double click or an edit keeps the tab.
 
 The open tabs, pins and split layout are kept per project in `.ferris-idea/editor-tabs.json`,
 which is not committed (Ferris IDEA adds it to `.ferris-idea/.gitignore`).
+
+## Unsaved text after a crash
+
+A file is saved when you save it, or before a run or a commit. If Ferris IDEA stops without closing
+the project, open the project again: a list says how many files had unsaved changes and offers
+
+- **Restore 2 unsaved files**, which opens them with the unsaved text, still unsaved;
+- **Discard the copies**;
+- **Decide later**, which asks again the next time.
+
+Click an entry, or use <kbd>↑</kbd>, <kbd>↓</kbd> and <kbd>↩</kbd>; <kbd>Esc</kbd> decides nothing.
+Text you chose not to save when you closed a tab or the project is not offered again.
+
+If another program changed a file while you were editing it, saving does not overwrite it at once: the
+status bar says so, and saving a second time overwrites. The other version stays in
+[local history](/guides/project/local-history/).
 
 ## Split editors
 

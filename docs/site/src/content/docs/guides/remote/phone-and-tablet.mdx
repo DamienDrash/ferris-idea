@@ -1,0 +1,137 @@
+---
+title: Phone and tablet
+seoTitle: "Ferris IDEA on Android, iPhone and iPad"
+description: Install the Android or iPhone app, pair it with your computer by QR code and six digits, and see what works on the phone and what does not.
+sidebar:
+  order: 8
+---
+import { Steps } from '@astrojs/starlight/components';
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import Status from '../../../../components/Status.astro';
+
+With the app you open a project of your computer on a phone or tablet: read and edit code, start runs and
+tests, commit, use a terminal, and answer an agent. The code runs on your computer. Without a computer the
+app edits projects stored on the phone.
+
+The apps are <Status is="in-progress" />: do not rely on them yet. They were tested on an Android emulator and in the iOS
+simulator. Installing the iPhone file of the release on a real device has not been tried.
+
+## Install the app
+
+| Device | How |
+|---|---|
+| Android 9 or later, arm64 | Download `ferris-idea-1.16.0-android-arm64.apk` from the [release page](https://github.com/DamienDrash/ferris-idea/releases/tag/v1.16.0) and open it. Android asks whether your browser may install apps. It is in no store, and you update it the same way. |
+| iPhone or iPad, iOS 17 or later | `ferris-idea-1.16.0-ios-unsigned.ipa` has no signature, so a device does not install it as it is. You sign it with an Apple account of your own, or build the app with Xcode: [steps and limits](/start/install/#iphone). The app is not offered in France; the same section says why. |
+
+[Check the file](/start/install/#check-what-you-downloaded) before you install it.
+
+## Pair it with your computer
+
+You need the project open in Ferris IDEA on the computer, and both devices in the same network.
+
+<Steps>
+
+1. On the computer, choose **Tools › Remote Access › Pair a Device…**. With the keyboard, find it with
+   <kbd>⇧</kbd><kbd>⌘</kbd><kbd>A</kbd> (<kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>A</kbd>);
+   <kbd>Tab</kbd> moves through the dialog and <kbd>Space</kbd> ticks and presses.
+2. Tick **Reachable from the network**. Without it only this computer can connect.
+3. Tick **Show a QR code instead of the short code** and choose **Start Pairing**. The code is good for
+   5 minutes and for one device.
+4. On the phone, tap **Scan QR code** and allow the camera. Without a camera, leave the QR code off, and type
+   the address and the **Pairing code** the computer shows, and tap **Pair**.
+5. Compare the six digits on both screens. Choose **They match** on both only if they are the same.
+6. Tick what the device may do, and choose **Pair**. It can always read; everything else starts switched
+   off.
+
+</Steps>
+
+The phone opens the project. While the computer lets devices in, its status bar says so.
+
+### Keep the pairing for longer
+
+This way in ends when you close the project's window. The next **Start Pairing** uses another port, so the
+phone's entry under **Paired** no longer reaches the computer, and you pair again. For a lasting address,
+start the way in from a terminal with a fixed port, and pair once:
+
+```sh
+ferris-idea serve ~/Projects/demo-shop --pair --qr --listen 192.168.1.20:47100 --allow-network
+```
+
+Use the network address of your computer. The digits and the rights are then asked in the terminal. Later,
+start the same command again and tap the entry under **Paired**.
+[Pair a host without SSH](/guides/remote/pair-a-host/) explains the command.
+
+### Which rights to give
+
+| Right | The phone can |
+|---|---|
+| `view` | open and read files (always given) |
+| `edit` | edit and save |
+| `run` | start runs, tests and terminals |
+| `debug` | use the debugger |
+| `vcs-write` | commit and change branches |
+| `push` | push |
+| `agents` | see and answer agents |
+| `ports`, `ui` | forward ports; operate the window of the computer. The app needs neither. |
+
+`run` gives the phone a terminal with your account on the computer. Give it only to a device you lock. You change
+or withdraw rights in **Tools › Remote Access › Devices…**, with **Revoke** for a lost phone.
+
+## What works
+
+| | On a project of your computer | On a project on the phone |
+|---|---|---|
+| Edit, with colors and undo | yes | yes |
+| Find and replace in the open file | iPhone and iPad only | yes |
+| Search in all files | yes | yes |
+| Problems of the open file | yes | no |
+| Run, tests, terminal | yes | no: the app runs no code |
+| Debug | Python and native programs | no |
+| Git | status, commit, branches, fetch, pull, push | clone over HTTPS, commit, fetch, pull, push |
+| Agents: read, give a task, approve, stop | yes | no |
+| Local history of a file | no | yes |
+| Markdown preview, SQLite with an SQL console | no | yes |
+
+On a phone the tool windows are at the bottom, on a tablet beside the code. With a hardware keyboard the
+iPhone and iPad app takes the desktop's shortcuts; holding <kbd>⌘</kbd> lists them.
+
+To start without a computer, tap **Clone a repository**, or type a name under **New project** and tap
+**Create**. A Git host may ask for a user name and a token; the token stays in the phone's protected storage and
+goes to that host only.
+
+## What does not work
+
+- No notice reaches you while the app is closed or in the background.
+- No force push, merge, rebase or stash from the phone. A project on the phone cannot switch or create
+  branches.
+- The debugger shows values but does not change or evaluate them.
+- You cannot trust a project from the phone. Do that on the computer.
+- An agent is set up and signed in on the computer, not on the phone.
+
+## If it does not work
+
+- **The phone finds no computer.** Both must be in the same network, and **Reachable from the network** must
+  be ticked. A firewall on the computer can block the connection. A guest network often separates devices.
+- **The pairing ended.** Five minutes were over, or three attempts failed. Close the dialog and start pairing
+  again.
+- **An entry under Paired does not connect.** The computer listens on a new address, or not at all. See
+  [Keep the pairing for longer](#keep-the-pairing-for-longer).
+- **The digits differ.** Choose **They don't match** on the computer and **They differ** on the phone. Pair again
+  in a network you trust.
+- **"The host does not trust this project, so it runs none of its code."** Choose
+  **File › Trust Project…** on the computer.
+- **"The host did not grant this device `run`."** Give the right in **Devices…**.
+- **"This project is served by another machine; pair with that machine."** The window shows a remote project.
+  [Pair with the host](/guides/remote/pair-a-host/) itself.
+
+## For agents
+
+An agent can list paired devices, take rights away and switch the access off. It can neither pair a device
+nor widen a right.
+
+<ToolExplorer names={['device_list', 'device_restrict', 'device_revoke', 'remote_access_status', 'remote_access_off']} />
+
+## Next
+
+- [How remote connections are protected](/guides/remote/security/)
+- [Privacy policy of the iPhone app](/explanation/privacy/)

@@ -14,8 +14,8 @@ only with the permissions you grant it for each connection. Nothing is granted b
 included, and nothing in the project can grant it. Per-connection permissions for agents:
 <Status is="works" />.
 
-How to connect an agent at all is in [Get started](/start/install/) and
-[How an agent's call is checked](/explanation/agent-calls/); this page is about databases.
+First [connect the agent](/start/connect-an-agent/). Its rights in the project are a separate matter:
+[Grant rights to an agent](/guides/ai/rights/). This page is about databases.
 
 ## The four permissions
 
@@ -72,7 +72,7 @@ at later.
 
 The grant file is read on every call. An unknown permission name makes the whole file grant
 nothing, a grant file inside a project is ignored, and no MCP tool writes it. To take a grant back,
-delete its entry; there is no dialog for it yet.
+delete its entry; there is no dialog for it.
 
 ## Set a ceiling in the project
 
@@ -98,7 +98,7 @@ to nothing until the call says `apply: true`: the answer lists each statement wi
 the permission it needs and what it changes, and `applied: false`.
 
 The same rule holds for `edit_table_data`, `copy_table`, `rename_sql_object`,
-`change_column_type` and `run_store_command`. `explain_sql` runs the statement only with
+`change_column_type`, `run_store_command` and `change_store_value`. `explain_sql` runs the statement only with
 `analyze: true`, and then needs the statement's own permission. An `UPDATE` or `DELETE` without
 `WHERE` is refused unless the call also says `confirm_unsafe`.
 

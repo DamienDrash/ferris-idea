@@ -5,7 +5,7 @@
                                                Cargo.toml and Cargo.lock, the lock file of the
                                                page in the browser, server.json (version,
                                                bundle URL and SHA-256 of scripts/mcpb/build.py)
-                                               and the README's tool counts with their version
+                                               and the README's tool count with its version
     python3 -I scripts/version.py check        fails when one of them is behind (check-docs.sh)
     python3 -I scripts/version.py count        prints the tool count and the count per domain
     python3 -I scripts/version.py selftest     checks the claim patterns on made-up texts
@@ -21,8 +21,9 @@ crates/mcp/src/tool_list.rs keeps that equal to the served list), the domain of 
 - rounded claims ("more than 400 …", "400+ …") in the README, llms-install.md, server.json, the
   bundle manifest (scripts/mcpb/build.py) and docs/COMPARISON.md: the count rounded down to a hundred, so they change only
   every hundred tools and no pull request that adds a tool has to touch them;
-- the README's exact counts ("439 MCP tools", the table "Tools by area"): counted with the current
-  version, as `set` writes them at the cut. Between two cuts they describe that version.
+- the README's exact count ("439 MCP tools. Counted with v1.6.0 on 2026-12-04."): counted with the
+  current version, as `set` writes it at the cut. Between two cuts it describes that version. The
+  count per area is on the website, from the program itself (docs/site/scripts/gen/program.mjs).
 
 Python standard library only.
 """
@@ -49,7 +50,6 @@ ROUNDED = re.compile(
     r'|\b(\d+)\+(?=\s+(?:IDE\s+operations|(?:MCP\s+)?tools))')
 EXACT = re.compile(r'\b(\d+) MCP tools\b')
 COUNTED = re.compile(r'Counted with v(\d+\.\d+\.\d+) on (\d{4}-\d{2}-\d{2})\.')
-DOMAIN_ROW = re.compile(r'^(\| `([a-z]+)` \|[^\n]*\| )(\d+)( \|)$', re.M)
 ROUNDED_FILES = ['README.md', 'llms-install.md', 'server.json', 'scripts/mcpb/build.py',
                  'docs/COMPARISON.md']
 SERVER = 'io.github.DamienDrash/ferris-idea'
@@ -126,7 +126,7 @@ def bundle_sha(version):
 
 def problems(version=None):
     version = version or cargo_version()
-    total, domains = count()
+    total, _ = count()
     errors = []
     server = json.loads(read('server.json'))
     if server.get('version') != version:
@@ -147,21 +147,16 @@ def problems(version=None):
     readme = read('README.md')
     counted = COUNTED.search(readme)
     if not counted:
-        errors.append('README.md: "Counted with vX.Y.Z on YYYY-MM-DD." missing under "Tools by area"')
+        errors.append('README.md: "Counted with vX.Y.Z on YYYY-MM-DD." missing after the number of MCP tools')
     elif counted.group(1) != version:
-        errors.append(f'README.md: the tool counts are of v{counted.group(1)}, the version is '
+        errors.append(f'README.md: the tool count is of v{counted.group(1)}, the version is '
                       f'{version} (scripts/version.py set {version})')
     return errors
 
 
-def write_readme(text, version, total, domains, today):
+def write_readme(text, version, total, today):
     text = EXACT.sub(f'{total} MCP tools', text)
-    text = COUNTED.sub(f'Counted with v{version} on {today}.', text)
-
-    def row(m):
-        return f'{m.group(1)}{domains.get(m.group(2), m.group(3))}{m.group(4)}' \
-            if m.group(2) in domains else m.group(0)
-    return DOMAIN_ROW.sub(row, text)
+    return COUNTED.sub(f'Counted with v{version} on {today}.', text)
 
 
 def set_version(version):
@@ -181,8 +176,8 @@ def set_version(version):
         'transport': {'type': 'stdio'},
     }]
     (ROOT / 'server.json').write_text(json.dumps(server, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
-    total, domains = count()
-    readme = write_readme(read('README.md'), version, total, domains, datetime.date.today().isoformat())
+    total, _ = count()
+    readme = write_readme(read('README.md'), version, total, datetime.date.today().isoformat())
     (ROOT / 'README.md').write_text(readme, encoding='utf-8')
     errors = problems(version)
     for e in errors:
@@ -197,11 +192,9 @@ def selftest():
             'more than 400 of its operations; 143 tools have a `dry_run`; more than 2 rights')
     assert claims(text) == [(1, 300), (2, 400), (3, 400)], claims(text)
     assert rounded(439) == 400 and rounded(400) == 400 and rounded(99) == 0
-    readme = ('over 433 MCP tools\n| `git` | Git | 28 |\n| `ui` | the window | 112 |\n'
-              'Counted with v1.5.1 on 2026-12-01. A\n| `nope` | x | 3 |\n')
-    out = write_readme(readme, '1.6.0', 439, {'git': 30, 'ui': 117}, '2026-12-04')
-    assert out == ('over 439 MCP tools\n| `git` | Git | 30 |\n| `ui` | the window | 117 |\n'
-                   'Counted with v1.6.0 on 2026-12-04. A\n| `nope` | x | 3 |\n'), out
+    readme = 'over 433 MCP tools. Counted with v1.5.1 on 2026-12-01. A count\n'
+    out = write_readme(readme, '1.6.0', 439, '2026-12-04')
+    assert out == 'over 439 MCP tools. Counted with v1.6.0 on 2026-12-04. A count\n', out
     with tempfile.TemporaryDirectory() as d:
         src = pathlib.Path(d)
         (src / 'a.rs').write_text('    #[tool(description = "x")]\n    async fn one() {}\n'

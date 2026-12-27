@@ -5,6 +5,8 @@ description: Run SQL in a console bound to a connection, read the results page b
 sidebar:
   order: 2
 ---
+import Screenshot from '../../../../components/Screenshot.astro';
+import databaseShot from '../../../../../../images/database.webp';
 import ShortcutFinder from '../../../../components/ShortcutFinder.astro';
 import ToolExplorer from '../../../../components/ToolExplorer.astro';
 import Status from '../../../../components/Status.astro';
@@ -13,9 +15,12 @@ A query console is a SQL file bound to one connection. You run a statement or th
 the results open in the Services tool window, and rows of a single table can be edited there and
 written back in one transaction. Console, result grid and data editing: <Status is="works" />.
 
+<Screenshot src={databaseShot} alt="Ferris IDEA window with a SQL file that joins customers and orders, the result grid below it with five rows of customer, city, orders and spent, and the Database tool window on the right with a SQLite schema tree: four tables, the columns, keys and indexes of orders, and one view" what="A query and its result on a made-up SQLite database" how="drawn off-screen" build="debug build of the v1.16.0 source" date="2026-12-27" />
+
 ## Before you start
 
-A saved connection: [Connect to a database](/guides/databases/connect/).
+A saved connection: [Connect to a database](/guides/databases/connect/). Without one, New Console
+opens the connection dialog first.
 
 ## Open a console
 
@@ -44,7 +49,7 @@ in `.ferris-idea/sql-files.toml`. **Tools › Database › Choose Data Source** 
   `CREATE PROCEDURE` body, the whole `CREATE` is offered, not the inner statement.
 - The script is split by the dialect's own rules: `DELIMITER` in MySQL and MariaDB, dollar quotes
   and `E''` strings in PostgreSQL, `BEGIN … END` bodies, `GO` batches in SQL Server.
-- After each statement a grey note at its last line says how it went: "12 ms · 3 rows",
+- After each statement a gray note at its last line says how it went: "12 ms · 3 rows",
   "1 row affected", or "failed" in red.
 
 A failed statement stops the run. The **Output** tab lists the error with its SQLSTATE and, where
@@ -62,7 +67,7 @@ ask again for shop in this session** (with your connection's name) and **Cancel*
 
 Click **■** (Cancel Running Statement). PostgreSQL gets a cancel request, MySQL and MariaDB a
 `KILL QUERY` on a second connection, SQLite an interrupt. SQL Server, Oracle and DuckDB cannot be
-cancelled yet; the button stays grey for them.
+canceled yet; the button stays gray for them.
 
 ## Control transactions
 
@@ -95,7 +100,8 @@ script with three `SELECT`s gives Result 1 to Result 3.
   wide rows. **Record** (<kbd>⇧</kbd><kbd>↩</kbd>) opens a side panel with the current row, the
   full value of a cell and a summary.
 - **Keep a result.** A new run replaces the unpinned result tabs of the statements it runs. Pin a
-  tab with **📌** (<kbd>⌥</kbd><kbd>⇧</kbd><kbd>P</kbd>) to keep it.
+  tab with **📌** (<kbd>⌥</kbd><kbd>⇧</kbd><kbd>P</kbd>, <kbd>Alt</kbd><kbd>Shift</kbd><kbd>P</kbd>)
+  to keep it.
 
 `NULL` shows as a dimmed `<null>`. Numbers are right-aligned. Columns size themselves up to
 320 pixels; drag a header edge to change one, double-click it to fit.
@@ -107,18 +113,25 @@ A result can be edited when it comes from a plain `SELECT` on one table (no join
 `NOT NULL` columns, and every key column is in the result. Computed columns stay read-only.
 
 1. Double-click a cell, or press <kbd>↩</kbd> or <kbd>F2</kbd>. Type the new value and press
-   <kbd>↩</kbd>. <kbd>Delete</kbd> sets the cell to `NULL`. Changed cells are highlighted.
-2. Add a row with **+ Row** (<kbd>⌘</kbd><kbd>N</kbd>). Columns you leave empty show `<default>`
-   and are left out of the `INSERT`.
+   <kbd>↩</kbd>. Typing on a selected cell replaces its value at once. <kbd>Esc</kbd> drops what
+   you typed; clicking another cell keeps it. <kbd>Delete</kbd> sets the cell to `NULL`. Changed
+   cells are highlighted.
+2. Add a row with **+ Row** (<kbd>⌘</kbd><kbd>N</kbd>, <kbd>Ctrl</kbd><kbd>N</kbd>). Columns you
+   leave empty show `<default>` and are left out of the `INSERT`.
 3. Mark a row for deletion with **− Row** (<kbd>⌘</kbd><kbd>⌫</kbd>, <kbd>Ctrl</kbd><kbd>Delete</kbd>);
    it is struck through until you submit.
-4. Click **Preview** (<kbd>⌥</kbd><kbd>⇧</kbd><kbd>⌘</kbd><kbd>↩</kbd>) to read the statements
-   that will run.
-5. Click **Submit (n)** (<kbd>⌘</kbd><kbd>↩</kbd>). All changes run in one transaction (deletes,
-   then updates, then inserts) and the query runs again. Sort, filter, page and view stay as they
-   were.
+4. Click **Preview** (<kbd>⌥</kbd><kbd>⇧</kbd><kbd>⌘</kbd><kbd>↩</kbd>,
+   <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>Shift</kbd><kbd>Enter</kbd>) to read the statements that will
+   run.
+5. Click **Submit (n)** (<kbd>⌘</kbd><kbd>↩</kbd>, <kbd>Ctrl</kbd><kbd>Enter</kbd>). All changes run
+   in one transaction (deletes, then updates, then inserts) and the query runs again. Sort, filter,
+   page and view stay as they were.
 
-**Revert** (<kbd>⌥</kbd><kbd>⌘</kbd><kbd>Z</kbd>) drops every pending change.
+**Revert** (<kbd>⌥</kbd><kbd>⌘</kbd><kbd>Z</kbd>, <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>Z</kbd>) drops
+every pending change.
+
+MongoDB and Redis values are changed one at a time:
+[Change a value](/guides/databases/systems/#change-a-value).
 
 Each `UPDATE` and `DELETE` matches the key and the values as they were loaded. If someone changed
 the row in the meantime, so that a change hits anything other than exactly one row, the whole batch
@@ -145,9 +158,9 @@ Data**). The table opens in a Services tab of its own, read from the server page
   with **Edit Data**.
 - **Submit says a row was changed by someone else:** reload (run the query again), then edit
   again.
-- **■ stays grey:** the system cannot be cancelled yet (SQL Server, Oracle, DuckDB). Set a **Query
+- **■ stays gray:** the system cannot be canceled yet (SQL Server, Oracle, DuckDB). Set a **Query
   timeout** on PostgreSQL, MySQL or MariaDB connections instead.
-- **Nothing happens on <kbd>⌘</kbd><kbd>↩</kbd> in a new `.sql` file:** the data source popup is
+- **Nothing happens on <kbd>⌘</kbd><kbd>↩</kbd> (<kbd>Ctrl</kbd><kbd>Enter</kbd>) in a new `.sql` file:** the data source popup is
   open and waits for a connection.
 
 ## Keys

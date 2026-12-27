@@ -5,7 +5,7 @@ Ferris IDEA is an open-source (Apache-2.0), Rust-native IDE for code and databas
 IDE's operations as typed tools over stdio (rename a symbol, set a breakpoint, run SQL, Git,
 tests). Every tool that changes something checks a right the user grants; reading the project's
 files and previews need none. Stage: 1.0 for two workflows; details in the
-[README](README.md#development-status).
+[Status and known limits](https://damiendrash.github.io/ferris-idea/start/status-and-limits/).
 
 ## 1. Get the program
 
@@ -24,16 +24,24 @@ has an AppImage, a Debian package and a portable archive (unsigned; check them a
 and with `gh attestation verify <file> --repo DamienDrash/ferris-idea`). The window is verified on
 macOS only.
 
-**Other systems:** there is no download yet. Build from source as the README says under
-[Build from Source](README.md#build-from-source) (`cargo build --release -p ferris-idea`); the
-program is then `target/release/ferris-idea` in the checkout. Other package managers (winget,
-Scoop and others) are planned, not available yet: [Install](README.md#install).
+**Windows 11 (x64):** the [latest release](https://github.com/DamienDrash/ferris-idea/releases/latest)
+has a preview, `ferris-idea-<version>-windows-x86_64-unsigned.zip`. It is not signed: compare its
+checksum with the `.sha256` file of the same release before you start it. Unpack it into a folder that
+stays; the program is `ferris-idea.exe` in it. What does not work on Windows:
+[Windows preview](https://damiendrash.github.io/ferris-idea/start/windows-preview/).
+
+**Other systems:** build from source as
+[CONTRIBUTING.md](CONTRIBUTING.md#build-from-source) says (`cargo build --release -p ferris-idea`); the
+program is then `target/release/ferris-idea` in the checkout. There is no package in
+other package managers such as winget or Scoop: [Install](https://damiendrash.github.io/ferris-idea/start/install/).
 
 Check: `ferris-idea --version` prints the version.
 
 ## 2. Configure the MCP client
 
-The server needs the absolute path of the program and of the project folder the agent works in:
+The server needs the absolute path of the program and of the project folder the agent works in.
+The examples show the path on macOS; put the path from step 1 in its place on other systems (in JSON,
+write each `\` of a Windows path as `\\`):
 
 ```json
 {
@@ -54,8 +62,8 @@ claude mcp add ferris-idea -- /Applications/FerrisIDEA.app/Contents/MacOS/ferris
 
 - No API key, account or environment variable is needed.
 - Ferris IDEA is tested with Claude Code; other MCP clients are expected to work with the entry
-  above and are not tested yet.
-- Clients that install MCP Bundles (Claude Desktop and others) can instead install
+  above and are not tested.
+- On macOS and Linux, clients that install MCP Bundles (Claude Desktop and others) can instead install
   `ferris-idea-mcp-<version>.mcpb` from the
   [latest release](https://github.com/DamienDrash/ferris-idea/releases/latest) (from v1.5.1 on).
   It asks for the project folder and starts the installed Ferris IDEA; it holds no copy of the
@@ -71,7 +79,8 @@ Without rights the agent can read the project's files and get previews (`dry_run
 where a tool has one). A tool that changes something is refused with a message that names the
 missing right and the entry to add. Tell the user that message; do not write the grant yourself.
 The user adds the right to `agent-permissions.toml` in their settings folder
-(`~/.config/ferris-idea/` unless `FERRIS_IDEA_CONFIG_DIR` or `XDG_CONFIG_HOME` says otherwise):
+(`~/.config/ferris-idea/`, on Windows `%USERPROFILE%\.config\ferris-idea\`, unless
+`FERRIS_IDEA_CONFIG_DIR` or `XDG_CONFIG_HOME` says otherwise):
 
 ```toml
 [[workspace]]
@@ -79,7 +88,7 @@ path = "/absolute/path/to/project"
 allow = ["write"]
 ```
 
-The rights and what each allows: README, [What Keeps You in Control](README.md#what-keeps-you-in-control).
+The rights and what each allows: [Grant rights to an agent](https://damiendrash.github.io/ferris-idea/guides/ai/rights/).
 Database connections have their own four permissions, also granted by the user only. No MCP tool
 writes the grant file, and a file inside the project can only take rights away.
 

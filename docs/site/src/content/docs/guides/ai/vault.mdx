@@ -1,0 +1,100 @@
+---
+title: Let an agent use a credential
+seoTitle: Let an AI agent use passwords it cannot see
+description: Give an agent a password or token by name instead of by value, from the Ferris IDEA vault, 1Password or KeePassXC, and approve each use in the window.
+sidebar:
+  order: 6
+---
+import { Steps } from '@astrojs/starlight/components';
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import Status from '../../../../components/Status.astro';
+
+The vault lets an agent work with a password or token by its name. Ferris IDEA fills in the value when it is
+used; the tools never answer it. The vault is <Status is="experimental" />.
+
+You need:
+
+- an agent connected over HTTP to the **open window**, because each use is a question to you there;
+- the right `vault` for the project, see [Grant rights to an agent](/guides/ai/rights/);
+- a keychain: Keychain on macOS, a Secret Service such as GNOME Keyring on Linux, Credential Manager on Windows.
+  Without one the vault does not work; it never falls back to a plain file.
+
+## Use an entry of 1Password
+
+The value stays in 1Password. The vault keeps only the reference.
+
+<Steps>
+
+1. Install the 1Password command line tool `op` and connect it to your 1Password app. Check it with
+   `op vault list`.
+2. In 1Password, copy the secret reference of the field. It looks like `op://Work/shop-api/credential`.
+3. Ask the agent, for example: "Add `op://Work/shop-api/credential` to the vault as `shop-api`, for HTTP
+   requests to api.example.com."
+4. The window asks you to confirm the reference. **Deny** is chosen at first; allow it if the name, the use and the
+   host are right.
+5. The agent gets a handle, not the value. Ask it to send the request.
+6. The window asks again, for the use: **Deny**, **Allow Once** or **Allow for This Session**.
+
+</Steps>
+
+You see the response, and the credential shows as `«vault:shop-api»` where it would appear in a result.
+With the keyboard, <kbd>Tab</kbd> moves between the answers and <kbd>Space</kbd> presses one.
+
+## Use an entry of KeePassXC
+
+You need KeePassXC 2.7 or later, running and unlocked, with **browser integration** switched on, and the entry needs
+a URL. In versions 2.7.0 to 2.8.0, an entry without a URL can make KeePassXC crash.
+
+The reference is `keepassxc://by-uuid/<uuid>/password`, or `/username`, with the entry's UUID as 32 characters.
+The rest is as above. KeePassXC asks you in its own window too; you have two minutes to answer there.
+
+## Create a new credential
+
+If the password does not exist yet, let the vault make it: "Generate a password in the vault for the local test
+database." The value never passes through the agent.
+
+An agent can also store a value it already has. That value has been in its context, so replace it at its source
+afterwards. Do not paste passwords into the chat for this.
+
+## Where an entry can be used
+
+Each entry is limited to the uses and hosts you confirmed:
+
+| Use | What it does |
+|---|---|
+| `database` | signs in to a database connection |
+| `git` | fetch, pull, push and clone with a token over HTTPS or an SSH key |
+| `http` | fills `{{vault:<handle>}}` in a request header; only over HTTPS or to your own computer |
+| `process-env` | gives an agent that you start in the window a variable, by `env_from_vault` in its configuration |
+
+A command that an agent starts with `run_command` cannot get a vault value.
+
+For PostgreSQL, MySQL and MariaDB, an agent can propose to rotate a password that the vault holds. You allow each
+rotation, and neither the old nor the new password is shown to it.
+
+## See and remove entries
+
+There is no window that lists the vault in v1.16.0. Ask the agent to list the entries or to show their last uses;
+it gets names, uses and times. Removing one needs your yes in the window, unless the agent made it in the same session and never used it.
+The service itself still accepts the credential; revoke it there. An entry of 1Password or KeePassXC is
+only forgotten here, never deleted there.
+
+## What the vault does not do
+
+- The program that receives a value can do anything with it. A server you send a token to has the token.
+- Values are masked in results by exact comparison. A value that was encoded or cut into parts is not recognized.
+- An agent with its own shell may reach your password manager by itself, if that manager lets it.
+
+## If it does not work
+
+- **Refused because there is no window.** The agent runs over standard input and output. Connect it over HTTP to
+  the open window; [Connect an AI agent](/start/connect-an-agent/) says how.
+- **1Password: the use fails.** The app is locked or `op` is missing. Unlock it and try `op vault list`.
+- **KeePassXC: no answer.** Unlock the database and look for its question behind the other windows.
+- **The host is not allowed.** The entry was confirmed for another host. Add a new reference for this one.
+
+## The tools for this
+
+<ToolExplorer names={['vault_reference', 'vault_generate', 'vault_store', 'vault_list', 'vault_audit', 'vault_remove', 'vault_rotate']} />
+
+Next: [let an agent use a database](/guides/databases/agents/) or [work with Git remotes](/guides/vcs/remotes/).

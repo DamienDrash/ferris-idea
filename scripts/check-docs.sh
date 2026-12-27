@@ -7,7 +7,9 @@ python3 -I - <<'PY'
 import pathlib, re, sys
 root = pathlib.Path('.')
 files = [p for p in root.rglob('*.md') if not any(part in ('target', '.git', 'node_modules') for part in p.parts)
-         and p.relative_to(root).parts[:1] != ('vendor',)]  # third-party texts, kept as published
+         and p.relative_to(root).parts[:1] != ('vendor',)  # third-party texts, kept as published
+         # written from CHANGELOG.md by the website's build, whose own check follows its links
+         and p.relative_to(root).parts[:6] != ('docs', 'site', 'src', 'content', 'docs', 'changelog')]
 errors = []
 link = re.compile(r'\]\(([^)\s]+)\)|(?:src|href)="([^"]+)"')
 for f in files:

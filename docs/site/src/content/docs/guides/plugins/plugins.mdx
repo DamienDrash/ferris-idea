@@ -26,7 +26,7 @@ and you update it the same way.
 1. Open **Settings › Plugins** (also **File › Plugins…**, or the gear button in the toolbar, then
    **Plugins…**).
 2. Choose **Install Plugin from Disk…** (<kbd>⌘</kbd><kbd>O</kbd> on the page, <kbd>Ctrl</kbd><kbd>O</kbd>
-   on Linux) and pick the `.wasm` file.
+   on Linux and Windows) and pick the `.wasm` file.
 3. A review opens before anything is installed. It names the plugin, its version and author as the
    plugin states them, what it adds (actions, completion, inspections, status bar, tool window,
    file types) and the permissions it asks for, each with a checkbox.
@@ -45,7 +45,7 @@ it: install plugins from people you trust, and give a plugin only the permission
 - **Commands** appear in Search Everywhere and **Help › Find Action…** as `Plugin name: Title`. They
   work on the selection or the whole file; an edit is one undo step.
 - **Inspections** underline problems as Ferris IDEA's own do, with the plugin's name before the
-  message, and offer their fixes with <kbd>⌥</kbd><kbd>↩</kbd>.
+  message, and offer their fixes with <kbd>⌥</kbd><kbd>↩</kbd> (<kbd>Alt</kbd><kbd>Enter</kbd>).
 - **Completions** appear in the completion list after the language's own suggestions.
 - **File types** give files with the plugin's extensions comments and keyword highlighting; a
   plugin never takes over a language Ferris IDEA already knows.
@@ -70,6 +70,30 @@ it: install plugins from people you trust, and give a plugin only the permission
   <kbd>⌫</kbd>, or <kbd>fn</kbd><kbd>⌫</kbd> while the search field has text.
 
 A file in the plugins folder that is not a valid plugin is listed with ⚠ and the reason.
+
+## Allow only plugins you pinned
+
+By default every plugin you install may run. To allow only certain files, for example on the
+computers of a team, put `plugin-allowlist.json` beside the `plugins` folder, that is, in your settings
+folder:
+
+```json
+[
+  {
+    "name": "Line Count",
+    "version": "1.0",
+    "sha256": "9754ab1968089214f9bca861b508eba4f0f989408be0cdc2ee055cba34fb63a1"
+  }
+]
+```
+
+`name` and `version` are the ones in the plugin's manifest, without version ranges. `sha256` is the
+checksum of the `.wasm` file: `shasum -a 256 <file>` on macOS, `sha256sum <file>` on Linux.
+
+From then on, a plugin that is not in the list, or whose file differs from it, is not installed or
+loaded; its file goes to `plugins/quarantine/` with the reason. On macOS and Linux the list must not be
+writable for others (`chmod 600`), or it is refused. `ferris-idea call <project> plugin_allowlist` shows
+the list, which plugins it admits, and the quarantine.
 
 ## What a plugin may do
 
@@ -112,6 +136,8 @@ steps are yours.
 
 - **The file is listed with ⚠.** It is not a valid plugin, or it is larger than 16 MiB. The reason is
   shown next to it.
+- **A plugin is gone and its file is in `quarantine`.** Your
+  [allowlist](#allow-only-plugins-you-pinned) does not name exactly this file.
 - **`stopped: it ran too long`.** The plugin exceeded its budget for one call. Ask its author.
 - **A command does nothing on `.env` or a key file.** Plugins do not get files with secrets unless
   you confirm it for that file.
@@ -128,4 +154,4 @@ what each kind of contribution receives and answers.
 Agents list plugins and try their actions without installing anything or writing files. Running a
 plugin's run configuration needs the `run` right and your **Always Allow** for that workspace.
 
-<ToolExplorer names={['plugins', 'run_plugin_action', 'inspect_plugin_file', 'plugin_inspections', 'plugin_file_type', 'plugin_run_configurations', 'run_plugin_configuration', 'revoke_plugin_run_permission', 'plugin_network', 'grant_plugin_network', 'revoke_plugin_network']} />
+<ToolExplorer names={['plugins', 'plugin_allowlist', 'run_plugin_action', 'inspect_plugin_file', 'plugin_inspections', 'plugin_file_type', 'plugin_run_configurations', 'run_plugin_configuration', 'revoke_plugin_run_permission', 'plugin_network', 'grant_plugin_network', 'revoke_plugin_network']} />

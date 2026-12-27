@@ -1,0 +1,76 @@
+---
+title: What's new
+seoTitle: What's new in Ferris IDEA 1.16
+description: The changes of Ferris IDEA 1.16 and the versions before it in plain words, with a link to the guide or the release notes for each of them.
+---
+
+The changes that matter most, in plain words. Every single change is in the
+[Changelog](/changelog/). What came after version 1.5 has automated tests but was not compared side
+by side with IntelliJ IDEA, so treat it as Experimental.
+
+## 1.16 (26 December 2026)
+
+**Update if you use an earlier version:** 1.16 closes security gaps for everybody who lets agents
+operate the window, used the Edit menu while a dialog was open, or paired more than one device.
+
+- **Windows preview.** Ferris IDEA runs on Windows 11 (x64) from a ZIP. It is not signed, has no
+  installer and was tried in virtual machines only.
+  [Try the Windows preview](/start/windows-preview/)
+- **Phone and tablet apps as downloads.** An APK for Android, and an unsigned file for the iPhone that
+  you sign yourself. Both were tested on an emulator and a simulator only.
+  [Phone and tablet](/guides/remote/phone-and-tablet/)
+- **Share a project of your own computer.** **File › Share Project…** invites a guest with a code; you
+  choose whether they may view, edit or run. You can share a terminal as well.
+  [Share a project](/guides/team/share-a-project/)
+- **MongoDB and Redis.** Change values, set an expiry, and write commands in a console with completion.
+- **Mouse alone, keyboard alone.** The Commit window, the connection dialog, the Welcome window and the
+  agent sessions no longer need the other device.
+
+[All changes in 1.16](/changelog/1-16/)
+
+## 1.15 (22 December 2026)
+
+- **Agents take back their Git actions.** With the tool [`git_undo`](/reference/mcp-tools/git_undo/) an agent
+  undoes exactly the reset, merge, rebase or stash it made itself. The window has no such command.
+- **Line Authors.** Beside each line you see whether an agent wrote it, you did, or nobody knows.
+  [See which lines an agent wrote](/guides/vcs/line-authors/)
+- **More themes.** Darcula, High Contrast and eleven well-known palettes.
+  [Themes and fonts](/guides/settings/themes-and-fonts/)
+- **Safe mode is stricter** (1.15.1): in a project you do not trust, no language server starts that
+  could run a program of the project.
+  [What trust allows](/start/first-project/#trust-the-project-or-keep-safe-mode)
+
+[All changes in 1.15](/changelog/1-15/)
+
+## 1.14 (21 December 2026)
+
+- **Issues beside your tickets.** GitHub, GitLab, Jira Cloud and Linear; nothing is written back until
+  you confirm. [Sync with an issue tracker](/guides/planning/tracker-sync/)
+- **A server of your own** on Linux (In progress), from one configuration file, with a web page for
+  people without the program.
+  [Host projects](/guides/remote/self-host/) ·
+  [Install the server](/guides/self-hosting/install-the-server/)
+
+[All changes in 1.14](/changelog/1-14/)
+
+## 1.10 to 1.13 (9 to 16 December 2026)
+
+- **Review what an agent wrote** by hunk, file or set; an agent in the window works in a Git worktree
+  of its own. [Review an agent's changes](/guides/ai/review-changes/)
+- **Vault.** An agent uses a password without seeing it, also from 1Password and KeePassXC, and you
+  allow each use. [Let an agent use a credential](/guides/ai/vault/)
+- **Budgets and schedules.** A limit on what agents spend together, and tasks that start by time or after
+  a failed build. [Set schedules and budgets](/guides/ai/schedules-and-budgets/)
+
+[1.13](/changelog/1-13/) · [1.12](/changelog/1-12/) · [1.11](/changelog/1-11/) · [1.10](/changelog/1-10/)
+
+## Before that
+
+- **1.7 and 1.8:** every operation as a command, `ferris-idea <domain> <verb>`, a Rust library, and the
+  first parts of the window in German, Bulgarian and Simplified Chinese.
+  [Commands and the Rust SDK](/reference/commands-and-sdk/)
+- **1.5:** boards for tickets, AI suggestions while you type, and zoom for the whole window.
+  [Plan work on boards](/guides/planning/boards/)
+- **1.0 (17 November 2026):** the first release with a signed macOS download.
+
+Every version since the first is in the [Changelog](/changelog/).

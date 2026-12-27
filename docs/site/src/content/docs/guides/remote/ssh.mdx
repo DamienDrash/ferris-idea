@@ -92,16 +92,19 @@ copied to your computer except the texts of open editors.
 | Run configurations and tests | `.ferris-idea/run.toml` of the host project and the detected ones; output and the test tree in the Run tool window | <Status is="experimental" /> |
 | Debug and ports | [Debug and forward ports on a host](/guides/remote/debug-and-ports/) | <Status is="in-progress" /> |
 
-The guides for the terminal, run configurations and Git apply unchanged.
-{/* link: /guides/terminal/terminal/ /guides/run-debug/run-configurations/ /guides/vcs/git/ */}
+The guides for the [terminal](/guides/terminal/terminal/),
+[run configurations](/guides/run-debug/run-configurations/) and [Git](/guides/vcs/git/) apply to what the
+table lists. [Not there on a host](/start/status-and-limits/#remote-work-and-teams): Replace in Files, the
+merge view, changelists, the history of commit messages, bookmarks, TODO and scratch files.
 
 ### Trust on the host
 
-The backend runs the host project in safe mode until the host's own trust list trusts it: language
-servers start in their safe configuration, run configurations and Git hooks do not run. The window
+The backend runs the host project in safe mode until the host's own trust list trusts it: run configurations and Git
+hooks do not run, and language servers that would run project code do not start, among them rust-analyzer and
+jdtls. Others start restricted. The window
 shows the trust banner; **Trust Project** adds the folder to the trust list on the host. The
 trust list of your own computer is never used for host folders.
-{/* link: /start/first-project/ (trust and safe mode) */}
+[What trust allows](/start/first-project/#trust-the-project-or-keep-safe-mode).
 
 ## Network breaks, sleep and reconnection
 
@@ -150,7 +153,7 @@ needs only POSIX tools on the host, so it works on any Unix host without install
 | `the SSH configuration runs its own ProxyCommand` | A `ProxyCommand` could start a connection without the post-quantum rule | Use `ProxyJump` instead; every hop then gets the same options |
 | `no backend build for <platform>` | No backend exists for the host's system and processor | Build the backends, or install `ferris-idea-serve` there and [pair it](/guides/remote/pair-a-host/) |
 | `the backend on the host does not match this build` | The uploaded copy's SHA-256 differs from your program's; the copy was deleted | Open the project again; if it repeats, check what changes files in `~/.cache/ferris-idea/bin/` on the host |
-| A backend older than the window | It would not serve every method the window needs | Build the backends again, or update Ferris IDEA on the host |
+| A backend older than the window | It would not serve every method the window needs | Update both to the same version: build the backends again, or update Ferris IDEA on the host. A newer host is not refused, but keep both at the same version |
 
 The connection log (status bar, **Show Connection Log**) has each step with its time. The backend
 writes what it did for you (open, save, tree changes, runs, never content) to

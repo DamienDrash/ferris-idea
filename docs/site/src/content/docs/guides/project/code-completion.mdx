@@ -11,14 +11,15 @@ import Status from '../../../../components/Status.astro';
 
 Completion suggests names as you type, with their signature and documentation, and adds the import
 a suggestion needs. Parameter info and quick documentation show what a function expects without
-leaving the line. All of it: <Status is="works" />.
+leaving the line. <Status is="works" />, except live templates: <Status is="experimental" />.
 
 ## Before you start
 
 Suggestions, signatures and documentation come from the language server of the file's language,
 working on the text as it is in the editor, saved or not. Install it as the page of
-[your language](/guides/languages/rust/) says. Without a server the status bar says
-`No suggestions`; **Cyclic Expand Word** (<kbd>⌥</kbd><kbd>/</kbd>) still completes from the words
+[your language](/guides/languages/overview/) says; in a project you have not
+[trusted](/start/first-project/#trust-the-project-or-keep-safe-mode) some servers do not start.
+Without a server the status bar says `No suggestions`; **Cyclic Expand Word** (<kbd>⌥</kbd><kbd>/</kbd>, <kbd>Alt</kbd><kbd>/</kbd>) still completes from the words
 of the open file.
 
 ## Complete as you type
@@ -27,8 +28,9 @@ of the open file.
    open inside comments and strings.
 2. Each row shows the kind, the name with the typed part highlighted, the signature and the type.
    The documentation of the selected row is shown next to the list.
-3. <kbd>↩</kbd> inserts the suggestion. <kbd>Tab</kbd> replaces the rest of the name after the caret
-   instead. <kbd>⌃</kbd><kbd>.</kbd> inserts it followed by a dot.
+3. Choose a row with <kbd>↑</kbd> and <kbd>↓</kbd> or a click. <kbd>↩</kbd> or a double click inserts
+   it. <kbd>Tab</kbd> replaces the rest of the name after the caret
+   instead. <kbd>⌃</kbd><kbd>.</kbd> (<kbd>Ctrl</kbd><kbd>.</kbd>) inserts it followed by a dot.
 
 To open the list by hand, choose **Code › Code Completion** (<kbd>⌃</kbd><kbd>Space</kbd>). macOS may
 take <kbd>⌃</kbd><kbd>Space</kbd> for switching input sources; <kbd>⌥</kbd><kbd>Esc</kbd> works too.
@@ -60,7 +62,7 @@ and the template's name, and accept it from the list:
 snippets the language server offers at the caret, such as `tfn` from rust-analyzer or `main` from
 the Java server. Python has templates of its own: `main`, `iter`, `itere`, `prop`, `super`; type the
 abbreviation and press <kbd>Tab</kbd>. In a template, <kbd>Tab</kbd> and <kbd>⇧</kbd><kbd>Tab</kbd> move
-between its places. There is no editor for templates of your own yet.
+between its places. There is no editor for templates of your own.
 
 ## Parameter info
 
@@ -75,7 +77,7 @@ for the call at the caret.
 
 ## Quick documentation
 
-- **View › Quick Documentation** (<kbd>F1</kbd> on macOS, <kbd>Ctrl</kbd><kbd>Q</kbd> on Linux) shows
+- **View › Quick Documentation** (<kbd>F1</kbd> on macOS, <kbd>Ctrl</kbd><kbd>Q</kbd> on Linux and Windows) shows
   the documentation of the name at the caret in a popup. Resting the mouse on a name shows it too.
 - **External Documentation** (<kbd>⇧</kbd><kbd>F1</kbd>) opens the first web link of that
   documentation in your browser.
@@ -92,7 +94,7 @@ The text is what the language server sends, rendered from Markdown. With nothing
 ## When it does not work
 
 - **`No suggestions`.** The language server has none here, or is not running. The status bar and
-  the server list of [your language](/guides/languages/rust/) show its state.
+  the server list of [your language](/guides/languages/overview/) show its state.
 - **Completion never opens by itself.** The caret is in a comment or a string, where it stays
   closed; <kbd>⌃</kbd><kbd>Space</kbd> opens it anyway.
 - **<kbd>⌃</kbd><kbd>Space</kbd> switches the keyboard language on macOS.** Use <kbd>⌥</kbd><kbd>Esc</kbd>,

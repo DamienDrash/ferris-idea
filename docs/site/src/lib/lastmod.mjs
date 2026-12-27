@@ -48,6 +48,7 @@ export function lastModified() {
 // is generated from the program: when that changed is not recorded.
 export function sourceOf(path) {
   if (path === 'changelog') return 'CHANGELOG.md';
+  if (path.startsWith('changelog/')) return null; // the day of one version, not of the file
   if (/(^|\/)reference(\/|$)/.test(path)) return null;
   const candidates = [`${path}.mdx`, `${path}.md`, join(path, 'index.mdx')].map((p) => `${DOCS}/${p}`);
   return candidates.find((p) => existsSync(join(REPO, p))) ?? null;

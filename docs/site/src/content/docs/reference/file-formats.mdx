@@ -48,6 +48,9 @@ such as Taplo understand it:
 
 ## Where the files are
 
+These are the files you may want to read, share or edit. The folders of each system and every other
+file are in [Files and folders](/reference/files-and-folders/).
+
 | File | Kind | Where | Written by |
 |---|---|---|---|
 | `settings.toml` | IDE settings | settings folder | the Settings dialog |
@@ -58,13 +61,18 @@ such as Taplo understand it:
 | `.ferris-idea/bookmarks.toml` | [bookmarks](#bookmarks) | project | bookmarks |
 | `.ferris-idea/breakpoints.toml` | [breakpoints](#breakpoints) | project | the debugger |
 | `.ferris-idea/run.toml` | run configurations (`[[run]]`, each like [run](#run-configuration)) | project | the run configuration editor |
-| `.ferris-idea/connections.toml` | database connections | project | the Database tool window |
-| `*.idcsettings`, `*.idckeymap`, `*.idctheme`, `*.idcrun`, `*.idcsources` | [exchange files](#exchange-files) | anywhere | **Export** commands, the MCP tool `export_file` |
+| `.ferris-idea/connections.toml` | database connections, without passwords | project | the Database tool window |
+| `.ferris-idea/stores.toml` | MongoDB and Redis connections, without passwords | project | the Database tool window |
+| `.ferris-idea/sql-files.toml` | which connection an SQL file uses | project | the SQL editor |
+| `.ferris-idea/python.toml` | the project's Python interpreter | project | choosing a Python interpreter |
+| `*.idcsettings`, `*.idckeymap`, `*.idctheme`, `*.idcrun`, `*.idcsources`, `*.idcconnector` | [exchange files](#exchange-files) | anywhere | **Export** commands, the MCP tool `export_file` |
 
-The settings folder is `$FERRIS_IDEA_CONFIG_DIR`, else `$XDG_CONFIG_HOME/ferris-idea`, else
-`~/.config/ferris-idea`, on macOS as on Linux. The `.ferris-idea/.gitignore` that Ferris IDEA writes
-keeps machine-local files of the project (local history, recent files, the agent log, breakpoints,
-editor tabs, terminal sessions) out of Git; bookmarks and run configurations can be committed.
+The settings folder is `~/.config/ferris-idea` on macOS and Linux and
+`%USERPROFILE%\.config\ferris-idea` on Windows, unless a
+[variable](/reference/files-and-folders/#move-a-folder) names another one. The `.ferris-idea/.gitignore`
+that Ferris IDEA writes keeps some files of the project out of Git, such as local history, the agent
+log and editor tabs. It does not list `breakpoints.toml`:
+[what Git ignores and what it does not](/reference/files-and-folders/#the-project-folder).
 
 ## Exchange files
 
@@ -84,7 +92,8 @@ named like secrets, paths outside the project, and the AI, MCP and terminal sett
 | `theme` | `.idctheme` | Works |
 | `run` | `.idcrun` | Works |
 | `sources` | `.idcsources` | Works |
-| `connector`, `code-style`, `live-templates`, `plugin` | `.idcconnector`, `.idcstyle`, `.idctemplates`, `.idcplugin` | Planned |
+| `connector` | `.idcconnector` | Works, in the connection dialog: **Import database system…** ([Add a database system of your own](/guides/databases/systems/#add-a-database-system-of-your-own)). `ferris-idea open` only shows the file. |
+| `code-style`, `live-templates`, `plugin` | `.idcstyle`, `.idctemplates`, `.idcplugin` | Planned |
 
 ### Settings
 

@@ -3,14 +3,15 @@ title: Windows hosts and WSL
 seoTitle: Remote development on Windows and WSL
 description: Open a folder on a Windows machine over SSH, what works differently there, and the state of WSL distributions as project hosts.
 sidebar:
-  order: 5
+  order: 7
 ---
 import Command from '../../../../components/Command.astro';
 import ToolExplorer from '../../../../components/ToolExplorer.astro';
 import Status from '../../../../components/Status.astro';
 
 Ferris IDEA's window runs on macOS and Linux; for Windows there is an
-[unsigned preview](/start/install/). A Windows machine can also be the **host** of a remote project: the window on your Mac or Linux computer
+[unsigned preview](/start/windows-preview/). This page is about the other direction: a Windows machine as
+the **host** of a remote project. The window on your Mac or Linux computer
 connects over SSH and runs a Windows build of the backend there.
 
 **Preview.** Windows hosts are <Status is="in-progress" />: the backend is built for Windows on
@@ -21,13 +22,14 @@ Use it to try things, not for work you cannot lose.
 
 ## Before you start
 
-- **OpenSSH Server on Windows**, version 9.0 or later, so it offers a post-quantum key exchange,
-  with key login for your account. Check from your computer:
+- **OpenSSH Server on Windows** that offers a post-quantum key exchange, with key login for your account. On
+  Windows the version number does not tell: the OpenSSH 9.5 client that comes with Windows 11 offers none, and its
+  server was not tested for this. Check from your computer:
 
   <Command
-    macos="ssh win-host.example hostname"
-    linux="ssh win-host.example hostname"
-    note="Prints the host's name when your key and the host key are in place; Ferris IDEA then also requires the post-quantum key exchange."
+    macos="ssh -o KexAlgorithms=sntrup761x25519-sha512@openssh.com win-host.example hostname"
+    linux="ssh -o KexAlgorithms=sntrup761x25519-sha512@openssh.com win-host.example hostname"
+    note="Prints the host's name when your key, the host key and the key exchange are in place. 'no matching key exchange method' means that Ferris IDEA cannot use this host."
   />
 
 - **The Windows backend builds** next to your program (`backends/` beside it, or the folder in

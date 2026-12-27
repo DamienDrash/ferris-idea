@@ -1,11 +1,77 @@
 ---
-title: "The remote model"
-description: "How the window, the backend and remote hosts talk, and how each path is encrypted and authenticated."
-draft: true
+title: The remote model
+seoTitle: How remote projects work in Ferris IDEA
+description: Which machine holds your files, texts and keys in a remote project, how the three kinds of connection differ, and what happens when the network breaks.
 sidebar:
   order: 4
 ---
+import FlowDiagram from '../../../components/FlowDiagram.astro';
+import Status from '../../../components/Status.astro';
 
-{/* Draft: not published until `draft: true` is removed. Brief: docs/site/CONTRIBUTING-CONTENT.md, section "explanation". */}
+In a remote project the work happens where the files are. Ferris IDEA runs a backend there,
+`ferris-idea serve`. Your window, browser or phone shows it and sends your input.
 
-This page is being written.
+<FlowDiagram
+  label="One edit in a remote project"
+  steps={[
+    { title: 'You type', text: 'The text changes in your window at once.' },
+    { title: 'The edit is sent', text: 'It travels as a small operation and waits for its acknowledgement.', no: 'Network gone: the edit waits, and you go on typing.' },
+    { title: 'The backend applies it', text: 'It owns the text and merges the edits of other people and agents.' },
+    { title: 'Everyone sees it', text: 'Language servers on the host and all connected windows get the new text.' },
+    { title: 'You save', text: 'The backend writes the file on the host.' },
+  ]}
+  caption="The backend's text is the one that counts; your window holds a copy."
+/>
+
+## Who holds what
+
+| On the host | On your device |
+|---|---|
+| files, saved and unsaved text | a copy of the open texts |
+| language servers, terminals, programs, Git and its credentials | appearance, keymap, the list of recent hosts |
+| the trust decision for the project | recovery copies of unsaved edits |
+
+Your account on the host decides what the backend may do. It is not a sandbox.
+
+## Three ways to connect
+
+| Way | Good for | How the two sides know each other | Status |
+|---|---|---|---|
+| **SSH** | a server you already reach with `ssh` | your SSH keys and `known_hosts` | <Status is="experimental" /> |
+| **Pairing** | a phone, a tablet or a machine without SSH | a short code and six digits you compare once, then stored keys | <Status is="in-progress" /> |
+| **Browser** | a self-hosted server | a passkey or the sign-in of your organization, over TLS 1.3 | <Status is="in-progress" /> |
+
+With SSH, the backend opens no port. A paired host listens on its own machine only, until you allow the
+network. An SSH session has all rights of your account; a paired device starts with viewing and gets
+what you grant. The full rules are in [How remote connections are
+protected](/guides/remote/security/).
+
+### If the devices cannot reach each other
+
+You can run a relay, `ferris-idea-relay`, on a machine both can reach. You build it from
+the source; no download contains it, and the project runs none. A relay
+passes encrypted data on. It sees addresses, times and sizes, not content. It is
+<Status is="in-progress" />.
+
+## When the network breaks
+
+The window reconnects by itself: after 1, 2, 4, 8 and 16 seconds, then every 30. The backend waits 10
+minutes by default. After reconnecting, both sides exchange what they missed, and each edit is applied
+once.
+
+If the backend is gone, the window starts a new one and compares the file on the host with the
+one you started from. If someone changed it, you choose which text stays. Nothing is thrown away
+without a question.
+
+## What it costs you
+
+- Keep window and backend at the same version; a backend older than the window is refused. Over SSH, Ferris IDEA uploads the matching backend when
+  it has one for the host's system.
+- Completion and search take a round trip to the host. Typing does not.
+- Some functions of a local project [are missing](/start/status-and-limits/#remote-work-and-teams).
+
+## Next
+
+- [Work on a remote host over SSH](/guides/remote/ssh/)
+- [Pair a host without SSH](/guides/remote/pair-a-host/)
+- [Share a project](/guides/team/share-a-project/)

@@ -1,0 +1,167 @@
+---
+title: People and sign-in
+seoTitle: Passkeys, OpenID Connect and roles
+description: Give people access to your Ferris IDEA server with a passkey or your identity provider, choose what they may do, and take their access away again.
+sidebar:
+  order: 2
+---
+import { Steps } from '@astrojs/starlight/components';
+import Status from '../../../../components/Status.astro';
+
+People sign in to your server with a passkey or through your organization's identity provider. What they may do then
+depends on their role. Self-hosting is <Status is="in-progress" />. The passkey sign-in was tested in Chrome with
+simulated passkeys, and the provider sign-in with Dex; other browsers and providers have not been tried.
+
+## Before you start
+
+- A [running server](/guides/self-hosting/install-the-server/) with `server.origin` set. Passkeys belong to that
+  host name.
+- The shell function `fis` from
+  [its installation page](/guides/self-hosting/install-the-server/#name-the-first-administrator).
+
+## Add a person with a passkey
+
+<Steps>
+
+1. Add the person. The answer is their id.
+
+   ```sh
+   fis serve --state-dir /var/lib/ferris-idea --add-person "Ada"
+   ```
+
+2. Make a code. It goes into a file, so that it does not end up in a log.
+
+   ```sh
+   fis serve --state-dir /var/lib/ferris-idea --enrol <person id> \
+     --enrol-file /var/lib/ferris-idea-keys/code-ada
+   sudo cat /var/lib/ferris-idea-keys/code-ada
+   ```
+
+3. Give the code to the person face to face or over a channel you trust, then delete the file. The code registers
+   one passkey within 60 minutes; whoever has it first gets the access.
+
+4. The person opens the server's address, types the code under **Register a passkey**, names the passkey and follows the
+   browser.
+
+5. From then on they choose **Sign in with a passkey**.
+
+</Steps>
+
+`--people` instead of `--add-person "Ada"` lists everybody with their number of passkeys. For a second
+device, make a new code with `--enrol`.
+
+## Sign in through your identity provider
+
+<Steps>
+
+1. Register a client with your OpenID Connect provider: authorization code flow with PKCE, redirect address
+   `https://<your server>/auth/oidc/callback`.
+
+2. Write the client secret into `/etc/ferris-idea/corp-secret`, owned by `ferris-idea`, mode 0600. Leave out
+   `client_secret` below if the client has none.
+
+3. Add the provider to `selfhost.toml`. `corp` is its name on the sign-in button.
+
+   ```toml
+   [identity.provider.corp]
+   issuer = "https://login.example.org"
+   client_id = "ferris-idea"
+   client_secret = "file:/etc/ferris-idea/corp-secret"
+   email_domains = ["example.org"]
+   ```
+
+4. Restart the service. The sign-in page now has the button **Sign in with corp**.
+
+</Steps>
+
+Say who may sign in. One matching rule is enough, and **without a rule the provider admits nobody**:
+
+| Setting | Who is admitted |
+|---|---|
+| `subjects = ["<subject>"]` | exactly these accounts |
+| `claims = ["groups=ide"]` | accounts whose claim has this value |
+| `email_domains = ["example.org"]` | addresses of these domains that the provider has verified |
+| `email_tenant = "tid=<tenant>"` or `"hd=<domain>"` | with `email_domains`: only this tenant |
+
+With a provider that serves many organizations, always name the tenant, a group or the accounts. The rules decide at
+every sign-in.
+
+`allow_classic_tls = true` lets the server reach one provider without the post-quantum key exchange. It is a weaker
+setting, off by default, and the start names it.
+
+## Choose what people may do
+
+Two limits apply together: the highest role of the server, and the person's role in the project.
+
+**The server's highest role** is `organisation.max_role` in the configuration. It limits you as the owner too.
+
+| `max_role` | What it allows at most |
+|---|---|
+| `viewer` (default) | read files |
+| `editor` | also change files |
+| `runner` | also run programs in a [workspace](/guides/self-hosting/workspaces/), but only for you as the owner |
+| `admin` | also create project rooms, make links and give roles, Runner among them |
+
+`admin` gives nobody a role by itself. It lets you give them.
+
+**The role in the project** comes from its room. Without a room, everybody who signed in may read every project,
+and nothing more.
+
+<Steps>
+
+1. Set `max_role = "admin"` and restart the service. Only then can the owner create a room.
+
+2. Enter the owner's secret under **Credential or room link**, choose **Sign in**, then **Share** and **Start Room**.
+
+3. Pick **Viewer** or **Editor** and how long the link works, then choose **Create Link**. **Copy** puts it on the
+   clipboard.
+
+4. Send the link to the person. They sign in as themselves and enter it once.
+
+5. To let somebody run programs, wait until they are in the room, then choose **Runner** at their name in **Share**
+   and confirm **Make Runner**. Runner ends with that sign-in; give it again after the next one.
+
+6. If people only read and edit, set `max_role = "editor"` again and restart. Rooms and roles stay, but nobody can make
+   links or change roles until you raise it again. If people run programs, keep `admin`: below it nobody can give
+   the role Runner, and it ends with every sign-in.
+
+</Steps>
+
+While `max_role` is `runner` or `admin` and no container engine runs, the log repeats `workspaces are not cleared yet:
+cannot reach Docker`. Rooms work without one.
+
+Running programs also needs a passkey sign-in of the last 12 hours. A sign-in through a provider gives at most
+Editor.
+
+`--make-admin <person id>` names an administrator of the organization. That gives no rights in a project.
+
+## Take access away
+
+Each command starts with `fis serve --state-dir /var/lib/ferris-idea`. The person is signed out within a second.
+
+| When | Command |
+|---|---|
+| A person leaves | `--remove-person <person id>` |
+| A device is lost | `--passkeys <person id>` to find the passkey, then `--remove-passkey <person id> <passkey>` |
+| The lost passkey is the person's only one | the same with `--last-passkey`, then a new code with `--enrol` |
+| Somebody is no longer an administrator | `--revoke-admin <person id>` |
+
+A removed person stays out even if a rule of the provider still admits their account. To take away one project only,
+choose **Remove** at their name in **Share**.
+
+An unused page is signed out after 30 minutes, and every sign-in ends after 12 hours.
+
+## If it does not work
+
+| What you see | What to do |
+|---|---|
+| `this is the organisation's last administrator` | Name another one with `--make-admin` first. |
+| `would land in a log: pass --enrol-file <file>` | Add `--enrol-file` as above. |
+| `no sign-in: provider …` in the service's log | The server cannot reach the provider, or it names another issuer. The line says which. |
+| **Not signed in** after the provider's page | The provider or your rules refused the account. The page does not say why; the audit log records it. |
+| `client_secret: only a reference` at the start | Put the secret into a file and name the file. |
+
+## Next
+
+- [Workspaces: let people run programs](/guides/self-hosting/workspaces/)
+- [Work together in a room](/guides/team/work-together/)

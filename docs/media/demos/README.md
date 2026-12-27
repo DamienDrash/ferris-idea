@@ -1,6 +1,7 @@
 # Demo animations
 
-The animated WebP files here are shown in the [README](../../../README.md#whats-new-in-15). Each
+The animated WebP files here were shown in the README up to v1.16.0 and still are in its
+translations. Each
 one is a sequence of real screenshots of the Ferris IDEA window; nothing is drawn, mocked up or
 edited afterwards, apart from cropping and scaling.
 

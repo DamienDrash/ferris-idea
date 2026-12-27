@@ -1,10 +1,12 @@
 ---
 title: Themes, fonts and layout
 seoTitle: Dark and light themes, fonts and layout
-description: Choose one of the six themes, follow the system's light or dark mode, set the editor color scheme and font, and make the window denser with compact mode.
+description: Choose one of 19 light and dark themes, follow the system's light or dark mode, set the editor color scheme and font, and make the window denser with compact mode.
 sidebar:
   order: 3
 ---
+import Screenshot from '../../../../components/Screenshot.astro';
+import settingsShot from '../../../../assets/shots/settings-appearance.webp';
 import ShortcutFinder from '../../../../components/ShortcutFinder.astro';
 import ToolExplorer from '../../../../components/ToolExplorer.astro';
 import Status from '../../../../components/Status.astro';
@@ -14,14 +16,16 @@ at once in every window. Themes, color schemes, fonts and compact mode: <Status 
 
 ## Choose a theme
 
-Ferris IDEA comes with six themes:
+Ferris IDEA comes with 19 themes:
 
-| Theme | Kind |
+| Themes | Light or dark |
 |---|---|
-| **Ferris IDEA Dark** (the default) | dark, the product's own colors |
-| **Ferris IDEA Light** | light, the product's own colors |
-| **Islands Dark**, **Islands Light** | dark and light, the look of current IntelliJ-based IDEs |
-| **Dark**, **Light** | dark and light, the classic look of IntelliJ-based IDEs |
+| **Ferris IDEA Dark** (the default), **Ferris IDEA Light** | the product's own colors |
+| **Islands Dark**, **Islands Light**, **Dark**, **Light** | the look of IntelliJ-based IDEs |
+| **Darcula** | dark, the older look of IntelliJ-based IDEs |
+| **High Contrast** | dark, for the strongest difference between text and background |
+| **Catppuccin Latte**, **GitHub Light**, **Solarized Light** | light |
+| **Catppuccin Mocha**, **Dracula**, **GitHub Dark**, **Gruvbox Dark**, **Nord**, **One Dark**, **Solarized Dark**, **Tokyo Night** | dark |
 
 Switch with any of these:
 
@@ -29,11 +33,13 @@ Switch with any of these:
 - the gear button in the toolbar, then **Theme…**;
 - **Settings › Appearance**, or **Customize** in the Welcome window.
 
+<Screenshot src={settingsShot} alt="The Settings dialog on the page Appearance: the list of 19 themes with Ferris IDEA Dark chosen, below it Editor color scheme, Sync with OS, Compact mode, Startup animation and Language, set to English" what="Settings › Appearance with the themes and the language" how="drawn off-screen" build="debug build of the v1.16.0 source" date="2026-12-27" />
+
 To follow the system, switch on **Sync with OS** and choose one theme for light mode and one for dark
 mode. Ferris IDEA changes when the system does.
 
-There are no theme files of your own yet. A `.idctheme` file names one of the six themes, to pass a
-choice on, not new colors; high-contrast variants are not included.
+You cannot add a theme with colors of your own yet. A `.idctheme` file passes a choice on: it names one
+of these themes and holds no colors.
 
 ## Choose the editor's color scheme
 
@@ -71,3 +77,6 @@ lists, tabs and the toolbar smaller, so more fits on a small screen. The status 
 An agent lists the themes and the chosen one without a right; switching needs the `settings` right.
 
 <ToolExplorer names={['themes', 'ide_settings', 'set_ide_settings']} />
+
+Next: [Keymaps and shortcuts](/guides/settings/keymaps/), or the [language of the
+window](/guides/settings/settings/#choose-the-language).

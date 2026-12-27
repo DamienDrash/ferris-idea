@@ -1,7 +1,7 @@
 ---
 title: Translate Ferris IDEA
 seoTitle: Translate Ferris IDEA into your language
-description: Add a language to the README and this website, improve a translation, check it locally and open the pull request; how native speakers review it.
+description: Add a language to the window, the README and this website, improve a translation, check it locally and open the pull request.
 ---
 
 English is the canonical language of Ferris IDEA's documentation. Translations follow it and may
@@ -15,7 +15,7 @@ with a pull request. The rules behind this page, and the current state of every 
 |---|---|---|
 | README | `README.<language tag>.md` beside `README.md` | open to translations |
 | This website | `docs/site/src/content/docs/<locale>/`, one file per page | open to translations; start with the home page, Install, Connect an AI agent and the questions and answers |
-| The application's interface | see [Interface strings](#interface-strings) | English only today |
+| The application's window | `crates/i18n/locales/<language tag>/`: see [Interface strings](#interface-strings) | open to translations; German, Bulgarian and Simplified Chinese exist. So far only the Welcome window, Settings › Appearance and the dialog that shares a project can be translated |
 
 A page of the website that has no translation is shown in English with a notice, so a language can
 start small and grow page by page.
@@ -31,6 +31,7 @@ start small and grow page by page.
    ```
 
    It creates:
+   - `crates/i18n/locales/pt-BR/`: the texts of the window, each as a comment to translate;
    - `README.pt-BR.md`, a copy of the English README with the translation marker on its first line
      and the language switcher filled in for every README;
    - `docs/site/src/locales/pt-br.json`: the language's name, tag, writing direction, review
@@ -67,9 +68,10 @@ start small and grow page by page.
   parameter, URL, number, version or date.
 - The status words **Works**, **Experimental**, **In progress**, **Planned** and **Not planned** stay
   in English; explain them once.
-- Menu paths, button and tool-window names stay in English, because the interface is English.
+- In the README and on this website, menu paths, button and tool-window names stay in English: most of
+  the window is English in every language.
 - Same facts, no new claims. Leaving out detail and linking to the English text is fine; say that
-  the link leads to English. Licence text is summarised, never translated, and the summary says it
+  the link leads to English. License text is summarized, never translated, and the summary says it
   is not binding.
 - Address the reader the way developer documentation in your language usually does:
 
@@ -132,16 +134,37 @@ merged when the checks pass and nobody raised a doubt.
 
 ## Interface strings
 
-:::caution[Placeholder]
-The application's interface is English only today. Localising it is **Planned** and specified in
-[SPEC-0369](https://github.com/DamienDrash/ferris-idea/blob/main/docs/specifications/SPEC-0369-localised-user-interface.md):
-one folder of Fluent message files per language (`crates/i18n/locales/<language tag>/`), a language
-setting that follows the system by default, and checks for missing messages and broken
-placeholders. This section will say how to translate those files and try a language once they
-exist. Until then, translations of the documentation are the way to help.
-:::
+The texts of the window are [Fluent](https://projectfluent.org/fluent/guide/) files: one folder per
+language in
+[`crates/i18n/locales/`](https://github.com/DamienDrash/ferris-idea/tree/main/crates/i18n/locales),
+one file per area, such as `welcome.ftl` and `settings.ftl`. A text that a language does not have is
+shown in English, so you can start with one file.
 
-{/* PLACEHOLDER (track I18N-UI): when the message files of SPEC-0369 are merged, replace the
-    caution above with: where the files live, the scaffold for a new language, the check for
-    missing and stale messages, how to try a language (FERRIS_IDEA_LANG) and the review marker
-    `### needs native review`. */}
+1. Open the file in the folder of your language. For a new language,
+   [the scaffold command](#add-a-new-language) makes the folder with every English text as a comment.
+2. Remove the `# ` in front of a message and translate the text after the `=`:
+
+   ```text
+   settings-appearance-theme = Theme
+   ```
+
+   The name before the `=` stays as it is, and so does everything in braces, such as `{ $name }` or
+   `{ -product }`; you may move it within the sentence.
+3. Check the names and the values in braces. This needs no build:
+
+   ```sh
+   python3 -I scripts/check-locales.py check
+   ```
+
+   With the Rust toolchain, `cargo test -p ferris-idea-i18n` also finds mistakes in the syntax.
+4. See it in the window. The files are part of the program, so
+   [build it from source](https://github.com/DamienDrash/ferris-idea/blob/main/CONTRIBUTING.md) and start
+   it with `FERRIS_IDEA_LANG=<language tag>`, or choose the language in
+   **Settings › Appearance › Language**.
+
+`FERRIS_IDEA_LANG=en-XA` shows longer English with accents in `⟦ ⟧`. It makes two things visible: labels
+that are cut off, and texts that cannot be translated yet.
+
+The line `### needs native review` at the top of a file marks a draft by a machine or by someone who is
+not a native speaker; the Language setting then says "needs review". Whoever reviews the file as a
+native speaker removes the line.

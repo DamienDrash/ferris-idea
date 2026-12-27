@@ -13,9 +13,11 @@ website sits under `docs/site/src/content/docs/<locale>/` at the path of its Eng
 The documentation website (Astro Starlight, [ADR-0039](adr/0039-documentation-website.md)) shows a
 page that has no translation in English, with Starlight's notice that it is not translated yet.
 
-The application's interface is English only today; its localisation is specified in
-[SPEC-0369](specifications/SPEC-0369-localised-user-interface.md) and has rules of its own there.
-This page is about the documentation.
+This page is about the documentation. The texts of the application's window are Fluent files in
+[`crates/i18n/locales/`](../crates/i18n/locales/); German, Bulgarian and Simplified Chinese exist for the
+Welcome window, sharing and Settings › Appearance, and the rest is English. Their rules are in
+[SPEC-0369](specifications/SPEC-0369-localised-user-interface.md), the steps in
+[Translate Ferris IDEA](site/src/content/docs/translate.mdx).
 
 How to take part, step by step, for people new to the project: the website's page
 [Translate Ferris IDEA](site/src/content/docs/translate.mdx) and
@@ -61,11 +63,14 @@ English source is not in this table, because that changes with every English edi
    answer in the public repository, whose history differs.
 2. **Change no command, code, path, setting, tool name or API parameter.** Code blocks and program
    output stay as they are, in English. Status words (Works, Experimental, In progress, Planned,
-   Not planned) stay in English; the translation explains them once.
+   Not planned) are translated, one fixed word per language; the status section names each once with the
+   English word in brackets, because the badges of the website print English.
 3. **Same facts, no new claims.** A translation may leave out detail and link to the English text for
    it; it never adds a feature, a number or a promise the English source does not have. Licence text
    is not translated: a translation summarizes it, says the summary is not binding and links
    [LICENSE.md](../LICENSE.md).
+   The owner's full name and e-mail address stand only in `README.md`; a translation says "the
+   maintainer" and links there.
 4. **Links work from the translation's place.** Relative links, images and anchors are checked by
    `scripts/check-docs.sh` (Markdown) and `npm run check` (the website).
 5. **Language switcher.** Every README language version links all the others at its top, in a
@@ -100,7 +105,8 @@ maintains a language updates it later, with the listing as the to-do list.
 ## Adding a language
 
 1. `scripts/new-locale.sh <language tag> --label "<its name in itself>"` (`--rtl` for a
-   right-to-left script) creates, still in English and each with its marker and `review: needed`:
+   right-to-left script) creates the texts of the window as comments in
+   `crates/i18n/locales/<language tag>/` and, still in English and each with its marker and `review: needed`:
    `README.<language tag>.md` with the language switcher of every README updated,
    `docs/site/src/locales/<locale>.json` (name, tag, direction, review state, footer notice, review
    banner, sidebar labels), and the key pages of the website under

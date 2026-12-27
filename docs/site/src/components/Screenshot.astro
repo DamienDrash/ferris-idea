@@ -7,6 +7,8 @@
  *   <Screenshot src={shot} alt="…what the image shows…" what="SQL console on a SQLite sample"
  *     how="ferris-idea drive screenshot" build="v1.6.0 release build" date="2026-12-04" />
  *
+ * `light` is the same picture in the light theme, shown while the site is light; `src` is then the dark one.
+ *
  * `alt` says what the image shows (never "screenshot of"); every caption part is required, so no
  * image goes out without its source.
  */
@@ -14,6 +16,7 @@ import type { ImageMetadata } from 'astro';
 
 interface Props {
 	src: ImageMetadata | string;
+	light?: ImageMetadata;
 	alt: string;
 	what: string;
 	how: string;
@@ -24,16 +27,20 @@ interface Props {
 	/** The first picture a visitor sees: loaded at once, not when it scrolls into view. */
 	priority?: boolean;
 }
-const { src, alt, what, how, build, date, wide = false, priority = false } = Astro.props;
+const { src, light, alt, what, how, build, date, wide = false, priority = false } = Astro.props;
 for (const [k, v] of Object.entries({ alt, what, how, build, date })) if (!v) throw new Error(`Screenshot: "${k}" is required`);
 if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error(`Screenshot: date "${date}" is not YYYY-MM-DD`);
-const url = typeof src === 'string' ? src : src.src;
-const width = typeof src === 'string' ? undefined : src.width;
-const height = typeof src === 'string' ? undefined : src.height;
+const shots = (light ? [[src, 'light:sl-hidden'], [light, 'dark:sl-hidden']] : [[src, undefined]]).map(([image, only]) =>
+	typeof image === 'string' ? { url: image, only } : { url: image.src, width: image.width, height: image.height, only },
+);
 ---
 
 <figure class:list={['fi-shot', { 'fi-shot--wide': wide }]}>
-	<img src={url} alt={alt} width={width} height={height} loading={priority ? 'eager' : 'lazy'} fetchpriority={priority ? 'high' : undefined} decoding="async" />
+	{
+		shots.map(({ url, width, height, only }) => (
+			<img src={url} alt={alt} class={only} width={width} height={height} loading={priority ? 'eager' : 'lazy'} fetchpriority={priority ? 'high' : undefined} decoding="async" />
+		))
+	}
 	<figcaption>{what} · <code>{how}</code> · {build}, {date}</figcaption>
 </figure>
 

@@ -1,8 +1,8 @@
 # Release files and package managers
 
-**Status:** v1 · 2026-12-01 · Experimental: the draft-then-publish order of the Release workflow
-(immutable releases) has been run against a test draft only, not yet for a version. How the files of a release are built, which package managers carry them, and
-how their manifests are made and tested.
+**Status:** v2 · 2026-12-27 · Works: v1.16.0 (2026-12-26) was published this way, from a draft to an
+immutable release. How the files of a release are built, which package managers carry them, and how
+their manifests are made and tested.
 
 ## The files of a release
 
@@ -120,6 +120,9 @@ without any signature and packs it as `Payload/FerrisIDEA.app`.
 signature of an identity, entitlements, a debug library, a wrong version or build number, names and
 folders of the building Mac and its Apple team, and secrets.
 
+The release file is the only download of the app: there is no public TestFlight link and no App Store
+page.
+
 **Not offered in France.** The iPhone app contains encryption, and the declaration that French rules can
 require for supplying it has not been filed. The app is therefore not offered for use in France, and
 you may not install it there from TestFlight or from the release file. TestFlight cannot exclude a
@@ -180,7 +183,7 @@ the release can change.
    gh workflow run release.yml --repo DamienDrash/ferris-idea --ref vX.Y.Z -f action=finalize -f tag=vX.Y.Z -f publish=true
    ```
 
-   It checks that the draft holds exactly the expected files (the DMG and its `.sha256`, the eight
+   It checks that the draft holds exactly the expected files (the DMG and its `.sha256`, the ten
    Linux files and their two `.sha256` lists, the MCP Bundle and its `.sha256`, the provenance
    file; the APK and its `.sha256` may be there, but only both together, and so may the IPA and its
    `.sha256` and the three Windows files), checks every `.sha256` file,
@@ -310,14 +313,14 @@ Every release from v1.6.0 on is also a container image in GitHub Packages, liste
 "Packages" on the repository page:
 
 ```sh
-docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea:1.6.0
+docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea:1.16.0
 ```
 
 starts the MCP server over stdio for the folder mounted at `/workspace` (the image's default
 command is `mcp /workspace`). Other headless commands work the same way, for example
-`docker run --rm ghcr.io/damiendrash/ferris-idea:1.6.0 --version` or `… capabilities`. An MCP
+`docker run --rm ghcr.io/damiendrash/ferris-idea:1.16.0 --version` or `… capabilities`. An MCP
 client starts it with `"command": "docker"` and
-`"args": ["run", "-i", "--rm", "-v", "/absolute/path/to/project:/workspace", "ghcr.io/damiendrash/ferris-idea:1.6.0"]`.
+`"args": ["run", "-i", "--rm", "-v", "/absolute/path/to/project:/workspace", "ghcr.io/damiendrash/ferris-idea:1.16.0"]`.
 
 | | |
 |---|---|
@@ -341,7 +344,7 @@ around the archive's binary on a runner of that architecture. Before pushing it 
 image again. It attests the image's build provenance and an SPDX SBOM of each architecture, so
 
 ```sh
-gh attestation verify oci://ghcr.io/damiendrash/ferris-idea:1.6.0 --repo DamienDrash/ferris-idea
+gh attestation verify oci://ghcr.io/damiendrash/ferris-idea:1.16.0 --repo DamienDrash/ferris-idea
 ```
 
 shows that the image was built by that workflow. Only its publish jobs may write packages; the run's

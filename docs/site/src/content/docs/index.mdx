@@ -2,58 +2,65 @@
 title: Ferris IDEA documentation
 seoTitle: "Ferris IDEA: open-source IDE in Rust with a SQL client"
 description: "Ferris IDEA is an open-source IDE written in Rust: editor, debugger, Git and a built-in SQL client in one window, with its operations open to AI agents over MCP."
-template: splash
+tableOfContents: false
 editUrl: false
 hero:
   title: "Ferris IDEA: an open-source IDE written in Rust"
-  tagline: Your IDE. Your database. Your model. A Rust-native IDE with a built-in SQL client, where you and the AI you choose build software together.
+  tagline: Editor, debugger, Git and SQL client in one window. AI agents you connect use the same operations, under rights you grant.
   actions:
     - text: Install Ferris IDEA
       link: start/install/
       icon: right-arrow
-    - text: Browse the MCP tools
-      link: reference/mcp-tools/
-      variant: minimal
+    - text: Try it in the browser
+      link: https://damiendrash.github.io/ferris-idea/try/
+      variant: secondary
     - text: Source on GitHub
       link: https://github.com/DamienDrash/ferris-idea
       icon: external
       variant: minimal
 ---
-import { CardGrid, LinkCard } from '@astrojs/starlight/components';
 import Screenshot from '../../components/Screenshot.astro';
-import hero from '../../assets/shots/java-debugger.webp';
+import Ways from '../../components/Ways.astro';
+import hero from '../../../../images/hero-dark.webp';
 import tools from '../../generated/mcp-tools.json';
+
+{/* The light picture is shown in the light theme as soon as docs/images/hero-light.webp exists. */}
+export const light = Object.values(import.meta.glob('../../../../images/hero-light.webp', { eager: true, import: 'default' }))[0];
+
+{/* Links in the hero are not rewritten for the base path: they are written relative. */}
+
+## What do you want to do?
+
+<Ways items={[
+  { goal: 'Install it', text: 'macOS, Linux, a Windows preview, or a container without a window.', to: 'start/install' },
+  { goal: 'Take the first steps', text: 'Open a project, trust it and get to work.', to: ['start/first-ten-minutes', 'start/first-project'] },
+  { goal: 'Connect an AI agent', text: 'Claude Code, Cursor or another MCP client, and its first right.', to: 'start/connect-an-agent' },
+  { goal: 'Work with a database', text: 'Connect to PostgreSQL, MySQL, MariaDB or SQLite, query and edit.', to: 'guides/databases/sql-client' },
+  { goal: 'Host it for your team', text: 'A Linux server that people open in the browser. In progress.', to: ['guides/self-hosting/install-the-server', 'guides/remote/self-host'] },
+  { goal: 'See what is not finished', text: 'What works, what is experimental and what is missing.', to: ['start/status-and-limits', 'https://github.com/DamienDrash/ferris-idea#development-status'] },
+]} />
 
 <Screenshot
   src={hero}
+  light={light}
   wide
   priority
-  alt="Ferris IDEA window on a small Java project: the Project tree on the left, the editor paused at a breakpoint in Warehouse.java with variable values shown beside the code, and below it the Debug tool window with two stack frames and the variables batch, ordered, item, fresh, this and items"
-  what="A Java program paused at a breakpoint, with inline values and the Debug tool window"
-  how="demo project, theme Ferris IDEA Dark"
-  build="debug build of commit 970f18e3"
-  date="2026-11-14"
+  alt="Ferris IDEA window on a small Python project: the Project tree on the left, the editor paused at a breakpoint in pricing.py with the values of discount and goods beside the code, the AI Chat on the right with a demo agent's request to edit one file, its diff and the buttons Don't allow, Don't allow, tell why… and Allow once, and below them the Debug tool window with three stack frames and the variables discount, goods and lines"
+  what="A Python program paused at a breakpoint, and an agent's edit that waits for your answer"
+  how="made-up project and demo agent, drawn off-screen"
+  build="debug build of the v1.16.0 source"
+  date="2026-12-27"
 />
 
-{/* Links in component props and in the hero are not rewritten for the base path: on this page
-    (the site root) they are written relative, elsewhere with withBase() (CONTRIBUTING-CONTENT.md). */}
+Ferris IDEA is a desktop IDE with code insight through language servers you install, a debugger, Git,
+database tools, an HTTP client and a terminal. It is under the Apache License 2.0, with no price, no
+account and no license check. The window is verified on macOS with Apple Silicon; there are Linux
+packages and a Windows preview.
 
-Ferris IDEA is an open-source desktop IDE: editor, code insight through language servers, debugger, Git,
-database tools, HTTP client and terminal in one window. The same operations are MCP tools for the AI
-agents you connect, and every tool that changes something first checks a right you granted. It is under
-the Apache License 2.0, with no price, no account and no license check. The window is verified on macOS
-with Apple Silicon; there are Linux packages and a Windows preview.
+## Look something up
 
-## Where to start
-
-<CardGrid>
-  <LinkCard title="Get started" href="start/install/" description="Install on macOS or Linux, or run the headless server in a container." />
-  <LinkCard title="SQL client" href="guides/databases/sql-client/" description="Connect to PostgreSQL, MySQL, MariaDB or SQLite, query, edit data and compare schemas." />
-  <LinkCard title="MCP server for coding agents" href="guides/ai/mcp-server/" description="What an agent can do through the IDE: rename symbols, debug, run SQL and use Git." />
-  <LinkCard title="Plan work on boards" href="guides/planning/boards/" description="The same tickets as a list, Kanban, Scrum, Gantt or Eisenhower matrix." />
-  <LinkCard title="MCP tools" href="reference/mcp-tools/" description={`All ${tools.count || 'the'} tools an agent can call, with their arguments and the rights they need.`} />
-  <LinkCard title="Keyboard shortcuts" href="reference/keyboard-shortcuts/" description="Find any shortcut by name, or press the keys to find the action." />
-  <LinkCard title="How an agent's call is checked" href="explanation/agent-calls/" description="Rights, dry runs, project trust and the log of changing calls." />
-  <LinkCard title="Costs and comparison" href="explanation/comparison/" description="What the license of each IDE costs for your team, side by side." />
-  <LinkCard title="Ferris IDEA and other IDEs" href="explanation/other-ides/" description="How it differs from IntelliJ IDEA, DataGrip, Visual Studio Code and Zed." />
-</CardGrid>
+- [Keyboard shortcuts](/reference/keyboard-shortcuts/): find one by name, or press the keys to find the action.
+- [MCP tools](/reference/mcp-tools/): all {tools.count || ''} operations an agent can call, with the rights they need.
+- [Command line](/reference/cli/): every command of the program.
+- [Coming from another IDE](/guides/settings/import-from-other-ides/) and [how Ferris IDEA differs](/explanation/other-ides/).
+- [What's new](/whats-new/) in the current version.

@@ -211,12 +211,18 @@ const norm = (shortcut: string) =>
 		font-family: var(--sl-font-mono);
 		font-size: var(--sl-text-2xs);
 		color: var(--fi-text-muted);
+		/* On a phone a long id breaks, so that the keys beside it stay in view. */
+		overflow-wrap: anywhere;
 	}
 	.fi-keys__combo {
 		display: inline-flex;
 		flex-wrap: wrap;
 		gap: 0.2rem;
 		align-items: center;
+	}
+	/* The keys of one shortcut stand on one line: no space above the second as between paragraphs. */
+	.fi-keys__combo > * {
+		margin-block: 0;
 	}
 	.fi-keys__then,
 	.fi-keys__or,

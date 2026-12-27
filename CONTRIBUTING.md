@@ -25,9 +25,9 @@ Code from outside the project is merged only after you have accepted the
 and the checks of your pull request have passed. A pull request from a fork runs the public CI only
 after a maintainer approved the run.
 
-## The rules, when that changes
+## The rules
 
-1. **Never** add code, decompiled output, icons, images, fonts, colour themes,
+1. **Never** add code, decompiled output, icons, images, fonts, color themes,
    help texts or screenshots from proprietary JetBrains products, or from
    anything else whose license you have not checked. Apache-2.0 material from
    `intellij-community` is allowed under rule 8.
@@ -55,6 +55,58 @@ after a maintainer approved the run.
    specification or ADR number is reserved first in
    [`docs/specifications/RESERVED.md`](docs/specifications/RESERVED.md)
    (`scripts/spec-number.sh next` prints the next free one).
+
+## Build from source
+
+Requirements: `git`, and the stable Rust toolchain with `rustfmt` and `clippy`, Rust 1.100 or newer,
+installed with [rustup](https://rustup.rs). The checkout's `rust-toolchain.toml` names that
+toolchain; `rustup toolchain install` in the checkout installs or updates it. On macOS, the Xcode
+command line tools (`xcode-select --install`). On Linux (Debian and Ubuntu package names): a C and
+C++ compiler and `pkg-config`, because SQLite and DuckDB are compiled from their bundled sources;
+the OpenSSL headers; and the libraries the window toolkit needs:
+
+```sh
+sudo apt-get install -y build-essential pkg-config libssl-dev \
+  libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libfontconfig-dev \
+  libfreetype-dev libx11-xcb-dev libxcb1-dev libvulkan-dev
+```
+
+On 64-bit ARM Linux also `lld`: the checkout's `.cargo/config.toml` links with it there, because
+GNU ld cannot link the debug build on that architecture. To open the window, Linux needs a Vulkan
+driver; without a graphics driver that brings one, Mesa's software driver works
+(`mesa-vulkan-drivers`).
+
+Clone the repository with `git clone` and the URL GitHub shows under **Code**, then `cd` into the
+new folder. In that checkout:
+
+1. Build: `cargo build -p ferris-idea` (a cold debug build of a fresh clone took 7 min 7 s on an
+   Apple Silicon Mac, measured once).
+2. Check: `target/debug/ferris-idea --version`
+3. Open the window: `target/debug/ferris-idea ui /path/to/project`
+4. Or call a tool without a window: `target/debug/ferris-idea call /path/to/project workspace_info`
+5. Or connect an agent: [Connect an AI agent](https://damiendrash.github.io/ferris-idea/start/connect-an-agent/),
+   with the absolute path of `target/debug/ferris-idea` as the command
+
+Notes:
+
+- `ferris-idea --help` prints every command; `ferris-idea <command> --help` explains one.
+- On macOS, `scripts/bundle-macos.sh` makes a release build (`cargo build --release -p ferris-idea`)
+  and puts a local, ad-hoc signed `FerrisIDEA.app` into `target/bundle/macos/`; start it with
+  `open target/bundle/macos/FerrisIDEA.app`. It is not notarized and runs on the Mac that built it.
+- `ferris-idea ui --selftest` opens a window on a temporary folder and checks it with key presses
+  and clicks. It takes over the screen for a few minutes; do not type or click while it runs. Its
+  last line is the result, such as `{"checks":1063,"failed":[],"skipped":[]}`.
+- `cargo test --workspace` is heavy and many tests need external tools; for a change, run
+  `scripts/check-pr.sh` ([Checks](#checks)).
+
+Verified for these steps on 2026-11-16, in a fresh clone on macOS 27 (Apple Silicon): `cargo build
+-p ferris-idea`, `ferris-idea --version`, `ferris-idea ui`, `ferris-idea mcp`, `ferris-idea call` and
+`scripts/bundle-macos.sh`; the window self-test of the bundle passed 1063 of 1063 checks. The
+Linux packages are the ones the build scripts of the bundled C libraries and the window toolkit
+need, as the Linux self-test machine installs them (`scripts/linux-ui-selftest-lima.sh`). On
+Ubuntu 24.04 (x86_64, gcc 13) on the same day: `cargo build -p ferris-idea`, `ferris-idea --version`, `ferris-idea call`, `ferris-idea mcp` and SQL calls through `run_sql`;
+`ferris-idea ui` and its self-test were not re-run there, because that machine has
+no display.
 
 ## Checks
 
@@ -123,8 +175,10 @@ status of every language are in [docs/TRANSLATIONS.md](docs/TRANSLATIONS.md).
   speaker and whether you used machine translation.
 - **Review:** a translation not yet read by a native speaker carries `review: needed` and says so
   to its readers. A native speaker's review removes those marks in a pull request of its own.
-- **The application's interface** is English only today; its localisation is specified in
-  [SPEC-0369](docs/specifications/SPEC-0369-localised-user-interface.md) and not built yet.
+- **The application's window:** its texts are Fluent files in
+  [`crates/i18n/locales/`](crates/i18n/locales/), one folder per language. So far the Welcome window,
+  sharing and Settings › Appearance can be translated; the rest is English
+  ([how](docs/site/src/content/docs/translate.mdx), [SPEC-0369](docs/specifications/SPEC-0369-localised-user-interface.md)).
 
 ## Licensing of contributions
 

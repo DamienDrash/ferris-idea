@@ -13,7 +13,7 @@ The desktop application has its own rules: [APPLICATION_UI.md](APPLICATION_UI.md
 | Primary tagline | **Your IDE. Your database. Your model.** (chosen by the project owner on 2026-11-16 from four proposals; it replaces "The IDE for developers." and the proposal of 2026-11-14) |
 | Tagline line two | A Rust-native IDE with a built-in SQL client, where you and the AI you choose build software together. ("The AI you choose": a local model or any endpoint through the AI Assistant's OpenAI-compatible setting, or an agent such as a CLI tool over MCP; see License term) |
 | Secondary description | Rust-native. Rights granted per workspace. You keep the window. (short descriptor for places without room for line two; the README head uses line two) |
-| Category term | **IDE AI harness**, always introduced as "what we call" or "our term": the project coined it (definition in the README section "What an Agent Can Do with It") |
+| Category term | **IDE AI harness**, always introduced as "what we call" or "our term": the project coined it (not used in the README) |
 | GitHub description | Ferris IDEA: an open-source, Rust-native IDE for code and databases whose operations are MCP tools for AI agents. Stable. (set by the project owner's coordinator on 2026-11-22; "source-available" replaced by "open-source" on 2026-11-25, ADR-0038) |
 | GitHub topics | `rust`, `ide`, `code-editor`, `database-tools`, `sql`, `developer-tools`, `mcp`, `ai-agents`, `open-source`, `stable`, `llm`, `ai-coding`, `database-client`, `sql-client`, `gpui`, `mcp-server`, and the descriptive topics `intellij`, `intellij-ide`, `intellij-idea` (the product owner's decision of 2026-12-01: they say which IDE's functional scope is rebuilt, so people comparing IDEs find it; they never come with JetBrains logos, and the independence notice stays in the README) (`open-source` replaced `source-available` on 2026-11-25, ADR-0038). The topic `alpha` was replaced by `stable` on 2026-11-22 (stage stable since v1.0.0, CONTENT_STYLE_GUIDE §5). The earlier topic `clean-room` is dropped: the bare word promises more than the record shows (the roles are separated by commit and document type and taken by AI agents, not by separated teams) |
 | License term | **open source**, Apache License 2.0 (`Apache-2.0`) since 2026-11-25 (ADR-0038; before: source-available under PolyForm Shield 1.0.0). Never "source-available" for the current version; "free" never stands alone (it can mean price or freedom) |
@@ -80,7 +80,7 @@ contents). Not allowed: "every
 capability is a tool", "where a preview is possible", "nothing runs without a right",
 "everything is logged", "audit trail", "tamper-proof", "safe", "secure",
 "quantum-safe", "audited", "works with any agent", "better for agents than a shell". Tool counts
-next to those of another product only in the sourced comparison of the README, with the sentence
+next to those of another product only in the sourced comparison of the website, with the sentence
 that a count says nothing about depth (project owner, 2026-12-22). Remote paths: say what is enforced and where the code is, with
 the sentence that no independent audit exists.
 

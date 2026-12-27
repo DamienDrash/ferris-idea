@@ -85,6 +85,13 @@ Ferris IDEA does not add the private file to `.gitignore` and does not warn when
 Add `http-client.private.env.json` to your `.gitignore` yourself before the first commit.
 :::
 
+### Use a token from the vault
+
+An agent can send a request whose token it never sees, from [the vault](/guides/ai/vault/). Write `{{vault:<handle>}}` in a header value,
+with the handle of a vault entry. The value is filled in only when an agent sends the request with
+`send_http_request`, after you allow it, only for the hosts of the entry, and only over HTTPS or to your
+own computer; redirects are not followed.
+
 ## Choose an environment
 
 When the files define one environment, it is used. With several, choose one:

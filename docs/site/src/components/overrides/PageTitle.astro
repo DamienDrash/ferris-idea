@@ -1,0 +1,21 @@
+---
+// Starlight's page title; on a page with a weight of its own in the search (src/lib/search-weight.mjs) the
+// heading says so itself, because Pagefind gives a heading its own weight whatever is around it.
+import Default from '@astrojs/starlight/components/PageTitle.astro';
+import { pagePath, searchWeight } from '../../lib/search-weight.mjs';
+
+const { locale, entry } = Astro.locals.starlightRoute;
+const weight = searchWeight(pagePath(Astro.url, import.meta.env.BASE_URL, locale));
+---
+
+{weight ? <h1 id="_top" class="fi-page-title" data-pagefind-weight={weight.title}>{entry.data.title}</h1> : <Default />}
+
+<style>
+	.fi-page-title {
+		margin-top: 1rem;
+		font-size: var(--sl-text-h1);
+		line-height: var(--sl-line-height-headings);
+		font-weight: 600;
+		color: var(--sl-color-white);
+	}
+</style>

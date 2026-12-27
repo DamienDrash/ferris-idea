@@ -13,14 +13,15 @@ import Status from '../../../../components/Status.astro';
 
 Ferris IDEA gets its code insight from language servers and its debugger from debug adapters.
 Neither is bundled: you install the ones for your languages, and Ferris IDEA finds them on your
-`PATH` the next time a file of that language opens. SQL needs nothing; Ferris IDEA serves it
-itself, in the SQL console and the database tools.{/* link: /guides/databases/connect/ */}
+`PATH` the next time a file of that language opens. SQL and `.properties` files need nothing;
+Ferris IDEA serves them itself. For SQL, start with
+[Connect to a database](/guides/databases/connect/).
 
 ## Support per language
 
-The table is derived from the specifications and from what the MCP tools `language_servers`,
-`debug_adapters` and `project_model` report in the main build of version 1.6.0 on 2026-12-04.
-"Own" means Ferris IDEA does it itself, without the server.
+The table follows the specifications and what the MCP tools `language_servers`, `debug_adapters`
+and `project_model` report; the first two were run again with version 1.16.0 on 2026-12-27. "Own"
+means Ferris IDEA does it itself, without a server.
 
 | Language | Code insight | Build model and detected runs | Tests in the result tree | Debugger | Formatter |
 |---|---|---|---|---|---|
@@ -34,21 +35,22 @@ The table is derived from the specifications and from what the MCP tools `langua
 | [C and C++](/guides/languages/more-languages/) | clangd: <Status is="works" /> | none | none | lldb-dap | clangd |
 | [PHP](/guides/languages/more-languages/) | intelephense or phpactor: <Status is="works" /> | none | none | none | the server |
 | [Ruby](/guides/languages/more-languages/) | ruby-lsp or solargraph: <Status is="works" /> | Ruby versions only, no build model | none | none | RuboCop or Syntax Tree in the project |
-| [HTML, CSS, SCSS, Less](/guides/languages/more-languages/) | the HTML and CSS servers, plus own class and id navigation: <Status is="works" /> | none | none | none of its own | the server, or Prettier |
-| SQL | own: <Status is="works" /> | none | none | none | own |
+| [HTML, CSS, SCSS, Less](/guides/languages/more-languages/) | the HTML and CSS servers, plus own class and id navigation: HTML and CSS <Status is="works" />, SCSS and Less <Status is="experimental" /> | none | none | none of its own | the server, or Prettier |
+| SQL, `.properties` | own: <Status is="works" /> | none | none | none | SQL: own |
 | JSON, XML, YAML, Markdown, TOML, Shell, Dockerfile, Groovy, Scala, Swift, Lua, R | their servers: <Status is="experimental" /> | none | none | Swift: lldb-dap | some, see [more languages](/guides/languages/more-languages/#other-languages) |
 
-What every language with a server shares — completion, go to declaration, find usages, rename,
-inspections, quick fixes and Reformat Code — is described once in the guides
-*Edit and refactor* {/* link: /guides/project/edit-and-refactor/ */} and
-*Navigate and search*.{/* link: /guides/project/navigate-and-search/ */} What a server does not offer, the
+What every language with a server shares (completion, go to declaration, find usages, rename,
+inspections, quick fixes and Reformat Code) is described once, in
+[Complete code](/guides/project/code-completion/),
+[Refactor and format code](/guides/project/edit-and-refactor/) and
+[Navigate and search](/guides/project/navigate-and-search/). What a server does not offer, the
 language page says.
 
 ## See what this machine has
 
 **Settings › Languages & Frameworks** lists every language with the server it uses on this machine,
-or "missing" with the install command of the first candidate. The page only reads; nothing is
-stored there.
+or "missing" with the install command of the first candidate. SQL and `.properties` say "built
+in". The page only reads; nothing is stored there.
 
 <Screenshot
   src={shot}
@@ -59,8 +61,8 @@ stored there.
   date="2026-12-04"
 />
 
-SQL and `.properties` show as "missing — no server known" on this page, although Ferris IDEA
-handles both itself.
+The picture is from version 1.6.0. There, `sql` and `properties` still stood as missing; since
+1.7.0 they say "built in".
 
 An agent, or you on the command line, gets the same answer with more detail: the candidates in
 the order Ferris IDEA tries them, why each unusable one was skipped, and how the project's safe
@@ -69,7 +71,7 @@ mode limits it.
 <Command
   macos="ferris-idea call ~/Projects/tidepool language_servers"
   linux="ferris-idea call ~/Projects/tidepool language_servers"
-  note="Prints JSON; tried with the main build of 1.6.0 on 2026-12-04."
+  note="Prints JSON; run with version 1.16.0 on 2026-12-27. Use your own project's folder."
 />
 
 Debug adapters have their own list: the MCP tool `debug_adapters` names each adapter, its
@@ -86,11 +88,24 @@ languages and the command it would start.
    "No *Language* language server: *program* not found (install: *command*)". Install it and
    reopen the file.
 
-A project you have not trusted runs in safe mode: some servers start with the project's own code
-turned off (rust-analyzer without build scripts and proc macros, the TypeScript of the project not
-used), and the servers that would run the project's build are not started at all (Kotlin, Scala,
-Swift, Lua, R, ruby-lsp). Trusting the project starts them; see the guide
-*Open your first project*.{/* link: /start/first-project/ */}
+## In a project you have not trusted
+
+A project you have not trusted runs in safe mode. A server that could run a program the project
+names is then not started at all; the others start, some with less.
+
+| In safe mode | Servers |
+|---|---|
+| Not started | rust-analyzer (Rust), jdtls (Java), kotlin-language-server, vue-language-server, svelteserver, ngserver (Angular), basedpyright and pylsp (Python), phpactor (PHP), ruby-lsp and solargraph (Ruby), groovy-language-server, metals (Scala), sourcekit-lsp (Swift), lua-language-server, the R server |
+| Started with limits | typescript-language-server, vtsls and `tsc --lsp` with their own TypeScript and without downloading types; pyright with the Python on your `PATH` instead of the project's environment; gopls without cgo and without packages that are not on this machine yet; bash-language-server |
+| Started as usual | clangd, intelephense, the HTML, CSS and JSON servers, yaml-language-server, docker-langserver, lemminx, marksman, taplo |
+
+Without its server a language keeps highlighting, the file structure and text search. The status bar
+says why, for example "No Rust language server: rust-analyzer is not started in safe mode: it runs
+Cargo and rustup, whose settings in the project can name programs (trust the project to use it)".
+
+If you trust the authors of the project, click **Trust Project…** in the banner above the
+editor, or choose **File › Trust Project…**. The servers then start without reopening the
+project. [Open your first project](/start/first-project/) explains what else trust allows.
 
 ## For agents
 

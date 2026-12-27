@@ -1,0 +1,185 @@
+---
+title: Your first ten minutes
+seoTitle: "First steps: open, run, test, debug, commit"
+description: Create a small Python project by copy and paste, then complete and rename code, run a test, stop at a breakpoint and commit in Ferris IDEA.
+sidebar:
+  order: 2
+---
+import Screenshot from '../../../components/Screenshot.astro';
+import breakpointShot from '../../../assets/shots/first-steps-breakpoint.webp';
+import { Steps } from '@astrojs/starlight/components';
+import Command from '../../../components/Command.astro';
+import ShortcutFinder from '../../../components/ShortcutFinder.astro';
+
+At the end of this page you have a small project in which completion, tests, the debugger and Git
+work. It uses Python because that needs the least to install.
+
+You need Ferris IDEA ([Install](/start/install/)), Python 3 and Git with your name and e-mail set. The
+commands are for a terminal on macOS or Linux.
+
+## 1. Create the project
+
+Copy all of this into a terminal. It makes the folder `~/Projects/first-steps` with two files, a
+Python environment with pytest, and a first commit.
+
+```sh
+mkdir -p ~/Projects/first-steps && cd ~/Projects/first-steps
+
+cat > prices.py <<'EOF'
+def total(prices, discount=0):
+    subtotal = sum(prices)
+    return subtotal - subtotal * discount / 100
+
+
+if __name__ == "__main__":
+    print(total([20, 30, 50], discount=10))
+EOF
+
+cat > test_prices.py <<'EOF'
+from prices import total
+
+
+def test_total():
+    assert total([20, 30]) == 50
+
+
+def test_discount():
+    assert total([100], discount=10) == 90
+EOF
+
+cat > pyproject.toml <<'EOF'
+[project]
+name = "first-steps"
+version = "0.1.0"
+dependencies = ["pytest"]
+EOF
+
+printf '.venv/\n__pycache__/\n.pytest_cache/\n.ferris-idea/\n' > .gitignore
+
+python3 -m venv .venv
+.venv/bin/python -m pip install pytest
+git init
+git add .
+git commit -m "Add prices"
+```
+
+## 2. Install the language server and the debugger
+
+Ferris IDEA brings neither. Completion, errors and Rename come from a language server; breakpoints in
+Python need debugpy. Install both once, in a folder of their own:
+
+```sh
+python3 -m venv ~/ferris-tools
+~/ferris-tools/bin/python -m pip install basedpyright debugpy
+```
+
+Without them the status bar says **No Python language server: …** when you open a Python file, and
+**Cannot debug Python: debugpy is not installed** when you start the debugger.
+
+## 3. Open and trust the project
+
+Start Ferris IDEA from the same terminal, so that it finds the two tools:
+
+<Command
+  macos={'cd ~/Projects/first-steps\nPATH="$HOME/ferris-tools/bin:$PATH" /Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea ui .'}
+  linux={'cd ~/Projects/first-steps\nPATH="$HOME/ferris-tools/bin:$PATH" ferris-idea ui .'}
+/>
+
+Ferris IDEA asks **Trust and open project "first-steps"?** You wrote these files yourself, so choose
+**Trust Project**. The default, **Preview in Safe Mode**, opens the project without running anything
+of it: no tests, no debugger. If you chose that, **File › Trust Project…** asks again.
+
+The window shows the files at the left. The status bar names the interpreter, with `.venv`.
+
+## 4. Complete and rename
+
+<Steps>
+
+1. Open `prices.py`: double-click it in the Project tool window, or press
+   <kbd>⇧</kbd><kbd>⌘</kbd><kbd>O</kbd> (<kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>N</kbd>), type `prices` and
+   press <kbd>↩</kbd>.
+2. Add a line at the end, indented like the one above it, and type `print(tot`. The list offers
+   `total`. Take it with <kbd>↩</kbd> or a click. If no list opens, press
+   <kbd>⌃</kbd><kbd>Space</kbd>.
+3. Finish the line: `print(total([5, 5]))`.
+4. Put the caret on `total` in the first line and choose **Refactor › Rename…**, or press
+   <kbd>⇧</kbd><kbd>F6</kbd>. Type `total_price` and press <kbd>↩</kbd>. The status bar says how many
+   files changed: the test file is one of them.
+5. Save with **File › Save All** (<kbd>⌘</kbd><kbd>S</kbd>, <kbd>Ctrl</kbd><kbd>S</kbd>).
+
+</Steps>
+
+## 5. Run a test
+
+<Steps>
+
+1. Open `test_prices.py`.
+2. Click ▶ beside `test_discount`. With the keyboard, put the caret into the function and press
+   <kbd>⌃</kbd><kbd>⇧</kbd><kbd>R</kbd> (<kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>F10</kbd>).
+3. The Run tool window opens. When the run ends, `test_discount` stands there as passed.
+
+</Steps>
+
+For both tests at once, choose **Run › Run…** and then **pytest**.
+
+## 6. Stop at a breakpoint
+
+<Steps>
+
+1. Go back to `prices.py` and click the line number 3, the line with `return`. With the keyboard, put
+   the caret there and press <kbd>⌘</kbd><kbd>F8</kbd> (<kbd>Ctrl</kbd><kbd>F8</kbd>).
+2. Choose **Run › Debug Current File** (<kbd>⌃</kbd><kbd>⇧</kbd><kbd>D</kbd> on macOS).
+3. The program stops at line 3, and the Debug tool window shows `discount = 10`,
+   `prices = [20, 30, 50]` and `subtotal = 100`.
+4. **Run › Resume Program** (<kbd>F9</kbd>) goes on. It stops once more, for the line you added.
+   Resume again, and the program prints `90.0` and `10.0`.
+
+</Steps>
+
+<Screenshot src={breakpointShot} alt="The editor paused at the breakpoint on line 3 of prices.py, with discount: 10 and subtotal: 100 beside the code; below it the Debug tool window with the frames total_price:3 and module:7 and the variables discount = 10, prices = [20, 30, 50] and subtotal = 100" what="The first stop of the debugger at line 3" how="drawn off-screen" build="debug build of the v1.16.0 source" date="2026-12-27" />
+
+## 7. Commit
+
+<Steps>
+
+1. Choose **Git › Commit…** (<kbd>⌘</kbd><kbd>K</kbd>, <kbd>Ctrl</kbd><kbd>K</kbd>). The Commit tool
+   window lists `prices.py` and `test_prices.py`, both ticked.
+2. Double-click a file to see what changed.
+3. Type a message, such as `Rename total to total_price`, and choose **Commit**
+   (<kbd>⌘</kbd><kbd>↩</kbd>, <kbd>Ctrl</kbd><kbd>Enter</kbd>). The list is empty again.
+
+</Steps>
+
+## Keep the tools for every start
+
+Started from the Dock or a desktop menu, Ferris IDEA uses the `PATH` of your login shell. To have the
+tools there too, add this line to `~/.zprofile` (or `~/.profile`) and start Ferris IDEA again:
+
+```sh
+export PATH="$HOME/ferris-tools/bin:$PATH"
+```
+
+`python3` in new terminals is then the one of that folder. If you do not want that, keep the start
+command of step 3.
+
+## If it does not work
+
+- **`python3 -m venv` fails on Debian or Ubuntu.** Run `sudo apt install python3-venv`.
+- **`git commit` asks who you are.** Set `git config --global user.name` and `user.email`, then run
+  the last two lines of step 1 again.
+- **No completion, no errors.** Look at **Settings › Languages & Frameworks**: the line for Python must
+  name `basedpyright-langserver`. If it says missing, start Ferris IDEA as in step 3.
+- **`No module named pytest`.** Click the interpreter in the status bar and choose the one in `.venv`.
+
+Another language needs its own two programs; each page names them:
+[Java and Kotlin](/guides/languages/java-kotlin/),
+[JavaScript and TypeScript](/guides/languages/javascript-typescript/),
+[Rust](/guides/languages/rust/), [Go](/guides/languages/go/), and
+[all others](/guides/languages/overview/).
+
+## Next
+
+<ShortcutFinder ids={['SearchEverywhere', 'GotoFile', 'RenameElement', 'RunClass', 'ToggleLineBreakpoint', 'CheckinProject']} />
+
+- [Open your first project](/start/first-project/): your own folder, or a clone.
+- [Connect an AI agent](/start/connect-an-agent/).

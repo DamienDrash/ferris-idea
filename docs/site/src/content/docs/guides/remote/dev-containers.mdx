@@ -1,0 +1,99 @@
+---
+title: Dev containers
+seoTitle: Dev containers from devcontainer.json
+description: Start a hardened container from a project's devcontainer.json, see what the file may and may not ask for, and allow features and debuggers in Settings.
+sidebar:
+  order: 4
+---
+import { Steps } from '@astrojs/starlight/components';
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import Status from '../../../../components/Status.astro';
+
+A project with a `devcontainer.json` brings its own working environment. Ferris IDEA reads the file, shows what it would
+start, and starts the container on your Docker engine. This is <Status is="experimental" /> and has **no button in the
+window yet**: you start it with a tool, from a terminal or through an agent. The window has the settings.
+
+## Before you start
+
+- A Docker engine that Ferris IDEA [can reach](/guides/remote/containers/#before-you-start).
+- The program `ferris-idea` on your `PATH`.
+- `.devcontainer/devcontainer.json` or `.devcontainer.json` in the project, with an `image` or a
+  `build.dockerfile`.
+
+## Start the container
+
+<Steps>
+
+1. Look at the plan. Nothing is started, and no engine is contacted.
+
+   ```sh
+   ferris-idea call ~/Projects/demo-shop devcontainer_plan
+   ```
+
+   The answer has the image, the folders, the ports and the commands in order. `can_start` says whether it can
+   start; every refused property is listed with its reason.
+
+2. A real start runs the project's own commands in the container. It needs a
+   [trusted project](/start/first-project/) and the right `run`, which you grant per project.
+
+   ```sh
+   ferris-idea call ~/Projects/demo-shop devcontainer_up '{"dry_run": false}'
+   ```
+
+   The answer names the container, its runtime and each port on `127.0.0.1`.
+
+3. The container appears in **View › Tool Windows › Containers**. Open a shell there with <kbd>e</kbd>, or
+   [open its folder as a project](/guides/remote/containers/#open-a-container-or-pod-as-a-project-host).
+
+4. Remove it when you are done. Named volumes stay.
+
+   ```sh
+   ferris-idea call ~/Projects/demo-shop devcontainer_down '{"dry_run": false}'
+   ```
+
+</Steps>
+
+Every start is fresh: the old container goes, the image is pulled or built again. What you installed by hand is gone;
+the project folder and named volumes stay.
+
+## What the container may do
+
+The container runs with few capabilities, cannot gain privileges, and publishes ports on `127.0.0.1` only. It uses gVisor
+when the engine offers it. It can change every file of the project, and it reaches the network like any
+container of your engine.
+
+These properties are refused, whatever the file says: `privileged`, `capAdd`, `securityOpt`, `runArgs`, `initializeCommand`
+(it would run on your computer), `${localEnv:…}`, mounts from outside the project, the engine's socket, and Compose-based
+files.
+
+## Allow more for one project
+
+Open **Settings › Build, Execution, Deployment › Dev Containers**. The choices are stored in your settings, so a
+cloned project cannot make them for you, and neither can an agent.
+
+- **Debugger: add SYS_PTRACE for this project** lets debuggers attach to running processes.
+- **sudo: leave out no-new-privileges for this project** lets programs in the container use `sudo`.
+- **Feature registries** lists where features may come from, for example `ghcr.io/devcontainers/features`. It is empty at
+  first, so every feature is refused. A feature's install script runs as root in the image's build.
+
+Features must also be pinned in `devcontainer.json`, as `ghcr.io/devcontainers/features/node:1@sha256:<64 hex digits>`.
+
+## If it does not work
+
+| What you see | What to do |
+|---|---|
+| `can_start` is false | Read the refused properties in the plan and change the file. |
+| A feature's registry is not on the allow list | Add it in Settings, if you trust it. |
+| The start asks for trust or a right | Trust the project, and grant `run` for it. |
+| A command of the file failed | The answer has its exit code and output. The container stays, so you can look inside. |
+
+## For agents
+
+`devcontainer_up` and `devcontainer_down` only show what they would do unless `dry_run` is false.
+
+<ToolExplorer names={['devcontainer_plan', 'devcontainer_up', 'devcontainer_down']} />
+
+## Next
+
+- [Containers and Kubernetes](/guides/remote/containers/)
+- [Workspaces on your own server](/guides/self-hosting/workspaces/)

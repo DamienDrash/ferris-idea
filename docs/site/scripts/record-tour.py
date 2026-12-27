@@ -5,7 +5,7 @@ A tour is written as a script, src/content/tours/<id>/script.json, and this prog
 into real frames and the manifest tour.json that the Tour component plays (media/README.md):
 
     {
-      "title": "Five views of the same tickets",
+      "title": "The same tickets in several views",
       "project": "throwaway demo project with 18 demo tickets; theme Ferris IDEA Dark",
       "crop": [0, 0, 1, 0.6],            # optional: x, y, width, height as shares of the window
       "width": 1600,                       # frame width in pixels after scaling

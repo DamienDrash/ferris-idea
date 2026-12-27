@@ -1,5 +1,5 @@
 {
-  "title": "Five views of the same tickets",
+  "title": "The same tickets in several views",
   "build": "v1.5.1 release build",
   "recorded": "2026-12-01",
   "how": "ferris-idea drive click id=tickets-view-…, then ferris-idea drive screenshot after each step",

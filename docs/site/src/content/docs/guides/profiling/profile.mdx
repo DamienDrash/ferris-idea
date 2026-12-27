@@ -28,16 +28,20 @@ Ferris IDEA chooses from the configuration's program and your system; there is n
 
 On Linux, `perf` must be allowed: when `kernel.perf_event_paranoid` is above 2, Ferris IDEA says
 so before it starts and names the command (`sudo sysctl kernel.perf_event_paranoid=2`); it never
-changes the setting itself. Profiling on Windows is not available. Kotlin's own `kotlin` launcher
-is not profiled; run the program through `java` or Gradle `run` instead.
+changes the setting itself. On Windows, native programs cannot be profiled, and Python and Java have
+not been tried there. Kotlin's own `kotlin` launcher is not profiled; run the program through `java`
+or Gradle `run` instead.
 
 ## Profile a run configuration
+
+The project must be [trusted](/start/first-project/#trust-the-project-or-keep-safe-mode): profiling
+runs its code.
 
 1. Select the configuration in the run widget: one from `run.toml`, or what you ran last, such as
    a file started with Run Current File ([Run configurations](/guides/run-debug/run-configurations/)).
 2. Choose **Run › Profile** for time, or **Run › Profile Memory**. Both are also in the ⋮ menu
    next to the Run and Debug buttons. On a line with a ▶ for a `main`, <kbd>⌥</kbd><kbd>↩</kbd>
-   offers **Profile '*name*'** as well.
+   (<kbd>Alt</kbd><kbd>Enter</kbd>) offers **Profile '*name*'** as well.
 3. The before-launch steps run, then the program runs once under the profiler. The status bar
    says "Profiled *name*: *n* ms" when it is done, and the **Profiler** tool window opens.
 

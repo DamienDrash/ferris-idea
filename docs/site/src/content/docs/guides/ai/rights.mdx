@@ -1,11 +1,205 @@
 ---
-title: "Grant rights to an agent"
-description: "Rights per workspace, database permissions per connection, project trust and the log of changing calls."
-draft: true
+title: Grant rights to an agent
+seoTitle: Control what an AI agent may do in the IDE
+description: The 21 workspace rights and 4 database permissions of an AI agent, how to grant and take them back, what a refusal looks like, and what rights do not cover.
 sidebar:
   order: 3
 ---
+import { Steps } from '@astrojs/starlight/components';
+import ShortcutFinder from '../../../../components/ShortcutFinder.astro';
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import Status from '../../../../components/Status.astro';
 
-{/* Draft: not published until `draft: true` is removed. Brief: docs/site/CONTRIBUTING-CONTENT.md, section "ai". */}
+An agent that is connected to Ferris IDEA can read your project's files and preview changes. Every
+tool that changes something checks a right first, and you are the one who grants it. Rights are the
+permissions of the agent, kept in the file `agent-permissions.toml`. This page shows how to give a
+right, how to take it back, and where rights end. Rights for agents are part of the
+agent path: <Status is="experimental" />.
 
-This page is being written.
+You need a project folder and a [connected agent](/start/connect-an-agent/). A right holds for one
+project folder and for every agent that connects to it, not for one agent alone.
+
+## Grant a right in the window
+
+The window can ask you only when the agent is connected over HTTP to the open window. Over standard
+input and output nobody is asked: the call is refused, and you grant with the file below.
+
+<Steps>
+
+1. Let the agent work. When it needs a right it does not have, a question appears, for example
+   **Allow "claude-code" the right "write" in workspace "demo-shop"?** It names the client, the right,
+   the action and how far your answer reaches.
+2. Choose an answer:
+   - **Deny**: this call is refused, and the same session is not asked again for this right.
+   - **Allow Once**: this one call goes through. The next one asks again.
+   - **Always for This Workspace**: the right is written to your grant file and holds until you
+     remove it.
+3. The question closes and the agent goes on, or gets a refusal that starts with `denied:`.
+
+</Steps>
+
+With the keyboard, move to a button with <kbd>Tab</kbd> and press it with <kbd>Space</kbd> or
+<kbd>Return</kbd>. **Deny** is chosen at first, so <kbd>Return</kbd> alone grants nothing.
+A question without an answer is withdrawn after two minutes, and the call is refused.
+
+Some actions ask for that one call each time, whatever you granted, and offer only **Deny** and
+**Allow Once**. Closing a ticket and sending changes to an issue tracker are two of them.
+
+## Grant a right in the file
+
+This works for every agent, with or without a window.
+
+<Steps>
+
+1. Ask for the current state. The answer names your grant file and what it allows now:
+
+   ```sh
+   ferris-idea call ~/Projects/demo-shop agent_permissions
+   ```
+
+2. Open that file, `agent-permissions.toml`, in any editor. It lies in your settings folder,
+   normally `~/.config/ferris-idea/`. Create it if it is missing.
+3. Add an entry with the folder and only the rights the task needs:
+
+   ```toml
+   [[workspace]]
+   path = "/Users/you/Projects/demo-shop"
+   allow = ["write", "vcs-write"]
+   ```
+
+4. Run the command of step 1 again. `allow` lists the two rights, and `problem` is `null`.
+
+</Steps>
+
+The file is read again for every call, so nothing needs a restart. A grant holds for exactly this
+folder, not for the folders below it. No command and no MCP tool writes a right for you, and a grant
+file inside a project is ignored: a project file never grants an agent anything.
+
+## The 21 workspace rights
+
+Each name links to the tools that ask for it.
+
+| Right | What it opens |
+|---|---|
+| [`write`](/reference/mcp-tools/?right=write) | create, change, move and delete files of the project, its settings, breakpoints and saved connections included |
+| [`run`](/reference/mcp-tools/?right=run) | start programs: run configurations and any command, as you |
+| [`debug`](/reference/mcp-tools/?right=debug) | start debug sessions |
+| [`trust`](/reference/mcp-tools/?right=trust) | trust the project, so that its own code may run |
+| [`http`](/reference/mcp-tools/?right=http) | send HTTP requests, also to issue trackers and package registries |
+| [`remote`](/reference/mcp-tools/?right=remote) | fetch, pull and push Git remotes |
+| [`ssh`](/reference/mcp-tools/?right=ssh) | reach SSH hosts and their files |
+| [`ports`](/reference/mcp-tools/?right=ports) | forward ports of a remote project's host to your computer |
+| [`vcs-write`](/reference/mcp-tools/?right=vcs-write) | change the repository: commit, branch, switch, merge, stash |
+| [`vcs-history`](/reference/mcp-tools/?right=vcs-history) | rewrite Git history: rebase, reset, drop commits, delete branches; never included in `vcs-write` |
+| [`secret-read`](/reference/mcp-tools/?right=secret-read) | read files that often hold secrets, such as `.env` and private keys |
+| [`terminal-read`](/reference/mcp-tools/?right=terminal-read) | read the output of terminal tabs, with known secrets masked |
+| [`ui`](/reference/mcp-tools/?right=ui) | operate the window; each action also needs the right of what it does |
+| [`settings`](/reference/mcp-tools/?right=settings) | change your own settings, which hold for every project |
+| [`agents`](/reference/mcp-tools/?right=agents) | start, prompt, read and stop other agents, and answer their requests |
+| [`vault`](/reference/mcp-tools/?right=vault) | store, generate, list and remove credentials, never read a value |
+| [`ticket-write`](/reference/mcp-tools/?right=ticket-write) | create tickets, comment on them and move them |
+| [`portfolio`](/reference/mcp-tools/?right=portfolio) | read the main cockpit values of all projects in your portfolio |
+| [`recent-projects`](/reference/mcp-tools/?right=recent-projects) | read which other projects you opened lately |
+| [`audit-read`](/reference/mcp-tools/?right=audit-read) | read a server's audit log, which names people and addresses |
+| [`quit`](/reference/mcp-tools/?right=quit) | quit Ferris IDEA or close a project's window |
+
+Start with `write` alone for an agent that edits code. Add `run` when it has to run your tests, and
+read [the limits](#what-rights-do-not-cover) before you do. Leave `vcs-history`, `secret-read`,
+`trust` and `settings` out until a task needs them.
+
+### The four database permissions
+
+A database is never opened by a workspace right alone. Each connection has its own four:
+`read-schema`, `read-data`, `modify-data` and `modify-schema`. The window offers **Always for This
+Connection** for them. [Let an agent use a database](/guides/databases/agents/) has the details and an
+example entry.
+
+## What an agent sees when it is refused
+
+The call changes nothing, and the answer names the missing right and the entry to add:
+
+```text
+error: not granted: this workspace does not grant agents the `write` right (create, change, move or
+delete files of the workspace); nobody was asked. …
+
+[[workspace]]
+path = "/Users/you/Projects/demo-shop"
+allow = ["write"]
+
+Use dry_run to see what would happen.
+```
+
+The agent can still read files and make dry runs. A tool that starts programs may answer
+`Safe mode` instead. Then the right is there but the project is not trusted. If you know the code, run
+`ferris-idea trust add ~/Projects/demo-shop`.
+
+## Take a right back
+
+No dialog lists or removes rights in this version. You do it in the file.
+
+<Steps>
+
+1. Open `agent-permissions.toml`.
+2. Remove the right from `allow`, or delete the whole `[[workspace]]` entry. If the same folder has
+   several entries, they add up: change each of them.
+3. Save. The next call that needs the right is refused.
+
+</Steps>
+
+A program the agent has already started keeps running. To stop the agents that Ferris IDEA started,
+choose **Tools › Stop All Agents**. To take trust back, run
+`ferris-idea trust remove ~/Projects/demo-shop`.
+
+If you do not know the menu entry's place, or work with the keyboard, open **Find Action**, type its
+name and press <kbd>Return</kbd>:
+
+<ShortcutFinder ids={['GotoAction']} />
+
+## Read what the agents did
+
+Every changing call leaves a line in the local log, `.ferris-idea/agent-log.jsonl` in the project,
+refused calls and dry runs included. Show the last lines:
+
+```sh
+tail -n 5 .ferris-idea/agent-log.jsonl
+```
+
+A line holds the time, the tool, the caller, the rights that were checked and the result. It does not
+hold file contents, SQL or values. One exception: for a command started with `run_command`, a line
+of its own names the command and its exit code. Git ignores the log.
+
+## What rights do not cover
+
+:::caution
+With `run`, in a trusted project, a command starts as you and without a sandbox. It can read and change
+whatever you can, outside the project too.
+:::
+
+- **The agent's own tools.** Rights cover calls to Ferris IDEA. An agent with its own shell or its own
+  file tools does not ask Ferris IDEA. Limit those in the agent's own settings.
+- **What starts under trust alone.** In a trusted project, language servers and the project's own
+  formatter and linter start without a right.
+- **Hooks.** A commit can run the repository's hooks; `vcs-write` is enough for that.
+- **Secrets by file name.** `secret-read` guards files whose names are known to hold secrets. A password
+  in an ordinary source file is read like any text.
+- **Text that misleads the agent.** Results are marked as untrusted, but that does not stop prompt
+  injection.
+- **How it is checked.** Tests read the tools' source to see that each changing tool checks a right.
+  That proves the check is written, not that every path reaches it. No external review has been done.
+- **The log is a plain file.** A program running as you can change it.
+
+## If it does not work
+
+- **`allow` is empty although you wrote an entry.** Look at `problem`. One unknown name or a typing error
+  makes the whole file grant nothing.
+- **Still empty, and `problem` is `null`.** The `path` is another folder. Copy it from the refusal. An
+  agent's Git worktree is a folder of its own and has no rights until you add it.
+- **No question appears.** The agent is connected over standard input and output, or you denied the same
+  right earlier in this session. Use the file, or start a new session.
+
+## The tools for this
+
+<ToolExplorer names={['agent_permissions', 'agent_limits', 'trust_project', 'revoke_project_trust']} />
+
+Next: [how an agent's call is checked](/explanation/agent-calls/), step by step, or
+[run agents in the window](/guides/ai/agents/).

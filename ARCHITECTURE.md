@@ -1,9 +1,9 @@
 # Architecture
 
-Ferris IDEA is a modular IDE written in Rust: 30 workspace crates. The mobile
+Ferris IDEA is a modular IDE written in Rust: 40 workspace crates. The mobile
 apps have thin Swift and Kotlin shells over a Rust core, and the build and
 check scripts are shell and Python. Language intelligence comes from external,
-standardised servers (LSP, DAP) wherever possible; the IDE itself owns the
+standardized servers (LSP, DAP) wherever possible; the IDE itself owns the
 editor, the workspace model, the database tooling, the user interface and the
 tools it offers to AI agents over MCP.
 
@@ -44,7 +44,7 @@ and checked by `scripts/check-docs.sh`.
                  refactoring (empty placeholder)
 ```
 
-The rows group the 29 crates by role; the exact edges are in the generated
+The rows group the crates by role; `sdk`, `i18n`, `operations` and `sandbox` are only in the table below, and the exact edges are in the generated
 graph below.
 
 Rules:
@@ -182,7 +182,7 @@ graph TD
 | `crates/host` | `ferris-idea-host` | the functions of a remote project that run on the host (`SPEC-0318`): language servers, inspections, search, Git, terminals, runs, port forwarding and the debug-adapter start, bound into `ferris-idea serve`; paths that leave the project folder are refused | no TCP listener of its own; servers and adapters over standard input and output |
 | `crates/serve` | `ferris-idea-serve` | the headless backend `ferris-idea serve` (`SPEC-0317`, `SPEC-0321`, ADR-0026): `--stdio` for the SSH channel, `--attach`, `--pair` for hosts without SSH, `--wss` for browsers, device list and revoke | no windowing toolkit |
 | `crates/pairing` | `ferris-idea-pairing` | the paired channel (`SPEC-0321`, ADR-0025 §1b, §1c): hybrid Noise handshake with ML-KEM-1024, encrypted channel, key store, pairing with a short code, the listener of `ferris-idea serve --pair` | `snow`, `libcrux-ml-kem` |
-| `crates/web` | `ferris-idea-web` | the WebSocket endpoint of `ferris-idea serve --wss` (`SPEC-0325`): TLS 1.3 with the hybrid group X25519MLKEM768 only, origin and host checks, authentication before the backend; no browser client exists yet | `rustls` |
+| `crates/web` | `ferris-idea-web` | the WebSocket endpoint of `ferris-idea serve --wss` (`SPEC-0325`): TLS 1.3 with the hybrid group X25519MLKEM768 only, origin and host checks, authentication before the backend, sign-in, and the page the browser loads (In progress) | `rustls` |
 | `crates/mobile` | `ferris-idea-mobile` | shared core of the mobile apps (ADR-0029, `SPEC-0326`): pair with a machine running `ferris-idea serve --pair`, list and read the files of its project; keys go through the platform keychain | `uniffi` bindings for Swift and Kotlin; allows `unsafe` for the generated bindings. Besides it, `unsafe` is only in `crates/win-acl` (Windows access lists, ADR-0036 D3) and in the binary crate `crates/app`, which does not apply the workspace lints (process start-up and macOS AppKit calls, six files); `crates/win-acl/tests/no_unsafe_elsewhere.rs` keeps it so |
 | `crates/hybrid-kx` | `ferris-idea-hybrid-kx` | the hybrid post-quantum key exchange `X25519MLKEM768` as a `rustls` group (`SPEC-0325`), for the web endpoint and the Git connections of the mobile core | no other workspace crate |
 | `crates/win-acl` | `ferris-idea-win-acl` | owner-only files and folders on Windows (ADR-0036 decision 3.1, D3): creates them with a protected access control list that has one entry for the current user, restricts existing ones, checks a file the user brings (TLS key); empty on other systems | `windows-sys` (pinned); the only crate whose own code may use `unsafe`, in one module, every block with a `SAFETY:` comment |
@@ -194,9 +194,16 @@ graph TD
 | `crates/ai` | `ferris-idea-ai` | optional AI Assistant (`SPEC-0138`), off by default: an OpenAI-compatible endpoint the user names, or the provider's own command line program for a subscription (ADR-0017) | `ferris-idea-http`; API keys in the OS keychain |
 | `crates/ui` | `ferris-idea-ui` | themes and colour schemes (`SPEC-0060`), bundled icons, keymaps (`SPEC-0028`), tool window layout (`SPEC-0167`) — no UI toolkit | `quick-xml`, `serde_json` |
 | `crates/formats` | `ferris-idea-formats` | Ferris IDEA exchange files (`SPEC-0303`): import preview, import, export without secrets, Share link; the envelope, shapes and migrations are `core::format` | `toml`; JSON Schemas in `docs/formats/` |
+| `crates/claude-link` | `ferris-idea-claude-link` | the link Claude Code connects to in a Ferris IDEA terminal: selection, open files, diagnostics, and diffs the user accepts or rejects (`SPEC-0358`) | loopback WebSocket |
+| `crates/http-script` | `ferris-idea-http-script` | response handler scripts of request files: a sandboxed JavaScript engine in a process of its own, and the approval store (`SPEC-0046`) | the Boa engine, in a separate process |
+| `crates/i18n` | `ferris-idea-i18n` | the localized user interface: message catalog, language choice, fallback to English (`SPEC-0369`, ADR-0042) | Fluent files in `locales/` |
+| `crates/vault` | `ferris-idea-vault` | the vault for agents: encrypted entries addressed by handles, scopes, audit log and redaction (`SPEC-0353`, ADR-0033) | the key is in the OS key store |
+| `crates/identity` | `ferris-idea-identity` | identity and audit of `ferris-idea serve`: OIDC sign-in, passkeys, people and roles, a hash-chained audit log, encryption at rest (`SPEC-0385`, ADR-0044) | |
+| `crates/netguard` | `ferris-idea-netguard` | the network of self-hosted workspaces: egress gateway with an allowlist, preview hosts, secrets as files, short-lived credentials (`SPEC-0387`) | |
+| `crates/sdk` | `ferris-idea-sdk` | early preview: call Ferris IDEA's capabilities from Rust over stdio, with stable error codes; the API will change | JSON over standard input and output |
 | `crates/refactoring` | `ferris-idea-refactoring` | empty placeholder: LSP refactorings and undo groups live in `languages` and `editor`, SQL rename in `database` | — |
 | `crates/workbench` | `ferris-idea-workbench` | window, editor view, project tree, tabs, tool windows, dialogs and popups | `gpui` (ADR-0003) |
-| `crates/mcp` | `ferris-idea-mcp` | MCP server: agents use the IDE as a tool (`SPEC-0006`, 316 tools on 2026-11-16, ADR-0008) | `rmcp`; stdio, and Streamable HTTP on loopback over `hyper` (`SPEC-0221`) |
+| `crates/mcp` | `ferris-idea-mcp` | MCP server: agents use the IDE as a tool (`SPEC-0006`, 507 tools in v1.16.0, ADR-0008) | `rmcp`; stdio, and Streamable HTTP on loopback over `hyper` (`SPEC-0221`) |
 | `crates/app` | `ferris-idea` | binary: CLI, composition root, window self-test, MCP HTTP server of the running window | `gpui`, `tokio` |
 | `crates/bench` | `ferris-idea-bench` | performance budgets and the headless benchmark harness (`SPEC-0260`); not part of the product | `toml`; measures `editor` and `languages` directly |
 | `crates/hardening` | `ferris-idea-hardening` | fuzz targets for parsers and protocol decoders and the long-session MCP soak test (M8.2); not part of the product | depends on the domain crates and `mcp` it exercises; `cargo-fuzz` project beside it |
@@ -248,7 +255,7 @@ graph TD
 MCP tools run the same domain code as the window. Reading files of the
 workspace, previews and dry runs are free. Every tool that changes something
 checks a right the user grants per workspace in their own settings folder
-(14 rights, `crates/core/src/permissions.rs`, `SPEC-0053`). Database access
+(21 rights, `crates/core/src/permissions.rs`, `SPEC-0053`). Database access
 for agents has four permissions per connection; the user grants them per
 workspace, connection and target in the same grant file, nothing is granted by
 default, and the project's connection file can only narrow them (`SPEC-0012`,
@@ -264,10 +271,10 @@ right and for a right named in the row that the tool's code does not check.
 The tests read the handlers' source: they prove that a check is written, not
 that every path reaches it.
 
-The user's view of this model, with the full list of its limits (no sandbox;
+The user's view of this model, with the full list of its limits (no sandbox for what `run` starts;
 formatters, linters and language servers start under trust alone; the log is
-a local file), has one home: the README section
-[What the Model Does Not Cover](README.md#what-the-model-does-not-cover).
+a local file), has one home: the page
+[Security and privacy, Known limits](https://damiendrash.github.io/ferris-idea/explanation/security-and-privacy/#known-limits).
 Ferris IDEA contains no agent loop and no model (ADR-0023).
 
 ## Direction
@@ -275,8 +282,9 @@ Ferris IDEA contains no agent loop and no model (ADR-0023).
 Ferris IDEA is presented as an IDE AI harness: the IDE's own operations are tools
 for agents, under rights, previews and a local log of runs and requests
 ([ADR-0023](docs/adr/0023-ferris-idea-as-agent-harness.md), status *proposed*).
-Planned, none of it built: verification gates, change sets, context packs, a
-harness benchmark and a sandbox for started programs.
+Change sets, verification gates and a sandbox for agents that the window starts are built (Experimental);
+programs an agent starts with the `run` right are not sandboxed. Context packs and a harness benchmark
+are planned.
 
 Quality gate QG-1 ([ADR-0015](docs/adr/0015-quality-gate-ai-native.md)) is recorded as reached on
 2026-11-16 ([gate report](docs/quality/QG-1-REPORT.md)). After the database tools, Ferris IDEA is
@@ -294,9 +302,9 @@ Remote work is the second direction, and part of it is on `main` already
 ([docs/architecture/REMOTE_AND_MOBILE.md](docs/architecture/REMOTE_AND_MOBILE.md), network rules in
 [ADR-0025](docs/adr/0025-network-security-for-remote-connections.md)): remote projects on
 `ferris-idea serve` (Experimental); remote debugging, more host types, paired devices and project
-rooms for working together (In progress, the rooms as a server half only); mobile apps (In
-progress, simulator and emulator only); a web IDE in the browser (Planned; the WebSocket endpoint
-exists, a client does not, [ADR-0028](docs/adr/0028-web-client-rendering.md)).
+rooms for working together (In progress); mobile apps (In
+progress, simulator and emulator only); a web IDE in the browser (In progress: the self-hosted server
+brings a page with files, editor and terminal, [ADR-0028](docs/adr/0028-web-client-rendering.md)).
 
 ## Technology evaluation
 

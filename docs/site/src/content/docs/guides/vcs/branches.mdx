@@ -1,7 +1,7 @@
 ---
 title: Work with branches and stashes
 seoTitle: Git branches and stashes
-description: Create, switch, rename and delete branches from the branch popup, keep favourites, switch with local changes, and set work aside in a stash.
+description: Create, switch, rename and delete branches from the branch popup, keep favorites, switch with local changes, and set work aside in a stash.
 sidebar:
   order: 2
 ---
@@ -12,6 +12,11 @@ import Status from '../../../../components/Status.astro';
 The branch widget in the main toolbar shows where you are and opens every branch operation. Local
 changes that would be overwritten by a switch go into a stash and come back afterwards. Branches,
 stash and cherry-pick: <Status is="works" />.
+
+You need a repository in a project you trust. In safe mode the popup lists branches, but switching,
+creating, merging and stashing are refused, and ahead and behind counts, tags and recent branches
+are left out; see [In a project you have not
+trusted](/guides/vcs/git/#in-a-project-you-have-not-trusted).
 
 ## Open the branch popup
 
@@ -27,7 +32,8 @@ The popup lists, with an empty filter:
   remote) and **Tags**, which starts closed. Names with `/` are grouped into folders.
 
 Type to filter the list. The footer names the keys: <kbd>↩</kbd> checkout, <kbd>→</kbd> more
-actions, <kbd>⌥</kbd><kbd>↩</kbd> rebase onto, <kbd>⌘</kbd><kbd>↩</kbd> merge into current.
+actions, <kbd>⌥</kbd><kbd>↩</kbd> (<kbd>Alt</kbd><kbd>Enter</kbd>) rebase onto, <kbd>⌘</kbd><kbd>↩</kbd> merge into current
+(macOS; on Linux and Windows, choose **Merge** in the submenu).
 
 ## Create and switch branches
 
@@ -63,23 +69,23 @@ Press <kbd>→</kbd> on a local branch for its submenu:
 **Delete** removes only branches that are merged, never the current branch and never by force.
 After you merge a branch from the popup, a question offers **Delete branch '…'** or **Keep '…'**.
 
-**Favourites** are listed first. Click the star on a row or press <kbd>Space</kbd>. `main` and
-`master` and their remote versions start as favourites; the list is kept in
+**Favorites** are listed first. Click the star on a row or press <kbd>Space</kbd>. `main` and
+`master` and their remote versions start as favorites; the list is kept in
 `.ferris-idea/branch-favorites.toml`.
 
 ## Set work aside in a stash
 
 1. Choose **Git › Stash Changes…**.
 2. Type a message (<kbd>↑</kbd> brings back earlier ones). Tick **Keep index**
-   (<kbd>⌥</kbd><kbd>K</kbd>) to leave staged changes in place, or **Include untracked files**
-   (<kbd>⌥</kbd><kbd>U</kbd>).
+   (<kbd>⌥</kbd><kbd>K</kbd>, <kbd>Alt</kbd><kbd>K</kbd>) to leave staged changes in place, or **Include untracked files**
+   (<kbd>⌥</kbd><kbd>U</kbd>, <kbd>Alt</kbd><kbd>U</kbd>).
 3. Confirm. Your working tree is clean.
 
 To bring it back, choose **Git › Unstash Changes…**. The list shows your stashes, newest selected:
 
 - <kbd>↩</kbd> applies the stash and keeps it, <kbd>⇧</kbd><kbd>↩</kbd> applies and drops it
   (pop), <kbd>Delete</kbd> drops it.
-- <kbd>⌘</kbd><kbd>D</kbd> shows what the stash contains, **Base** against **Stash**.
+- <kbd>⌘</kbd><kbd>D</kbd> (<kbd>Ctrl</kbd><kbd>D</kbd>) shows what the stash contains, **Base** against **Stash**.
 
 A stash that conflicts with your files opens the conflicts view: [Merge, rebase and resolve
 conflicts](/guides/vcs/merge-and-rebase/#resolve-conflicts).
@@ -89,6 +95,7 @@ Stashing single files, applying single files of a stash, and the shelf are not a
 ## When it does not work
 
 - **"Local changes would be overwritten"**: choose Smart Checkout, or commit or stash first.
+- **"Safe mode: … is not trusted"**: choose **File › Trust Project…**, if you trust the project.
 - **Delete is refused**: the branch is not merged into the current one. Merge it first, or delete
   it with `git branch -D` in the terminal if you are sure.
 - **A new local branch does not show ahead/behind counts**: it has no upstream yet; push it once.
@@ -96,6 +103,8 @@ Stashing single files, applying single files of a stash, and the shelf are not a
 ## Keys
 
 <ShortcutFinder ids={['Git.CreateNewBranch', 'Git.Rename.Local.Branch']} />
+
+Deleted or switched by mistake? [Undo Git actions](/guides/vcs/undo-git-actions/).
 
 ## For agents
 

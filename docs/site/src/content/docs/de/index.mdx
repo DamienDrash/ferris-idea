@@ -1,65 +1,67 @@
 ---
-# translation-of: docs/site/src/content/docs/index.mdx blob: 872e757d1ab5f51aeaa5e858a0f36d1ae9ec2cc0 review: needed
+# translation-of: docs/site/src/content/docs/index.mdx blob: 9d797e87b2c2d94ec64d950c45489515a1b64c17 review: needed
 title: Ferris-IDEA-Dokumentation
 seoTitle: "Ferris IDEA: Open-Source-IDE in Rust mit SQL-Client"
-description: "Ferris IDEA ist eine Open-Source-IDE, geschrieben in Rust: Editor, Debugger, Git und SQL-Client in einem Fenster, mit Funktionen, die KI-Agenten über MCP nutzen."
-template: splash
+description: "Ferris IDEA ist eine Open-Source-IDE in Rust: Editor, Debugger, Git und SQL-Client in einem Fenster, deren Operationen KI-Agenten über MCP offenstehen."
+tableOfContents: false
 editUrl: false
 hero:
   title: "Ferris IDEA: eine Open-Source-IDE, geschrieben in Rust"
-  tagline: Deine IDE. Deine Datenbank. Dein Modell. Eine Rust-native IDE mit eingebautem SQL-Client, in der du und die KI deiner Wahl gemeinsam Software baut.
+  tagline: Editor, Debugger, Git und SQL-Client in einem Fenster. KI-Agenten, die du verbindest, nutzen dieselben Operationen, mit Rechten, die du vergibst.
   actions:
     - text: Ferris IDEA installieren
       link: start/install/
       icon: right-arrow
-    - text: MCP-Werkzeuge durchsuchen
-      link: reference/mcp-tools/
-      variant: minimal
+    - text: Im Browser ausprobieren (Englisch)
+      link: https://damiendrash.github.io/ferris-idea/try/
+      variant: secondary
     - text: Quellcode auf GitHub
       link: https://github.com/DamienDrash/ferris-idea
       icon: external
       variant: minimal
 ---
-import { CardGrid, LinkCard } from '@astrojs/starlight/components';
 import Screenshot from '../../../components/Screenshot.astro';
-import hero from '../../../assets/shots/java-debugger.webp';
+import Ways from '../../../components/Ways.astro';
+import hero from '../../../../../images/hero-dark.webp';
 import tools from '../../../generated/mcp-tools.json';
+
+{/* The light picture is shown in the light theme as soon as docs/images/hero-light.webp exists. */}
+export const light = Object.values(import.meta.glob('../../../../../images/hero-light.webp', { eager: true, import: 'default' }))[0];
+
+{/* Links in the hero are not rewritten for the base path: they are written relative. */}
+
+## Was möchtest du tun?
+
+<Ways items={[
+  { goal: 'Installieren', text: 'macOS, Linux, eine Windows-Vorschau oder ein Container ohne Fenster.', to: 'start/install' },
+  { goal: 'Die ersten Schritte gehen', text: 'Ein Projekt öffnen, ihm vertrauen und loslegen (Englisch).', to: ['start/first-ten-minutes', 'start/first-project'] },
+  { goal: 'KI-Agenten verbinden', text: 'Claude Code, Cursor oder ein anderer MCP-Client und sein erstes Recht.', to: 'start/connect-an-agent' },
+  { goal: 'Mit einer Datenbank arbeiten', text: 'Mit PostgreSQL, MySQL, MariaDB oder SQLite verbinden, abfragen und bearbeiten (Englisch).', to: 'guides/databases/sql-client' },
+  { goal: 'Für dein Team hosten', text: 'Ein Linux-Server, den man im Browser öffnet. In Arbeit (Englisch).', to: ['guides/self-hosting/install-the-server', 'guides/remote/self-host'] },
+  { goal: 'Sehen, was noch nicht fertig ist', text: 'Was funktioniert, was experimentell ist und was fehlt (Englisch).', to: ['start/status-and-limits', 'https://github.com/DamienDrash/ferris-idea#development-status'] },
+]} />
 
 <Screenshot
   src={hero}
+  light={light}
   wide
   priority
-  alt="Ferris-IDEA-Fenster mit einem kleinen Java-Projekt: links der Project-Baum, im Editor hält das Programm an einem Breakpoint in Warehouse.java mit den Variablenwerten neben dem Code, darunter das Debug-Toolfenster mit zwei Stack-Frames und den Variablen batch, ordered, item, fresh, this und items"
-  what="Ein Java-Programm, angehalten an einem Breakpoint, mit Inline-Werten und dem Debug-Toolfenster"
-  how="Demo-Projekt, Theme Ferris IDEA Dark"
-  build="Debug-Build von Commit 970f18e3"
-  date="2026-11-14"
+  alt="Fenster von Ferris IDEA mit einem kleinen Python-Projekt: links der Project-Baum, der Editor angehalten an einem Breakpoint in pricing.py mit den Werten von discount und goods neben dem Code, rechts der AI Chat mit der Anfrage eines Demo-Agenten, eine Datei zu bearbeiten, ihrem Diff und den Knöpfen Don't allow, Don't allow, tell why… und Allow once, darunter das Debug-Toolfenster mit drei Stack-Frames und den Variablen discount, goods und lines"
+  what="Ein Python-Programm, angehalten an einem Breakpoint, und die Änderung eines Agenten, die auf deine Antwort wartet"
+  how="erfundenes Projekt und Demo-Agent, außerhalb des Bildschirms gezeichnet"
+  build="Debug-Build aus dem Quellcode von v1.16.0"
+  date="2026-12-27"
 />
 
-{/* Links in component props and in the hero are not rewritten for the base path: on this page
-    they are written relative to /de/ (CONTRIBUTING-CONTENT.md). */}
+Ferris IDEA ist eine Desktop-IDE mit Code-Analyse über Language Server, die du selbst installierst,
+Debugger, Git, Datenbankwerkzeugen, HTTP-Client und Terminal. Sie steht unter der Apache License 2.0,
+ohne Preis, ohne Konto und ohne Lizenzprüfung. Das Fenster ist auf macOS mit Apple Silicon geprüft;
+es gibt Linux-Pakete und eine Windows-Vorschau.
 
-Ferris IDEA ist eine quelloffene Desktop-IDE, geschrieben in Rust: Editor, Code-Intelligenz über
-Language Server, Debugger, Git, Datenbankwerkzeuge (SQL-Client), HTTP-Client und Terminal in einem
-Fenster. Dieselben Funktionen stehen den KI-Agenten, die du verbindest, als MCP-Werkzeuge zur
-Verfügung, und jedes Werkzeug, das etwas ändert, prüft vorher die Rechte, die du vergeben hast.
-Die deutschen Seiten sind Übersetzungen der englischen Dokumentation; wo sie abweichen, gilt die
-englische Fassung. Seiten ohne Übersetzung erscheinen auf Englisch.
+## Etwas nachschlagen
 
-Ferris IDEA steht unter der Apache-Lizenz 2.0 und kommt ohne Preis, Konto und Lizenzprüfung aus. Das Fenster ist auf macOS mit Apple Silicon geprüft; für Linux gibt es Pakete, für Windows eine Vorschau.
-
-## Wo du anfängst
-
-<CardGrid>
-  <LinkCard title="Erste Schritte" href="start/install/" description="Installation auf macOS oder Linux, oder der Headless-Server im Container." />
-  <LinkCard title="KI-Agenten verbinden" href="start/connect-an-agent/" description="Claude Code, Cursor oder einen anderen MCP-Client mit einem Projekt verbinden und das erste Recht vergeben." />
-  <LinkCard title="SQL-Client" href="guides/databases/sql-client/" description="Mit PostgreSQL, MySQL, MariaDB oder SQLite verbinden, abfragen, Daten bearbeiten und Schemas vergleichen (Englisch)." />
-  <LinkCard title="MCP-Server für Coding-Agenten" href="guides/ai/mcp-server/" description="Was ein Agent über die IDE tun kann: Symbole umbenennen, debuggen, SQL ausführen und Git nutzen (Englisch)." />
-  <LinkCard title="Arbeit auf Boards planen" href="guides/planning/boards/" description="Dieselben Tickets als Liste, Kanban, Scrum, Gantt oder Eisenhower-Matrix (Englisch)." />
-  <LinkCard title="MCP-Werkzeuge" href="reference/mcp-tools/" description={`Alle ${tools.count || ''} Werkzeuge, die ein Agent aufrufen kann, mit ihren Argumenten und den Rechten, die sie brauchen (Englisch).`} />
-  <LinkCard title="Tastenkürzel" href="reference/keyboard-shortcuts/" description="Finde ein Tastenkürzel über seinen Namen, oder drück die Tasten, um die Aktion zu finden (Englisch)." />
-  <LinkCard title="Wie der Aufruf eines Agenten geprüft wird" href="explanation/agent-calls/" description="Rechte, Probeläufe (dry run), Projektvertrauen und das Protokoll ändernder Aufrufe (Englisch)." />
-  <LinkCard title="Kosten und Vergleich" href="explanation/comparison/" description="Was die Lizenz jeder IDE für dein Team kostet, nebeneinander (Englisch)." />
-  <LinkCard title="Fragen und Antworten" href="faq/" description="Sicherheit, Agenten und Modelle, Offline-Betrieb, Kosten und Lizenz." />
-  <LinkCard title="Ferris IDEA und andere IDEs" href="explanation/other-ides/" description="Worin es sich von IntelliJ IDEA, DataGrip, Visual Studio Code und Zed unterscheidet (Englisch)." />
-</CardGrid>
+- [Tastenkürzel](/de/reference/keyboard-shortcuts/): eines über seinen Namen finden oder die Tasten drücken, um die Aktion zu finden (Englisch).
+- [MCP-Werkzeuge](/de/reference/mcp-tools/): alle {tools.count || ''} Operationen, die ein Agent aufrufen kann, mit den Rechten, die sie brauchen (Englisch).
+- [Kommandozeile](/de/reference/cli/): jeder Befehl des Programms (Englisch).
+- [Von einer anderen IDE umsteigen](/de/guides/settings/import-from-other-ides/) und [worin sich Ferris IDEA unterscheidet](/de/explanation/other-ides/) (Englisch).
+- [Was ist neu](/de/whats-new/) in der aktuellen Version (Englisch).

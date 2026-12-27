@@ -1,0 +1,98 @@
+---
+title: Review an agent's changes
+seoTitle: Review AI code changes hunk by hunk
+description: Accept or reject an agent's edits per hunk, file or whole set before they reach your files, hold back every write with hybrid mode, and undo what you took.
+sidebar:
+  order: 4
+---
+import Screenshot from '../../../../components/Screenshot.astro';
+import setShot from '../../../../assets/shots/change-sets.webp';
+import { Steps } from '@astrojs/starlight/components';
+import ShortcutFinder from '../../../../components/ShortcutFinder.astro';
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import Status from '../../../../components/Status.astro';
+
+A **change set** holds an agent's edits apart from your files. You look at them as a diff and decide what
+goes in: single hunks, whole files, or everything. Change sets are <Status is="experimental" />.
+
+You need a local project and a [connected agent](/start/connect-an-agent/), or an
+[agent in the window](/guides/ai/agents/). Remote projects have no change sets yet.
+
+## Where change sets come from
+
+- **You turn on hybrid mode.** Then what an agent writes waits for you.
+- **The agent proposes one.** Ask it: "Make this change as a change set, so that I can review it."
+- **You take over a worktree.** Ask the agent to integrate its worktree branch. The difference to your
+  files becomes a change set.
+
+## Hold back every write with hybrid mode
+
+<Steps>
+
+1. Open **Find Action**, type `Change Sets` and press <kbd>Return</kbd>. With the mouse, use the
+   **…** button (**More Tool Windows**) in the tool window bar. The window is not in the **View** menu.
+2. Switch on **Hybrid mode** ("Agents' writes wait here for your review").
+3. Let the agent work. Its file changes appear in a set named **Held for review**; your files do not change.
+
+</Steps>
+
+<ShortcutFinder ids={['GotoAction']} />
+
+While hybrid mode is on, an agent's other changing calls, such as commits and settings, are refused.
+**Allow runs** next to it decides whether agents may still start programs, tests and terminals. A
+program that runs can write files itself, and those writes are not held. An agent can turn hybrid mode
+on; only you can turn it off, in the window.
+
+## Accept or reject
+
+<Steps>
+
+1. Choose the set in **Change Sets**. Each file shows its hunks.
+2. Decide per hunk: leave **Accept** checked for what you want, and uncheck it or choose **Reject** for the rest.
+3. Choose **Accept File**. The checked hunks are written; the unchecked ones are dropped.
+4. For the whole set, use **Accept All** or **Reject All** instead.
+
+</Steps>
+
+<Screenshot src={setShot} alt="The Change Sets tool window: the set Refuse impossible discounts of Demo agent 1.0 with the buttons Accept All and Reject All, and its files shop/pricing.py and tests/test_pricing.py, each with Accept File and Reject File and its added hunks, all checked Accept" what="A sample change set of a made-up agent, two files with three hunks" how="drawn off-screen" build="debug build of the v1.16.0 source" date="2026-12-27" />
+
+With the keyboard, move between the hunks and buttons with <kbd>Tab</kbd> and press
+<kbd>Space</kbd>.
+
+Accepting writes a file completely or not at all, and only when the file is still as it was when the agent
+proposed the edit. Otherwise you see **Changed since the edit was proposed: accepting it is refused**, and
+nothing is overwritten.
+
+## Undo what you accepted
+
+Choose **Undo File** for one file or **Undo** for the set. If you edited the file since, undo is refused, so
+that your own work is not lost. [Local History](/guides/project/local-history/) still has the earlier
+version.
+
+## Merge several agents' branches in turn
+
+When several agents work in worktrees, the merge queue takes their branches one after the other. It has
+no window; agents use it through tools. A branch is tested together with your current commit, another
+identity has to approve it, and only then can it land. A landing is a change set as well, so it can be rolled
+back.
+
+Ask your agent, for example: "Add your branch to the merge queue and test it."
+
+## If it does not work
+
+- **No change sets in this project.** No set is open, or the agent wrote directly. Turn on hybrid mode first.
+- **Accepting is refused.** The file changed meanwhile. Reject the edit and ask the agent to propose it again.
+- **The agent says `refused: hybrid_mode`.** That tool cannot be held. Turn hybrid mode off for this step, or do
+  the step yourself.
+- **The agent is refused with `not granted`.** Applying a set needs the right `write`, a worktree branch
+  `vcs-write`. See [Grant rights to an agent](/guides/ai/rights/).
+
+## The tools for this
+
+<ToolExplorer names={['change_set_begin', 'change_set_edit', 'change_set_diff', 'change_set_apply', 'change_set_undo', 'hybrid_mode', 'agent_worktree_integrate', 'merge_queue', 'merge_queue_add', 'merge_queue_review', 'merge_queue_land']} />
+
+To see every call of a session, not only its edits:
+[Replay a session](/guides/ai/memory-and-history/#replay-a-session).
+
+Next: [set schedules and budgets](/guides/ai/schedules-and-budgets/), or commit the result with
+[Git](/guides/vcs/git/).

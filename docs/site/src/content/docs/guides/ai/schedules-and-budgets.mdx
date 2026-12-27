@@ -1,0 +1,140 @@
+---
+title: Set schedules and budgets
+seoTitle: Schedule AI agents and cap their cost
+description: Let an agent start at a time or after an event, cap money, time and changed files per run, set quiet hours, and stop every agent at once.
+sidebar:
+  order: 5
+---
+import { Steps } from '@astrojs/starlight/components';
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import Status from '../../../../components/Status.astro';
+
+An agent can start on its own: every night, every few hours, or when something happens in the project.
+Budgets limit what each run and all runs together may use. Both are <Status is="experimental" /> and off
+until you set them up.
+
+You need an [agent configured in the window](/guides/ai/agents/#add-another-agent). Schedules have no window
+of their own in v1.16.0; you set them on the command line, or ask a connected agent to do it.
+
+## Schedule a task
+
+Saving a schedule through a tool needs the right `settings`; [grant it first](/guides/ai/rights/), and take it
+back afterwards if you like.
+
+<Steps>
+
+1. See what a task would do. Nothing is saved yet:
+
+   ```sh
+   ferris-idea call ~/Projects/demo-shop schedule_add '{
+     "id": "nightly-deps", "agent": "reviewer",
+     "prompt": "List outdated dependencies. Change nothing.",
+     "daily": "02:30", "budget_cents": 100, "max_minutes": 20
+   }'
+   ```
+
+2. Run it again with `"dry_run": false` added. The answer names the file it was written to.
+3. If the agent calls a model over the network, open that file. Delete the task's `budget_cents` line and write
+   `unmetered = true` in its place. Ferris IDEA cannot see what such an agent spends, and stops a run whose
+   budget it cannot check. The run is then limited by `max_minutes` and by the number of runs a day, not by
+   money. No tool can set this for you.
+4. Switch the schedule on for this project, with your time zone and quiet hours:
+
+   ```sh
+   ferris-idea call ~/Projects/demo-shop schedule_configure '{
+     "enabled": true, "time_zone": "Europe/Berlin",
+     "quiet_from": "08:00", "quiet_to": "18:00", "dry_run": false
+   }'
+   ```
+
+5. Check it:
+
+   ```sh
+   ferris-idea call ~/Projects/demo-shop schedule_list
+   ```
+
+   Your task is in the list, `enabled` is `true` and `problems` is empty. After a run, `history` shows how it
+   ended.
+
+</Steps>
+
+On Windows, put the arguments in one line. To remove the task, call `schedule_remove` with its `id` and
+`"dry_run": false`.
+
+### Choose when it starts
+
+Give exactly one of these:
+
+| Argument | Starts the task |
+|---|---|
+| `at` | once, at a time |
+| `every` | again after this many seconds, from 300 (5 minutes) to 2,592,000 (30 days) |
+| `daily` | each day at `"HH:MM"` |
+| `event` | after `file_changed`, `merge_conflict`, `ticket_status`, `ci_failed` or `pr_comment` |
+
+The last two come from GitHub, which is asked at most every five minutes. They need a repository connected in
+the [cockpit's settings](/guides/planning/cockpit/), and the right `http` both for the project and in the
+task's `rights`.
+
+### What a scheduled run can do
+
+- It runs only while the project is open in the window, or while `ferris-idea mcp` serves it. Runs missed
+  meanwhile are made up once, not one by one.
+- It works in the sandbox. It gets no Ferris IDEA tools and no vault entries.
+- Its requests are never approved for it. An agent that asks waits for you, and is stopped when its time is up.
+- One run at a time and 24 a day are the limits at first.
+
+## Set budgets for all agents
+
+Budgets are in `agent-host.toml`, the file that **+ › Edit Agent Configuration** opens in **AI Chat**.
+
+<Steps>
+
+1. Add the limits you want. Money is in millionths of a US dollar, so this caps all agents at 5 dollars,
+   and each session at one hour and 40 files:
+
+   ```toml
+   [budget]
+   total_micros = 5000000
+   session_seconds = 3600
+   session_files = 40
+
+   [control]
+   changes_per_minute = 60
+   ```
+
+2. Read them back in **Settings › Tools › AI Assistant**, section **Agents**, or with:
+
+   ```sh
+   ferris-idea call ~/Projects/demo-shop agent_limits
+   ```
+
+   The answer shows your limits and what is spent.
+
+</Steps>
+
+`session_calls` limits the calls of one session, and `per_conductor_micros` the money of an agent that leads
+others. `changes_per_minute` limits the changing calls of one client; without your entry it is 120.
+
+Money counts only as far as an agent reports it. A turn that is already running is not cut off when the money
+runs out; the next prompt is refused. For a hard limit, set one at your model provider too.
+
+## Stop everything
+
+Choose **Tools › Stop All Agents**, or find it with **Find Action**. No agent and no schedule starts, in any
+project and after a restart, until you choose **Tools › Resume Agents**.
+
+## If it does not work
+
+- **The task never starts.** Look at `schedule_list`: is the schedule enabled, and is it a quiet hour? The project
+  has to be open and the computer awake.
+- **`… is no agent of … agent-host.toml`.** The `agent` in the task has to be an `id` from that file.
+- **The run stops at once and names its spending.** Do step 3 above.
+- **A limit is ignored.** `agent_limits` does not list it. Check the spelling and the table it stands in.
+
+## The tools for this
+
+<ToolExplorer names={['schedule_add', 'schedule_list', 'schedule_configure', 'schedule_remove', 'agent_limits', 'agent_watch_status', 'agent_watch_configure']} />
+
+Next: [give an agent a credential it cannot see](/guides/ai/vault/), or watch costs in the
+[project cockpit](/guides/planning/cockpit/).

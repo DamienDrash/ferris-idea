@@ -110,7 +110,7 @@ their licence file. On GitHub the README uses GitHub's own fonts — only images
 ## 8. Badges
 
 Since 2026-12-01 (the project owner's decision for the project's reach) the number of badges is
-not limited. Every badge must be **true and verifiable**: what it shows exists today, and its link
+not limited, only their number in the README head (below). Every badge must be **true and verifiable**: what it shows exists today, and its link
 leads to where a reader can check it.
 
 - **Static, factual** (shields.io static URLs): stage (`stage: stable`, the word of
@@ -134,7 +134,7 @@ leads to where a reader can check it.
   that did not run, badges for package channels that are not live, logos in badges.
 
 Style `flat-square`; colours of static badges from the tokens (`border-default` unless stated);
-live badges take a token colour where shields.io accepts one. Order in the README head: stage,
-CI, release, downloads, stars, license, platform, MCP server. The earned badges (MCP Registry,
-OpenSSF, REUSE, directories) and sponsor stand under "Listings and Checks" near the end of the page
-(since 2026-12-22, so the first screen shows the product).
+live badges take a token colour where shields.io accepts one. Since 2026-12-27 the README head shows at
+most five (release, CI, license, platform, MCP server), so the first screen shows the product. The
+earned badges (MCP Registry, OpenSSF, REUSE, directories) and sponsor stand under "Listings and
+checks" in [How Ferris IDEA is made](../HOW_IT_IS_MADE.md#listings-and-checks).

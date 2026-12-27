@@ -27,6 +27,7 @@ export function shorten(text, max = 160, min = 90) {
 // below the home page. Only pages that exist: a sidebar group has no address.
 const PARENTS = [
   [/^reference\/mcp-tools\/./, 'reference/mcp-tools', 'MCP tools'],
+  [/^changelog\/./, 'changelog', 'Changelog'],
   [/^guides\/databases\/(?!sql-client$)/, 'guides/databases/sql-client', 'SQL client'],
   [/^guides\/languages\/(?!overview$)/, 'guides/languages/overview', 'Language support'],
 ];

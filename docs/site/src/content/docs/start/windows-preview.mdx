@@ -1,0 +1,83 @@
+---
+title: Windows preview
+seoTitle: Ferris IDEA on Windows 11 (preview)
+description: Run the unsigned Windows 11 preview of Ferris IDEA from a ZIP, check its checksum first, and see what does not work on Windows yet.
+sidebar:
+  order: 7
+---
+import Status from '../../../components/Status.astro';
+
+Version 1.16.0 has a first build for Windows 11 on x64: one ZIP that runs unpacked from any folder.
+It is a preview, <Status is="experimental" />, for trying Ferris IDEA out.
+
+By hand it was tried only in virtual machines: Windows Server on x64, and Windows 11 on an Arm Mac,
+which translates x64 programs. It has not been tried on a Windows 11 PC.
+
+## Install and start it
+
+1. Download `ferris-idea-1.16.0-windows-x86_64-unsigned.zip` and
+   `ferris-idea-1.16.0-windows-x86_64-unsigned.sha256` from the
+   [release page](https://github.com/DamienDrash/ferris-idea/releases/tag/v1.16.0).
+2. Open PowerShell in the download folder and compare the checksum. Both lines must show the same
+   value:
+
+   ```powershell
+   (Get-FileHash -Algorithm SHA256 .\ferris-idea-1.16.0-windows-x86_64-unsigned.zip).Hash.ToLower()
+   Get-Content .\ferris-idea-1.16.0-windows-x86_64-unsigned.sha256
+   ```
+
+3. Unpack the ZIP, in Explorer with **Extract All…** or in PowerShell:
+
+   ```powershell
+   Expand-Archive .\ferris-idea-1.16.0-windows-x86_64-unsigned.zip -DestinationPath .
+   ```
+
+4. Start `ferris-idea.exe` in the folder `ferris-idea-1.16.0-windows-x86_64`. The program is not
+   signed, so Windows may show a warning. Go on only if the checksum was right.
+5. Wait for the window. The first start took 2 to 3 seconds on one machine and 12 to 15 in a slow
+   virtual machine, and nothing is shown until then.
+
+The main menu is behind the button at the left end of the toolbar; <kbd>Alt</kbd> opens it too.
+
+## What does not work yet
+
+| Area | On Windows |
+|---|---|
+| Installing | no signature, no installer, no automatic update, no build for Arm |
+| Claude Code | the link to the window does not start: no **Send to Claude Code**, no proposed changes as a diff |
+| Agents in AI Chat | sessions that Ferris IDEA hosts do not start, and the check runs of the merge queue are refused: both need a sandbox that does not exist on Windows yet |
+| Debugging | Python works; Rust and C++ have not been shown to work; JavaScript, TypeScript, Go, Java and pages in a browser do not |
+| Profiling | not for native programs; Java and Python have not been tried |
+| Containers | a local Docker engine such as Docker Desktop is not found; no shell in a container |
+| HTTP client | response scripts that need your approval cannot be approved, so they do not run |
+| UI automation | a trace cannot be recorded |
+| Self-hosting | hosting a server, adding a workspace to a running `ferris-idea serve` and importing an exported server need Linux or macOS |
+
+An agent that you run yourself can use the MCP tools:
+[Connect an AI agent](/start/connect-an-agent/).
+
+## What needs another OpenSSH
+
+**Remote projects.** Ferris IDEA connects only with a post-quantum key exchange, and the OpenSSH 9.5
+that comes with Windows 11 offers none. The `ssh.exe` of Git for Windows worked in a test on
+Windows Server. Its folder must come before `C:\Windows\System32\OpenSSH` on the `PATH` of the
+process that starts Ferris IDEA.
+
+**Git over SSH with a key from the vault** needs Win32-OpenSSH in `C:\Program Files\OpenSSH`, installed
+by an administrator, and an Ed25519 key. For that connection `ssh` reads no configuration file, so
+your `~/.ssh/config` does not apply.
+
+## If it does not work
+
+- **The two checksums differ.** Delete the ZIP and download it again. Do not start the program.
+- **Nothing happens after the start.** Give the first start half a minute, then look in
+  `%LOCALAPPDATA%\Ferris IDEA\Logs`.
+- **A connection over SSH is refused for its key exchange.** See the section above.
+
+Report what you find in the project's [issues](https://github.com/DamienDrash/ferris-idea/issues);
+write the output of `.\ferris-idea.exe --version` with it.
+
+## Next
+
+- [Open your first project](/start/first-project/)
+- [Update and uninstall](/start/update-and-uninstall/)

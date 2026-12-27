@@ -1,11 +1,110 @@
 ---
-title: "The project cockpit"
-description: "Flow, agents and pull requests of a project on one page."
-draft: true
+title: The project cockpit
+seoTitle: Project health and agent cost dashboard
+description: See tests, coverage, Git, flow, agents, cost and pull requests of a project on one page, set thresholds, and compare several projects.
 sidebar:
   order: 3
 ---
+import { Steps } from '@astrojs/starlight/components';
+import ShortcutFinder from '../../../../components/ShortcutFinder.astro';
+import Command from '../../../../components/Command.astro';
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import Status from '../../../../components/Status.astro';
 
-{/* Draft: not published until `draft: true` is removed. Brief: docs/site/CONTRIBUTING-CONTENT.md, section "planning". */}
+The cockpit shows how a project is doing, computed from what already lies on your computer: test runs, coverage reports,
+Git, tickets and agent sessions. The cockpit is <Status is="experimental" />.
 
-This page is being written.
+## Open it
+
+<Steps>
+
+1. Open **Find Action**, type `Cockpit` and press <kbd>Return</kbd>. With the mouse, use the **…** button
+   (**More Tool Windows**) in the tool window bar. The cockpit is not in the **View** menu.
+2. Click **Refresh**. The tiles fill in.
+3. Select a tile. Below it you see its values, how they are defined and where they come from.
+
+</Steps>
+
+<ShortcutFinder ids={['GotoAction']} />
+
+A new project shows **Not enough data** on most tiles. That is normal, and each tile says what is missing.
+
+## What the tiles need
+
+| Tile | Gets its data from |
+|---|---|
+| Test health | test runs you made in Ferris IDEA |
+| Build health | nothing yet; this tile stays empty in v1.16.0 |
+| Coverage | a report such as `coverage/lcov.info` or `cobertura.xml` |
+| Inspections | the inspections of Ferris IDEA |
+| Dependency vulnerabilities | `Cargo.lock` or `package-lock.json` at the project's root |
+| Git | the repository |
+| Delivery (DORA) | at least two deployments, read from Git tags such as `v1.2.0` |
+| Flow | your [tickets](/guides/planning/tickets/) |
+| Agents | agent sessions of this project, their waiting requests and their reported cost |
+| Databases | the run times in your query history, without the SQL text |
+| Open pull requests | GitHub, only after you connect it |
+
+## Choose tiles, order and warnings
+
+<Steps>
+
+1. Click **Customize**.
+2. Choose the tiles and move them with **↑** and **↓**. Choose the period.
+3. To be warned, set **Min** or **Max** and a number for a value, for example at most 5 tickets in progress. Click
+   **Apply Thresholds**.
+
+</Steps>
+
+A tile whose value crosses the line shows a sentence about it. You can also set a **Budget** for the cost of agents. It informs
+only and stops no agent; for a limit that does, see [Set schedules and budgets](/guides/ai/schedules-and-budgets/).
+
+With the keyboard, <kbd>Tab</kbd> moves between tiles and buttons and <kbd>Space</kbd> presses one.
+
+## Show open pull requests
+
+This is the one tile that asks a server. It is off until you connect a GitHub repository.
+
+<Steps>
+
+1. On GitHub, create a fine-grained token for this repository only, with read access to pull requests.
+2. Store it in your keychain under the service `ferris-idea-cockpit`. This command asks for the
+   token:
+
+   <Command
+     macos="security add-generic-password -s ferris-idea-cockpit -a shop-cockpit -w"
+     linux="secret-tool store --label='Ferris IDEA' application ferris-idea service ferris-idea-cockpit account shop-cockpit"
+   />
+
+3. Name the repository and the entry. This needs the [right](/guides/ai/rights/) `settings`:
+
+   ```sh
+   ferris-idea call ~/Projects/demo-shop cockpit_settings '{
+     "github": {"repository": "acme/shop", "keychain_entry": "shop-cockpit"},
+     "dry_run": false
+   }'
+   ```
+
+4. Click **Refresh** in the cockpit. The tile shows the open pull requests and their age.
+
+</Steps>
+
+## Compare several projects
+
+Click **Portfolio**, then **Add This Project**. Do the same in your other projects. The table has one row per project. An agent
+sees only the row of its own project unless you grant it the right `portfolio`.
+
+**Export** copies or saves what is shown as CSV or Markdown.
+
+## If it does not work
+
+- **Not enough data.** Read the reason on the tile. For coverage, write the report to one of the usual places.
+- **Agents shows no cost.** Only some agents report what they spend.
+- **The pull request tile shows an old date.** GitHub could not be reached, or the token has expired. The tile keeps the last
+  answer.
+
+## The tools for this
+
+<ToolExplorer names={['project_cockpit', 'cockpit_settings', 'portfolio', 'board_export']} />
+
+Next: [plan work on boards](/guides/planning/boards/) or [run your tests](/guides/run-debug/tests/).

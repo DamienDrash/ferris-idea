@@ -67,11 +67,18 @@ export default defineConfig({
       components: {
         Banner: './src/components/overrides/Banner.astro',
         Footer: './src/components/overrides/Footer.astro',
+        MarkdownContent: './src/components/overrides/MarkdownContent.astro',
+        PageTitle: './src/components/overrides/PageTitle.astro',
       },
       expressiveCode: {
         themes: ['nord', 'github-light'],
         styleOverrides: { borderRadius: '6px', codeFontFamily: 'var(--sl-font-mono)' },
       },
+      // A page's title is in the index twice, as its heading and as metadata, and only the heading can
+      // count less on the generated pages (src/lib/search-weight.mjs), so the metadata counts 2 instead of 5.
+      // Starlight's own values hardly count how often a word stands on a page and favour names that look
+      // like it, so "docker" and "breakpoint" led to generated tool pages. These were measured with 25 queries.
+      pagefind: { ranking: { pageLength: 0.1, termFrequency: 1, termSaturation: 1.4, termSimilarity: 3, metaWeights: { title: 2 } } },
       tableOfContents: { minHeadingLevel: 2, maxHeadingLevel: 3 },
       sidebar,
     }),

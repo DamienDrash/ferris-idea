@@ -1,0 +1,260 @@
+---
+title: Install the server
+seoTitle: Install the self-hosted IDE server on Linux
+description: Download and check ferris-idea-serve, write its configuration file, give it a certificate and a key, run it as a service and name the first administrator.
+sidebar:
+  order: 1
+---
+import { Steps } from '@astrojs/starlight/components';
+import Status from '../../../../components/Status.astro';
+
+`ferris-idea-serve` is Ferris IDEA without a window. On a Linux machine of yours it serves the projects of
+one folder to browsers: people sign in and read them, and with your permission edit them or run programs
+in containers. Self-hosting is <Status is="in-progress" />.
+
+## What to expect
+
+- **Linux only.** A release has a server archive for x86_64 and one for aarch64. There is none for macOS or
+  Windows.
+- **For browsers.** The desktop window does not open projects of this server; it uses
+  [SSH](/guides/remote/ssh/) or a [paired host](/guides/remote/pair-a-host/).
+- **Reading only, at first.** The server starts no program for a project until you set up
+  [workspaces](/guides/self-hosting/workspaces/).
+- **No independent review.** Nobody outside the project has audited it. Keep it in a private network or
+  behind a VPN.
+
+## Before you start
+
+- Linux with systemd and glibc 2.39 or later, such as Ubuntu 24.04, Debian 13 or Fedora 40.
+- A host name for the server. Passkeys do not work with an IP address.
+- A certificate for that name and its private key, as PEM files.
+- Browsers that offer the key exchange `X25519MLKEM768` in TLS 1.3. The server accepts nothing older.
+
+## Download and check the archive
+
+<Steps>
+
+1. Download the archive and the checksums. For an Arm machine write `aarch64` instead of `x86_64`.
+
+   ```sh
+   V=1.16.0; A=ferris-idea-serve-$V-linux-x86_64-unsigned.tar.gz
+   curl -fLO https://github.com/DamienDrash/ferris-idea/releases/download/v$V/$A
+   curl -fLO https://github.com/DamienDrash/ferris-idea/releases/download/v$V/SHA256SUMS
+   ```
+
+2. Compare the checksum. The line must end in `OK`.
+
+   ```sh
+   sha256sum -c --ignore-missing SHA256SUMS
+   ```
+
+3. Check with the [GitHub CLI](https://cli.github.com/) that the project's release workflow built the file.
+   `unsigned` in its name means that it carries no signature of its own.
+
+   ```sh
+   gh attestation verify $A --repo DamienDrash/ferris-idea
+   ```
+
+4. Unpack it and install the program.
+
+   ```sh
+   tar xzf $A && cd ferris-idea-serve-$V-linux-x86_64
+   sudo install -m 755 bin/ferris-idea-serve /usr/local/bin/
+   ferris-idea-serve --version
+   ```
+
+   It prints `ferris-idea 1.16.0 (stable)`.
+
+</Steps>
+
+## Prepare the account and the files
+
+<Steps>
+
+1. Make an account for the server and its folders. Never run it as root.
+
+   ```sh
+   sudo useradd --system --create-home ferris-idea
+   sudo install -d -o ferris-idea -g ferris-idea -m 700 /etc/ferris-idea \
+     /var/lib/ferris-idea /var/lib/ferris-idea/projects
+   ```
+
+2. Put the example configuration and your certificate in place. The key and the configuration must belong
+   to the server's account and be readable by it alone.
+
+   ```sh
+   sudo install -o ferris-idea -g ferris-idea -m 600 selfhost.toml /etc/ferris-idea/selfhost.toml
+   sudo install -o ferris-idea -g ferris-idea -m 600 <certificate chain> /etc/ferris-idea/tls-cert.pem
+   sudo install -o ferris-idea -g ferris-idea -m 600 <private key> /etc/ferris-idea/tls-key.pem
+   ```
+
+3. Copy or clone at least one project as the account `ferris-idea` into `/var/lib/ferris-idea/projects/`. Each
+   folder there is a project; links are ignored.
+
+4. Open the configuration with `sudoedit /etc/ferris-idea/selfhost.toml` and set the name of your
+   organization: lowercase letters, digits and hyphens.
+
+   ```toml
+   [organisation]
+   id = "example"
+   ```
+
+</Steps>
+
+Every setting you leave out keeps its strict default. An unknown setting ends the start, and so does a password or
+key in the file itself. Name secrets as `file:/absolute/path`.
+
+## Choose how people reach it
+
+Without further settings the server listens on `127.0.0.1:7443`, so only the machine itself reaches it. Both
+ways below go into the section `[server]`.
+
+### Without a proxy
+
+:::caution[This opens the server to your network]
+Limit in your firewall who reaches the port before you start it.
+:::
+
+```toml
+listen = "0.0.0.0:443"
+allow_network = true
+origin = "https://ide.example.org"
+```
+
+### Behind a proxy on the same machine
+
+The server stays on the loopback address and only learns its public name:
+
+```toml
+listen = "127.0.0.1:7443"
+origin = "https://ide.example.org"
+```
+
+The proxy must pass the TLS connection through unopened, as a TCP forward (in HAProxy: `mode tcp`). The
+certificate stays with the server. A proxy that ends TLS itself would read everything people do, and is not
+supported. Two effects of any proxy: the log shows its address instead of people's, and 20 failed sign-ins
+within a minute block that one address, so everybody, for a minute.
+
+## Create the server's key
+
+The server encrypts its list of people, its audit log and its project rooms. systemd keeps the key for that,
+encrypted for this machine:
+
+```sh
+sudo install -d -m 700 /etc/credstore.encrypted
+head -c 32 /dev/urandom | sudo systemd-creds encrypt --name=ferris-idea-identity-kek-1 - \
+  /etc/credstore.encrypted/ferris-idea-identity-kek-1
+```
+
+Without this key nobody can read those files again.
+[Keep a copy of it](/guides/self-hosting/back-up-and-upgrade/#keep-a-copy-of-the-key) in your password manager now.
+
+## Run it as a service
+
+<Steps>
+
+1. Save this as `/etc/systemd/system/ferris-idea.service`:
+
+   ```ini
+   [Unit]
+   Description=Ferris IDEA server
+   Wants=network-online.target
+   After=network-online.target docker.service
+
+   [Service]
+   User=ferris-idea
+   ExecStart=/usr/local/bin/ferris-idea-serve selfhost --config /etc/ferris-idea/selfhost.toml
+   LoadCredentialEncrypted=ferris-idea-identity-kek-1
+   StateDirectory=ferris-idea-keys
+   StateDirectoryMode=0700
+   AmbientCapabilities=CAP_NET_BIND_SERVICE
+   TimeoutStopSec=45
+   Restart=on-failure
+   RestartPreventExitStatus=2 78
+
+   [Install]
+   WantedBy=multi-user.target
+   ```
+
+   Remove `AmbientCapabilities` when the port is 1024 or higher. `StateDirectory` must not be the data folder.
+
+2. Start it and read what it says:
+
+   ```sh
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now ferris-idea
+   journalctl -u ferris-idea
+   ```
+
+   It lists each setting as `default`, `set` or `loosened`. The last lines look like this:
+
+   ```text
+   ferris-idea serve --wss: listening on wss://127.0.0.1:7443
+   People sign in with passkeys at https://ide.example.org
+   Web access secret written to /var/lib/ferris-idea/secrets/owner-secret (owner-only, valid while this process runs)
+   ```
+
+   Read every line marked `loosened`: there you allowed more than the default.
+
+3. Open the server's address in a browser. The sign-in page of Ferris IDEA appears.
+
+4. Sign in as the owner: enter the secret that this command shows under **Credential or room link**. It is new at each
+   start and is for you alone.
+
+   ```sh
+   sudo cat /var/lib/ferris-idea/secrets/owner-secret
+   ```
+
+   You see your project. If the server has several, type the folder of one into the field **Workspace**.
+
+</Steps>
+
+## Name the first administrator
+
+<Steps>
+
+1. Define this shell function. The commands for people need the service's key and account:
+
+   ```sh
+   fis() {
+     sudo systemd-run --quiet --pipe --wait --uid=ferris-idea \
+       -p LoadCredentialEncrypted=ferris-idea-identity-kek-1 \
+       -p StateDirectory=ferris-idea-keys -p StateDirectoryMode=0700 \
+       /usr/local/bin/ferris-idea-serve "$@"
+   }
+   ```
+
+2. Add yourself. The answer is your id, which starts with `prs_`.
+
+   ```sh
+   fis serve --state-dir /var/lib/ferris-idea --add-person "Ada"
+   ```
+
+3. Make yourself an administrator, then
+   [register your passkey](/guides/self-hosting/people-and-sign-in/#add-a-person-with-a-passkey).
+
+   ```sh
+   fis serve --state-dir /var/lib/ferris-idea --make-admin <person id>
+   ```
+
+</Steps>
+
+## If it does not work
+
+| What you see | What to do |
+|---|---|
+| `no project to serve` | Put a project folder into `projects/` in the data folder. |
+| `must be owner-only (mode 0600 or 0400)` | Run `chmod 600` on the file the line names. |
+| `must belong to the user who runs the server` | Run `chown ferris-idea` on it. |
+| `an address other than loopback needs allow_network = true` | Set it only if the network is meant to reach the server. |
+| `no key store and no systemd credential`, status 78 | The service did not get the key. Compare its name in both places. |
+| The browser reports a TLS or connection error | The browser, or a proxy that opens TLS, does not offer `X25519MLKEM768`. |
+| `421 Misdirected Request` | The address in the browser is not the one in `origin`. |
+
+`allow_key_file = true` in a section `[identity]` keeps the key in a file beside the data it protects. That is
+weaker; use it only where systemd credentials are not available.
+
+## Next
+
+- [Let people sign in](/guides/self-hosting/people-and-sign-in/)
+- [Back up and upgrade](/guides/self-hosting/back-up-and-upgrade/)

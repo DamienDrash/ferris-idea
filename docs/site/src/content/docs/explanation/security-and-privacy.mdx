@@ -1,11 +1,129 @@
 ---
-title: "Security and privacy"
-description: "What leaves your machine, project trust, secrets, and the remote security model."
-draft: true
+title: Security model
+seoTitle: Security model of Ferris IDEA and its limits
+description: "How Ferris IDEA limits projects, agents, plugins and remote devices: which mechanism guards each boundary, what it stops, and what it does not cover."
 sidebar:
   order: 3
 ---
+import Status from '../../../components/Status.astro';
 
-{/* Draft: not published until `draft: true` is removed. Brief: docs/site/CONTRIBUTING-CONTENT.md, section "explanation". */}
+An IDE runs programs, opens files from strangers and talks to databases. This page names each place
+where Ferris IDEA limits that, how, and where the limit ends.
 
-This page is being written.
+:::caution[No external review]
+Nobody independent has reviewed the security of Ferris IDEA. The mechanisms below are described from
+the code and its specifications. Do not use it as the only guard between an agent and data you cannot
+afford to lose.
+:::
+
+## The boundaries
+
+| Between Ferris IDEA and | The mechanism |
+|---|---|
+| a project you opened | safe mode until you trust the folder |
+| an agent that calls tools | 21 rights per workspace and 4 per database connection, stored outside the project |
+| an agent session it starts | a sandbox of the operating system, and rights |
+| a plugin | WebAssembly without system access, with granted capabilities |
+| other programs on your machine | MCP over HTTP is off; when on, loopback only, with a token |
+| other machines | encrypted channels with pinned keys, rights per device |
+
+## A project you do not know yet
+
+On opening a folder that is not trusted, Ferris IDEA asks. The default answer is **Preview in Safe
+Mode**. Then:
+
+- Run configurations, tests, build sync and the project's own formatters do not start.
+- Git only reads. Committing, switching branches, fetching and pushing are refused, because a
+  repository's configuration can name programs to run.
+- Only language servers known to run nothing of the project start.
+- An agent gets no database connection from the project.
+
+You can still edit, search, use the terminal and connect to databases yourself. **Trust Project** ends
+safe mode. The list of trusted folders is in your settings, under **Appearance & Behavior › Trusted
+Locations**, never in the project.
+
+**Limit:** trust is one decision for the whole folder. After it, build scripts, language servers and
+commit hooks run with your account's rights.
+
+## An agent that calls tools
+
+A tool that changes something checks a right such as `write`, `run` or `vcs-write`. You grant rights per
+workspace. They are kept in your settings folder, so a project cannot grant them, and no tool can
+write them. [How an agent's call is checked](/explanation/agent-calls/) follows one call through all
+checks.
+
+Questions that only you may answer do not accept an agent's click. By default you
+answer an approval with the pointer; the setting **Approve with the keyboard** adds the keyboard or a
+check by the system.
+
+## An agent session in the window
+
+An agent that Ferris IDEA itself starts runs in a sandbox: Seatbelt on macOS; namespaces or
+Landlock, with seccomp, on Linux. It may write to its workspace and a temporary folder. It reads
+system folders, its own program and what you list. It reaches only the network hosts you name.
+
+If the sandbox cannot be set up, the agent does not start. Windows has no sandbox yet, so no agent
+session starts there. Agent sessions are <Status is="experimental" />.
+
+## Plugins
+
+A plugin is a WebAssembly module. It has no file, network or process access of its own. It gets the
+capabilities you grant when you install it, and each call has a limit on instructions and memory.
+
+**Limit:** what a plugin does with a capability you granted is up to the plugin.
+
+## Passwords and keys
+
+Passwords and API keys are stored in the macOS Keychain, the Secret Service on Linux or the Windows
+Credential Manager. Private keys for SSH stay with your `ssh` and its agent, unless you put one into the
+vault. An agent can use a value from the vault through a handle after you allow it; no tool returns
+the value itself.
+
+An agent cannot read files whose names commonly hold secrets, such as `.env` or `*.pem`, without a
+right of its own.
+
+## Other machines
+
+Every remote connection is encrypted and both sides prove who they are. There is no setting for an
+unencrypted path. [How remote connections are protected](/guides/remote/security/) has the rules and the
+refusals, and [The remote model](/explanation/remote-model/) shows who holds what.
+
+## Known limits
+
+Read these before you grant `run`, and before you connect an agent to a project you did not write.
+
+- **No sandbox for the `run` right.** In a trusted project, a command started through `run` is a
+  program of your account. There is no list of allowed commands.
+- **Some tools start a program or reach a service without a right.** Language servers start under
+  project trust alone. So do the project's formatter and linter (`format_file`, `prettier_file`,
+  `eslint_file`, `optimize_imports`), also in a dry run. Listing processes and reading the Docker engine
+  or a Kubernetes cluster need no right.
+- **`vcs-write` runs commit hooks.** A hook is a program of the repository.
+- **The rule that every change checks a right rests on tests that read the source.** They prove that a
+  check is written, not that every path reaches it. Two exceptions need no right: the emergency
+  stop for agents operating the window, and `local_history`, which writes only Ferris IDEA's own record.
+- **SQL is classified by its text.** A database function that changes data when a query calls it is
+  not recognized. The read-only session of the database is the second guard there.
+- **A dry run is not universal.** 172 of the 507 tools have one (v1.16.0). Others act at once when the
+  right is granted, for example `rename_file`, `git_create_branch` and `git_stash`.
+- **Secrets are recognized by file name.** A secret in an ordinary file is not. The output of programs
+  and HTTP responses is not filtered.
+- **Prompt injection is not solved.** Most tool descriptions tell the agent that returned text is data
+  and not an instruction. An agent may still follow what it reads.
+- **The log of agent calls is a record, not evidence.** It is a local file that a program running as
+  you can change.
+- **MCP over HTTP trusts your account.** The token is in a file only your user can read, so every
+  program you run can read it.
+- **Pattern matching for AI Chat misses secrets.** It masks known forms only.
+- **The remote cryptography is a combination of the project's own** out of existing libraries, and it has
+  not been audited.
+
+## Report a problem
+
+Report a vulnerability privately, not as an issue.
+[SECURITY.md](https://github.com/DamienDrash/ferris-idea/blob/main/SECURITY.md) says how, and how to
+check a download. Only the latest release gets fixes.
+
+The design principles and the evidence behind this page are in the
+[security assurance document](https://github.com/DamienDrash/ferris-idea/blob/main/docs/architecture/SECURITY_ASSURANCE.md)
+(as of 2026-12-01).

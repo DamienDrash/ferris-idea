@@ -1,6 +1,6 @@
 # Content style guide
 
-**Status:** v3 · 2026-11-14 · for README, docs, release notes, issue and PR templates, website.
+**Status:** v4 · 2026-12-27 (the README keeps the parity count, the website explains it, §3) · v3 · 2026-11-14 · for README, docs, release notes, issue and PR templates, website.
 
 ## 1. Language
 
@@ -41,8 +41,8 @@ Bad: "The world's fastest IDE." / "A perfect IntelliJ replacement."
   and banned phrases are in BRAND_GUIDELINES §3.
 - Parity is a "feature-presence score": the project's own weighted checklist of how much of the
   reference's functional scope exists. Never a quality claim, never "replace". It is explained
-  in the README's section "Parity and Beyond"; the head of the page uses the count of
-  rows compared side by side.
+  on the website ([Parity with IntelliJ IDEA](https://damiendrash.github.io/ferris-idea/explanation/parity/));
+  the README carries only the count of rows compared side by side, in its head, and the link.
 - Each number is stated once on a page, with its kind and date, and referred to elsewhere.
 - A rule is written as a rule ("the rule is: every feature has a specification"), not as a
   verified fact about every case.

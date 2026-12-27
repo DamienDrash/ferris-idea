@@ -18,6 +18,7 @@ Breakpoints dialog are <Status is="works" />.
 
 ## Before you start
 
+Debugging needs a project you trust (**File › Trust Project…**); in safe mode it is refused.
 Install the debug adapter for your language; each language page names the command.
 
 | Language | Adapter | Install |
@@ -31,20 +32,24 @@ Install the debug adapter for your language; each language page names the comman
 
 On macOS, native programs and Go need Developer Mode: `sudo DevToolsSecurity -enable`.
 
+In the Windows preview, debugging Python works. JavaScript, TypeScript, Go and Java cannot be debugged
+there, and Rust and C++ have not been shown to work.
+
 ## Start a debug session
 
 1. Set a breakpoint: click a line number, or put the caret on the line and press
-   <kbd>⌘</kbd><kbd>F8</kbd> (**Run › Toggle Line Breakpoint**).
+   <kbd>⌘</kbd><kbd>F8</kbd> (<kbd>Ctrl</kbd><kbd>F8</kbd>; **Run › Toggle Line Breakpoint**).
 2. Start the program under the debugger in one of these ways:
-   - **Run › Debug Current File** (<kbd>⌃</kbd><kbd>⇧</kbd><kbd>D</kbd>);
-   - **Run › Debug** (<kbd>⌃</kbd><kbd>D</kbd>) for the selected configuration, or **Run › Debug…**
-     (<kbd>⌃</kbd><kbd>⌥</kbd><kbd>D</kbd>) to pick one;
+   - **Run › Debug Current File** (<kbd>⌃</kbd><kbd>⇧</kbd><kbd>D</kbd> on macOS; no key on Linux
+     and Windows);
+   - **Run › Debug** (<kbd>⌃</kbd><kbd>D</kbd>, <kbd>Shift</kbd><kbd>F9</kbd>) for the selected configuration, or **Run › Debug…**
+     (<kbd>⌃</kbd><kbd>⌥</kbd><kbd>D</kbd>, <kbd>Alt</kbd><kbd>Shift</kbd><kbd>F9</kbd>) to pick one;
    - the **Debug** button in **Edit Configurations…** or the run widget.
 3. Ferris IDEA picks the adapter from the command: `python` → debugpy, `node` and package scripts →
    js-debug, `go run` and `go test` → Delve, `cargo run` → a `cargo build`, then lldb-dap, `java` and
    Maven's `exec:java` → java-debug.
 4. The program stops at the breakpoint. The line is highlighted, and the **Debug** tool window
-   (<kbd>⌘</kbd><kbd>5</kbd>) opens with **Threads & Variables** and **Console**.
+   (<kbd>⌘</kbd><kbd>5</kbd>, <kbd>Alt</kbd><kbd>5</kbd>) opens with **Threads & Variables** and **Console**.
 
 ## Step through code
 
@@ -56,13 +61,13 @@ The Debug toolbar and the **Run** menu have the same commands:
 | Step Into | <kbd>F7</kbd> | goes into the function called on this line |
 | Smart Step Into | <kbd>⇧</kbd><kbd>F7</kbd> | asks which of the calls on the line to enter |
 | Step Out | <kbd>⇧</kbd><kbd>F8</kbd> | runs to the end of the current function |
-| Run to Cursor | <kbd>⌥</kbd><kbd>F9</kbd> | runs to the caret line |
+| Run to Cursor | <kbd>⌥</kbd><kbd>F9</kbd> (<kbd>Alt</kbd><kbd>F9</kbd>) | runs to the caret line |
 | Resume Program | <kbd>⌥</kbd><kbd>⌘</kbd><kbd>R</kbd> or <kbd>F9</kbd> | runs to the next breakpoint |
 | Pause Program | none | stops the program where it is |
-| Stop | <kbd>⌘</kbd><kbd>F2</kbd> | ends the session |
+| Stop | <kbd>⌘</kbd><kbd>F2</kbd> (<kbd>Ctrl</kbd><kbd>F2</kbd>) | ends the session |
 
 The ⋮ menu of the toolbar has more: Force Step Over and Into, Force Run to Cursor, Show Execution
-Point (<kbd>⌥</kbd><kbd>F10</kbd>), Reset Frame, Step Out of Code Block, Resume and Pause All
+Point (<kbd>⌥</kbd><kbd>F10</kbd>, <kbd>Alt</kbd><kbd>F10</kbd>), Reset Frame, Step Out of Code Block, Resume and Pause All
 Threads, Get Thread Dump and Reload Changed Classes.
 
 ## Read the state
@@ -73,30 +78,30 @@ Threads, Get Thread Dump and Reload Changed Classes.
 - **Variables:** expand objects and collections. The context menu has Set Value… (<kbd>F2</kbd>),
   Copy Value, Copy Name, Add to Watches, Inspect…, View as, and a renderer per type.
 - **Inline values:** while paused, the editor shows the values of the variables a line uses after
-  that line, in grey.
+  that line, in gray.
 
 ## Evaluate an expression
 
-1. While paused, press <kbd>⌥</kbd><kbd>F8</kbd> (**Run › Evaluate Expression…**). The focus goes
+1. While paused, press <kbd>⌥</kbd><kbd>F8</kbd> (<kbd>Alt</kbd><kbd>F8</kbd>; **Run › Evaluate Expression…**). The focus goes
    to the field at the top of the Variables pane, "Evaluate (↩) · Watch (⇧⌘↩)".
 2. Type an expression in the program's language; completion helps. Press <kbd>↩</kbd>. The result
    shows in the Variables pane, where you expand it like any variable.
 3. <kbd>⇧</kbd><kbd>↩</kbd> switches to several lines (code fragment mode); evaluate them with
-   <kbd>⌘</kbd><kbd>↩</kbd>. <kbd>↑</kbd> and <kbd>↓</kbd> step through earlier expressions.
+   <kbd>⌘</kbd><kbd>↩</kbd> (<kbd>Ctrl</kbd><kbd>Enter</kbd>). <kbd>↑</kbd> and <kbd>↓</kbd> step through earlier expressions.
 
 For a quick look, put the caret on an expression in the editor and press
-<kbd>⌥</kbd><kbd>⌘</kbd><kbd>F8</kbd> (**Quick Evaluate Expression**): the value opens in a popup.
+<kbd>⌥</kbd><kbd>⌘</kbd><kbd>F8</kbd> (<kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>F8</kbd>; **Quick Evaluate Expression**): the value opens in a popup.
 The debug console's `>>>` line evaluates in the adapter's own console as well.
 
 ## Keep watches
 
-Press <kbd>⇧</kbd><kbd>⌘</kbd><kbd>↩</kbd> in the evaluate field, or choose **Add to Watches** in the
+Press <kbd>⇧</kbd><kbd>⌘</kbd><kbd>↩</kbd> (<kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>Enter</kbd>) in the evaluate field, or choose **Add to Watches** in the
 editor's or the Variables pane's context menu. Watches are evaluated at every stop and kept for
 the next session.
 
 ## Breakpoint properties
 
-Right-click a breakpoint, or press <kbd>⇧</kbd><kbd>⌘</kbd><kbd>F8</kbd> on its line, for a small
+Right-click a breakpoint, or press <kbd>⇧</kbd><kbd>⌘</kbd><kbd>F8</kbd> (<kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>F8</kbd>) on its line, for a small
 popup with **Enabled**, **Suspend** (all threads or this thread) and **Condition**. **More** opens
 the **Breakpoints** dialog (**Run › View Breakpoints…**), with every breakpoint grouped by kind and
 these properties:
@@ -107,7 +112,7 @@ these properties:
 | Pass count | stops on every *n*-th hit |
 | Log message | writes a message to the console; `{expression}` parts are evaluated |
 | Log "breakpoint hit" message, Log stack trace | write to the console at each hit |
-| Remove once hit | a temporary breakpoint; also <kbd>⌥</kbd><kbd>⇧</kbd><kbd>⌘</kbd><kbd>F8</kbd> or <kbd>⌥</kbd>-click on a free line |
+| Remove once hit | a temporary breakpoint; also <kbd>⌥</kbd><kbd>⇧</kbd><kbd>⌘</kbd><kbd>F8</kbd> (<kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>Shift</kbd><kbd>F8</kbd>) or <kbd>⌥</kbd>-click (<kbd>Alt</kbd>-click) on a free line |
 | Disable until hitting | waits for another breakpoint first |
 | Instance, class and caller filters | stop only for matching objects or callers |
 
@@ -115,7 +120,7 @@ When an adapter cannot evaluate conditions, pass counts or log messages itself, 
 it at each stop. That is slower, and the debug console says so. A condition that fails to
 evaluate stops the program and the console names the error.
 
-<kbd>⌥</kbd>-click on a breakpoint turns it off and on. **Mute Breakpoints** in the Debug toolbar
+<kbd>⌥</kbd>-click (<kbd>Alt</kbd>-click) on a breakpoint turns it off and on. **Mute Breakpoints** in the Debug toolbar
 skips all of them for the session.
 
 ## Exception, method and field breakpoints
@@ -124,9 +129,9 @@ In the Breakpoints dialog:
 
 - **Exception Breakpoints** per language (Java, Python, JavaScript, native, Go): stop on caught,
   uncaught or both, optionally only for named exception types (classes for Java).
-- **+ Method Breakpoint** (<kbd>⌘</kbd><kbd>N</kbd>): stop on entry or exit of a function or method.
-  <kbd>⌘</kbd><kbd>F8</kbd> on a Java method header sets one directly.
-- **+ Field Watchpoint** (<kbd>⇧</kbd><kbd>⌘</kbd><kbd>N</kbd>), Java only: stop when a field is
+- **+ Method Breakpoint** (<kbd>⌘</kbd><kbd>N</kbd>, <kbd>Ctrl</kbd><kbd>N</kbd>): stop on entry or exit of a function or method.
+  <kbd>⌘</kbd><kbd>F8</kbd> (<kbd>Ctrl</kbd><kbd>F8</kbd>) on a Java method header sets one directly.
+- **+ Field Watchpoint** (<kbd>⇧</kbd><kbd>⌘</kbd><kbd>N</kbd>, <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>N</kbd>), Java only: stop when a field is
   read, written or both. **Add Field Watchpoint** is also in the Variables menu.
 
 Breakpoints are saved in the project's `.ferris-idea` folder and come back when you reopen it.
@@ -148,6 +153,6 @@ Breakpoints are saved in the project's `.ferris-idea` folder and come back when 
 
 An agent debugs through the same sessions. Reading adapters and sessions needs no right; starting,
 stepping and evaluating need `debug`, and starting also a trusted project; setting breakpoints
-needs `write`; you grant rights per workspace.{/* link: /guides/ai/rights/ */}
+needs `write`; you [grant rights](/guides/ai/rights/) per workspace.
 
 <ToolExplorer domain="debug" />

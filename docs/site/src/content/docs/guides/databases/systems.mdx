@@ -12,15 +12,19 @@ Ferris IDEA connects to a database through a built-in driver family: the Postgre
 SQL Server wire protocols, Oracle through Oracle Instant Client, and the embedded engines SQLite
 and DuckDB. Each system in
 the **System** list of the connection dialog is a definition on top of a family: its URL schemes,
-default port, catalogue queries and how well it is tested. The console, grid, schema tools and
+default port, catalog queries and how well it is tested. The console, grid, schema tools and
 comparisons on these pages are compared side by side for PostgreSQL, MySQL, MariaDB and SQLite.
-The catalogue below is the one of v1.6.0, read with `list_connectors` on 2026-12-04.
+
+The list has 41 systems: 13 were [run against a real server](#tested-live-against-a-real-server),
+18 [can be connected but were never tried](#built-in-never-run-against-the-real-system), and 10
+[cannot be connected](#listed-not-connectable-yet). This is the catalog of v1.16.0, read with
+`list_connectors` on 2026-12-27.
 
 ## Tested live against a real server
 
 These 13 systems were run against a real server or engine by Ferris IDEA's own tests, with the
-version named. The connectors are <Status is="experimental" />: they work, and the tests do not yet
-run on every build for all of them.
+version named. PostgreSQL, MySQL, MariaDB and SQLite are <Status is="works" />; they were also compared with
+IntelliJ IDEA. The other nine are <Status is="experimental" />.
 
 | System | Family | Tested with |
 |---|---|---|
@@ -40,9 +44,9 @@ run on every build for all of them.
 
 ## Built in, never run against the real system
 
-These systems speak one of the protocols above and can be connected, but Ferris IDEA has not run
+These 18 systems speak one of the protocols above and can be connected, but Ferris IDEA has not run
 them against a real server: <Status is="in-progress" />. The dialog marks them **Beta** and says
-"Beta: Ferris IDEA has not tested this system against a server". Expect catalogue queries or plans
+"Beta: Ferris IDEA has not tested this system against a server". Expect catalog queries or plans
 to fail on some of them; [report it](#report-a-problem) when they do.
 
 - **PostgreSQL family:** Greenplum, Materialize (port 6875), Amazon Redshift (port 5439), Amazon
@@ -55,10 +59,11 @@ to fail on some of them; [report it](#report-a-problem) when they do.
 
 ## Listed, not connectable yet
 
-<Status is="planned" />: IBM Db2, SAP ASE, Exasol, Vertica, Apache Hive, Snowflake and Google
-BigQuery need an ODBC route that Ferris IDEA does not have yet; Amazon DynamoDB, Apache Cassandra
-and Couchbase Server need their own drivers. They are in the list so that you can see the plan;
-choosing one says why it cannot connect.
+These 10 systems are names in the list only: you cannot connect to them, whatever you type in the
+dialog. Choosing one says why. <Status is="planned" />
+
+- **No ODBC route yet:** IBM Db2, SAP ASE, Exasol, Vertica, Apache Hive, Snowflake, Google BigQuery.
+- **No driver yet:** Amazon DynamoDB, Apache Cassandra, Couchbase Server.
 
 ## MongoDB and Redis
 
@@ -73,23 +78,66 @@ in the keychain like any connection. Profiles, consoles, the browser tree and ex
    checks, `require` without checks, and `prefer` on another host means `require`.
 3. Save. The store appears in the Database tool window.
 
-**Browse.** A MongoDB store lists its databases, collections and the fields found in a sample of
-100 documents. A Redis store lists its keys with `SCAN`, 500 at a time (never with `KEYS`); a value
-opens by type: strings up to 1 MiB, lists, sets and sorted sets up to 500 elements, streams up to
+To change a saved store, select it and press <kbd>F4</kbd> or choose **Properties**. To remove it,
+press <kbd>Delete</kbd> twice, or choose **Delete…** twice in its menu; its stored password goes
+too.
+
+### Browse and open
+
+A MongoDB store lists its databases, collections and the fields found in a sample of
+100 documents. A Redis store lists its keys with `SCAN`, 500 at a time (never with `KEYS`); the
+**more…** row at the end loads the next ones.
+
+Double-click a collection or a key, or select it and press <kbd>F4</kbd>. Its content opens in a
+tab of the Services tool window: documents page by page, a key by its type, with its size and
+expiry. Strings are read up to 1 MiB, lists, sets and sorted sets up to 500 elements, streams up to
 100 entries.
 
-**Console.** A MongoDB console takes the shell forms, without JavaScript: `show dbs`,
+### Change a value
+
+1. Open the collection or the key from the tree, as above.
+2. Double-click the cell, or select it and press <kbd>F2</kbd>. Type the new value and press
+   <kbd>↩</kbd>.
+3. Read what is shown: the change in words, with the old and the new value, and the exact command
+   below it. Nothing has been sent yet.
+4. Click **Write**, or press <kbd>⌘</kbd><kbd>↩</kbd> (<kbd>Ctrl</kbd><kbd>Enter</kbd>). **Cancel**
+   or <kbd>Esc</kbd> sends nothing.
+
+If somebody else changed the value in the meantime, the change is refused and the tab reads the
+value again. A Redis key has more buttons, each with the same question before it writes:
+
+| Button | macOS | Linux and Windows |
+|---|---|---|
+| **Add…** a field, element or member | <kbd>⌘</kbd><kbd>N</kbd> | <kbd>Ctrl</kbd><kbd>N</kbd> |
+| **Remove…** the selected one | <kbd>⌘</kbd><kbd>⌫</kbd> | <kbd>Ctrl</kbd><kbd>Backspace</kbd> |
+| **Expiry…** | <kbd>⌥</kbd><kbd>⇧</kbd><kbd>E</kbd> | <kbd>Alt</kbd><kbd>Shift</kbd><kbd>E</kbd> |
+| **Rename…** | <kbd>⇧</kbd><kbd>F6</kbd> | <kbd>Shift</kbd><kbd>F6</kbd> |
+| **Delete Key…** | <kbd>⌥</kbd><kbd>⇧</kbd><kbd>⌫</kbd> | <kbd>Alt</kbd><kbd>Shift</kbd><kbd>Backspace</kbd> |
+
+Not editable in the tab: `_id`, a list or document whose text does not show all its types, stream
+entries, and values that are not text. MongoDB documents are inserted and deleted in the console.
+
+### Use the console
+
+Select the store and choose **New › Query Console**. A `console.mongodb` or `console.redis` file
+opens; <kbd>⌘</kbd><kbd>↩</kbd> (<kbd>Ctrl</kbd><kbd>Enter</kbd>) or **▶** runs the command at the
+caret or the selection. Commands, methods and operators are completed; names of collections, fields
+and keys are added after the first run, because typing alone never connects.
+
+A MongoDB console takes the shell forms, without JavaScript: `show dbs`,
 `show collections`, `use`, `find` (with `.sort`, `.limit`, `.skip`), `findOne`, `countDocuments`,
 `distinct`, `aggregate`, the insert, update, replace and delete commands, `createIndex`,
 `dropIndex`, `drop`, `createCollection` and `runCommand`. Arguments are relaxed JSON with
-`ObjectId(…)` and `ISODate(…)`. Results show as **Tree**, **Grid** or **JSON**, 50 documents per
-page by default. A Redis console takes one command per line with `redis-cli` quoting; `KEYS` is
-refused above 10,000 keys.
+`ObjectId(…)` and `ISODate(…)`. Results show as **Table**, **Tree** or **JSON**, 50 documents per
+page; <kbd>Page Down</kbd> and <kbd>Page Up</kbd> turn the page. A Redis console takes one command
+per line with `redis-cli` quoting; `KEYS` is refused above 10,000 keys.
 
-**Questions first.** `deleteMany` or `updateMany` with an empty filter, and `FLUSHDB` or
-`FLUSHALL`, ask before they run.
+`deleteMany` or `updateMany` with an empty filter, and `FLUSHDB` or `FLUSHALL`, ask before they run.
+**■** stops waiting for an answer; the server may still have carried the command out.
 
-**Export.** A MongoDB result (all pages) or Redis keys export as JSON, JSON Lines or CSV.
+### Export
+
+A MongoDB result (all pages) or Redis keys export as JSON, JSON Lines or CSV.
 
 Not supported: SSH tunnels for stores, Redis Cluster and Sentinel, MongoDB Kerberos, LDAP and X.509
 authentication, change streams, Pub/Sub and GridFS.
@@ -97,7 +145,7 @@ authentication, change streams, Pub/Sub and GridFS.
 ## Add a database system of your own
 
 A system that one of the families above can talk to is described in a small TOML file: its name,
-family, URL schemes, default port, extra keywords and the SQL it uses to read the catalogue. Every
+family, URL schemes, default port, extra keywords and the SQL it uses to read the catalog. Every
 key left out is taken from the family. The format is explained in the definition files of the
 built-in systems, which **Export definition…** writes.
 
@@ -123,7 +171,9 @@ submit yourself.
 
 ## For agents
 
-`list_connectors` returns the catalogue above with each system's status and note. The store tools
-need the store's permissions like any connection.
+`list_connectors` returns the catalog above with each system's status and note. For MongoDB,
+Redis, DocumentDB and Valkey it says `connectable: false`, because they are not SQL connections: add
+them with `save_store`. The store tools need the store's permissions like any connection.
+`change_store_value` shows the change first and writes only with `apply: true`.
 
-<ToolExplorer names={['list_connectors', 'validate_connector', 'import_connector', 'export_connector', 'list_stores', 'save_store', 'browse_store', 'run_store_command', 'export_store_result', 'database_problem_report']} />
+<ToolExplorer names={['list_connectors', 'validate_connector', 'import_connector', 'export_connector', 'list_stores', 'save_store', 'browse_store', 'run_store_command', 'change_store_value', 'export_store_result', 'database_problem_report']} />

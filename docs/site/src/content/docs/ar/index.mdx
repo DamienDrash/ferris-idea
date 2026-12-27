@@ -1,64 +1,68 @@
 ---
-# translation-of: docs/site/src/content/docs/index.mdx blob: 872e757d1ab5f51aeaa5e858a0f36d1ae9ec2cc0 review: needed
+# translation-of: docs/site/src/content/docs/index.mdx blob: 9d797e87b2c2d94ec64d950c45489515a1b64c17 review: needed
 title: توثيق Ferris IDEA
-seoTitle: "Ferris IDEA: بيئة تطوير مفتوحة المصدر بلغة Rust"
-description: "Ferris IDEA بيئة تطوير مفتوحة المصدر مكتوبة بلغة Rust: محرر ومنقّح أخطاء وGit وعميل SQL مدمج في نافذة واحدة، ووظائفها متاحة لوكلاء الذكاء الاصطناعي عبر MCP."
-template: splash
+seoTitle: "Ferris IDEA: بيئة تطوير مفتوحة المصدر بلغة Rust مع عميل SQL"
+description: "Ferris IDEA بيئة تطوير مفتوحة المصدر مكتوبة بلغة Rust: محرر ومنقّح أخطاء وGit وعميل SQL مدمج في نافذة واحدة، وعملياتها متاحة لوكلاء الذكاء الاصطناعي عبر MCP."
+tableOfContents: false
 editUrl: false
 hero:
   title: "Ferris IDEA: بيئة تطوير مفتوحة المصدر مكتوبة بلغة Rust"
-  tagline: بيئتك البرمجية. قاعدة بياناتك. نموذجك. بيئة تطوير متكاملة مكتوبة بلغة Rust مع عميل SQL مدمج، تبني فيها البرمجيات أنت والذكاء الاصطناعي الذي تختاره معًا.
+  tagline: محرر ومنقّح أخطاء وGit وعميل SQL في نافذة واحدة. وكلاء الذكاء الاصطناعي الذين تربطهم يستخدمون العمليات نفسها، ضمن الحقوق التي تمنحها.
   actions:
     - text: ثبّت Ferris IDEA
       link: start/install/
       icon: right-arrow
-    - text: تصفّح أدوات MCP
-      link: reference/mcp-tools/
-      variant: minimal
+    - text: جرّبه في المتصفح (بالإنجليزية)
+      link: https://damiendrash.github.io/ferris-idea/try/
+      variant: secondary
     - text: الشيفرة المصدرية على GitHub
       link: https://github.com/DamienDrash/ferris-idea
       icon: external
       variant: minimal
 ---
-import { CardGrid, LinkCard } from '@astrojs/starlight/components';
 import Screenshot from '../../../components/Screenshot.astro';
-import hero from '../../../assets/shots/java-debugger.webp';
+import Ways from '../../../components/Ways.astro';
+import hero from '../../../../../images/hero-dark.webp';
 import tools from '../../../generated/mcp-tools.json';
 
-<Screenshot
-  src={hero}
-  wide
-  priority
-  alt="نافذة Ferris IDEA على مشروع Java صغير: شجرة Project على اليسار، والمحرر متوقف عند نقطة توقف في Warehouse.java مع قيم المتغيرات بجانب الشيفرة، وتحتها نافذة أداة Debug مع إطاري مكدس والمتغيرات batch وordered وitem وfresh وthis وitems"
-  what="برنامج Java متوقف عند نقطة توقف، مع القيم المضمّنة ونافذة أداة Debug"
-  how="مشروع تجريبي، السمة Ferris IDEA Dark"
-  build="بناء تصحيح من الإيداع 970f18e3"
-  date="2026-11-14"
-/>
+{/* The light picture is shown in the light theme as soon as docs/images/hero-light.webp exists. */}
+export const light = Object.values(import.meta.glob('../../../../../images/hero-light.webp', { eager: true, import: 'default' }))[0];
 
 {/* Links in component props and in the hero are not rewritten for the base path: on this page
     they are written relative to /ar/ (CONTRIBUTING-CONTENT.md). */}
 
-Ferris IDEA بيئة تطوير متكاملة لسطح المكتب، مفتوحة المصدر ومكتوبة بلغة Rust: محرر، وفهم للشيفرة عبر خوادم
-اللغات، ومنقّح أخطاء، وGit، وأدوات قواعد البيانات (عميل SQL)، وعميل HTTP، وطرفية، في نافذة واحدة. الوظائف نفسها
-متاحة لوكلاء الذكاء الاصطناعي الذين تربطهم كأدوات MCP، وكل أداة تغيّر شيئًا تتحقق أولًا من الحقوق التي منحتها.
-الصفحات العربية ترجمات للتوثيق الإنجليزي، صيغت بمساعدة الذكاء الاصطناعي وتحتاج إلى مراجعة متحدث أصلي؛ حيث تختلف،
-يُعتمد النص الإنجليزي. الصفحات غير المترجمة تظهر بالإنجليزية.
+## ماذا تريد أن تفعل؟
 
-يخضع Ferris IDEA لترخيص Apache 2.0، دون ثمن ودون حساب ودون فحص للترخيص. تم التحقق من النافذة على macOS مع Apple Silicon؛ وتتوفر حزم لنظام Linux ونسخة معاينة لنظام Windows.
+<Ways items={[
+  { goal: 'التثبيت', text: 'macOS أو Linux أو نسخة معاينة لـ Windows أو حاوية بلا نافذة.', to: 'start/install' },
+  { goal: 'الخطوات الأولى', text: 'افتح مشروعًا، وامنحه الثقة، وابدأ العمل (بالإنجليزية).', to: ['start/first-ten-minutes', 'start/first-project'] },
+  { goal: 'ربط وكيل ذكاء اصطناعي', text: 'Claude Code أو Cursor أو عميل MCP آخر، وأول حق له.', to: 'start/connect-an-agent' },
+  { goal: 'العمل مع قاعدة بيانات', text: 'اتصل بـ PostgreSQL أو MySQL أو MariaDB أو SQLite، واستعلم وعدّل (بالإنجليزية).', to: 'guides/databases/sql-client' },
+  { goal: 'الاستضافة لفريقك', text: 'خادم Linux يفتحه الناس في المتصفح. قيد العمل (بالإنجليزية).', to: ['guides/self-hosting/install-the-server', 'guides/remote/self-host'] },
+  { goal: 'ما لم يكتمل بعد', text: 'ما يعمل، وما هو تجريبي، وما ينقص (بالإنجليزية).', to: ['start/status-and-limits', 'https://github.com/DamienDrash/ferris-idea#development-status'] },
+]} />
 
-## من أين تبدأ
+<Screenshot
+  src={hero}
+  light={light}
+  wide
+  priority
+  alt="نافذة Ferris IDEA على مشروع Python صغير: شجرة Project على اليسار، والمحرر متوقف عند نقطة توقف في pricing.py مع قيمتي discount وgoods بجانب الشيفرة، وعلى اليمين AI Chat مع طلب وكيل تجريبي تعديل ملف واحد، والـ diff الخاص به والأزرار Don't allow وDon't allow, tell why… وAllow once، وتحتها نافذة أداة Debug مع ثلاثة أطر مكدس والمتغيرات discount وgoods وlines"
+  what="برنامج Python متوقف عند نقطة توقف، وتعديل من وكيل ينتظر ردك"
+  how="مشروع مختلق ووكيل تجريبي، رُسمت خارج الشاشة"
+  build="بناء تنقيح من مصدر v1.16.0"
+  date="2026-12-27"
+/>
 
-<CardGrid>
-  <LinkCard title="البدء" href="start/install/" description="التثبيت على macOS أو Linux، أو تشغيل الخادم دون واجهة في حاوية." />
-  <LinkCard title="ربط وكيل ذكاء اصطناعي" href="start/connect-an-agent/" description="اربط Claude Code أو Cursor أو أي عميل MCP آخر بمشروع، وامنح الحق الأول." />
-  <LinkCard title="عميل SQL" href="guides/databases/sql-client/" description="اتصل بـ PostgreSQL أو MySQL أو MariaDB أو SQLite، واستعلم، وعدّل البيانات، وقارن المخططات (بالإنجليزية)." />
-  <LinkCard title="خادم MCP لوكلاء البرمجة" href="guides/ai/mcp-server/" description="ما يستطيع الوكيل فعله عبر بيئة التطوير: إعادة تسمية الرموز، والتنقيح، وتشغيل SQL، واستخدام Git (بالإنجليزية)." />
-  <LinkCard title="خطّط العمل على اللوحات" href="guides/planning/boards/" description="التذاكر نفسها كقائمة، أو Kanban، أو Scrum، أو Gantt، أو مصفوفة Eisenhower (بالإنجليزية)." />
-  <LinkCard title="أدوات MCP" href="reference/mcp-tools/" description={`كل الأدوات الـ ${tools.count || ''} التي يستطيع الوكيل استدعاءها، مع معاملاتها والحقوق التي تحتاجها (بالإنجليزية).`} />
-  <LinkCard title="اختصارات لوحة المفاتيح" href="reference/keyboard-shortcuts/" description="ابحث عن أي اختصار باسمه، أو اضغط المفاتيح لتجد الإجراء (بالإنجليزية)." />
-  <LinkCard title="كيف يُفحص استدعاء الوكيل" href="explanation/agent-calls/" description="الحقوق، والتشغيل التجريبي (dry run)، والثقة بالمشروع، وسجل الاستدعاءات المغيِّرة (بالإنجليزية)." />
-  <LinkCard title="التكاليف والمقارنة" href="explanation/comparison/" description="كم يكلّف ترخيص كل بيئة تطوير لفريقك، جنبًا إلى جنب (بالإنجليزية)." />
-  <LinkCard title="أسئلة وأجوبة" href="faq/" description="الأمان، والوكلاء والنماذج، والعمل دون اتصال، والتكلفة، والترخيص." />
-  <LinkCard title="Ferris IDEA وبيئات التطوير الأخرى" href="explanation/other-ides/" description="كيف يختلف عن IntelliJ IDEA وDataGrip وVisual Studio Code وZed (بالإنجليزية)." />
-</CardGrid>
+Ferris IDEA بيئة تطوير متكاملة لسطح المكتب: فهم للشيفرة عبر خوادم لغات تثبّتها أنت، ومنقّح أخطاء، وGit، وأدوات قواعد البيانات، وعميل HTTP،
+وطرفية. تخضع لترخيص Apache License 2.0، دون ثمن ودون حساب ودون فحص للترخيص. تم التحقق من النافذة على macOS مع Apple Silicon؛ وتتوفر حزم
+لنظام Linux ونسخة معاينة لنظام Windows. الصفحات العربية ترجمات للتوثيق الإنجليزي؛ حيث يختلف النصان يُعتمد النص الإنجليزي، والصفحات غير
+المترجمة تظهر بالإنجليزية.
+
+## ابحث عن معلومة
+
+- [اختصارات لوحة المفاتيح](/ar/reference/keyboard-shortcuts/) (بالإنجليزية): ابحث عن اختصار باسمه، أو اضغط المفاتيح لتجد الإجراء.
+- [أدوات MCP](/ar/reference/mcp-tools/) (بالإنجليزية): كل العمليات الـ {tools.count || ''} التي يستطيع الوكيل استدعاءها، مع الحقوق التي تحتاجها.
+- [سطر الأوامر](/ar/reference/cli/) (بالإنجليزية): كل أمر من أوامر البرنامج.
+- [القادم من بيئة تطوير أخرى](/ar/guides/settings/import-from-other-ides/) و[بم يختلف Ferris IDEA](/ar/explanation/other-ides/) (بالإنجليزية).
+- [الجديد](/ar/whats-new/) في الإصدار الحالي (بالإنجليزية).

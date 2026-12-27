@@ -12,7 +12,8 @@ import Status from '../../../../components/Status.astro';
 The Terminal tool window runs your shell in the project folder, in tabs and splits that come back
 when you reopen the project. It marks each command with its result, finds text in the output, and
 opens the files and addresses the output names. Terminal, tabs, splits, search and links:
-<Status is="works" /> on macOS and Linux.
+<Status is="works" /> on macOS and Linux. On Windows it is part of the
+[preview](/start/windows-preview/).
 
 ## Open the terminal
 
@@ -21,32 +22,46 @@ Terminal**, or click **Terminal** in the stripe at the bottom. The first time, y
 the project folder; the same key hides the window again when it has the focus. **Open in Terminal**
 in the Project tool window's context menu starts a shell in the selected folder.
 
-The shell is the one in `$SHELL`, else `/bin/sh`. To use another, enter its path under
+The shell is the one in `$SHELL`, else `/bin/sh`; on Windows it is PowerShell 7 when it is installed, else
+Windows PowerShell. To use another, enter its path under
 **Settings › Tools › Terminal › Shell path** and press <kbd>↩</kbd>; new terminals use it.
 
 ### Choose the shell
 
 | You want | Do |
 |---|---|
-| your login shell | leave **Shell path** empty |
+| your usual shell | leave **Shell path** empty |
 | another installed shell, such as fish | enter its full path, for example `/opt/homebrew/bin/fish` |
 | no shell integration | start Ferris IDEA with `FERRIS_IDEA_SHELL_INTEGRATION=0` |
 
 ## Tabs and splits
 
-| Action | macOS | Linux |
+| Action | macOS | Linux and Windows |
 |---|---|---|
 | New tab with a new shell | <kbd>⌘</kbd><kbd>T</kbd>, or **+** | <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>T</kbd>, or **+** |
 | Split to the right | <kbd>⌘</kbd><kbd>D</kbd> | <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>D</kbd> |
 | Split below | <kbd>⇧</kbd><kbd>⌘</kbd><kbd>D</kbd> | <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>Alt</kbd><kbd>D</kbd> |
 | Next or previous shell of the tab | <kbd>⌥</kbd><kbd>⌘</kbd><kbd>→</kbd>, <kbd>⌥</kbd><kbd>⌘</kbd><kbd>←</kbd> | <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>→</kbd>, <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>←</kbd> |
 | Close the shell with the focus | <kbd>⌘</kbd><kbd>W</kbd> | <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>W</kbd> |
-| Find in the output | <kbd>⌘</kbd><kbd>F</kbd> | <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>F</kbd> |
+| Find in the output | <kbd>⌘</kbd><kbd>F</kbd> | no key: **Tools › Find in Terminal** |
 | Previous or next command | <kbd>⌘</kbd><kbd>↑</kbd>, <kbd>⌘</kbd><kbd>↓</kbd> | <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>↑</kbd>, <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>↓</kbd> |
 | Copy the selection, paste | <kbd>⌘</kbd><kbd>C</kbd>, <kbd>⌘</kbd><kbd>V</kbd> | <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>C</kbd>, <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>V</kbd> |
 
-These keys work while the terminal has the focus; other shortcuts with <kbd>⌘</kbd> go to Ferris
-IDEA, and the rest go to the program in the terminal.
+These keys work while the terminal has the focus. The **Tools** menu has the same commands: **New
+Terminal Tab**, **Find in Terminal**, **Split Terminal Right**, **Split Terminal Down** and
+**Rename Terminal Session**.
+
+What happens to every other key:
+
+- **macOS:** shortcuts with <kbd>⌘</kbd> go to Ferris IDEA, all others to the program in the
+  terminal.
+- **Linux and Windows:** the keys that open or leave a tool window or a search go to Ferris IDEA, for
+  example <kbd>Alt</kbd><kbd>1</kbd>, <kbd>Alt</kbd><kbd>F12</kbd>,
+  <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>A</kbd>, <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>N</kbd>,
+  <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>F</kbd> (Find in Files), <kbd>Ctrl</kbd><kbd>Tab</kbd> and
+  <kbd>Shift</kbd><kbd>Esc</kbd>. Everything a shell needs stays with the shell:
+  <kbd>Ctrl</kbd> or <kbd>Alt</kbd> with a letter, <kbd>Tab</kbd>, <kbd>Esc</kbd>, the arrows and
+  <kbd>F1</kbd> to <kbd>F12</kbd>.
 
 - Tabs are named **Local**, **Local (2)** and so on. Double-click a tab to rename it.
 - A split starts its shell in the current folder of the shell you split from. The shells of a tab
@@ -60,8 +75,8 @@ new prompt. Programs that were running are not restarted. Terminals of SSH login
 
 ## Find, select and scroll
 
-- <kbd>⌘</kbd><kbd>F</kbd> (<kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>F</kbd>) opens a find field above the
-  terminal with the selected text or your last search. Every match in the output and its history is
+- <kbd>⌘</kbd><kbd>F</kbd> on macOS, or **Tools › Find in Terminal** on every system, opens a find
+  field above the terminal with the selected text or your last search. Every match in the output and its history is
   highlighted; **Cc** makes the search case-sensitive. <kbd>↩</kbd> and <kbd>⇧</kbd><kbd>↩</kbd> go to
   the next and previous match; <kbd>Esc</kbd> returns to the shell.
 - Drag to select, double-click for a word (a path or an address stays whole), triple-click for
@@ -77,8 +92,9 @@ changing your own start-up files: zsh gets its start-up folder set to generated 
 yours first, and bash a generated `--rcfile` that loads your `~/.bashrc` first. With it:
 
 - every command's prompt line has a mark at the left edge, green when the command succeeded, red when
-  it failed, grey while it runs;
-- <kbd>⌘</kbd><kbd>↑</kbd> and <kbd>⌘</kbd><kbd>↓</kbd> jump from command to command;
+  it failed, gray while it runs;
+- <kbd>⌘</kbd><kbd>↑</kbd> and <kbd>⌘</kbd><kbd>↓</kbd> (<kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>↑</kbd> and
+  <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>↓</kbd>) jump from command to command;
 - the terminal knows the shell's current folder, which new splits and links use.
 
 For other shells, the current folder comes from the shell's process.
@@ -105,6 +121,13 @@ terminal tool window and every tool Ferris IDEA starts. If the shell does not an
 seconds, Ferris IDEA adds the usual folders such as `/opt/homebrew/bin` and `~/.cargo/bin` to `PATH`
 and says in the status bar that tools may be missing. `FERRIS_IDEA_SHELL_ENV=off` turns the asking
 off.
+
+## Share a terminal
+
+In a room with other people, **Tools › Share Terminal in Room…** or the tab's context menu shares one
+terminal: off, watch, or watch and type. Whoever may type runs commands with your account, so give
+that to people you trust with it. How rooms work is described in
+[Work together](/guides/team/work-together/).
 
 ## What a terminal answers and refuses
 
@@ -141,6 +164,8 @@ The keys of the table above work inside the terminal and are not part of the key
   `ferris-idea launch`.
 - **Your prompt looks different or shows twice.** Turn off the integration with
   `FERRIS_IDEA_SHELL_INTEGRATION=0`.
+- **Linux, Windows: <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>F</kbd> opens Find in Files instead of the
+  terminal's search.** That is meant so; use **Tools › Find in Terminal**.
 - **Selecting text does nothing in `vim` or `htop`.** The program uses the mouse; hold <kbd>⇧</kbd>.
 - **A path in the output is not clickable.** The file does not exist relative to the shell's current
   folder or the terminal's start folder.

@@ -9,14 +9,14 @@ import ShortcutFinder from '../../../../components/ShortcutFinder.astro';
 import ToolExplorer from '../../../../components/ToolExplorer.astro';
 import Status from '../../../../components/Status.astro';
 
-Ferris IDEA ships the keymaps of IntelliJ-based IDEs: the default keymap on Linux and the macOS
-keymap on a Mac. Your own changes are kept in a small file on top of them. Keymaps and recording
+Ferris IDEA ships the keymaps of IntelliJ-based IDEs: the default keymap on Linux and Windows, and
+the macOS keymap on a Mac. Your own changes are kept in a small file on top of them. Keymaps and recording
 shortcuts: <Status is="works" />.
 
 ## Find a shortcut
 
-- **On this site:** [Keyboard shortcuts](/reference/keyboard-shortcuts/) lists every shortcut for
-  both systems; you can search by name or press keys to find the action.
+- **On this site:** [Keyboard shortcuts](/reference/keyboard-shortcuts/) lists every shortcut of
+  both keymaps; you can search by name or press keys to find the action.
 - **In the window:** **Help › Find Action…** (<kbd>⇧</kbd><kbd>⌘</kbd><kbd>A</kbd>,
   <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>A</kbd>) shows each action with its shortcut. Choosing an
   action runs it.
@@ -28,10 +28,10 @@ shortcuts: <Status is="works" />.
 | System | Keymap | Name in files |
 |---|---|---|
 | macOS | the macOS keymap of IntelliJ-based IDEs, with a few changes | `Mac OS X 10.5+` |
-| Linux | the default keymap of IntelliJ-based IDEs | `$default` |
+| Linux, Windows | the default keymap of IntelliJ-based IDEs | `$default` |
 
 There is no keymap chooser: the keymap follows the system. Keymaps of other editors (VS Code,
-Emacs, Eclipse) are not offered. If you come from IntelliJ IDEA, PyCharm or another IDE of that
+Emacs, Eclipse) are not offered, and there is no Vim mode. If you come from IntelliJ IDEA, PyCharm or another IDE of that
 family with its default keymap, your shortcuts work as you know them.
 
 The macOS keymap adds 23 shortcuts to the original, each with a reason: keys that the original IDE
@@ -73,6 +73,8 @@ SaveAll = []
 An empty list removes every shortcut of the action. The notation: modifiers `shift`, `control`,
 `alt` and `meta` (⌘) before the key, a comma between two strokes. All keys of the file:
 [File formats](/reference/file-formats/#keymap).
+
+On Linux and Windows, write `parent = "$default"` and use `control` where the example has `meta`.
 
 ## Conflicts
 

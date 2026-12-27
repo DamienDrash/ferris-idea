@@ -1,0 +1,103 @@
+---
+title: Manage paired devices
+seoTitle: Rights of paired devices and how to revoke
+description: Pair a device with the project open in your window, choose what it may do, see what it runs, narrow its rights and revoke it when it is lost or sold.
+sidebar:
+  order: 6
+---
+import { Steps } from '@astrojs/starlight/components';
+import Command from '../../../../components/Command.astro';
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import Status from '../../../../components/Status.astro';
+
+A paired device is another computer or a phone that you let into one project. You choose its rights when you pair it
+and can take them away at any time. Paired devices are <Status is="in-progress" />.
+
+## Pair a device with the project in your window
+
+You need a project of this computer, open in the window. Nothing listens before you start this, and it ends when
+you close the window.
+
+<Steps>
+
+1. Choose **Tools › Remote Access › Pair a Device…**.
+
+2. For a device on your network, tick **Reachable from the network**. This opens a port at the address shown; without
+   it only this computer can connect. Leave it off in a network you do not trust.
+
+3. Choose **Start Pairing**. The window shows an address and a code, or a QR code if you ticked that. The code works once, for
+   5 minutes.
+
+4. Enter both on the device.
+
+5. Compare the six digits on both screens. Choose **They match** only if they are the same.
+
+6. Tick what the device may do and choose **Pair**. Only viewing is ticked at first.
+
+</Steps>
+
+The status bar then shows **Remote access** with the number of devices. **Tab** and **Shift+Tab** move through the dialog,
+**Space** presses a button.
+
+For a machine without a window, [start the backend there](/guides/remote/pair-a-host/).
+
+## Choose what a device may do
+
+| Right | Allows |
+|---|---|
+| `view` | read files, open buffers, problems, test results (always granted) |
+| `edit` | change buffers and save |
+| `run` | run configurations and terminals: **any command, as you** |
+| `debug` | debug sessions |
+| `vcs-write` | commit, branch, merge |
+| `push` | push to a Git remote |
+| `ports` | forward ports |
+| `agents` | use the project's agent tools, within the device's other rights |
+| `ui` | operate this window: menus, buttons, typing |
+
+A device without `run` starts no program on the host. It gets completion and problems only from a language server that
+already runs. Versions before v1.15.1 did start such programs; update them.
+
+## Change or revoke a device
+
+In the window choose **Tools › Remote Access › Devices…**. For each device you can change its rights, read its log or
+**Revoke** it. **Tools › Remote Access › Turn Remote Access Off** ends every session at once.
+
+On a host without a window:
+
+<Command
+  macos={`ferris-idea serve --devices
+ferris-idea serve --rights 15d97a2ef3bb44c0 view,edit
+ferris-idea serve --revoke 15d97a2ef3bb44c0
+ferris-idea serve --access-off`}
+  linux={`ferris-idea-serve serve --devices
+ferris-idea-serve serve --rights 15d97a2ef3bb44c0 view,edit
+ferris-idea-serve serve --revoke 15d97a2ef3bb44c0
+ferris-idea-serve serve --access-off`}
+  note="Lists the devices, narrows one, revokes one, and switches remote access off. If the host was started with --key-file, add it here too."
+/>
+
+- **Taking a right away** ends the device's sessions within a second, with its terminals and runs.
+- **Revoking** removes the device's key for good. To let it in again, pair it anew.
+- **A lost device:** revoke it at once. Whoever holds it has its rights until then.
+
+## See what a device does
+
+What a device runs appears in your **Run** and **Terminal** tool windows with the device's name, and you can stop it there.
+The log in **Devices…** says what each device asked for and whether it was allowed, never contents. A host started with
+`serve --pair` writes these requests to its encrypted audit log instead; there `--device-log` shows changes of
+rights and revocations.
+
+## If it does not work
+
+| What you see | What to do |
+|---|---|
+| The digits differ | Choose **They don't match**. Somebody may sit between the two machines. |
+| `This project is shared` | Stop sharing it with others first. |
+| `not_granted` on the device | The device lacks the right. Widen it in **Devices…**. |
+
+## For agents
+
+Agents can list, narrow and revoke devices and switch access off. No tool can widen a right or switch access on.
+
+<ToolExplorer names={['device_list', 'device_restrict', 'device_revoke', 'device_log', 'remote_access_status', 'remote_access_off']} />

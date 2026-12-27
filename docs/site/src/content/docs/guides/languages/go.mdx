@@ -22,7 +22,7 @@ run configuration with a result tree, and debugs programs and tests with Delve. 
   <Command
     macos="go install golang.org/x/tools/gopls@latest"
     linux="go install golang.org/x/tools/gopls@latest"
-    note="The install command Ferris IDEA names in language_servers, version 1.6.0."
+    note="The install command Ferris IDEA names in language_servers, version 1.16.0."
   />
 
 - **Delve** for debugging. Ferris IDEA looks for `dlv` in `FERRIS_IDEA_DLV`, on the `PATH`, in
@@ -34,19 +34,22 @@ run configuration with a result tree, and debugs programs and tests with Delve. 
   />
 
 - **Developer Mode on macOS** for debugging: `sudo DevToolsSecurity -enable`.
+- **A trusted project** to run, test and debug. In a project you have not trusted, gopls starts with
+  limits: code that uses cgo, and packages that are not on this machine yet, are not resolved.
+  **Trust Project…** is in the banner above the editor and in the **File** menu.
 
 ## What you get
 
 Completion, navigation, find usages, rename, hierarchies, diagnostics and quick fixes come from
 gopls, with parameter-name hints turned on. **Reformat Code**
-(<kbd>⌥</kbd><kbd>⌘</kbd><kbd>L</kbd>) asks gopls, which formats the way `gofmt` does.
+(<kbd>⌥</kbd><kbd>⌘</kbd><kbd>L</kbd>, <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>L</kbd>) asks gopls, which formats the way `gofmt` does.
 
 ## Run and test
 
 1. Open the project. The run list shows **go test** (`go test -json ./...`) under
    "Detected from build files".
 2. In `*_test.go` files the gutter shows ▶ on every `TestXxx` function.
-3. **Run › Run Current File** (<kbd>⌃</kbd><kbd>⇧</kbd><kbd>R</kbd>):
+3. **Run › Run Current File** (<kbd>⌃</kbd><kbd>⇧</kbd><kbd>R</kbd>, <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>F10</kbd>):
 
    | Caret in | Command |
    |---|---|
@@ -58,8 +61,8 @@ gopls, with parameter-name hints turned on. **Reformat Code**
 
 ## Debug
 
-1. Set a breakpoint on a line with a statement (<kbd>⌘</kbd><kbd>F8</kbd>).
-2. **Run › Debug Current File** (<kbd>⌃</kbd><kbd>⇧</kbd><kbd>D</kbd>) on a `package main` file, or
+1. Set a breakpoint on a line with a statement (<kbd>⌘</kbd><kbd>F8</kbd>, <kbd>Ctrl</kbd><kbd>F8</kbd>).
+2. **Run › Debug Current File** (<kbd>⌃</kbd><kbd>⇧</kbd><kbd>D</kbd> on macOS; no key on Linux and Windows) on a `package main` file, or
    with the caret in a test. Delve builds and starts the program.
 3. Step and evaluate as in [Debug a program](/guides/run-debug/debug/). An exception breakpoint for
    Go with "uncaught" stops on a panic that nothing recovers, with its message. Delve cannot stop
@@ -75,6 +78,8 @@ with its process id, or a headless Delve server on the loopback interface.
 - **A breakpoint stays hollow with "could not find statement at …"**: the line has no statement,
   for example a closing brace; move it to a line with code.
 - **"Cannot debug: this Mac needs Developer Mode"**: run `sudo DevToolsSecurity -enable` once.
+- **Imports are marked unresolved in a new project**: gopls downloads nothing in safe mode; trust
+  the project, or fetch the packages in a terminal with `go mod download`.
 
 ## Shortcuts
 

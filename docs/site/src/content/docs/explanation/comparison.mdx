@@ -19,20 +19,38 @@ plan includes. Prices in euros and in dollars are never added up or converted.
 
 <CostCalculator />
 
+## The list prices
+
+| Product | One developer | Organization |
+|---|---|---|
+| Ferris IDEA | free of charge | free of charge |
+| IntelliJ IDEA Ultimate | €199 in the first year, €159 in the second, €119 from the third | €719 per user and year |
+| DataGrip | €109 in the first year, €87 in the second, €65 from the third; free of charge for non-commercial use | €259 per user and year |
+| VS Code with Copilot | editor free of charge; Copilot Pro $10 a month | Copilot Business $19 per seat and month |
+| Grok Build (formerly Cursor) | Plus $8 to Ultra $200 a month | Teams from $30 per seat and month |
+| Zed | Personal $0; Pro $10 a month | Business $30 per seat and month |
+
+As the vendors published them on **3 December 2026**: JetBrains in euros without VAT, as its store
+showed them in Germany; the others in US dollars without taxes. JetBrains has announced new prices from
+1 February 2027. The calculator can include them.
+
 ## What the prices do not say
 
 - **They buy different things.** An IDE license, an AI plan and an editor with hosted AI are
   different goods; a lower price is not the same product for less.
-- **Gaps of Ferris IDEA.** Only an unsigned preview for Windows, a window verified on macOS only, no plugin
-  ecosystem, no independent security review, and you install the language servers and debug
-  adapters yourself. The full list is in the README's
-  [Development Status](https://github.com/DamienDrash/ferris-idea#development-status).
+- **AI is extra.** Ferris IDEA's price leaves out the model or agent you pay for yourself. JetBrains' AI
+  Pro costs €100 a year on top of the IDE.
+- **Ferris IDEA has gaps.** Among them: a preview only for Windows, a window verified on macOS only,
+  screen-reader support for parts of the window, no plugin ecosystem, no private support, and code that
+  no person has read in full. The full list: [Status and known limits](/start/status-and-limits/).
 - **The scope target is not an achievement.** Ferris IDEA rebuilds the functional scope of
-  IntelliJ IDEA Ultimate, database tools included; how far it has come is a feature-presence score
-  of the project's own checklist, not a statement that it can stand in for that product.
+  IntelliJ IDEA Ultimate, database tools included. How far it has come is
+  [measured by its own checklist](/explanation/parity/), which does not say that it can stand in for
+  that product.
 
-The full comparison of prices, licenses, accounts, telemetry, AI, database tools, remote
-development and platforms, with every source, is
+License, account, telemetry, AI and platforms side by side: [Ferris IDEA and other
+IDEs](/explanation/other-ides/). Every price with its source, and the All Products Pack, JetBrains AI,
+Eclipse and Fleet, are in
 [docs/COMPARISON.md](https://github.com/DamienDrash/ferris-idea/blob/main/docs/COMPARISON.md).
 Something out of date or wrong? [Open an issue](https://github.com/DamienDrash/ferris-idea/issues)
 with a source.

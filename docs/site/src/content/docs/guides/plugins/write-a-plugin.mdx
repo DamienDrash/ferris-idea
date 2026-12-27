@@ -11,8 +11,9 @@ import Status from '../../../../components/Status.astro';
 A Ferris IDEA plugin is one WebAssembly module, a `.wasm` file of at most 16 MiB. Ferris IDEA calls
 it with JSON and reads JSON back; the plugin never touches the window, the files or the network on
 its own. Any language that compiles to a WebAssembly module without system imports will do. The
-plugin interface: <Status is="works" />. There is no SDK or template crate yet; the samples below are
-the reference.
+plugin interface: <Status is="works" />. There is no template crate for plugins; the samples below are
+the reference. (The crate `ferris-idea-sdk` is for something else: it calls Ferris IDEA from a Rust
+program of your own.)
 
 ## The module's exports
 
@@ -112,7 +113,9 @@ holds five plugins in WebAssembly text format, each with its built `.wasm`: a st
 
 ## Test before you install
 
-Put the `.wasm` file into a project and ask Ferris IDEA what it would install, without installing:
+Put the `.wasm` file into a project and ask Ferris IDEA what it would install, without installing. The
+answers below are shortened. On macOS, the program is
+`/Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea`.
 
 ```sh
 ferris-idea call ~/Projects/my-plugin inspect_plugin_file '{"path":"status.wasm"}'
@@ -130,7 +133,7 @@ ferris-idea call ~/Projects/my-plugin inspect_plugin_file '{"path":"status.wasm"
 ```
 
 Once installed, `run_plugin_action` runs one action in the sandbox and prints its output; nothing is
-written:
+written. With a `notes.txt` of four lines:
 
 ```sh
 ferris-idea call ~/Projects/my-plugin run_plugin_action '{"action":"Plugin.line-count.lines","path":"notes.txt"}'
@@ -140,8 +143,8 @@ ferris-idea call ~/Projects/my-plugin run_plugin_action '{"action":"Plugin.line-
 { "kind": "status", "result": { "text": "Lines: 4", "tooltip": "Lines of the file (status sample)" } }
 ```
 
-The action id is `Plugin.<file name>.<action id>`, as `plugins` lists it. Tested with v1.6.0 on
-2026-12-04.
+The action id is `Plugin.<file name>.<action id>`, as `plugins` lists it: here the module was installed
+as `line-count.wasm`. Run with v1.16.0 on 2026-12-27.
 
 ## Packaging
 

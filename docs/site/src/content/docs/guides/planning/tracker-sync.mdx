@@ -1,0 +1,116 @@
+---
+title: Sync with an issue tracker
+seoTitle: Sync GitHub, GitLab, Jira and Linear issues
+description: Bring issues from GitHub, GitLab, Jira Cloud or Linear into your tickets, with a read-only token at first, and send changes back only when you say so.
+sidebar:
+  order: 4
+---
+import { Steps } from '@astrojs/starlight/components';
+import Command from '../../../../components/Command.astro';
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import Status from '../../../../components/Status.astro';
+
+Ferris IDEA can copy the issues of a tracker into your [tickets](/guides/planning/tickets/), so that you and an agent work on
+them beside the code. It reads only, until you allow it to write. Tracker sync is <Status is="experimental" />.
+
+There is no window for it in v1.16.0. You use the command line, or ask a connected agent to make the same calls.
+
+## What each tracker needs
+
+| Tracker | `kind` | `repository` | Token, reading only |
+|---|---|---|---|
+| GitHub | `github` | `acme/shop` | a fine-grained token for this repository, **Issues: Read-only** |
+| GitLab | `gitlab` | `group/project` | a project token with the role Reporter and the scope `read_api` |
+| Linear | `linear` | the team key, `ENG` | a personal API key with **Read** |
+| Jira Cloud | `jira` | the project key, `ENG` | an API token with `read:jira-work`, stored as `<email>:<token>` |
+
+Jira also needs `api`: `https://<your-site>.atlassian.net`, or `https://api.atlassian.com/ex/jira/<cloud id>` for a token with
+scopes. For your own GitLab server, set `api` to its `https` address.
+
+## Connect a tracker
+
+You also need three [rights](/guides/ai/rights/) for the project: `settings` to save the connection, `http` to read the tracker,
+and `ticket-write` to write tickets.
+
+<Steps>
+
+1. Save the connection. This example is for GitHub:
+
+   ```sh
+   ferris-idea call ~/Projects/demo-shop tracker_connect '{
+     "name": "shop", "kind": "github", "repository": "acme/shop",
+     "keychain_entry": "shop-issues", "dry_run": false
+   }'
+   ```
+
+2. In the answer, find `keychain_account`. Here it is `shop-issues (github api.github.com)`. The line `token` says which token
+   to create.
+3. Create the token at the tracker, and store it in your keychain under the service `ferris-idea-trackers` and exactly that
+   account. This command asks for the token, so that it does not end up in your shell history:
+
+   <Command
+     macos="security add-generic-password -s ferris-idea-trackers -a 'shop-issues (github api.github.com)' -w"
+     linux="secret-tool store --label='Ferris IDEA' application ferris-idea service ferris-idea-trackers account 'shop-issues (github api.github.com)'"
+   />
+
+4. See what a sync would do. This already reads from the tracker:
+
+   ```sh
+   ferris-idea call ~/Projects/demo-shop tracker_sync '{"connection": "shop"}'
+   ```
+
+5. Do it: add `"dry_run": false`. The issues are now in **View › Tool Windows › Tickets**.
+
+</Steps>
+
+On Windows, put the arguments in one line. No tool takes the token itself, so an agent never needs to see it.
+
+## Keep it up to date
+
+A sync runs only when you or an agent asks for it. Each one reads the issues changed since the last, up to 1000 at a time; run it
+again if there are more. Assignees, milestones, comments and attachments are not copied. With `"import_closed": true` in the
+connection, closed issues come too, and `labels` limits it to issues with these labels.
+
+If an issue was closed at the tracker, your ticket can be closed too. That needs your yes in the window.
+
+## Send changes back
+
+<Steps>
+
+1. Give the token write access to issues at the tracker.
+2. With the project open in the window, ask an agent connected over HTTP to turn on `write_back` for the connection. The window asks
+   you to confirm.
+3. Change a ticket, then ask the agent for `tracker_push`. As a dry run it lists what would be sent.
+4. Let it send. The window asks again, for this one call. The rights `remote` and `ticket-write` are needed.
+
+</Steps>
+
+Only changed fields are sent, and only for tickets that came from the tracker. A ticket you wrote here does not become an issue there.
+
+## Solve a conflict
+
+If a field changed on both sides, nothing is overwritten. `tracker_status` lists the conflict. Choose a side:
+
+```sh
+ferris-idea call ~/Projects/demo-shop tracker_resolve '{
+  "connection": "shop", "key": "T-5326HY", "field": "title",
+  "keep": "remote", "dry_run": false
+}'
+```
+
+`remote` takes the tracker's value. `local` keeps yours, and the next push sends it.
+
+## If it does not work
+
+- **No token is found.** The keychain account must match `keychain_account` letter by letter, with the part in brackets.
+- **The tracker refuses the token.** Check that it has not expired and covers this repository, project or team.
+- **"Needs a person's confirmation".** You called from a shell, where nobody can be asked. Do this step with an agent connected to the
+  open window.
+
+Issue text comes from other people. It is marked as untrusted for agents, which does not stop prompt injection.
+
+## The tools for this
+
+<ToolExplorer names={['tracker_connect', 'tracker_sync', 'tracker_status', 'tracker_push', 'tracker_resolve']} />
+
+Next: [track work in tickets](/guides/planning/tickets/) or [plan it on boards](/guides/planning/boards/).

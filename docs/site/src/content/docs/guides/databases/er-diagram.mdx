@@ -26,22 +26,24 @@ tables it references or is referenced by. The diagram opens fitted to the window
 
 - Each box is a table: its name, then one line per column with type and the marks **PK**, **FK**
   and **UK**. Views have a dashed border and dashed lines to the tables they use.
-- Each line is a foreign key, labelled with its columns, for example `warehouse_id:id`. The ends
+- Each line is a foreign key, labeled with its columns, for example `warehouse_id:id`. The ends
   show the cardinality: `1` or `0..1` at the referenced table, `N` or `1` at the referencing one.
 - Lines are routed around boxes. The layout is the same each time for the same schema.
 
 ## Arrange and zoom
 
-- Drag a box to move it. **Layout** (<kbd>⌥</kbd><kbd>L</kbd>) puts every box back in place.
+- Drag a box to move it. **Layout** (<kbd>⌥</kbd><kbd>L</kbd>, <kbd>Alt</kbd><kbd>L</kbd>) puts every
+  box back in place.
   Positions last while the diagram is open.
 - Zoom from 25 % to 400 %: <kbd>⌘</kbd><kbd>=</kbd> and <kbd>⌘</kbd><kbd>-</kbd>,
   <kbd>⌘</kbd><kbd>0</kbd> for 100 %, <kbd>⇧</kbd><kbd>⌘</kbd><kbd>0</kbd> to fit, or
-  <kbd>⌘</kbd> with the mouse wheel.
+  <kbd>⌘</kbd> with the mouse wheel. On Linux and Windows, use <kbd>Ctrl</kbd> instead of
+  <kbd>⌘</kbd>.
 - <kbd>Tab</kbd> and <kbd>⇧</kbd><kbd>Tab</kbd> move from box to box.
 
 ## Export it
 
-Press <kbd>⌥</kbd><kbd>E</kbd> or open the **Export** menu and choose a format:
+Press <kbd>⌥</kbd><kbd>E</kbd> (<kbd>Alt</kbd><kbd>E</kbd>) or open the **Export** menu and choose a format:
 
 | Format | File |
 |---|---|

@@ -27,11 +27,16 @@ project's stage *stable* is about: <Status is="works" />.
 
 ## Which databases
 
-PostgreSQL, MySQL, MariaDB and SQLite are the four whose console, grid and schema tools were checked
-in depth. Nine more, among them SQL Server, Oracle, DuckDB, MongoDB and Redis, were run against a
-real server or engine: <Status is="experimental" />. Another 28 are built in and were never run
-against the real system. [Database systems](/guides/databases/systems/) lists each one with the
-version it was tested with.
+The **System** list of the connection dialog has 41 entries. They are not equally far:
+
+| How far | How many | Which |
+|---|---|---|
+| Run against a real server or engine | 13 | PostgreSQL, MySQL, MariaDB and SQLite, checked in depth; SQL Server, Oracle, DuckDB, CockroachDB, YugabyteDB, TimescaleDB, TiDB, MongoDB and Redis |
+| Can be connected, never tried against the real system | 18 | for example ClickHouse, Amazon Redshift, Neon, Supabase, Azure SQL Database, Valkey |
+| Cannot be connected | 10 | Db2, SAP ASE, Exasol, Vertica, Hive, Snowflake, BigQuery, DynamoDB, Cassandra, Couchbase |
+
+[Database systems](/guides/databases/systems/) names all of them, with the version each was tested
+with.
 
 ## The same databases for your AI agent
 
@@ -44,8 +49,8 @@ can change something is returned as a preview until the call asks to apply it.
 ## What is missing
 
 - Importing a CSV file into a table.
-- A window verified on a real Linux desktop, and a signed Windows build: the packages exist, the
-  window is verified on macOS only ([Install](/start/install/)).
+- A window verified on a real Linux desktop. The Windows build is an unsigned preview, tried only in
+  virtual machines ([Windows preview](/start/windows-preview/)).
 - An independent security review.
 
 ## For agents

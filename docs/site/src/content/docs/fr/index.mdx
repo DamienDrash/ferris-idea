@@ -1,66 +1,72 @@
 ---
-# translation-of: docs/site/src/content/docs/index.mdx blob: 872e757d1ab5f51aeaa5e858a0f36d1ae9ec2cc0 review: needed
+# translation-of: docs/site/src/content/docs/index.mdx blob: 9d797e87b2c2d94ec64d950c45489515a1b64c17 review: needed
 title: Documentation de Ferris IDEA
 seoTitle: "Ferris IDEA : IDE open source en Rust avec client SQL"
-description: "Ferris IDEA est une IDE open source écrite en Rust : éditeur, débogueur, Git et client SQL dans une fenêtre, avec des fonctions ouvertes aux agents IA via MCP."
-template: splash
+description: "Ferris IDEA est une IDE open source en Rust : éditeur, débogueur, Git et client SQL dans une fenêtre, avec ses opérations ouvertes aux agents IA via MCP."
+tableOfContents: false
 editUrl: false
 hero:
   title: "Ferris IDEA : une IDE open source écrite en Rust"
-  tagline: Votre IDE. Votre base de données. Votre modèle. Une IDE native en Rust avec un client SQL intégré, dans laquelle vous et l'IA de votre choix construisez des logiciels ensemble.
+  tagline: Éditeur, débogueur, Git et client SQL dans une seule fenêtre. Les agents IA que vous connectez utilisent les mêmes opérations, avec les droits que vous accordez.
   actions:
     - text: Installer Ferris IDEA
       link: start/install/
       icon: right-arrow
-    - text: Parcourir les outils MCP
-      link: reference/mcp-tools/
-      variant: minimal
+    - text: L’essayer dans le navigateur (en anglais)
+      link: https://damiendrash.github.io/ferris-idea/try/
+      variant: secondary
     - text: Code source sur GitHub
       link: https://github.com/DamienDrash/ferris-idea
       icon: external
       variant: minimal
 ---
-import { CardGrid, LinkCard } from '@astrojs/starlight/components';
 import Screenshot from '../../../components/Screenshot.astro';
-import hero from '../../../assets/shots/java-debugger.webp';
+import Ways from '../../../components/Ways.astro';
+import hero from '../../../../../images/hero-dark.webp';
 import tools from '../../../generated/mcp-tools.json';
 
-<Screenshot
-  src={hero}
-  wide
-  priority
-  alt="Fenêtre de Ferris IDEA sur un petit projet Java : l'arborescence Project à gauche, l'éditeur arrêté sur un point d'arrêt dans Warehouse.java avec les valeurs des variables affichées à côté du code, et en dessous la fenêtre d'outils Debug avec deux cadres de pile et les variables batch, ordered, item, fresh, this et items"
-  what="Un programme Java arrêté sur un point d'arrêt, avec les valeurs en ligne et la fenêtre d'outils Debug"
-  how="projet de démonstration, thème Ferris IDEA Dark"
-  build="build de débogage du commit 970f18e3"
-  date="2026-11-14"
-/>
+{/* The light picture is shown in the light theme as soon as docs/images/hero-light.webp exists. */}
+export const light = Object.values(import.meta.glob('../../../../../images/hero-light.webp', { eager: true, import: 'default' }))[0];
 
 {/* Links in component props and in the hero are not rewritten for the base path: on this page
     they are written relative to /fr/ (CONTRIBUTING-CONTENT.md). */}
 
-Ferris IDEA est une IDE de bureau open source écrite en Rust : éditeur, analyse de code via des
-serveurs de langage, débogueur, Git, outils de base de données (client SQL), client HTTP et terminal
-dans une seule fenêtre. Les mêmes fonctions sont offertes aux agents IA que vous connectez sous forme
-d'outils MCP, et chaque outil qui modifie quelque chose vérifie d'abord les droits que vous avez
-accordés. Les pages en français sont des traductions de la documentation anglaise, rédigées par une
-machine avec l'aide d'une IA et pas encore relues par une personne de langue maternelle française ; en
-cas de divergence, la version anglaise fait foi. Les pages non traduites s'affichent en anglais.
+## Que voulez-vous faire ?
 
-Ferris IDEA est sous licence Apache 2.0, sans prix, sans compte et sans contrôle de licence. La fenêtre est vérifiée sous macOS avec Apple Silicon ; il existe des paquets Linux et un aperçu pour Windows.
+<Ways items={[
+  { goal: "L'installer", text: 'macOS, Linux, une préversion pour Windows, ou un conteneur sans fenêtre.', to: 'start/install' },
+  { goal: 'Faire les premiers pas', text: 'Ouvrir un projet, lui faire confiance et se mettre au travail (en anglais).', to: ['start/first-ten-minutes', 'start/first-project'] },
+  { goal: 'Connecter un agent IA', text: 'Claude Code, Cursor ou un autre client MCP, et son premier droit.', to: 'start/connect-an-agent' },
+  { goal: 'Travailler avec une base de données', text: 'Se connecter à PostgreSQL, MySQL, MariaDB ou SQLite, interroger et modifier (en anglais).', to: 'guides/databases/sql-client' },
+  { goal: "L'héberger pour votre équipe", text: "Un serveur Linux que l'on ouvre dans le navigateur. En cours (en anglais).", to: ['guides/self-hosting/install-the-server', 'guides/remote/self-host'] },
+  { goal: "Voir ce qui n'est pas terminé", text: 'Ce qui fonctionne, ce qui est expérimental et ce qui manque (en anglais).', to: ['start/status-and-limits', 'https://github.com/DamienDrash/ferris-idea#development-status'] },
+]} />
 
-## Par où commencer
+<Screenshot
+  src={hero}
+  light={light}
+  wide
+  priority
+  alt="Fenêtre de Ferris IDEA sur un petit projet Python : l'arborescence Project à gauche, l'éditeur arrêté sur un point d'arrêt dans pricing.py avec les valeurs de discount et goods à côté du code, l'AI Chat à droite avec la demande d'un agent de démonstration de modifier un fichier, son diff et les boutons Don't allow, Don't allow, tell why… et Allow once, et en dessous la fenêtre d'outils Debug avec trois cadres de pile et les variables discount, goods et lines"
+  what="Un programme Python arrêté sur un point d'arrêt, et la modification d'un agent qui attend votre réponse"
+  how="projet inventé et agent de démonstration, dessiné hors écran"
+  build="build de débogage des sources v1.16.0"
+  date="2026-12-27"
+/>
 
-<CardGrid>
-  <LinkCard title="Premiers pas" href="start/install/" description="Installation sous macOS ou Linux, ou le serveur sans interface dans un conteneur." />
-  <LinkCard title="Connecter un agent IA" href="start/connect-an-agent/" description="Connecter Claude Code, Cursor ou un autre client MCP à un projet et accorder le premier droit." />
-  <LinkCard title="Client SQL" href="guides/databases/sql-client/" description="Se connecter à PostgreSQL, MySQL, MariaDB ou SQLite, interroger, modifier des données et comparer des schémas (en anglais)." />
-  <LinkCard title="Serveur MCP pour agents de programmation" href="guides/ai/mcp-server/" description="Ce qu'un agent peut faire à travers l'IDE : renommer des symboles, déboguer, exécuter du SQL et utiliser Git (en anglais)." />
-  <LinkCard title="Planifier le travail sur des tableaux" href="guides/planning/boards/" description="Les mêmes tickets en liste, Kanban, Scrum, Gantt ou matrice d'Eisenhower (en anglais)." />
-  <LinkCard title="Outils MCP" href="reference/mcp-tools/" description={`Les ${tools.count || ''} outils qu'un agent peut appeler, avec leurs arguments et les droits dont ils ont besoin (en anglais).`} />
-  <LinkCard title="Raccourcis clavier" href="reference/keyboard-shortcuts/" description="Trouvez un raccourci par son nom, ou appuyez sur les touches pour trouver l'action (en anglais)." />
-  <LinkCard title="Comment l'appel d'un agent est vérifié" href="explanation/agent-calls/" description="Droits, simulations (dry run), confiance dans le projet et journal des appels modifiants (en anglais)." />
-  <LinkCard title="Coûts et comparaison" href="explanation/comparison/" description="Ce que coûte la licence de chaque IDE pour votre équipe, côte à côte (en anglais)." />
-  <LinkCard title="Questions et réponses" href="faq/" description="Sécurité, agents et modèles, fonctionnement hors ligne, coût et licence." />
-  <LinkCard title="Ferris IDEA et les autres IDE" href="explanation/other-ides/" description="Ce qui la distingue d'IntelliJ IDEA, DataGrip, Visual Studio Code et Zed (en anglais)." />
-</CardGrid>
+Ferris IDEA est une IDE de bureau avec une analyse de code fournie par des serveurs de langage que vous
+installez, un débogueur, Git, des outils de base de données, un client HTTP et un terminal. Elle est sous
+Apache License 2.0, sans prix, sans compte et sans vérification de licence. La fenêtre est vérifiée sous
+macOS avec Apple Silicon ; il existe des paquets Linux et une préversion pour Windows.
+
+Les pages en français sont des traductions de la documentation anglaise, rédigées par une machine avec
+l'aide d'une IA et pas encore relues par une personne de langue maternelle française ; en cas de
+divergence, la version anglaise fait foi. Les pages non traduites s'affichent en anglais.
+
+## Consulter
+
+- [Raccourcis clavier](/fr/reference/keyboard-shortcuts/) (en anglais) : trouvez-en un par son nom, ou appuyez sur les touches pour trouver l'action.
+- [Outils MCP](/fr/reference/mcp-tools/) (en anglais) : les {tools.count || ''} opérations qu'un agent peut appeler, avec les droits dont elles ont besoin.
+- [Ligne de commande](/fr/reference/cli/) (en anglais) : toutes les commandes du programme.
+- [Vous venez d'une autre IDE](/fr/guides/settings/import-from-other-ides/) et [ce qui distingue Ferris IDEA](/fr/explanation/other-ides/) (en anglais).
+- [Les nouveautés](/fr/whats-new/) de la version actuelle (en anglais).

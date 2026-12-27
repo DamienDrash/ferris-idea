@@ -1,0 +1,93 @@
+---
+title: Join a shared project
+seoTitle: Join a shared project by code or link
+description: Enter the code or the link you got, compare the six digits or the host key before you connect, and open the shared project in a window of your own.
+sidebar:
+  order: 2
+---
+import { Steps } from '@astrojs/starlight/components';
+import FlowDiagram from '../../../../components/FlowDiagram.astro';
+import ToolExplorer from '../../../../components/ToolExplorer.astro';
+import Status from '../../../../components/Status.astro';
+
+Somebody [shares a project](/guides/team/share-a-project/) with you. With a **code** you join a project on their computer;
+with a **link** you join one on a host. Either way it opens in a window of your own. Project rooms are
+<Status is="in-progress" />.
+
+## Before you start
+
+- Ferris IDEA on your computer, in the same version as theirs if you can.
+- For a code: the address, the code and the project's folder on their computer. The code works once, for 5 minutes.
+- For a link: an account on the host with your SSH key, or a device already paired with the host.
+
+## Join with a code
+
+<Steps>
+
+1. Choose **File › Remote Development…**.
+
+2. Type `paired://`, the address, `#` and the code, then a space and the folder. Press <kbd>Enter</kbd>.
+
+   ```text
+   paired://192.168.1.20:52114#<code> /home/you/Projects/demo-shop
+   ```
+
+3. Six digits appear on both screens. Read them to each other, by phone or in the room. If they differ, stop: somebody may
+   sit between the two computers.
+
+4. Confirm the digits and wait until the other person lets you in.
+
+</Steps>
+
+The project window opens. What you may do depends on the role you were given. When the sharing ends, your access ends with it.
+
+## Join with a link
+
+<FlowDiagram
+  label="What happens when someone joins by link"
+  steps={[
+    { title: 'Paste', text: 'File › Join Project by Link… reads the link from the clipboard and shows host, folder, role and end.', no: 'Malformed or ended links are refused before anything connects.' },
+    { title: 'Host key', text: 'The link carries the host key fingerprint; it is compared with your own known_hosts.', no: 'Different: refused as a possible attack. Unknown: you add the key yourself first.' },
+    { title: 'SSH', text: 'Your own ssh logs in with your own account, post-quantum key exchange and the matched key only.' },
+    { title: 'Room', text: 'The room admits the link; the project window opens with the link\'s role.', no: 'Revoked, ended or not from this room: nothing stays open.' },
+  ]}
+/>
+
+1. Copy the link you received, then choose **File › Join Project by Link…** in any window.
+2. **Paste** (or <kbd>⌘</kbd><kbd>V</kbd>, on Linux and Windows <kbd>Ctrl</kbd><kbd>V</kbd>). Before connecting, the dialog shows the
+   host and port, the project folder, the room, the host key fingerprint, the role and how long
+   the link still works. The secret part is shown as `••••` and its last four characters.
+3. Read the host key line:
+   - *The host key matches your known_hosts*: **Join** is offered.
+   - The key in the link differs from the one you trust: joining is refused, because this can
+     mean an attack or a forged link. Ask the room's admin over another channel.
+   - The host is unknown: Ferris IDEA never adds host keys itself. Connect once in a terminal with
+     `ssh -p <port> <host>` and answer yes only if the fingerprint equals the link's; to see the
+     fingerprints without logging in, run `ssh-keyscan -p <port> <host> | ssh-keygen -lf -`.
+     Then choose **Check Again**.
+4. **Join**. A project window opens on the folder, already in the room with the link's role (or
+   your higher one). If that project is already open from the host, the link joins there.
+
+A link is a bearer secret: whoever holds it holds its role within their own account. Ferris IDEA
+registers no `ferris-idea://` handler with the system, so a web page cannot start a connection with
+one; links are always pasted.
+
+## If it does not work
+
+| Message | What to do |
+|---|---|
+| *Type the folder after the host* | You typed only address and code. Add a space and the project's folder on the sharing computer. |
+| *This link ended …* | Ask an admin of the room for a new link. |
+| *The host did not admit this link* | It was withdrawn, has ended or is not from this room. Ask for a new link. |
+| *You were removed from this room* | Ask an admin to add you. |
+| No post-quantum key exchange | The host, a jump host or your own OpenSSH is too old; see [How remote connections are protected](/guides/remote/security/). |
+
+## For agents
+
+`room_join_link` checks a link like the dialog does and defaults to a dry run.
+
+<ToolExplorer names={['room_join', 'room_join_link']} />
+
+## Next
+
+- [Work together in a room](/guides/team/work-together/)

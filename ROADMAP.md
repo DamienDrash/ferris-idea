@@ -11,7 +11,7 @@ the project owner set. Items use the status words of the
 [content style guide](docs/design/CONTENT_STYLE_GUIDE.md): Works, Experimental, In progress,
 Planned, Not planned. For a milestone, *Done* means its tasks are ticked with evidence.
 
-Where the project stands in numbers: [README, Development Status](README.md#development-status). What each
+Where the project stands in numbers: [How Ferris IDEA is made, Numbers](docs/HOW_IT_IS_MADE.md#numbers). What each
 version changed: [CHANGELOG.md](CHANGELOG.md).
 
 ## How progress is measured

@@ -19,13 +19,15 @@ the moment you make it; there is no OK or Apply button. Settings dialog, search 
 
 ## Open Settings
 
-- Press <kbd>⌘</kbd><kbd>,</kbd> on macOS or <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>S</kbd> on Linux.
+- Press <kbd>⌘</kbd><kbd>,</kbd> on macOS or <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>S</kbd> on Linux and
+  Windows.
 - Or choose **Ferris IDEA › Settings…** (macOS), **File › Settings…**, or the gear button at the
   right of the toolbar and then **Settings…**.
 - From the Welcome window: the gear menu at its foot, **All Settings…**.
 
-The dialog lies over the window. <kbd>Esc</kbd> moves the focus to the search field, a second
-<kbd>Esc</kbd> closes the dialog. What you changed stays changed: closing does not undo.
+The dialog lies over the window; a click beside it does not close it. Close it with its close
+button or with <kbd>Esc</kbd>: from a setting, <kbd>Esc</kbd> first goes back to the search field,
+then clears the search text, then closes. What you changed stays changed: closing does not undo.
 
 ## Find a setting
 
@@ -34,15 +36,16 @@ or any setting on them match stay in the list, and on the page you see, the matc
 framed. **Keymap** stays in the list too, because it searches its actions by name, id and
 shortcut: typing `reformat` finds **Reformat Code** and its keys.
 
-<kbd>Tab</kbd> moves from page to page; after clicking the page list, <kbd>↑</kbd> and <kbd>↓</kbd>
-move through it. On a page, a click on a label switches its option, as do <kbd>Space</kbd> and
-<kbd>↩</kbd>.
+With the keyboard alone: <kbd>↩</kbd> or <kbd>↓</kbd> in the search field goes to the first match.
+<kbd>Tab</kbd> goes in turn to the search field, the page list, the page and the buttons;
+<kbd>↑</kbd> and <kbd>↓</kbd> choose a page in the list or a setting on the page, and
+<kbd>Space</kbd> or <kbd>↩</kbd> switches it. With the mouse, a click on a label switches its option.
 
 ## The pages
 
 | Group | Page | What it holds |
 |---|---|---|
-| Appearance & Behavior | **Appearance** | theme, sync with the system's light or dark mode, compact mode, editor color scheme, startup animation: [Themes, fonts and layout](/guides/settings/themes-and-fonts/) |
+| Appearance & Behavior | **Appearance** | theme, sync with the system's light or dark mode, compact mode, editor color scheme, startup animation: [Themes, fonts and layout](/guides/settings/themes-and-fonts/); the [language of the window](#choose-the-language) |
 | | **System Settings** | **Confirm before quitting**, **Reopen the last project at start-up**, **Save files when the window loses the focus** |
 | | **Notifications** | whether informational notes stay in the Notifications tool window; failures always do |
 | | **Trusted Locations** | projects and folders whose code may run: [Open your first project](/start/first-project/#trust-the-project-or-keep-safe-mode) |
@@ -56,6 +59,7 @@ move through it. On a page, a click on a label switches its option, as do <kbd>S
 | — | **Plugins** | installed plugins, their permissions: [Plugins](/guides/plugins/plugins/) |
 | — | **Version Control** | update method (merge or rebase), force push with lease, protected branches |
 | Build, Execution, Deployment | **Build Tools** | the build tools and toolchains found for this project and machine (read only) |
+| | **Dev Containers** | which protections of a [dev container](/guides/remote/dev-containers/) you lifted for this project, and which registries its features may come from; only you can change them, no agent |
 | — | **Languages & Frameworks** | the language servers and runtimes found (read only) |
 | Tools | **Terminal** | the shell: [Use the terminal](/guides/terminal/terminal/#choose-the-shell) |
 | | **AI Assistant** | the chat's endpoint and model, and serving MCP over HTTP: [Connect an AI agent](/start/connect-an-agent/#connect-over-http-with-the-window) |
@@ -64,6 +68,19 @@ move through it. On a page, a click on a label switches its option, as do <kbd>S
 A line above each page says where its settings are stored, such as **IDE · settings.toml, the same
 for every project**. A page you have changed has a dot in the list, and the bar above it offers
 **Revert changes** (back to how the page was when you opened it) and **Restore defaults**.
+
+## Choose the language
+
+1. Open **Settings › Appearance** and find **Language**.
+2. Choose **System**, **English**, **Deutsch**, **Български** or **简体中文**: with the mouse, or with
+   <kbd>←</kbd> <kbd>→</kbd> on the row. Every window switches at once.
+
+**System** follows your operating system and falls back to English. Only the Welcome window,
+**Settings › Appearance** and the dialog that shares a project are translated so far; everything else
+stays in English. Behind each language stands how much of these texts is translated, and "needs review"
+when no native speaker has checked it. To try a language without changing the setting, start Ferris
+IDEA with the environment variable `FERRIS_IDEA_LANG`, for example `FERRIS_IDEA_LANG=de`. You can help:
+[Translate Ferris IDEA](/translate/#interface-strings).
 
 ## Advanced Settings
 
@@ -78,11 +95,12 @@ can switch them on.
 
 ## Where settings are stored
 
-Your settings are files in the settings folder, the same place on macOS and Linux:
+Your settings are files in the settings folder. Ferris IDEA uses the first of these that applies:
 
 1. the folder in `FERRIS_IDEA_CONFIG_DIR`, if it is set;
 2. else `$XDG_CONFIG_HOME/ferris-idea`, if `XDG_CONFIG_HOME` is set;
-3. else `~/.config/ferris-idea`.
+3. else `~/.config/ferris-idea`; on Windows this is `.config\ferris-idea` in your user folder, such
+   as `C:\Users\you\.config\ferris-idea`.
 
 | File | Holds |
 |---|---|
@@ -94,11 +112,14 @@ Your settings are files in the settings folder, the same place on macOS and Linu
 | `recent-projects` | the projects you opened, newest first |
 | `plugins/` | installed plugins and their grants |
 
+Every other file, and the caches and logs: [Files and folders](/reference/files-and-folders/).
+
 Settings are the same for every project. What belongs to a project lives in the project:
 `.editorconfig`, the inspection profile under `.idea/inspectionProfiles/`, and the `.ferris-idea/`
 folder (run configurations, bookmarks, breakpoints, local history). A value of the wrong type in
 `settings.toml` resets only that setting, and a value out of range is brought into range, so one
-mistake never resets the rest.
+mistake never resets the rest. An open window takes over a change of `settings.toml` within about a
+second, except one that would lower your security: that needs the dialog.
 
 To start with clean settings for a test, point `FERRIS_IDEA_CONFIG_DIR` at an empty folder:
 

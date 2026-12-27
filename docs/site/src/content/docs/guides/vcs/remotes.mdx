@@ -10,7 +10,8 @@ import ToolExplorer from '../../../../components/ToolExplorer.astro';
 import Status from '../../../../components/Status.astro';
 
 Fetch, pull and push run your installed `git` with your credential helper, SSH configuration and
-SSH agent; Ferris IDEA never asks for or stores a password. Fetch, pull and push:
+SSH agent. Ferris IDEA never asks for a Git password. If its vault holds an entry for the remote, it can
+hand that to Git after you allow it. Fetch, pull and push:
 <Status is="works" />.
 
 ## Get changes from the remote
@@ -61,8 +62,8 @@ and **Protected branches** (by default `master, main`) are never force-pushed.
 3. Progress shows as "Cloning shop: receiving objects 42%"; **Cancel** stops it and removes the
    folder.
 
-An address with a user name, password or token in it is refused: credentials come from your
-credential helper or SSH key, never from the address. Submodules are not cloned, and only `https`
+An `https://` address with a user name, password or token in it is refused: credentials come from your credential helper,
+your SSH key or the vault, never from the address. Submodules are not cloned, and only `https`
 and `ssh` transports are allowed. The new project opens and asks whether you trust it.
 
 ## Credentials and SSH
@@ -72,11 +73,19 @@ and `ssh` transports are allowed. The new project opens and asks whether you tru
   once with a message instead of waiting in the background. Set the helper up once in a terminal.
 - **SSH:** your `~/.ssh/config`, keys and SSH agent are used. A host whose key is not yet in your
   `known_hosts` is refused; connect once with `ssh` in a terminal to check and add it.
+- **[The vault](/guides/ai/vault/) of Ferris IDEA**, for HTTPS and SSH. If exactly one entry allows this project, Git and
+  the remote's host, Fetch, Update Project, Push and Clone ask **Use the vault entry "…" for Push?**
+  with **Deny** (the default), **Allow Once** and **Allow for This Session**. Git gets the value for
+  that one command; it is not written into Git's configuration. After **Deny** the command runs with
+  your own helper or SSH agent. The status line says at the end whether Git took the value. A project
+  on another host is not asked. An SSH key in the vault must have no passphrase; on Windows it must be
+  an Ed25519 key, and Win32-OpenSSH must be installed
+  ([Windows preview](/start/windows-preview/#what-needs-another-openssh)).
 - **Post-quantum key exchange only.** Ferris IDEA runs SSH with hybrid post-quantum key exchange
   (such as `mlkem768x25519-sha256`) and overrides `GIT_SSH_COMMAND` and `core.sshCommand` to do so.
   GitHub, GitLab, Bitbucket and Codeberg supported it when checked on 2026-11-07. A server that does
   not fails with an SSH refusal.
-- **Azure DevOps** does not offer it yet. **Allow a classical SSH key exchange for Azure DevOps** in
+- **Azure DevOps** does not offer it. **Allow a classical SSH key exchange for Azure DevOps** in
   **Settings › Version Control** (on by default) allows it for `ssh.dev.azure.com` and
   `vs-ssh.visualstudio.com` only, says so in the result, and logs each use.
 - A `ProxyCommand` from your SSH configuration is refused unless you tick **Allow a ProxyCommand
@@ -95,7 +104,7 @@ requests (read-only, off by default).
 ## When it does not work
 
 - **"auth_required"** or an authentication error: set up your credential helper or SSH key in a
-  terminal; Ferris IDEA cannot ask for a password.
+  terminal, or allow a vault entry; Ferris IDEA cannot ask for a password.
 - **An SSH refusal**: the server or your OpenSSH lacks post-quantum key exchange. Update OpenSSH
   (9.0 or later; ML-KEM from 9.9).
 - **Force Push is disabled**: the branch is protected, or force push is turned off in the settings.

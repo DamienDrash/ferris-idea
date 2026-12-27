@@ -1,11 +1,148 @@
 ---
-title: "AI Chat and the assistant"
-description: "Chat with your own endpoint or a local model, inline completion, and what context it sees."
-draft: true
+title: Chat with a model about your code
+seoTitle: AI Chat with your own key, plan or local model
+description: Set up AI Chat in Ferris IDEA with your own API key, a plan you already pay for or a local model, and choose exactly which code goes with a question.
 sidebar:
-  order: 1
+  order: 1.5
 ---
+import ShortcutFinder from '../../../../components/ShortcutFinder.astro';
+import Status from '../../../../components/Status.astro';
+import { Steps } from '@astrojs/starlight/components';
 
-{/* Draft: not published until `draft: true` is removed. Brief: docs/site/CONTRIBUTING-CONTENT.md, section "ai". */}
+AI Chat is a tool window in which you ask a model about your code and put its answers into the
+editor. Ferris IDEA brings no model: you choose the service, and nothing is sent before you switch AI
+features on. AI Chat is <Status is="experimental" />.
 
-This page is being written.
+You need one of these: an API key, a subscription with its command-line program installed (Claude
+Code, Codex or Gemini CLI), or a model server on your own machine such as Ollama.
+
+## Choose what answers
+
+| **Chat uses** | What you need | What it costs | Who gets your question |
+|---|---|---|---|
+| **Claude — your plan** | Claude Code, signed in | counts against your plan's limits | Anthropic |
+| **Claude — Anthropic API key** | an API key | Anthropic bills the use | Anthropic |
+| **ChatGPT — your plan (Codex)** | the Codex program, signed in | counts against your plan's limits | OpenAI |
+| **Gemini — your Google account** | Gemini CLI, signed in | the terms of your account | Google |
+| **OpenAI-compatible API…** | an address, a model, mostly a key | the service bills the use | the host in the address |
+| **OpenAI-compatible API…** with **Local (Ollama)** | a model server on your machine | no fee per question | nobody outside your machine, as long as the model runs there |
+
+A chat subscription and an API are billed separately, even by the same company. Google no longer
+supports Gemini CLI for individual Gemini Code Assist accounts (read on 2026-11-30).
+
+## Set it up
+
+<Steps>
+
+1. Open the settings and go to **Tools › AI Assistant**.
+
+   <ShortcutFinder ids={['ShowSettings']} />
+
+2. Switch on **Use AI features**. It is off by default. While it is off, nothing is sent to an AI
+   service and no agent starts.
+3. Under **Chat**, choose an entry in **Chat uses**. For **Claude — your plan**, first set **Connect
+   with** under **Claude** to **My Claude plan**.
+4. For **OpenAI-compatible API…**, pick a **Service** (OpenAI, Google, Local (Ollama) or Other URL).
+   It fills in the **Endpoint**. Paste the **API key**; a local server needs none.
+5. Choose **Apply** beside the field, or press <kbd>Return</kbd> to apply all of them. The page asks
+   the endpoint for its models and lists up to 12. Pick one as **Model**.
+
+</Steps>
+
+The page names the models the endpoint reported. The key is stored in the macOS Keychain or, on Linux,
+in the Secret Service. It is sent to the host you entered it for, and redirects are not followed. The
+page shows it masked, with **Replace** and **Remove**.
+
+Use an `https://` address for a server that is not on your own machine. An `http://` address is
+accepted too, and then your question and key travel unencrypted.
+
+### Use a local model
+
+Ferris IDEA downloads no model. With Ollama, download one in a terminal, then use
+`http://localhost:11434/v1` as the endpoint:
+
+```sh
+ollama pull llama3.2
+```
+
+An agent with access to the IDE can look for a running server (`model_detect_local`) or start one
+(`model_server_start`, with the right `run`).
+
+## Ask
+
+1. Open the chat with **Tools › AI Assistant › AI Chat**.
+
+   <ShortcutFinder ids={['FerrisIDEA.AiChat']} />
+
+   On Linux and Windows this action has no key. Use the menu, or type "AI Chat" in Find Action.
+2. Type a question and press <kbd>Return</kbd>. <kbd>⇧</kbd><kbd>Return</kbd> starts a new line.
+3. The answer appears as it is written. Codex shows it in one piece at the end.
+
+While an answer runs, <kbd>Return</kbd> puts your next question in a queue. **Stop** or
+<kbd>Escape</kbd> ends the answer. The name of the model stands in the chat; choose it to
+switch to another one for this chat.
+
+To have code explained at once, select it and choose **Tools › AI Assistant › Explain Code**. Without a
+selection it takes the whole file.
+
+## Give it context
+
+A question takes only what you add. The open file is offered as a dashed chip that says it is not sent;
+click it to add it.
+
+- **By mouse:** choose **+** beside the message field, then **Current File**, **Selection**,
+  **Files…**, **Symbol…**, **Problems**, **Terminal (last command)**, **Git Diff**, **Commit…** or
+  **Project Structure**.
+- **By keyboard:** press <kbd>Tab</kbd> from the message field to **+** and <kbd>Return</kbd> to open
+  the same menu. To pick a file, type `@` and part of its name.
+- **From where you are:** **Tools › AI Assistant** has entries that attach terminal output, run
+  output, problems and the Git diff.
+
+Each item becomes a chip. **×** removes it, and so does <kbd>Escape</kbd> in an empty message field,
+the last one first. A question takes up to eight chips. One chip holds 24,000 characters by default;
+a longer text loses its middle. Pictures cannot be attached.
+
+Known forms of secrets are replaced with `‹masked›` before sending: private keys, tokens with a
+published prefix, `Authorization` headers, passwords in URLs, and values assigned to names such as
+`password`. A secret in any other form goes through. Look at what you attach.
+
+## Use the answer
+
+Each answer has **Copy** and **Regenerate**; ‹ and › go through the versions. A code block has
+more:
+
+- **Insert at Caret** and **Replace Selection** change the open file.
+- **Apply…** shows the change as a diff first. **Apply Changes** makes it, as one undo step.
+- **Insert into Terminal** puts a shell command on the prompt. It never presses Return.
+
+## What the model can do by itself
+
+| Chat uses | Tools the model may call |
+|---|---|
+| An API or a local model | none; it sees only your messages and chips |
+| Claude with your plan | tools of Ferris IDEA that read and search; none that changes something |
+| Codex or Gemini CLI | none of Ferris IDEA's; the program runs in an empty temporary folder |
+
+To let an AI edit files and run commands, start an [agent session](/guides/ai/agents/) instead.
+[An MCP server for coding agents](/guides/ai/mcp-server/) shows what agents can use and which rights
+they need.
+
+Chats are not kept: closing Ferris IDEA ends them.
+
+## If it does not work
+
+- **"AI features are off."** Choose **Open AI Settings** and switch on **Use AI features**.
+- **"Choose what chat uses."** Pick an entry in **Chat uses** in the same place.
+- **"Sign in to Claude Code to chat with your Claude plan."** Choose **Sign in…**.
+- **"Nothing answers at localhost:11434. Is the model server running?"** Start the server, then
+  choose **Try again**.
+- **"localhost:11434 has no model named …"** Download the model, or choose **Choose a model**.
+- **"the endpoint answered 401"** or another number: the service refused the request. 401 mostly
+  means a wrong key.
+- **No answer after a while.** A request to an API ends after 120 seconds, a subscription's program
+  after 300.
+
+## Next
+
+- [Get code suggested while you type](/guides/ai/inline-completion/)
+- [What leaves your computer](/explanation/privacy/)

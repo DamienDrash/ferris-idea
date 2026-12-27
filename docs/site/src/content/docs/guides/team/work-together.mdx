@@ -3,7 +3,7 @@ title: Work together in a room
 seoTitle: Pair programming in a shared project room
 description: See who is where, follow someone, type in the same file, comment on lines, restore from the room's history, and watch each other's runs.
 sidebar:
-  order: 2
+  order: 3
 ---
 import ToolExplorer from '../../../../components/ToolExplorer.astro';
 import Status from '../../../../components/Status.astro';
@@ -16,10 +16,10 @@ exist and have not been hand-tested yet.
 ## See who is there
 
 - **Avatars** in the toolbar, before the run configuration: a round badge per person with their
-  initials in their colour, at most five and then *+N*. The tooltip names the person, their role,
+  initials in their color, at most five and then *+N*. The tooltip names the person, their role,
   the file they are in, *Away* and *Following you* when that is so. An away person's avatar is
   drawn at half strength.
-- **Carets and selections** of the others show in their colour in every editor of the file they
+- **Carets and selections** of the others show in their color in every editor of the file they
   are in. When a person appears or moves, a label with their name stands above their caret for
   2.5 seconds.
 - **The room widget** in the status bar, *Room · N*, counts everyone there including you.
@@ -59,7 +59,7 @@ You need the role `commenter` or higher; viewers and guests read the threads.
 1. Put the caret on the line and choose **Add Comment** from the editor's context menu (it is also
    found by Find Action).
 2. Write the comment and press <kbd>Enter</kbd>. A mark appears at the left of the gutter, in the
-   accent colour while the thread is open, with the number of comments when there are several.
+   accent color while the thread is open, with the number of comments when there are several.
 3. A click on a mark opens the line's threads under it: reply, **Resolve** or **Reopen**, and
    **Delete** at your own comments (asked once more). A first comment that others replied to
    cannot be deleted; resolve the thread instead.
@@ -70,7 +70,7 @@ with their lines as the text changes, and everyone sees a new comment at once.
 ## Review a change before it is done
 
 The room has no pull-request review of its own; comments on lines are the way to discuss code in
-place, and Git's history stays where it is{/* link: /guides/vcs/git/ */}. For work items, a project
+place, and [Git's history](/guides/vcs/git/) stays where it is. For work items, a project
 can require a review by another person or agent before a ticket reaches *done*; that belongs to
 [planning](/guides/planning/boards/).
 
@@ -92,10 +92,14 @@ whichever is shorter.
   member can watch a run's output, read-only; nothing a watcher types reaches the program.
   Stopping another person's run needs the role `runner` or `admin` and is logged with your name.
   The status line tells you when a member's run starts and ends.
-- **Terminals.** A terminal is shared only by its owner, as *off* (the default), *read* or
-  *write*. Watchers see its output; they can type only while it is *write* and they hold the role
-  `runner`. Setting it back to *off* closes every watcher's view at once. The window has no button
-  for this yet; it is set through the session protocol and listed by the `room_runs` tool.
+- **Terminals.** Only its owner shares a terminal. Above the shell, at **Others in the room may**, choose **Off** (the
+  default), **Watch** or **Watch and type**. By keyboard, choose **Tools › Share Terminal in Room…**, then use
+  <kbd>Tab</kbd> and <kbd>Space</kbd>; <kbd>Esc</kbd> or **Back to Terminal** leads back. A person who types in your
+  terminal needs the role `runner` and runs commands with your rights. **Off** ends every view at once.
+- **A terminal somebody shares with you** is listed in the same place; **Open** shows it in a tab. Closing the tab only
+  stops watching.
+- **Debug sessions.** The owner chooses **Off**, **Watch** or **Watch and control** in the Debug tool window. Others open
+  the session from the list there.
 - **A slow watcher never slows the owner**: a watcher who stops reading is dropped and may attach
   again.
 - **Guests** never see others' runs or terminals; their output names paths, hosts and accounts.

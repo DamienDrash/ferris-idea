@@ -15,8 +15,10 @@ change goes wrong and is not committed yet, local history brings the file back. 
 
 - every save, in the editor or by **Save All**;
 - changes other programs make to a file, as the file watcher notices them;
+- the text of another program, before you overwrite it: when a file changed on disk while you edited it
+  and you choose to save your text anyway;
 - a file's deletion, and every restore;
-- a labelled version before and after each refactoring, such as `Before Rename helper to calc`.
+- a labeled version before and after each refactoring, such as `Before Rename helper to calc`.
 
 A version is recorded only when the content differs from the last one. Files over 2 MiB are not
 recorded.
@@ -41,7 +43,7 @@ Ferris IDEA's `.ferris-idea/.gitignore` keeps the history out of Git.
 ## Revert, or copy a patch
 
 - **Revert** puts the left side back into the editor as one undo step, so <kbd>⌘</kbd><kbd>Z</kbd>
-  undoes the revert. Revert takes the whole version, not single changes; copy a part by hand if you
+  (<kbd>Ctrl</kbd><kbd>Z</kbd>) undoes the revert. Revert takes the whole version, not single changes; copy a part by hand if you
   need only that.
 - **Create Patch** copies a unified patch from the left side to the current text to the clipboard:
   `Patch copied to the clipboard`.

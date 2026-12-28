@@ -26,6 +26,7 @@ use super::effects::{code_of, functions};
 use super::protocol::{connect_custom, error_message, is_error, json_text};
 
 mod git_stage;
+mod git_tree;
 
 /// Calls in a tool's code that refuse a file with unsaved changes, or write through the buffer
 /// (which refuses what it cannot take).
@@ -468,9 +469,16 @@ impl Window for Editors {
 
 /// A workspace whose window has the editors `editors`.
 async fn with_editors() -> (super::protocol::Client, PathBuf, Arc<Editors>) {
+    with_editors_granted(&[]).await
+}
+
+/// [`with_editors`] with more agent rights.
+async fn with_editors_granted(
+    grants: &[ferris_idea_core::Grant],
+) -> (super::protocol::Client, PathBuf, Arc<Editors>) {
     let editors = Arc::new(Editors::default());
     let e = editors.clone();
-    let (client, root) = connect_custom(&[], move |server, _| {
+    let (client, root) = connect_custom(grants, move |server, _| {
         let window: Arc<dyn Window> = e.clone();
         server
             .with_documents(e.registry.clone())

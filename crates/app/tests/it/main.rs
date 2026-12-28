@@ -5,6 +5,8 @@ mod call_cli;
 mod capabilities_cli;
 #[cfg(target_os = "macos")]
 mod claude_agent_asks;
+mod cli_terminal;
+mod cli_terminal_commands;
 mod cli_verbs;
 mod f083_handtests;
 mod f084_handtests;

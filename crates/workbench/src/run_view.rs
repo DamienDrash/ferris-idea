@@ -339,10 +339,9 @@ impl RunView {
         if tab.handle.is_none() {
             tab.console = Console::default();
         }
-        tab.console.push(
-            LineKind::Error,
-            crate::run_model::cannot_start(name, reason),
-        );
+        let why = crate::run_model::cannot_start(name, reason);
+        let why = crate::trust_model::window_words(&why).unwrap_or(why);
+        tab.console.push(LineKind::Error, why);
         self.selected = i;
         self.publish(true);
         cx.notify();

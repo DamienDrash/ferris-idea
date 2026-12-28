@@ -274,7 +274,7 @@ fn save_all_writes_both_split_groups_once_each(cx: &mut TestAppContext) {
 }
 
 /// AK-7 (behaviour 12c): a file that changed on disk stays modified with its editor's note while
-/// the other files are written; the next Save All writes it.
+/// the other files are written; no Save All overwrites it, only the answer to its question.
 #[gpui::test]
 fn a_file_changed_on_disk_stays_unsaved_and_the_others_are_written(cx: &mut TestAppContext) {
     let root = workspace("changed", &[("a.txt", "alpha\n"), ("b.txt", "beta\n")]);
@@ -294,11 +294,16 @@ fn a_file_changed_on_disk_stays_unsaved_and_the_others_are_written(cx: &mut Test
     assert!(modified(&ea, cx) && !modified(&eb, cx));
     assert_eq!(
         note(&ea, cx),
-        "The file changed on disk since it was opened: save again to overwrite it."
+        "Another program changed this file too: saving asks first"
     );
 
     save_all_key(cx);
-    assert_eq!(disk(&a), "xalpha\n", "the second Save All overwrites it");
+    let unchanged = "changed elsewhere\n";
+    assert_eq!(disk(&a), unchanged, "nor does the second Save All");
+    // Overwrite, above Load the Other Version and Cancel.
+    cx.simulate_keystrokes("up up enter");
+    cx.run_until_parked();
+    assert_eq!(disk(&a), "xalpha\n");
     assert!(!modified(&ea, cx));
     let _ = std::fs::remove_dir_all(&root);
 }

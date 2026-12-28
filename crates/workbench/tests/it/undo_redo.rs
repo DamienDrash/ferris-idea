@@ -573,7 +573,7 @@ fn undo_reaches_both_views_of_a_file_and_no_other_file(cx: &mut TestAppContext) 
     assert!(modified(&other, cx));
 }
 
-fn git(dir: &Path, args: &[&str]) -> bool {
+pub(crate) fn git(dir: &Path, args: &[&str]) -> bool {
     std::process::Command::new("git")
         .args(args)
         .current_dir(dir)

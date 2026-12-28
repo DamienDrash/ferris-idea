@@ -742,6 +742,14 @@ impl SettingsView {
         );
     }
 
+    /// Switches the names on buttons (`SPEC-0061` v28 behaviour 77).
+    pub fn toggle_button_names(&mut self, cx: &mut Context<Self>) {
+        self.change_ide(
+            |s| s.appearance.button_names = !s.appearance.button_names,
+            cx,
+        );
+    }
+
     /// Switches following the system's light or dark appearance (`SPEC-0131` behaviour 1).
     pub fn toggle_sync(&mut self, cx: &mut Context<Self>) {
         self.change_ide(
@@ -816,7 +824,8 @@ impl SettingsView {
 
     /// The rows of the AI page's text fields (`SPEC-0138` v7 behaviour 13): label, field (or the
     /// stored key masked), Apply and Revert, "not applied" while the field differs; for the key
-    /// Replace, Remove with its question, and the confirmation.
+    /// Replace, Remove with its question, and the confirmation. Below an endpoint that is refused
+    /// stands why (v10 behaviour 14e).
     fn ai_field_rows(&self, selected: usize, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         use crate::semantics::Reserved;
         let p = Palette::current();
@@ -989,7 +998,31 @@ impl SettingsView {
                     );
                 }
             }
-            rows.push(line.into_any_element());
+            // Inside the field's own element: the page places the rows by their index.
+            let refused = matches!(i, AI_ENDPOINT | AI_COMPLETION_ENDPOINT)
+                .then(|| ferris_idea_ai::plain_http_refusal(&self.ai_field_text(i, cx)))
+                .flatten();
+            rows.push(match refused {
+                Some(why) => div()
+                    .flex()
+                    .flex_col()
+                    .child(line)
+                    .child(
+                        div()
+                            .pl(px(140.))
+                            .text_xs()
+                            .text_color(c(p.error_text))
+                            .relative()
+                            .semantics(
+                                Semantics::new(Role::Status)
+                                    .name(why.clone())
+                                    .test_id(format!("settings-ai-refused-{label}")),
+                            )
+                            .child(why),
+                    )
+                    .into_any_element(),
+                None => line.into_any_element(),
+            });
             if i == AI_KEY && self.ai_key_removing {
                 rows.push(
                     div()
@@ -1244,6 +1277,9 @@ impl SettingsView {
             format!("Questions go to {}", cli.name())
         } else if endpoint.is_empty() {
             "No endpoint: nothing can be sent".to_owned()
+        } else if let Some(refusal) = ferris_idea_ai::plain_http_refusal(&endpoint) {
+            // SPEC-0138 v10 behaviour 14e.
+            refusal
         } else {
             format!("Questions go to {endpoint}")
         };
@@ -1380,8 +1416,12 @@ impl SettingsView {
     }
 
     /// Fetches the endpoint's model list in the background and appends it to the note
-    /// (`SPEC-0143`); no model is chosen for the user.
+    /// (`SPEC-0143`); no model is chosen for the user. A refused endpoint is not asked; its field
+    /// says why (`SPEC-0138` v10 behaviour 14e).
     fn list_models(&mut self, endpoint: String, note: String, cx: &mut Context<Self>) {
+        if ferris_idea_ai::plain_http_refusal(&endpoint).is_some() {
+            return;
+        }
         let task = cx.background_executor().spawn(async move {
             let key = ferris_idea_ai::stored_key(&ferris_idea_database::SystemStore, &endpoint);
             ferris_idea_ai::list_models(&endpoint, key.as_deref())
@@ -2308,8 +2348,9 @@ impl SettingsView {
         }
         match self.page {
             // The themes, the editor scheme (SPEC-0337), Sync with OS (SPEC-0131), Compact
-            // mode (SPEC-0165), the startup animation (SPEC-0355) and the language (SPEC-0369).
-            Page::Appearance => ThemeId::ALL.len() + 5,
+            // mode (SPEC-0165), the startup animation (SPEC-0355), the names on
+            // buttons (SPEC-0061) and the language (SPEC-0369).
+            Page::Appearance => ThemeId::ALL.len() + 6,
             // Confirm before quitting, Reopen the last project, Save on focus loss (SPEC-0337): the
             // rows drawn, no more (SPEC-0388 behaviour 69).
             Page::SystemSettings => 3,
@@ -2366,6 +2407,8 @@ impl SettingsView {
                     self.toggle_compact(cx);
                 } else if self.selected == ThemeId::ALL.len() + 3 {
                     self.toggle_startup_animation(cx);
+                } else if self.selected == ThemeId::ALL.len() + 4 {
+                    self.toggle_button_names(cx);
                 } else {
                     self.step_language(1, cx);
                 }
@@ -2819,12 +2862,12 @@ impl SettingsView {
             }
             // SPEC-0369 behaviour 8.
             "left" | "-"
-                if self.page == Page::Appearance && self.selected == ThemeId::ALL.len() + 4 =>
+                if self.page == Page::Appearance && self.selected == ThemeId::ALL.len() + 5 =>
             {
                 self.step_language(-1, cx)
             }
             "right" | "+" | "=" | "space"
-                if self.page == Page::Appearance && self.selected == ThemeId::ALL.len() + 4 =>
+                if self.page == Page::Appearance && self.selected == ThemeId::ALL.len() + 5 =>
             {
                 self.step_language(1, cx)
             }
@@ -2993,6 +3036,7 @@ impl EntityInputHandler for SettingsView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        crate::committed_text::note_typed(text);
         let reviewing = self.page == Page::Plugins && self.plugin_review.is_some();
         if self.recording || reviewing || !searchable_text(text) {
             return;
@@ -3018,11 +3062,12 @@ impl EntityInputHandler for SettingsView {
     fn replace_and_mark_text_in_range(
         &mut self,
         _range: Option<Range<usize>>,
-        _text: &str,
+        text: &str,
         _new_selected_range: Option<Range<usize>>,
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) {
+        crate::committed_text::note_typed(text);
         // Composition is shown by the input method's own window; only the commit counts.
     }
 
@@ -4396,7 +4441,21 @@ impl Render for SettingsView {
                                 t!("settings-appearance-startup-animation-hint"),
                             ))
                     })
-                    .child(self.language_row(ThemeId::ALL.len() + 4, cx))
+                    .child({
+                        let i = ThemeId::ALL.len() + 4;
+                        let on = self.ide.appearance.button_names;
+                        self.option_row(
+                            ("settings-theme", i),
+                            format!("settings-theme-{i}"),
+                            options::Mark::Check(on),
+                            t!("settings-appearance-button-names"),
+                            cx,
+                        )
+                            .child(div().text_color(c(p.ui_muted)).child(
+                                t!("settings-appearance-button-names-hint"),
+                            ))
+                    })
+                    .child(self.language_row(ThemeId::ALL.len() + 5, cx))
                     .child(
                         div().pt_1().text_xs().text_color(c(p.ui_muted)).child(
                             t!("settings-appearance-sync-note"),

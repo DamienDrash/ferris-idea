@@ -112,6 +112,7 @@ impl IdeServer {
             }));
         }
         self.require(ferris_idea_core::Grant::Run).await?;
+        self.require_trusted()?;
         let options = ferris_idea_containers::ExecOptions {
             workdir: args.workdir.clone(),
             env: args.env.clone().unwrap_or_default(),
@@ -241,6 +242,7 @@ impl IdeServer {
             }));
         }
         self.require(ferris_idea_core::Grant::Run).await?;
+        self.require_trusted()?;
         let service = args.service.clone();
         let out = tokio::task::spawn_blocking(move || {
             cli.run(&project, &host, action, service.as_deref())
@@ -337,6 +339,7 @@ impl IdeServer {
             }));
         }
         self.require(ferris_idea_core::Grant::Run).await?;
+        self.require_trusted()?;
         tokio::task::spawn_blocking(move || host.act(&name, action))
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?
@@ -473,10 +476,11 @@ impl IdeServer {
         &self,
         Parameters(args): Parameters<KubernetesWorkloadArgs>,
     ) -> Result<CallToolResult, McpError> {
-        let kubectl = self.kubectl()?;
         if args.action == "restart" && !args.dry_run.unwrap_or(true) {
             self.require(ferris_idea_core::Grant::Run).await?;
+            self.require_trusted()?;
         }
+        let kubectl = self.kubectl()?;
         let server = self.clone();
         let root = self.workspace.root().to_path_buf();
         tokio::task::spawn_blocking(move || {
@@ -532,10 +536,11 @@ impl IdeServer {
         &self,
         Parameters(args): Parameters<KubernetesExecArgs>,
     ) -> Result<CallToolResult, McpError> {
-        let kubectl = self.kubectl()?;
         if !args.dry_run.unwrap_or(true) {
             self.require(ferris_idea_core::Grant::Run).await?;
+            self.require_trusted()?;
         }
+        let kubectl = self.kubectl()?;
         let server = self.clone();
         let root = self.workspace.root().to_path_buf();
         tokio::task::spawn_blocking(move || {
@@ -602,10 +607,11 @@ impl IdeServer {
                 ));
             }
         }
-        let kubectl = self.kubectl()?;
         if !args.dry_run.unwrap_or(true) {
             self.require(ferris_idea_core::Grant::Run).await?;
+            self.require_trusted()?;
         }
+        let kubectl = self.kubectl()?;
         let server = self.clone();
         let root = self.workspace.root().to_path_buf();
         tokio::task::spawn_blocking(move || {

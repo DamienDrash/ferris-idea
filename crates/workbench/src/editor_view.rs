@@ -516,6 +516,8 @@ pub struct EditorStatus {
 pub enum EditorEvent {
     /// Go to the declaration of the symbol at the caret (⌘-click).
     GotoDeclaration,
+    /// The user's save wrote nothing: another program's text is in the file (`SPEC-0026` v6).
+    SaveRefused,
     /// The line breakpoints changed (`SPEC-0091` behaviour 1).
     BreakpointsChanged,
     /// Edit the breakpoint on this line (0-based): a right click on it (`SPEC-0127` behaviour 2).
@@ -784,8 +786,9 @@ pub struct EditorView {
     /// caret and scroll position it was shown for; it is shown only while these still hold
     /// (`SPEC-0057` v6 behaviour 27).
     context: Option<(usize, u64, usize, f32)>,
-    /// The file changed on disk; the next save overwrites it anyway.
-    overwrite_armed: bool,
+    /// The text another program wrote, when this editor's text is not based on it (`SPEC-0026` v6
+    /// behaviour 7).
+    others: Option<String>,
     /// Modification time and size seen by the last disk check, to skip unchanged files cheaply.
     disk_stamp: Option<(std::time::SystemTime, u64)>,
     /// Problems from the language server, shifted along with edits (SPEC-0070).
@@ -1007,7 +1010,7 @@ impl EditorView {
             room_changes: crate::room_undo_model::Newer::default(),
             note: None,
             context: None,
-            overwrite_armed: false,
+            others: None,
             disk_stamp: None,
             problems: Vec::new(),
             highlight: Default::default(),
@@ -2583,6 +2586,9 @@ impl EditorView {
         if let Some(why) = self.agent_edit_refusal() {
             return Err(why.into());
         }
+        if save && let Some(why) = self.others_refuse(cx) {
+            return Err(why);
+        }
         let before = self.state.buffer.top_step();
         self.apply_reformat(new, cx);
         self.note_others_step(before);
@@ -2590,7 +2596,7 @@ impl EditorView {
         self.remap_annotations(cx);
         if save {
             // No tidying on save: the file gets exactly the agent's text.
-            self.save();
+            self.save(None);
             self.redetect_language(cx);
             cx.emit(EditorEvent::Saved);
         }
@@ -4593,12 +4599,9 @@ impl EditorView {
                 }
             }
             "SaveAll" | "SaveDocument" => {
-                self.tidy_before_save(cx);
-                self.save();
-                // A hashbang line or modeline typed and saved takes effect at once (SPEC-0004 v9
-                // behaviour 19).
-                self.redetect_language(cx);
-                cx.emit(EditorEvent::Saved);
+                if !self.save_quietly(cx) {
+                    cx.emit(EditorEvent::SaveRefused);
+                }
                 return true;
             }
             "EditorToggleColumnMode" if !self.field => {
@@ -4883,6 +4886,9 @@ impl EditorView {
         if self.read_only {
             return Err(fp::Refusal::ReadOnly.to_string());
         }
+        if let Some(why) = self.others_refuse(cx) {
+            return Err(why);
+        }
         let mut replaced = 0;
         if let Some(u) = fp::unrepresentable(&self.state.buffer.text(), encoding.charset) {
             if !lossy {
@@ -4903,7 +4909,7 @@ impl EditorView {
         self.state.buffer.mark_saved();
         self.publish_document();
         self.disk = Some(text);
-        self.overwrite_armed = false;
+        self.others = None;
         self.disk_stamp = std::fs::metadata(&path)
             .ok()
             .and_then(|m| Some((m.modified().ok()?, m.len())));
@@ -5182,16 +5188,65 @@ impl EditorView {
         self.select_range(at..at, cx);
     }
 
-    /// Writes the buffer (behaviour 9): refuses once when the file changed on disk since it was read
-    /// or saved, so another program's change is not lost silently; records the previous and the new
-    /// content in the local history.
-    fn save(&mut self) {
+    /// The text another program wrote over the one this editor's text is based on.
+    pub(crate) fn others_text(&self) -> Option<&str> {
+        self.others.as_deref()
+    }
+
+    /// Follows the save of another view of the same file.
+    pub(crate) fn follow_disk(&mut self, view: &Self) {
+        self.disk.clone_from(&view.disk);
+        self.others.clone_from(&view.others);
+        self.note.clone_from(&view.note);
+    }
+
+    /// Why nothing may be written over the file now, for a save that nobody can be asked about
+    /// (`SPEC-0026` v6 behaviours 9 and 10). Without unsaved changes the editor takes the new text.
+    pub(crate) fn others_refuse(&mut self, cx: &mut Context<Self>) -> Option<String> {
+        let before = self.disk.clone();
+        self.check_disk_now(cx);
+        (self.others.is_some() || self.disk != before).then(|| {
+            "another program changed the file on disk after it was opened here; read it again"
+                .into()
+        })
+    }
+
+    /// Saves without a question; false when another program's text is in the file, which stays.
+    pub(crate) fn save_quietly(&mut self, cx: &mut Context<Self>) -> bool {
+        self.save_as_asked(None, cx)
+    }
+
+    /// Saves over `theirs`, the text the user was asked about; false when the file holds yet another.
+    pub(crate) fn save_over(&mut self, theirs: Option<&str>, cx: &mut Context<Self>) -> bool {
+        self.save_as_asked(theirs, cx)
+    }
+
+    fn save_as_asked(&mut self, over: Option<&str>, cx: &mut Context<Self>) -> bool {
+        if !self.state.buffer.is_modified() {
+            self.check_disk_now(cx);
+        }
+        self.tidy_before_save(cx);
+        if !self.save(over) {
+            cx.notify();
+            return false;
+        }
+        // A hashbang line or modeline typed and saved takes effect at once (SPEC-0004 v9
+        // behaviour 19).
+        self.redetect_language(cx);
+        cx.emit(EditorEvent::Saved);
+        true
+    }
+
+    /// Writes the buffer (behaviour 9); false when the file holds a text of another program that is
+    /// not `over`: it stays (`SPEC-0026` v6 behaviour 7). Records the previous and the new content in
+    /// the local history.
+    fn save(&mut self, over: Option<&str>) -> bool {
         // A remote document is saved on the host by the workbench (`SPEC-0317` behaviour 10).
         if self.remote_document {
-            return;
+            return true;
         }
         let Some(path) = self.path.clone() else {
-            return;
+            return true;
         };
         let mut history = self
             .history_root
@@ -5211,7 +5266,7 @@ impl EditorView {
             &path,
             &mut self.state.buffer,
             &mut self.disk,
-            &mut self.overwrite_armed,
+            over,
             self.document.as_ref(),
             self.encoding,
             &mut record,
@@ -5219,15 +5274,16 @@ impl EditorView {
             SaveOutcome::Saved => {
                 self.saves += 1;
                 self.note = None;
+                self.others = None;
             }
-            SaveOutcome::ChangedOnDisk => {
-                self.note = Some(
-                    "The file changed on disk since it was opened: save again to overwrite it."
-                        .into(),
-                );
+            SaveOutcome::ChangedOnDisk(theirs) => {
+                self.note = Some(ferris_idea_i18n::t!("save-asks-noted"));
+                self.others = Some(theirs);
+                return false;
             }
             SaveOutcome::Failed(e) => self.note = Some(format!("Could not save: {e}")),
         }
+        true
     }
 
     /// Takes the file's content from disk, discarding unsaved edits (a rollback in the Commit tool
@@ -5255,7 +5311,8 @@ impl EditorView {
             self.after_change(false, cx);
         }
         self.disk = Some(now);
-        self.overwrite_armed = false;
+        self.others = None;
+        self.note = None;
         cx.notify();
     }
 
@@ -5305,8 +5362,10 @@ impl EditorView {
             .and_then(|m| Some((m.modified().ok()?, m.len())));
         // Unchanged bytes are read again when another encoding was chosen for a file
         // (`SPEC-0336` behaviour 13).
+        let waits = self.others.is_some();
         if stamp.is_some()
             && stamp == self.disk_stamp
+            && (!waits || self.state.buffer.is_modified())
             && self.choice_generation == ferris_idea_core::file_properties::choice_generation()
         {
             return;
@@ -5316,9 +5375,16 @@ impl EditorView {
             return;
         };
         if self.disk.as_deref() == Some(now.as_str()) {
+            // The other program took its text back.
+            if self.others.take().is_some() {
+                self.note = None;
+                cx.notify();
+            }
             return;
         }
-        match self.state.buffer.reconcile(&now) {
+        let found = self.state.buffer.reconcile(&now);
+        let reloaded = found == ferris_idea_editor::Reconcile::Reload;
+        match found {
             ferris_idea_editor::Reconcile::Unchanged => {}
             ferris_idea_editor::Reconcile::Reload => {
                 // A read-only file's text is replaced, not put back.
@@ -5330,12 +5396,15 @@ impl EditorView {
                 self.after_change(false, cx);
             }
             ferris_idea_editor::Reconcile::Conflict => {
-                self.note = Some(
-                    "The file changed on disk and here: saving overwrites the disk version.".into(),
-                );
-                // Saving now is a deliberate overwrite; the note says so.
-                self.overwrite_armed = true;
+                // The text here stays based on what it was read from, so a save still asks.
+                self.note = Some(ferris_idea_i18n::t!("save-asks-noted"));
+                self.others = Some(now);
+                cx.notify();
+                return;
             }
+        }
+        if self.others.take().is_some() && !reloaded {
+            self.note = None;
         }
         self.disk = Some(now);
         cx.notify();
@@ -7688,6 +7757,7 @@ impl EntityInputHandler for EditorView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        crate::committed_text::note_typed(text);
         if self.read_only {
             self.marked = None;
             self.note = Some(self.read_only_note());
@@ -7727,6 +7797,7 @@ impl EntityInputHandler for EditorView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        crate::committed_text::note_typed(text);
         if self.read_only {
             return;
         }
@@ -7927,14 +7998,14 @@ pub(crate) fn line_marks(carets: &[Caret], line_start: usize, line_end: usize) -
 pub(crate) enum SaveOutcome {
     /// Written; the buffer and its registry entry are unmodified now.
     Saved,
-    /// Refused once: the file changed on disk since it was read or saved; the next save overwrites.
-    ChangedOnDisk,
+    /// Refused: the file holds this text of another program.
+    ChangedOnDisk(String),
     /// The write failed, with the reason.
     Failed(String),
 }
 
-/// The disk half of Save (behaviour 9), without a window: refuses once when the file changed on
-/// disk since `disk` (unless `overwrite_armed`), else writes the buffer, marks it saved and
+/// The disk half of Save (behaviour 9), without a window: refuses when the file holds neither
+/// `disk`, the text this one is based on, nor `over`, the text the user chose to overwrite; else writes the buffer, marks it saved and
 /// publishes the saved state to the registry of open documents (`SPEC-0220`), so quitting
 /// (`SPEC-0261` behaviour 15) no longer counts the file. `record` runs before and after the write
 /// (local history).
@@ -7942,21 +8013,25 @@ pub(crate) fn write_buffer(
     path: &std::path::Path,
     buffer: &mut ferris_idea_editor::TextBuffer,
     disk: &mut Option<String>,
-    overwrite_armed: &mut bool,
+    over: Option<&str>,
     document: Option<&ferris_idea_editor::documents::OpenDocument>,
     encoding: ferris_idea_core::file_properties::FileEncoding,
     record: &mut dyn FnMut(),
 ) -> SaveOutcome {
     use ferris_idea_core::file_properties as fp;
-    let on_disk = fp::read_text(path, None).ok().map(|f| f.text);
-    if let (Some(known), Some(now)) = (disk.as_ref(), &on_disk)
-        && known != now
-        && !*overwrite_armed
-    {
-        *overwrite_armed = true;
-        return SaveOutcome::ChangedOnDisk;
-    }
     let text = buffer.text();
+    match fp::read_text(path, None) {
+        Ok(now) if disk.is_some() => {
+            let known = [disk.as_deref(), over, Some(&*text)];
+            if !known.contains(&Some(&*now.text)) {
+                return SaveOutcome::ChangedOnDisk(now.text);
+            }
+        }
+        Ok(_) => {}
+        Err(_) if !path.exists() => {}
+        // Not the text that was read here: nothing says what would be lost.
+        Err(why) => return SaveOutcome::Failed(why.to_string()),
+    }
     // Nothing is written that the file's encoding cannot hold (`SPEC-0336` behaviour 14).
     let bytes = match fp::encode(&text, encoding) {
         Ok(bytes) => bytes,
@@ -7977,7 +8052,6 @@ pub(crate) fn write_buffer(
                 doc.publish(buffer.snapshot(), buffer.is_modified());
             }
             *disk = Some(text);
-            *overwrite_armed = false;
             record();
             SaveOutcome::Saved
         }
@@ -8465,12 +8539,12 @@ mod save_tests {
         let registry = DocumentRegistry::default();
         let (mut buffer, doc) = dirty(&path, &registry);
         let mut disk = Some("saved\n".to_owned());
-        let (mut armed, mut records) = (false, 0);
+        let mut records = 0;
         let outcome = write_buffer(
             &path,
             &mut buffer,
             &mut disk,
-            &mut armed,
+            None,
             Some(&doc),
             Default::default(),
             &mut || records += 1,
@@ -8485,31 +8559,34 @@ mod save_tests {
         assert_eq!(records, 2, "local history before and after the write");
     }
 
-    /// SPEC-0261 v3 behaviour 3: a file changed on disk meanwhile is not written by the first save
-    /// and stays modified in the registry, so quitting does not go on; the next save overwrites it.
+    /// SPEC-0261 v3 behaviour 3, SPEC-0026 v6 behaviour 7: a file changed on disk meanwhile is not
+    /// written, however often it is saved, and stays modified in the registry, so quitting does not
+    /// go on; only a save over the very text the user was asked about writes.
     #[test]
-    fn a_file_changed_on_disk_stays_modified_until_saved_again() {
+    fn a_file_changed_on_disk_stays_modified_until_the_user_overwrites_it() {
         let path = fixture("changed");
         let registry = DocumentRegistry::default();
         let (mut buffer, doc) = dirty(&path, &registry);
         std::fs::write(&path, "elsewhere\n").unwrap();
         let mut disk = Some("saved\n".to_owned());
-        let mut armed = false;
-        let mut save = |buffer: &mut TextBuffer| {
+        let mut save = |buffer: &mut TextBuffer, over| {
             write_buffer(
                 &path,
                 buffer,
                 &mut disk,
-                &mut armed,
+                over,
                 Some(&doc),
                 Default::default(),
                 &mut || {},
             )
         };
-        assert_eq!(save(&mut buffer), SaveOutcome::ChangedOnDisk);
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "elsewhere\n");
-        assert!(registry.get(&path).unwrap().modified);
-        assert_eq!(save(&mut buffer), SaveOutcome::Saved);
+        for over in [None, None, Some("an older one\n")] {
+            let theirs = SaveOutcome::ChangedOnDisk("elsewhere\n".into());
+            assert_eq!(save(&mut buffer, over), theirs);
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "elsewhere\n");
+            assert!(registry.get(&path).unwrap().modified);
+        }
+        assert_eq!(save(&mut buffer, Some("elsewhere\n")), SaveOutcome::Saved);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "unsavedsaved\n");
         assert!(!registry.get(&path).unwrap().modified);
     }
@@ -8544,7 +8621,7 @@ mod file_property_tests {
             path,
             &mut buffer,
             &mut disk,
-            &mut false,
+            None,
             None,
             encoding,
             &mut || {},

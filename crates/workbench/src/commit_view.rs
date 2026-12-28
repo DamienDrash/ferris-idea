@@ -78,6 +78,8 @@ pub enum CommitEvent {
     /// Files were rolled back (absolute paths): open editors show the disk content (v5
     /// behaviour 10).
     RolledBack(Vec<PathBuf>),
+    /// Escape in a field: the keyboard goes back to the editor (v14 behaviour 25).
+    FocusEditor,
     /// A text for the status bar (v10 behaviour 22: the message history).
     Status(String),
 }
@@ -1473,6 +1475,10 @@ impl CommitView {
         if event.keystroke.key == "escape" && self.rollback.is_some() {
             cx.stop_propagation();
             self.cancel_rollback(cx);
+            return;
+        }
+        if event.keystroke.key == "escape" && !m.modified() && self.escape_key(window, cx) {
+            cx.stop_propagation();
             return;
         }
         if event.keystroke.key == "enter" && primary {

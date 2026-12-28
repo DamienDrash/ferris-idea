@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use ferris_idea_vcs::{Operation, Repo};
+use ferris_idea_vcs::{Act, HERE, Operation, Repo, ResetMode, SwitchTo};
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
@@ -220,4 +220,256 @@ fn merging_a_remote_tracking_branch_uses_gits_message() {
         git(&dir, &["log", "-1", "--format=%s"]).trim(),
         "Merge remote-tracking branch 'origin/other'"
     );
+}
+
+// SPEC-0068 AK-24: a new branch from another one and a revision, beside changes.
+#[test]
+fn a_new_branch_and_a_revision_look_at_changes_first() {
+    let dir = branches("ways");
+    let r = Repo::discover(&dir).unwrap();
+    let (name, start) = ("mine".to_owned(), Some("other".to_owned()));
+    let from = SwitchTo::New { name, start };
+    let ways = [from.clone(), SwitchTo::Revision("other".into())];
+    let other = git(&dir, &["rev-parse", "other"]);
+    for to in &ways {
+        let out = r.switch_to(to, &["notes.txt".into()]).unwrap();
+        assert_eq!(
+            (out.switched, out.conflicts),
+            (false, vec!["notes.txt".to_owned()])
+        );
+        assert_eq!(r.switch_source(to).unwrap(), other.trim());
+        assert_eq!(git(&dir, &["branch", "--show-current"]), "main\n");
+        assert_eq!(git(&dir, &["branch", "--list", "mine"]), "");
+    }
+    for to in &ways {
+        let out = r.switch_to(to, &["readme.txt".into()]).unwrap();
+        assert!(out.switched && out.conflicts.is_empty(), "{out:?}");
+        assert_eq!(git(&dir, &["rev-parse", "HEAD"]), other);
+    }
+    assert_eq!(git(&dir, &["branch", "--show-current"]), "", "detached");
+    let again = r.switch_to(&from, &["notes.txt".into()]).unwrap_err();
+    assert!(again.to_string().contains("already exists"), "{again}");
+}
+
+// SPEC-0068 AK-25, SPEC-0231 AK-11: a rebase starts only without changes; when it stops, they come
+// back once it is finished.
+#[test]
+fn a_rebase_waits_for_changes_and_brings_them_back() {
+    let dir = branches("rebase");
+    let r = Repo::discover(&dir).unwrap();
+    write(&dir, "notes.txt", "a1\nb\nc\nd\ne\n");
+    commit(&dir, "a1 on main");
+    let (branch, onto) = ("other".to_owned(), "main".to_owned());
+    let to = SwitchTo::Rebase { branch, onto };
+    let held = |unsaved: &[&str], files: &[&str]| {
+        let unsaved: Vec<String> = unsaved.iter().map(|f| (*f).to_owned()).collect();
+        let out = r.switch_to(&to, &unsaved).unwrap();
+        assert_eq!((out.switched, &out.rebase), (false, &None));
+        assert_eq!(out.conflicts, files);
+        assert_eq!(git(&dir, &["branch", "--show-current"]), "main\n");
+    };
+    // Any text that is not saved, and any changed file Git tracks, whatever the branches have of it.
+    held(&["readme.txt"], &["readme.txt"]);
+    write(&dir, "readme.txt", "mine\n");
+    held(&[], &["readme.txt"]);
+    git(&dir, &["config", "rebase.autoStash", "true"]);
+    held(&["x.txt"], &["readme.txt", "x.txt"]);
+    // An untracked file only where a branch has it.
+    write(&dir, "free.txt", "untracked\n");
+    held(&[], &["readme.txt"]);
+    let done = r.smart_switch(&to).unwrap();
+    let rebase = done.result.rebase.unwrap();
+    assert_eq!(rebase.in_progress, Some(Operation::Rebase), "{rebase:?}");
+    assert_eq!(rebase.conflicts, ["notes.txt"]);
+    assert!(!done.stash.unwrap().restored);
+    assert_eq!(read(&dir, "readme.txt"), "one\n", "put aside");
+    r.resolve_conflict("notes.txt", "A1\nb\nc\nd\ne\n").unwrap();
+    let done = r.continue_operation().unwrap();
+    assert!(done.ok && done.in_progress.is_none(), "{done:?}");
+    assert_eq!(git(&dir, &["branch", "--show-current"]), "other\n");
+    assert_eq!(read(&dir, "readme.txt"), "mine\n");
+    assert_eq!(read(&dir, "free.txt"), "untracked\n");
+    assert_eq!(r.pending_smart_stash(), None);
+}
+
+#[test]
+fn an_untracked_file_a_branch_has_holds_a_rebase_back() {
+    let dir = branches("untracked");
+    git(&dir, &["checkout", "-q", "other"]);
+    write(&dir, "added.txt", "other\n");
+    commit(&dir, "added");
+    git(&dir, &["checkout", "-q", "main"]);
+    let r = Repo::discover(&dir).unwrap();
+    write(&dir, "added.txt", "mine\n");
+    write(&dir, "free.txt", "untracked\n");
+    let (branch, onto) = ("other".to_owned(), "main".to_owned());
+    let to = SwitchTo::Rebase { branch, onto };
+    assert_eq!(r.switch_to(&to, &[]).unwrap().conflicts, ["added.txt"]);
+    std::fs::remove_file(dir.join("added.txt")).unwrap();
+    let out = r.switch_to(&to, &[]).unwrap();
+    assert!(out.switched && out.rebase.unwrap().ok);
+    assert_eq!(read(&dir, "free.txt"), "untracked\n");
+}
+
+/// `branches` with one more commit on `main`.
+fn acts(tag: &str) -> (PathBuf, Repo) {
+    let dir = branches(tag);
+    write(&dir, "more.txt", "more\n");
+    commit(&dir, "more");
+    let r = Repo::discover(&dir).unwrap();
+    (dir, r)
+}
+
+fn here(act: Act, rev: &str) -> SwitchTo {
+    let rev = rev.to_owned();
+    SwitchTo::Here { act, rev }
+}
+
+// SPEC-0068 AK-26: what each action on the branch here would write is looked at first.
+#[test]
+fn an_action_here_waits_for_changes_in_the_files_it_writes() {
+    let (keep, hard) = (Act::Reset(ResetMode::Keep), Act::Reset(ResetMode::Hard));
+    for act in [Act::Merge, Act::CherryPick, keep, hard] {
+        let (dir, r) = acts(&format!("act-{}-{}", act.word(), act == hard));
+        let to = here(act, "other");
+        let head = git(&dir, &["rev-parse", "HEAD"]);
+        let unsaved = ["notes.txt".to_owned(), "readme.txt".to_owned()];
+        let out = r.switch_to(&to, &unsaved).unwrap();
+        assert_eq!((out.switched, out.rebase), (false, None), "{act:?}");
+        assert_eq!(
+            (out.conflicts, out.branch.as_str()),
+            (vec!["notes.txt".to_owned()], "main")
+        );
+        // A saved change: a hard reset keeps it in a stash and goes on, the others wait.
+        let mine = read(&dir, "notes.txt").replace('e', "E");
+        write(&dir, "notes.txt", &mine);
+        if act != hard {
+            assert_eq!(r.switch_to(&to, &[]).unwrap().conflicts, ["notes.txt"]);
+        }
+        assert_eq!(git(&dir, &["rev-parse", "HEAD"]), head);
+        assert_eq!(read(&dir, "notes.txt"), mine);
+        let done = r.smart_switch(&to).unwrap();
+        assert!(done.result.rebase.unwrap().ok && done.stash.unwrap().restored);
+        let both = git(&dir, &["show", "other:notes.txt"]).replace('e', "E");
+        assert_eq!(read(&dir, "notes.txt"), both, "{act:?}");
+        assert_ne!(git(&dir, &["rev-parse", "HEAD"]), head);
+        // Text of a file it does not write: it runs.
+        git(&dir, &["reset", "-q", "--hard", head.trim()]);
+        let out = r.switch_to(&to, &["readme.txt".into()]).unwrap();
+        assert!(out.switched && out.conflicts.is_empty(), "{out:?}");
+    }
+    // These write no file.
+    let (_, r) = acts("act-soft");
+    for mode in [ResetMode::Soft, ResetMode::Mixed] {
+        let to = here(Act::Reset(mode), "other");
+        let out = r.switch_to(&to, &["notes.txt".into()]).unwrap();
+        assert!(out.switched && out.conflicts.is_empty(), "{out:?}");
+    }
+}
+
+#[test]
+fn a_hard_reset_waits_for_text_over_a_saved_change() {
+    let (dir, r) = acts("act-dirty");
+    write(&dir, "readme.txt", "mine\n");
+    let to = here(Act::Reset(ResetMode::Hard), "other");
+    let out = r.switch_to(&to, &["readme.txt".into()]).unwrap();
+    assert_eq!(out.conflicts, ["readme.txt"]);
+    assert_eq!(read(&dir, "readme.txt"), "mine\n");
+}
+
+// No stash keeps an untracked file, and `git reset --hard` replaces one the commit has.
+#[test]
+fn a_hard_reset_waits_for_an_untracked_file_the_commit_has() {
+    let (dir, r) = acts("act-untracked");
+    git(&dir, &["checkout", "-q", "-b", "with-file"]);
+    write(&dir, "added.txt", "theirs\n");
+    commit(&dir, "added");
+    git(&dir, &["checkout", "-q", "main"]);
+    write(&dir, "added.txt", "mine\n");
+    write(&dir, "free.txt", "untracked\n");
+    let to = here(Act::Reset(ResetMode::Hard), "with-file");
+    let out = r.switch_to(&to, &[]).unwrap();
+    assert_eq!(
+        (out.switched, out.conflicts),
+        (false, vec!["added.txt".to_owned()])
+    );
+    assert_eq!(read(&dir, "added.txt"), "mine\n");
+    std::fs::remove_file(dir.join("added.txt")).unwrap();
+    assert!(r.switch_to(&to, &[]).unwrap().switched);
+    assert_eq!(read(&dir, "free.txt"), "untracked\n");
+}
+
+// SPEC-0231 AK-12: what stops keeps the changes aside, what is taken back brings them at once.
+#[test]
+fn changes_come_back_after_an_action_that_stops() {
+    let (dir, r) = acts("act-stop");
+    write(&dir, "notes.txt", "x\nb\nc\nd\ne\n");
+    commit(&dir, "x on main");
+    // The commit would stop on this file: text in it waits.
+    let pick = here(Act::CherryPick, "other");
+    let out = r.switch_to(&pick, &["notes.txt".into()]).unwrap();
+    assert_eq!(out.conflicts, ["notes.txt"]);
+    write(&dir, "readme.txt", "mine\n");
+    let done = r.smart_switch(&pick).unwrap();
+    let ran = done.result.rebase.unwrap();
+    assert_eq!(ran.in_progress, Some(Operation::CherryPick), "{ran:?}");
+    assert!(!done.stash.unwrap().restored);
+    assert_eq!(read(&dir, "readme.txt"), "one\n", "put aside");
+    r.resolve_conflict("notes.txt", "done\n").unwrap();
+    assert!(r.continue_operation().unwrap().ok);
+    assert_eq!(read(&dir, "readme.txt"), "mine\n");
+    assert_eq!(r.pending_smart_stash(), None);
+
+    // Taking "x on main" back conflicts with what came after it.
+    let head = git(&dir, &["rev-parse", "HEAD"]);
+    let done = r.smart_switch(&here(Act::Revert, "HEAD~1")).unwrap();
+    assert!(!done.result.switched && done.stash.unwrap().restored);
+    assert_eq!(git(&dir, &["rev-parse", "HEAD"]), head);
+    assert_eq!(
+        (read(&dir, "notes.txt"), read(&dir, "readme.txt")),
+        ("done\n".into(), "mine\n".into())
+    );
+    // Leaving a commit out is a rebase: any text waits, a saved change does not.
+    let was = git(&dir, &["rev-parse", "HEAD~1"]);
+    git(&dir, &["branch", "kept"]);
+    let drop = here(Act::Drop, "HEAD");
+    let out = r.switch_to(&drop, &["free.txt".into()]).unwrap();
+    assert_eq!(
+        (out.switched, out.conflicts),
+        (false, vec!["free.txt".to_owned()])
+    );
+    assert!(r.switch_to(&drop, &[]).unwrap().rebase.unwrap().ok);
+    assert_eq!(git(&dir, &["rev-parse", "HEAD"]), was);
+    assert_eq!(read(&dir, "readme.txt"), "mine\n");
+    git(&dir, &["reset", "-q", "--hard", "kept"]);
+    // The last commit is taken back beside text of another file, not beside text of its own.
+    let back = here(Act::Revert, "HEAD");
+    let out = r.switch_to(&back, &["notes.txt".into()]).unwrap();
+    assert_eq!(out.conflicts, ["notes.txt"]);
+    let out = r.switch_to(&back, &["readme.txt".into()]).unwrap();
+    assert!(out.switched, "{out:?}");
+    assert_eq!(read(&dir, "notes.txt"), "x\nb\nc\nd\ne\n");
+}
+
+// SPEC-0068 behaviour 38: a rebase of what is checked out, also without a branch.
+#[test]
+fn a_rebase_here_waits_and_keeps_head_where_it_was() {
+    let (dir, r) = acts("act-rebase");
+    let to = SwitchTo::Rebase {
+        branch: HERE.into(),
+        onto: "other".into(),
+    };
+    let out = r.switch_to(&to, &["readme.txt".into()]).unwrap();
+    assert_eq!(
+        (out.conflicts, out.branch.as_str()),
+        (vec!["readme.txt".to_owned()], "main")
+    );
+    write(&dir, "readme.txt", "mine\n");
+    let done = r.smart_switch(&to).unwrap();
+    assert!(done.result.rebase.unwrap().ok && done.stash.unwrap().restored);
+    assert_eq!(git(&dir, &["branch", "--show-current"]), "main\n");
+    git(&dir, &["merge-base", "--is-ancestor", "other", "main"]);
+    write(&dir, "readme.txt", "one\n");
+    git(&dir, &["checkout", "-q", "--detach", "HEAD~1"]);
+    assert!(r.switch_to(&to, &[]).unwrap().switched);
 }

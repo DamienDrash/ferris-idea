@@ -11,6 +11,8 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+use futures_lite::future::block_on;
+
 use ferris_idea_database::{
     KeychainStore, MemoryStore, Secret, SecretRef, SecretServiceStore, SecretStore,
     keychain_reachable,
@@ -108,6 +110,33 @@ fn reference(account: &str) -> SecretRef {
     }
 }
 
+/// Waits until the keyring daemon `pid` has the name of the Secret Service on `bus`. It asks the bus
+/// alone: a call to the service while nobody has the name makes the bus start a daemon of its own
+/// (`--start`), which takes the name with the keyring locked and keeps the test's daemon out.
+fn wait_for_daemon(bus: &str, pid: u32) {
+    block_on(async {
+        let bus = oo7::zbus::connection::Builder::address(bus)
+            .build()
+            .await
+            .unwrap();
+        let names = oo7::zbus::fdo::DBusProxy::new(&bus).await.unwrap();
+        let t0 = Instant::now();
+        loop {
+            let owner = names
+                .get_connection_unix_process_id("org.freedesktop.secrets".try_into().unwrap())
+                .await;
+            if owner.as_ref().is_ok_and(|owner| *owner == pid) {
+                break;
+            }
+            assert!(
+                t0.elapsed() < Duration::from_secs(10),
+                "daemon {pid} has no name on the bus: {owner:?}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    });
+}
+
 /// AK-19: with a Secret Service, passwords are stored, replaced, read and removed there, and a
 /// password of an older version is moved over from the legacy store when first read.
 #[test]
@@ -151,13 +180,17 @@ fn passwords_live_in_the_secret_service() {
         let mut stdin = keyring.stdin.take().unwrap();
         stdin.write_all(b"ferris-idea-test-only").unwrap();
     }
+    let pid = keyring.id();
     daemons.0.push(keyring);
+    wait_for_daemon(&bus, pid);
 
     let t0 = Instant::now();
     let output = loop {
         let output = run_child("secret_service::secret_service_child", &root, &bus);
-        // The keyring daemon may still be taking its name on the bus.
-        if output.0 || t0.elapsed() > Duration::from_secs(10) {
+        // The keyring daemon may still be opening its keyring; any other failure is final, a
+        // second run would only hide it.
+        let started = !output.1.contains("assertion failed: keychain_reachable()");
+        if started || t0.elapsed() > Duration::from_secs(10) {
             break output;
         }
         std::thread::sleep(Duration::from_millis(200));
@@ -168,6 +201,19 @@ fn passwords_live_in_the_secret_service() {
         "{}",
         output.1
     );
+}
+
+/// Whether the desktop's password question (`gcr-prompter`) was started on the bus.
+fn prompter_runs() -> bool {
+    block_on(async {
+        let bus = oo7::zbus::Connection::session().await.unwrap();
+        oo7::zbus::fdo::DBusProxy::new(&bus)
+            .await
+            .unwrap()
+            .name_has_owner("org.gnome.keyring.SystemPrompter".try_into().unwrap())
+            .await
+            .unwrap()
+    })
 }
 
 /// Runs only inside [`passwords_live_in_the_secret_service`], on the private bus it started.
@@ -207,6 +253,45 @@ fn secret_service_child() {
     );
     fresh.delete(&moved).unwrap();
     assert!(fresh.get(&moved).unwrap().is_none());
+
+    // AK-22: locked, it wants its password back in a prompt: "locked", no prompter is started, and
+    // once it was unlocked elsewhere the next call works.
+    store.set(&r, &Secret::new("kept")).unwrap();
+    block_on(async {
+        let service = oo7::dbus::Service::encrypted().await.unwrap();
+        let keyring = service.default_collection().await.unwrap();
+        keyring.lock(None).await.unwrap();
+        assert!(keyring.is_locked().await.unwrap());
+    });
+    for e in [
+        store.get(&r).unwrap_err(),
+        store.set(&r, &Secret::new("other")).unwrap_err(),
+        store.delete(&r).unwrap_err(),
+    ] {
+        assert!(e.to_string().contains("the keyring is locked"), "{e}");
+    }
+    assert!(!prompter_runs(), "the person was asked for the password");
+    // Unlocked elsewhere: the daemon is started anew with the password from standard input.
+    let mut unlocked = Command::new("gnome-keyring-daemon")
+        .args(["--foreground", "--replace", "--components=secrets"])
+        .arg("--unlock")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut stdin = unlocked.stdin.take().unwrap();
+    stdin.write_all(b"ferris-idea-test-only").unwrap();
+    drop(stdin);
+    let pid = unlocked.id();
+    let _unlocked = Daemons(vec![unlocked]);
+    wait_for_daemon(&std::env::var("DBUS_SESSION_BUS_ADDRESS").unwrap(), pid);
+    let t0 = Instant::now();
+    while !keychain_reachable() && t0.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(store.get(&r).unwrap().unwrap().expose(), "kept");
+    store.delete(&r).unwrap();
     println!("secret service child: done");
 }
 

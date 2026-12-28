@@ -1,7 +1,51 @@
 //! Drawing the project tree panel, the main toolbar and the tool window stripes of the workbench.
 //! Moved out of `workbench_view.rs` without a change (ROADMAP M8.8).
 
+use super::answer::does;
+use super::bars::{HALVES_LINE, HeaderWords, label_lines, with_word};
 use super::*;
+use crate::button_names::{Label, window_name};
+
+/// What a header button with the action `id` says.
+fn header_button_says(test_id: &str, name: String, id: &str, enabled: bool) -> Semantics {
+    let said = Semantics::new(Role::Button)
+        .name(name)
+        .test_id(test_id)
+        .enabled(enabled)
+        .keyboard_shortcut(crate::keymaps::label(id))
+        .action(AxAction::Click);
+    does(said, id)
+}
+
+/// Width and height of a side bar button, then x, y, width and height of its highlight: the theme's
+/// without a `label`, else as high as its lines.
+fn button_frame(
+    s: &ferris_idea_ui::metrics::StripeMetrics,
+    left: bool,
+    label: Option<&Label>,
+) -> [f32; 6] {
+    match label {
+        None => {
+            let [x, y, w, h] = s.highlight(left);
+            [s.button[0], s.button[1], x, y, w, h]
+        }
+        Some(label) => {
+            let (w, h) = (s.bar_width(true), label.height(s.icon));
+            [w, h, 1., 1., w - 2., h - 2.]
+        }
+    }
+}
+
+/// Icon and lines below each other, or the icon alone in the middle.
+fn button_column(d: gpui::Stateful<gpui::Div>, named: bool) -> gpui::Stateful<gpui::Div> {
+    let d = d.flex().items_center();
+    if named {
+        let [over, under] = Label::space();
+        d.flex_col().pt(px(over - 1.)).gap(px(under))
+    } else {
+        d.justify_center()
+    }
+}
 
 impl WorkbenchView {
     pub(super) fn tree_panel(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -375,7 +419,11 @@ impl WorkbenchView {
                     ))
                     .into_any_element(),
             };
-        div()
+        let words = self.header_words(window, cx);
+        let save = words
+            .save_button
+            .then(|| self.save_button(words.save.clone(), cx));
+        let bar = div()
             .h(px(toolbar_height()))
             .flex_none()
             .relative()
@@ -384,6 +432,8 @@ impl WorkbenchView {
             .gap_2()
             .pl(px(lead))
             .child(project_tint)
+            // Under the controls: a double click on none of them (SPEC-0061 v30 behaviour 61).
+            .children(crate::title_bar::empty())
             .children(self.window_menu.clone())
             .child(
                 widget("project-widget")
@@ -421,17 +471,64 @@ impl WorkbenchView {
                         ),
                 )
             })
+            .children(save)
             // The free part moves the window where no title bar does (SPEC-0061 v21).
             .child(crate::window_buttons::drag_area(div().flex_1(), window, cx))
             // The other people in the project room, before the run widget (`SPEC-0323` v5
             // behaviour 31).
             .children(self.share_button(cx))
             .children(self.room_avatars(cx))
-            .child(self.run_widget(cx))
+            .child(self.run_widget(words, cx));
+        self.bar_area(Area::Header, bar, window, cx)
     }
 
-    /// The run widget at the right of the toolbar (SPEC-0087 behaviour 1).
-    pub(super) fn run_widget(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Save after the branch, while names are on (SPEC-0061 v28 behaviour 76).
+    fn save_button(
+        &self,
+        word: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let p = Palette::current();
+        let m = &p.metrics.toolbar;
+        let button = div()
+            .id("save-button")
+            .map(crate::welcome_view::stop)
+            .relative()
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(m.button))
+            .rounded(px(m.radius))
+            .hover(|s| s.bg(c(p.toolbar_hover)))
+            .children(crate::title_bar::control())
+            .tip(declared!(MAIN_TOOLBAR, "save-button"))
+            .child(crate::icon_images::icon_sized(
+                "ferris-idea/save@20x20",
+                m.icon,
+            ));
+        with_word(button, word, true)
+            .semantics(header_button_says(
+                "save-button",
+                ferris_idea_i18n::t!("names-save"),
+                "SaveAll",
+                true,
+            ))
+            .on_click(cx.listener(|this, _, window, cx| this.menu_action("SaveAll", window, cx)))
+    }
+
+    /// The run widget at the right of the toolbar (SPEC-0087 behaviour 1), with the words that fit
+    /// (SPEC-0061 v28 behaviour 76).
+    pub(super) fn run_widget(
+        &self,
+        words: HeaderWords,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        // What the buttons start: the chosen configuration, else the current file.
+        let [run, debug] = if self.run_selected.is_none() {
+            ["RunClass", "DebugClass"]
+        } else {
+            ["Run", "Debug"]
+        };
         let p = Palette::current();
         let running = self.run_view.as_ref().is_some_and(|v| v.read(cx).running());
         let label = self
@@ -450,6 +547,7 @@ impl WorkbenchView {
         let button = move |id: &'static str| {
             div()
                 .id(id)
+                .map(crate::welcome_view::stop)
                 .flex()
                 .items_center()
                 .justify_center()
@@ -496,68 +594,98 @@ impl WorkbenchView {
                     })),
             )
             .child(
-                run_button("run-button")
-                    // Names the configuration it runs (`SPEC-0294` behaviour 2).
-                    .tip_with("run-button", move || {
-                        let control = declared!(MAIN_TOOLBAR, "run-button");
-                        let mut tip = ferris_idea_ui::tooltip::Tip::of(
-                            control,
-                            &crate::keymaps::current(),
-                            crate::tips::macos(),
-                        );
-                        if let Some(name) = &config {
-                            tip.title = format!("Run '{name}'");
-                        } else if !can_run {
-                            tip.title = NOTHING_TO_RUN.into();
-                        }
-                        tip
-                    })
-                    .child(run_icon("run/run"))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        if !this.run_buttons_enabled(cx) {
-                            return;
-                        }
-                        if this.run_selected.is_none() {
-                            this.menu_action("RunClass", window, cx)
-                        } else {
-                            this.run_selected(window, cx)
-                        }
-                    })),
+                with_word(
+                    run_button("run-button").child(run_icon("run/run")),
+                    words.run,
+                    can_run,
+                )
+                // Names the configuration it runs (`SPEC-0294` behaviour 2).
+                .tip_with("run-button", move || {
+                    let control = declared!(MAIN_TOOLBAR, "run-button");
+                    let mut tip = ferris_idea_ui::tooltip::Tip::of(
+                        control,
+                        &crate::keymaps::current(),
+                        crate::tips::macos(),
+                    );
+                    if let Some(name) = &config {
+                        tip.title = format!("Run '{name}'");
+                    } else if !can_run {
+                        tip.title = NOTHING_TO_RUN.into();
+                    }
+                    tip
+                })
+                .relative()
+                .semantics(header_button_says(
+                    "run-button",
+                    ferris_idea_i18n::t!("names-run"),
+                    run,
+                    can_run,
+                ))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    if !this.run_buttons_enabled(cx) {
+                        return;
+                    }
+                    if this.run_selected.is_none() {
+                        this.menu_action("RunClass", window, cx)
+                    } else {
+                        this.run_selected(window, cx)
+                    }
+                })),
             )
             .child(
-                run_button("debug-button")
-                    .tip_with("debug-button", move || {
-                        let control = declared!(MAIN_TOOLBAR, "debug-button");
-                        let mut tip = ferris_idea_ui::tooltip::Tip::of(
-                            control,
-                            &crate::keymaps::current(),
-                            crate::tips::macos(),
-                        );
-                        if let Some(name) = &debug_config {
-                            tip.title = format!("Debug '{name}'");
-                        } else if !can_run {
-                            tip.title = NOTHING_TO_RUN.into();
-                        }
-                        tip
-                    })
-                    .child(run_icon("run/debug"))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        if !this.run_buttons_enabled(cx) {
-                            return;
-                        }
-                        if this.run_selected.is_none() {
-                            this.menu_action("DebugClass", window, cx)
-                        } else {
-                            this.debug_selected(window, cx)
-                        }
-                    })),
+                with_word(
+                    run_button("debug-button").child(run_icon("run/debug")),
+                    words.debug,
+                    can_run,
+                )
+                .tip_with("debug-button", move || {
+                    let control = declared!(MAIN_TOOLBAR, "debug-button");
+                    let mut tip = ferris_idea_ui::tooltip::Tip::of(
+                        control,
+                        &crate::keymaps::current(),
+                        crate::tips::macos(),
+                    );
+                    if let Some(name) = &debug_config {
+                        tip.title = format!("Debug '{name}'");
+                    } else if !can_run {
+                        tip.title = NOTHING_TO_RUN.into();
+                    }
+                    tip
+                })
+                .relative()
+                .semantics(header_button_says(
+                    "debug-button",
+                    ferris_idea_i18n::t!("names-debug"),
+                    debug,
+                    can_run,
+                ))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    if !this.run_buttons_enabled(cx) {
+                        return;
+                    }
+                    if this.run_selected.is_none() {
+                        this.menu_action("DebugClass", window, cx)
+                    } else {
+                        this.debug_selected(window, cx)
+                    }
+                })),
             )
             .when(running, |d| {
                 d.child(
-                    button("stop-button")
-                        .tip(declared!(MAIN_TOOLBAR, "stop-button"))
-                        .child(toolbar_icon("run/stop"))
-                        .on_click(cx.listener(|this, _, _, cx| this.stop_run(cx))),
+                    with_word(
+                        button("stop-button").child(toolbar_icon("run/stop")),
+                        words.stop,
+                        true,
+                    )
+                    .tip(declared!(MAIN_TOOLBAR, "stop-button"))
+                    .relative()
+                    .semantics(header_button_says(
+                        "stop-button",
+                        ferris_idea_i18n::t!("names-stop"),
+                        "Stop",
+                        true,
+                    ))
+                    .on_click(cx.listener(|this, _, _, cx| this.stop_run(cx))),
                 )
             })
             .child(self.run_more_button(cx))
@@ -667,6 +795,7 @@ impl WorkbenchView {
             .child(
                 div()
                     .id("settings-button")
+                    .map(crate::welcome_view::stop)
                     .flex()
                     .items_center()
                     .justify_center()
@@ -731,6 +860,7 @@ impl WorkbenchView {
             .child(
                 div()
                     .id("run-more")
+                    .map(crate::welcome_view::stop)
                     .flex()
                     .items_center()
                     .justify_center()
@@ -780,37 +910,37 @@ impl WorkbenchView {
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let p = Palette::current();
-        // Windows off the sidebar have a button while they are shown (SPEC-0061 v10
-        // behaviour 52).
-        let groups = self
-            .tool_layout
-            .stripe_with(stripe, &self.shown_tool_windows());
-        let mut buttons = |group: Vec<ToolWindow>| {
+        // What fits the height, with names or without (SPEC-0061 v28 behaviour 75).
+        let fits = self.side_bar(stripe, window, cx);
+        let mut buttons = |group: Vec<(ToolWindow, Option<Label>)>| {
             group
                 .into_iter()
-                .filter(|w| self.tool_window_exists(*w))
-                .map(|w| {
+                .map(|(w, label)| {
                     let focused = self.tool_window_focused(w, window, cx);
-                    self.stripe_button(w, stripe, focused, cx)
+                    self.stripe_button(w, stripe, focused, label, cx)
                 })
                 .collect::<Vec<_>>()
         };
-        let top = buttons(groups.top);
-        let split = buttons(groups.split);
-        let foot = buttons(groups.foot);
+        let top = buttons(fits.top);
+        let split = buttons(fits.split);
+        let foot = buttons(fits.foot);
         // A line between the two halves (SPEC-0061 v7 behaviour 38).
         let line = (!split.is_empty()).then(|| {
             div()
                 .flex_none()
                 .w_full()
-                .h(px(9.))
+                .h(px(HALVES_LINE))
                 .flex()
                 .items_center()
                 .justify_center()
                 .child(div().w(px(16.)).h(px(1.)).bg(c(p.popup_border)))
         });
-        div()
-            .w(px(stripe_width()))
+        let area = match stripe {
+            Side::Right => Area::RightBar,
+            _ => Area::LeftBar,
+        };
+        let bar = div()
+            .w(px(stripe_width(cx)))
             .flex_none()
             .relative()
             .child(self.measure("stripe"))
@@ -819,36 +949,53 @@ impl WorkbenchView {
             .children(top)
             .children(line)
             .children(split)
-            .when(stripe != Side::Right, |d| d.child(self.more_button(cx)))
+            .when(fits.more, |d| d.child(self.more_button(stripe, window, cx)))
             .child(div().flex_1())
-            .children(foot)
+            .children(foot);
+        self.bar_area(area, bar, window, cx)
     }
 
     /// The More tool windows button ("…") with its popup: every existing tool window by title
     /// with its icon and shortcut, the shown ones ticked, removed ones marked (SPEC-0061 v7
-    /// behaviour 41).
-    pub(super) fn more_button(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+    /// behaviour 41). The right stripe has it only while not all its buttons fit (v28 behaviour 75).
+    pub(super) fn more_button(
+        &self,
+        stripe: Side,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
         let p = Palette::current();
         let s = &p.metrics.stripe;
-        let [hx, hy, hw, hh] = s.highlight(true);
-        let menu = self.more_menu.then(|| {
+        let left = stripe != Side::Right;
+        let label = Self::more_label(window, cx);
+        let [width, height, hx, hy, hw, hh] = button_frame(s, left, label.as_ref());
+        let open = self.more_menu.filter(|(at, _)| *at == stripe);
+        let (id, tip) = if left {
+            ("stripe-more", "tool-window-more")
+        } else {
+            ("stripe-more-right", "tool-window-more-right")
+        };
+        let highest = f32::from(window.viewport_size().height) - 16.;
+        let menu = open.map(|(_, at)| {
             let keymap = crate::keymaps::current();
             let items: Vec<gpui::AnyElement> = self
                 .more_tool_windows_listed()
                 .into_iter()
-                .map(|w| {
+                .enumerate()
+                .map(|(i, w)| {
                     let shown = self.tool_window_shown(w);
                     let removed = self.tool_layout.removed(w);
                     crate::metrics::menu_item(
                         gpui::SharedString::from(format!("more-tool-window-{}", w.id())),
-                        false,
+                        at == Some(i),
                     )
                     .relative()
                     .semantics(
                         crate::semantics::Semantics::new(crate::semantics::Role::MenuItem)
-                            .name(w.title())
+                            .name(window_name(w))
                             .test_id(format!("more-tool-window-{}", w.id()))
                             .checked(shown)
+                            .selected(at == Some(i))
                             .action(crate::semantics::AxAction::Click)
                             .effects(&ferris_idea_uidriver::command::tool_window_effects(w.id())),
                     )
@@ -871,7 +1018,7 @@ impl WorkbenchView {
                             .items_center()
                             .child(crate::icon_images::icon(w.icon())),
                     )
-                    .child(div().flex_none().child(w.title()))
+                    .child(div().flex_none().child(window_name(w)))
                     .when(removed, |d| {
                         d.child(
                             div()
@@ -897,18 +1044,27 @@ impl WorkbenchView {
                 .collect();
             gpui::deferred(
                 gpui::anchored()
-                    .anchor(gpui::Anchor::TopLeft)
-                    .offset(gpui::point(px(s.width() - 4.), px(0.)))
+                    .anchor(if left {
+                        gpui::Anchor::TopLeft
+                    } else {
+                        gpui::Anchor::TopRight
+                    })
+                    .offset(gpui::point(px(if left { width - 4. } else { -4. }), px(0.)))
                     .snap_to_window()
                     .child(
                         crate::metrics::menu_frame()
+                            .id("more-tool-windows")
                             .occlude()
                             .min_w(px(240.))
+                            // A low window scrolls the list.
+                            .max_h(px(highest))
+                            .overflow_y_scroll()
+                            .track_scroll(&self.more_scroll)
                             .bg(c(p.popup))
                             .flex()
                             .flex_col()
                             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                                this.more_menu = false;
+                                this.more_menu = None;
                                 cx.notify();
                             }))
                             .children(items),
@@ -918,32 +1074,46 @@ impl WorkbenchView {
         div()
             .relative()
             .flex_none()
-            .w(px(s.button[0]))
-            .h(px(s.button[1]))
+            .w(px(width))
+            .h(px(height))
             .child(
                 div()
-                    .id("stripe-more")
+                    .id(id)
+                    .map(crate::welcome_view::stop)
                     .absolute()
                     .left(px(hx))
                     .top(px(hy))
                     .w(px(hw))
                     .h(px(hh))
                     .rounded(px(s.radius))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .when(!self.more_menu, |d| {
-                        d.tip(declared!(TOOL_WINDOW_HEADER, "tool-window-more"))
+                    .map(|d| button_column(d, label.is_some()))
+                    .when(open.is_none(), |d| {
+                        d.tip_with(tip, || {
+                            ferris_idea_ui::tooltip::Tip::of(
+                                declared!(TOOL_WINDOW_HEADER, "tool-window-more"),
+                                &crate::keymaps::current(),
+                                crate::tips::macos(),
+                            )
+                        })
                     })
-                    .when(self.more_menu, |d| d.bg(c(p.stripe_shown)))
+                    .when(open.is_some(), |d| d.bg(c(p.stripe_shown)))
                     .hover(|st| st.bg(c(p.toolbar_hover)))
                     .child(crate::icon_images::icon_sized(
                         "ferris-idea/moreHorizontal",
                         s.icon,
                     ))
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .children(label.map(|l| label_lines(&l, false, open.is_some())))
+                    .semantics(
+                        Semantics::new(Role::Button)
+                            .name(ferris_idea_i18n::t!("names-more"))
+                            .test_id(id)
+                            .expanded(open.is_some())
+                            .action(AxAction::Click)
+                            .effects(&[Effect::None]),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
-                        this.toggle_more_tool_windows(cx);
+                        this.toggle_more_at(stripe, cx);
                     })),
             )
             .children(menu)
@@ -957,6 +1127,7 @@ impl WorkbenchView {
         w: ToolWindow,
         stripe: Side,
         focused: bool,
+        label: Option<Label>,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let p = Palette::current();
@@ -965,15 +1136,16 @@ impl WorkbenchView {
         // (SPEC-0061 v6 behaviour 27, OBS-0020).
         let active = shown && focused;
         let s = &p.metrics.stripe;
+        // The highlight inside the button, towards the editor (SPEC-0061 v4 behaviour 12).
+        let left = stripe != Side::Right;
+        let [width, height, hx, hy, hw, hh] = button_frame(s, left, label.as_ref());
         let menu = (self.stripe_menu == Some(w)).then(|| {
             let (corner, dx) = match stripe {
                 Side::Right => (gpui::Anchor::TopRight, -4.),
-                _ => (gpui::Anchor::TopLeft, s.width() - 4.),
+                _ => (gpui::Anchor::TopLeft, width - 4.),
             };
             self.tool_window_menu(w, "stripe", corner, gpui::point(px(dx), px(0.)), cx)
         });
-        // The highlight inside the button, towards the editor (SPEC-0061 v4 behaviour 12).
-        let [hx, hy, hw, hh] = s.highlight(stripe != Side::Right);
         // A number of sessions that need the person, also in the tooltip (SPEC-0363
         // behaviour 16).
         let badge = self.stripe_badge(w, cx);
@@ -981,11 +1153,12 @@ impl WorkbenchView {
         div()
             .relative()
             .flex_none()
-            .w(px(s.button[0]))
-            .h(px(s.button[1]))
+            .w(px(width))
+            .h(px(height))
             .child(
                 div()
                     .id(gpui::SharedString::from(format!("stripe-{}", w.id())))
+                    .map(crate::welcome_view::stop)
                     .absolute()
                     .left(px(hx))
                     .top(px(hy))
@@ -996,6 +1169,7 @@ impl WorkbenchView {
                             &crate::keymaps::current(),
                             crate::tips::macos(),
                         );
+                        tip.title = window_name(w);
                         if let Some(says) = &says {
                             tip.title = says.clone();
                         }
@@ -1004,22 +1178,29 @@ impl WorkbenchView {
                     .w(px(hw))
                     .h(px(hh))
                     .rounded(px(s.radius))
-                    .flex()
-                    .items_center()
-                    .justify_center()
+                    .map(|d| button_column(d, label.is_some()))
                     .when(active, |d| d.bg(c(p.stripe_selected)))
                     .when(shown && !active, |d| d.bg(c(p.stripe_shown)))
                     .when(!shown, |d| d.hover(|s| s.bg(c(p.toolbar_hover))))
-                    // On the selected background the contrasting variant (D4); 20 px icons.
+                    // On the selected background in the colour of the name (v29); 20 px icons.
                     .child(if active {
-                        crate::icon_images::icon_on_sized(
-                            w.stripe_icon(),
-                            p.stripe_selected,
-                            s.icon,
-                        )
+                        let rgb = crate::button_names::name_rgb(p, true, true);
+                        crate::icon_images::icon_in_colour(w.stripe_icon(), rgb, s.icon)
                     } else {
                         crate::icon_images::icon_sized(w.stripe_icon(), s.icon)
                     })
+                    .children(label.map(|l| label_lines(&l, active, shown)))
+                    // Said once: the lines under the icon are this name and this key. A switch, on while
+                    // the window is shown: "Commit" as a button is the one inside that window.
+                    .semantics(
+                        Semantics::new(Role::Switch)
+                            .name(window_name(w))
+                            .test_id(format!("stripe-{}", w.id()))
+                            .keyboard_shortcut(crate::keymaps::label(w.action()))
+                            .checked(shown)
+                            .action(AxAction::Click)
+                            .effects(&ferris_idea_uidriver::command::tool_window_effects(w.id())),
+                    )
                     .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
                         // ⌥-click: in the other half of the side (SPEC-0061 v10 behaviour 50).
                         if e.modifiers().alt {

@@ -107,7 +107,7 @@ impl WorkbenchView {
     pub(super) fn toolbar_menu_open(&self) -> bool {
         self.stripe_menu.is_some()
             || self.header_menu.is_some()
-            || self.more_menu
+            || self.more_menu.is_some()
             || self.view_menu
             || self.run_more_menu
             || self.settings_menu

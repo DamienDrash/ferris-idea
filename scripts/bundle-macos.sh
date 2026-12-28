@@ -11,6 +11,8 @@
 #   bundle-macos.sh --debug       bundle the debug binary instead (quick check in ci-local.sh)
 #   bundle-macos.sh --no-build    bundle the binary that is already built
 #   bundle-macos.sh --out DIR     put FerrisIDEA.app into DIR (default: <target>/bundle/macos)
+#   bundle-macos.sh --target T    build for T, x86_64-apple-darwin (Intel) or aarch64-apple-darwin, like
+#                                 CARGO_BUILD_TARGET=T; the default folder is <target>/T/bundle/macos
 #
 #   FERRIS_IDEA_SIGN_IDENTITY=<name or SHA-1 of a signing identity in the keychain>
 #   FERRIS_IDEA_TEST_SIGN_IDENTITY=<name or SHA-1>, or "-" for ad hoc; read only without
@@ -27,6 +29,7 @@ for former in $(env | sed -n 's/^IDECRAFT_\([A-Za-z0-9_]*\)=.*/\1/p'); do # rebr
 done
 export FERRIS_IDEA_NO_TAKEOVER=1 # the programs this script starts never move the user's settings folder (SPEC-0356)
 cd "$(dirname "$0")/.."
+. scripts/macos-target.sh
 
 profile=release
 build=1
@@ -37,26 +40,35 @@ while [ $# -gt 0 ]; do
     --debug) profile=debug ;;
     --no-build) build=0 ;;
     --out) out="$2"; shift ;;
-    *) echo "usage: $0 [--debug] [--no-build] [--out DIR]" >&2; exit 2 ;;
+    --target) export CARGO_BUILD_TARGET="$2"; shift ;;
+    *) echo "usage: $0 [--debug] [--no-build] [--out DIR] [--target TRIPLE]" >&2; exit 2 ;;
   esac
   shift
 done
 [ "$(uname -s)" = Darwin ] || { echo "error: app bundles are built on macOS" >&2; exit 1; }
-out="${out:-$target/bundle/macos}"
 
 fail() { echo "error: $*" >&2; exit 1; }
+
+# An explicit target has a folder of its own, also with --no-build; the native build keeps its own.
+macos_target || exit 1
+target="$target${CARGO_BUILD_TARGET:+/$CARGO_BUILD_TARGET}"
+out="${out:-$target/bundle/macos}"
 
 if [ "$build" = 1 ]; then
   if [ "$profile" = release ]; then cargo build -q --release -p ferris-idea; else cargo build -q -p ferris-idea; fi
 fi
 binary="$target/$profile/ferris-idea"
 [ -x "$binary" ] || fail "no binary at $binary (build it or leave out --no-build)"
+arch=$(lipo -archs "$binary") || fail "cannot read the architecture of $binary"
+[ "$arch" = "$expected_arch" ] || fail "$binary is built for $arch, not for $expected_arch"
 
 # Version of the ferris-idea package in Cargo (behaviour 3).
 version=$(cargo pkgid -p ferris-idea | sed 's/.*[#@]//')
 case "$version" in [0-9]*.[0-9]*.[0-9]*) ;; *) fail "cannot read the version from Cargo: $version" ;; esac
 # The oldest macOS the binary was linked for, read from its load commands.
-min_os=$(otool -l "$binary" | awk '/LC_BUILD_VERSION/{b=1} b && $1=="minos"{print $2; exit}')
+# Below macOS 10.14 the linker writes LC_VERSION_MIN_MACOSX instead of LC_BUILD_VERSION.
+min_os=$(otool -l "$binary" | awk '$1 == "cmd" { cmd = $2 }
+  (cmd == "LC_BUILD_VERSION" && $1 == "minos") || (cmd == "LC_VERSION_MIN_MACOSX" && $1 == "version") { print $2; exit }')
 [ -n "$min_os" ] || fail "cannot read the minimum macOS version of $binary"
 
 app="$out/FerrisIDEA.app"
@@ -242,6 +254,11 @@ types=$(plutil -extract UTExportedTypeDeclarations raw "$app/Contents/Info.plist
 [ "$types" = "$(printf '%s\n' "$kinds" | grep -c .)" ] || fail "Info.plist declares $types exported types, the script lists $(printf '%s\n' "$kinds" | grep -c .)"
 plutil -extract CFBundleDocumentTypes.2.LSItemContentTypes.0 raw "$app/Contents/Info.plist" | grep -qx dev.ferrisidea.run || fail "the run configuration document type is missing"
 plist_version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
-said=$("$app/Contents/MacOS/ferris-idea" --version)
-[ "${said%% (*}" = "ferris-idea $plist_version" ] || fail "the bundle's binary says '$said', the plist '$plist_version'"
-printf 'built %s: version %s, macOS %s or later, %s; checks passed\n' "$app" "$version" "$min_os" "$signed"
+started="checks passed"
+if cannot_start "$arch" "$app/Contents/MacOS/ferris-idea"; then
+  started="the other checks passed; NOT STARTED: this Mac cannot run $arch programs"
+else
+  said=$("$app/Contents/MacOS/ferris-idea" --version)
+  [ "${said%% (*}" = "ferris-idea $plist_version" ] || fail "the bundle's binary says '$said', the plist '$plist_version'"
+fi
+printf 'built %s: version %s, macOS %s or later, %s; %s\n' "$app" "$version" "$min_os" "$signed" "$started"

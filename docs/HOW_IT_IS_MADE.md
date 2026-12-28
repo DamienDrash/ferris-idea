@@ -92,7 +92,7 @@ which the repository records as reached on 2026-11-16, with named limits
 
 ### Timeline
 
-43 versions from 2026-10-30 to 2026-12-26; v0.1.0 to v0.7.0 were cut retroactively on 2026-11-06.
+44 versions from 2026-10-30 to 2026-12-28; v0.1.0 to v0.7.0 were cut retroactively on 2026-11-06.
 
 | Date | Version | What happened |
 |---|---|---|
@@ -123,6 +123,7 @@ which the repository records as reached on 2026-11-16, with named limits
 | 2026-12-23 | v1.15.2 | A revoked device stays revoked when several windows or servers change the device list at once |
 | 2026-12-24 | v1.15.3 | A guest's role in a project room holds on a paired device; settings keep what was changed elsewhere, among it the protection of a branch |
 | 2026-12-26 | v1.16.0 | An unsigned Windows preview, the Android app and the unsigned iPhone app as downloads; an agent that operates the window stays within its rights; the Edit menu no longer reaches the file behind a dialog |
+| 2026-12-28 | v1.17.0 | Saving, branch switches and resets ask before they write over text that is not saved; names on the buttons and a key from area to area; deleted files of a folder come back; commands readable at a terminal |
 
 Sources: [CHANGELOG.md](../CHANGELOG.md), `scripts/parity.sh`. The score is the project's own
 weighted measure at each date.
@@ -171,9 +172,9 @@ comparison. Ferris IDEA is not a substitute for the reference.
 
 | | |
 |---|---|
-| Version and stage | v1.16.0, `stable` (the 1.0 stage, since v1.0.0) |
-| Age | first commit 2026-10-30; 43 versions up to 2026-12-26 |
-| Size | 40 crates, about 1,096,000 lines of Rust in 2,092 files |
+| Version and stage | v1.17.0, `stable` (the 1.0 stage, since v1.0.0) |
+| Age | first commit 2026-10-30; 44 versions up to 2026-12-28 |
+| Size | 40 crates, about 1,114,000 lines of Rust in 2,151 files |
 | For agents | 507 MCP tools, 21 workspace rights, 4 permissions per database connection |
 | Tests | 3,703 passed and 32 skipped in the Linux run of the workspace on 2026-11-15, including tests that return early without their external tool |
 | Feature rows compared side by side | 53 of 57; the other 4 usable in the window or over MCP |
@@ -182,7 +183,7 @@ comparison. Ferris IDEA is not a substitute for the reference.
 
 ### How each number was measured
 
-Measured on v1.16.0 (tag `v1.16.0`), 2026-12-27, unless a date is given.
+Measured on v1.17.0 (tag `v1.17.0`), 2026-12-28, unless a date is given.
 
 - Version and stage: `Cargo.toml`, `crates/core/src/release.rs`.
 - Age and versions: `git log --reverse`, `git tag`, the headings of CHANGELOG.md.

@@ -2,7 +2,7 @@
 //! behaviours 13 and 16): copying, the Git operations behind the entries, Edit Commit Message
 //! through the interactive rebase dialog, checking out and fetching from the branches pane.
 
-use ferris_idea_vcs::{CommitAction, Repo, ResetMode};
+use ferris_idea_vcs::{Act, CommitAction, Repo, ResetMode, SwitchTo};
 use gpui::{Context, Window};
 
 use super::WorkbenchView;
@@ -26,6 +26,10 @@ impl WorkbenchView {
         }
         let root = self.root.clone();
         let repo = || Repo::discover(&root);
+        let here = |act: Act| SwitchTo::Here {
+            act,
+            rev: commit.clone(),
+        };
         match action {
             CommitAction::CopyRevision => {
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(commit.clone()));
@@ -50,31 +54,18 @@ impl WorkbenchView {
                 },
                 Err(e) => self.status = Some(format!("Show Diff failed: {e}")),
             },
-            CommitAction::CherryPick => {
-                let label = format!("Cherry-pick {short}");
-                self.git_operation(label, move |r| r.cherry_pick(&commit), cx);
-            }
-            CommitAction::Checkout => {
-                let label = format!("Checkout {short}");
-                self.git_operation(label, move |r| r.checkout_revision(&commit), cx);
-            }
+            CommitAction::CherryPick => self.switch_to(here(Act::CherryPick), window, cx),
+            CommitAction::Checkout => self.switch_to(SwitchTo::Revision(commit), window, cx),
             CommitAction::Reset => {
-                let mode = mode.unwrap_or(ResetMode::Mixed);
-                let label = format!("Reset ({}) to {short}", mode.id());
-                self.git_operation(label, move |r| r.reset_to(&commit, mode), cx);
+                let act = Act::Reset(mode.unwrap_or(ResetMode::Mixed));
+                self.switch_to(here(act), window, cx)
             }
-            CommitAction::Revert => {
-                let label = format!("Revert {short}");
-                self.git_operation(label, move |r| r.revert_commit(&commit), cx);
-            }
+            CommitAction::Revert => self.switch_to(here(Act::Revert), window, cx),
             CommitAction::Undo => {
                 let label = format!("Undo commit {short}");
                 self.git_operation(label, move |r| r.undo_commit(&commit), cx);
             }
-            CommitAction::Drop => {
-                let label = format!("Drop {short}");
-                self.git_operation(label, move |r| r.drop_commit(&commit), cx);
-            }
+            CommitAction::Drop => self.switch_to(here(Act::Drop), window, cx),
             CommitAction::EditMessage => {
                 // The interactive rebase dialog from the commit's parent with this commit set to
                 // reword and its message field open.
@@ -128,30 +119,9 @@ impl WorkbenchView {
     }
 
     /// Checks out a local branch from the Git log's branches pane; local changes in the way lead
-    /// to the smart checkout question (`SPEC-0086` v7 behaviour 16, SPEC-0231).
+    /// to the question of the branch popup (`SPEC-0086` v7 behaviour 16, `SPEC-0231` v3).
     pub fn checkout_from_log(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
-        if self.files_elsewhere() {
-            self.branches_event(&crate::BranchesEvent::Checkout(name, false), window, cx);
-            return;
-        }
-        let done = Repo::discover(&self.root).and_then(|r| r.checkout(&name, false));
-        self.status = Some(match done {
-            Ok(out) => format!("Checked out {}", out.branch),
-            Err(ferris_idea_vcs::GitError::Rejected(m))
-                if m.starts_with("local changes would be overwritten") =>
-            {
-                let files = m.split_once(": ").map(|(_, f)| f).unwrap_or_default();
-                self.ask_smart(name.clone(), false, false, files, window, cx);
-                m
-            }
-            Err(e) => format!("Checkout failed: {e}"),
-        });
-        self.refresh_branch();
-        self.reload_git_log(cx);
-        for editor in self.editors.values() {
-            editor.update(cx, |e, cx| e.check_disk(cx));
-        }
-        cx.notify();
+        self.branches_event(&crate::BranchesEvent::Checkout(name, false), window, cx);
     }
 
     /// Fetches every remote from the Git log's branches pane; the log reads the moved remote

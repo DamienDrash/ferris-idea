@@ -40,7 +40,7 @@ The reference's macOS keymap binds **419** actions.
 | **action present** | **384** | **91.6 %** | 100.0 % |
 
 Chords on which Ferris IDEA's keymap binds an action the reference keymap does not bind there: 8
-(table below). Shortcuts of Ferris IDEA on chords the reference keymap leaves free: 15.
+(table below). Shortcuts of Ferris IDEA on chords the reference keymap leaves free: 22.
 
 | Area | Bound in the reference | same | different shortcut | exists without shortcut | missing | present |
 |---|---:|---:|---:|---:|---:|---:|
@@ -62,7 +62,7 @@ Reference actions Ferris IDEA carries out under another id or with a fixed key.
 | Reference action | Carried out by | Reference shortcuts | Ferris IDEA shortcuts | Result |
 |---|---|---|---|---|
 | `EditorDelete` | `$Delete` | `DELETE` | `DELETE`<br>`BACK_SPACE`<br>`meta BACK_SPACE` | same |
-| `Exit` | Quit of the application menu, fixed key (`menu_bar.rs`) | `meta Q` | `meta Q` | same |
+| `Exit` | same id | `meta Q` | `meta Q` | same |
 | `ToggleFindInSelection` | `ToggleInSelection` (SPEC-0065) | `control alt E` | `control alt E` | same |
 
 ## Deviations of the bundled macOS keymap
@@ -73,15 +73,22 @@ Every shortcut by which the bundled keymap differs from the upstream files
 
 | Action | Change | Shortcut | Decided by | Reason |
 |---|---|---|---|---|
+| `ActivateDatabaseToolWindow` | add | `alt meta 3` | SPEC-0028 | The reference has no key for this window; Ferris IDEA opens it with a digit, as Alt with a digit opens the others. |
+| `ActivateNotificationsToolWindow` | add | `alt meta 1` | SPEC-0028 | The reference has no key for this window; Ferris IDEA opens it with a digit, as Alt with a digit opens the others. |
 | `CallInlineCompletionAction` | add | `alt shift BACK_SLASH` | SPEC-0162 | The reference declares this key with the action itself, not in the keymap files. |
 | `CallInlineCompletionAction` | add | `control alt ENTER` | IMP-0050 | On German and other layouts the backslash is typed with Option and Shift and cannot be part of a shortcut. |
 | `CheckinProject` | add | `meta K` | SPEC-0063 | Commit has its key in the reference from the version control plugin's own declaration, which the keymap files do not hold. |
 | `CodeCompletion` | add | `alt ESCAPE` | IMP-0032 | macOS takes Control+Space to switch the input source on Macs with several keyboard layouts, so completion gets a second key; Control+Space stays. |
 | `ExternalSystem.ProjectRefreshAction` | add | `shift meta I` | SPEC-0100 | Sync of the changed build files has its key in the reference from the Maven and Gradle plugins, not from the keymap files. |
+| `FerrisIDEA.AiChat` | add | `alt meta 2` | SPEC-0028 | The reference has no key for this window; Ferris IDEA opens it with a digit, as Alt with a digit opens the others. |
 | `FerrisIDEA.AiNextNeedsYou` | add | `F2` | SPEC-0363 | The next session that needs you shares the key of Next Highlighted Error; it runs while the AI Chat window has the focus. |
 | `FerrisIDEA.AiPreviousNeedsYou` | add | `shift F2` | SPEC-0363 | The previous session that needs you shares the key of Previous Highlighted Error; it runs while the AI Chat window has the focus. |
 | `FerrisIDEA.AiStop` | add | `meta F2` | SPEC-0363 | Stop of the AI Chat window shares the key of Stop; it runs while that window has the focus. |
 | `FerrisIDEA.Database.ShowDdl` | add | `alt shift meta D` | SPEC-0089 | An action of Ferris IDEA's own: the key of Edit Source already opens the properties in the Database tool window. |
+| `FerrisIDEA.NextArea` | add | `alt F6` | SPEC-0028 | An action of Ferris IDEA's own; F6 alone is Move. |
+| `FerrisIDEA.PressAnswer` | add | `alt meta A` | SPEC-0028 | An action of Ferris IDEA's own: it presses the button of the answer in the status bar. |
+| `FerrisIDEA.PreviousArea` | add | `alt shift F6` | SPEC-0028 | An action of Ferris IDEA's own; F6 alone is Move. |
+| `Git.Branches` | add | `control shift BACK_QUOTE` | SPEC-0028 | The reference declares Control+Shift+` with the action and leaves it without a key on macOS, where the converted key is Previous Window. |
 | `Hotswap` | add | `control alt shift F9` | SPEC-0091 | Reload Changed Classes has no key in the keymap files; Ferris IDEA gives it a free one. |
 | `MaximizeEditorInSplit` | add | `shift meta QUOTE` | SPEC-0059 | Shares the key of Maximize Tool Window; the focused part decides which of the two runs. |
 | `NextInlineCompletionSuggestionAction` | add | `alt CLOSE_BRACKET` | SPEC-0162 | The reference declares this key with the action itself, not in the keymap files. |
@@ -121,8 +128,14 @@ Free in the keymap files; the reference's plugins may still use them.
 |---|---|---|
 | `alt CLOSE_BRACKET` | `NextInlineCompletionSuggestionAction` | SPEC-0162 |
 | `alt ESCAPE` | `CodeCompletion` | IMP-0032 |
+| `alt F6` | `FerrisIDEA.NextArea` | SPEC-0028 |
 | `alt OPEN_BRACKET` | `PrevInlineCompletionSuggestionAction` | SPEC-0162 |
+| `alt meta 1` | `ActivateNotificationsToolWindow` | SPEC-0028 |
+| `alt meta 2` | `FerrisIDEA.AiChat` | SPEC-0028 |
+| `alt meta 3` | `ActivateDatabaseToolWindow` | SPEC-0028 |
+| `alt meta A` | `FerrisIDEA.PressAnswer` | SPEC-0028 |
 | `alt shift BACK_SLASH` | `CallInlineCompletionAction` | SPEC-0162 |
+| `alt shift F6` | `FerrisIDEA.PreviousArea` | SPEC-0028 |
 | `alt shift meta D` | `FerrisIDEA.Database.ShowDdl` | SPEC-0089 |
 | `alt shift meta P` | `ReformatWithPrettierAction` | SPEC-0123 |
 | `control alt COMMA` | `PrevInlineCompletionSuggestionAction` | IMP-0050 |
@@ -130,6 +143,7 @@ Free in the keymap files; the reference's plugins may still use them.
 | `control alt PERIOD` | `NextInlineCompletionSuggestionAction` | IMP-0050 |
 | `control alt shift F10` | `StepOutOfBlock` | SPEC-0091 |
 | `control alt shift F9` | `Hotswap` | SPEC-0091 |
+| `control shift BACK_QUOTE` | `Git.Branches` | SPEC-0028 |
 | `meta K` | `CheckinProject` | SPEC-0063 |
 | `meta T` | `Vcs.UpdateProject` | SPEC-0109 |
 | `shift meta I` | `ExternalSystem.ProjectRefreshAction` | SPEC-0100 |
@@ -396,7 +410,7 @@ column says why it is not planned (15 actions, `NOT_PLANNED` in the script); the
 | `EditorUpWithSelection` | editor | `shift UP` | same id | `shift UP` | same |
 | `EmojiAndSymbols` | other | `control meta SPACE` | same id | `control meta SPACE` | same |
 | `EvaluateExpression` | run/debug | `alt F8` | same id | `alt F8` | same |
-| `Exit` | other | `meta Q` | Quit of the application menu, fixed key (`menu_bar.rs`) | `meta Q` | same |
+| `Exit` | other | `meta Q` | same id | `meta Q` | same |
 | `ExpandAll` | editor | `meta ADD`<br>`meta EQUALS` | same id | `meta ADD`<br>`meta EQUALS` | same |
 | `ExpandAllRegions` | editor | `shift meta ADD`<br>`shift meta EQUALS` | same id | `shift meta ADD`<br>`shift meta EQUALS` | same |
 | `ExpandAllToLevel1` | editor | `alt meta MULTIPLY, 1`<br>`alt meta MULTIPLY, NUMPAD1` | same id | `alt meta MULTIPLY, 1`<br>`alt meta MULTIPLY, NUMPAD1` | same |

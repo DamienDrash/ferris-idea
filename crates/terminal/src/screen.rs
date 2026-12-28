@@ -41,6 +41,12 @@ fn is_zero(n: &u16) -> bool {
     *n == 0
 }
 
+/// Columns `ch` takes on a screen; text drawn for a terminal is measured the same way (`SPEC-0366` v4
+/// behaviour 23).
+pub fn char_width(ch: char) -> usize {
+    unicode_width::UnicodeWidthChar::width(ch).unwrap_or(1)
+}
+
 /// One character cell.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Cell {
@@ -775,7 +781,7 @@ impl Screen {
         } else {
             ch
         };
-        let width = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(1);
+        let width = char_width(ch);
         if width == 0 {
             self.combine(ch);
             return;

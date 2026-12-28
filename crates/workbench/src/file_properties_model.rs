@@ -127,6 +127,7 @@ pub fn encoding_step(
             buttons,
             default: cancel,
             cancel: Some(cancel),
+            keys: Default::default(),
         },
         answers,
     )
@@ -142,6 +143,7 @@ pub fn reload_unsaved_question(name: &str, to: Charset) -> DrawnQuestion {
         buttons: vec!["Reload and Discard Changes".into(), "Cancel".into()],
         default: 1,
         cancel: Some(1),
+        keys: Default::default(),
     }
 }
 
@@ -157,6 +159,7 @@ pub fn lossy_question(name: &str, to: Charset, lost: Unrepresentable) -> DrawnQu
         buttons: vec!["Convert Anyway".into(), "Cancel".into()],
         default: 1,
         cancel: Some(1),
+        keys: Default::default(),
     }
 }
 

@@ -320,20 +320,44 @@ impl TrustSettings {
     }
 }
 
+const SAFE_MODE: &str = "Safe mode: ";
+const RUNS_NONE: &str = " is not trusted, so Ferris IDEA runs none of its code (build scripts, build-tool sync, run configurations, tests, tasks). Trust it with \"Trust Project…\" in the banner, `ferris-idea trust add <folder>`, or the MCP tool trust_project.";
+const READS_ONLY: &str = " is not trusted, so Ferris IDEA only reads its repository: running Git could start programs the repository names (filters, hooks, helpers). Trust it with \"Trust Project…\" in the banner, `ferris-idea trust add <folder>`, or the MCP tool trust_project.";
+/// Why no run configuration of an untrusted project starts.
+pub const NOTHING_RUNS: &str = "Safe mode: this project is not trusted, so nothing in it runs";
+
 /// The message for an action refused in safe mode (behaviour 5).
 pub fn refusal(root: &Path) -> String {
-    format!(
-        "Safe mode: {} is not trusted, so Ferris IDEA runs none of its code (build scripts, build-tool sync, run configurations, tests, tasks). Trust it with \"Trust Project…\" in the banner, `ferris-idea trust add <folder>`, or the MCP tool trust_project.",
-        shown(root)
-    )
+    format!("{SAFE_MODE}{}{RUNS_NONE}", shown(root))
 }
 
 /// The message for a Git action refused in safe mode (behaviour 5b).
 pub fn git_refusal(root: &Path) -> String {
-    format!(
-        "Safe mode: {} is not trusted, so Ferris IDEA only reads its repository: running Git could start programs the repository names (filters, hooks, helpers). Trust it with \"Trust Project…\" in the banner, `ferris-idea trust add <folder>`, or the MCP tool trust_project.",
-        shown(root)
-    )
+    format!("{SAFE_MODE}{}{READS_ONLY}", shown(root))
+}
+
+/// What a message says was refused in safe mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refused {
+    /// Something of the project should have run.
+    Run,
+    /// Git should have changed something.
+    Git,
+}
+
+/// What `text` says was refused, when that is all it says: one of the messages above, at most after
+/// the name of what was refused (`Cannot start app: …`). The window has its own words for it (v10).
+pub fn refused(text: &str) -> Option<Refused> {
+    let what = if text.ends_with(READS_ONLY) {
+        Refused::Git
+    } else if text.ends_with(RUNS_NONE) || text.ends_with(NOTHING_RUNS) {
+        Refused::Run
+    } else {
+        return None;
+    };
+    let lead = &text[..text.rfind(SAFE_MODE)?];
+    let more = lead.contains(['\n', ';']) || lead.contains(". ");
+    (!more).then_some(what)
 }
 
 /// `Err` with [`refusal`] when `root`'s code may not run.
@@ -411,6 +435,11 @@ const MARKERS: &[(&str, &str)] = &[
     (".idea/runConfigurations", "run configurations"),
     (".luarc.json", "Lua language server plugins"),
 ];
+
+/// Every file and folder [`findings`] looks for.
+pub fn marker_files() -> impl Iterator<Item = &'static str> {
+    MARKERS.iter().map(|(file, _)| *file)
+}
 
 /// What in `root` would run code (behaviour 3), in a fixed order.
 pub fn findings(root: &Path) -> Vec<Finding> {

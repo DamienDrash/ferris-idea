@@ -47,6 +47,7 @@ impl WorkbenchView {
                     buttons: vec![action.into(), "Cancel".into()],
                     default: 0,
                     cancel: Some(1),
+                    keys: Default::default(),
                 },
                 DrawnFor::GroupUndo(i, redo),
             ));
@@ -79,6 +80,7 @@ impl WorkbenchView {
                 buttons: vec![action.into(), "Cancel".into()],
                 default: 0,
                 cancel: Some(1),
+                keys: Default::default(),
             },
             DrawnFor::FileUndo(redo),
         ));

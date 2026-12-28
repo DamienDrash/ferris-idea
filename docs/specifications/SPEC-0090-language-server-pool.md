@@ -1,7 +1,8 @@
 # SPEC-0090: Language server pool
 
-- **Version:** 4 · **Date:** 2026-12-22 (v4: a project's servers end when its last window is closed,
-  with every process they started; v3: only read-only requests are asked again, bounded ones
+- **Version:** 5 · **Date:** 2026-12-27 (v5: problems come back when a text is changed and put back
+  before its server heard of it, behaviour 4a; v4: a project's servers end when its last window is
+  closed, with every process they started; v3: only read-only requests are asked again, bounded ones
   too, and a `RequestCancelled` the client did not send counts as well; v2: a request the server
   rejects because the document changed meanwhile is asked again)
 - **Sources:** GEN (IDEs keep their code analysis running for an open project: errors appear while
@@ -36,6 +37,15 @@ only after saving.
    (`didClose`) and shows the diagnostics published for the text the server has; diagnostics that arrive
    while the editor has newer text are skipped, the newer text's diagnostics follow. Opening and saving
    still ask for diagnostics as in SPEC-0070. [GEN]
+   a. **Changed and put back (v5):** the editor drops a problem at once when the text it stands on is
+      replaced (SPEC-0070 behaviour 2). When the editor's text is brought to a server that has exactly
+      this text already, nothing is sent (behaviour 2) and the server has no reason to publish again.
+      Then the problems known for this text count as an update of their own (behaviour 3), so the
+      editor shows them again. This holds only when the server has published or answered since it got
+      this text; otherwise its answer is still to come and brings them. A question that brings the same
+      text (hover, completion) is no such update. Before v5 a word replaced and typed again, or an edit
+      undone, within 300 ms left the editor and the Problems window without the file's problems until
+      the next edit. The same holds on the host of a remote project (SPEC-0318 behaviour 8). [GEN]
 5. **MCP:** `ferris-idea mcp` switches the pool on too, so agents asking several questions about a project
    reuse its servers. [ADR-0008]
 6. **Lifetime:** quitting the IDE or ending the MCP session sends `shutdown` and `exit` to every pooled
@@ -96,6 +106,10 @@ only after saving.
   a script as server and with clangd.
 - **AK-9 (v4)** Window test: two windows on one project; closing one keeps the server, which answers the
   other; closing that one ends it.
+- **AK-10 (v5, behaviour 4a)** With a script as server: the text the server has, brought again by the
+  editor, gives its published and its handed out problems as a new update without a message to the
+  server; nothing is given while the server has not spoken about this text. In a window, a marked word
+  replaced and typed again at once has its problems again, in the editor and in the Problems window.
 
 ## Out of scope
 Incremental `didChange` ranges (whole text is sent; fine for files of normal size), pull diagnostics

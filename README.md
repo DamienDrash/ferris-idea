@@ -103,14 +103,15 @@ servers and debug adapters are not included; Ferris IDEA names the install comma
 
 <a id="whats-new"></a><a id="whats-new-in-15"></a>
 
-## What's New in 1.16
+## What's New in 1.17
 
-Released on 2026-12-26. **Update if you use an earlier version:** it closes security gaps.
+Released on 2026-12-28. **Update if you use an earlier version:** it closes security gaps.
 
-- A first preview for Windows 11, and the Android and iPhone apps as downloads.
-- Share a project of your own computer with a guest, who may view, edit or run.
-- Change MongoDB and Redis values, and write their commands in a console with completion.
-- More of the window works with the mouse alone and with the keyboard alone.
+- Nothing you typed is overwritten without a question: saving over a file another program changed, switching
+  branches, merging and resetting ask first.
+- The side bars and the toolbar say the names of their buttons, and a key takes you from one area of the window to the next.
+- Local History lists the deleted files of a folder and brings them back.
+- Usages, the Git log, test results and rows of a database are readable in a terminal.
 
 In plain words: [What's new](https://damiendrash.github.io/ferris-idea/whats-new/). Every change:
 [CHANGELOG.md](CHANGELOG.md).
@@ -205,7 +206,7 @@ line in a local log. [Grant rights to an agent](https://damiendrash.github.io/fe
 > database included, goes to the provider of its model.
 > [Every known limit](https://damiendrash.github.io/ferris-idea/explanation/security-and-privacy/#known-limits)
 
-Ferris IDEA offers 507 MCP tools. Counted with v1.16.0 on 2026-12-26. A count says nothing about depth:
+Ferris IDEA offers 507 MCP tools. Counted with v1.17.0 on 2026-12-28. A count says nothing about depth:
 [all tools with their rights](https://damiendrash.github.io/ferris-idea/reference/mcp-tools/).
 
 ## Use It, or Not Yet

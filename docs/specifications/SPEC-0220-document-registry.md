@@ -1,6 +1,6 @@
 # SPEC-0220: Document registry for open buffers
 
-- **Version:** 6 · **Date:** 2026-11-16 (v6: the reference's reading of a line range named as a deviation, IMP-0440, OBS-0071; v5: 2026-11-14, v4: 2026-11-14, v3: 2026-11-14, v2: 2026-11-14, v1: 2026-11-03)
+- **Version:** 8 · **Date:** 2026-12-27 (v8: Git tools of the whole working tree name every unsaved file, also of a repository above the workspace; behaviour 9, AK-16); 2026-12-27 (v7: an edit that would be saved over another program's text is refused, behaviour 8); 2026-11-16 (v6: the reference's reading of a line range named as a deviation, IMP-0440, OBS-0071; v5: 2026-11-14, v4: 2026-11-14, v3: 2026-11-14, v2: 2026-11-14, v1: 2026-11-03)
 - **Sources:** GEN (an IDE that serves agents shows them the text the user sees, saved or not, and lets
   their edits land in that text), readiness decision A2 (`docs/architecture/READINESS.md`, taken
   2026-11-02: a headless document registry before the HTTP transport), ADR-0008 ("write tools edit
@@ -65,7 +65,8 @@ an older version on disk.
    (as `read_file` does, behaviour 6), so its result contains the user's unsaved edits. The window
    refuses an edit whose revision is no longer the file's (the user typed in between), and one for a
    read-only editor (SPEC-0336 behaviour 18); the tool then fails with a message that says so and
-   nothing changed. [GEN]
+   nothing changed. (v7) It also refuses an edit it would save while the file holds another program's
+   text (SPEC-0026 behaviour 10), in a window and in a document store. [GEN]
 9. **Refusal where the edit cannot go through the buffer yet.** A tool whose change is computed from the
    disk — Git operations of the working tree as a whole, deleting and renaming files (behaviour 22,
    and the moved file of a move, behaviour 16), exports into a workspace file, encoding changes
@@ -73,7 +74,9 @@ an older version on disk.
    it changes is open with unsaved changes; the message names the file and says to save it first.
    Tools that change the working tree as a whole (switch, merge, pull, rebase, cherry-pick, stash,
    branch actions and the commit menu's actions of the Git log) refuse while any open file of the
-   workspace has unsaved changes (moving a file with reference updates no longer does, v4). A
+   workspace has unsaved changes (moving a file with reference updates no longer does, v4). v8: they name
+   every such file, and count the whole repository when it lies above the workspace (such a file is named
+   `…/<file>`). They never ask: the caller saves, or leaves it. A
    file changed by such a tool that is open without unsaved changes goes through behaviour 7 when the
    tool writes one file's text, and is otherwise written to disk, which the editor takes as one undo
    step (SPEC-0058 behaviour 10). [GEN]
@@ -271,6 +274,8 @@ an older version on disk.
   connection renames a column in an open `.sql` file with unsaved typing that adds a further
   reference: both references are renamed in the buffer, the disk is unchanged, one undo gives back
   the typed text.
+- **AK-16 (v8)** Protocol: with two unsaved files, merge (also `smart`), rebase, cherry-pick, revert, reset, pull
+  and the switch tools are refused with both files named; history, stash, disk and buffers stay.
 - **AK-15 (v5)** Ratchet: the *refuses unsaved* list holds 13 tools, `delete_file` and `rename_file`
   among them, and the tools of behaviours 17–19 are on the *through the buffer* list.
 

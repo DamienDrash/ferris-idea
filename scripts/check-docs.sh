@@ -1,8 +1,11 @@
 #!/bin/sh
 # Checks public documentation: relative links resolve, banned claims are absent,
 # the README keeps its independence notice. Usage: scripts/check-docs.sh
+# Its parts do not depend on each other, so they run at the same time; what they print appears in
+# their order here, and one failed part fails the whole check.
 set -eu
 cd "$(dirname "$0")/.."
+links_and_claims() {
 python3 -I - <<'PY'
 import pathlib, re, sys
 root = pathlib.Path('.')
@@ -87,44 +90,66 @@ for e in errors:
 print(f'checked {len(files)} files, {len(errors)} problem(s)')
 sys.exit(1 if errors else 0)
 PY
+}
+changelog() {
 # Changelog fragments keep the format of CONTENT_STYLE_GUIDE.md §7, and the script that merges
 # them into CHANGELOG.md passes its own tests.
 scripts/changelog.sh check
 scripts/changelog.sh selftest >/dev/null || { scripts/changelog.sh selftest; exit 1; }
+}
+traceability() {
 # Traceability fragments are rows of TRACEABILITY.md, each key once (ADR-0035 decision 5); the
 # scripts of the fragments and of the number reservations pass their own tests.
 scripts/traceability.sh check
 scripts/traceability.sh selftest >/dev/null || { scripts/traceability.sh selftest; exit 1; }
+}
+roadmap() {
 # Roadmap fragments name known items, each once per fragment (AGENTS.md rules 4 and 13); their
 # script passes its own tests.
 scripts/roadmap.sh check
 scripts/roadmap.sh selftest >/dev/null || { scripts/roadmap.sh selftest; exit 1; }
+}
+spec_number() {
 scripts/spec-number.sh selftest >/dev/null || { scripts/spec-number.sh selftest; exit 1; }
+}
+translations() {
 # Translations follow their English source (docs/TRANSLATIONS.md): a translation whose source changed
 # since it was translated is a WARNING line, never a failure, so English changes are not blocked.
 python3 -I scripts/check-translations.py selftest >/dev/null 2>&1 || { python3 -I scripts/check-translations.py selftest; exit 1; }
 python3 -I scripts/check-translations.py check
+}
+locales() {
 # The window's message files (SPEC-0369 behaviour 19): ids the code asks for exist in English, English
 # ids are used, translations name no unknown id and no unknown variable.
 python3 -I scripts/check-locales.py selftest >/dev/null 2>&1 || { python3 -I scripts/check-locales.py selftest; exit 1; }
 python3 -I scripts/check-locales.py check
+}
+version() {
 # The version and the tool counts that server.json, the README, llms-install.md and the MCP bundle
 # repeat follow Cargo.toml and the source (AGENTS.md rule 11: `scripts/version.py set` at the cut).
 python3 -I scripts/version.py selftest >/dev/null || { python3 -I scripts/version.py selftest; exit 1; }
 python3 -I scripts/version.py check
+}
+launcher() {
 # The MCP Bundle's launcher answers MCP without an installed IDE instead of exiting before the
 # handshake (registry monitors start it that way); the built bundle passes the conformance checks.
 python3 -I scripts/mcpb/launcher_test.py >/dev/null 2>&1 || { python3 -I scripts/mcpb/launcher_test.py; exit 1; }
+}
+selftests() {
 # The server CI gate's selection of affected crates (scripts/ci-affected.py) on its own examples.
 python3 -I scripts/ci-affected.py selftest >/dev/null || { python3 -I scripts/ci-affected.py selftest; exit 1; }
 # The gate's check of what the page in the browser is built from (scripts/ci-web-try.py) on its own examples.
 python3 -I scripts/ci-web-try.py selftest >/dev/null || { python3 -I scripts/ci-web-try.py selftest; exit 1; }
 # The mobile apps' result file: a failed step fails, a missing mode is never a pass (SPEC-0378).
 python3 -I scripts/mobile-selftest.py selftest >/dev/null || { python3 -I scripts/mobile-selftest.py selftest; exit 1; }
+}
+crates() {
 # The crate diagram in ARCHITECTURE.md matches the workspace.
 scripts/crate-graph.sh --check >/dev/null
 # Every feature-matrix row must be rated in docs/research/PARITY.md.
 scripts/parity.sh >/dev/null
+}
+duplicate_keys() {
 # No key is given twice: a TRACEABILITY row's spec/AK cell, an AK number within one spec, an IMP
 # number (2026-11-16: parallel merges brought duplicate rows back after #922 removed them). A row
 # with its own qualifier, such as "SPEC-0116/AK-1 (v2)", is a key of its own; AK-6a differs from AK-6.
@@ -150,16 +175,45 @@ if [ -n "$dups" ]; then
   echo "$dups" >&2
   exit 1
 fi
+}
+merge_markers() {
 # No tracked file keeps the markers of an unfinished merge (2026-11-16: a spec reached main with them).
 if git grep -n -I -E '^(<<<<<<< |>>>>>>> )' -- . ':!scripts/check-docs.sh' >/dev/null 2>&1; then
   echo "error: conflict markers left in tracked files:" >&2
   git grep -n -I -E '^(<<<<<<< |>>>>>>> )' -- . ':!scripts/check-docs.sh' >&2
   exit 1
 fi
+}
+quarantine() {
 # Every test in quarantine has its reason, owner issue, date and expiry (ADR-0030, decision 11).
 python3 -I scripts/ci-quarantine.py selftest >/dev/null || { python3 -I scripts/ci-quarantine.py selftest; exit 1; }
 python3 -I scripts/ci-quarantine.py check || { echo "error: .config/quarantine.toml has entries without filter, reason, issue, date or expiry (at most 14 days)" >&2; exit 1; }
 # The former list serves the old server CI until the switch-over.
 if [ -e scripts/ci-quarantine.txt ]; then
   python3 -I scripts/ci-quarantine.py check scripts/ci-quarantine.txt || { echo "error: scripts/ci-quarantine.txt has entries without reason, date or owner issue" >&2; exit 1; }
+fi
+}
+
+parts="links_and_claims changelog traceability roadmap spec_number translations
+  locales version launcher selftests crates duplicate_keys merge_markers quarantine"
+out=$(mktemp -d)
+trap 'rm -rf "$out"' EXIT
+trap 'exit 130' INT TERM
+for part in $parts; do
+  # Its own result file: a part that ends without one, however it ends, has failed. Not joined with
+  # `&&`: the shell would then go on after a failed command inside the part.
+  (
+    "$part"
+    : >"$out/$part.ok"
+  ) >"$out/$part.txt" 2>&1 &
+done
+wait
+failed=
+for part in $parts; do
+  cat "$out/$part.txt"
+  [ -e "$out/$part.ok" ] || failed="$failed $part"
+done
+if [ -n "$failed" ]; then
+  echo "error: failed parts of the documentation check:$failed" >&2
+  exit 1
 fi

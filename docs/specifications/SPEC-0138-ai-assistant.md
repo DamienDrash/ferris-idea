@@ -1,6 +1,8 @@
 # SPEC-0138: AI Assistant with an endpoint of the user's choice
 
-- **Version:** 9.1 · **Date:** 2026-12-14 (v9.1: AK-15 for v9 behaviour 1) · 2026-12-13 (v9: "Enable AI Assistant" becomes **Use AI features**
+- **Version:** 10 · **Date:** 2026-12-27 (v10: plain `http` only to this computer, checked in one
+  place before anything is sent and said where the address is entered; behaviour 14, AK-16 to
+  AK-19; found while the documentation was written) · 2026-12-14 (v9.1: AK-15 for v9 behaviour 1) · 2026-12-13 (v9: "Enable AI Assistant" becomes **Use AI features**
   and also gates every agent start, with SPEC-0357 v5.4 and SPEC-0363 v1.6; the page is ordered in
   sections; the not-ready panel replaces the composer; behaviour 1, AK after SPEC-0363 AK-42; AI
   settings redesign after hand test 223, approved by the project owner 2026-12-13, the gate on agents decided
@@ -210,6 +212,37 @@ goes decided by the user alone. Ferris IDEA ships no provider, no account and no
        `settings-ai-key-remove-confirm`, `settings-ai-key-remove-cancel`,
        `settings-ai-key-confirmation`, `settings-ai-unsaved-<label>`). [GEN, SPEC-0108, SPEC-0319]
 
+14. **(v10) Plain `http` only to this computer.** An endpoint is asked over `https`, or over `http`
+    when its host is this computer. This is the rule of SPEC-0350 behaviour 4, now for every
+    endpoint. [STD (RFC 9110 §17, RFC 6750 §5.3), CLAUDE.md rule 12]
+    a. **This computer** is `localhost`, an address in `127.0.0.0/8` or `::1`, read from the
+       address as written. A name that only resolves to a loopback address (`127.1`, a name in the
+       hosts file or in DNS) is not: what it resolves to can change between the check and the
+       request, and whoever answers for the name decides it. `0.0.0.0` is not either.
+    b. **Anything else over `http` is refused before a connection is opened**, with one sentence
+       that names scheme, host and port (never a user name, password or path of the address) and
+       says to use `https`.
+    c. **Without a key too**, also for a server in the private network: the request carries the
+       person's code and questions, and others on that network could read or change them. The way
+       to such a server is `https`, or a tunnel that ends on this computer (`http://localhost:…`).
+       A key that cannot be read from the keychain therefore never turns a refused request into
+       one that is sent.
+    d. **Every way asks the same check:** chat, streamed or not, inline completion in both forms,
+       with its own endpoint too, the model list that also tests the connection in the settings,
+       and the registered providers with their MCP tools (SPEC-0350). One module makes and sends
+       these requests; there is no other. Redirects are never followed (behaviour 2), so neither
+       the key nor the code reaches a second address. Agents use the provider's own program, or
+       the relay of a self-hosted workspace, which reaches the provider only over TLS (SPEC-0386).
+    e. **In the settings** the sentence stands below the Endpoint and the Completion endpoint field
+       while the field holds such an address: while it is typed, before it is applied, and when the
+       page opens with one saved earlier (`settings-ai-refused-<label>`). Applying it saves the
+       text as typed; the note then gives the sentence in place of "Questions go to …", and no
+       model list is asked for.
+    f. **Saved addresses stay as they are.** Nothing is rewritten to `https` and no key is removed;
+       the request is refused until the person changes the address.
+    g. **MCP:** `ai_assistant` returns `endpoint_refused` and `completion_endpoint_refused`: the
+       sentence, or null. `ready` is false while the chat's endpoint is refused.
+
 ## Acceptance criteria
 - **AK-1** Refusals when off, unconfigured or with a bad URL; message with attachment; request
   body; key reference; a chat with a fake endpoint including Bearer key, no header without key,
@@ -278,6 +311,20 @@ goes decided by the user alone. Ferris IDEA ships no provider, no account and no
   Request style is a segmented control; no label says "Enter cycles" or "Enter switches"; ↓ walks
   the rows in the drawn order (`ai_assistant_handtests::ai_page_sections_in_order`) (v9
   behaviour 1).
+- **AK-16** (v10) With a server that would be reached under an address that only resolves to
+  loopback, chat, streamed chat, both forms of inline completion with an endpoint of its own, the
+  model list and a registered provider send nothing, with a key and without, and each names the
+  address and `https`; the same ways reach `http://127.0.0.1` with the key
+  (`crates/ai/tests/it/key_only_over_tls.rs`). Which addresses are refused, and that the sentence
+  repeats no password (unit tests `endpoint_request::tests`).
+- **AK-17** (v10) A redirect (302, 307, 308) is not followed on any of these ways (same file).
+- **AK-18** (v10) A scan of the sources: no other file of the crate sends an HTTP request, and no
+  file elsewhere that reads the key names a header that would carry it (same file).
+- **AK-19** (v10) Window test without a screen: a saved `http` address of another computer is kept
+  and named as refused, an `https` address typed in its place is not, the completion endpoint has
+  the same line, applying gives the sentence as the note
+  (`crates/workbench/tests/it/ai_settings_apply.rs`); `ai_assistant` reports it
+  (`crates/mcp/tests/it/protocol.rs`: `ai_assistant_names_a_refused_endpoint`).
 
 ## Out of scope
 Inline completion, commit messages, several providers at once, rating answers (thumbs: no

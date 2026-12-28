@@ -48,11 +48,11 @@ actions, <kbd>⌥</kbd><kbd>↩</kbd> (<kbd>Alt</kbd><kbd>Enter</kbd>) rebase on
 
 ### Switch with local changes in the way
 
-When a checkout or merge would overwrite local changes, a popup names the files ("Local changes
-would be overwritten: …") and offers **Smart Checkout (stash, check out, unstash)** (or **Smart
-Merge**) and **Cancel**.
+When a checkout would overwrite local changes, or text you have not saved, nothing happens and a question
+names the files. **Cancel** is selected. **Show both versions** compares them, and **Put my changes aside,
+switch, bring them back** does the switch.
 
-Smart Checkout puts your changes, untracked files included, into a real Git stash named "Ferris
+The last answer puts your changes, untracked files included, into a real Git stash named "Ferris
 IDEA smart checkout: main → feature", switches, and applies the stash again. If applying conflicts,
 the conflicts view opens and the stash stays in the list, so nothing is lost.
 
@@ -94,8 +94,8 @@ Stashing single files, applying single files of a stash, and the shelf are not a
 
 ## When it does not work
 
-- **"Local changes would be overwritten"**: choose Smart Checkout, or commit or stash first.
-- **"Safe mode: … is not trusted"**: choose **File › Trust Project…**, if you trust the project.
+- **The question about files in the way**: let Ferris IDEA put your changes aside, or commit or stash first.
+- **"Not done: this project is in safe mode"**: choose **File › Trust Project…**, if you trust the project.
 - **Delete is refused**: the branch is not merged into the current one. Merge it first, or delete
   it with `git branch -D` in the terminal if you are sure.
 - **A new local branch does not show ahead/behind counts**: it has no upstream yet; push it once.

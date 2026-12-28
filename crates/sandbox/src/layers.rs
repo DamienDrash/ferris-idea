@@ -7,8 +7,12 @@
 //! lets a launch through a refusal.
 
 use std::fmt;
+#[cfg(unix)]
+use std::path::Path;
 
 use serde::Serialize;
+
+use crate::LAUNCHER;
 
 /// A protection of behaviour 8a.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -113,6 +117,113 @@ pub struct Refusal {
 impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.reason)
+    }
+}
+
+/// Why the kernel gives an unprivileged process no user namespace (v3.14 behaviour 8d).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoUserNamespaces {
+    /// AppArmor refuses them to programs without a profile that allows them (Ubuntu since 23.10).
+    AppArmor,
+    /// The named setting switches them off for the whole system.
+    SwitchedOff(&'static str),
+    /// Neither: the kernel, or a container around Ferris IDEA, does not allow them.
+    Other,
+}
+
+/// Where the launcher lies, which decides the step that helps (v3.15 behaviour 8d).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    /// Its AppArmor profile is installed, but not loaded.
+    ProfileInstalled,
+    /// In an AppImage, mounted at another path at each start.
+    AppImage,
+    /// Where others than root may write.
+    OwnFolder,
+    /// In a folder only root can write to.
+    System,
+}
+
+impl Place {
+    /// The place of `launcher`, whose profile would be the file `profile`.
+    #[cfg(unix)]
+    pub fn of(launcher: &Path, profile: &Path) -> Self {
+        use std::os::unix::fs::MetadataExt;
+        let named = |text: String| {
+            text.lines()
+                .filter(|l| !l.trim_start().starts_with('#'))
+                .any(|l| l.split_whitespace().any(|w| Path::new(w) == launcher))
+        };
+        if std::fs::read_to_string(profile).is_ok_and(named) {
+            return Self::ProfileInstalled;
+        }
+        // `<root>/usr/bin/<launcher>` beside `<root>/AppRun` (SPEC-0354 behaviour 11).
+        if launcher
+            .ancestors()
+            .nth(3)
+            .is_some_and(|root| root.join("AppRun").is_file())
+        {
+            return Self::AppImage;
+        }
+        let only_root_writes = |path: &Path| {
+            std::fs::metadata(path).is_ok_and(|m| m.uid() == 0 && m.mode() & 0o002 == 0)
+        };
+        if launcher.ancestors().all(only_root_writes) {
+            Self::System
+        } else {
+            Self::OwnFolder
+        }
+    }
+}
+
+impl NoUserNamespaces {
+    /// From the kernel's settings, each `None` when this kernel does not have it.
+    pub fn from_settings(
+        apparmor_restrict: Option<u64>,
+        unprivileged_clone: Option<u64>,
+        max_user_namespaces: Option<u64>,
+    ) -> Self {
+        if unprivileged_clone == Some(0) {
+            Self::SwitchedOff("kernel.unprivileged_userns_clone")
+        } else if max_user_namespaces == Some(0) {
+            Self::SwitchedOff("user.max_user_namespaces")
+        } else if apparmor_restrict == Some(1) {
+            Self::AppArmor
+        } else {
+            Self::Other
+        }
+    }
+
+    /// Why, and what a person can do about it for the launcher at `launcher`. Names what an
+    /// administrator would do; Ferris IDEA does none of it.
+    pub fn help(self, launcher: &str, place: Place) -> String {
+        const REFUSED: &str = "AppArmor refuses user namespaces on this system (kernel.apparmor_restrict_unprivileged_userns is 1).";
+        // Nothing AppArmor would read as a pattern, a quote or a rule goes into the profile.
+        let plain = launcher.starts_with('/')
+            && launcher
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "/._+-".contains(c));
+        match self {
+            Self::AppArmor if place == Place::ProfileInstalled => format!(
+                "{REFUSED} The profile that allows them for this one program is installed, and AppArmor reads it when the computer starts: restart the computer, or load it now with `sudo apparmor_parser -r /etc/apparmor.d/{LAUNCHER}`, and start the agent again"
+            ),
+            Self::AppArmor if place == Place::AppImage => format!(
+                "{REFUSED} A profile that allows them names a path, and an AppImage is at another path at each start. Use the Debian package of Ferris IDEA, or install its archive where only an administrator can write; the archive's README.md has the steps"
+            ),
+            Self::AppArmor if place == Place::OwnFolder => format!(
+                "{REFUSED} An administrator can allow them for {LAUNCHER} once Ferris IDEA is installed where only an administrator can write: use the Debian package, or install the archive in /usr/local; the archive's README.md has the steps"
+            ),
+            Self::AppArmor if plain => format!(
+                "{REFUSED} An administrator can allow them for this one program: write the line `profile {LAUNCHER} {launcher} flags=(unconfined) {{ userns, }}` to /etc/apparmor.d/{LAUNCHER} and load it with `sudo apparmor_parser -r /etc/apparmor.d/{LAUNCHER}`"
+            ),
+            Self::AppArmor => format!(
+                "{REFUSED} An administrator can allow them for {LAUNCHER} with an AppArmor profile, once Ferris IDEA is installed in a folder whose path has only letters, digits and `/._+-`"
+            ),
+            Self::SwitchedOff(setting) => format!(
+                "the setting {setting} is 0, which switches user namespaces off for the whole system; whether to allow them is the administrator's decision"
+            ),
+            Self::Other => "the kernel, or the container Ferris IDEA runs in, does not allow user namespaces; start Ferris IDEA outside the container, or on a kernel that has them".into(),
+        }
     }
 }
 
@@ -272,6 +383,105 @@ mod tests {
             layers(&c, Protection::P5LocalServices),
             vec![Layer::Landlock]
         );
+    }
+
+    /// SPEC-0347 v3.14 AK-24.
+    #[test]
+    fn the_refusal_says_why_and_what_a_person_can_do() {
+        let why = NoUserNamespaces::from_settings;
+        let ubuntu = why(Some(1), None, Some(63_544));
+        assert_eq!(ubuntu, NoUserNamespaces::AppArmor);
+        let help = ubuntu.help("/usr/bin/ferris-idea-sandbox-launch", Place::System);
+        assert!(
+            help.contains(
+                "profile ferris-idea-sandbox-launch /usr/bin/ferris-idea-sandbox-launch flags=(unconfined) { userns, }"
+            ),
+            "{help}"
+        );
+        assert!(help.contains("apparmor_parser -r"), "{help}");
+        // A path that AppArmor would read as more than one path is not written into a profile.
+        for path in [
+            "/home/a b/l",
+            "/home/*/l",
+            "/x{,/**}",
+            "/a\"b",
+            "/a\nb",
+            "l",
+        ] {
+            let help = ubuntu.help(path, Place::System);
+            assert!(!help.contains(path) || path == "l", "{help}");
+            assert!(!help.contains("flags="), "{help}");
+        }
+        let off = why(Some(1), Some(0), Some(5));
+        assert!(
+            off.help("/l", Place::System)
+                .contains("kernel.unprivileged_userns_clone")
+        );
+        let off = why(None, Some(1), Some(0));
+        assert!(
+            off.help("/l", Place::System)
+                .contains("user.max_user_namespaces")
+        );
+        for other in [why(None, None, None), why(Some(0), Some(1), Some(9))] {
+            assert_eq!(other, NoUserNamespaces::Other);
+            assert!(other.help("/l", Place::System).contains("container"));
+        }
+    }
+
+    /// SPEC-0347 v3.15 AK-25.
+    #[cfg(unix)]
+    #[test]
+    fn the_refusal_names_the_step_that_fits_the_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let none = dir.path().join("no-profile");
+        let help = |launcher: &Path, profile: &Path| {
+            let place = Place::of(launcher, profile);
+            (
+                place,
+                NoUserNamespaces::AppArmor.help(&launcher.to_string_lossy(), place),
+            )
+        };
+        // Root's folders without a profile: the profile to write.
+        let system = Path::new("/usr/bin/env");
+        let (place, text) = help(system, &none);
+        assert_eq!(place, Place::System);
+        assert!(text.contains("flags=(unconfined) { userns, }"), "{text}");
+
+        // The Debian package's own profile is there: load it, never write it.
+        let packaged = "# Lets the launcher\nabi <abi/3.0>,\n\nprofile ferris-idea-sandbox-launch /usr/bin/ferris-idea-sandbox-launch flags=(unconfined) {\n}\n";
+        let profile = dir.path().join("profile");
+        std::fs::write(&profile, packaged).unwrap();
+        let installed = Path::new("/usr/bin/ferris-idea-sandbox-launch");
+        let (place, text) = help(installed, &profile);
+        assert_eq!(place, Place::ProfileInstalled);
+        assert!(text.contains("restart the computer"), "{text}");
+        assert!(
+            text.contains("sudo apparmor_parser -r /etc/apparmor.d/ferris-idea-sandbox-launch"),
+            "{text}"
+        );
+        assert!(!text.contains("flags="), "{text}");
+        // It names another path than this one, and a comment names nothing.
+        assert_eq!(Place::of(system, &profile), Place::System);
+        std::fs::write(&profile, "# not /usr/bin/env here\n").unwrap();
+        assert_eq!(Place::of(system, &profile), Place::System);
+
+        // Unpacked in a folder of the person's own: install it first, no profile for that path.
+        let bin = dir.path().join("usr/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let own = bin.join(LAUNCHER);
+        std::fs::write(&own, "").unwrap();
+        let (place, text) = help(&own, &none);
+        assert_eq!(place, Place::OwnFolder);
+        assert!(text.contains("only an administrator can write"), "{text}");
+        assert!(!text.contains("flags="), "{text}");
+
+        // An AppImage is at another path at each start.
+        std::fs::write(dir.path().join("AppRun"), "").unwrap();
+        let (place, text) = help(&own, &none);
+        assert_eq!(place, Place::AppImage);
+        assert!(text.contains("Debian package"), "{text}");
+        assert!(!text.contains("flags="), "{text}");
+        assert!(!text.contains("apparmor_parser"), "{text}");
     }
 
     /// SPEC-0347 v3.5 AK-14: `listen_loopback` needs the namespaces layer, whatever Landlock

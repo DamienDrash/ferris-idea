@@ -198,3 +198,94 @@ fn tabs_still_on_their_way_are_not_written_over(cx: &mut TestAppContext) {
     assert_eq!(kept, TABS);
     done(&dir);
 }
+
+/// The rows Go to File shows for `query`, once its search has answered.
+fn go_to_file(
+    bench: &Entity<WorkbenchView>,
+    query: &str,
+    cx: &mut VisualTestContext,
+) -> Vec<String> {
+    cx.simulate_keystrokes("cmd-shift-o");
+    cx.run_until_parked();
+    let popup = bench.read_with(cx, |b, _| b.everywhere()).unwrap();
+    popup.update(cx, |v, cx| v.set_query(query, cx));
+    let rows = |cx: &mut VisualTestContext| {
+        popup.read_with(cx, |v, _| {
+            let rows = v.results().rows.iter();
+            rows.filter_map(|r| r.path().map(str::to_owned))
+                .collect::<Vec<_>>()
+        })
+    };
+    let end = Instant::now() + Duration::from_secs(10);
+    while rows(cx).is_empty() && Instant::now() < end {
+        cx.executor().advance_clock(Duration::from_millis(50));
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let found = rows(cx);
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    found
+}
+
+/// SPEC-0318 behaviour 14 and SPEC-0031 behaviour 12: Go to File finds the project's files while a
+/// file outside the project folder is among the tabs, restored or opened later, shown or behind
+/// another tab.
+#[gpui::test]
+fn go_to_file_finds_with_a_tab_outside_the_project(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(|_| {
+        ferris_idea_remote::local::set_host_functions(std::sync::Arc::new(|backend| {
+            ferris_idea_host::bind(backend, ferris_idea_host::HostOptions::default());
+        }));
+    });
+    let mut seen = Vec::new();
+    for (tag, active, restored) in [
+        ("behind", "b.txt", true),
+        ("shown", "outside", true),
+        ("later", "b.txt", false),
+    ] {
+        let dir = scratch(tag, cx);
+        let root = dir.join("project");
+        std::fs::create_dir_all(dir.join("Documents")).unwrap();
+        let outside = dir.join("Documents/note.txt");
+        std::fs::write(&outside, "outside\n").unwrap();
+        let mut paths = vec![Path::new("b.txt")];
+        if restored {
+            paths.push(&outside);
+        }
+        let active = match active {
+            "outside" => outside.as_path(),
+            name => Path::new(name),
+        };
+        let tabs = serde_json::json!({
+            "layout": { "kind": "group", "id": 0 },
+            "groups": [{ "id": 0, "paths": paths, "pinned": [], "active": active }],
+            "focused": 0
+        });
+        std::fs::write(root.join(".ferris-idea/editor-tabs.json"), tabs.to_string()).unwrap();
+        let (bench, vcx) = window(&dir, true, cx);
+        wait(vcx, "the tabs are back", |cx| {
+            bench.read_with(cx, |b, _| b.main_tab_titles().len() == paths.len())
+        });
+        if !restored {
+            bench.update_in(vcx, |b, window, cx| b.open(&outside, window, cx));
+            wait(vcx, "the outside file is open", |cx| {
+                bench.read_with(cx, |b, _| b.active_path() == Some(outside.clone()))
+            });
+        }
+        let first = go_to_file(&bench, "greet", vcx);
+        // Another file in front: the outside one is now among the recent files.
+        bench.update_in(vcx, |b, window, cx| b.open(&root.join("a.txt"), window, cx));
+        wait(vcx, "a.txt is in front", |cx| {
+            bench.read_with(cx, |b, _| b.active_path() == Some(root.join("a.txt")))
+        });
+        seen.push((tag, first, go_to_file(&bench, "greet", vcx)));
+        done(&dir);
+    }
+    let found = || vec!["greet.rs".to_owned()];
+    assert_eq!(
+        seen,
+        ["behind", "shown", "later"].map(|tag| (tag, found(), found()))
+    );
+}

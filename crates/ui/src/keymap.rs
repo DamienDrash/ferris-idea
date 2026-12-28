@@ -18,6 +18,9 @@ pub const MACOS_XML: &str = include_str!("../keymaps/Mac OS X 10.5+.xml");
 /// Every shortcut by which the bundled macOS keymap differs from the upstream files, with the
 /// reason (`SPEC-0028` v4 behaviour 7); `scripts/keymap-coverage.py` reads the same file.
 pub const MACOS_DEVIATIONS_JSON: &str = include_str!("../keymaps/macos-deviations.json");
+/// The keys no change may take from their actions: area, action id and its keys in the default
+/// keymap, tab separated, one heading line (`SPEC-0028` v12 behaviour 16).
+pub const KEYS_TO_KEEP_TSV: &str = include_str!("../keymaps/keys-to-keep.tsv");
 
 /// One shortcut by which the bundled macOS keymap differs from the upstream files.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
@@ -894,6 +897,15 @@ impl Keymap {
         }
     }
 
+    /// Notifications, AI Chat and Database on `modifiers` with 1, 2 and 3 (`SPEC-0028` v13
+    /// behaviour 18).
+    fn add_window_keys(&mut self, modifiers: &str) {
+        use crate::tool_windows::ToolWindow::{AiChat, Database, Notifications};
+        for (digit, w) in (1..).zip([Notifications, AiChat, Database]) {
+            self.add_if_free(w.action(), &format!("{modifiers} {digit}"));
+        }
+    }
+
     /// The bundled Windows/Linux keymap.
     pub fn bundled_default() -> Self {
         let file = KeymapFile::parse(DEFAULT_XML).expect("bundled keymap parses");
@@ -906,6 +918,15 @@ impl Keymap {
         // (OBS-0022 re-check: ⌘T and ⇧⌘K did nothing, SPEC-0109 v3).
         keymap.add_if_free("Vcs.UpdateProject", "control T");
         keymap.add_if_free("Vcs.Push", "control shift K");
+        // The branch popup: the reference's Git plugin declares it (SPEC-0028 v12 behaviour 17).
+        keymap.add_if_free("Git.Branches", "control shift BACK_QUOTE");
+        // Notifications, AI Chat and Database (SPEC-0028 v13 behaviour 18).
+        keymap.add_window_keys("alt shift");
+        // Next and previous area (SPEC-0028 v14 behaviour 19).
+        keymap.add_if_free("FerrisIDEA.NextArea", "control alt PAGE_DOWN");
+        keymap.add_if_free("FerrisIDEA.PreviousArea", "control alt PAGE_UP");
+        // The button of the answer in the status bar (SPEC-0028 v15 behaviour 20).
+        keymap.add_if_free("FerrisIDEA.PressAnswer", "alt A");
         // Search in selection of the find bar (SPEC-0065 v4 behaviour 12). The upstream files give
         // this key to `ToggleFindInSelection`, the same command under the reference's id, so the
         // key is shared (SPEC-0028 v4 behaviour 8); `add_if_free` never bound it.
@@ -966,6 +987,15 @@ impl Keymap {
         // Update Project and Push (see `bundled_default`).
         keymap.add_if_free("Vcs.UpdateProject", "meta T");
         keymap.add_if_free("Vcs.Push", "shift meta K");
+        // The branch popup: ⇧⌘` is the previous window (SPEC-0028 v12 behaviour 17).
+        keymap.add_if_free("Git.Branches", "control shift BACK_QUOTE");
+        // Notifications, AI Chat and Database (SPEC-0028 v13 behaviour 18).
+        keymap.add_window_keys("alt meta");
+        // Next and previous area (SPEC-0028 v14 behaviour 19).
+        keymap.add_if_free("FerrisIDEA.NextArea", "alt F6");
+        keymap.add_if_free("FerrisIDEA.PreviousArea", "alt shift F6");
+        // The button of the answer in the status bar (SPEC-0028 v15 behaviour 20).
+        keymap.add_if_free("FerrisIDEA.PressAnswer", "alt meta A");
         // Search in selection of the find bar (see `bundled_default`).
         keymap.add_shared("ToggleInSelection", "control alt E");
         // Sync the changed build files (see `bundled_default`).
@@ -1205,8 +1235,17 @@ pub fn us_key_for<S: std::hash::BuildHasher>(
     found.first().copied().or_else(|| {
         // Where the layout moves `` ` `` elsewhere (German: to `<`), the key in its place on the
         // keyboard, left of 1, types the dead key `^`; it stands for `` ` `` too, so ⌃` (Quick
-        // Switch Scheme) works from the key a US keymap means (IMP-0283).
-        (typed == '^' && equivalents.get(&'`').is_some_and(|&layout| layout != '`')).then_some('`')
+        // Switch Scheme) works from the key a US keymap means (IMP-0283). With Shift that key
+        // types `°` and stands for `~`, so ⌃⇧` opens the branches (SPEC-0028 v12 behaviour 17).
+        let us = match typed {
+            '^' => '`',
+            '°' => '~',
+            _ => return None,
+        };
+        equivalents
+            .get(&'`')
+            .is_some_and(|&layout| layout != '`')
+            .then_some(us)
     })
 }
 
@@ -1239,6 +1278,17 @@ pub fn us_unshifted(c: char) -> Option<char> {
     })
 }
 
+/// The digit key that types `key` together with Shift on German, British, Italian, Spanish and
+/// Nordic keyboards, where a US keyboard has another key for it or none (`SPEC-0028` v13
+/// behaviour 18); Linux names some of these characters.
+fn digit_elsewhere(key: &str) -> Option<&'static str> {
+    match key {
+        "\"" => Some("2"),
+        "§" | "section" | "£" | "sterling" | "·" | "periodcentered" => Some("3"),
+        _ => None,
+    }
+}
+
 /// The keystrokes one key event may stand for (`SPEC-0028` v5 behaviour 10); [`Self::resolve`]
 /// picks the one a keymap is asked for.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -1250,6 +1300,9 @@ pub struct EventStrokes {
     pub typed: Option<Keystroke>,
     /// The US key the layout's key stands in for ([`us_key_for`]).
     pub layout: Option<Keystroke>,
+    /// The digit with Shift that types the character on layouts the toolkit does not describe
+    /// ([`digit_elsewhere`]); asked for last, and never on macOS, which describes its layouts.
+    pub elsewhere: Option<Keystroke>,
 }
 
 impl EventStrokes {
@@ -1287,10 +1340,14 @@ impl EventStrokes {
             .filter(|_| !shift)
             .and_then(us_unshifted)
             .and_then(|base| Keystroke::from_platform(&base.to_string(), ctrl, alt, true, meta));
+        let elsewhere = digit_elsewhere(key)
+            .filter(|_| equivalents.is_none())
+            .and_then(|digit| Keystroke::from_platform(digit, ctrl, alt, true, meta));
         Self {
             shifted,
             typed,
             layout,
+            elsewhere,
         }
     }
 
@@ -1303,17 +1360,26 @@ impl EventStrokes {
     /// The keystroke `keymap` is asked for. A digit with Shift comes first where the keymap binds
     /// it, whatever character the layout types there; then the key under its own name where the
     /// keymap binds it or the layout offers no other; then the layout's US key; then the key with
-    /// Shift of any other character.
+    /// Shift of any other character. Where the keymap binds none of them, a digit key of a layout
+    /// the toolkit does not describe (v13 behaviour 18).
     pub fn resolve(&self, keymap: &Keymap) -> Option<Keystroke> {
         let bound = |stroke: &Keystroke| !keymap.actions_for(stroke, None).is_empty();
         if let Some(digit) = self.bound_shifted_digit(keymap) {
             return Some(digit);
         }
-        self.typed
+        let stroke = self
+            .typed
             .clone()
             .filter(|typed| bound(typed) || self.layout.is_none())
             .or_else(|| self.layout.clone())
-            .or_else(|| self.shifted.clone())
+            .or_else(|| self.shifted.clone());
+        if !keymap.macos
+            && !stroke.as_ref().is_some_and(bound)
+            && let Some(digit) = self.elsewhere.clone().filter(bound)
+        {
+            return Some(digit);
+        }
+        stroke
     }
 
     /// The digit with Shift this event stands for, where `keymap` binds that chord (behaviour
@@ -1436,6 +1502,45 @@ mod tests {
             on(&Keymap::bundled_default(), "control alt shift D"),
             ["FerrisIDEA.Database.ShowDdl"]
         );
+    }
+
+    // SPEC-0028 v12 AK-21: ⌃⇧` as a US and a German keyboard report it opens the branches, ⌃` stays
+    // Quick Switch Scheme, and the user's own key replaces it.
+    #[test]
+    fn shift_and_the_key_left_of_1_opens_the_branches() {
+        let german = german();
+        let on = |keymap: &Keymap, key: &str, shift: bool, layout: Option<&Layout>| {
+            EventStrokes::of(key, true, false, shift, false, layout)
+                .resolve(keymap)
+                .map(|s| {
+                    keymap
+                        .actions_for(&s, None)
+                        .into_iter()
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        };
+        for keymap in [Keymap::bundled_macos(), Keymap::bundled_default()] {
+            // US: the character without Shift, or the key with it.
+            assert_eq!(on(&keymap, "~", false, None), ["Git.Branches"]);
+            assert_eq!(on(&keymap, "`", true, None), ["Git.Branches"]);
+            assert_eq!(on(&keymap, "`", false, None), ["QuickChangeScheme"]);
+            // German: the key macOS moves ` to, and the key left of 1.
+            for (shifted, plain) in [(">", "<"), ("°", "^")] {
+                assert_eq!(on(&keymap, shifted, false, Some(&german)), ["Git.Branches"]);
+                assert_eq!(
+                    on(&keymap, plain, false, Some(&german)),
+                    ["QuickChangeScheme"]
+                );
+            }
+            let mut user = KeymapFile::user("Mine", "$default");
+            let own = Shortcut::parse_keyboard("control alt shift B").unwrap();
+            user.set_action("Git.Branches", Some(vec![own.clone()]));
+            let mine = keymap.with_overrides(&user);
+            assert_eq!(mine.shortcuts("Git.Branches"), [own]);
+            assert!(on(&mine, "~", false, None).is_empty());
+        }
     }
 
     // SPEC-0109 v3 behaviour 11: ⌘T updates, ⇧⌘K pushes, as the reference's VCS plugin binds them.
@@ -2189,6 +2294,91 @@ mod tests {
     /// its shortcuts and reads with today's name.
     /// SPEC-0028 v10 AK-17: the editor asks the keymap for a digit with Shift first, so ⇧⌘8 on a
     /// US layout (⌘ with `*`) is column selection mode and does not wait for a folding level.
+    /// SPEC-0028 v13 AK-22: the keys of Notifications, AI Chat and Database from the events of a
+    /// US and of a German keyboard, also where the toolkit describes no layout.
+    #[test]
+    fn three_windows_open_by_their_digit_keys() {
+        let windows = [
+            "ActivateNotificationsToolWindow",
+            "FerrisIDEA.AiChat",
+            "ActivateDatabaseToolWindow",
+        ];
+        let german = german();
+        let none: Option<&Layout> = None;
+        let (mac, other) = (Keymap::bundled_macos(), Keymap::bundled_default());
+        let on = |keymap: &Keymap, strokes: EventStrokes| -> Vec<String> {
+            let stroke = strokes.resolve(keymap);
+            let actions = stroke.map(|s| keymap.actions_for(&s, None).join(" "));
+            actions.into_iter().collect()
+        };
+        for (i, window) in windows.into_iter().enumerate() {
+            let digit = ["1", "2", "3"][i];
+            for layout in [none, Some(&german)] {
+                let strokes = EventStrokes::of(digit, false, true, false, true, layout);
+                assert_eq!(on(&mac, strokes), [window], "macOS {digit}");
+            }
+            let kept = EventStrokes::of(digit, false, true, true, false, none);
+            assert_eq!(on(&other, kept), [window], "Shift+{digit}");
+            // US; German under Windows; German under Linux, which names `§` and leaves Shift.
+            for (keys, shift) in [
+                (["!", "@", "#"], false),
+                (["!", "\"", "§"], false),
+                (["!", "\"", "section"], true),
+                (["!", "\"", "£"], false),
+            ] {
+                let shift = shift && keys[i].len() > 1;
+                let strokes = EventStrokes::of(keys[i], false, true, shift, false, none);
+                assert_eq!(on(&other, strokes), [window], "{}", keys[i]);
+            }
+        }
+        // A key the keymap binds under its own name keeps it, and macOS describes its layouts.
+        let quote = EventStrokes::of("\"", true, false, false, false, none);
+        assert_eq!(
+            on(&other, quote),
+            ["MaximizeEditorInSplit MaximizeToolWindow"]
+        );
+        let quote = EventStrokes::of("\"", false, true, false, false, none);
+        assert_eq!(
+            quote.resolve(&mac),
+            Some(Keystroke::parse("alt shift QUOTE").unwrap())
+        );
+        // Zoom and Run… keep their keys.
+        let zoom = EventStrokes::of(")", false, true, false, false, none);
+        assert_eq!(on(&other, zoom), ["ResetIdeScaleAction"]);
+        let run = EventStrokes::of("f10", false, true, true, false, none);
+        assert_eq!(on(&other, run), ["ChooseRunConfiguration"]);
+    }
+
+    /// SPEC-0028 v14 AK-24: the keys of the areas are theirs alone; F6 stays Move.
+    #[test]
+    fn the_areas_have_keys_of_their_own() {
+        for (keymap, next, previous) in [
+            (Keymap::bundled_macos(), "alt F6", "alt shift F6"),
+            (
+                Keymap::bundled_default(),
+                "control alt PAGE_DOWN",
+                "control alt PAGE_UP",
+            ),
+        ] {
+            let on = |k: &str| keymap.actions_for(&Keystroke::parse(k).unwrap(), None);
+            assert_eq!(on(next), ["FerrisIDEA.NextArea"]);
+            assert_eq!(on(previous), ["FerrisIDEA.PreviousArea"]);
+            assert!(on("F6").contains(&"Move"));
+        }
+    }
+
+    /// SPEC-0028 v15 AK-25: the key of the answer's button is its alone.
+    #[test]
+    fn the_answer_has_a_key_of_its_own() {
+        for (keymap, key) in [
+            (Keymap::bundled_macos(), "alt meta A"),
+            (Keymap::bundled_default(), "alt A"),
+        ] {
+            let on = keymap.actions_for(&Keystroke::parse(key).unwrap(), None);
+            assert_eq!(on, ["FerrisIDEA.PressAnswer"]);
+        }
+    }
+
     #[test]
     fn the_editor_takes_shift_and_a_digit_before_the_keypad_key() {
         let mac = Keymap::bundled_macos();

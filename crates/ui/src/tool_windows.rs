@@ -1873,11 +1873,13 @@ mod tests {
         assert!(header.shared && !Notifications.own_header());
         assert_eq!(header.content_tabs, None);
         assert_eq!(header.toolbar, ["clear_all"]);
-        for keymap in [
-            crate::keymap::Keymap::bundled_macos(),
-            crate::keymap::Keymap::bundled_default(),
+        // Its one key since v25 (SPEC-0028 v13 behaviour 18).
+        for (keymap, key) in [
+            (crate::keymap::Keymap::bundled_macos(), "alt meta 1"),
+            (crate::keymap::Keymap::bundled_default(), "alt shift 1"),
         ] {
-            assert!(keymap.shortcuts(Notifications.action()).is_empty());
+            let key = crate::keymap::Shortcut::parse_keyboard(key).unwrap();
+            assert_eq!(keymap.shortcuts(Notifications.action()), [key]);
         }
         // A layout saved before v14 gets the window at the end of its side.
         let saved = Layout::default()

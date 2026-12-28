@@ -203,17 +203,29 @@ async function download(url, file) {
   writeFileSync(file, Buffer.from(await r.arrayBuffer()));
 }
 
-async function releaseBinary(tag) {
-  const release = await github(tag ? `releases/tags/${tag}` : 'releases/latest');
+// The release's download for a computer, or the reason why there is none. The DMG for Intel Macs is
+// not part of every release: it counts only when its file is there.
+export function releaseAsset(release, platform) {
   const version = release.tag_name.replace(/^v/, '');
-  const dir = join(SITE, '.cache', 'release', release.tag_name);
-  const platform = `${process.platform}-${process.arch}`;
+  const own = 'build the program and set FERRIS_IDEA_BIN';
   const asset = {
     'linux-x64': `ferris-idea-${version}-linux-x86_64-unsigned.tar.gz`,
     'linux-arm64': `ferris-idea-${version}-linux-aarch64-unsigned.tar.gz`,
     'darwin-arm64': `FerrisIDEA-${version}-macos-arm64.dmg`,
+    'darwin-x64': `FerrisIDEA-${version}-macos-x86_64.dmg`,
   }[platform];
-  if (!asset) fail(`no release download for ${platform}; build the program and set FERRIS_IDEA_BIN`);
+  if (!asset) return { missing: `no release download for ${platform}; ${own}` };
+  if (platform === 'darwin-x64' && !release.assets.some((a) => a.name === asset)) {
+    return { missing: `release ${release.tag_name} has no download for Intel Macs (${asset}); ${own}` };
+  }
+  return { asset };
+}
+
+async function releaseBinary(tag) {
+  const release = await github(tag ? `releases/tags/${tag}` : 'releases/latest');
+  const dir = join(SITE, '.cache', 'release', release.tag_name);
+  const { asset, missing } = releaseAsset(release, `${process.platform}-${process.arch}`);
+  if (missing) fail(missing);
   const binPath = join(dir, 'bin', process.platform === 'darwin' ? 'FerrisIDEA.app/Contents/MacOS/ferris-idea' : 'ferris-idea');
   if (existsSync(binPath)) return { bin: binPath, source: `release ${release.tag_name} (${asset})` };
 

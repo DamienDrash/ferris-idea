@@ -112,7 +112,7 @@ impl PlatformKeys {
         String,
     > {
         if !ferris_idea_database::keychain_reachable() {
-            return Err("the Secret Service (the desktop keyring) cannot be reached in this session; Ferris IDEA keeps the vault key only there, never in a file".into());
+            return Err("the Secret Service (the desktop keyring) cannot be reached in this session or is locked: unlock it and try again; Ferris IDEA keeps the vault key only there, never in a file".into());
         }
         Ok(ferris_idea_database::RenamedStore::new(
             ferris_idea_database::SecretServiceStore::with_legacy(NoLegacy),
@@ -128,6 +128,8 @@ impl PlatformKeys {
 }
 
 /// No older store on Linux: the vault key is never read from or moved out of the kernel keyring.
+/// It is asked in place of a Secret Service that cannot be reached, so reading fails: "no key"
+/// would let a new vault key replace the one that is there.
 #[cfg(target_os = "linux")]
 #[derive(Debug, Default, Clone, Copy)]
 struct NoLegacy;
@@ -136,9 +138,13 @@ struct NoLegacy;
 impl ferris_idea_database::SecretStore for NoLegacy {
     fn get(
         &self,
-        _: &ferris_idea_database::SecretRef,
+        reference: &ferris_idea_database::SecretRef,
     ) -> Result<Option<ferris_idea_database::Secret>, ferris_idea_database::SecretError> {
-        Ok(None)
+        Err(ferris_idea_database::SecretError {
+            service: reference.service.clone(),
+            account: reference.account.clone(),
+            message: "the Secret Service (the desktop keyring) stopped answering or was locked; unlock it and try again".into(),
+        })
     }
     fn set(
         &self,

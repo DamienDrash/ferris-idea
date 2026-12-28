@@ -11,7 +11,7 @@ use crate::git::{CommitInfo, GitError, Repo};
 use crate::journal::JournalAction;
 use crate::journaled::{Local, Reach};
 use crate::ops::{LOCAL_TIMEOUT, OpOutcome};
-use crate::remote::{PullOutcome, run_git, valid_branch_name};
+use crate::remote::{PullOutcome, Update, run_git, valid_branch_name};
 
 /// A tag and the commit it names.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -482,51 +482,14 @@ impl Repo {
         timeout: Duration,
     ) -> Result<PullOutcome, GitError> {
         self.refuse_while_in_progress()?;
-        let current = self
-            .tracking()?
-            .into_iter()
-            .find(|t| t.current)
-            .ok_or_else(|| GitError::Rejected("HEAD is not on a branch".into()))?;
-        let upstream = current.upstream.ok_or_else(|| {
-            GitError::Rejected(format!("branch {} has no upstream", current.branch))
-        })?;
-        let remote = upstream.split('/').next().unwrap_or_default().to_owned();
-        let fetch = self.fetch(Some(&remote), timeout)?;
-        let mut out = PullOutcome {
-            fetch,
-            merge: None,
-            upstream,
-            rebase: None,
-            replayed: Vec::new(),
-            info: None,
-            dropped: Vec::new(),
-            reset: None,
-        };
-        if !out.fetch.ok {
-            return Ok(out);
-        }
-        out.dropped = self
-            .commits_between(&out.upstream, "HEAD")?
-            .into_iter()
-            .map(|c| format!("{} {}", c.short_id, c.summary))
-            .collect();
-        if dry_run {
-            return Ok(out);
-        }
-        let before = self.head_id();
-        let reach = self
-            .reach_of_move(&out.upstream)
-            .map(|r| r.with(Local::All));
-        let done = self.journaled(JournalAction::Pull, reach, || {
-            self.reset_around(&out.upstream)
-        })?;
-        if let (Some(from), Some(to)) = (before, self.head_id())
-            && from != to
-        {
-            out.info = Some(self.update_info(&from, &to)?);
-        }
-        out.reset = Some(done);
-        Ok(out)
+        self.update_from(self.update_fetch(timeout)?, Update::Reset, dry_run, &[])
+    }
+
+    /// The reset itself, one entry of the journal.
+    pub(crate) fn reset_upstream(&self, upstream: &str) -> Result<OpOutcome, GitError> {
+        self.refuse_while_in_progress()?;
+        let reach = self.reach_of_move(upstream).map(|r| r.with(Local::All));
+        self.journaled(JournalAction::Pull, reach, || self.reset_around(upstream))
     }
 
     /// Resets to `upstream` with the local changes put aside around it.

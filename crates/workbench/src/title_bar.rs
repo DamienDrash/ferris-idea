@@ -5,15 +5,23 @@
 //! both hit a button, whose second click is then lost. A control of the toolbar therefore tells
 //! the application of every press on it, and the application makes the system start counting
 //! anew: each press on a control is a click of its own, the control gets both clicks and the
-//! window keeps its size. Two clicks on the empty part of the title bar stay the system's
-//! gesture.
+//! window keeps its size.
+//!
+//! Two clicks on the empty part zoom or minimise the window, as set in the system settings. Whether
+//! the system does that by itself for a title bar the application draws depends on its version (on
+//! macOS 15 it does nothing), so the empty part asks for it ([`empty`], v30) and keeps the system
+//! from counting too.
 //!
 //! This crate does not call AppKit: the application registers what a press does ([`register`]),
 //! as it does for the window buttons (`traffic_lights`).
 
+use std::cell::Cell;
 use std::sync::OnceLock;
 
-use gpui::{DispatchPhase, IntoElement, MouseButton, MouseDownEvent, Styled};
+use gpui::{
+    Bounds, DispatchPhase, HitboxBehavior, IntoElement, MouseButton, MouseDownEvent, MouseUpEvent,
+    Pixels, Styled,
+};
 
 /// Where a control was painted, in window coordinates (points, origin at the top left of the
 /// window's content).
@@ -79,7 +87,84 @@ pub fn control() -> Option<impl IntoElement> {
                             e.button == MouseButton::Left,
                         )
                     {
+                        ON_CONTROL.set(true);
                         pressed(window);
+                    }
+                });
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full(),
+    )
+}
+
+/// What the application does with clicks on the empty part of a title bar.
+#[derive(Clone, Copy)]
+pub struct EmptyClicks {
+    /// Every press: the system starts counting anew.
+    pub pressed: Pressed,
+    /// A double click: what the system settings say.
+    pub double_click: Pressed,
+}
+
+static EMPTY: OnceLock<EmptyClicks> = OnceLock::new();
+
+/// Registers what clicks on the empty part of a title bar do. Until then they do nothing.
+pub fn register_empty(clicks: EmptyClicks) {
+    let _ = EMPTY.set(clicks);
+}
+
+thread_local! {
+    /// The press being dispatched is on a control ([`control`]).
+    static ON_CONTROL: Cell<bool> = const { Cell::new(false) };
+    /// Where the window was at the first press on the empty part, and whether the second is down.
+    static EMPTY_PRESS: Cell<Option<(Bounds<Pixels>, bool)>> = const { Cell::new(None) };
+}
+
+/// An invisible element filling its parent, a title bar, under its controls: a double click on none
+/// of them does what the system settings say. Nothing while no application listens.
+pub fn empty() -> Option<impl IntoElement> {
+    let clicks = *EMPTY.get()?;
+    Some(
+        gpui::canvas(
+            |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+            move |_, hitbox, window, _| {
+                let bar = hitbox.clone();
+                window.on_mouse_event(move |e: &MouseDownEvent, phase, window, _| {
+                    if phase == DispatchPhase::Capture {
+                        // The bar lies under its controls, so it hears of the press first.
+                        ON_CONTROL.set(false);
+                        return;
+                    }
+                    if e.button != MouseButton::Left {
+                        return;
+                    }
+                    let first = EMPTY_PRESS.take();
+                    if ON_CONTROL.take() || !bar.is_hovered(window) {
+                        return;
+                    }
+                    let second = e.click_count == 2;
+                    let at = first
+                        .filter(|_| second)
+                        .map_or(window.bounds(), |(at, _)| at);
+                    // A first click on a control and a second beside it are no double click here.
+                    EMPTY_PRESS.set(Some((at, second && first.is_some())));
+                    (clicks.pressed)(window);
+                });
+                window.on_mouse_event(move |e: &MouseUpEvent, phase, window, _| {
+                    if phase != DispatchPhase::Bubble || e.button != MouseButton::Left {
+                        return;
+                    }
+                    let Some((at, true)) = EMPTY_PRESS.get() else {
+                        return;
+                    };
+                    EMPTY_PRESS.set(None);
+                    // Another place or size: the system has done it, or the window was moved.
+                    if hitbox.is_hovered(window) && !window.is_fullscreen() && window.bounds() == at
+                    {
+                        (clicks.double_click)(window);
                     }
                 });
             },

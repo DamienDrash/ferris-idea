@@ -1365,7 +1365,7 @@ fn reattaching_at_an_offset_search_offsets_and_git_show() {
 /// What a window may call changed: raise `ferris_idea_session::hello::MINOR` so that a backend without
 /// it is refused when connecting, then put the new minor and hash here (`ADR-0026` §4). A new `mcp.*`
 /// family is left out: it is bound only with the MCP feature.
-const METHOD_SURFACE: (u32, &str) = (6, "9580bb51a5e88045");
+const METHOD_SURFACE: (u32, &str) = (11, "9580bb51a5e88045");
 
 #[test]
 fn a_changed_method_surface_raises_the_minor() {

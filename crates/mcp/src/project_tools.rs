@@ -288,6 +288,7 @@ impl IdeServer {
                 "run configurations, tests, tasks, profiling and debugging",
                 "ESLint and Prettier from the project's node_modules",
                 "installing packages into the project's environment",
+                "programs an agent starts: commands, terminals, containers, clusters, remote hosts",
             ],
             "locations": locations,
             "file": settings.file,

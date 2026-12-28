@@ -432,6 +432,7 @@ impl IdeServer {
             );
         }
         self.require(ferris_idea_core::Grant::Debug).await?;
+        self.require_trusted()?;
         let kind = ferris_idea_debugger::Kind::from_wire(plan["kind"].as_str().unwrap_or_default())
             .ok_or_else(|| McpError::invalid_params("unknown program kind", None))?;
         if kind == ferris_idea_debugger::Kind::Go {
@@ -638,6 +639,7 @@ impl IdeServer {
             }));
         }
         self.require(ferris_idea_core::Grant::Debug).await?;
+        self.require_trusted()?;
         let link = self.debug_link(&args.host, &args.folder)?;
         let adapters = self
             .host_call(
@@ -762,6 +764,7 @@ impl IdeServer {
         }
         self.require(ferris_idea_core::Grant::Ssh).await?;
         self.require(ferris_idea_core::Grant::Run).await?;
+        self.require_trusted()?;
         let (command, cwd) = (args.command.clone(), args.cwd.clone());
         let started = std::time::Instant::now();
         let result = tokio::task::spawn_blocking(move || {

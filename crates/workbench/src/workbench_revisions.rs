@@ -142,8 +142,13 @@ impl WorkbenchView {
         let new = file
             .canonicalize()
             .ok()
-            .and_then(|f| self.editors.get(&f))
+            .and_then(|f| self.any_view(&f))
             .map(|e| e.read(cx).state.buffer.text())
+            // Another window or an agent may hold text that is not saved.
+            .or_else(|| {
+                let held = ferris_idea_editor::documents::DocumentRegistry::global().get(&file);
+                held.map(|d| d.text.to_string())
+            })
             .or_else(|| std::fs::read_to_string(&file).ok())
             .unwrap_or_default();
         self.show_worktree_diff(file, label, rel, &old, &new, true, window, cx);

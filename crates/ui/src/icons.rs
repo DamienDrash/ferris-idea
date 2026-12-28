@@ -47,6 +47,8 @@ pub const ICONS: &[Icon] = &[
     // Own tool window icons (SPEC-0061 v7 behaviours 41–43).
     icon!("ferris-idea/moreHorizontal"),
     icon!("ferris-idea/structure"),
+    // Save in the header (SPEC-0061 v28 behaviour 76).
+    icon!("ferris-idea/save@20x20"),
     icon!("ferris-idea/spring"),
     icon!("ferris-idea/chat"),
     // Own status icons of the AI Chat sessions, one shape each (SPEC-0363 behaviour 7).
@@ -353,7 +355,7 @@ mod tests {
 
     #[test]
     fn every_icon_has_both_variants_and_files_map_to_bundled_icons() {
-        assert_eq!(ICONS.len(), 188);
+        assert_eq!(ICONS.len(), 189);
         // SPEC-0368 v2.5 behaviour 12a: the lock of the private terminal tab, light and dark.
         assert!(
             svg("ferris-idea/lock", true).is_some() && svg("ferris-idea/lock", false).is_some()

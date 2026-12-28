@@ -1,5 +1,21 @@
 //! `ferris-idea-serve`: the headless backend for hosts (`SPEC-0321` behaviour 1).
 
+// A message that goes around the cleaner of `terminal_text` is an error (`SPEC-0366` v7).
+#![cfg_attr(not(test), deny(clippy::print_stdout, clippy::print_stderr))]
+
+// The messages of every file below are cleaned at a terminal (`SPEC-0366` v7 behaviour 21): the
+// printing macros here are those of `terminal_text`, not those of the standard library.
+macro_rules! println {
+    ($($text:tt)*) => {
+        ferris_idea_core::clean_println!($($text)*)
+    };
+}
+macro_rules! eprintln {
+    ($($text:tt)*) => {
+        ferris_idea_core::clean_eprintln!($($text)*)
+    };
+}
+
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: ferris-idea-serve serve [<folder>] --stdio | --attach <session> | --pair | --wss | --devices | --revoke <fingerprint> | --rights <fingerprint> <list> | --device-log | --access-off; ferris-idea-serve device …; ferris-idea-serve mcp <folder>; ferris-idea-serve selfhost --config <file>; ferris-idea-serve export --config <file> --out <archive>; ferris-idea-serve gateway …; ferris-idea-serve --deprecations; ferris-idea-serve --version; ferris-idea-serve <command> --help";

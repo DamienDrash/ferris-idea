@@ -1,6 +1,6 @@
 # SPEC-0261: Quitting with unsaved files
 
-- **Version:** 11 · **Date:** 2026-12-03 (v11: on Windows the process group of behaviour 13 is a job object, behaviour 13a, AK-15; ADR-0036 phase W2, decision E1 of 2026-12-03); 2026-11-23 (v10: `ferris-idea quit` answers within 10 s, a call the window does not answer in time is withdrawn and named with what to do, behaviour 11, AK-14; OBS-0116, where `quit --discard --pid` waited 120 s without a word); 2026-11-14 (v9: the user may ask for a question also with nothing pending, behaviour 1, SPEC-0337 behaviour 2; v8: quitting through MCP always needs the right `quit`, also with nothing pending, behaviours 7 and 8 — SPEC-0053 v8 behaviour 13; v7: the close button of a project window asks it too,
+- **Version:** 12 · **Date:** 2026-12-26 (v12: the drawn question is answered with the keyboard alone, every answer of it: Tab, Shift+Tab, Left and Right move a focus ring, Return gives the answer with the ring; until v11 Return gave the default whatever was pressed before, so Quit Without Saving, Close Without Saving and Don't Save needed the mouse, seen on Windows and the same on macOS and Linux; behaviour 5a, AK-16); 2026-12-03 (v11: on Windows the process group of behaviour 13 is a job object, behaviour 13a, AK-15; ADR-0036 phase W2, decision E1 of 2026-12-03); 2026-11-23 (v10: `ferris-idea quit` answers within 10 s, a call the window does not answer in time is withdrawn and named with what to do, behaviour 11, AK-14; OBS-0116, where `quit --discard --pid` waited 120 s without a word); 2026-11-14 (v9: the user may ask for a question also with nothing pending, behaviour 1, SPEC-0337 behaviour 2; v8: quitting through MCP always needs the right `quit`, also with nothing pending, behaviours 7 and 8 — SPEC-0053 v8 behaviour 13; v7: the close button of a project window asks it too,
   behaviour 19; v6: closing project windows asks the same question with the
   words of closing, behaviour 19; v5: the drawn question is sized to its content,
   behaviour 5; v4 after the coordinator's window run of 2026-11-10,
@@ -33,7 +33,8 @@ can be done by a script or an agent as well as by the user.
    Quit" (default), "Quit Without Saving" and "Cancel". Running work (behaviour 6) is named below the
    files under "Still running, ended when Ferris IDEA quits:". With running work but no unsaved file the
    question asks "Stop running processes and quit?" with "Stop and Quit" (default) and "Cancel".
-   Return chooses the default answer, Escape cancels; each button can be clicked. [GEN, IMP-0002]
+   Return chooses the default answer, or the one the keyboard moved to (behaviour 5a), Escape
+   cancels; each button can be clicked. [GEN, IMP-0002]
 3. **Save All and Quit** saves every editor of every project window the way Save does (EditorConfig
    tidying, local history, the changed-on-disk check) and quits. If a file could not be saved, or
    changed on disk meanwhile, Ferris IDEA does not quit; the editor says why. [GEN]
@@ -51,6 +52,20 @@ can be done by a script or an agent as well as by the user.
    padding, at most 560 px); it no longer stretches to the window and leaves an empty area below
    the buttons. The same frame draws every drawn confirmation (delete, close, discard).
    [GEN, IMP-0002]
+   5a. **Every answer by the keyboard (v12),** in every question drawn in this frame and on every
+   platform:
+   - A focus ring, a 2-pixel frame in the theme's focus colour, stands around one answer; that
+     button is filled with the accent. It starts on the default answer of the question, and a new
+     question starts anew. **Return** gives the answer with the ring, **Escape** the cancel answer.
+   - **Tab** and **Right** move the ring to the next button to the right, **Shift+Tab** and **Left**
+     to the one on the left; both wrap around.
+   - **Space** gives the answer with the ring once it was moved, and the cancel answer; on a default
+     answer nobody chose it does nothing, so a stray Space neither quits nor closes.
+   - As in SPEC-0281 behaviour 9.4: in the first half second after the question is drawn no key
+     moves the ring, a key that types a character moves it back to the default answer, and a held
+     key or one with Control, Alt, the platform key or Fn does nothing.
+   - Text is therefore thrown away only by the button that says so: clicked, or chosen with the ring.
+   [STD (WAI-ARIA Authoring Practices, alert dialog pattern), GEN, rule 12]
 6. **Pending work** is what quitting would lose: unsaved files (as in behaviour 2) and running work —
    run configurations and tests still running in the Run window, debug sessions, and a database console
    statement still running — each named with its project. Terminals are not counted (their tabs are
@@ -176,6 +191,12 @@ can be done by a script or an agent as well as by the user.
   ferris-idea-win-acl`): ending a job ends the program and the process it started; dropping the job
   ends them too (`job::tests`). Compile check of `run.rs` for Windows: `scripts/windows-check.sh
   ferris-idea-core`.
+- **AK-16 (v12, behaviour 5a)** In a window of the test harness with unsaved text, for the close
+  button of the window, Close Project and quitting: Tab Tab Return and Shift+Tab Space close without
+  saving, Return alone saves, Tab Return and Escape after Left keep window and text; Tab in the first
+  half second moves nothing, and another question starts on its own default. Unit test: every answer
+  is reached in both directions; a stray Space, a held key, a key with Control, Alt or the platform
+  key and typing give nothing.
 
 ## Out of scope
 Quitting several windows with one command (v6: closing them is SPEC-0094 v3).

@@ -936,6 +936,75 @@ fn checkout_local_remote_and_new() {
     );
 }
 
+// SPEC-0068 AK-20: a refused checkout of a remote branch leaves no local branch behind.
+#[test]
+fn a_refused_remote_checkout_creates_no_branch() {
+    let Some(s) = two_branches("refusedremote") else {
+        return;
+    };
+    s.git(&["update-ref", "refs/remotes/origin/feature", "topic"])
+        .unwrap();
+    s.write("change.txt", b"mine\n");
+    let repo = Repo::discover(s.path()).unwrap();
+    let err = repo.checkout("origin/feature", false).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        repo.checkout("topic", false).unwrap_err().to_string(),
+        "the same refusal as for a local branch"
+    );
+    assert!(err.to_string().contains("change.txt"), "{err}");
+    assert_eq!(s.out(&["branch", "--list", "feature"]), "");
+    assert_eq!(s.out(&["branch", "--show-current"]), "main\n");
+    assert_eq!(s.out(&["status", "--porcelain"]), " M change.txt\n");
+}
+
+// SPEC-0035 AK-5: text only an editor has counts as a local change, by its path.
+#[test]
+fn checkout_beside_unsaved_text() {
+    let Some(s) = two_branches("beside") else {
+        return;
+    };
+    s.git(&["update-ref", "refs/remotes/origin/feature", "topic"])
+        .unwrap();
+    let repo = Repo::discover(s.path()).unwrap();
+    let unsaved = ["change.txt".to_owned(), "local.txt".to_owned()];
+    for name in ["topic", "origin/feature"] {
+        let out = repo.checkout_beside(name, false, &unsaved).unwrap();
+        assert!(!out.switched, "{name}");
+        assert_eq!(out.conflicts, ["change.txt"], "{name}");
+        assert_eq!(s.out(&["branch", "--show-current"]), "main\n");
+        assert_eq!(s.out(&["status", "--porcelain"]), "");
+    }
+    assert_eq!(s.out(&["branch", "--list", "feature"]), "");
+    // A file both branches have alike is not in the way; neither is anything of a new branch.
+    let out = repo.checkout_beside("origin/feature", false, &unsaved[1..]);
+    assert!(out.unwrap().switched);
+    let out = repo.checkout_beside("mine", true, &unsaved).unwrap();
+    assert!(out.switched && out.conflicts.is_empty());
+}
+
+// SPEC-0035 AK-6: a local file where the branch has a folder, and the other way round.
+#[test]
+fn a_file_in_the_way_of_a_folder_refuses_the_switch() {
+    for (case, file) in [("folder", "new"), ("file", "new/added.txt/deep.txt")] {
+        let Some(s) = two_branches(&format!("fileway-{case}")) else {
+            return;
+        };
+        let repo = Repo::discover(s.path()).unwrap();
+        let unsaved = [file.to_owned()];
+        let out = repo.checkout_beside("topic", false, &unsaved).unwrap();
+        assert_eq!(out.conflicts, ["new/added.txt"], "{file}: unsaved");
+        s.write(file, b"mine\n");
+        let err = repo.switch_branch("topic", false).unwrap_err().to_string();
+        assert!(err.contains("would be overwritten: new/added.txt"), "{err}");
+        assert_eq!(s.out(&["branch", "--show-current"]), "main\n");
+        assert_eq!(std::fs::read(s.path().join(file)).unwrap(), b"mine\n");
+        // Nothing of the other branch was written.
+        let change = std::fs::read(s.path().join("change.txt")).unwrap();
+        assert_eq!(change, b"main\n");
+    }
+}
+
 // SPEC-0035 AK-2, AK-3: conflicts refuse, dry run, no-op, unknown branch.
 #[test]
 fn switch_branch_refusals_and_preview() {

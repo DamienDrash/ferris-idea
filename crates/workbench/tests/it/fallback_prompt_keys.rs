@@ -150,8 +150,8 @@ fn the_focus_starts_on_the_safe_answer_else_the_cancel_answer_else_the_default(
     let (_, cx) = window(cx);
     for (answers, expected) in [
         (permission(), "Deny"),
-        (trust(true), "Preview in Safe Mode"),
-        (trust(false), "Preview in Safe Mode"),
+        (trust(true), "Open in Safe Mode"),
+        (trust(false), "Stay in Safe Mode"),
         (delete(), "Cancel"),
         (
             vec![PromptButton::ok("OK"), PromptButton::new("Copy")],
@@ -196,12 +196,12 @@ fn return_and_space_give_the_focused_answer_and_escape_the_cancel_answer(cx: &mu
     }
     // The trust question on opening: Return and Space preview in safe mode, Escape is Don't Open.
     for (keys, expected) in [
-        ("enter", "Preview in Safe Mode"),
-        ("space", "Preview in Safe Mode"),
-        ("escape", "Don't Open"),
+        ("enter", "Open in Safe Mode"),
+        ("space", "Open in Safe Mode"),
+        ("escape", "Don’t Open"),
         ("tab tab enter", "Trust Project"),
         ("tab tab space", "Trust Project"),
-        ("shift-tab enter", "Don't Open"),
+        ("shift-tab enter", "Don’t Open"),
     ] {
         let answers = trust(true);
         let answer = ask(&answers, cx);
@@ -513,5 +513,5 @@ fn long_text_wraps_and_scrolls_and_every_answer_stays_in_the_window(cx: &mut Tes
         cx.simulate_keystrokes("pagedown");
     }
     assert_eq!(scrolled(cx), more, "to the end of the text");
-    assert_eq!(focused(cx).as_deref(), Some("Preview in Safe Mode"));
+    assert_eq!(focused(cx).as_deref(), Some("Open in Safe Mode"));
 }

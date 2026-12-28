@@ -1,6 +1,7 @@
 # SPEC-0144: Update with rebase and push options
 
-- **Version:** 6 · **Date:** 2026-12-04 (v6: Update Project is the eleventh entry of the VCS popup,
+- **Version:** 7 · **Date:** 2026-12-27 (v7: an update looks at changes and at text that is not saved after the fetch, and asks;
+  behaviour 11, AK-12); 2026-12-04 (v6: Update Project is the eleventh entry of the VCS popup,
   after the line and without a digit, since SPEC-0109 v2 behaviour 6; behaviour 1 and AK-4 still
   named the digit 3 of SPEC-0109 v1; no change of behaviour); 2026-11-06 (v5: the reset choice wraps inside the popup, behaviour 10; v4: Update Info and reset to the upstream; OBS-0022 L16; v2: lightweight tags, Enter in the target field, title
   follows the target, the reason of a rejection; hand test 70, D35; v3: Git's merge message for a remote-tracking branch; OBS-0022)
@@ -61,6 +62,17 @@ or over rewritten history, without a plain force push.
    status bar names the short ids of the commits given up. `git_pull` takes `reset` (the dry run only
    lists `dropped`). Refused while an operation waits. [STD, IMP-0322]
 10. **v5 – Reset choice:** the reset choice's text wraps inside the popup instead of running past its edge, and names the commits it gives up with the right plural ("1 local commit", "2 local commits"). [OBS-0022 Nachprüfung im Fenster 2026-11-06, L16]
+11. **v7 – Text that is not saved:** the fetch changes no file, so it always runs. Then, before the upstream is
+    joined, the update looks at what is in its way, text typed during the fetch included. With something in the
+    way nothing is joined, and the question of SPEC-0231 v7 behaviour 1 comes, Cancel selected; "Put my changes
+    aside …" goes on with the upstream already fetched. In the way are:
+    - **Merge:** files with changes, saved or not, that the result has another version of. An update that would
+      conflict is not attempted, as before.
+    - **Rebase:** any text that is not saved, when the upstream has something new. Saved changes: behaviour 2.
+    - **Reset:** text that is not saved, in a file the reset writes. Saved changes: behaviour 9.
+    `git_pull` refuses while any file has unsaved text (SPEC-0220 behaviour 9). A project on another computer:
+    SPEC-0318. [SPEC-0068 v16 behaviour 38,
+    rule 12]
 
 ## Acceptance criteria
 - **AK-1** Against a bare remote and two clones (`crates/vcs/tests/it/remote.rs`): update by rebase
@@ -77,6 +89,8 @@ or over rewritten history, without a plain force push.
   lightweight tag to the target branch, its title names the typed target, and Enter in the target
   field pushes; ⌃V and its entry "Update Project…" open Update Project with merge preselected; ↓ Enter rebases, reports
   "already up to date" and remembers rebase.
+- **AK-12 (v7)** For merge, rebase and reset: with unsaved text in a file the update writes HEAD, disk and text stay and the program asks; after "Put my changes aside …" both are
+  there. Without anything new in the upstream nobody asks.
 - **AK-5** Hand test (round 4, no. 70): both update methods and the push options against a real
   remote, next to the reference.
 

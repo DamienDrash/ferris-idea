@@ -251,7 +251,8 @@ impl From<RpcError> for MobileError {
         match e.code {
             // The host answers `unavailable` too, for a missing tool: then the connection works.
             ErrorCode::Unavailable if !e.answered => Self::Disconnected(e.message),
-            ErrorCode::Unavailable => Self::Remote(e.message),
+            // Written for the person who reads it (`SPEC-0321` behaviour 5a).
+            ErrorCode::Unavailable | ErrorCode::UnsupportedVersion => Self::Remote(e.message),
             ErrorCode::NotGranted | ErrorCode::Denied => {
                 Self::NotGranted(format!("{}: {}", e.code.as_str(), e.message))
             }
@@ -886,6 +887,19 @@ impl RemoteProject {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `SPEC-0321` behaviour 5a on the phone: an older host is named in a sentence, not by a code.
+    #[test]
+    fn an_older_host_is_refused_in_plain_words() {
+        let old = ferris_idea_session::hello::check_backend_minor(Some(1), "ferris-idea 1.16.0");
+        let shown = first_answer("nas:47100", old.unwrap_err()).to_string();
+        assert!(
+            shown.starts_with(
+                "Ferris IDEA on the host (ferris-idea 1.16.0) is older than this app."
+            ),
+            "{shown}"
+        );
+    }
 
     #[test]
     fn addresses_are_normalized_and_bad_ones_named() {

@@ -121,11 +121,7 @@ impl WorkbenchView {
                             .unwrap_or_else(|| name.clone());
                         this.start_run_in(name, RunStart::InTab(title), window, cx);
                     } else {
-                        this.status = Some(crate::run_model::cannot_start(
-                            name,
-                            "the configuration no longer exists",
-                        ));
-                        cx.notify();
+                        this.answer_cannot_start(name, "the configuration no longer exists", cx);
                     }
                 }
                 RunViewEvent::OpenConfiguration(name) => {
@@ -152,15 +148,14 @@ impl WorkbenchView {
                     match config.map(|c| ferris_idea_core::rerun_failed(&c, report)) {
                         Some(Ok(again)) => this.run_temporary_config(again, window, cx),
                         Some(Err(why)) => {
-                            this.status = Some(crate::run_model::cannot_start(name, &why));
-                            cx.notify();
+                            this.answer_cannot_start(name, &why, cx);
                         }
                         None => {
-                            this.status = Some(crate::run_model::cannot_start(
+                            this.answer_cannot_start(
                                 name,
                                 "the configuration no longer exists",
-                            ));
-                            cx.notify();
+                                cx,
+                            );
                         }
                     }
                 }
@@ -172,10 +167,10 @@ impl WorkbenchView {
 
     /// Runs the selected configuration (`Run`, SPEC-0087 behaviour 3); the editor keeps the focus.
     pub fn run_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.next_action();
         self.reload_run_configs();
         if let Some(problem) = self.run_problem() {
-            self.status = Some(problem);
-            cx.notify();
+            self.set_answer(StatusAnswer::failure(problem), cx);
             return;
         }
         let Some(name) = self.run_selected.clone() else {
@@ -196,6 +191,7 @@ impl WorkbenchView {
     /// runs reads the files, not the editors. False, with the reason in the status bar, when a
     /// document could not be saved; then nothing is started.
     pub(super) fn save_before_launch(&mut self, cx: &mut Context<Self>) -> bool {
+        self.next_action();
         let folders = self.remote_folders();
         let mut left: Vec<String> = self
             .save_all_editors(cx)
@@ -205,8 +201,7 @@ impl WorkbenchView {
         left.extend(self.remote_unsaved_names(cx));
         match crate::run_model::unsaved_refusal(&left) {
             Some(refusal) => {
-                self.status = Some(refusal);
-                cx.notify();
+                self.set_answer(self.with_decide(StatusAnswer::failure(refusal), cx), cx);
                 false
             }
             None => true,
@@ -238,6 +233,12 @@ impl WorkbenchView {
             .collect()
     }
 
+    /// Answers that configuration `name` cannot start, and why.
+    fn answer_cannot_start(&mut self, name: &str, reason: &str, cx: &mut Context<Self>) {
+        let why = crate::run_model::cannot_start(name, reason);
+        self.answer_refused_start(why, cx);
+    }
+
     /// Shows why configuration `name` cannot start: in the status bar and in its Run tab
     /// (`SPEC-0087` v6 behaviour 14, IMP-0394).
     pub(super) fn refuse_run(
@@ -247,7 +248,7 @@ impl WorkbenchView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.status = Some(crate::run_model::cannot_start(name, reason));
+        self.answer_cannot_start(name, reason, cx);
         let view = self.ensure_run_view(window, cx);
         view.update(cx, |v, cx| v.refuse(name, reason, cx));
         self.show_run = true;
@@ -298,6 +299,7 @@ impl WorkbenchView {
                             buttons: answers.iter().map(|a| (*a).to_owned()).collect(),
                             default: 0,
                             cancel: Some(1),
+                            keys: Default::default(),
                         },
                         DrawnFor::RerunRunning(name.to_owned()),
                     ));
@@ -339,7 +341,7 @@ impl WorkbenchView {
         });
         if let Err(e) = started {
             view.update(cx, |v, cx| v.refuse(name, &e, cx));
-            self.status = Some(crate::run_model::cannot_start(name, &e));
+            self.answer_cannot_start(name, &e, cx);
         } else if let Some(page) = configs
             .configs
             .iter()
@@ -350,7 +352,7 @@ impl WorkbenchView {
             })
         {
             // SPEC-0133 v2 behaviour 1 (hand test 60).
-            self.status = Some(page);
+            self.set_answer(StatusAnswer::outcome(page), cx);
         }
         self.show_run = true;
         cx.notify();
@@ -404,7 +406,8 @@ impl WorkbenchView {
         use crate::plugin_run_model::ConfirmChoice;
         match choice {
             ConfirmChoice::Cancel => {
-                self.status = Some(format!("Not started: {}", entry.config_name));
+                let left = format!("Not started: {}", entry.config_name);
+                self.set_answer(StatusAnswer::outcome(left), cx);
             }
             ConfirmChoice::RunOnce => self.start_run_named(&entry.config_name, window, cx),
             ConfirmChoice::AlwaysAllow => {

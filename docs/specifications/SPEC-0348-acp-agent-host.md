@@ -1,6 +1,7 @@
 # SPEC-0348: Agent host over ACP
 
-- **Version:** 10.7 · **Date:** 2026-12-24 (v10.7 2026-12-24: a price an agent did not report is
+- **Version:** 10.8 · **Date:** 2026-12-27 (v10.8 2026-12-27: an agent with hosts starts on Linux
+  where the sandbox has its namespaces layer, behaviour 40; v10.7 2026-12-24: a price an agent did not report is
   unknown, not 0, and holds the budgets it counts toward, behaviour 69, AK-36; v10.6 2026-12-24: on a self-hosted server a container of its own stands for
   the sandbox, behaviour 38a; v10.5 2026-12-23: a lock of the sums file is let go
   at once also while another thread starts a program, behaviour 68a, AK-34; v10.4 2026-12-22: who waits for the lock of the sums
@@ -382,8 +383,10 @@ it.
     program), when the policy has a problem (each problem with its entry), or when the sandbox's
     probe fails (SPEC-0347 behaviour 11). The dry run of `agent_host_start` answers the
     `sandbox`: `mechanism`, `ready` with its `reason`, the `policy` (resolved when valid), its
-    `problems` and the private temporary folder. On Linux a policy with hosts is refused
-    (SPEC-0347 behaviour 10), so an agent that needs the network is not started there yet.
+    `problems` and the private temporary folder. v10.8: On Linux an agent whose
+    policy has hosts starts where the sandbox has its namespaces layer (SPEC-0347 v3.14 behaviours 10
+    and 10a). Where the system refuses user namespaces it does not start; the refusal and the dry
+    run's `reason` (then with `ready` false) say why and what a person can do (SPEC-0347 behaviour 8d).
     [GEN, SPEC-0347, CLAUDE.md rule 12]
 41. **Shown per agent.** Every hosted agent carries its sandbox's summary (SPEC-0347 behaviour
     12): mechanism, read and write roots, hosts, the proxy's port and decisions so far;
@@ -1202,10 +1205,10 @@ it.
 - Conducting other agents with grants and budgets (M19.6), models and costs per agent (M19.7).
 
 ## Open points (integration)
-1. **Sandbox (SPEC-0347, M19.9).** Closed in v4 (behaviours 38–42). Still open: Linux agents that
-   need the network (SPEC-0347 behaviour 10 and its question Q1), shipping the Linux launcher
-   beside the packaged program, a policy proposed per detected agent (its own settings folder and
-   provider hosts), and the grant file for the IDE's MCP server inside the sandbox, which cannot
+1. **Sandbox (SPEC-0347, M19.9).** Closed in v4 (behaviours 38–42). v10.8: Linux agents
+   that need the network start (SPEC-0347 v3.14), and the Linux packages ship the launcher and its
+   AppArmor profile (SPEC-0354 v4). Still open: a policy proposed per detected agent (its own settings
+   folder and provider hosts), the launcher in the Flatpak and in the container image of `ferris-idea mcp`, and the grant file for the IDE's MCP server inside the sandbox, which cannot
    read the user's settings folder.
 2. **Shared agent configuration (SPEC-0346, M19.8).** Closed in v5.7: the project's rules and
    skills go with the first prompt, unless switched off per agent or the workspace is not trusted

@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 use std::os::unix::fs::symlink;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde_json::json;
 
@@ -40,14 +41,36 @@ fn tree(dir: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
     found
 }
 
+/// Holds the swapping thread of [`while_swapping`].
+#[derive(Default)]
+pub struct Swapper {
+    wanted: AtomicBool,
+    cycle: Mutex<()>,
+    /// The swaps there and back that are complete.
+    swaps: AtomicUsize,
+}
+
+impl Swapper {
+    /// Waits for the swap under way to end and starts no other one while the result is held:
+    /// `swap` is the real folder.
+    pub fn hold(&self) -> MutexGuard<'_, ()> {
+        // Without the flag the swapping thread could take the lock again and again.
+        self.wanted.store(true, Ordering::SeqCst);
+        let held = self.cycle.lock().unwrap_or_else(PoisonError::into_inner);
+        self.wanted.store(false, Ordering::SeqCst);
+        held
+    }
+}
+
 /// Runs `work` while another thread keeps swapping `swap` with a link to `outside`, which must
 /// stay as it is.
-pub fn while_swapping(name: &str, work: impl FnOnce(&Path)) {
+pub fn while_swapping(name: &str, work: impl FnOnce(&Path, &Swapper)) {
     let (root, dir) = beside(name);
     let outside = dir.join("outside");
     let before = tree(&outside);
     symlink(&outside, root.join("link")).unwrap();
     let stop = AtomicBool::new(false);
+    let swapper = Swapper::default();
     std::thread::scope(|s| {
         s.spawn(|| {
             // `work` may have made a new `swap` in the gap.
@@ -57,14 +80,19 @@ pub fn while_swapping(name: &str, work: impl FnOnce(&Path)) {
                 }
             };
             while !stop.load(Ordering::Relaxed) {
+                while swapper.wanted.load(Ordering::SeqCst) {
+                    std::thread::yield_now();
+                }
+                let _cycle = swapper.cycle.lock().unwrap_or_else(PoisonError::into_inner);
                 mv("swap", "real");
                 mv("link", "swap");
                 mv("swap", "link");
                 mv("real", "swap");
+                swapper.swaps.fetch_add(1, Ordering::SeqCst);
             }
         });
         // A failed check must end the other thread too.
-        let result = catch_unwind(AssertUnwindSafe(|| work(&root)));
+        let result = catch_unwind(AssertUnwindSafe(|| work(&root, &swapper)));
         stop.store(true, Ordering::Relaxed);
         if let Err(e) = result {
             resume_unwind(e);
@@ -77,7 +105,7 @@ pub fn while_swapping(name: &str, work: impl FnOnce(&Path)) {
 /// `SPEC-0317/AK-38`.
 #[test]
 fn a_folder_swapped_for_a_link_never_leads_outside() {
-    while_swapping("swap", |root| {
+    while_swapping("swap", |root, _| {
         let mut done = [0; 7];
         for i in 0..14_000 {
             let ok = match i % 7 {
@@ -149,7 +177,7 @@ fn links_inside_work_and_pipes_are_refused() {
 /// `SPEC-0317/AK-40`: documents, a room's file operations and the watch's listing.
 #[test]
 fn documents_and_the_watch_never_lead_outside() {
-    while_swapping("docs", |root| {
+    while_swapping("docs", |root, swapper| {
         let blobs = root.with_file_name("blobs");
         std::fs::create_dir_all(&blobs).unwrap();
         let mut alone = DocStore::new(root.to_owned(), Default::default());
@@ -167,9 +195,21 @@ fn documents_and_the_watch_never_lead_outside() {
             to: to.into(),
         };
         let gone = |path: &str| SetChange::Delete { path: path.into() };
-        let mut done = [0; 6];
-        for _ in 0..1_500 {
-            if let Ok(info) = alone.open("swap/a.rs", "c") {
+        // Successes of the held rounds by kind; successes, refusals and swaps of the others.
+        let mut held = [0; 6];
+        let (mut raced_ok, mut refused, mut swaps) = (0, 0, 0);
+        // 1,500 rounds against the swaps, and every eleventh, the first one too, with `swap` held
+        // still: on a loaded machine the swaps can otherwise spoil every single save.
+        for round in 0..1_650 {
+            let still = (round % 11 == 0).then(|| swapper.hold());
+            let before = swapper.swaps.load(Ordering::SeqCst);
+            let mut note = |kind: usize, ok: bool| match (&still, ok) {
+                (Some(_), _) => held[kind] += usize::from(ok),
+                (None, true) => raced_ok += 1,
+                (None, false) => refused += 1,
+            };
+            let opened = alone.open("swap/a.rs", "c");
+            if let Ok(info) = opened {
                 assert!(!info.text.contains("secret"));
                 let op = Op {
                     at: 0,
@@ -177,11 +217,13 @@ fn documents_and_the_watch_never_lead_outside() {
                     insert: "inside".into(),
                 };
                 let edited = alone.edit(&info.doc, info.revision, "c", 1, &[op]).unwrap();
-                done[0] += usize::from(alone.save(&info.doc, edited.revision, true).is_ok());
+                note(0, alone.save(&info.doc, edited.revision, true).is_ok());
                 let _ = alone.disk_check(&info.doc);
                 let now = alone.snapshot(&info.doc).unwrap();
                 assert!(!now.text.contains("secret"));
                 alone.close(&info.doc, "c");
+            } else {
+                note(0, false);
             }
             // The second change of a set fails now and then, which undoes the first.
             let sets = [
@@ -191,20 +233,30 @@ fn documents_and_the_watch_never_lead_outside() {
                 vec![gone("swap/sub")],
             ];
             for (i, set) in sets.iter().enumerate() {
-                done[i + 1] += usize::from(room.apply_set("p", 1, set).is_ok());
+                note(i + 1, room.apply_set("p", 1, set).is_ok());
             }
-            if let Ok(seen) = crate::watch::snapshot(root, &["swap/only-outside".into()]) {
+            let seen = crate::watch::snapshot(root, &["swap/only-outside".into()]);
+            note(5, seen.is_ok());
+            if let Ok(seen) = seen {
                 let names = format!("{:?}", seen.files);
                 assert!(!names.contains("only-outside"), "{names}");
-                done[5] += 1;
+            }
+            if still.is_none() {
+                swaps += swapper.swaps.load(Ordering::SeqCst) - before;
             }
         }
         for kept in std::fs::read_dir(blobs).unwrap() {
             assert_ne!(std::fs::read(kept.unwrap().path()).unwrap(), b"secret");
         }
         assert!(
-            done[0] > 0 && done[1] > 0 && done[4] > 0 && done[5] > 0,
-            "{done:?}"
+            held[0] > 0 && held[1] > 0 && held[4] > 0 && held[5] > 0,
+            "{held:?}"
+        );
+        // The other rounds really raced: the swaps went on and were felt both ways.
+        eprintln!("swaps {swaps}, succeeded {raced_ok}, refused {refused}");
+        assert!(
+            swaps >= 100 && raced_ok > 0 && refused > 0,
+            "swaps {swaps}, succeeded {raced_ok}, refused {refused}"
         );
     });
 }
@@ -213,7 +265,7 @@ fn documents_and_the_watch_never_lead_outside() {
 /// without an entry is said.
 #[test]
 fn the_history_of_a_save_never_leads_outside() {
-    while_swapping("history", |root| {
+    while_swapping("history", |root, _| {
         std::fs::create_dir(root.join(".ferris-idea")).unwrap();
         symlink("../swap", root.join(".ferris-idea/history")).unwrap();
         std::fs::write(root.join("a.txt"), "start").unwrap();

@@ -1,6 +1,14 @@
 # SPEC-0347: Sandbox for agent processes on the desktop
 
-- **Version:** 3.13 · **Date:** 2026-12-24 (v3.13 2026-12-24: what stands for the sandbox on a self-hosted
+- **Version:** 3.15 · **Date:** 2026-12-27 (v3.15 2026-12-27: what the installed Linux packages showed: the
+  refusal for missing user namespaces names the step that fits where Ferris IDEA is installed, behaviour 8d; the
+  proxy's folder that a crash left goes at the next start, behaviour 10; the packaged AppArmor profile loads
+  under AppArmor 3 too, behaviour 15; AK-25, AK-26. v3.14 2026-12-27: agents with hosts start on Linux: the
+  proxy listens on a Unix socket alone, the forwarder of behaviour 10 as built, behaviour 10a with
+  what holds against each way out, what a person can do where user namespaces are refused,
+  behaviours 8c, 8d, 8f, 13, AK-5, AK-23, AK-24. Up to v3.13 every such agent, the Claude Agent
+  included, was refused on Linux, although behaviour 10 described it;
+  v3.13 2026-12-24: what stands for the sandbox on a self-hosted
   server, behaviour 1a; v3.12 2026-12-23: the system's time zone data is
   readable on macOS, behaviour 5; without it Claude Code ends at its first date, hand test 223;
   v3.11 2026-12-16: the owner's decision of 2026-12-16
@@ -229,9 +237,9 @@ applied. The policy can be shown and checked over MCP before any agent uses it.
       process. [DOC, OSS, GEN]
 8c. In this order, each step after the one before succeeded: the namespaces (when available) and
     the new root; v3.5: loopback brought up in the network namespace (when the policy has
-    `listen_loopback`, behaviour 9a); the proxy forwarder of behaviour 10 (when the policy has
-    hosts); `no_new_privs`;
-    Landlock; seccomp; executing the program. Every failure ends the launcher with exit code 125
+    `listen_loopback`, behaviour 9a, or v3.14 hosts, behaviour 10); v3.14: with hosts the
+    forwarder's listener (behaviour 10); `no_new_privs`;
+    Landlock; seccomp; with hosts the forwarder; executing the program. Every failure ends the launcher with exit code 125
     and one line on standard error that starts with `ferris-idea-sandbox: refused:` and names the
     step; the program is never executed after a failed step. [GEN]
 8d. Before the first step the launcher checks which layers the kernel offers and which of P1–P6
@@ -249,6 +257,28 @@ applied. The policy can be shown and checked over MCP before any agent uses it.
       (Landlock knows ports, not addresses; seccomp refuses inet sockets), so the refusal names
       `listen_loopback` and the missing namespaces layer.
     There is no setting that starts a program when this check refuses. [GEN, CLAUDE.md rule 12]
+    v3.14: When user namespaces are the missing layer, the refusal also says why this system refuses
+    them and what a person can do, from what the kernel reports:
+    - `kernel.apparmor_restrict_unprivileged_userns` is 1 (Ubuntu since 23.10): AppArmor refuses
+      them; an administrator can allow them for the launcher alone, and the message gives the
+      profile for the launcher's path (behaviour 15) and the command that loads it. A path with
+      other characters than letters, digits, `/`, `.`, `_`, `+` and `-` is not written into a
+      profile; the message then says to install Ferris IDEA in a folder without them;
+      v3.15: the profile is given only where it is the right step. Before that, in this order: when
+      `/etc/apparmor.d/ferris-idea-sandbox-launch` already names the launcher's path (the Debian package
+      installs it), the message says that AppArmor reads it at the next start of the computer and gives only
+      the command that loads it now, never to write that file; when the launcher runs from an AppImage (its
+      `AppRun` stands two folders above `bin/`), the message says that a profile cannot name it and points to
+      the Debian package and the archive; when the launcher or a folder above it is not root's or anybody may
+      write there, the message says to install Ferris IDEA where only an administrator can write and gives no
+      profile, since one for such a path would allow user namespaces to whatever is put there;
+    - `kernel.unprivileged_userns_clone` or `user.max_user_namespaces` is 0: they are switched off
+      for the whole system; the message names the setting and leaves the choice to the administrator;
+    - otherwise: the kernel, or the container Ferris IDEA runs in, does not allow them; the message
+      says to start Ferris IDEA outside the container.
+    Ferris IDEA changes none of these settings, loads no profile and never asks for a password. The
+    message is part of the refusal wherever it is shown (the agent's start, its dry run, MCP
+    `sandbox_policy`). [GEN, CLAUDE.md rule 12]
 8e. The launcher keeps the workspace's rule `forbid(unsafe_code)`: the system calls are made
     through safe bindings, and the seccomp program is built and loaded by a library chosen in the
     implementation (licence checked, own pull request for the dependency, AGENTS.md rule 14).
@@ -267,9 +297,10 @@ applied. The policy can be shown and checked over MCP before any agent uses it.
     and both end with the program's exit status (128 plus the signal when a signal ended it).
     Without the namespaces layer the launcher applies Landlock and seccomp to itself and executes
     the program. A working folder outside the roots becomes `/`. The probe of behaviour 11 prints
-    the layers and the protections each gives, which the summary of behaviour 12 carries. Until
-    the forwarder of behaviour 10 is built, a policy with hosts is refused on Linux with that
-    reason. [GEN]
+    the layers and the protections each gives, which the summary of behaviour 12 carries. v3.14:
+    For a policy with hosts the launcher needs `--proxy <socket>` between the policy and what to run,
+    the absolute path of the proxy's socket (behaviour 10); hosts without it, it without hosts, or a
+    path that is no Unix socket are refused. [GEN]
 
 8g. v3.3: Giving up root. An `execve` by a process whose user id is not 0 in its user namespace
     drops every capability, so a first process started with the person's own ids mapped could not
@@ -318,16 +349,49 @@ applied. The policy can be shown and checked over MCP before any agent uses it.
    `HTTP_PROXY` and `ALL_PROXY` (and their lower-case forms) naming the proxy; whatever does not use
    them has no network. Each decision (destination, allowed or refused, reason) is kept for the
    process's summary (behaviour 12). The proxy lives as long as the sandboxed process. [GEN, STD]
-10. On Linux (v3) the proxy of behaviour 9 also listens on a Unix socket in a folder of its own
-    that only the person can open (`0700`). With hosts, the launcher binds that socket into the
-    mount namespace, brings up loopback in the network namespace and, before `no_new_privs`,
-    starts a forwarder inside the sandbox: it listens on `127.0.0.1:<port>` of the namespace and
-    passes each connection on to the socket, nothing else. The program gets the proxy variables
-    naming `127.0.0.1:<port>` as on macOS, and so reaches exactly the hosts of the policy, with the
-    same decisions and refusals; connecting to the socket directly reaches the same proxy and
-    nothing more. The forwarder lives in the sandbox's namespaces with the same seccomp filter; the
-    program cannot trace it (P4, P6). Without hosts there is no socket, no forwarder and loopback
-    stays down. [GEN, STD]
+10. On Linux (v3; v3.14 as built) the proxy of behaviour 9 listens on a Unix socket instead, and on
+    no port of the machine, so no other user and no other program finds it on loopback. The socket
+    lies in a folder of its own that only the person can open (`0700`, created new, never an existing
+    one), outside every write root, and goes with the proxy. With hosts, the launcher binds the
+    socket alone into the new root, read-only (as behaviour 9d does: it can be connected to, not
+    replaced); brings up loopback in the sandbox's network namespace as in behaviour 9a; and, when
+    the first process has given up root (behaviour 8g), listens on `127.0.0.1:3128` of that namespace.
+    After Landlock and seccomp the same process starts the forwarder, threads that pass each
+    connection on to the socket and nothing else, at most 128 at once. The program gets the proxy
+    variables of behaviour 9 naming `127.0.0.1:3128` and so reaches exactly the hosts of the policy,
+    with the same decisions and refusals. Landlock (ABI 4 and later) allows TCP `connect` to that
+    port and `bind` to none, unless `listen_loopback` is set (behaviour 9a); from ABI 9 the socket
+    alone gets the right to be connected to. Without hosts there is no socket, no forwarder and
+    loopback stays down. [GEN, STD, DOC (`network_namespaces(7)`, `unix(7)`)]
+    - **Where the list is enforced:** in the proxy, a part of Ferris IDEA outside the sandbox. The
+      forwarder decides nothing: it is the sandbox's first process with the program's own rights and
+      no capability. A program that took it over, or connects to the socket itself, reaches the same
+      proxy and the same list.
+    - **When it ends:** a proxy or forwarder that is gone leaves the program without network, never
+      with another one.
+    - v3.15: **After a crash** the folder stays, with the socket nobody answers any more. The next proxy on a
+      socket removes such folders below the same temporary folder: only the person's own real folders of the
+      proxy's name, older than a minute, whose socket is absent or refuses a connection; only the socket is
+      deleted and then the folder if it is empty. A failure is ignored: it never stops the start.
+10a. v3.14: **What holds against each way out**, on Linux; nothing of it relies on the program's
+    good will:
+    - **Another host:** the proxy answers `403`; the decision is in the summary.
+    - **An address directly, IPv4 or IPv6, or a program that ignores the proxy variables:** the
+      network namespace has only loopback and no route, so no packet leaves it (behaviour 8b).
+    - **Name lookups:** there is no name server inside and no way to one outside; UDP stays on the
+      sandbox's own loopback. The proxy resolves the name of an allowed host, and only that.
+    - **Private, link-local, shared and loopback addresses:** through the proxy only when that very
+      address is an entry; a listed name that leads to one is refused (behaviour 9). Cloud metadata
+      addresses are never reached (SPEC-0387 behaviour 7). The machine's own loopback is not the
+      sandbox's: `127.0.0.1` inside reaches the sandbox's processes only.
+    - **Redirects:** the proxy follows none. The program asks for the new destination like for any
+      other, and it is checked the same.
+    - **Listening:** where Landlock is below ABI 4, a program with hosts may listen on the
+      sandbox's own loopback, which nobody outside reaches (behaviour 9a, L1 and L2).
+    - **Residual, the same on macOS:** **N1** the tunnel is encrypted end to end, so what goes to an
+      allowed host is not looked at: the program can send that host whatever it may read, and a host
+      behind a shared front (a content delivery network) can be asked for another site of that front.
+      An entry is therefore trust in the host's operator. [GEN, CLAUDE.md rule 12]
 
 9a. v3.4: **Listening on loopback (the owner's decision of 2026-12-08).** A policy may carry
     `listen_loopback`, a boolean that is false unless given; any other value is refused, like any
@@ -491,7 +555,7 @@ applied. The policy can be shown and checked over MCP before any agent uses it.
     `sandbox-exec` is present; Linux (v3): the check of behaviour 8d, with the layers and the
     protections each gives, so a refusal names what is missing; other systems: not available), the fixed locations
     of behaviour 5, and on macOS the Seatbelt `profile` (with the proxy port left open, since it is
-    chosen at launch). On Linux a policy with hosts is valid; when the namespaces layer is missing, `available`
+    chosen at launch). On Linux a policy with hosts is valid (v3.14: earlier versions answered `valid: false`); when the namespaces layer is missing, `available`
     is false for it with the reason of behaviour 8d. It needs no right and changes nothing. [ADR-0008, ADR-0023 rule 7]
 
 ### Agent host (v2)
@@ -516,7 +580,10 @@ applied. The policy can be shown and checked over MCP before any agent uses it.
     Where AppArmor restricts unprivileged user namespaces (`kernel.apparmor_restrict_unprivileged_userns`,
     Ubuntu since 23.10), the deb and rpm packages install a profile that allows the `userns` rule to
     that launcher's installed path alone and is otherwise unconfined, as browsers do for their
-    sandboxes; nothing else of the system changes, and no `sysctl` is set. The AppImage and the
+    sandboxes; nothing else of the system changes, and no `sysctl` is set. v3.15: The packaged profile
+    pins the policy ABI 3.0 and has no `userns` rule. That ABI knows no user namespace mediation, so for
+    this one path nothing refuses them, on AppArmor 4 and 5 as with the rule; AppArmor 3 cannot read
+    the rule or the ABI 4.0, and one profile it cannot read makes its whole service fail. The AppImage and the
     archive name this step in their installation notes. Inside Flatpak, whose own filter refuses new
     user namespaces, the launcher works with Landlock and seccomp alone (behaviour 8d) and network
     agents are refused there with that reason. [GEN, SPEC-0354]
@@ -554,7 +621,7 @@ applied. The policy can be shown and checked over MCP before any agent uses it.
   outside the roots fail, `/proc` lists only the sandbox's processes, a signal to the parent fails,
   connecting to `127.0.0.1` outside and to a Unix socket outside the write roots fails, and `unshare`
   and `ptrace` answer `EPERM`; with hosts, the allowed listener is reached through the proxy and a
-  non-allowed one is refused; ending the program ends every process it left inside
+  non-allowed one is refused (v3.14: AK-23); ending the program ends every process it left inside
   (`crates/sandbox/tests/it/linux.rs`).
 - **AK-9** v3: the check of behaviour 8d, given the layers as data, refuses without user
   namespaces and Landlock, refuses Landlock ABI 5 without namespaces naming P4, refuses hosts
@@ -653,6 +720,30 @@ applied. The policy can be shown and checked over MCP before any agent uses it.
   (`linux::connect_socket_reaches_only_the_host_socket_and_cannot_replace_it`) (behaviours 9d,
   12d).
 
+- **AK-23** v3.14, on Linux: a made-up agent whose policy names its provider, a listener of the
+  machine, gets the provider's answer through the proxy; refused by the proxy are the redirect the
+  provider answers with, another listener, a listed name that resolves to loopback, a private, a
+  metadata and an IPv6 address; refused by the namespace are direct connections to the provider, to
+  another listener and to IPv4 and IPv6 addresses elsewhere, and a datagram to a name server's stand-in
+  does not arrive; connecting to the proxy's socket directly gives the same refusal, and the socket
+  cannot be removed; the summary counts exactly these decisions; the proxy's folder is `0700` and
+  gone afterwards. Without the namespaces layer the launch is refused with the reason of behaviour 8d
+  and nothing starts (`linux::a_network_agent_reaches_only_its_provider`,
+  `proxy::the_proxy_on_a_socket_serves_only_its_folder`) (behaviours 10, 10a).
+- **AK-24** v3.14: the refusal for missing user namespaces names the cause and the step for each of the three cases of
+  behaviour 8d, writes a path into a profile only when it has none but the allowed characters
+  (`layers::tests::the_refusal_says_why_and_what_a_person_can_do`); `SandboxCommand` gives the
+  launcher `--proxy` with a socket exactly when the policy has hosts, and refuses a proxy folder in
+  a write root (`crates/sandbox/src/lib.rs` tests); the launcher refuses hosts without `--proxy`, `--proxy` without hosts and a path that is no socket
+  (`linux::the_launcher_needs_the_proxy_socket_exactly_with_hosts`) (behaviours 8d, 8f, 10).
+- **AK-25** v3.15: the refusal gives the profile only for a launcher in root's folders without an installed
+  profile; with one it gives the command that loads it, for an AppImage the other packages, and in a folder that is
+  not root's the install step, each without a profile to write
+  (`layers::tests::the_refusal_names_the_step_that_fits_the_place`) (behaviour 8d).
+- **AK-26** v3.15: a start on a socket removes the folder a crash left and keeps the folder of a living proxy,
+  a new one, one with other files in it and a link of that name
+  (`proxy::tests::the_folder_a_crash_left_goes_at_the_next_start`) (behaviour 10).
+
 ## Out of scope
 - Choosing a policy per agent in the window (the agent host's start in the sandbox and its summary
   are behaviour 14 since v2).
@@ -664,7 +755,8 @@ applied. The policy can be shown and checked over MCP before any agent uses it.
 None: the reference has no sandbox for agent processes. Deviation from the intended design: on
 macOS `listen_loopback` cannot be held to loopback and to the process's own port (behaviour 9a,
 R1–R3; accepted by the owner, Q2). On Linux without the namespaces layer a sandboxed process gets
-no pseudo-terminal, narrower than behaviour 6b (behaviour 8h). On Linux the listener is narrower than the decision's wording
+no pseudo-terminal, narrower than behaviour 6b (behaviour 8h), and a process with hosts is not
+started (behaviour 8d). On Linux the listener is narrower than the decision's wording
 (reachable from inside the sandbox only, L2).
 
 ## Open questions

@@ -413,6 +413,15 @@ pub struct AppearanceSettings {
     /// The zoom of every window in percent, 100 for none (`SPEC-0061` v20 behaviour 69; clamped
     /// to [`IDE_ZOOMS`]).
     pub ide_zoom: u16,
+    /// The line in the status bar that names the area with the keyboard focus (`SPEC-0061` v26
+    /// behaviour 73).
+    pub focus_line: bool,
+    /// The status bar shows answers that report a success (`SPEC-0061` v27 behaviour 74); failures
+    /// always show.
+    pub success_notes: bool,
+    /// Names and keys under the icons of the side bars and words beside Save, Run, Debug and Stop
+    /// (`SPEC-0061` v28 behaviour 77).
+    pub button_names: bool,
     /// The language of the window (`SPEC-0369` behaviour 8): `system`, the default, follows the
     /// system's preferred languages; otherwise a language tag such as `de` or `zh-CN`.
     pub language: String,
@@ -433,6 +442,9 @@ impl Default for AppearanceSettings {
             editor_scheme: String::new(),
             startup_animation: true,
             ide_zoom: 100,
+            focus_line: true,
+            success_notes: true,
+            button_names: true,
             language: "system".into(),
         }
     }

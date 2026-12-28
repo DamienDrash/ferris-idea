@@ -1,6 +1,6 @@
 # SPEC-0058: Editor view
 
-- **Version:** 5 · **Date:** 2026-11-16 (v5: the gutter icons answer to keys, `EditorFocusGutter`, behaviour 13, AK-8; twelfth package of docs/research/KEYMAP_COVERAGE.md); 2026-11-15 (v4 after OBS-0065 S1: Save All saved only the editor in
+- **Version:** 6 · **Date:** 2026-12-27 (v6: a second save no longer overwrites a file changed on disk, behaviours 10 and 12); 2026-11-16 (v5: the gutter icons answer to keys, `EditorFocusGutter`, behaviour 13, AK-8; twelfth package of docs/research/KEYMAP_COVERAGE.md); 2026-11-15 (v4 after OBS-0065 S1: Save All saved only the editor in
   front; it now saves every editor of the window with unsaved changes, behaviour 12, AK-7; v3: saving when the window loses the focus is a setting, SPEC-0337 behaviour 2; v2: saving with local history, changes on disk)
 - **Sources:** GEN (how IDE editors draw and handle a document: gutter with line numbers, caret row,
   selections, carets, mouse selection, input methods; F-010), SPEC-0057 (editor commands), SPEC-0028
@@ -49,8 +49,8 @@ the editor commands of SPEC-0057.
 
 10. **Saving:** `SaveDocument` (and Save All for each file, behaviour 12) writes the buffer and records the file's previous and new content
     in the workspace's local history (SPEC-0044). If another program changed the file since the editor read
-    or last saved it, the first save is refused with a message in the status bar and the second save
-    overwrites the disk version; a write error is reported there too. [GEN, SPEC-0044]
+    or last saved it, nothing is written and Ferris IDEA asks (v6: SPEC-0026 behaviours 7 to 9; before, the
+    second save overwrote the disk version); a write error is reported in the status bar. [GEN, SPEC-0044]
 11. **Changes on disk:** every 2 seconds the open files are compared with what the editor last read or
     wrote (modification time and size first, then the text). An editor without unsaved changes reloads the
     disk version as one undo step and says so; an editor with unsaved changes keeps its text and warns that
@@ -67,10 +67,10 @@ the editor commands of SPEC-0057.
     b. A read-only file is not written (SPEC-0336); a read-only editor in front does not keep the
        other files from being saved. [GEN]
     c. A file that could not be written, or that changed on disk, stays modified and its editor
-       says why, as when quitting (SPEC-0261 behaviour 3); the next Save All tries it again, and
-       the second save of a file changed on disk overwrites it (behaviour 10). [GEN]
+       says why, as when quitting (SPEC-0261 behaviour 3); the next Save All tries it again. About a
+       file changed on disk Save All asks (v6, behaviour 10); no save overwrites it by itself. [GEN]
     d. In a remote project every modified document is saved on the host the way ⌘S saves one
-       (SPEC-0317 v3 behaviour 10), each with its own conflict check and second save. [GEN]
+       (SPEC-0317 v3 behaviour 10), each with its own conflict check and question. [GEN]
     e. `SaveDocument` still saves only its own editor. An editor outside a project window
        (`ferris-idea edit`, behaviour 9) saves its own file on `SaveAll`. [GEN]
 13. **Focus Gutter (v5):** `EditorFocusGutter` (⌥⇧6 then F in the bundled keymaps) gives the keys

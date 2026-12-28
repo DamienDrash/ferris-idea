@@ -222,6 +222,12 @@ pub const MENUS: &[(&str, &[Entry])] = &[
                 "Appearance",
                 &[
                     A("Tool Window Bars", "ViewToolButtons"),
+                    // SPEC-0061 v26 behaviour 73.
+                    A("Focus Line", "FerrisIDEA.FocusLine"),
+                    // SPEC-0061 v27 behaviour 74.
+                    A("Success Notes", "FerrisIDEA.SuccessNotes"),
+                    // SPEC-0061 v28 behaviour 77.
+                    A("Button Names", "FerrisIDEA.ButtonNames"),
                     // SPEC-0124 v20 behaviour 21, SPEC-0061 v20 behaviour 69.
                     S,
                     Sub(
@@ -675,6 +681,14 @@ pub const MENUS: &[(&str, &[Entry])] = &[
                     A("Hide All Tool Windows", "HideAllWindows"),
                     // SPEC-0167 v5 behaviours 16 and 18.
                     A("Jump to Last Tool Window", "JumpToLastWindow"),
+                    // SPEC-0275 v30 behaviour 28d.
+                    A("Next Area", "FerrisIDEA.NextArea"),
+                    A("Previous Area", "FerrisIDEA.PreviousArea"),
+                    // SPEC-0061 v27 behaviour 74.
+                    A("Press the Button of the Answer", "FerrisIDEA.PressAnswer"),
+                    A("Dismiss the Answer", "FerrisIDEA.DismissAnswer"),
+                    // SPEC-0026 v6 behaviour 8.
+                    A("Decide About a Changed File…", "FerrisIDEA.FileConflict"),
                     A("Close Active Tab", "CloseActiveTab"),
                     S,
                     A("Stretch to Left", "ResizeToolWindowLeft"),
@@ -1493,6 +1507,13 @@ mod tests {
                 "Hide Active Tool Window",
                 "Hide All Tool Windows",
                 "Jump to Last Tool Window",
+                // SPEC-0275 v30 behaviour 28d.
+                "Next Area",
+                "Previous Area",
+                // SPEC-0061 v27 behaviour 74.
+                "Press the Button of the Answer",
+                "Dismiss the Answer",
+                "Decide About a Changed File…",
                 "Close Active Tab",
                 "-",
                 "Stretch to Left",

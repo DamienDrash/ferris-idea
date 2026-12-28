@@ -55,6 +55,7 @@ fn swap_red_blue(svg: &[u8]) -> Vec<u8> {
 
 /// Rasterised icons by key and variant (dark or light).
 type IconCache = Mutex<HashMap<(String, bool), Arc<Image>>>;
+type ColourCache = Mutex<HashMap<(String, u32), Arc<Image>>>;
 
 fn image(key: &str, dark: bool) -> Option<Arc<Image>> {
     static CACHE: OnceLock<IconCache> = OnceLock::new();
@@ -94,15 +95,6 @@ pub fn icon(key: &str) -> gpui::AnyElement {
     }
 }
 
-/// Whether icons drawn on `background` need the dark theme's variant (light strokes): the
-/// background is dark, such as the blue of a selected tool window button in the light themes (D4,
-/// hand test 28).
-pub fn dark_variant_on(background: ferris_idea_ui::theme::Rgba) -> bool {
-    let [r, g, b] =
-        [16, 8, 0].map(|shift| f32::from(((background.rgb >> shift) & 0xff) as u8) / 255.0);
-    0.2126 * r + 0.7152 * g + 0.0722 * b < 0.5
-}
-
 /// An icon element of `size` logical pixels (20 on the stripes and in the main toolbar,
 /// `SPEC-0061` v4); 16 px icons are scaled as the reference does.
 pub fn icon_sized(key: &str, size: f32) -> gpui::AnyElement {
@@ -126,15 +118,48 @@ pub fn icon_sized_disabled(key: &str, size: f32) -> gpui::AnyElement {
     }
 }
 
-/// An icon of `size` logical pixels for `key` drawn on `background`, in the variant that
-/// contrasts with it.
-pub fn icon_on_sized(
-    key: &str,
-    background: ferris_idea_ui::theme::Rgba,
-    size: f32,
-) -> gpui::AnyElement {
-    match image(key, dark_variant_on(background)) {
-        Some(i) => img(i).size(px(size)).flex_none().into_any_element(),
+/// `svg`, a light variant, with every line in `rgb` and its pale areas left out: the icon in one colour.
+fn in_colour(svg: &[u8], rgb: u32) -> Vec<u8> {
+    let text = String::from_utf8_lossy(svg);
+    let mut out = text.clone().into_owned();
+    for (at, _) in text.rmatch_indices("\"#") {
+        let hex = text.get(at + 2..at + 8);
+        let Some(own) = hex.and_then(|h| u32::from_str_radix(h, 16).ok()) else {
+            continue;
+        };
+        let pale = own.to_be_bytes()[1..].iter().all(|&b| b >= 0xe0);
+        let new = if pale {
+            "none".to_owned()
+        } else {
+            format!("#{rgb:06X}")
+        };
+        out.replace_range(at + 1..at + 8, &new);
+    }
+    out.into_bytes()
+}
+
+/// An icon of `size` logical pixels for `key` in the one colour `rgb`, that of the name beside it
+/// (`SPEC-0061` v29 behaviour 75).
+pub fn icon_in_colour(key: &str, rgb: u32, size: f32) -> gpui::AnyElement {
+    static CACHE: OnceLock<ColourCache> = OnceLock::new();
+    let mut cache = CACHE
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let made = || {
+        let svg = doubled(&in_colour(ferris_idea_ui::icons::svg(key, false)?, rgb));
+        Some(Arc::new(Image::from_bytes(
+            ImageFormat::Svg,
+            swap_red_blue(&svg),
+        )))
+    };
+    let at = (key.to_owned(), rgb);
+    let image = cache.get(&at).cloned().or_else(made);
+    match image {
+        Some(i) => {
+            cache.insert(at, i.clone());
+            img(i).size(px(size)).flex_none().into_any_element()
+        }
         None => gpui::div().size(px(size)).flex_none().into_any_element(),
     }
 }
@@ -176,12 +201,24 @@ mod tests {
         );
     }
 
+    /// SPEC-0061 AK-53: on the selected button nothing of any icon keeps a colour of its own, and
+    /// something of it is drawn.
     #[test]
-    fn icon_variant_follows_the_background() {
-        let rgba = |rgb| ferris_idea_ui::theme::Rgba { rgb, alpha: 255 };
-        assert!(dark_variant_on(rgba(0x3574f0)));
-        assert!(dark_variant_on(rgba(0x2b2d30)));
-        assert!(!dark_variant_on(rgba(0xffffff)));
-        assert!(!dark_variant_on(rgba(0xdfe1e5)));
+    fn the_selected_icon_has_the_colour_of_its_name() {
+        use crate::button_names::name_rgb;
+        for id in ferris_idea_ui::theme::ThemeId::ALL {
+            let rgb = name_rgb(&crate::palette::Palette::bundled(id), true, true);
+            for w in ferris_idea_ui::tool_windows::ToolWindow::ALL {
+                let svg = ferris_idea_ui::icons::svg(w.stripe_icon(), false).unwrap();
+                let text = String::from_utf8(in_colour(svg, rgb)).unwrap();
+                let wanted = format!("{rgb:06X}\"");
+                let own = text
+                    .split("\"#")
+                    .skip(1)
+                    .filter(|c| !c.starts_with(&wanted));
+                assert_eq!(own.count(), 0, "{id:?} {w:?}: {text}");
+                assert!(text.contains(&wanted), "{w:?} is drawn");
+            }
+        }
     }
 }

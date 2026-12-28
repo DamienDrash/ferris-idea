@@ -6,7 +6,7 @@
 pub use ferris_idea_database::Dialect;
 use ferris_idea_database::connector::{Field, Origin, Status};
 use ferris_idea_database::connector_share;
-use ferris_idea_database::{ConnectionForm, ConnectionProfile, Connector, SslMode};
+use ferris_idea_database::{ConnectionForm, ConnectionProfile, Connector, KeyringPrompt, SslMode};
 use gpui::{Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, Window, div, prelude::*, px};
 
 use crate::editor_view::EditorView;
@@ -24,6 +24,8 @@ pub enum ConnectionDialogEvent {
         form: ConnectionForm,
         /// A password typed into the dialog.
         password: Option<String>,
+        /// Whether the keyring service may run its prompt for it (`SPEC-0008` v11 behaviour 21).
+        keyring: KeyringPrompt,
     },
     /// Connect with the form as it is.
     Test {
@@ -33,6 +35,8 @@ pub enum ConnectionDialogEvent {
         form: ConnectionForm,
         /// A password typed into the dialog.
         password: Option<String>,
+        /// Whether the keyring service may run its prompt for it (`SPEC-0008` v11 behaviour 21).
+        keyring: KeyringPrompt,
     },
     /// Create the empty database file the form names (`SPEC-0108` v13 behaviour 23): SQLite and
     /// DuckDB, only on the user's click.
@@ -117,6 +121,8 @@ fn seconds(field: &str, text: &str) -> Result<Option<u32>, String> {
 /// Adds or edits one connection (behaviour 1).
 pub struct ConnectionDialog {
     id: Option<String>,
+    /// The permissions of the presses of Save and Test (`SPEC-0008` v11 behaviour 21).
+    keyring: Vec<KeyringPrompt>,
     /// The saved store being edited (`SPEC-0310` v5 behaviour 10).
     store: Option<ferris_idea_nosql::StoreProfile>,
     /// What a pasted URL of a store says (`SPEC-0310` v9 behaviour 18): more than the fields show.
@@ -151,7 +157,21 @@ pub struct ConnectionDialog {
     focus: FocusHandle,
     /// The focus of every button and checkbox (v15 behaviour 25), by id.
     controls: std::collections::HashMap<&'static str, FocusHandle>,
+    /// The form between the title and the result, where it is longer than the window (v19
+    /// behaviour 31), and whether what Tab reached is still to be scrolled into view.
+    scroll: gpui::ScrollHandle,
+    reveal: std::rc::Rc<std::cell::Cell<bool>>,
 }
+
+/// The controls under the form, which never scroll.
+const BELOW_THE_FORM: [&str; 6] = [
+    "conn-test-copy",
+    "conn-test",
+    "conn-create-file",
+    "conn-report",
+    "conn-cancel",
+    "conn-save",
+];
 
 /// The buttons and checkboxes of the dialog that Tab reaches while they are shown.
 const CONTROLS: [&str; 19] = [
@@ -333,9 +353,12 @@ impl ConnectionDialog {
             has_password: profile.is_some_and(|p| p.secret.is_some()),
             note: None,
             tested: None,
+            keyring: Vec::new(),
             details: None,
             focus: cx.focus_handle(),
             controls: CONTROLS.map(|id| (id, cx.focus_handle())).into(),
+            scroll: gpui::ScrollHandle::new(),
+            reveal: Default::default(),
         }
     }
 
@@ -912,8 +935,37 @@ impl ConnectionDialog {
         }
     }
 
+    /// Keeps the permission of a press of Save or Test, so closing the dialog takes it back; `false`
+    /// while the prompt of an earlier press is open (`SPEC-0008` v11 behaviour 21).
+    fn may_ask(&mut self, keyring: &KeyringPrompt) -> bool {
+        if self.keyring.iter().any(KeyringPrompt::is_open) {
+            return false;
+        }
+        self.keyring.push(keyring.clone());
+        true
+    }
+
+    /// Dismisses the keyring's prompt the dialog's presses opened: the dialog was closed.
+    pub(crate) fn withdraw_keyring(&mut self) {
+        for keyring in self.keyring.drain(..) {
+            keyring.withdraw();
+        }
+    }
+
+    /// The permission of the last press of Save or Test (tests).
+    pub fn last_keyring(&self) -> Option<&KeyringPrompt> {
+        self.keyring.last()
+    }
+
     /// Asks the workbench to connect with the form (behaviour 6).
     pub fn test(&mut self, cx: &mut Context<Self>) {
+        self.test_asking(KeyringPrompt::default(), cx);
+    }
+
+    fn test_asking(&mut self, keyring: KeyringPrompt, cx: &mut Context<Self>) {
+        if !self.may_ask(&keyring) {
+            return;
+        }
         self.details = None;
         self.note = Some(("Connecting…".into(), false));
         self.tested = Some(self.form(cx));
@@ -921,6 +973,7 @@ impl ConnectionDialog {
             id: self.id.clone(),
             form: self.form(cx),
             password: self.password(cx),
+            keyring,
         });
         cx.notify();
     }
@@ -970,14 +1023,22 @@ impl ConnectionDialog {
 
     /// Asks the workbench to save the form (behaviour 3).
     pub fn save(&mut self, cx: &mut Context<Self>) {
+        self.save_asking(KeyringPrompt::default(), cx);
+    }
+
+    fn save_asking(&mut self, keyring: KeyringPrompt, cx: &mut Context<Self>) {
         if let Some(problem) = self.problem(cx) {
             self.set_note(problem, true, cx);
+            return;
+        }
+        if !self.may_ask(&keyring) {
             return;
         }
         cx.emit(ConnectionDialogEvent::Save {
             id: self.id.clone(),
             form: self.form(cx),
             password: self.password(cx),
+            keyring,
         });
     }
 
@@ -1112,8 +1173,15 @@ impl ConnectionDialog {
         self.focused_control(window)
     }
 
-    /// Does what the button or checkbox `id` is for, pressed by mouse or key.
-    fn press(&mut self, id: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+    /// Does what the button or checkbox `id` is for, pressed by mouse or key; `keyring` is the
+    /// permission of that press.
+    fn press(
+        &mut self,
+        id: &'static str,
+        keyring: KeyringPrompt,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match id {
             "conn-system" => self.toggle_picker(window, cx),
             "conn-system-export" => self.export_definition(cx),
@@ -1129,11 +1197,11 @@ impl ConnectionDialog {
             "conn-read-only" => self.read_only = !self.read_only,
             "conn-ssl-stronger" => self.set_ssl(SslMode::VerifyFull, cx),
             "conn-test-copy" => self.copy_test_result(cx),
-            "conn-test" => self.test(cx),
+            "conn-test" => self.test_asking(keyring, cx),
             "conn-create-file" => self.create_file(cx),
             "conn-report" => self.report(cx),
             "conn-cancel" => cx.emit(ConnectionDialogEvent::Close),
-            "conn-save" => self.save(cx),
+            "conn-save" => self.save_asking(keyring, cx),
             _ => {}
         }
         // "Use verify-full" goes once it was pressed; its choice stands before it.
@@ -1170,6 +1238,34 @@ impl ConnectionDialog {
         .detach();
     }
 
+    /// An invisible child that scrolls the form until its parent is in view, once after Tab.
+    fn revealed(&self) -> impl IntoElement + use<> {
+        let (scroll, reveal) = (self.scroll.clone(), self.reveal.clone());
+        gpui::canvas(
+            move |bounds, window, cx| {
+                if !reveal.take() {
+                    return;
+                }
+                let view = scroll.bounds();
+                let by = if bounds.top() < view.top() {
+                    view.top() - bounds.top()
+                } else {
+                    (view.bottom() - bounds.bottom()).min(px(0.))
+                };
+                if by != px(0.) {
+                    let offset = scroll.offset();
+                    scroll.set_offset(gpui::point(offset.x, offset.y + by));
+                    // Drawn again at once, with the form at its new place.
+                    let view = window.current_view();
+                    cx.defer(move |cx| cx.notify(view));
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full()
+    }
+
     /// Makes `el` the button or checkbox `id`: named for assistive technology, framed while it has
     /// the focus, pressed by a click. A click leaves the focus where it is, so Enter still saves.
     fn control(
@@ -1195,11 +1291,13 @@ impl ConnectionDialog {
                 } else {
                     p.accent
                 };
-                d.border_2().border_color(c(frame))
+                d.border_2()
+                    .border_color(c(frame))
+                    .when(!BELOW_THE_FORM.contains(&id), |d| d.child(self.revealed()))
             })
             .on_click(
-                cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
-                    this.press(id, window, cx)
+                cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    this.press(id, crate::keyring_press::of_click(event), window, cx)
                 }),
             )
     }
@@ -1256,7 +1354,7 @@ impl ConnectionDialog {
         {
             // A held key presses once.
             if !event.is_held {
-                self.press(id, window, cx);
+                self.press(id, crate::keyring_press::of_key(event), window, cx);
             }
             cx.stop_propagation();
             return;
@@ -1275,12 +1373,16 @@ impl ConnectionDialog {
                         .unwrap_or(0),
                 };
                 window.focus(&self.stop_focus(stops[next], cx), cx);
+                self.reveal.set(!matches!(
+                    stops[next],
+                    Stop::Control(id) if BELOW_THE_FORM.contains(&id)
+                ));
             }
             // Enter in the URL field takes the URL apart instead of saving (v4 behaviour 9).
             "enter" if self.fields[URL_FIELD].read(cx).focus().is_focused(window) => {
                 self.apply_url_field(cx)
             }
-            "enter" => self.save(cx),
+            "enter" => self.save_asking(crate::keyring_press::of_key(event), cx),
             "escape" => cx.emit(ConnectionDialogEvent::Close),
             _ => return,
         }
@@ -1446,7 +1548,11 @@ impl Render for ConnectionDialog {
                 .child({
                     let frame = crate::metrics::field_frame()
                         .flex_1()
-                        .child(self.fields[i].clone());
+                        .relative()
+                        .child(self.fields[i].clone())
+                        .when(self.fields[i].read(cx).focus().is_focused(window), |d| {
+                            d.child(self.revealed())
+                        });
                     // The password, and the URL, which may hold one while it is pasted, never
                     // leave the window: filled in screenshots, no value (SPEC-0319 behaviour 33).
                     let empty = self.fields[i].read(cx).state.buffer.text().is_empty();
@@ -1456,17 +1562,15 @@ impl Render for ConnectionDialog {
                         _ => None,
                     };
                     match secret {
-                        Some((role, id)) => {
-                            frame.debug_selector(|| id.into()).relative().semantics(
-                                Semantics::new(role)
-                                    .name(FIELDS[i])
-                                    .test_id(id)
-                                    .value(if empty { "" } else { "•" })
-                                    .focused(self.fields[i].read(cx).focus().is_focused(window))
-                                    .effects(&[Effect::None])
-                                    .secret(),
-                            )
-                        }
+                        Some((role, id)) => frame.debug_selector(|| id.into()).semantics(
+                            Semantics::new(role)
+                                .name(FIELDS[i])
+                                .test_id(id)
+                                .value(if empty { "" } else { "•" })
+                                .focused(self.fields[i].read(cx).focus().is_focused(window))
+                                .effects(&[Effect::None])
+                                .secret(),
+                        ),
                         None => frame,
                     }
                 })
@@ -1501,30 +1605,14 @@ impl Render for ConnectionDialog {
                 cx,
             )
         };
-        div()
-            .id("connection-dialog")
-            .track_focus(&self.focus)
-            .occlude()
-            .capture_key_down(cx.listener(Self::on_key))
-            .w(px(620.))
-            .p_3()
+        // What is longer than the window scrolls; the title, the result and the buttons stay in view
+        // (v19 behaviour 31).
+        let form = div()
             .flex()
             .flex_col()
             .gap_2()
-            .bg(c(p.island))
-            .border_1()
-            .border_color(c(p.separator))
-            .rounded(px(8.))
-            .shadow_lg()
-            .child(
-                div()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(if self.id.is_some() {
-                        "Edit Connection"
-                    } else {
-                        "New Connection"
-                    }),
-            )
+            // Room for the focus frame of the links, which stands outside of them.
+            .px(px(2.))
             .child(
                 div()
                     .flex()
@@ -1692,6 +1780,57 @@ impl Render for ConnectionDialog {
                             ),
                     )
                 },
+            );
+        let most = window.viewport_size().height - px(p.metrics.toolbar_height);
+        div()
+            .id("connection-dialog")
+            .track_focus(&self.focus)
+            .occlude()
+            .capture_key_down(cx.listener(Self::on_key))
+            .w(px(620.))
+            .max_h(most)
+            .p_3()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .bg(c(p.island))
+            .border_1()
+            .border_color(c(p.separator))
+            .rounded(px(8.))
+            .shadow_lg()
+            .child(
+                div()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(if self.id.is_some() {
+                        "Edit Connection"
+                    } else {
+                        "New Connection"
+                    }),
+            )
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .min_h_0()
+                    .mx(px(-2.))
+                    .child(
+                        div()
+                            .id("conn-form")
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            .child(form),
+                    )
+                    // In the dialog's margin; it paints nothing while the form fits.
+                    .child(div().absolute().top_0().bottom_0().right(px(-9.)).child(
+                        crate::scroll_bar::vertical(
+                            "conn-form-scroll",
+                            "Connection form",
+                            &self.scroll,
+                            c(p.ui_dim),
+                        ),
+                    )),
             )
             // The result area has its height from the start and scrolls a longer text, so the
             // buttons under it stay where they are when a test ends (v10 behaviour 20).
@@ -1738,14 +1877,9 @@ impl Render for ConnectionDialog {
                                     .gap_2()
                                     .text_xs()
                                     .text_color(c(p.ui_muted))
-                                    .child(
-                                        div().flex().flex_col().children(
-                                            self.test_details()
-                                                .iter()
-                                                .cloned()
-                                                .map(|l| div().child(l)),
-                                        ),
-                                    )
+                                    .child(div().flex().flex_col().children(
+                                        self.test_details().iter().cloned().map(|l| div().child(l)),
+                                    ))
                                     .child(div().flex_1())
                                     .child(linked("conn-test-copy", "Copy", cx)),
                             )

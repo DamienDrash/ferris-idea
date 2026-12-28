@@ -83,6 +83,11 @@ impl WorkbenchView {
             if let Some(why) = view.read(cx).agent_edit_refusal() {
                 return Err(refused(why.into()));
             }
+            if edit.save
+                && let Some(why) = view.update(cx, |v, cx| v.others_refuse(cx))
+            {
+                return Err(refused(why));
+            }
             views.push((bench, view));
         }
         let mut done = Vec::new();

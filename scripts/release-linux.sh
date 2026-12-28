@@ -305,6 +305,11 @@ bin="$target/release/ferris-idea"
 cargo build --release --locked -p ferris-idea-serve --config "$rustflags"
 serve_bin="$target/release/ferris-idea-serve"
 [ -x "$serve_bin" ] || fail "$serve_bin was not built"
+# The launcher of the agent sandbox, which the program looks for beside itself (SPEC-0347 behaviour 15).
+launcher=ferris-idea-sandbox-launch
+cargo build --release --locked -p ferris-idea-sandbox --bin "$launcher" --config "$rustflags"
+launcher_bin="$target/release/$launcher"
+[ -x "$launcher_bin" ] || fail "$launcher_bin was not built"
 
 # Only the script's own working folder is replaced; other files in --out stay.
 work="$out/work-$arch"
@@ -318,7 +323,8 @@ p="$work/prefix"
 mkdir -p "$p/bin" "$p/share/applications" "$p/share/icons/hicolor/scalable/apps" "$p/share/mime/packages" \
   "$p/share/metainfo" "$p/share/doc/ferris-idea"
 strip --strip-all -o "$p/bin/ferris-idea" "$bin"
-chmod 755 "$p/bin/ferris-idea"
+strip --strip-all -o "$p/bin/$launcher" "$launcher_bin"
+chmod 755 "$p/bin/ferris-idea" "$p/bin/$launcher"
 cp packaging/icons/linux/ferris-idea.desktop "$p/share/applications/ferris-idea.desktop"
 svg="$p/share/icons/hicolor/scalable/apps/ferris-idea.svg"
 cp packaging/icons/linux/hicolor/scalable/apps/ferris-idea.svg "$svg"
@@ -339,14 +345,14 @@ find "$p" -type f ! -path "$p/bin/*" -exec chmod 644 {} +
 # Checks of the contents (behaviours 8 and 13).
 said=$("$p/bin/ferris-idea" --version) || fail "the binary does not start"
 [ "${said%% (*}" = "ferris-idea $version" ] || fail "the binary says '$said', Cargo '$version'"
-for lib in $(readelf -d "$p/bin/ferris-idea" | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p'); do
+for lib in $(readelf -d "$p/bin/ferris-idea" "$p/bin/$launcher" | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p'); do
   case "$lib" in
     libc.so.6 | libm.so.6 | libdl.so.2 | libpthread.so.0 | librt.so.1 | libutil.so.1 | ld-linux-*.so.*) ;;
     libgcc_s.so.1 | libstdc++.so.6 | libxcb.so.1 | libxkbcommon.so.0 | libxkbcommon-x11.so.0) ;;
     *) fail "the binary links to $lib, which the packages do not declare (SPEC-0354 behaviour 8)" ;;
   esac
 done
-glibc=$(readelf -V "$p/bin/ferris-idea" | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/^GLIBC_//' |
+glibc=$(readelf -V "$p/bin/ferris-idea" "$p/bin/$launcher" | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/^GLIBC_//' |
   sort -u -t. -k1,1n -k2,2n -k3,3n | tail -1)
 [ -n "$glibc" ] || fail "cannot read the glibc version the binary needs"
 if command -v desktop-file-validate >/dev/null 2>&1; then
@@ -385,7 +391,8 @@ serve_name="ferris-idea-serve-$version-linux-$arch"
 s="$work/serve/$serve_name"
 mkdir -p "$s/bin"
 strip --strip-all -o "$s/bin/ferris-idea-serve" "$serve_bin"
-for lib in $(readelf -d "$s/bin/ferris-idea-serve" | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p'); do
+cp "$p/bin/$launcher" "$s/bin/$launcher" # a paired device can start a hosted agent through the server
+for lib in $(readelf -d "$s/bin/ferris-idea-serve" "$s/bin/$launcher" | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p'); do
   case "$lib" in
     libc.so.6 | libm.so.6 | libdl.so.2 | libpthread.so.0 | librt.so.1 | libutil.so.1 | ld-linux-*.so.*) ;;
     libgcc_s.so.1 | libstdc++.so.6) ;;
@@ -396,7 +403,7 @@ cp packaging/server/README.md packaging/server/selfhost.toml LICENSE.md NOTICE T
 cp -R LICENSES "$s/LICENSES"
 find "$s" -type d -exec chmod 755 {} +
 find "$s" -type f -exec chmod 644 {} +
-chmod 755 "$s/bin/ferris-idea-serve"
+chmod 755 "$s/bin/ferris-idea-serve" "$s/bin/$launcher"
 stamp "$work/serve"
 serve_tarball="$out/$serve_name$sfx.tar.gz"
 (cd "$work/serve" && tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner \
@@ -406,8 +413,11 @@ scripts/packaging/check-serve-archive.sh "$serve_tarball" "$version" || fail "th
 # Debian package (behaviour 12).
 step "Debian package"
 d="$work/deb"
-mkdir -p "$d/usr" "$d/DEBIAN"
+mkdir -p "$d/usr" "$d/DEBIAN" "$d/etc/apparmor.d"
 cp -R "$p/." "$d/usr/"
+# User namespaces for the launcher alone, where AppArmor refuses them (SPEC-0347 behaviour 15).
+cp "packaging/linux/apparmor/$launcher" "$d/etc/apparmor.d/$launcher"
+printf '/etc/apparmor.d/%s\n' "$launcher" >"$d/DEBIAN/conffiles"
 (cd "$d" && find usr -type f | LC_ALL=C sort | while IFS= read -r f; do md5sum "$f"; done) >"$d/DEBIAN/md5sums"
 installed_size=$(du -sk "$d/usr" | cut -f1)
 cat >"$d/DEBIAN/control" <<EOF
@@ -431,7 +441,7 @@ Description: Experimental Rust-native IDE for code and databases
  itself. Passwords are kept in the Secret Service (GNOME Keyring, KeePassXC);
  without one, Ferris IDEA refuses to store them.
 EOF
-chmod 644 "$d/DEBIAN/control" "$d/DEBIAN/md5sums"
+chmod 644 "$d/DEBIAN/control" "$d/DEBIAN/md5sums" "$d/DEBIAN/conffiles" "$d/etc/apparmor.d/$launcher"
 stamp "$d"
 deb="$out/ferris-idea_${version}_$deb_arch$sfx.deb"
 dpkg-deb --root-owner-group -Zxz --build "$d" "$deb" >/dev/null || fail "dpkg-deb --build failed"
@@ -493,6 +503,11 @@ touch -d "@$SOURCE_DATE_EPOCH" "$zsync"
 check_zsync "$appimage" "$zsync"
 [ "$(cd "$work" && TMPDIR="$work" "$appimage" --appimage-extract-and-run --version)" = "$said" ] ||
   fail "the AppImage's binary does not start"
+
+# Every package has the sandbox launcher, and the Debian package its profile (behaviour 13).
+step "sandbox launcher"
+scripts/packaging/check-linux-launcher.sh "$tarball" "$serve_tarball" "$deb" "$appimage" ||
+  fail "a package does not hold the sandbox launcher as it must"
 
 # Checksums and signature (behaviour 14).
 step "checksums"

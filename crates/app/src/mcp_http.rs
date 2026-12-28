@@ -1010,12 +1010,12 @@ mod tests {
         assert_eq!(gpui::prompt_focused_answer(&delete), Some(1));
         let guard = [B::cancel("Cancel"), B::new("Run")];
         assert_eq!(gpui::prompt_focused_answer(&guard), Some(0));
-        // The trust question when the window opens names Preview in Safe Mode, also with Don't Open.
+        // The trust question when the window opens names Open in Safe Mode, also with Don’t Open.
         let trust = [
-            B::safe("Preview in Safe Mode"),
-            B::new("Trust Projects in \"work\""),
+            B::safe("Open in Safe Mode"),
+            B::new("Trust Every Project in “work”"),
             B::new("Trust Project"),
-            B::cancel("Don't Open"),
+            B::cancel("Don’t Open"),
         ];
         assert_eq!(gpui::prompt_focused_answer(&trust), Some(0));
         assert_eq!(gpui::prompt_focused_answer(&trust[..3]), Some(0));

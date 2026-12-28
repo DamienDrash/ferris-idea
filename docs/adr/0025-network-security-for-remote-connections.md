@@ -1,6 +1,6 @@
 # ADR-0025: Network security for remote connections
 
-- **Status:** accepted · **Version:** 7 · **Date:** 2026-11-10 (v1–v6 on 2026-11-07) · makes the
+- **Status:** accepted · **Version:** 8 · **Date:** 2026-12-28 (v1–v6 on 2026-11-07, v7 on 2026-11-10) · makes the
   Project Owner's rule "remote work is always secured on the network side" (PO-STATUS 2026-11-07,
   memory note, [plan](../architecture/REMOTE_AND_MOBILE.md) section "Network security") testable;
   the procedures below were chosen by the architect and are binding for M6.12–M6.14, M16, M17 and
@@ -377,7 +377,7 @@ case. The code is never the only factor.
 
 Debug builds on macOS also use this file store (decided by the project owner, 2026-11-09): each rebuild has a new ad-hoc signature, so the keychain would prompt every time. Release builds always use the keychain. Debug builds on Linux do the same (v7), so no test reaches the Secret Service of the person running it.
 
-On Linux the keychain is the Secret Service on the session bus (v7, decided by the project owner on 2026-11-09): an encrypted Secret Service session only, its `default` collection, nothing unlocked or created by Ferris IDEA; locked or unreachable refuses the start. `--key-file` stays the explicit choice of this file store on a machine with a session bus, and an existing key file is kept.
+On Linux the keychain is the Secret Service on the session bus (v7, decided by the project owner on 2026-11-09): an encrypted Secret Service session only, its `default` collection, nothing created by Ferris IDEA; locked or unreachable refuses the start. A locked collection is asked to open with the service's `Unlock` (v8), which opens it only where that needs nobody; when the service answers with a prompt, Ferris IDEA does not run it. `--key-file` stays the explicit choice of this file store on a machine with a session bus, and an existing key file is kept.
 
 A headless Linux or other Unix host has no keychain service (no Secret Service on a session bus).
 There, and only there, `ferris-idea serve --pair` keeps its key **in a file, like an OpenSSH host
@@ -571,7 +571,7 @@ Planned crates, all on the existing allow list of `deny.toml` (no new licence ex
 | `hkdf`, `sha2` | `psk3`, pairing key, SAS | MIT OR Apache-2.0 | already in the tree |
 | `zeroize` | KEM secrets, `psk3`, pairing key | Apache-2.0 OR MIT | already in the tree through the RustCrypto crates |
 | `keyring` | keychain on macOS and Windows | MIT OR Apache-2.0 | already used |
-| `oo7` 0.5 | Secret Service on Linux (v7) | MIT | pure Rust over `zbus` 5, the release GPUI already uses on Linux, so no new crate; features `async-std` (as GPUI; `oo7` refuses two runtimes) and `native_crypto`; `zbus` 5 carries the informational advisories RUSTSEC-2026-0370/0371/0372 (unmaintained, merged into `zbus` 6), listed in `deny.toml`; `oo7` 0.7 on `zbus` 6 needs Rust 1.95 (workspace 1.89) |
+| `oo7` 0.7 (0.5 until 2026-12-27) | Secret Service on Linux (v7) | MIT | pure Rust over `zbus` 6, the release GPUI already uses on Linux, so no new crate; features `async-std` (as GPUI; `oo7` refuses two runtimes) and `native_crypto` |
 | QR encoder | M16 | MIT or Apache-2.0 | chosen in the M16 spec |
 
 No OpenSSL, no SSH library: SSH stays the system client. Adding them is part of the implementing
@@ -644,6 +644,8 @@ Hybrid constructions compared for section 1c (state of 2026-11-07):
 
 ## Revision
 
+- **v8 · 2026-12-28** — section 3a: a locked keyring is asked to open (`Unlock`); a prompt is still
+  never run, so nobody is asked for the keyring's password without having asked for it.
 - **v7 · 2026-11-10** — section 3a: the Secret Service on Linux with a session bus through `oo7`
   (Project Owner, 2026-11-09 evening: „Alle Fragen wie von dir empfohlen“), encrypted session
   only, no unlocking, refusal instead of fallback; debug builds on Linux keep keys in files;

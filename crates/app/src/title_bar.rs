@@ -9,8 +9,8 @@
 //! (`ferris_idea_workbench::title_bar`). The recognisers that wait for more than one click are then
 //! switched off and on again, which makes them forget the clicks they counted: the press on the
 //! control is never the first or the second click of the title bar's double click. A press
-//! beside the controls tells nothing, so a double click on the empty title bar zooms the window
-//! as the system does.
+//! beside the controls does the same (v30): the empty part asks for the zoom itself, because not
+//! every macOS does it for a title bar the application draws, and the window must not zoom twice.
 
 thread_local! {
     /// Presses on title-bar controls so far (the window self-test reads it).
@@ -27,6 +27,12 @@ pub fn presses() -> usize {
 #[cfg(target_os = "macos")]
 pub fn pressed(window: &gpui::Window) {
     PRESSES.with(|p| p.set(p.get() + 1));
+    count_anew(window);
+}
+
+/// The system's count of clicks in the title bar of `window` starts anew.
+#[cfg(target_os = "macos")]
+pub fn count_anew(window: &gpui::Window) {
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send};

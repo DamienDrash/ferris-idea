@@ -19,13 +19,13 @@ use ferris_idea_ai::providers::{self as prov, KeySource, Kind, Provider};
 use ferris_idea_core::Grant;
 use ferris_idea_core::local_model_server::{self as lms, ServerInfo, ServerKind, StartRequest};
 
-use crate::effects::{Change, Dry, RUN, Reach, SETTINGS, ToolEffect, tool};
+use crate::effects::{Change, Dry, RUN, Reach, SETTINGS, TRUSTED, ToolEffect, tool};
 use crate::{IdeServer, json_result};
 
 /// The rows of this module's tools in the effects table (`SPEC-0053`, ADR-0035).
 #[rustfmt::skip]
 pub(crate) const TOOL_EFFECTS: &[ToolEffect] = &[
-    tool("model_server_start", &[Change::Processes, Change::Settings], Dry::DryRun(true), &[Reach::Network], &[RUN, SETTINGS]),
+    tool("model_server_start", &[Change::Processes, Change::Settings], Dry::DryRun(true), &[Reach::Network], &[RUN, SETTINGS, TRUSTED]),
     tool("model_server_stop", &[Change::Processes], Dry::None, &[], &[RUN]),
     tool("model_servers", &[], Dry::None, &[], &[]),
 ];
@@ -169,6 +169,7 @@ impl IdeServer {
             }));
         }
         self.require(Grant::Run).await?;
+        self.require_trusted()?;
         let register = match &args.provider {
             Some(id) => {
                 self.require(Grant::Settings).await?;

@@ -1,6 +1,6 @@
 # SPEC-0108: Connection dialog
 
-- **Version:** 18 · **Date:** 2026-12-26 (v18: Create File works on Windows, behaviour 23, AK-24); 2026-12-26 (v17: a database file opened from the project is offered as a connection, behaviour 29, AK-32; a button chooses the file, behaviour 30, AK-33 — usability runs of 2026-12-26); 2026-12-25 (v16: the warning of a weaker SSL mode wraps, the saved connection has the cursor, behaviours 27 and 28, AK-30 and AK-31); 2026-12-24 (v15: every button and checkbox of the dialog is used with the keyboard alone, behaviour 25, AK-28; in a low window the space above the dialog gives way, behaviour 26, AK-29); 2026-12-04 (v14: a SQLite or DuckDB connection is saved without an SSL mode, behaviour 24, AK-27; found while writing the documentation site); 2026-11-17 (v13: Create File makes the empty SQLite or DuckDB database only when asked, in the dialog and as `create_file` of `save_connection`, agents only inside the workspace, behaviour 23, AK-24 to AK-26 — OBS-0083 L8, rule 12); 2026-11-17 (v12: a MariaDB server's version is its number, without the product's name
+- **Version:** 19 · **Date:** 2026-12-28 (v19: in a window too low for the dialog the form scrolls and the result and the buttons stay in view, behaviour 31, AK-34); 2026-12-26 (v18: Create File works on Windows, behaviour 23, AK-24); 2026-12-26 (v17: a database file opened from the project is offered as a connection, behaviour 29, AK-32; a button chooses the file, behaviour 30, AK-33 — usability runs of 2026-12-26); 2026-12-25 (v16: the warning of a weaker SSL mode wraps, the saved connection has the cursor, behaviours 27 and 28, AK-30 and AK-31); 2026-12-24 (v15: every button and checkbox of the dialog is used with the keyboard alone, behaviour 25, AK-28; in a low window the space above the dialog gives way, behaviour 26, AK-29); 2026-12-04 (v14: a SQLite or DuckDB connection is saved without an SSL mode, behaviour 24, AK-27; found while writing the documentation site); 2026-11-17 (v13: Create File makes the empty SQLite or DuckDB database only when asked, in the dialog and as `create_file` of `save_connection`, agents only inside the workspace, behaviour 23, AK-24 to AK-26 — OBS-0083 L8, rule 12); 2026-11-17 (v12: a MariaDB server's version is its number, without the product's name
   and build suffix the server appends, behaviour 22, AK-23 — OBS-0076 C2); 2026-11-16 (v11: `test_connection` and `remove_connection` take the connection as `connection` too, behaviour 21, AK-22, OBS-0071 G6); 2026-11-14 (v10: the result of a test has its area from the start, so the buttons stay where they are, behaviour 20, AK-21; second window check of 2026-11-14; v9: the SSL button goes to the stricter modes first, a changed form marks the test result outdated, the labels keep to one line, behaviours 17 to 19); 2026-11-13 (v8: testing a SQLite file reads it and names what is wrong with it in
   words — not a database, locked, not readable, a folder; a relative file is found from the workspace; v7 2026-11-12: the SSH tunnel counts as open once ssh reports its listening socket, not when it names the forward, found by the server CI; v6: a long value stays inside its field; v5: the tunnel comes from the one start point of `ssh`, every
   jump host with the post-quantum key exchange, ADR-0025 v5; v4: pages General, SSH/SSL and Options; SSH tunnel through the
@@ -216,6 +216,10 @@ The user adds, changes, tests and removes database connections in the window ins
     only says that the file is a database. [GEN]
 30. **v17 – Choosing the file:** beside File stands "Choose…", which opens the system's file dialog; the
     chosen file's name fills an empty Name. It is a stop of Tab after its field. [GEN]
+31. **v19 – A form longer than the window:** the dialog is never higher than the window under the toolbar.
+    When behaviour 26 is not enough, the part from System to the SSL warning scrolls, with a scroll bar;
+    the title, the result area and Test Connection, Cancel and Save stay in view, whatever a test or a
+    warning says. A field, button or checkbox that gets the focus with Tab scrolls into view. [GEN]
 
 ## Acceptance criteria
 - **AK-1** Form to profile and back; port, host and name checks; SQLite drops server fields and
@@ -328,6 +332,10 @@ The user adds, changes, tests and removes database connections in the window ins
   file again selects its connection.
 - **AK-33 (v17, behaviours 29 and 30)** Same file, `ak33_a_database_file_with_the_mouse`: the context menu's
   entry, "Choose…" and the place of SQLite in the list of systems.
+- **AK-34 (v19, behaviour 31)** `crates/workbench/tests/it/window_check_1114b.rs`
+  `the_connection_dialog_fits_a_low_window`: at 1280 × 800 and 1280 × 720, with the SSL warning and a
+  long error, Test Connection, Cancel and Save lie inside the window; Tab reaches every stop and the
+  focused one lies inside the scrolled part; a click on Cancel closes the dialog.
 
 ## Out of scope
 Driver properties, other database systems (F-060), importing data sources of the reference, a choice of

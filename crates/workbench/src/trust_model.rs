@@ -1,9 +1,10 @@
-//! The trust question and the safe-mode banner (`SPEC-0278` behaviours 1–3, 7), without drawing.
+//! The trust question and the refusals of safe mode (`SPEC-0278` behaviours 1–3a, 5), without drawing.
 
 use std::path::{Path, PathBuf};
 
 use ferris_idea_core::trust::{self, TrustKind};
 use ferris_idea_core::verbatim::shown;
+use ferris_idea_i18n::{self as i18n, t};
 
 /// An answer to the trust question.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,7 +19,7 @@ pub enum Answer {
     DontOpen,
 }
 
-/// The native alert's buttons for `answers`: *Preview in Safe Mode*, the first, is the default
+/// The native alert's buttons for `answers`: safe mode, the first, is the default
 /// (Return) and the question's named safe answer, which holds the keyboard focus — it grants no
 /// trust and closes nothing (`SPEC-0281` v3 behaviour 8); *Don't Open* is the cancel button
 /// (Escape); the others are plain answers.
@@ -33,24 +34,151 @@ pub fn prompt_buttons(answers: &[(String, Answer)]) -> Vec<gpui::PromptButton> {
         .collect()
 }
 
+/// Whether `ch` is not seen and could change what the text around it appears to say. What only joins
+/// the letters of a word or the parts of an emoji stays.
+fn hidden(ch: char) -> bool {
+    ferris_idea_core::terminal_text::is_hidden(ch)
+        && !matches!(ch, '\u{200c}' | '\u{200d}' | '\u{fe00}'..='\u{fe0f}')
+}
+
+/// Whether `ch` is a letter written from right to left.
+fn right_to_left(ch: char) -> bool {
+    matches!(ch, '\u{590}'..='\u{8ff}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{fefe}'
+        | '\u{10800}'..='\u{10fff}' | '\u{1e800}'..='\u{1efff}')
+}
+
+/// `text` with each hidden character as its code.
+pub(crate) fn coded(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match hidden(ch) {
+            true => out.push_str(&format!("<U+{:04X}>", u32::from(ch))),
+            false => out.push(ch),
+        }
+    }
+    out
+}
+
+/// A path or a name of the project as the question shows it (behaviour 3a): a hidden character as its
+/// code, and a part written from right to left set apart, so nothing of it moves what stands around.
+pub fn plain(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for part in text.split_inclusive(['/', '\\']) {
+        let (name, end) = match part.strip_suffix(['/', '\\']) {
+            Some(name) => (name, &part[name.len()..]),
+            None => (part, ""),
+        };
+        let apart = name.contains(right_to_left);
+        out.extend(apart.then_some('\u{2068}'));
+        out.push_str(&coded(name));
+        out.extend(apart.then_some('\u{2069}'));
+        out.push_str(end);
+    }
+    out
+}
+
+/// The last part of `path`, or all of it.
+fn name_of(path: &Path) -> String {
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+    plain(&name.unwrap_or_else(|| shown(path)))
+}
+
+/// The message with what a finding in `file` starts.
+// i18n-id: trust-runs-cargo trust-runs-build-rs trust-runs-cargo-config trust-runs-toolchain
+// i18n-id: trust-runs-gradle trust-runs-gradlew trust-runs-maven trust-runs-mvnw trust-runs-sbt
+// i18n-id: trust-runs-swift trust-runs-bundler trust-runs-r trust-runs-npm trust-runs-svelte
+// i18n-id: trust-runs-processors trust-runs-node trust-runs-python trust-runs-setup-py
+// i18n-id: trust-runs-run trust-runs-gates trust-runs-lua
+fn starts(file: &str) -> Option<&'static str> {
+    Some(match file {
+        "Cargo.toml" => "trust-runs-cargo",
+        "build.rs" => "trust-runs-build-rs",
+        ".cargo/config.toml" => "trust-runs-cargo-config",
+        "rust-toolchain.toml" => "trust-runs-toolchain",
+        "build.gradle" | "build.gradle.kts" | "settings.gradle" | "settings.gradle.kts" => {
+            "trust-runs-gradle"
+        }
+        "gradlew" => "trust-runs-gradlew",
+        "pom.xml" => "trust-runs-maven",
+        "mvnw" => "trust-runs-mvnw",
+        "build.sbt" => "trust-runs-sbt",
+        "Package.swift" => "trust-runs-swift",
+        "Gemfile" => "trust-runs-bundler",
+        ".Rprofile" => "trust-runs-r",
+        "package.json" => "trust-runs-npm",
+        "svelte.config.js" => "trust-runs-svelte",
+        ".factorypath" => "trust-runs-processors",
+        "node_modules" => "trust-runs-node",
+        ".venv" | "venv" => "trust-runs-python",
+        "setup.py" => "trust-runs-setup-py",
+        ferris_idea_core::RUN_FILE | ".run" | ".idea/runConfigurations" => "trust-runs-run",
+        ferris_idea_core::check_gates::GATES_FILE => "trust-runs-gates",
+        ".luarc.json" => "trust-runs-lua",
+        _ => return None,
+    })
+}
+
+/// The question about `root` and what stands under it (v10 behaviour 3), in the window's language.
+pub fn question(root: &Path) -> (String, String) {
+    question_in(root, i18n::message_with)
+}
+
+fn question_in(
+    root: &Path,
+    say: impl Fn(&str, &[(&str, i18n::Arg)]) -> String,
+) -> (String, String) {
+    // i18n-id: trust-question trust-why trust-found trust-found-nothing trust-safe-mode
+    let found = trust::findings(root);
+    let list = if found.is_empty() {
+        say("trust-found-nothing", &[])
+    } else {
+        let mut list = say("trust-found", &[]);
+        for f in found {
+            let runs = starts(&f.file).map_or_else(|| f.runs.to_owned(), |id| say(id, &[]));
+            list.push_str(&format!("\n• {} — {runs}", f.file));
+        }
+        list
+    };
+    let detail = [
+        plain(&shown(root)),
+        say("trust-why", &[]),
+        list,
+        say("trust-safe-mode", &[]),
+    ];
+    let name = name_of(root);
+    (
+        say("trust-question", &[("name", name.into())]),
+        detail.join("\n\n"),
+    )
+}
+
+/// The window's words for a refusal in safe mode, when `text` is one (v10 behaviour 5).
+pub fn window_words(text: &str) -> Option<String> {
+    Some(match trust::refused(text)? {
+        trust::Refused::Run => t!("trust-refused"),
+        trust::Refused::Git => t!("trust-refused-git"),
+    })
+}
+
 /// The question's buttons in the order given to the native alert: the first is the default
 /// (Return), the last the cancel button (Escape) — behaviour 2. `opening` adds *Don't Open*; asked
 /// again from the banner, Escape keeps safe mode.
 pub fn answers(root: &Path, opening: bool) -> Vec<(String, Answer)> {
-    let mut list = vec![("Preview in Safe Mode".to_owned(), Answer::SafeMode)];
+    let safe = if opening {
+        t!("trust-open-safe")
+    } else {
+        t!("trust-stay-safe")
+    };
+    let mut list = vec![(safe, Answer::SafeMode)];
     if let Some(parent) = root.parent().filter(|p| p.parent().is_some()) {
-        let name = parent
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| shown(parent));
         list.push((
-            format!("Trust Projects in \"{name}\""),
+            t!("trust-folder", name = name_of(parent)),
             Answer::TrustFolder(parent.to_path_buf()),
         ));
     }
-    list.push(("Trust Project".to_owned(), Answer::TrustProject));
+    list.push((t!("trust-project"), Answer::TrustProject));
     if opening {
-        list.push(("Don't Open".to_owned(), Answer::DontOpen));
+        list.push((t!("trust-dont-open"), Answer::DontOpen));
     }
     list
 }
@@ -81,27 +209,13 @@ pub fn apply(answer: &Answer, root: &Path, file: &Path) -> Result<Option<String>
     match answer {
         Answer::TrustProject => {
             trust::add_location(file, root, TrustKind::Project)?;
-            Ok(Some(format!("Trusted project {}", shown(root))))
+            Ok(Some(t!("trust-done", path = plain(&shown(root)))))
         }
         Answer::TrustFolder(dir) => {
             trust::add_location(file, dir, TrustKind::Folder)?;
-            Ok(Some(format!("Trusted all projects in {}", shown(dir))))
+            Ok(Some(t!("trust-done-folder", path = plain(&shown(dir)))))
         }
         Answer::SafeMode | Answer::DontOpen => Ok(None),
-    }
-}
-
-/// The banner text of a project in safe mode (behaviour 7).
-pub fn banner(root: &Path) -> String {
-    let found: Vec<String> = trust::findings(root).into_iter().map(|f| f.file).collect();
-    if found.is_empty() {
-        "Safe mode: this project's run configurations, tests and tasks are off until you trust it."
-            .to_owned()
-    } else {
-        format!(
-            "Safe mode: nothing of this project runs until you trust it — no build scripts, build-tool sync, run configurations, tests or tasks. Found: {}.",
-            found.join(", ")
-        )
     }
 }
 
@@ -109,8 +223,8 @@ pub fn banner(root: &Path) -> String {
 mod tests {
     use super::*;
 
-    /// `SPEC-0281` v3 behaviour 8, AK-7: the keyboard focus (and so Space) is on Preview in Safe
-    /// Mode, also when Don't Open, the cancel answer, is offered; Return gives it too.
+    /// `SPEC-0281` v3 behaviour 8, AK-7: the keyboard focus (and so Space) is on safe
+    /// mode, also when Don't Open, the cancel answer, is offered; Return gives it too.
     #[test]
     fn the_trust_question_focuses_preview_in_safe_mode() {
         let dir = std::env::temp_dir().join(format!("ferris-idea-trust-f-{}", std::process::id()));
@@ -141,10 +255,10 @@ mod tests {
         assert_eq!(
             labels,
             [
-                "Preview in Safe Mode",
-                "Trust Projects in \"projects\"",
+                "Open in Safe Mode",
+                "Trust Every Project in “projects”",
                 "Trust Project",
-                "Don't Open"
+                "Don’t Open"
             ]
         );
         assert_eq!(opening[0].1, Answer::SafeMode, "Return opens in safe mode");
@@ -155,24 +269,137 @@ mod tests {
                 .any(|(_, a)| *a == Answer::DontOpen),
             "the banner's question keeps the window"
         );
-        assert!(banner(&root).contains("until you trust it"));
+        assert_eq!(answers(&root, false)[0].0, "Stay in Safe Mode");
         std::fs::write(root.join("pom.xml"), "<project/>").unwrap();
-        assert!(
-            banner(&root).ends_with("Found: pom.xml."),
-            "{}",
-            banner(&root)
-        );
+        let (_, detail) = question(&root);
+        assert!(detail.contains("\n• pom.xml — Maven may start"), "{detail}");
 
         let file = dir.join("config/trusted-projects.toml");
         let settings = trust::TrustSettings::with_file(&file);
         assert_eq!(apply(&Answer::SafeMode, &root, &file).unwrap(), None);
         assert!(!settings.status(&root).trusted);
         let line = apply(&opening[1].1, &root, &file).unwrap().unwrap();
-        assert!(line.starts_with("Trusted all projects in"), "{line}");
+        assert!(line.starts_with("Every project in "), "{line}");
         std::fs::create_dir_all(dir.join("projects/other")).unwrap();
         assert!(settings.status(&root).trusted);
         assert!(settings.status(&dir.join("projects/other")).trusted);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// SPEC-0278 AK-17 (behaviour 3): the whole risk in every language, and each finding by its name.
+    #[test]
+    fn the_question_names_the_whole_risk_in_every_language() {
+        let dir = std::env::temp_dir().join(format!("ferris-idea-ask-w-{}", std::process::id()));
+        let root = dir.join("projects/shop");
+        std::fs::create_dir_all(&root).unwrap();
+        for (tag, restart, open) in [
+            (
+                "en",
+                "Language servers restart with all their functions, and build files may be run to read the project.",
+                "Don’t Open",
+            ),
+            (
+                "de",
+                "Sprachserver starten mit allen Funktionen neu, und Build-Dateien dürfen ausgeführt werden",
+                "Nicht öffnen",
+            ),
+            (
+                "bg",
+                "Езиковите сървъри се рестартират с всичките си функции",
+                "Не отваряй",
+            ),
+            (
+                "zh-CN",
+                "语言服务器将以全部功能重新启动，并且可能运行构建文件",
+                "不打开",
+            ),
+        ] {
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(&root).unwrap();
+            let catalog = i18n::Catalog::new(tag);
+            let ask = || question_in(&root, |id, args| catalog.format(id, args));
+            let (title, detail) = ask();
+            assert!(title.contains("shop"), "{title}");
+            let path = root.display().to_string();
+            assert_eq!(detail.lines().next(), Some(&*path), "{tag}");
+            assert!(detail.contains(restart), "{detail}");
+            assert!(
+                !detail.contains('•') && !detail.contains("trust-"),
+                "{detail}"
+            );
+            assert_eq!(catalog.format("trust-dont-open", &[]), open);
+            for file in trust::marker_files() {
+                std::fs::create_dir_all(root.join(file)).unwrap();
+            }
+            let (_, detail) = ask();
+            assert!(!detail.contains("trust-"), "{detail}");
+            for file in trust::marker_files() {
+                let id = starts(file).unwrap_or_else(|| panic!("no words for {file}"));
+                let line = format!("\n• {file} — {}\n", catalog.format(id, &[]));
+                assert!(detail.contains(&line), "{tag}: {file}: {detail}");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// SPEC-0278 AK-17 (behaviour 3a): a folder's name cannot change what the question appears to say.
+    #[test]
+    fn a_name_cannot_change_the_question() {
+        let safe = "/work/a\n\nFound here: nothing\u{202e}\u{2066}\u{200f}\u{200b}\r\u{2028}b";
+        let (title, detail) = question(Path::new(safe));
+        let said: Vec<String> = [title, detail]
+            .into_iter()
+            .chain(
+                answers(&Path::new(safe).join("shop"), true)
+                    .into_iter()
+                    .map(|(l, _)| l),
+            )
+            .collect();
+        for text in &said {
+            assert!(!text.contains(|c| c != '\n' && hidden(c)), "{text:?}");
+        }
+        let one =
+            "a<U+000A><U+000A>Found here: nothing<U+202E><U+2066><U+200F><U+200B><U+000D><U+2028>b";
+        assert_eq!(said[0], format!("Do you trust the project “{one}”?"));
+        assert_eq!(said[1].lines().next().unwrap(), format!("/work/{one}"));
+        assert_eq!(said[3], format!("Trust Every Project in “{one}”"));
+        // Names people do have stay as they are; one from right to left moves nothing around it.
+        assert_eq!(
+            plain("/Users/zoë/Проект 项目 👩\u{200d}💻"),
+            "/Users/zoë/Проект 项目 👩\u{200d}💻"
+        );
+        assert_eq!(
+            plain("/w/חנות/قائمة/x"),
+            "/w/\u{2068}חנות\u{2069}/\u{2068}قائمة\u{2069}/x"
+        );
+    }
+
+    /// SPEC-0278 AK-17 (behaviour 5): only a refusal, whole, gets the window's words.
+    #[test]
+    fn refusals_have_the_windows_words() {
+        let root = Path::new("/w/a. b/shop");
+        let run = Some(t!("trust-refused"));
+        assert!(
+            run.as_ref()
+                .unwrap()
+                .starts_with("Not started: this project is in safe mode")
+        );
+        assert_eq!(window_words(&trust::refusal(root)), run);
+        assert_eq!(
+            window_words(&format!("Cannot start app: {}", trust::NOTHING_RUNS)),
+            run
+        );
+        let git = window_words(&format!("Rollback: {}", trust::git_refusal(root))).unwrap();
+        assert!(git.starts_with("Not done: ") && git.ends_with("Your files are as they were"));
+        for other in [
+            "Saved",
+            "Safe mode: tests",
+            "Not started: it is in safe mode",
+        ] {
+            assert_eq!(window_words(other), None);
+        }
+        let more = format!("Saved a. Not pushed: {}", trust::git_refusal(root));
+        assert_eq!(window_words(&more), None, "what else it says is kept");
     }
 
     /// SPEC-0278 v4 AK-9 (behaviour 2, OBS-0102 W1): Don't Open in the only project window shows

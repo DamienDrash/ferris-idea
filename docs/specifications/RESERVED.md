@@ -43,3 +43,4 @@ decision 6).
 | SPEC-0389 | Git workspace: one view for branches, graph and changes, staging of single lines, undo of Git operations, repeatable flows with a preview, pipelines, pull requests (M28) | m28-1-git-workspace-spec | 2026-12-22 |
 | ADR-0046 | Version 2.0: what it stands for, its conditions, beta and release candidate, compatibility and removals, upgrade (M29) | version-2-0-plan | 2026-12-22 |
 | SPEC-0390 | Try it in the browser: a static page with a sample project, the desktop's own editor code compiled to WebAssembly, no server, nothing leaves the page (M31) | try-engine, try-page, try-in-browser | 2026-12-26 |
+| ADR-0047 | A companion in the terminal and readable output of single commands (M33.5) | tui-decision | 2026-12-27 |

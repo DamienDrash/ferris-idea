@@ -246,6 +246,7 @@ impl SettingsView {
                     t!("settings-appearance-sync-with-os"),
                     t!("settings-appearance-compact-mode"),
                     t!("settings-appearance-startup-animation"),
+                    t!("settings-appearance-button-names"),
                     t!("settings-appearance-language"),
                 ]);
                 hit(rows)

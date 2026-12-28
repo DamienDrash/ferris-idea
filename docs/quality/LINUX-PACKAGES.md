@@ -143,6 +143,95 @@ such file or directory": the self-test's projects need `git`, which the package 
 8. **`desktop-file-validate`** was not installed on the build hosts; installing `desktop-file-utils`
    there (or in the CI image) lets the script validate the entry.
 
+## The sandbox launcher in the packages (2026-12-27, SPEC-0354 v4)
+
+In an aarch64 VM with Ubuntu 26.04 (kernel 7.0, AppArmor 5.0.2,
+`kernel.apparmor_restrict_unprivileged_userns=1` before and after), as a normal user. The release
+script ran to its end, but `ferris-idea` and `ferris-idea-serve` were the published binaries of v1.16.0
+in place of a build; the launcher was built by the script.
+
+| Step | Result |
+|---|---|
+| `check-linux-launcher.sh` on the four published aarch64 packages of v1.16.0 | refused, each: the launcher is missing |
+| the same on the four new packages | passed |
+| v1.16.0 asked for its sandbox (`sandbox_policy`) without the launcher | not available, "not beside the running executable" |
+| `apt install` of the new deb, `--offered` before the profile is loaded | `user_namespaces=0 landlock_abi=8 seccomp=1`; a probe with `listen_loopback` is refused with the reason |
+| `sudo apparmor_parser -r …`, then the same | `user_namespaces=1`; the probe ends with 0, the namespaces layer among P1 to P5; the installed `ferris-idea` says its sandbox is available |
+| after a restart, nothing loaded by hand | the same: AppArmor read the profile |
+| `unshare -Ur` inside the sandbox | refused |
+| `unshare -Urm` outside, and a copy of the launcher in the home folder, with the profile loaded | still refused; `user_namespaces=0` |
+| the launcher in the mounted AppImage, with the profile loaded | `user_namespaces=0`; a probe with `listen_loopback` is refused, as the README says |
+| `apt purge` | launcher and profile are gone |
+| the steps of both READMEs for the archives in `/usr/local/bin` | `user_namespaces=1`; both programs say their sandbox is available |
+
+Not measured: x86_64, Ubuntu 24.04, Debian, a full release build of this commit, and a real agent
+started from the installed package.
+
+## A hosted agent from the installed packages (2026-12-27, SPEC-0354 v5 AK-12)
+
+aarch64, built by the release script in a VM with Ubuntu 24.04, and installed in another, fresh one (kernel 6.8,
+AppArmor 4.0.1, Landlock ABI 4, `kernel.apparmor_restrict_unprivileged_userns=1`), as a normal user. The agent is
+the stand-in of `scripts/packaging/installed_agent_proof.py`. "Works" means: it started in its sandbox, changed a
+file of the project and reached `example.com`; `www.iana.org` got `403` from the proxy; a direct address and files
+outside the project were refused.
+
+| Package and place | Before its profile is loaded | After |
+|---|---|---|
+| Debian package | refused; says to restart the computer or to load the installed profile, with the command | works; also after a restart with nothing loaded by hand |
+| Archive in `/usr/local`, the README's steps | refused; gives the profile to write and the command | works |
+| Archive in the person's folder | refused; says to install it where only an administrator can write | no profile for such a path |
+| AppImage, mounted and with `--appimage-extract-and-run` | refused; names the Debian package and the archive | no profile possible |
+| AppImage and archive with the restriction off (as on a system without it; packages of the commit before) | work | not needed |
+| Debian package on Ubuntu 26.04 (kernel 7.0, AppArmor 5.0.2, Landlock ABI 8) | refused, as on 24.04 | works |
+
+Found with the packages of the commit before, and repaired here:
+
+- After `apt install` the refusal said to write the profile that the package had just installed. For an AppImage and
+  for an archive in the person's folder it gave a profile for that path.
+- Debian 12 (AppArmor 3.0.8): the profile named the ABI 4.0 and the rule `userns`; with the file in place
+  `apparmor.service` failed. `apt install` refuses the package there (it needs glibc 2.39), and `dpkg -i` leaves the
+  file as `.dpkg-new`, which AppArmor does not read, so only a forced install reached this. With the new profile
+  the service is active, also after a restart of the computer. It loads on AppArmor 3.0.8, 4.0.1 and 5.0.2, and
+  allows the namespaces on the last two, which restrict them.
+- A killed Ferris IDEA left `fi-proxy-*` with its dead socket in the temporary folder. The agent and its launcher ended
+  with it.
+
+`apt remove` and `apt purge` do not unload a loaded profile (no maintainer scripts, SPEC-0354 behaviour 12), and
+`apt remove` keeps its file. After the two commands of the README nothing is left: no file, no loaded profile.
+
+Open: a killed Ferris IDEA also leaves the agent's private folder `ferris-idea-agent-*` in the temporary folder.
+Not measured: x86_64, a real agent with a provider, and an agent started in the window (this used
+`ferris-idea mcp`, which has the same agent host).
+
+### The same on x86_64, on a draft release
+
+1. A fresh Ubuntu 24.04 x86_64 virtual machine of its own, neither a container nor a build server: loading a profile
+   changes the system. `sysctl kernel.apparmor_restrict_unprivileged_userns` must say 1.
+2. With the maintainer's own login (a draft is not public), on another machine, then copied into the VM:
+
+   ```sh
+   gh release download v<version> --repo DamienDrash/ferris-idea --pattern '*amd64*.deb' \
+     --pattern 'ferris-idea-<version>-linux-x86_64*' --pattern '*x86_64*.AppImage'
+   gh attestation verify ferris-idea_<version>_amd64-unsigned.deb --repo DamienDrash/ferris-idea
+   ```
+
+3. In the VM, as a normal user with `sudo`, with `installed_agent_proof.py` of the release commit beside the files:
+
+   ```sh
+   sha256sum -c --ignore-missing ferris-idea-<version>-linux-x86_64-unsigned.sha256
+   sudo apt install ./ferris-idea_<version>_amd64-unsigned.deb
+   python3 -I installed_agent_proof.py /usr/bin/ferris-idea; echo $?     # 3, and the command to load the profile
+   sudo apparmor_parser -r /etc/apparmor.d/ferris-idea-sandbox-launch
+   python3 -I installed_agent_proof.py /usr/bin/ferris-idea; echo $?     # PASSED, 0
+   chmod +x ferris-idea-<version>-x86_64-unsigned.AppImage
+   python3 -I installed_agent_proof.py ./ferris-idea-<version>-x86_64-unsigned.AppImage; echo $?   # 3, names the other packages
+   sudo reboot                                                           # then the second proof again: 0
+   ```
+
+4. Remove it with the two commands of the README ("Remove it"), then
+   `sudo grep ferris-idea /sys/kernel/security/apparmor/profiles` and `ls /etc/apparmor.d/ferris-idea*` find nothing.
+5. The steps of "This archive" in the README, then `installed_agent_proof.py /usr/local/bin/ferris-idea`: 0.
+
 ## Proposal: daily x86_64 package in the server CI (not live)
 
 1. A subcommand `packages` of the server CI script, started by a systemd timer of its own

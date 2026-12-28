@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use ferris_idea_vcs::{RECENT_BRANCHES, Repo, StashOptions};
+use ferris_idea_vcs::{RECENT_BRANCHES, Repo, StashOptions, Update};
 
 const WAIT: Duration = Duration::from_secs(60);
 
@@ -241,6 +241,64 @@ fn update_info_and_reset_to_upstream() {
             .iter()
             .any(|f| f.path == "a.txt" && f.status == "D")
     );
+}
+
+// SPEC-0144 AK-12: an update joins nothing beside text that is not saved in a file it writes.
+#[test]
+fn an_update_waits_for_text_that_is_not_saved() {
+    for how in [Update::Merge, Update::Rebase, Update::Reset] {
+        let s = Setup::new(&format!("held-{how:?}"));
+        let a = s.repo("a");
+        s.write("a", "a.txt", "own\n");
+        s.commit("a", "own");
+        let own = git(&s.path("a"), &["rev-parse", "HEAD"]);
+        // Nothing new: there is nothing to wait for.
+        let from = |files: &[&str]| {
+            let unsaved: Vec<String> = files.iter().map(|f| (*f).to_owned()).collect();
+            a.update_from(a.update_fetch(WAIT).unwrap(), how, false, &unsaved)
+        };
+        if how != Update::Reset {
+            assert!(from(&["readme.txt"]).unwrap().held.is_empty());
+        }
+        s.write("b", "readme.txt", "from b\n");
+        s.commit("b", "b1");
+        git(&s.path("b"), &["push", "-q", "origin", "main"]);
+        let out = from(&["readme.txt"]).unwrap();
+        assert_eq!(out.held, ["readme.txt"], "{how:?}");
+        assert_eq!((out.rebase, out.reset, out.info), (None, None, None));
+        assert!(!out.merge.is_some_and(|m| m.merged));
+        assert_eq!(git(&s.path("a"), &["rev-parse", "HEAD"]), own);
+        // Text of a file it leaves alone: only a rebase waits.
+        let out = from(&["free.txt"]).unwrap();
+        let waits: &[&str] = if how == Update::Rebase {
+            &["free.txt"]
+        } else {
+            &[]
+        };
+        assert_eq!(out.held, waits, "{how:?}");
+        assert!(out.held.is_empty() == out.info.is_some());
+        let out = from(&[]).unwrap();
+        assert!(out.held.is_empty());
+        let log = git(&s.path("a"), &["log", "--format=%s"]);
+        assert_eq!(
+            (log.contains("b1"), log.contains("own")),
+            (true, how != Update::Reset)
+        );
+    }
+}
+
+// SPEC-0144 behaviour 9: the reset puts saved changes aside itself, an untracked file too.
+#[test]
+fn a_reset_to_upstream_keeps_an_untracked_file_the_upstream_has() {
+    let s = Setup::new("held-untracked");
+    s.write("b", "b.txt", "from b\n");
+    s.commit("b", "b1");
+    git(&s.path("b"), &["push", "-q", "origin", "main"]);
+    s.write("a", "b.txt", "mine\n");
+    let done = s.repo("a").reset_to_upstream(false, WAIT).unwrap();
+    assert!(done.held.is_empty() && done.reset.is_some(), "{done:?}");
+    let kept = git(&s.path("a"), &["show", "stash@{0}^3:b.txt"]);
+    assert_eq!(kept, "mine\n");
 }
 
 #[test]

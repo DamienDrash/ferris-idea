@@ -1,12 +1,13 @@
 //! The local history view (`SPEC-0085`): the changes of a file on the left, the state before the
-//! chosen one against the current text on the right; Revert brings that state back.
+//! chosen one against the current text on the right; Revert brings that state back. And the
+//! deleted files of a folder, one of which Restore puts back (behaviours 19 to 22).
 
 use std::ops::Range;
 
-use ferris_idea_core::Revision;
+use ferris_idea_core::{DeletedFiles, MAX_DELETED_LISTED, Revision};
 use gpui::{
-    Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, Window, div, prelude::*, px,
-    uniform_list,
+    Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, ScrollStrategy,
+    UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 
 use crate::DiffView;
@@ -410,5 +411,211 @@ impl Render for HistoryView {
                     .child(div().flex_1().min_h_0().flex().flex_col().child(list)),
             )
             .child(div().flex_1().min_w_0().child(self.diff.clone()))
+    }
+}
+
+/// What the view of deleted files asks the workbench to do.
+pub enum DeletedEvent {
+    /// Put this file (workspace-relative) back.
+    Restore(String),
+    /// Close the view.
+    Close,
+}
+
+/// The deleted files below a folder (`SPEC-0085` v4 behaviour 21).
+pub struct DeletedView {
+    heading: String,
+    /// Each file's workspace-relative path and the text of its row, newest deletion first.
+    files: Vec<(String, String)>,
+    more: bool,
+    selected: usize,
+    scroll: UniformListScrollHandle,
+    focus: FocusHandle,
+}
+
+impl EventEmitter<DeletedEvent> for DeletedView {}
+
+impl DeletedView {
+    /// The `deleted` files below `folder` (workspace-relative, empty for the project) named `name`.
+    pub fn new(name: &str, folder: &str, deleted: DeletedFiles, cx: &mut Context<Self>) -> Self {
+        let zone = jiff::tz::TimeZone::system();
+        let files = deleted
+            .files
+            .into_iter()
+            .map(|f| {
+                let below = f.path.strip_prefix(folder).unwrap_or(&f.path);
+                let row = format!(
+                    "{} · {}",
+                    below.trim_start_matches('/'),
+                    stamp(f.time, &zone)
+                );
+                (f.path, row)
+            })
+            .collect();
+        Self {
+            heading: format!("Deleted Files: {name}"),
+            files,
+            more: deleted.more,
+            selected: 0,
+            scroll: UniformListScrollHandle::new(),
+            focus: cx.focus_handle(),
+        }
+    }
+
+    /// The view's title.
+    pub fn heading(&self) -> &str {
+        &self.heading
+    }
+
+    /// Focus handle of the view.
+    pub fn focus(&self) -> FocusHandle {
+        self.focus.clone()
+    }
+
+    /// The rows the list shows.
+    pub fn rows(&self) -> Vec<String> {
+        self.files.iter().map(|(_, row)| row.clone()).collect()
+    }
+
+    fn select(&mut self, i: usize, cx: &mut Context<Self>) {
+        if i < self.files.len() {
+            self.selected = i;
+            self.scroll.scroll_to_item(i, ScrollStrategy::Nearest);
+            cx.notify();
+        }
+    }
+
+    fn restore(&mut self, cx: &mut Context<Self>) {
+        if let Some((path, _)) = self.files.get(self.selected) {
+            cx.emit(DeletedEvent::Restore(path.clone()));
+        }
+    }
+
+    /// Up, Down, Home and End choose, Enter restores, Escape closes.
+    fn on_key(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        let k = &event.keystroke;
+        if let Some(to) = crate::list_nav::edge(k, self.files.len()) {
+            self.select(to, cx);
+        } else if k.modifiers.modified() {
+            return;
+        } else {
+            match k.key.as_str() {
+                "down" => self.select(self.selected + 1, cx),
+                "up" => self.select(self.selected.saturating_sub(1), cx),
+                "enter" => self.restore(cx),
+                "escape" => cx.emit(DeletedEvent::Close),
+                _ => return,
+            }
+        }
+        cx.stop_propagation();
+    }
+}
+
+impl Render for DeletedView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = Palette::current();
+        let files = self.files.clone();
+        let selected = self.selected;
+        let list = uniform_list(
+            "deleted-files",
+            files.len(),
+            cx.processor(move |_this, range: Range<usize>, _window, cx| {
+                range
+                    .map(|i| {
+                        let text = files[i].1.clone();
+                        div()
+                            .id(("deleted-row", i))
+                            .w_full()
+                            .h(px(24.))
+                            .flex()
+                            .items_center()
+                            .px_2()
+                            .rounded(px(4.))
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .when(i == selected, |d| d.bg(c(p.tree_selection)))
+                            .when(i != selected, |d| d.hover(|s| s.bg(c(p.tree_hover))))
+                            .child(text.clone())
+                            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                                window.focus(&this.focus, cx);
+                                this.select(i, cx);
+                            }))
+                            .semantics(
+                                Semantics::new(Role::ListItem)
+                                    .name(text)
+                                    .test_id(format!("deleted-row-{i}"))
+                                    .selected(i == selected)
+                                    .action(AxAction::Click)
+                                    .effects(&[Effect::None]),
+                            )
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .track_scroll(&self.scroll)
+        .px_1()
+        .flex_1();
+        let button = |id: &'static str, label: &'static str, effect: Effect, primary: bool| {
+            div()
+                .id(id)
+                .px_2()
+                .py(px(2.))
+                .rounded(px(4.))
+                .cursor_pointer()
+                .when(primary, |d| d.bg(c(p.accent)).text_color(c(p.accent_text)))
+                .when(!primary, |d| d.hover(|s| s.bg(c(p.toolbar_hover))))
+                .child(label)
+                .semantics(
+                    Semantics::new(Role::Button)
+                        .name(label)
+                        .test_id(id)
+                        .action(AxAction::Click)
+                        .effects(&[effect]),
+                )
+        };
+        let note = |id: &'static str, text: String| {
+            div()
+                .px_3()
+                .py_1()
+                .text_color(c(p.ui_muted))
+                .child(text.clone())
+                .semantics(Semantics::new(Role::Status).name(text).test_id(id))
+        };
+        div()
+            .id("deleted-view")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_key))
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(note("deleted-title", self.heading.clone()))
+            .child(
+                div()
+                    .flex()
+                    .gap_1()
+                    .px_2()
+                    .pb_1()
+                    .child(
+                        button("deleted-restore", "Restore", Effect::Write, true).on_click(
+                            cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.restore(cx)),
+                        ),
+                    )
+                    .child(
+                        button("deleted-close", "Close", Effect::None, false).on_click(
+                            cx.listener(|_, _: &gpui::ClickEvent, _, cx| {
+                                cx.emit(DeletedEvent::Close)
+                            }),
+                        ),
+                    ),
+            )
+            .when(self.more, |d| {
+                d.child(note(
+                    "deleted-more",
+                    format!(
+                        "Only the newest {MAX_DELETED_LISTED} are listed; open a folder below for the rest."
+                    ),
+                ))
+            })
+            .child(div().flex_1().min_h_0().flex().flex_col().child(list))
     }
 }

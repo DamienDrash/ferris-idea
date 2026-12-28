@@ -731,6 +731,8 @@ impl WorkbenchView {
             model::DB_FROM_FILE => {
                 self.open_database_file(&path, window, cx);
             }
+            // The deleted files of a folder (SPEC-0085 v4 behaviour 19).
+            model::SHOW_HISTORY if path.is_dir() => self.show_deleted_below(&path, window, cx),
             model::SHOW_HISTORY => {
                 self.open(&path, window, cx);
                 self.show_history(window, cx);

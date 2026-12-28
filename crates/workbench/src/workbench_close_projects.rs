@@ -57,33 +57,52 @@ impl WorkbenchView {
         cx: &App,
     ) -> ClosePlan {
         let benches = Self::read_benches(me, cx, |b, cx| {
-            (
-                b.root.clone(),
-                b.remote_unsaved_names(cx),
-                b.running_work(cx),
-            )
+            (b.root.clone(), b.unsaved_held(cx), b.running_work(cx))
         });
         let open: Vec<PathBuf> = benches.iter().map(|((r, _, _), _)| r.clone()).collect();
         let projects = scope.targets(&open, current);
-        let modified: Vec<PathBuf> = ferris_idea_editor::documents::DocumentRegistry::global()
-            .list()
-            .into_iter()
-            .filter(|d| d.modified)
-            .map(|d| d.path)
-            .collect();
-        let mut unsaved = crate::quit_model::names(&unsaved_in(&modified, &projects), &open);
+        let mut held = Vec::new();
         let mut running = Vec::new();
-        for ((root, remote, work), _) in benches {
+        for ((root, unsaved, work), _) in benches {
             if projects.contains(&root) {
-                unsaved.extend(remote);
+                held.push(unsaved);
                 running.extend(work);
             }
         }
+        let unsaved = Self::closing_loses(held, &projects, &open);
         ClosePlan {
             projects,
             unsaved,
             running,
         }
+    }
+
+    /// The unsaved files closing `projects` would lose, each named once: those in their folders and
+    /// those `held` by their windows' editors, wherever they lie (behaviour 7).
+    fn closing_loses(
+        held: Vec<(Vec<PathBuf>, Vec<String>)>,
+        projects: &[PathBuf],
+        open: &[PathBuf],
+    ) -> Vec<String> {
+        let mut files = unsaved_in(&Self::modified_documents(), projects);
+        let mut elsewhere = Vec::new();
+        for (here, names) in held {
+            files.extend(here);
+            elsewhere.extend(names);
+        }
+        let mut names = crate::quit_model::left_after_save(&files, &[], open);
+        names.extend(elsewhere);
+        names
+    }
+
+    /// The files the registry of open documents marks as modified.
+    pub(super) fn modified_documents() -> Vec<PathBuf> {
+        ferris_idea_editor::documents::DocumentRegistry::global()
+            .list()
+            .into_iter()
+            .filter(|d| d.modified)
+            .map(|d| d.path)
+            .collect()
     }
 
     /// What `scope` (`this`, `all`, `others`) would close seen from the project window of
@@ -195,17 +214,8 @@ impl WorkbenchView {
             .collect();
         let pending = |cx: &App| {
             let open: Vec<PathBuf> = Self::open_benches(cx).into_iter().map(|(r, _)| r).collect();
-            let modified: Vec<PathBuf> = ferris_idea_editor::documents::DocumentRegistry::global()
-                .list()
-                .into_iter()
-                .filter(|d| d.modified)
-                .map(|d| d.path)
-                .collect();
-            let mut left = crate::quit_model::names(&unsaved_in(&modified, projects), &open);
-            for (_, b) in &benches {
-                left.extend(b.read(cx).remote_unsaved_names(cx));
-            }
-            left
+            let held = benches.iter().map(|(_, b)| b.read(cx).unsaved_held(cx));
+            Self::closing_loses(held.collect(), projects, &open)
         };
         match choice {
             QuitChoice::Discard => Ok(()),

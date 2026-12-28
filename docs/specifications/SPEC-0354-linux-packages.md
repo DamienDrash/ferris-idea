@@ -1,6 +1,8 @@
 # SPEC-0354: Linux packages
 
-- **Version:** 3 · **Date:** 2026-12-22 (v3: a separate archive with the headless server
+- **Version:** 5 · **Date:** 2026-12-27 (v5: the AppArmor profile also loads under AppArmor 3, and the README has
+  the steps for removing the package, behaviours 10, 12, AK-11, AK-12; v4: every package holds the launcher of the agent sandbox, and
+  the Debian package its AppArmor profile, behaviours 5, 6, 8, 10–13, AK-11; v3 2026-12-22: a separate archive with the headless server
   `ferris-idea-serve` for self-hosting, behaviour 10a; v2: the AppImage carries update information for update
   tools the user runs, a `.zsync` file and `X-AppImage-*` keys, after public issue
   DamienDrash/idecraft#38; Ferris IDEA itself still never looks for updates)
@@ -57,10 +59,13 @@ nothing; publishing the packages is a separate step that needs the project owner
 5. **Release build.** `cargo build --release --locked -p ferris-idea`, with the source folder and the
    Cargo home mapped to fixed names in the binary (`--remap-path-prefix`), so the build folder
    does not end up in it. `SOURCE_DATE_EPOCH` defaults to the commit time and fixes every time
-   stamp in the archives (behaviour 15). The binary is stripped of its symbols. [STD]
+   stamp in the archives (behaviour 15). The binary is stripped of its symbols. v4: The launcher
+   `ferris-idea-sandbox-launch` is built from the same commit in the same way. [STD]
 6. **Contents** (the same in all three formats, under the prefix `/usr` of the Debian package, the
    root of the AppImage's `usr/` or the archive's top folder):
    - `bin/ferris-idea`, the stripped binary;
+   - v4: `bin/ferris-idea-sandbox-launch`, the launcher of the agent sandbox, beside the program,
+     which looks for it there and starts no hosted agent without it (SPEC-0347 behaviour 15);
    - `share/applications/ferris-idea.desktop` from `packaging/icons/linux/ferris-idea.desktop`
      (`ferris-idea launch %f`, SPEC-0282 behaviour 8) with the MIME types of behaviour 7;
    - `share/icons/hicolor/scalable/apps/ferris-idea.svg` (unchanged from `packaging/icons/linux/`)
@@ -85,7 +90,8 @@ nothing; publishing the packages is a separate step that needs the project owner
    It finds the system's fonts through the fontconfig configuration (`/etc/fonts`) and stops
    without any font (found by the smoke test in a container without fontconfig, see
    docs/quality/LINUX-PACKAGES.md). The script fails when the binary links to any other library,
-   so the declared dependencies stay true. The Debian package declares: `libc6 (>= <the newest
+   so the declared dependencies stay true (v4: the launcher's libraries and
+   glibc version count too). The Debian package declares: `libc6 (>= <the newest
    GLIBC symbol version the binary needs, read from it>)`, `libgcc-s1`, `libstdc++6`, `libxcb1`,
    `libxkbcommon0`, `libxkbcommon-x11-0`, `libwayland-client0`, `libvulkan1`,
    `mesa-vulkan-drivers | vulkan-icd`, `fontconfig-config` and `fonts-dejavu-core |
@@ -107,11 +113,13 @@ nothing; publishing the packages is a separate step that needs the project owner
     the desktop, MIME and icon caches when their tools are present, needs no root for the default
     and says when `<prefix>/bin` is not on the `PATH`; `install.sh --uninstall [--prefix
     <folder>]` removes exactly the files it installed. Written with sorted names, owner and group
-    0, the fixed time of behaviour 5 and `gzip -n`. [GEN]
+    0, the fixed time of behaviour 5 and `gzip -n`. v4: `README.md` gives the AppArmor profile for an
+    install in a folder only root can write to, as a step the person does. [GEN]
 10a. **v3: Server archive.** A self-hoster needs the headless server (SPEC-0386 behaviour 1),
     not the window. `ferris-idea-serve-<v>-linux-<a><u>.tar.gz` has one top folder
     `ferris-idea-serve-<v>-linux-<a>/` with `bin/ferris-idea-serve` (stripped, built with the
-    path remapping of behaviour 5), `README.md` (first steps, what it needs, how to verify the download),
+    path remapping of behaviour 5), v4: `bin/ferris-idea-sandbox-launch` (a paired device can start a
+    hosted agent through `serve`), `README.md` (first steps, what it needs, how to verify the download),
     `selfhost.toml` (a sample configuration that sets only the required keys, so that everything
     else keeps its secure default), `LICENSE.md`, `NOTICE`, `THIRD-PARTY-NOTICES.md` and
     `LICENSES/`, and nothing else. It holds no systemd unit, since SPEC-0386 defines none. The
@@ -127,7 +135,10 @@ nothing; publishing the packages is a separate step that needs the project owner
     starts `usr/bin/ferris-idea` with the given arguments, or `ferris-idea launch` when there are none
     (so a double click opens the most recent project). The command line is the AppImage itself
     (`./ferris-idea-<v>-<a>.AppImage --version`); systems without FUSE run it with
-    `--appimage-extract-and-run`. [STD]
+    `--appimage-extract-and-run`. v4: Its launcher (behaviour 6) gets no AppArmor profile: a profile
+    names a path, and the AppImage is mounted at another one at each start. Where AppArmor refuses user
+    namespaces, the launcher works there without them or refuses with the reason (SPEC-0347 behaviour
+    8d); `README.md` says so and names the other packages. [STD]
     - **Update information (v2).** The AppImage carries the update information
       `gh-releases-zsync|<owner>|<repo>|latest|ferris-idea-*-<a>*.AppImage.zsync`, where `<owner>/<repo>`
       is `FERRIS_IDEA_RELEASE_REPO` (default `DamienDrash/ferris-idea`, so a fork names its own
@@ -163,7 +174,14 @@ nothing; publishing the packages is a separate step that needs the project owner
     maintainer scripts: the desktop, MIME and icon caches are updated by the triggers of the
     packages that own them. It adds no APT source and no key. Built with `dpkg-deb
     --root-owner-group`. `Maintainer` is `FERRIS_IDEA_DEB_MAINTAINER`, else the project's name and
-    repository. [STD]
+    repository. v4: It installs `/etc/apparmor.d/ferris-idea-sandbox-launch`, a conffile and the only
+    file outside `/usr`: the profile allows user namespaces to `/usr/bin/ferris-idea-sandbox-launch`
+    alone (SPEC-0347 behaviour 15; v5: in a form that AppArmor 3, 4 and 5 load). No `sysctl` is set. Without maintainer scripts AppArmor reads the
+    profile at the next start of the computer; `README.md` names the command that loads it at once.
+    v5: For the same reason a loaded profile stays loaded after the package is gone, until the next start,
+    and `apt remove` keeps the conffile, as for every package; `README.md` has the two commands that leave
+    nothing behind.
+    [STD]
 
 ### Checks, checksums, signature
 13. **Checks.** The script fails unless: the binary starts and its `--version` prints `ferris-idea
@@ -174,7 +192,10 @@ nothing; publishing the packages is a separate step that needs the project owner
     the binary links to no library outside behaviour 8; and (v2) the AppImage's
     `--appimage-updateinformation` prints exactly the information of behaviour 11, its root desktop
     entry passes `desktop-file-validate` (when present), and its `.zsync` file exists, names the
-    AppImage in `Filename` and `URL`, and gives its length and SHA-1. [STD]
+    AppImage in `Filename` and `URL`, and gives its length and SHA-1. v4:
+    `scripts/packaging/check-linux-launcher.sh` unpacks each of the four packages and fails unless the
+    launcher is beside the program as an executable file and answers `--offered`, and unless the
+    Debian package installs exactly the profile of behaviour 12 and nothing else below `/etc`. [STD]
 14. **Checksums and signature.** The checksum list holds one `sha256sum` line per package and
     (v2) one for the AppImage's `.zsync` file. Signed
     builds sign it detached: minisign with a trusted comment naming version, architecture and
@@ -228,6 +249,17 @@ nothing; publishing the packages is a separate step that needs the project owner
   well-formed server archive and refuses a missing or extra file, a binary that is not executable,
   another version and a server that does not refuse the empty data folder. The release script runs
   the same check on the real archive on x86_64 and aarch64.
+- **AK-11 (v4)** `scripts/packaging/linux_launcher_test.py`: the check of the launcher (behaviour 13)
+  accepts packages that hold it and refuses an archive, server archive, AppImage and Debian package
+  without it, one that is not executable or does not answer, and a Debian package whose profile is
+  missing, wider or no conffile, or that installs anything else below `/etc`. The release script
+  runs the same check on the real packages. v5: it also refuses a profile that AppArmor 3 cannot read.
+- **AK-12 (v5)** `scripts/packaging/installed_agent_proof.py`, run by hand as a normal user on an installed package:
+  a stand-in agent starts through `ferris-idea mcp` in its sandbox, changes a file of a project and reaches its
+  listed host; another host, a direct address and files outside the project are refused. On Ubuntu 24.04 this
+  holds for the Debian package and for the archive in `/usr/local`, each once its profile is loaded; before
+  that, and for the AppImage, the start is refused with the step that fits (SPEC-0347 behaviour 8d). Results:
+  docs/quality/LINUX-PACKAGES.md.
 
 ## Out of scope
 Flatpak and `.rpm` (open points: Flatpak needs a runtime choice and a Flathub or own repository;

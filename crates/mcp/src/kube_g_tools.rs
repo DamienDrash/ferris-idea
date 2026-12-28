@@ -12,7 +12,7 @@ use serde_json::json;
 
 use ferris_idea_containers::kube_more::{DEBUG_IMAGE, KubeSection};
 
-use crate::effects::{Change, Dry, RUN, Reach, ToolEffect, tool};
+use crate::effects::{Change, Dry, RUN, Reach, TRUSTED, ToolEffect, tool};
 use crate::{IdeServer, json_result, unix_time};
 
 /// The tools of this module split into one capability per operation (`SPEC-0361` v3.1
@@ -30,7 +30,7 @@ pub(crate) const TOOL_SPLITS: &[crate::capabilities::Split] = {
 /// Rows of the effects table (`SPEC-0053` v8 behaviour 13).
 #[rustfmt::skip]
 pub(crate) const TOOL_EFFECTS: &[ToolEffect] = &[
-    tool("kubernetes_debug", &[Change::Processes, Change::Remote], Dry::DryRun(true), &[Reach::Process, Reach::Network], &[RUN]),
+    tool("kubernetes_debug", &[Change::Processes, Change::Remote], Dry::DryRun(true), &[Reach::Process, Reach::Network], &[RUN, TRUSTED]),
     tool("kubernetes_object", &[], Dry::None, &[Reach::Process, Reach::Network], &[]),
     tool("kubernetes_resources", &[], Dry::None, &[Reach::Process, Reach::Network], &[]),
 ];
@@ -169,6 +169,7 @@ impl IdeServer {
         let dry_run = args.dry_run.unwrap_or(true);
         if !dry_run {
             self.require(ferris_idea_core::Grant::Run).await?;
+            self.require_trusted()?;
         }
         let kubectl = self.kubectl()?;
         let server = self.clone();

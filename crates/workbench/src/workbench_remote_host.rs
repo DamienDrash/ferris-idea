@@ -20,6 +20,7 @@ use super::{WorkbenchView, c};
 use crate::TerminalView;
 use crate::palette::Palette;
 use crate::semantics::{Annotated, AxAction, Effect, Reserved, Role, Semantics};
+use crate::status_note_model::StatusAnswer;
 
 /// A host function the views ask through the session (`SPEC-0318`): method and parameters in, the
 /// answer or the reason out. Never blocks typing: views call it on background threads.
@@ -369,8 +370,7 @@ impl WorkbenchView {
         };
         let host = live.host();
         if self.remote_untrusted() {
-            self.status = Some(self.remote_trust_text());
-            cx.notify();
+            self.answer_refused_start(self.remote_trust_text(), cx);
             return;
         }
         // The host runs what is on its disk (SPEC-0087 v5 behaviour 3a).
@@ -405,7 +405,8 @@ impl WorkbenchView {
                             // The host refused for its trust (behaviour 5): the banner says why.
                             r.host.configs_due = true;
                         }
-                        this.status = Some(format!("Not started on {host}: {}", reason(&e)));
+                        let why = format!("Not started on {host}: {}", reason(&e));
+                        this.set_answer(StatusAnswer::failure(why), cx);
                     }
                 }
                 cx.notify();
@@ -458,8 +459,7 @@ impl WorkbenchView {
         };
         let host = live.host();
         if self.remote_untrusted() {
-            self.status = Some(self.remote_trust_text());
-            cx.notify();
+            self.answer_refused_start(self.remote_trust_text(), cx);
             return;
         }
         // The host debugs what is on its disk.
@@ -484,8 +484,8 @@ impl WorkbenchView {
                 this.update(cx, |this, cx| match planned {
                     Ok(plan) => this.remote_debug_planned(&live, &plan, window, cx),
                     Err(e) => {
-                        this.status = Some(format!("Cannot debug on {host}: {}", reason(&e)));
-                        cx.notify();
+                        let why = format!("Cannot debug on {host}: {}", reason(&e));
+                        this.set_answer(StatusAnswer::failure(why), cx);
                     }
                 });
             });
@@ -739,18 +739,23 @@ impl WorkbenchView {
                         .child(self.remote_trust_text()),
                 )
                 .child(
-                    crate::metrics::button("trust-project", "Trust Project…", false)
-                        .semantics(
-                            Semantics::new(Role::Button)
-                                .name("Trust Project…")
-                                .test_id("trust-project")
-                                .action(AxAction::Click)
-                                .effects(&[Effect::Trust])
-                                .reserved(Reserved::Trust),
-                        )
-                        .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
-                            this.remote_ask_trust(window, cx)
-                        })),
+                    crate::metrics::button(
+                        "trust-project",
+                        ferris_idea_i18n::t!("answer-trust"),
+                        false,
+                    )
+                    .map(crate::welcome_view::stop)
+                    .semantics(
+                        Semantics::new(Role::Button)
+                            .name(ferris_idea_i18n::t!("answer-trust"))
+                            .test_id("trust-project")
+                            .action(AxAction::Click)
+                            .effects(&[Effect::Trust])
+                            .reserved(Reserved::Trust),
+                    )
+                    .on_click(cx.listener(
+                        |this, _: &gpui::ClickEvent, window, cx| this.remote_ask_trust(window, cx),
+                    )),
                 ),
         )
     }
@@ -758,7 +763,7 @@ impl WorkbenchView {
     /// The banner's Trust Project…: asks once more, then `run.trust` on the host.
     pub fn remote_ask_trust(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (host, folder) = self.remote_project().unwrap_or_default();
-        self.show_jvm_popup(
+        self.show_popup_question(
             format!("Trust {folder} on {host}? Its run configurations, Git hooks and build scripts may run code on the host"),
             vec!["Trust Project".into(), "Stay in Safe Mode".into()],
             window,
@@ -928,7 +933,7 @@ impl WorkbenchView {
             return;
         }
         if kind == "database" && !confirmed {
-            self.show_jvm_popup(
+            self.show_popup_question(
                 format!("Port {port} looks like a database: a forwarded port can be reached by every user of this computer"),
                 vec!["Forward Anyway".into(), "Cancel".into()],
                 window,
@@ -1206,7 +1211,7 @@ impl WorkbenchView {
         .detach();
     }
 
-    /// A choice of the Branches popup for the host repository: Checkout, New Branch, Merge, Rebase,
+    /// A choice of the Branches popup for the host repository: New Branch from, Merge, Rebase,
     /// Rename and Delete run there (`SPEC-0318` v6), the others are not on the host yet. Returns
     /// whether it was handled.
     pub(super) fn remote_branches_event(
@@ -1218,33 +1223,14 @@ impl WorkbenchView {
         if !self.files_elsewhere() {
             return false;
         }
-        let call = match event {
-            E::Checkout(name, create) => Some((
-                "git.checkout",
-                json!({ "name": name, "create": create }),
-                format!("Checked out {name}"),
-            )),
-            E::CreateFrom(name, start) => Some((
-                "git.checkout",
-                json!({ "name": name, "create": true, "start": start }),
-                format!("Created and checked out {name}"),
-            )),
-            E::Merge(source) => {
-                let label = format!("Merge {source}");
-                self.remote_git_operation(label, "git.merge", json!({ "source": source }), cx);
-                return true;
-            }
-            E::Rebase(onto) => {
-                let label = format!("Rebase onto {onto}");
-                self.remote_git_operation(label, "git.rebase_onto", json!({ "onto": onto }), cx);
-                return true;
-            }
-            E::CheckoutAndRebase(branch, onto) => {
-                let label = format!("Rebase {branch} onto {onto}");
-                let params = json!({ "onto": onto, "branch": branch });
-                self.remote_git_operation(label, "git.rebase_onto", params, cx);
-                return true;
-            }
+        match event {
+            // One way with a local window, question included (`SPEC-0068` v16 behaviours 36 to 38).
+            E::Checkout(..)
+            | E::CheckoutRevision(..)
+            | E::CreateFrom(..)
+            | E::CheckoutAndRebase(..)
+            | E::Merge(..)
+            | E::Rebase(..) => return false,
             E::Rename(old, new) => {
                 let label = format!("Rename {old} to {new}");
                 let params = json!({ "old": old, "new": new });
@@ -1265,35 +1251,11 @@ impl WorkbenchView {
             ) => {
                 return false;
             }
-            _ => None,
-        };
-        let Some((method, params, done)) = call else {
-            self.status = Some("Not available for a remote project yet".into());
-            cx.notify();
-            return true;
-        };
-        let Some(host) = self.remote_host_call() else {
-            return true;
-        };
-        let method = method.to_owned();
-        let task = cx
-            .background_executor()
-            .spawn(async move { host(&method, params) });
-        cx.spawn(async move |this, cx| {
-            let r = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.status = Some(match r {
-                    Ok(_) => done,
-                    Err(e) => e,
-                });
-                if let Some(r) = this.remote_project.as_mut() {
-                    r.host.branch_asked = false;
-                }
-                this.remote_git_moved(cx);
+            _ => {
+                self.status = Some("Not available for a remote project yet".into());
                 cx.notify();
-            });
-        })
-        .detach();
+            }
+        }
         true
     }
 

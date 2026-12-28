@@ -6,6 +6,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use ferris_idea_core::agent_host::AgentHost;
+use ferris_idea_core::terminal_text::{eprint_text, print_text};
 use ferris_idea_identity::service::{Identity, Query};
 use ferris_idea_operations::org::{AiMode, Organisation, PublicUrls};
 use ferris_idea_operations::{deprecation, export, selfhost};
@@ -42,7 +43,7 @@ fn said_at_start(config: &selfhost::SelfHostConfig, workspaces: bool) -> String 
 
 fn usage_error(message: &str, usage: &str) -> ExitCode {
     eprintln!("error: {message}");
-    eprint!("{usage}");
+    eprint_text(usage);
     ExitCode::from(2)
 }
 
@@ -200,7 +201,7 @@ pub fn selfhost_cli(args: &[String]) -> ExitCode {
     let file = match options(args, false) {
         Ok(Some((file, _))) => file,
         Ok(None) => {
-            print!("{SELFHOST_USAGE}");
+            print_text(SELFHOST_USAGE);
             return ExitCode::SUCCESS;
         }
         Err(e) => return usage_error(&e, SELFHOST_USAGE),
@@ -436,7 +437,7 @@ pub fn export_cli(args: &[String]) -> ExitCode {
     let (file, out) = match options(args, true) {
         Ok(Some((file, Some(out)))) => (file, out),
         Ok(_) => {
-            print!("{EXPORT_USAGE}");
+            print_text(EXPORT_USAGE);
             return ExitCode::SUCCESS;
         }
         Err(e) => return usage_error(&e, EXPORT_USAGE),

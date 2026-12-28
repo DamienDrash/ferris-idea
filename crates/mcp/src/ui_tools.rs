@@ -210,6 +210,10 @@ pub struct UiTraceArgs {
     pub path: Option<String>,
 }
 
+/// The rights that count only in a trusted project: what they start is outside safe mode
+/// (`SPEC-0319` v16 behaviour 34).
+const STARTS_PROGRAMS: [&str; 2] = ["run", "debug"];
+
 /// The MCP error of a driver error: `code: message (hint)`, with the code in `data`.
 pub(crate) fn mcp_error(e: &UiError) -> McpError {
     McpError::invalid_params(
@@ -406,8 +410,10 @@ impl IdeServer {
     /// The rights this call has: the grant file's, this session's answers, and `ui`; a device's
     /// call has its own grants only (`SPEC-0324` v10 behaviour 8b).
     fn ui_grants(&self) -> Grants {
+        let trusted = self.require_trusted().is_ok();
+        let counts = |right: &String| trusted || !STARTS_PROGRAMS.contains(&right.as_str());
         if let Some(device) = &self.device {
-            return Grants(device.iter().cloned().collect());
+            return Grants(device.iter().filter(|r| counts(r)).cloned().collect());
         }
         let mut names: std::collections::BTreeSet<String> = self
             .permissions
@@ -420,7 +426,21 @@ impl IdeServer {
             names.extend(s.allowed.iter().cloned());
         }
         names.insert("ui".into());
+        names.retain(counts);
         Grants(names)
+    }
+
+    /// The answer to a refusal of the driver: that of safe mode when the project's trust is what
+    /// is missing (`SPEC-0278` v11 behaviour 5d).
+    fn ui_refusal(&self, e: &UiError) -> McpError {
+        if e.right
+            .as_deref()
+            .is_some_and(|r| STARTS_PROGRAMS.contains(&r))
+            && let Err(safe_mode) = self.require_trusted()
+        {
+            return safe_mode;
+        }
+        mcp_error(e)
     }
 
     /// Sends `kind` to the window and waits for its answer.
@@ -468,6 +488,9 @@ impl IdeServer {
         let Ok(grant) = serde_json::from_value::<ferris_idea_core::Grant>(json!(right)) else {
             return false;
         };
+        if STARTS_PROGRAMS.contains(&right) && self.require_trusted().is_err() {
+            return false;
+        }
         *asked = true;
         if self.require(grant).await.is_ok() {
             grants.0.insert(right.to_owned());
@@ -572,7 +595,7 @@ impl IdeServer {
         )?;
         match reply.result {
             Ok(v) => crate::json_result(v),
-            Err(e) => Err(mcp_error(&e)),
+            Err(e) => Err(self.ui_refusal(&e)),
         }
     }
 
@@ -662,7 +685,7 @@ impl IdeServer {
         }
         match reply.result {
             Ok(v) => crate::json_result(v),
-            Err(e) => Err(mcp_error(&e)),
+            Err(e) => Err(self.ui_refusal(&e)),
         }
     }
 
@@ -847,7 +870,7 @@ impl IdeServer {
         }
         match reply.result {
             Ok(v) => crate::json_result(v),
-            Err(e) => Err(mcp_error(&e)),
+            Err(e) => Err(self.ui_refusal(&e)),
         }
     }
 

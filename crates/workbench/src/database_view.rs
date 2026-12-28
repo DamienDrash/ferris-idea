@@ -5,8 +5,8 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use ferris_idea_database::{
-    ConnectionProfile, PROFILE_FILE, Session, SystemStore, Table, introspect, load_profiles,
-    resolve_credentials,
+    ConnectionProfile, KeyringPrompt, PROFILE_FILE, Session, SystemStore, Table, introspect,
+    load_profiles, resolve_credentials,
 };
 use gpui::{Context, EventEmitter, FocusHandle, KeyDownEvent, Window, div, prelude::*, px};
 
@@ -187,6 +187,8 @@ pub struct DatabaseView {
     doc: Option<Vec<String>>,
     /// The data sources of `.idea/dataSources.xml` not added yet (v16 behaviour 28).
     idea_sources: Vec<ferris_idea_core::IdeaDataSource>,
+    /// The permission the connection opened last had for the keyring's prompt (tests).
+    asked: KeyringPrompt,
 }
 
 impl EventEmitter<DatabaseEvent> for DatabaseView {}
@@ -209,9 +211,15 @@ struct ReadSchema {
 /// Reads the tables and views of `profile`'s current schema, the names of its other schemas and
 /// its sequences (behaviours 3, 8 and v5 behaviour 12; a failed listing leaves the names out), or
 /// the tables and views of schema `other` alone.
+/// `keyring` is the permission of the press that asked for it, if one did.
 /// Runs on a background thread: it reads the keychain (OBS-0026 L26).
-fn read_schema(profile: &ConnectionProfile, other: Option<&str>) -> Result<ReadSchema, String> {
-    let credentials = resolve_credentials(profile, &SystemStore).map_err(|e| e.to_string())?;
+fn read_schema(
+    profile: &ConnectionProfile,
+    other: Option<&str>,
+    keyring: KeyringPrompt,
+) -> Result<ReadSchema, String> {
+    let credentials =
+        resolve_credentials(profile, &SystemStore::asking(keyring)).map_err(|e| e.to_string())?;
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -325,6 +333,7 @@ impl DatabaseView {
             filter_schemas: true,
             doc: None,
             idea_sources: Vec::new(),
+            asked: KeyringPrompt::default(),
         };
         view.reload();
         view
@@ -693,7 +702,7 @@ impl DatabaseView {
         if let Some(i) = self.conns.iter().position(|c| c.profile.id == id) {
             self.keeping_selection(true, |this| {
                 this.conns[i].load = Load::NotLoaded;
-                this.expand_rows(Node::Conn(i), cx);
+                this.expand_rows(Node::Conn(i), KeyringPrompt::default(), cx);
             });
         }
     }
@@ -741,6 +750,11 @@ impl DatabaseView {
         row.is_some()
     }
 
+    /// Whether the connection opened last may have the keyring service ask (tests).
+    pub fn may_ask_keyring(&self) -> bool {
+        self.asked.is_allowed()
+    }
+
     /// Focus handle of the tree.
     pub fn focus(&self) -> FocusHandle {
         self.focus.clone()
@@ -757,7 +771,13 @@ impl DatabaseView {
     }
 
     /// Reads one level of a store in the background (`SPEC-0310` behaviour 5).
-    fn expand_store(&mut self, i: usize, path: Vec<String>, cx: &mut Context<Self>) {
+    fn expand_store(
+        &mut self,
+        i: usize,
+        path: Vec<String>,
+        keyring: KeyringPrompt,
+        cx: &mut Context<Self>,
+    ) {
         use crate::db_tree_model::StoreLoad;
         let Some(store) = self.stores.get_mut(i) else {
             return;
@@ -766,7 +786,7 @@ impl DatabaseView {
         if matches!(state, StoreLoad::NotLoaded | StoreLoad::Failed(_)) {
             *state = StoreLoad::Loading;
             let profile = store.profile.clone();
-            let read = Self::read_level(profile.clone(), path.clone(), 0, cx);
+            let read = Self::read_level(profile.clone(), path.clone(), 0, keyring, cx);
             cx.spawn(async move |this, cx| {
                 let read = read.await;
                 let _ = this.update(cx, |this, cx| {
@@ -793,10 +813,13 @@ impl DatabaseView {
         profile: ferris_idea_nosql::StoreProfile,
         path: Vec<String>,
         cursor: u64,
+        keyring: KeyringPrompt,
         cx: &mut Context<Self>,
     ) -> gpui::Task<Result<ferris_idea_nosql::BrowseLevel, String>> {
         cx.background_spawn(async move {
-            let password = profile.password(&SystemStore).map_err(|e| e.to_string())?;
+            let password = profile
+                .password(&SystemStore::asking(keyring))
+                .map_err(|e| e.to_string())?;
             let rt = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
@@ -808,7 +831,13 @@ impl DatabaseView {
 
     /// Reads the next page of a store's level and joins it with the keys shown (`SPEC-0310` v5
     /// behaviour 9); nothing while a page is being read.
-    fn load_more(&mut self, i: usize, path: Vec<String>, cx: &mut Context<Self>) {
+    fn load_more(
+        &mut self,
+        i: usize,
+        path: Vec<String>,
+        keyring: KeyringPrompt,
+        cx: &mut Context<Self>,
+    ) {
         use crate::db_tree_model::MoreLoad;
         let Some(store) = self.stores.get_mut(i) else {
             return;
@@ -822,7 +851,7 @@ impl DatabaseView {
         }
         *state = MoreLoad::Loading;
         let cursor = level.cursor;
-        let read = Self::read_level(profile.clone(), path.clone(), cursor, cx);
+        let read = Self::read_level(profile.clone(), path.clone(), cursor, keyring, cx);
         cx.spawn(async move |this, cx| {
             let read = read.await;
             let _ = this.update(cx, |this, cx| {
@@ -899,24 +928,31 @@ impl DatabaseView {
     /// (behaviours 3 and 8); a retry row reads it again (v3 behaviour 9). The selection stays on
     /// its node (v14 behaviour 26).
     pub fn expand(&mut self, node: Node, cx: &mut Context<Self>) {
-        self.keeping_selection(true, |this| this.expand_rows(node, cx));
+        self.expand_asking(node, KeyringPrompt::default(), cx);
     }
 
-    /// [`Self::expand`] without keeping the selection.
-    fn expand_rows(&mut self, node: Node, cx: &mut Context<Self>) {
+    /// [`Self::expand`] after a press: `keyring` is its permission for the keyring service's own
+    /// prompt (`SPEC-0008` v11 behaviour 21).
+    fn expand_asking(&mut self, node: Node, keyring: KeyringPrompt, cx: &mut Context<Self>) {
+        self.keeping_selection(true, |this| this.expand_rows(node, keyring, cx));
+    }
+
+    /// [`Self::expand_asking`] without keeping the selection.
+    fn expand_rows(&mut self, node: Node, keyring: KeyringPrompt, cx: &mut Context<Self>) {
+        self.asked = keyring.clone();
         if let Node::Store(i, path) = &node {
-            self.expand_store(*i, path.clone(), cx);
+            self.expand_store(*i, path.clone(), keyring, cx);
             self.expanded.insert(node);
             cx.notify();
             return;
         }
         match node {
-            Node::StoreMore(i, path) => return self.load_more(i, path, cx),
+            Node::StoreMore(i, path) => return self.load_more(i, path, keyring, cx),
             Node::Retry(i) => {
                 if let Some(conn) = self.conns.get_mut(i) {
                     conn.load = Load::NotLoaded;
                 }
-                return self.expand_rows(Node::Conn(i), cx);
+                return self.expand_rows(Node::Conn(i), keyring, cx);
             }
             Node::SchemaRetry(i, name) => {
                 if let Some(entry) = self
@@ -926,7 +962,7 @@ impl DatabaseView {
                 {
                     entry.1 = Load::NotLoaded;
                 }
-                return self.expand_rows(Node::Schema(i, name), cx);
+                return self.expand_rows(Node::Schema(i, name), keyring, cx);
             }
             _ => {}
         }
@@ -954,7 +990,9 @@ impl DatabaseView {
             cx.spawn(async move |this, cx| {
                 let schema = other.clone();
                 let read = cx
-                    .background_spawn(async move { read_schema(&profile, schema.as_deref()) })
+                    .background_spawn(
+                        async move { read_schema(&profile, schema.as_deref(), keyring) },
+                    )
                     .await;
                 let _ = this.update(cx, |this, cx| {
                     // The rows the read adds come before the rows of later connections: the
@@ -1053,7 +1091,13 @@ impl DatabaseView {
     }
 
     /// Carries out a command of the shared tree behaviour (`SPEC-0275` behaviours 8–11).
-    fn apply(&mut self, command: crate::tree_nav::TreeCommand, cx: &mut Context<Self>) {
+    /// `keyring` is the permission of the press it came from.
+    fn apply(
+        &mut self,
+        command: crate::tree_nav::TreeCommand,
+        keyring: &KeyringPrompt,
+        cx: &mut Context<Self>,
+    ) {
         use crate::tree_nav::TreeCommand as C;
         let rows = self.rows();
         let node = |i: usize| rows.get(i).and_then(|r| r.node.clone());
@@ -1068,7 +1112,7 @@ impl DatabaseView {
             }
             C::Expand(i) => {
                 if let Some(n) = node(i) {
-                    self.expand(n, cx);
+                    self.expand_asking(n, keyring.clone(), cx);
                 }
             }
             // Everything below the row that is read already; what a node reads when it opens
@@ -1082,7 +1126,7 @@ impl DatabaseView {
                         match t.rows().get(row).and_then(|r| r.node.clone()) {
                             // Further pages only on request (SPEC-0310 v5 behaviour 9).
                             None | Some(Node::StoreMore(..)) => {}
-                            Some(n) => t.expand(n, cx),
+                            Some(n) => t.expand_asking(n, keyring.clone(), cx),
                         }
                     },
                 );
@@ -1392,7 +1436,9 @@ impl DatabaseView {
         if Self::types_text(event) {
             return;
         }
-        if cmd && k.key == "n" {
+        // With more keys held it is another chord, of the keymap (v21 behaviour 33).
+        let only_cmd = cmd && !m.shift && !m.alt && !(m.control && m.platform);
+        if only_cmd && k.key == "n" {
             cx.emit(DatabaseEvent::NewConnection);
             cx.stop_propagation();
             return;
@@ -1410,7 +1456,7 @@ impl DatabaseView {
             return;
         }
         // ⌘F6 (Ctrl+F6) changes the selected column's type (SPEC-0164 v3 behaviour 10).
-        if cmd && !k.modifiers.shift && !k.modifiers.alt && k.key == "f6" {
+        if only_cmd && k.key == "f6" {
             self.change_type_selected(cx);
             cx.stop_propagation();
             return;
@@ -1438,7 +1484,7 @@ impl DatabaseView {
             return;
         }
         // ⌘↓ (Ctrl+↓) opens like F4 (SPEC-0275 behaviour 10).
-        if cmd && !k.modifiers.alt && !k.modifiers.shift && k.key == "down" {
+        if only_cmd && k.key == "down" {
             self.properties(cx);
             cx.stop_propagation();
             return;
@@ -1485,8 +1531,9 @@ impl DatabaseView {
         };
         let rows = self.rows();
         // Without a selected row the key starts at the first row (SPEC-0192 v7 behaviour 3b).
+        let keyring = crate::keyring_press::of_key(event);
         for command in crate::tree_nav::on_key_from(&Self::nav_rows(&rows), self.selected, key) {
-            self.apply(command, cx);
+            self.apply(command, &keyring, cx);
         }
         cx.stop_propagation();
     }
@@ -1973,11 +2020,12 @@ impl Render for DatabaseView {
                                 .semantics(arrow_semantics(&row))
                                 .child(icon(key))
                                 .on_click(cx.listener(
-                                    move |this, _: &gpui::ClickEvent, window, cx| {
+                                    move |this, e: &gpui::ClickEvent, window, cx| {
                                         cx.stop_propagation();
                                         window.focus(&this.focus, cx);
+                                        let keyring = crate::keyring_press::of_click(e);
                                         for c in crate::tree_nav::on_click(&arrow_nav, i, true, 1) {
-                                            this.apply(c, cx);
+                                            this.apply(c, &keyring, cx);
                                         }
                                     },
                                 ))
@@ -2024,6 +2072,7 @@ impl Render for DatabaseView {
                         .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
                             window.focus(&this.focus, cx);
                             let clicks = e.click_count().min(2);
+                            let keyring = crate::keyring_press::of_click(e);
                             for c in crate::tree_nav::on_click(&nav, i, false, clicks) {
                                 // A double click on a table opens its data (SPEC-0190), on a
                                 // collection its documents (SPEC-0310 behaviour 15).
@@ -2044,11 +2093,11 @@ impl Render for DatabaseView {
                                     }
                                     (c, _) => c,
                                 };
-                                this.apply(c, cx);
+                                this.apply(c, &keyring, cx);
                             }
                             // One click on "more…" reads the next page (SPEC-0310 v5 behaviour 9).
                             if let (1, Some(more @ Node::StoreMore(..))) = (clicks, &node) {
-                                this.expand(more.clone(), cx);
+                                this.expand_asking(more.clone(), keyring, cx);
                             }
                         }))
                         .map(|d| {
@@ -2061,7 +2110,7 @@ impl Render for DatabaseView {
                                     // On the selected row a pending Delete stays, so its second
                                     // "Delete…" can come from the menu too.
                                     if this.selected != Some(i) {
-                                        this.apply(crate::tree_nav::TreeCommand::Select(i), cx);
+                                        this.select(i, cx);
                                     }
                                     cx.emit(DatabaseEvent::ContextMenu(e.position));
                                 }),

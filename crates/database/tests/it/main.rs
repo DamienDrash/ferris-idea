@@ -17,6 +17,7 @@ mod er;
 mod er_compare_live;
 mod export;
 mod introspect;
+mod locked_keyring;
 mod mariadb;
 mod mysql;
 mod oracle;

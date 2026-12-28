@@ -1,6 +1,6 @@
 # SPEC-0008: Database connection profiles
 
-- **Version:** 9 · **Date:** 2026-11-19 (v9: a profile from a data source of the reference's `.idea/dataSources.xml`, only on an explicit action, without user, password or the URL's SSL mode, behaviour 19, AK-21 — SPEC-0049 v7, gap DS1 of OBS-0109); 2026-11-17 (v8: on Linux passwords live in the Secret Service and survive a restart; without one saving is refused, behaviour 18); 2026-11-15 (v7: a test program may name the test-only password folder without setting the variable, behaviour 14); 2026-11-14 (v6: a system keychain that cannot be reached is named as such, behaviour 17); 2026-11-13 (v5: a relative database file belongs to the workspace, behaviour
+- **Version:** 11 · **Date:** 2026-12-28 (v11: the keyring service's own prompt runs when the person has just pressed Save, Test, Connect or Retry in the window, never otherwise, behaviour 21, AK-23); 2026-12-28 (v10: on Linux a locked keyring is asked to open where that needs nobody, and is named as locked, not as a missing password, behaviours 18 and 20, AK-22); 2026-11-19 (v9: a profile from a data source of the reference's `.idea/dataSources.xml`, only on an explicit action, without user, password or the URL's SSL mode, behaviour 19, AK-21 — SPEC-0049 v7, gap DS1 of OBS-0109); 2026-11-17 (v8: on Linux passwords live in the Secret Service and survive a restart; without one saving is refused, behaviour 18); 2026-11-15 (v7: a test program may name the test-only password folder without setting the variable, behaviour 14); 2026-11-14 (v6: a system keychain that cannot be reached is named as such, behaviour 17); 2026-11-13 (v5: a relative database file belongs to the workspace, behaviour
   16; v4 2026-11-07; v2: secret store, credential resolution; v3: test-only
   password folder, behaviour 14; v4: tunnel, TLS files, options, colour and comment in the profile,
   `verify-ca`, behaviour 15 — SPEC-0108 v4)
@@ -43,7 +43,8 @@ through version control without secrets, and can be created from or turned into 
 12. A secret value never appears in debug output, logs or error messages; it is shown as `***`. [GEN]
 13. Resolving the credentials of a profile never waits for input. It gives one of: no password needed
     (no secret reference), password available, or credentials missing — naming the profile and the
-    keychain entry so a non-modal prompt can ask for it. [IMP-0004]
+    keychain entry so a non-modal prompt can ask for it. *v11:* the one exception is behaviour 21, on
+    Linux and only after the person's own press; it waits off the UI thread. [IMP-0004]
 14. Test-only password folder (v3). In builds with debug assertions, and only while the environment
     variable `FERRIS_IDEA_TEST_SECRETS_DIR` names a folder, that folder replaces the system store for
     every read, write and delete: the password of service `S` and account `A` is the file `<dir>/S/A`
@@ -82,8 +83,8 @@ through version control without secrets, and can be created from or turned into 
     (ADR-0025 §3): only over an encrypted Secret Service session, only in the default collection,
     which keeps the password encrypted at rest under the user's login keyring, so it survives a
     restart. Entries carry the attributes `application = ferris-idea`, `service` and `account`; saving
-    replaces an entry of the same service and account. Nothing is unlocked by Ferris IDEA: a locked
-    default collection counts as not reachable, so no prompt ever waits for input (behaviour 13).
+    replaces an entry of the same service and account. A default collection that stays locked
+    (behaviour 20, v10) counts as not reachable, so no prompt ever waits for input (behaviour 13).
     - *Saving* goes only to the Secret Service. Without one (no session bus, no service, no default
       collection, or a locked one — typical for a headless machine) saving fails with an error that
       names the Secret Service, the reason, and says "cannot be reached in this session" and that
@@ -93,7 +94,9 @@ through version control without secrets, and can be created from or turned into 
       by a version before v8 during the current login session) is given and moved once: written to
       the Secret Service and, only after that worked, removed from the kernel keyring. A move that
       fails still gives the password and leaves the kernel keyring as it was. Without a Secret
-      Service reading stays as before v8: the kernel keyring is read.
+      Service reading stays as before v8: the kernel keyring is read. *v10:* while the default
+      collection is locked and the kernel keyring has no such password, reading fails as locked
+      (behaviour 20), never as "no password".
     - *Removing* removes the entry from the Secret Service and any copy in the kernel keyring.
       Without a Secret Service the removal fails with the reason (behaviour 17).
     - Passwords of versions before v8 that were lost with a restart cannot be recovered; the user
@@ -112,6 +115,39 @@ through version control without secrets, and can be created from or turned into 
     when a profile of the workspace has its name, or its dialect and the same file or the same host, port and
     database; such a data source is no longer offered, and adding it again is refused (behaviour 10).
     [GEN, CLAUDE.md rule 12]
+20. **v10 – Linux: a locked keyring:** an operation that finds the default collection locked
+    first calls the Secret Service's `Unlock` for it, once. A service that can open it without the person
+    does so in its answer. A service that answers with a prompt instead is not asked further: except
+    after a press (behaviour 21) Ferris IDEA does not run the prompt but dismisses it, since nobody
+    asked for the question for the keyring's password. The collection's own `Locked` decides afterwards; a refused, cancelled or failed
+    `Unlock` changes nothing. While it stays locked, reading, saving and removing fail with an error
+    that says the keyring is locked and what to do: unlock it, then Retry. An empty search counts as
+    "no password" only while the collection is open. [STD: Secret Service API, `Unlock`, `Prompt`]
+21. **v11 – Linux: the prompt after a press:** a service may answer `Unlock` with a prompt although it
+    needs no answer from anybody: KWallet before Frameworks 6.30 always does, also when the login
+    already gave it the password, and opens the keyring only when the prompt is run. So the prompt is
+    run when the person has just pressed, with the mouse, the keyboard or a screen reader, in the window on
+    this computer: *Save* or *Test Connection* in the connection dialog, or opened a connection,
+    schema or store in the Database tool window (Connect) or its row with the failure (Retry).
+    - *Permission.* The press hands an explicit permission down to the one password operation it
+      starts. Its default is "no", there is no switch for the whole program, and it is good for one
+      prompt. Everything else has none: opening a project, reconnecting, reading or refreshing a schema
+      without such a press, scheduled work, agents, MCP tools (the UI driver's clicks and keys and keys
+      sent by another program included), the command line, `serve` and requests from another computer.
+      There behaviour 20 holds: the prompt is dismissed, the answer is "locked".
+    - *Whose question.* The prompt and what it asks belong to the keyring service. Ferris IDEA never
+      sees, asks for or stores the keyring's password.
+    - *No.* A prompt the person dismisses, that fails, or that is not answered within two minutes
+      (Ferris IDEA dismisses it then) changes nothing: nothing is stored, read or removed, and the
+      answer is "locked" as in behaviour 20. The collection's own `Locked` decides, not the prompt's word.
+    - *Meanwhile* the window keeps responding. At most one prompt of Ferris IDEA is open: Save and Test
+      do nothing while the prompt of an earlier press in the dialog is open, and any other operation
+      that comes meanwhile starts none; one with a permission waits for that prompt's end and then goes by
+      `Locked`, one without is "locked" at once. Closing the dialog dismisses the prompt its press opened;
+      nothing keeps waiting. Whether a dismissed prompt's window closes is the service's matter: the one
+      of KWallet 6.24 stays; an answer in it then opens the keyring, and the press that ended stores
+      nothing. [STD: Secret Service API, `Prompt`, `Completed`; Project Owner 2026-12-28;
+      rule 12]
 
 ## Acceptance criteria
 - **AK-1** `postgresql://idecraft@127.0.0.1:54329/inventory?sslmode=disable` parses to dialect PostgreSQL,
@@ -169,10 +205,26 @@ through version control without secrets, and can be created from or turned into 
   form with the relative file and no user; a PostgreSQL one with `sslmode=disable` in its URL gets
   `verify-full`, host, port and database and no user; MariaDB, MySQL and SQL Server get their dialect; a
   data source with a reason gives no form; a profile with the same name or the same target counts as added.
+- **AK-22 (v10, behaviour 20, Linux)** Against a stand-in Secret Service on a private session bus: a
+  locked collection that opens on `Unlock` gives a working store; one that answers with a prompt, or
+  refuses, gives "locked" with what to do for reading, saving and removing, the prompt is never run,
+  nothing is stored; a collection locked again between two calls is asked again. A password still in
+  the legacy store is given meanwhile. Against a real `gnome-keyring-daemon` on a private bus: a
+  locked keyring is "locked", no prompter is started, and after it was unlocked the same call works.
+- **AK-23 (v11, behaviour 21)** Against the stand-in service (Linux): with the permission of a press a
+  prompt that opens without a question is run once, and the password is stored and read; a prompt that
+  is dismissed, fails or gets no answer in time gives "locked", nothing is stored, and the same permission
+  runs no second prompt; without a permission no prompt is ever run; a second operation while the prompt is
+  open starts none; withdrawing the permission dismisses the open prompt and ends the wait at once. In
+  the window: Save and Test by mouse and by keyboard, and Connect and Retry in the tree, carry the
+  permission; the same presses by the UI driver, a refresh and a reload carry none; a second press
+  while the prompt is open does nothing; closing the dialog withdraws. No other source file makes a permission.
+  With KWallet before 6.30 after a login that gave it the password: Save stores and Connect reads.
 
 ## Out of scope
-Connecting (drivers, M5.3), unlocking a locked keyring or creating a collection (v8), opening SSH tunnels (SPEC-0108 v4), JDBC-style
-URLs, the connection dialog.
+Connecting (drivers, M5.3), asking for the keyring's password ourselves (v8, v10, v11; the keyring
+service's own prompt: behaviour 21), creating a collection (v8), opening SSH tunnels (SPEC-0108 v4),
+JDBC-style URLs, the connection dialog.
 
 ## Known deviations from the reference
 - User name lives in the shared profile and survives any exit (reference: lost after `SIGTERM`, then a

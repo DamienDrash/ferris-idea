@@ -46,11 +46,16 @@ fn ended(way: &str, dir: &Path, bench: &Bench, cx: &mut VisualTestContext) -> bo
     if way != "quit" {
         return app.windows().is_empty();
     }
-    let ours = dir.join("project").display().to_string();
+    // A file of an open project is named relative to it, one of another test by its whole path.
+    let whole = dir.join("project/a.txt").display().to_string();
+    let ours = ["a.txt", "project/a.txt", &whole];
     app.update(|cx| {
         let notice = bench.read(cx).drawn_question();
         cx.global::<QuitsInHarness>().0.get() > 0
-            || notice.is_some_and(|q| !q.detail.contains(&ours))
+            || notice.is_some_and(|q| {
+                let mut named = q.detail.split([' ', ',', '\n']);
+                !named.any(|n| ours.contains(&n))
+            })
     })
 }
 
@@ -230,5 +235,59 @@ fn ask_in(way: &str, asked: &Bench, bench: &Bench, cx: &mut VisualTestContext) {
         assert!(asked.read_with(cx, |b, _| b.drawn_question().is_some()));
     } else {
         ask(way, bench, cx);
+    }
+}
+
+/// Types into a file beside the project folder, the only unsaved one unless `inside` is changed too.
+fn outside(
+    dir: &Path,
+    inside: bool,
+    cx: &mut TestAppContext,
+) -> (Bench, &'static mut VisualTestContext) {
+    let (bench, cx) = window(dir, cx);
+    if inside {
+        change(dir, &bench, cx, "a.txt", "new ");
+    }
+    let file = dir.join("outside.txt");
+    std::fs::write(&file, "old\n").unwrap();
+    let editor = open(&bench, cx, &file);
+    editor.update(cx, |e, cx| e.select_range(0..0, cx));
+    typed(cx, "new ");
+    (bench, cx)
+}
+
+/// A file outside the project folder is asked about and saved like one inside, by every way of
+/// closing (`SPEC-0094` v12 behaviour 7): Close Project closed the window and dropped its text.
+#[gpui::test]
+fn a_file_outside_the_project_is_asked_about(cx: &mut TestAppContext) {
+    for way in WAYS {
+        let dir = scratch(&format!("outside-{way}"), cx);
+        let (bench, cx) = outside(&dir, false, cx);
+        ask(way, &bench, cx);
+        assert!(said(&bench, cx).contains("outside.txt"), "{way}");
+        enter(cx.windows()[0], cx);
+        assert!(ended(way, &dir, &bench, cx), "{way}");
+        let saved = std::fs::read_to_string(dir.join("outside.txt")).unwrap();
+        assert_eq!(saved, "new old\n", "{way}");
+        end(&dir, cx);
+    }
+}
+
+/// The question names each unsaved file once, the one in the project and the one outside of it.
+#[gpui::test]
+fn the_question_names_each_file_once(cx: &mut TestAppContext) {
+    for way in WAYS {
+        let dir = scratch(&format!("once-{way}"), cx);
+        let (bench, cx) = outside(&dir, true, cx);
+        ask(way, &bench, cx);
+        let detail = said(&bench, cx);
+        for file in ["a.txt", "outside.txt"] {
+            // Quitting also names files other tests of this process hold unsaved.
+            let ours = detail.lines().filter(|l| {
+                l.ends_with(file) && (way != "quit" || !l.contains('/') || l.contains("once-quit"))
+            });
+            assert_eq!(ours.count(), 1, "{way}, {file}:\n{detail}");
+        }
+        end(&dir, cx);
     }
 }

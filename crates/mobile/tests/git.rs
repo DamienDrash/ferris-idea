@@ -161,6 +161,46 @@ fn ak34_fetch_pull_and_push_with_the_rights() {
     project.disconnect();
 }
 
+/// The app says "Done." to an outcome that is `ok` and has no `output`, so the host answers in those
+/// words when nothing was pulled, also to an app of an earlier version.
+#[test]
+fn ak34_a_pull_that_joined_nothing_says_so() {
+    let (host, _core, project) = opened(&[Right::View, Right::Edit, Right::VcsWrite, Right::Push]);
+    let at = &host.project;
+    let there = host.dir.path().join("remote.git").display().to_string();
+    git_in(at, &["init", "-q", "--bare", "-b", "main", &there]);
+    git_in(at, &["remote", "add", "origin", &there]);
+    std::fs::write(at.join("both.txt"), "theirs\n").unwrap();
+    git_in(at, &["add", "both.txt"]);
+    git_in(at, &["commit", "-q", "-m", "theirs"]);
+    git_in(at, &["push", "-q", "-u", "origin", "main"]);
+    git_in(at, &["reset", "-q", "--hard", "HEAD~1"]);
+    let head = git_in(at, &["rev-parse", "HEAD"]);
+    // A file only this computer has is in the way.
+    std::fs::write(at.join("both.txt"), "mine\n").unwrap();
+    let said = project.pull(false).unwrap();
+    assert!(!said.ok, "{said:?}");
+    assert_eq!(said.conflicts, ["both.txt"]);
+    assert!(said.output.contains("nothing was pulled"), "{said:?}");
+    // Both sides committed it.
+    git_in(at, &["add", "both.txt"]);
+    git_in(at, &["commit", "-q", "-m", "mine"]);
+    let mine = git_in(at, &["rev-parse", "HEAD"]);
+    assert_ne!(mine, head);
+    let said = project.pull(false).unwrap();
+    assert!(!said.ok, "{said:?}");
+    assert_eq!(said.conflicts, ["both.txt"]);
+    assert!(said.output.contains("nothing was pulled"), "{said:?}");
+    assert_eq!(git_in(at, &["rev-parse", "HEAD"]), mine);
+    // The remote is gone: Git's own reason, for all three.
+    std::fs::rename(&there, host.dir.path().join("away.git")).unwrap();
+    for said in [project.pull(false), project.fetch(), project.push()] {
+        let said = said.unwrap();
+        assert!(!said.ok && said.output.contains("remote.git"), "{said:?}");
+    }
+    project.disconnect();
+}
+
 #[test]
 fn ak35_without_the_rights_the_host_refuses_and_nothing_changes() {
     // Without `push`.

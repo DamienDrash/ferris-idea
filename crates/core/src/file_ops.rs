@@ -553,12 +553,25 @@ pub(crate) fn relative(root: &Path, path: &Path) -> Option<String> {
 /// Records every file at or below `path` in the Local History of the workspace at the canonical
 /// `root`, as [`delete`] does before it removes them (IMP-0275); used where an item leaves the
 /// project another way (`SPEC-0275` v16 behaviour 41).
-pub(crate) fn record_deleted(root: &Path, path: &Path) {
+/// Returns what it saw, for [`record_gone`] once the item is away.
+pub(crate) fn record_deleted(root: &Path, path: &Path) -> Vec<String> {
+    let files: Vec<String> = files_below(path)
+        .iter()
+        .filter_map(|file| relative(root, file))
+        .collect();
+    record(root, &files);
+    files
+}
+
+/// Notes the deletion of those of `files` that are gone (`SPEC-0085` behaviour 14).
+pub(crate) fn record_gone(root: &Path, files: &[String]) {
+    record(root, files);
+}
+
+fn record(root: &Path, files: &[String]) {
     if let Ok(mut history) = LocalHistory::open(root) {
-        for file in files_below(path) {
-            if let Some(rel) = relative(root, &file) {
-                let _ = history.record(&rel);
-            }
+        for rel in files {
+            let _ = history.record(rel);
         }
     }
 }
@@ -568,12 +581,15 @@ pub(crate) fn record_deleted(root: &Path, path: &Path) {
 pub fn delete(root: &Path, path: &Path) -> Result<DeletePlan, FileOpError> {
     let plan = delete_plan(root, path)?;
     let root = root.canonicalize().map_err(io)?;
-    record_deleted(&root, &plan.path);
-    if plan.dir {
-        std::fs::remove_dir_all(&plan.path).map_err(io)?;
+    let files = record_deleted(&root, &plan.path);
+    let removed = if plan.dir {
+        std::fs::remove_dir_all(&plan.path)
     } else {
-        std::fs::remove_file(&plan.path).map_err(io)?;
-    }
+        std::fs::remove_file(&plan.path)
+    };
+    // Also after a removal that failed half way.
+    record_gone(&root, &files);
+    removed.map_err(io)?;
     // A deleted file's bookmarks go with it (SPEC-0331 behaviour 9).
     crate::bookmarks::follow_delete(&root, &plan.path);
     Ok(plan)
@@ -1403,10 +1419,11 @@ mod tests {
         assert!(!root.join("src").exists());
         let history = LocalHistory::open(&root).unwrap();
         let revisions = history.revisions("src/main/java/com/acme/A.java");
-        assert_eq!(revisions.len(), 1, "the deleted file can be restored");
+        assert_eq!(revisions.len(), 2, "the contents and the deletion");
+        assert!(revisions[0].deleted);
         assert_eq!(
             history
-                .content("src/main/java/com/acme/A.java", revisions[0].id)
+                .content("src/main/java/com/acme/A.java", revisions[1].id)
                 .unwrap(),
             Some(b"class A {}".to_vec())
         );

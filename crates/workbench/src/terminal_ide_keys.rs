@@ -1,4 +1,4 @@
-//! Which keys the terminal leaves to the IDE on Linux and Windows (`SPEC-0062` v4 behaviour 8). On
+//! Which keys the terminal leaves to the IDE on Linux and Windows (`SPEC-0062` v6 behaviour 8). On
 //! macOS the ⌘ shortcuts are the IDE's and every other key is the shell's.
 
 use ferris_idea_ui::keymap::{EventStrokes, Keymap};
@@ -20,6 +20,8 @@ const LEAVE: &[&str] = &[
     "JumpToLastWindow",
     "HideActiveWindow",
     "HideAllWindows",
+    "FerrisIDEA.NextArea",
+    "FerrisIDEA.PreviousArea",
 ];
 
 /// Whether a shell or a program in it needs the key, whatever the keymap binds to it: typed
@@ -38,6 +40,7 @@ fn shells(k: &gpui::Keystroke) -> bool {
     match k.key.as_str() {
         "escape" => !m.shift || m.control || m.alt,
         "tab" => !m.control,
+        "pagedown" | "pageup" => !(m.control && m.alt),
         key if key.starts_with('f') => !(m.control || m.alt),
         _ => true,
     }
@@ -51,17 +54,18 @@ pub(crate) fn takes<S: std::hash::BuildHasher>(
     keymap: &Keymap,
 ) -> bool {
     let m = &k.modifiers;
-    if shells(k) {
-        return false;
-    }
-    EventStrokes::of(&k.key, m.control, m.alt, m.shift, m.platform, equivalents)
+    let Some(stroke) = EventStrokes::of(&k.key, m.control, m.alt, m.shift, m.platform, equivalents)
         .resolve(keymap)
-        .is_some_and(|stroke| {
-            keymap
-                .actions_for(&stroke, None)
-                .iter()
-                .any(|a| LEAVE.contains(a) || ToolWindow::ALL.into_iter().any(|w| w.action() == *a))
-        })
+    else {
+        return false;
+    };
+    // Alt+Shift with a digit arrives as the character the layout types there (v5).
+    let digit = m.alt && !m.control && stroke.key.chars().all(|c| c.is_ascii_digit());
+    (digit || !shells(k))
+        && keymap
+            .actions_for(&stroke, None)
+            .iter()
+            .any(|a| LEAVE.contains(a) || ToolWindow::ALL.into_iter().any(|w| w.action() == *a))
 }
 
 #[cfg(test)]
@@ -99,6 +103,31 @@ mod tests {
             "shift-escape",
         ] {
             assert!(takes(key, &keymap), "{key}");
+        }
+    }
+
+    /// SPEC-0062 v5 AK-12: Notifications, AI Chat and Database, whatever character Shift gives.
+    #[test]
+    fn the_ide_takes_shift_and_the_digits_of_three_windows() {
+        let keymap = Keymap::bundled_default();
+        for key in ["alt-shift-1", "alt-!", "alt-@", "alt-#", "alt-\"", "alt-§"] {
+            assert!(takes(key, &keymap), "{key}");
+        }
+        // Other characters with Alt stay the shell's, also zoom's Alt+Shift+0.
+        for key in ["alt-$", "alt-)", "alt-.", "alt-<", "alt-shift-f"] {
+            assert!(!takes(key, &keymap), "{key}");
+        }
+    }
+
+    /// SPEC-0062 v6 AK-13: the keys of the next and previous area leave, Page Down alone does not.
+    #[test]
+    fn the_ide_takes_the_keys_of_the_areas() {
+        let keymap = Keymap::bundled_default();
+        for key in ["pagedown", "pageup"] {
+            assert!(takes(&format!("ctrl-alt-{key}"), &keymap), "{key}");
+            for other in ["", "shift-", "ctrl-", "alt-", "ctrl-shift-"] {
+                assert!(!takes(&format!("{other}{key}"), &keymap), "{other}{key}");
+            }
         }
     }
 

@@ -29,6 +29,7 @@ use serde_json::{Value, json};
 use super::{WorkbenchView, c, status_widget};
 use crate::palette::Palette;
 use crate::project_tree::{ProjectTree, RemoteListing};
+use crate::status_note_model::StatusAnswer;
 use crate::tips::Tipped;
 
 /// How long a save that somebody waits for tries a busy session again, all its files together
@@ -160,9 +161,6 @@ struct Doc {
     sync: DocSync,
     /// When the editor and the replica have to meet again.
     follow: Follow,
-    /// The next save overwrites the host file (after a conflict, or the user was told the host
-    /// file changed since).
-    overwrite: bool,
     /// Saving asks first: the host file changed since the window's text was based on it.
     confirm: bool,
 }
@@ -280,14 +278,6 @@ pub fn open_live_window(live: LiveProject, cx: &mut App) -> Result<AnyWindowHand
         .0
         .insert(key(&host, &folder), handle.into());
     Ok(handle.into())
-}
-
-/// A save found the file changed or gone (`SPEC-0317` v26 detail 30): the same words whether the
-/// window had heard of it before or the backend found it while saving.
-fn asks_to_overwrite(id: &str, host: &str) -> String {
-    format!(
-        "{id} changed on {host} since this text was based on it: save again to overwrite it (the host keeps its version in the local history)"
-    )
 }
 
 fn rpc_text(e: &RpcError) -> String {
@@ -506,7 +496,6 @@ impl WorkbenchView {
                         // Met below; a busy session is met by the next look.
                         follow: Follow::new(u64::MAX),
                         sync,
-                        overwrite: false,
                         confirm: false,
                     },
                 );
@@ -1101,7 +1090,6 @@ impl WorkbenchView {
                                     Doc {
                                         follow: Follow::new(0),
                                         sync,
-                                        overwrite: false,
                                         confirm: false,
                                     },
                                 );
@@ -1525,19 +1513,48 @@ impl WorkbenchView {
         .detach();
     }
 
-    /// Whether `note` is the question of a save that the next one answers by overwriting: it does
-    /// not go by itself (`SPEC-0317` v26 detail 30).
-    pub(super) fn save_question_stands(&self, note: &str) -> bool {
-        self.remote_project.as_ref().is_some_and(|r| {
-            let host = r.live.host();
-            let mut asked = r.docs.values().filter(|d| d.overwrite);
-            asked.any(|d| asks_to_overwrite(&d.sync.doc, &host) == note)
-        })
+    /// The session's document of the file `path`.
+    pub(super) fn remote_doc(&self, path: &Path) -> Option<(LiveProject, String)> {
+        let r = self.remote_project.as_ref()?;
+        Some((r.live.clone(), r.docs.get(path)?.sync.doc.clone()))
     }
 
-    /// ⌘S on a remote document (behaviour 10): saved on the host; a conflict or a host file that
-    /// changed since asks for a second save; while disconnected the save waits and says so.
-    pub(super) fn remote_save(&mut self, path: &Path, cx: &mut Context<Self>) {
+    /// The documents whose text on the host is not the one theirs is based on.
+    pub(super) fn remote_changed_files(&self) -> Vec<PathBuf> {
+        let Some(r) = &self.remote_project else {
+            return Vec::new();
+        };
+        let changed =
+            |d: &Doc| d.confirm || r.states.get(&d.sync.doc).is_some_and(|s| s.disk_changed);
+        let docs = r.docs.iter().filter(|(_, d)| changed(d));
+        docs.map(|(p, _)| p.clone()).collect()
+    }
+
+    /// ⌘S on a remote document (behaviour 10): saved on the host; a host file that changed since
+    /// asks (v32 detail 39); while disconnected the save waits and says so.
+    pub(super) fn remote_save(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        self.save_on_host(path, false, None, window, cx);
+    }
+
+    /// Saves over the text with the hash `over` the user was asked about.
+    pub(super) fn remote_save_over(
+        &mut self,
+        path: &Path,
+        over: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.save_on_host(path, true, over, window, cx);
+    }
+
+    fn save_on_host(
+        &mut self,
+        path: &Path,
+        overwrite: bool,
+        over: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.remote_sync(path, cx);
         let Some(r) = self.remote_project.as_mut() else {
             return;
@@ -1556,25 +1573,31 @@ impl WorkbenchView {
         };
         let id = d.sync.doc.clone();
         let changed = r.states.get(&id).is_some_and(|s| s.disk_changed) || d.confirm;
-        if changed && !d.overwrite {
-            d.overwrite = true;
-            self.status = Some(asks_to_overwrite(&id, &host));
-            cx.notify();
+        if changed && !overwrite {
+            self.ask_about_changes(vec![path.to_path_buf()], window, cx);
             return;
         }
-        let overwrite = d.overwrite;
         let live = r.live.clone();
         self.status = Some(format!("Saving {id} on {host}…"));
         let task = cx.background_executor().spawn({
             let id = id.clone();
-            async move { live.save(&id, overwrite).map(|_| live.take_history_gap()) }
+            async move {
+                let saved = live.save_over(&id, overwrite, over.as_deref());
+                saved.map(|_| live.take_history_gap())
+            }
         });
         let asked = path.to_path_buf();
         let editor = self.editors.get(path).map(gpui::Entity::entity_id);
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let saved = task.await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 let on_host = saved.is_ok();
+                // Whether the file still differs is known at once, not with the next look.
+                if let Some(r) = this.remote_project.as_mut()
+                    && let Some(states) = r.live.doc_states()
+                {
+                    r.states = states;
+                }
                 let plain = matches!(saved, Ok(None));
                 // The file may have moved meanwhile, and its editor with it.
                 let now = |(_, e): &(&PathBuf, &Entity<_>)| Some(e.entity_id()) == editor;
@@ -1584,31 +1607,34 @@ impl WorkbenchView {
                     .remote_project
                     .as_mut()
                     .and_then(|r| r.docs.get_mut(&local));
-                this.status = Some(match saved {
+                let said = match saved {
                     Ok(gap) => {
                         if let Some(d) = doc {
-                            d.overwrite = false;
                             d.confirm = false;
                         }
                         match gap {
-                            Some(gap) => format!("Not in the local history: {gap}"),
-                            None => "Saved on host".to_owned(),
+                            Some(gap) => {
+                                StatusAnswer::failure(format!("Not in the local history: {gap}"))
+                            }
+                            None => StatusAnswer::outcome("Saved on host"),
                         }
                     }
                     Err(e) if e.code == ErrorCode::Conflict => {
-                        if let Some(d) = doc {
-                            d.overwrite = true;
-                        }
-                        asks_to_overwrite(&id, &host)
+                        this.status = None;
+                        this.remote_sync(&local, cx);
+                        return this.ask_about_changes(vec![local], window, cx);
                     }
-                    Err(e) if e.code == ErrorCode::Unavailable => e.message,
-                    Err(e) => format!("Could not save {id} on {host}: {}", e.message),
-                });
-                let said = this.status.clone();
+                    Err(e) if e.code == ErrorCode::Unavailable => StatusAnswer::failure(e.message),
+                    Err(e) => StatusAnswer::failure(format!(
+                        "Could not save {id} on {host}: {}",
+                        e.message
+                    )),
+                };
+                this.set_answer(said.clone(), cx);
                 this.remote_sync(&local, cx);
                 if !plain {
                     // Why the save or its history entry failed stays in the status bar.
-                    this.status = said;
+                    this.set_answer(said, cx);
                 }
                 if on_host {
                     this.remote_saved_for_hot_swap(&local, cx);
@@ -1652,21 +1678,25 @@ impl WorkbenchView {
     ) -> Option<bool> {
         let r = self.remote_project.as_ref()?;
         let d = r.docs.get(path)?;
-        let (live, doc, overwrite) = (r.live.clone(), d.sync.doc.clone(), d.overwrite);
+        let (live, doc, confirm) = (r.live.clone(), d.sync.doc.clone(), d.confirm);
         // The states are the last poll's: what was typed since shows only in the editor.
         let editor = self.editors.get(path);
         let unsaved = editor.is_some_and(|e| e.read(cx).is_modified())
             || r.states
                 .get(&doc)
                 .is_none_or(|s| s.modified || s.pending > 0);
+        if unsaved && confirm {
+            // Only an answer to the question writes over it (v32 detail 39).
+            return Some(false);
+        }
         if unsaved {
             if editor.is_some() {
                 // The editor is marked saved there, only when the saved text is the one it shows.
                 self.remote_meet_by(path, false, cx, |live, sync, text| {
-                    live.save_editor(sync, text, overwrite, until)
+                    live.save_editor(sync, text, false, until)
                 });
             } else {
-                let _ = live.save(&doc, overwrite);
+                let _ = live.save(&doc, false);
             }
             let states = live.doc_states();
             let r = self.remote_project.as_mut()?;
@@ -1696,8 +1726,9 @@ impl WorkbenchView {
             self.remote_save_now(&p, until, cx);
         }
         for path in self.unsaved_without_doc(cx) {
-            if let Some(editor) = self.editors.get(&path).cloned() {
-                editor.update(cx, |e, cx| e.run_action("SaveDocument", cx));
+            let editor = self.editors.get(&path).cloned();
+            if let Some(editor) = editor.or_else(|| self.twins(&path).into_iter().next()) {
+                editor.update(cx, |e, cx| e.save_quietly(cx));
             }
         }
         self.unsaved_without_doc(cx)
@@ -1724,11 +1755,31 @@ impl WorkbenchView {
         let mut out: Vec<PathBuf> = self
             .editors
             .iter()
+            .chain(self.groups.iter().flat_map(|g| g.editors.iter()))
             .filter(|(p, e)| !r.docs.contains_key(*p) && e.read(cx).is_modified())
             .map(|(p, _)| p.clone())
             .collect();
         out.sort();
+        out.dedup();
         out
+    }
+
+    /// What this window's editors hold unsaved: the files on this computer, wherever they lie, by
+    /// the key of the registry of open documents, and the names of those on another computer
+    /// (`SPEC-0094` v12 behaviour 7).
+    pub(super) fn unsaved_held(&self, cx: &App) -> (Vec<PathBuf>, Vec<String>) {
+        let mut here = self.unsaved_without_doc(cx);
+        let mut elsewhere = Vec::new();
+        if self.files_elsewhere() {
+            elsewhere = self.remote_unsaved_names(cx);
+        } else {
+            here.extend(self.remote_unsaved_paths(cx));
+        }
+        let here = here
+            .iter()
+            .map(|p| ferris_idea_editor::documents::DocumentRegistry::key(p))
+            .collect();
+        (here, elsewhere)
     }
 
     /// Closing a remote project's window (behaviour 11): asks about unsaved files in a question
@@ -1775,8 +1826,8 @@ impl WorkbenchView {
                         ""
                     };
                     let left = self.unsaved_at_close(cx).join(", ");
-                    self.status = Some(format!("Some files could not be saved{place}: {left}"));
-                    cx.notify();
+                    let why = format!("Some files could not be saved{place}: {left}");
+                    self.set_answer(StatusAnswer::failure(why), cx);
                 }
             }
             1 => {

@@ -5,5 +5,6 @@ mod common;
 
 mod engine;
 mod missing_focus;
+mod new_window_room;
 mod scans;
 mod uisec;

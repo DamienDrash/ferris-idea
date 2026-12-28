@@ -118,6 +118,18 @@ fn terminal_size() -> Option<(u16, u16)> {
     (w.ws_row > 0).then_some((w.ws_row, w.ws_col))
 }
 
+/// Columns of the terminal on standard output; `None` when there is none or the system does not
+/// say (Windows). Drawn answers of the command line are cut to them (`SPEC-0366` v4 behaviour 23).
+pub fn output_columns() -> Option<usize> {
+    #[cfg(unix)]
+    {
+        let size = rustix::termios::tcgetwinsize(std::io::stdout()).ok()?;
+        (size.ws_col > 0).then_some(size.ws_col.into())
+    }
+    #[cfg(not(unix))]
+    None
+}
+
 /// Runs an interactive shell in `container` on this process's terminal and returns the exit code
 /// to end with (`ferris-idea container-exec`).
 #[cfg(unix)]

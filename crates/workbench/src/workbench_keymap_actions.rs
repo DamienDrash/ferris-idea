@@ -1456,13 +1456,9 @@ impl WorkbenchView {
         let (Some(editor), Some(path)) = (self.active_editor(), self.active_path()) else {
             return false;
         };
-        let text = {
-            let e = editor.read(cx);
-            if e.is_remote_document() {
-                return false;
-            }
-            e.state.buffer.text()
-        };
+        // Every document of a window whose files are here is a file of this machine, though its
+        // text is held by the `local://` store (`SPEC-0317` detail 9).
+        let text = editor.read(cx).state.buffer.text();
         let (dir, name) = keymap_actions::save_as_start(&path, &self.root);
         let chosen = cx.prompt_for_new_path(&dir, Some(&name));
         cx.spawn_in(window, async move |this, cx| {

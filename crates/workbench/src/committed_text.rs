@@ -14,6 +14,24 @@ pub fn filter_text(text: &str) -> bool {
     !text.is_empty() && !text.chars().any(char::is_control)
 }
 
+thread_local! {
+    /// Text came from the input method since [`take_typed`] was last asked.
+    static TYPED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Notes text the input method committed or composes in any view. On GNOME a letter outside ASCII
+/// comes this way without a key event, and it ends a tap of Shift like one (`SPEC-0067` v15).
+pub(crate) fn note_typed(text: &str) {
+    if !text.is_empty() {
+        TYPED.set(true);
+    }
+}
+
+/// Whether such text came since the last call.
+pub(crate) fn take_typed() -> bool {
+    TYPED.take()
+}
+
 /// Whether a key event with `key_char` and these modifiers is left to the text input: it types
 /// something and is no shortcut.
 pub fn leave_to_text_input(key_char: Option<&str>, command: bool) -> bool {
@@ -79,6 +97,7 @@ macro_rules! committed_text_input {
                 _window: &mut gpui::Window,
                 cx: &mut gpui::Context<Self>,
             ) {
+                $crate::committed_text::note_typed(text);
                 if $crate::committed_text::filter_text(text) {
                     self.$take(text, cx);
                 }
@@ -87,11 +106,12 @@ macro_rules! committed_text_input {
             fn replace_and_mark_text_in_range(
                 &mut self,
                 _range: Option<std::ops::Range<usize>>,
-                _text: &str,
+                text: &str,
                 _new_selected_range: Option<std::ops::Range<usize>>,
                 _window: &mut gpui::Window,
                 _cx: &mut gpui::Context<Self>,
             ) {
+                $crate::committed_text::note_typed(text);
             }
 
             fn bounds_for_range(

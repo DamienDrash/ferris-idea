@@ -57,6 +57,14 @@ SHA-1 in the `.zsync` file. Ferris IDEA itself never looks for updates
 embedded signature yet (open point: it needs the maintainer's key, which never enters CI); check
 the new file with `SHA256SUMS` and its attestation as above.
 
+**The agent sandbox.** Every Linux file holds `ferris-idea-sandbox-launch` beside the program; without it
+no AI agent starts in AI Chat (v1.16.0 and earlier lack it). `scripts/packaging/check-linux-launcher.sh
+<package>...` checks it, and the release script fails when it is missing. The Debian package also
+installs `/etc/apparmor.d/ferris-idea-sandbox-launch`, which allows user namespaces to this one program
+where AppArmor refuses them, as Ubuntu does; no system setting changes. A profile names a path, so the
+AppImage, mounted at another path at each start, cannot have one. The steps for each file are in
+[the Linux README](../packaging/linux/README.md).
+
 ## Windows preview
 
 Since v1.16.0 a release can hold a Windows build as a **preview**: one ZIP for Windows 11 on x64 that
@@ -140,8 +148,9 @@ The bundle identifier `dev.ferrisidea.mobile` belongs to that team: others choos
 
 ## Not in a release yet
 
-- **macOS on Intel (x86_64 or universal DMG): Planned.** `scripts/release-macos.sh` builds for the
-  architecture of the Mac it runs on.
+- **macOS on Intel (x86_64 DMG): Planned.** The maintainer can build, sign and notarize it beside the
+  one for Apple silicon ([RELEASE_MACOS.md](RELEASE_MACOS.md#the-optional-download-for-intel-macs)),
+  but no release has it yet and its window has not been tested on an Intel Mac.
 - **Windows beyond the preview: Planned.** A signature (the maintainer decided on 2026-12-01 to publish
   unsigned until a code-signing certificate exists), the per-user MSI of
   [ADR-0036](adr/0036-windows-support.md) section 6, and a build for Arm. The build is refused
@@ -168,7 +177,7 @@ the release can change.
    its checksum file to the draft ([RELEASE_MACOS.md](RELEASE_MACOS.md)):
 
    ```sh
-   scripts/release-macos.sh --check --upload   # also checks that vX.Y.Z is a draft without a DMG
+   scripts/release-macos.sh --check --upload   # also checks that vX.Y.Z is a draft without this DMG
    scripts/release-macos.sh --upload           # build, sign, notarize, staple, check, upload to the draft
    ```
 
@@ -187,7 +196,7 @@ the release can change.
    It checks that the draft holds exactly the expected files (the DMG and its `.sha256`, the ten
    Linux files and their two `.sha256` lists, the MCP Bundle and its `.sha256`, the provenance
    file; the APK and its `.sha256` may be there, but only both together, and so may the IPA and its
-   `.sha256` and the three Windows files), checks every `.sha256` file,
+   `.sha256`, the Intel DMG and its `.sha256`, and the three Windows files), checks every `.sha256` file,
    that the APK is signed with the certificate SECURITY.md names and the IPA holds no profile or
    signature, and the provenance of every file the workflow built, writes
    `SHA256SUMS` over all of them and attests it (`SHA256SUMS.intoto.jsonl`). Without `publish` the
@@ -314,14 +323,14 @@ Every release from v1.6.0 on is also a container image in GitHub Packages, liste
 "Packages" on the repository page:
 
 ```sh
-docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea:1.16.0
+docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea:1.17.0
 ```
 
 starts the MCP server over stdio for the folder mounted at `/workspace` (the image's default
 command is `mcp /workspace`). Other headless commands work the same way, for example
-`docker run --rm ghcr.io/damiendrash/ferris-idea:1.16.0 --version` or `… capabilities`. An MCP
+`docker run --rm ghcr.io/damiendrash/ferris-idea:1.17.0 --version` or `… capabilities`. An MCP
 client starts it with `"command": "docker"` and
-`"args": ["run", "-i", "--rm", "-v", "/absolute/path/to/project:/workspace", "ghcr.io/damiendrash/ferris-idea:1.16.0"]`.
+`"args": ["run", "-i", "--rm", "-v", "/absolute/path/to/project:/workspace", "ghcr.io/damiendrash/ferris-idea:1.17.0"]`.
 
 | | |
 |---|---|
@@ -345,7 +354,7 @@ around the archive's binary on a runner of that architecture. Before pushing it 
 image again. It attests the image's build provenance and an SPDX SBOM of each architecture, so
 
 ```sh
-gh attestation verify oci://ghcr.io/damiendrash/ferris-idea:1.16.0 --repo DamienDrash/ferris-idea
+gh attestation verify oci://ghcr.io/damiendrash/ferris-idea:1.17.0 --repo DamienDrash/ferris-idea
 ```
 
 shows that the image was built by that workflow. Only its publish jobs may write packages; the run's

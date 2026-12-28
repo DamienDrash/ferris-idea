@@ -1,4 +1,4 @@
-<!-- translation-of: README.md blob: 27849bb81d2ffb10eed24629e7b4093e7e603ec7 review: needed -->
+<!-- translation-of: README.md blob: 8dfd6522f0cf17a53654f534fc5abbda9b70d45a review: needed -->
 <!-- Questo file è una traduzione italiana di README.md. In caso di divergenza fa fede la versione inglese. -->
 <p align="center">
   <picture>
@@ -114,14 +114,15 @@ installazione di quello mancante.
 
 <a id="whats-new"></a><a id="whats-new-in-15"></a>
 
-## Novità della 1.16
+## Novità della 1.17
 
-Pubblicata il 2026-12-26. **Aggiorna se usi una versione precedente:** chiude falle di sicurezza.
+Pubblicata il 2026-12-28. **Aggiorna se usi una versione precedente:** chiude falle di sicurezza.
 
-- Una prima anteprima per Windows 11, e le app per Android e iPhone come download.
-- Condividi un progetto del tuo computer con un ospite, che può visualizzare, modificare o eseguire.
-- Modifica i valori di MongoDB e Redis e scrivi i loro comandi in una console con completamento.
-- Una parte maggiore della finestra funziona con il solo mouse e con la sola tastiera.
+- Niente di ciò che scrivi viene sovrascritto senza una domanda: salvare su un file modificato da un altro
+  programma, cambiare branch, fare merge e reset chiedono prima.
+- Le barre laterali e la barra degli strumenti mostrano i nomi dei pulsanti, e un tasto porta da un'area della finestra alla successiva.
+- La cronologia locale elenca i file eliminati di una cartella e li ripristina.
+- Utilizzi, log di Git, risultati dei test e righe di un database si leggono bene in un terminale.
 
 In parole semplici: [What's new](https://damiendrash.github.io/ferris-idea/whats-new/) (in inglese). Tutte
 le modifiche: [CHANGELOG.md](CHANGELOG.md) (in inglese).
@@ -221,7 +222,7 @@ qualcosa lascia una riga in un registro locale.
 > agente legge, righe di un database comprese, arriva al fornitore del suo modello.
 > [Tutti i limiti noti](https://damiendrash.github.io/ferris-idea/explanation/security-and-privacy/#known-limits) (in inglese)
 
-Ferris IDEA offre 507 strumenti MCP. Contati con la v1.16.0 il 2026-12-26. Un numero non dice nulla sulla
+Ferris IDEA offre 507 strumenti MCP. Contati con la v1.17.0 il 2026-12-28. Un numero non dice nulla sulla
 profondità: [tutti gli strumenti con i loro diritti](https://damiendrash.github.io/ferris-idea/reference/mcp-tools/) (in inglese).
 
 ## Usarlo, o non ancora

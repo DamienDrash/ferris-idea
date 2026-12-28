@@ -19,7 +19,7 @@ use sha2::{Digest, Sha256};
 
 use crate::file_ops::{
     self, DeletePlan, FileOpError, NewKind, Transfer, TransferPlan, display_name, inside, io,
-    record_deleted, relative,
+    record_deleted, record_gone, relative,
 };
 
 /// The undo store of a workspace, relative to its folder (behaviour 41).
@@ -556,9 +556,10 @@ impl FileUndo {
             match name.and_then(|n| self.slot(&n)) {
                 None => Some(NotKept::NoStore),
                 Some(kept) => {
-                    record_deleted(&self.root, &plan.path);
+                    let files = record_deleted(&self.root, &plan.path);
                     match std::fs::rename(&plan.path, &kept) {
                         Ok(()) => {
+                            record_gone(&self.root, &files);
                             crate::bookmarks::follow_delete(&self.root, &plan.path);
                             self.push(Step {
                                 parts: vec![Part {
@@ -771,12 +772,14 @@ impl FileUndo {
         }
         let (now, then) = self.places(part, done)?;
         let leaves = part.in_store(!done);
+        let mut files = Vec::new();
         if leaves {
-            record_deleted(&self.root, &now);
+            files = record_deleted(&self.root, &now);
         } else if let Some(parent) = then.parent() {
             std::fs::create_dir_all(parent).map_err(fail)?;
         }
         std::fs::rename(&now, &then).map_err(fail)?;
+        record_gone(&self.root, &files);
         if let Some((before, after)) = &part.texts {
             // Undo puts the bytes from before the move back, redo those from after it.
             let bytes = if done { before } else { after };

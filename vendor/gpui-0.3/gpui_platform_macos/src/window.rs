@@ -75,6 +75,8 @@ use std::{
     time::Duration,
 };
 
+// Ferris IDEA change 23 (see FERRIS_IDEA.md): the content view keeps its class.
+mod content_view;
 mod native_views;
 
 const WINDOW_STATE_IVAR: &CStr = c"windowState";
@@ -762,7 +764,8 @@ struct MacWindowState {
     toggle_tab_bar_callback: Option<Box<dyn FnMut()>>,
     activated_least_once: bool,
     closed: Arc<AtomicBool>,
-    accesskit_adapter: Option<accesskit_macos::SubclassingAdapter>,
+    // Ferris IDEA change 23: shared with the content view, which no adapter subclasses.
+    accessibility: content_view::Accessibility,
     // The parent window if this window is a sheet (Dialog kind)
     sheet_parent: Option<*mut AnyObject>,
     native_views: native_views::NativeViews,
@@ -1189,7 +1192,16 @@ impl MacWindow {
                 setReleasedWhenClosed: Bool::NO
             ];
 
-            let content_view: *mut AnyObject = msg_send![native_window, contentView];
+            // Ferris IDEA change 23: the content view has its final class before anything can
+            // observe it; the window holds it from here on.
+            let accessibility = content_view::Accessibility::default();
+            let content_view: *mut AnyObject = {
+                let default_view: *mut AnyObject = msg_send![native_window, contentView];
+                let frame: NSRect = msg_send![default_view, frame];
+                let view = content_view::ContentView::new(marker, frame, accessibility.clone());
+                let () = msg_send![native_window, setContentView: &*view];
+                msg_send![native_window, contentView]
+            };
             let native_view: *mut AnyObject = msg_send![VIEW_CLASS, alloc];
             let content_bounds: NSRect = msg_send![content_view, bounds];
             let native_view: *mut AnyObject = msg_send![native_view, initWithFrame: content_bounds];
@@ -1279,7 +1291,7 @@ impl MacWindow {
                     toggle_tab_bar_callback: None,
                     activated_least_once: false,
                     closed: Arc::new(AtomicBool::new(false)),
-                    accesskit_adapter: None,
+                    accessibility,
                     sheet_parent: None,
                     native_views: native_views::NativeViews::default(),
                     last_prompt_panel: ptr::null(),
@@ -1519,15 +1531,10 @@ impl MacWindow {
 impl Drop for MacWindow {
     fn drop(&mut self) {
         let mut this = self.0.lock();
-        // `accesskit_macos::SubclassingAdapter::for_window` strong-retains the
-        // window's content view, and that content view keeps the `GPUIView` it
-        // hosts alive. Together with the `Rc<Mutex<MacWindowState>>` parked in
-        // both views' `windowState` ivar, that forms
-        // `MacWindowState -> adapter -> content view -> GPUIView -> MacWindowState`,
-        // a cycle the delegate/`frame_source` teardown below cannot break. Drop
-        // the adapter here so the native view, its `CAMetalLayer` and the
-        // renderer's command queue are actually released with the window.
-        drop(this.accesskit_adapter.take());
+        // Ferris IDEA change 23: the content view answers for accessibility no more. It keeps its
+        // class, so whoever observes it can stop observing it. Neither it nor the adapter holds the
+        // other, so nothing keeps the views alive beyond the window.
+        this.accessibility.disconnect();
         this.renderer.destroy();
         let window = this.native_window;
         let sheet_parent = this.sheet_parent.take();
@@ -2703,30 +2710,26 @@ impl PlatformWindow for MacWindow {
     }
 
     fn a11y_init(&self, callbacks: gpui::A11yCallbacks) {
-        let mut lock = self.0.lock();
+        let lock = self.0.lock();
 
         let activation_handler = A11yActivationHandler {
             callback: callbacks.activation,
         };
         let action_handler = A11yActionHandler(callbacks.action);
 
-        let adapter = unsafe {
-            accesskit_macos::SubclassingAdapter::for_window(
-                lock.native_window as *mut c_void,
-                activation_handler,
-                action_handler,
-            )
-        };
-
-        lock.accesskit_adapter = Some(adapter);
+        // SAFETY: the window is live for as long as its state, and its content view was made with
+        // this link in `open`.
+        unsafe {
+            lock.accessibility
+                .connect(lock.native_window, activation_handler, action_handler);
+        }
     }
 
     fn a11y_tree_update(&self, tree_update: accesskit::TreeUpdate) {
         let events = {
-            let mut lock = self.0.lock();
-            lock.accesskit_adapter
-                .as_mut()
-                .and_then(|adapter| adapter.update_if_active(|| tree_update))
+            let lock = self.0.lock();
+            lock.accessibility
+                .update(|adapter| adapter.update_if_active(|| tree_update))
         };
         if let Some(events) = events {
             events.raise();
@@ -3661,11 +3664,10 @@ extern "C" fn window_did_change_key_status(this: &AnyObject, selector: Sel, _: *
     drop(lock);
 
     let a11y_events = {
-        let mut lock = window_state.lock();
+        let lock = window_state.lock();
         let is_focused = is_active && native_views::gpui_view_is_focused(&lock);
-        lock.accesskit_adapter
-            .as_mut()
-            .and_then(|adapter| adapter.update_view_focus_state(is_focused))
+        lock.accessibility
+            .update(|adapter| adapter.update_view_focus_state(is_focused))
     };
     if let Some(events) = a11y_events {
         events.raise();

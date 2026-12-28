@@ -50,9 +50,14 @@ struct DiskState {
     hash: String,
 }
 
+/// The hash a file's bytes go by in the session, as `text_hash` of the same text.
+pub(crate) fn bytes_hash(bytes: &[u8]) -> String {
+    crate::hello::hex(&<sha2::Sha256 as sha2::Digest>::digest(bytes)[..8])
+}
+
 fn disk_state(root: &Path, path: &str) -> Option<(DiskState, Vec<u8>)> {
     let (meta, bytes) = Entry::find(root, path).ok()?.read(MAX_DOCUMENT).ok()?;
-    let hash = crate::hello::hex(&<sha2::Sha256 as sha2::Digest>::digest(&bytes)[..8]);
+    let hash = bytes_hash(&bytes);
     Some((
         DiskState {
             len: meta.len(),
@@ -1104,6 +1109,13 @@ impl DocStore {
                     d.revision, e.revision
                 ));
             }
+            let now = disk_state(&self.root, id).map(|(s, _)| s.hash);
+            if e.save && !d.modified && now != d.disk.as_ref().map(|s| s.hash.clone()) {
+                return Err(
+                    "another program changed the file on disk after it was opened here; read it again"
+                        .into(),
+                );
+            }
             ids.push(id.clone());
         }
         let mut out = Vec::with_capacity(edits.len());
@@ -1141,6 +1153,18 @@ impl DocStore {
     /// mode and recording local history; refuses with `conflict` when the file changed on disk
     /// since it was loaded or saved, unless `overwrite`.
     pub fn save(&mut self, doc: &str, revision: u64, overwrite: bool) -> Result<u64, RpcError> {
+        self.save_over(doc, revision, overwrite, None)
+    }
+
+    /// [`Self::save`]; `overwrite` is for the text with the hash `over` only, empty for a file that
+    /// is gone, so that nothing written after the user was asked is lost (`SPEC-0317` v32 detail 39).
+    pub fn save_over(
+        &mut self,
+        doc: &str,
+        revision: u64,
+        overwrite: bool,
+        over: Option<&str>,
+    ) -> Result<u64, RpcError> {
         let root = self.root.clone();
         let in_room = self.room.is_some();
         let doc = &self.canonical(doc);
@@ -1158,7 +1182,8 @@ impl DocStore {
         let before = disk_state(&self.root, doc);
         let now = before.as_ref().map(|(s, _)| &s.hash);
         let known = d.disk.as_ref().map(|s| s.hash.clone());
-        if !overwrite && now != known.as_ref() {
+        let asked = over.is_none_or(|o| now.map_or("", String::as_str) == o);
+        if !(overwrite && asked) && now != known.as_ref() {
             // In a room the merge follows the file change; a save is never a question.
             if in_room {
                 return Ok(d.revision);
@@ -1243,6 +1268,20 @@ impl DocStore {
             .filter(|(_, d)| d.modified && d.clients.contains(client))
             .map(|(k, _)| k.clone())
             .collect()
+    }
+
+    /// The files whose text is not saved: open documents, and what an agent holds in the registry.
+    pub fn unsaved_files(&self) -> BTreeSet<PathBuf> {
+        let held = self.registry.list().into_iter();
+        let held = held.filter(|d| d.modified).map(|d| d.path);
+        let open = self.docs.values().filter(|d| d.modified);
+        held.chain(open.map(|d| d.path.clone())).collect()
+    }
+
+    /// Ids of the open documents without unsaved changes.
+    pub fn saved_ids(&self) -> Vec<String> {
+        let saved = self.docs.iter().filter(|(_, d)| !d.modified);
+        saved.map(|(k, _)| k.clone()).collect()
     }
 
     /// Ids of the open documents.
@@ -1506,8 +1545,15 @@ mod tests {
             ErrorCode::Conflict
         );
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "echo d\n");
-        // Overwrite is the window's choice.
-        store.save("run.sh", 4, true).unwrap();
+        // Overwrite is the window's choice, for the text it asked about (`SPEC-0317` AK-59).
+        for other in ["", &bytes_hash(b"an older text\n")] {
+            let refused = store.save_over("run.sh", 4, true, Some(other)).unwrap_err();
+            assert_eq!(refused.code, ErrorCode::Conflict);
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), "echo d\n");
+        }
+        let read = crate::fsops::read(&root, &json!({ "path": "run.sh" })).unwrap();
+        let over = read.0["hash"].as_str();
+        store.save_over("run.sh", 4, true, over).unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "#echo c\n");
         // The text another program wrote is in the history too (`SPEC-0317` AK-43).
         let history = ferris_idea_core::LocalHistory::open(&root).unwrap();
@@ -1518,6 +1564,38 @@ mod tests {
             .collect();
         assert_eq!(texts[..2], [b"#echo c\n".to_vec(), b"echo d\n".to_vec()]);
         assert!(store.take_history_gaps().is_empty());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// `SPEC-0026` AK-11: an agent's edit that would be saved over another program's text changes
+    /// neither the document nor the file, and says why.
+    #[test]
+    fn an_agents_save_over_another_text_is_refused() {
+        let root = scratch("agent-refused");
+        let file = root.join("a.txt");
+        std::fs::write(&file, "alpha\n").unwrap();
+        let mut store = DocStore::new(root.clone(), DocumentRegistry::default());
+        store.open("a.txt", "c1").unwrap();
+        std::fs::write(&file, "elsewhere\n").unwrap();
+        let edit = DocumentEdit {
+            path: DocumentRegistry::key(&file),
+            revision: 1,
+            text: "agent\n".into(),
+            save: true,
+        };
+        for _ in 0..2 {
+            let why = store.agent_change(std::slice::from_ref(&edit)).unwrap_err();
+            assert!(why.starts_with("another program changed the file"), "{why}");
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), "elsewhere\n");
+        }
+        // The store takes the new text by itself; the edit of that text is saved.
+        assert!(store.disk_check("a.txt").is_some());
+        let edit = DocumentEdit {
+            revision: 2,
+            ..edit
+        };
+        assert!(store.agent_change(&[edit]).unwrap()[0].saved);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "agent\n");
         let _ = std::fs::remove_dir_all(root);
     }
 

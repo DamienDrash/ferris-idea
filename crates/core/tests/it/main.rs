@@ -15,6 +15,7 @@ mod deptree;
 mod export;
 mod findings;
 mod history;
+mod history_deleted;
 mod ideaproject;
 mod java;
 mod java_build;

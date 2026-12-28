@@ -96,6 +96,8 @@ pub const HEADER_TAB_ARC: f32 = 4.0;
 
 /// Size of a stripe button when the theme does not set `StripeToolbar.Button.size`.
 pub const STRIPE_BUTTON: [f32; 2] = [40.0, 40.0];
+/// Width of a stripe whose buttons have names (`SPEC-0061` v28 behaviour 75).
+pub const STRIPE_NAMED_WIDTH: f32 = 52.0;
 /// Edge of a stripe icon (`StripeToolbar.Button.iconSize`).
 pub const STRIPE_ICON: f32 = 20.0;
 /// Padding of a stripe button's highlight when the theme sets none (`insets(5)`).
@@ -259,6 +261,15 @@ impl StripeMetrics {
     /// Width of a stripe.
     pub fn width(&self) -> f32 {
         self.button[0]
+    }
+
+    /// Width of a stripe with (`names`) or without names under its icons.
+    pub fn bar_width(&self, names: bool) -> f32 {
+        if names {
+            STRIPE_NAMED_WIDTH
+        } else {
+            self.width()
+        }
     }
 
     /// The highlight of a button on the left (`left`) or right stripe inside the button: x, y,
@@ -688,6 +699,8 @@ mod tests {
         assert_eq!(h.tab_arc, 4.0);
         assert_eq!(islands.stripe.button, [37.0, 40.0]);
         assert_eq!(islands.stripe.width(), 37.0);
+        assert_eq!(islands.stripe.bar_width(false), 37.0);
+        assert_eq!(islands.stripe.bar_width(true), 52.0);
         assert_eq!(islands.stripe.icon, 20.0);
         assert_eq!(islands.stripe.radius, 6.0);
         assert_eq!(islands.toolbar.button, 30.0);

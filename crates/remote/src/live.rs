@@ -804,6 +804,16 @@ impl LiveProject {
         self.with(|l| l.session().save(doc, overwrite))
     }
 
+    /// Saves over the host's text with the hash `over` (`SPEC-0317` v32 detail 39).
+    pub fn save_over(
+        &self,
+        doc: &str,
+        overwrite: bool,
+        over: Option<&str>,
+    ) -> Result<u64, RpcError> {
+        self.with(|l| l.session().save_over(doc, overwrite, over))
+    }
+
     /// Saves exactly what the editor shows (`SPEC-0317` v31 detail 38): meets its text as
     /// [`Self::sync_doc`] and saves under the same lock, so nothing typed is left out of a save that
     /// counts as one. A busy session is tried again until `until`, then nothing is saved. `sync` is

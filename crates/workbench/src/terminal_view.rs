@@ -1584,6 +1584,7 @@ impl EntityInputHandler for TerminalView {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) {
+        crate::committed_text::note_typed(text);
         // Typed and committed text goes to the program as UTF-8 (behaviour 3).
         self.type_bytes(text.as_bytes());
     }
@@ -1591,11 +1592,12 @@ impl EntityInputHandler for TerminalView {
     fn replace_and_mark_text_in_range(
         &mut self,
         _range: Option<Range<usize>>,
-        _text: &str,
+        text: &str,
         _new_selected_range: Option<Range<usize>>,
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) {
+        crate::committed_text::note_typed(text);
         // Composition is shown by the input method's own window; only the commit is sent.
     }
 

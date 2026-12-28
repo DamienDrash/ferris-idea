@@ -12,9 +12,11 @@
 #
 #   release-macos.sh             build, sign, notarize, staple, check; prints commit, version, SHA-256
 #   release-macos.sh --check     only the preconditions: clean tree, identity, notary credentials
-#                                (with --upload also: the release is a draft without a DMG)
+#                                (with --upload also: the release is a draft without this DMG)
 #   release-macos.sh --upload    as the first form, then add the DMG to the draft release
 #   release-macos.sh --out DIR   where the DMG goes (default: <target>/release-macos)
+#   release-macos.sh --target T  build for T, x86_64-apple-darwin (the optional Intel download) or
+#                                aarch64-apple-darwin, like CARGO_BUILD_TARGET=T; else this Mac's own
 #
 # Read from the environment at run time, never stored or printed:
 #   FERRIS_IDEA_SIGN_IDENTITY    name or SHA-1 of a "Developer ID Application" identity in the keychain
@@ -31,6 +33,7 @@ done
 export FERRIS_IDEA_NO_TAKEOVER=1 # the programs this script starts never move the user's settings folder (SPEC-0356)
 cd "$(dirname "$0")/.."
 . scripts/release-paths.sh
+. scripts/macos-target.sh
 
 check_only=0
 upload=0
@@ -41,7 +44,8 @@ while [ $# -gt 0 ]; do
     --check) check_only=1 ;;
     --upload) upload=1 ;;
     --out) out="$2"; shift ;;
-    *) echo "usage: $0 [--check] [--upload] [--out DIR]" >&2; exit 2 ;;
+    --target) export CARGO_BUILD_TARGET="$2"; shift ;;
+    *) echo "usage: $0 [--check] [--upload] [--out DIR] [--target TRIPLE]" >&2; exit 2 ;;
   esac
   shift
 done
@@ -51,6 +55,7 @@ fail() { echo "error: $*" >&2; exit 1; }
 step() { printf '\n== %s\n' "$*"; }
 
 [ "$(uname -s)" = Darwin ] || fail "the macOS download is built on macOS"
+macos_target || exit 1
 for tool in codesign hdiutil ditto shasum spctl security; do
   command -v "$tool" >/dev/null || fail "$tool not found"
 done
@@ -112,7 +117,7 @@ notarytool() { # notarytool <subcommand> [args …], with the credentials added
 # 4. With --upload: the release v<version> must be a draft (SPEC-0282 v6 behaviour 16). Once a
 #    release is published it is immutable: no file can be added or replaced, its tag cannot move.
 repo="${FERRIS_IDEA_RELEASE_REPO:-DamienDrash/ferris-idea}"
-draft_check() { # draft_check <DMG name pattern>: fails unless v$version on $repo is a draft without it
+draft_check() { # draft_check <DMG name>: fails unless v$version on $repo is a draft without it and its checksum
   [ "$(git rev-parse -q --verify "refs/tags/v$version^{commit}" 2>/dev/null || true)" = "$commit" ] ||
     fail "--upload: tag v$version is not on this commit; the DMG of a release is built from the tagged commit"
   is_draft=$(gh release view "v$version" --repo "$repo" --json isDraft --jq .isDraft 2>/dev/null) ||
@@ -126,19 +131,19 @@ draft_check() { # draft_check <DMG name pattern>: fails unless v$version on $rep
     fail "--upload: cannot list the files of release v$version"
   for name in $names; do
     case "$name" in
-      $1) fail "--upload: the draft v$version already has $name; delete it from the draft first (gh release delete-asset v$version $name --repo $repo)" ;;
+      "$1" | "$1.sha256") fail "--upload: the draft v$version already has $name; delete it from the draft first (gh release delete-asset v$version $name --repo $repo)" ;;
     esac
   done
 }
 upload_note="nothing uploaded"
 if [ "$upload" = 1 ]; then
   command -v gh >/dev/null || fail "--upload needs the GitHub CLI (gh)"
-  draft_check "FerrisIDEA-$version-macos-*.dmg"
+  draft_check "FerrisIDEA-$version-macos-$expected_arch.dmg"
 fi
 
 printf 'commit %s, version %s (%s)\n' "$commit" "$version" "$tag_note"
 printf 'identity: %s (from FERRIS_IDEA_SIGN_IDENTITY), notary: %s\n' "$kind" "$notary_kind"
-[ "$upload" = 0 ] || printf 'upload: release v%s on %s is a draft without a DMG\n' "$version" "$repo"
+[ "$upload" = 0 ] || printf 'upload: release v%s on %s is a draft without the %s DMG\n' "$version" "$repo" "$expected_arch"
 if [ "$check_only" = 1 ]; then
   echo "preconditions met; --check builds, signs and sends nothing"
   exit 0
@@ -157,23 +162,19 @@ notarize() {
 }
 
 # Only the script's own working folder is replaced; other files in --out stay.
-work="$out/work"
+work="$out/work${CARGO_BUILD_TARGET:+-$CARGO_BUILD_TARGET}"
 rm -rf "$work"
 mkdir -p "$work"
 
 # 5. Release build, bundle, sign (behaviour 10): scripts/bundle-macos.sh with the identity.
 #    The program names no folder of the build machine; checked before anything is notarized.
 step "build and sign FerrisIDEA.app"
-remap_build_paths "$(rustc -vV | sed -n 's/^host: //p')" "$target" || fail "cannot map the build paths"
+remap_build_paths "$rust_triple" "$target" || fail "cannot map the build paths"
 FERRIS_IDEA_SIGN_IDENTITY="$identity" scripts/bundle-macos.sh --out "$work"
 app="$work/FerrisIDEA.app"
 check_build_paths "$app" || fail "the app did not pass the check for build paths (reason above)"
-case "$(lipo -archs "$app/Contents/MacOS/ferris-idea")" in
-  arm64) arch=arm64 ;;
-  x86_64) arch=x86_64 ;;
-  *x86_64*arm64* | *arm64*x86_64*) arch=universal ;;
-  *) fail "unknown architecture of the binary" ;;
-esac
+arch=$(lipo -archs "$app/Contents/MacOS/ferris-idea") || fail "cannot read the architecture of the app"
+[ "$arch" = "$expected_arch" ] || fail "the app is built for $arch, not for $expected_arch"
 
 # 6. Notarize and staple the app, so a copy outside the DMG opens offline too (behaviour 12).
 ditto -c -k --keepParent "$app" "$work/FerrisIDEA.zip"
@@ -197,7 +198,8 @@ notarize "$dmg"
 xcrun stapler staple -q "$dmg" || fail "stapling the DMG failed"
 
 # 8. Checks (behaviour 14): what Gatekeeper checks on a downloaded file, on the app and on the DMG,
-#    and the app inside the DMG as the user gets it.
+#    and the app inside the DMG as the user gets it. An app this Mac cannot run (Intel without
+#    Rosetta) gets every check but the start, and the end of the run says so.
 step "checks"
 codesign --verify --deep --strict "$app" || fail "app: codesign --verify --deep --strict"
 spctl --assess --type execute "$app" || fail "app: Gatekeeper rejects it (spctl --type execute)"
@@ -209,16 +211,21 @@ mnt="$work/mnt"
 mkdir -p "$mnt"
 hdiutil attach -quiet -nobrowse -readonly -noautoopen -mountpoint "$mnt" "$dmg" || fail "cannot mount the DMG"
 inside=0
+start_check() { # the version, then the MCP server of the app in the DMG
+  if cannot_start "$arch" "$mnt/FerrisIDEA.app/Contents/MacOS/ferris-idea"; then not_started=1; return 0; fi
+  said=$("$mnt/FerrisIDEA.app/Contents/MacOS/ferris-idea" --version) &&
+    [ "${said%% (*}" = "ferris-idea $version" ] &&
+    # The MCP Bundle of this version starting this app as an MCP client does: handshake, tools and
+    # their input schemas, a project folder that does not exist, shutdown (scripts/mcpb/conformance.py).
+    python3 -I scripts/mcpb/build.py "$version" "$work/mcpb" >/dev/null &&
+    python3 -I scripts/mcpb/conformance.py bundle "$work/mcpb/ferris-idea-mcp-$version.mcpb" \
+      --program "$mnt/FerrisIDEA.app/Contents/MacOS/ferris-idea"
+}
+not_started=0
 codesign --verify --deep --strict "$mnt/FerrisIDEA.app" &&
   spctl --assess --type execute "$mnt/FerrisIDEA.app" &&
   xcrun stapler validate -q "$mnt/FerrisIDEA.app" &&
-  said=$("$mnt/FerrisIDEA.app/Contents/MacOS/ferris-idea" --version) &&
-  [ "${said%% (*}" = "ferris-idea $version" ] &&
-  # The MCP Bundle of this version starting this app as an MCP client does: handshake, tools and
-  # their input schemas, a project folder that does not exist, shutdown (scripts/mcpb/conformance.py).
-  python3 -I scripts/mcpb/build.py "$version" "$work/mcpb" >/dev/null &&
-  python3 -I scripts/mcpb/conformance.py bundle "$work/mcpb/ferris-idea-mcp-$version.mcpb" \
-    --program "$mnt/FerrisIDEA.app/Contents/MacOS/ferris-idea" && inside=1
+  start_check && inside=1
 hdiutil detach -quiet "$mnt" || hdiutil detach -quiet -force "$mnt" || true
 [ "$inside" = 1 ] || fail "the app inside the DMG does not pass the checks, does not start, or its MCP server fails the bundle checks"
 [ "$(git rev-parse HEAD)" = "$commit" ] || fail "HEAD moved during the build"
@@ -239,6 +246,8 @@ step "done"
 printf 'Ferris IDEA %s from commit %s (%s)\n' "$version" "$commit" "$tag_note"
 printf 'artifact: %s\nSHA-256:  %s\n' "$dmg" "$sum"
 echo "signed (Developer ID Application, hardened runtime), notarized and stapled; $upload_note"
+[ "$not_started" = 0 ] ||
+  echo "NOT STARTED: this Mac cannot run $arch programs; the version and the MCP server are unchecked. Open this DMG on a Mac that can before the release is published"
 if [ "$upload" = 1 ]; then
   echo "next: check and publish the release (docs/PACKAGING.md, \"How a release is made\"):"
   echo "  gh workflow run release.yml --repo $repo --ref v$version -f action=finalize -f tag=v$version"

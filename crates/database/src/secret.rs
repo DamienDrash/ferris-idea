@@ -7,7 +7,9 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use crate::{ConnectionProfile, SecretRef};
 
@@ -75,6 +77,93 @@ impl<T: SecretStore + ?Sized> SecretStore for &T {
     }
 }
 
+/// Whether the keyring service may run its own prompt for one password operation (`SPEC-0008` v11
+/// behaviour 21). The default is no: the operation answers "locked" instead. Only the person's own
+/// press in the window makes a permission; it is good for one prompt, and its clones share it.
+///
+/// Used on Linux; the stores of macOS and Windows ask by themselves.
+#[derive(Debug, Clone, Default)]
+pub struct KeyringPrompt(Option<Arc<Press>>);
+
+#[derive(Debug)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+struct Press {
+    used: AtomicBool,
+    /// Whether its prompt is open now.
+    open: AtomicBool,
+    /// How long the prompt may stay open without an answer.
+    limit: Duration,
+    withdrawn: tokio::sync::watch::Sender<bool>,
+}
+
+impl KeyringPrompt {
+    /// The permission of a press of the person at this window; nothing else may call this.
+    pub fn after_press() -> Self {
+        Self::after_press_within(Duration::from_secs(120))
+    }
+
+    /// [`Self::after_press`] with another time limit, for tests.
+    #[doc(hidden)]
+    pub fn after_press_within(limit: Duration) -> Self {
+        Self(Some(Arc::new(Press {
+            used: AtomicBool::new(false),
+            open: AtomicBool::new(false),
+            limit,
+            withdrawn: tokio::sync::watch::Sender::new(false),
+        })))
+    }
+
+    /// Whether this is the permission of a press, used or not.
+    pub fn is_allowed(&self) -> bool {
+        self.0.is_some()
+    }
+
+    /// Whether the prompt it allowed is open now.
+    pub fn is_open(&self) -> bool {
+        self.0
+            .as_ref()
+            .is_some_and(|p| p.open.load(Ordering::SeqCst))
+    }
+
+    /// Notes whether its prompt is open; public for tests of what waits for it.
+    #[doc(hidden)]
+    pub fn mark_open(&self, open: bool) {
+        if let Some(press) = &self.0 {
+            press.open.store(open, Ordering::SeqCst);
+        }
+    }
+
+    /// Whether it was taken back.
+    pub fn is_withdrawn(&self) -> bool {
+        self.0.as_ref().is_some_and(|p| *p.withdrawn.borrow())
+    }
+
+    /// Takes the permission back: a prompt it opened is dismissed, and the operation ends as
+    /// "locked".
+    pub fn withdraw(&self) {
+        if let Some(press) = &self.0 {
+            press.withdrawn.send_replace(true);
+        }
+    }
+
+    /// The press, if it still allows a prompt; it does not afterwards.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    fn take(&self) -> Option<Arc<Press>> {
+        self.0
+            .clone()
+            .filter(|p| !*p.withdrawn.borrow() && !p.used.swap(true, Ordering::SeqCst))
+    }
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+impl Press {
+    /// Ends when the permission is taken back.
+    async fn over(&self) {
+        // An error means the sender is gone, which `self` holds.
+        let _ = self.withdrawn.subscribe().wait_for(|gone| *gone).await;
+    }
+}
+
 /// The operating system's credential store: the macOS Keychain, the Windows Credential Manager,
 /// and on Linux the Secret Service (`SPEC-0008` v8 behaviour 18) — encrypted at rest under the
 /// user's login keyring, so passwords survive a restart. On Linux a password still kept in the
@@ -114,7 +203,7 @@ pub const UNREACHABLE: &str = "the system keychain cannot be reached in this ses
 pub fn keychain_reachable() -> bool {
     #[cfg(target_os = "linux")]
     {
-        secret_service::SecretService::connect(APPLICATION).is_ok()
+        secret_service::SecretService::connect(APPLICATION, &KeyringPrompt::default()).is_ok()
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -184,6 +273,7 @@ pub struct SecretServiceStore<L = KeyringStore> {
     legacy: L,
     /// The `application` attribute of the items.
     application: &'static str,
+    prompt: KeyringPrompt,
 }
 
 #[cfg(target_os = "linux")]
@@ -200,7 +290,15 @@ impl<L: SecretStore> SecretServiceStore<L> {
         Self {
             legacy,
             application: APPLICATION,
+            prompt: KeyringPrompt::default(),
         }
+    }
+
+    /// The same store, whose service may run its prompt as `prompt` allows (`SPEC-0008` v11
+    /// behaviour 21).
+    pub fn asking(mut self, prompt: KeyringPrompt) -> Self {
+        self.prompt = prompt;
+        self
     }
 
     /// The same store for the items older versions wrote under the product's former name
@@ -214,15 +312,23 @@ impl<L: SecretStore> SecretServiceStore<L> {
         &self,
         reference: &SecretRef,
     ) -> Result<secret_service::SecretService, SecretError> {
-        secret_service::SecretService::connect(self.application)
-            .map_err(|reason| unreachable(reference, &reason))
+        secret_service::SecretService::connect(self.application, &self.prompt)
+            .map_err(|r| r.error(reference))
     }
 }
 
 #[cfg(target_os = "linux")]
 impl<L: SecretStore> SecretStore for SecretServiceStore<L> {
     fn get(&self, reference: &SecretRef) -> Result<Option<Secret>, SecretError> {
-        persistent::get(self.persistent(reference), &self.legacy, reference)
+        match secret_service::SecretService::connect(self.application, &self.prompt) {
+            Err(secret_service::Refused::Locked) => {
+                persistent::get_while_locked(&self.legacy, reference)
+            }
+            found => {
+                let found = found.map_err(|r| r.error(reference));
+                persistent::get(found, &self.legacy, reference)
+            }
+        }
     }
 
     fn set(&self, reference: &SecretRef, secret: &Secret) -> Result<(), SecretError> {
@@ -248,6 +354,19 @@ fn unreachable(reference: &SecretRef, reason: &str) -> SecretError {
              encrypted under your login keyring, never in a file; nothing was stored or deleted. \
              Log in to a desktop session with an unlocked keyring and try again"
         ),
+    }
+}
+
+/// The refusal while the default keyring is locked (`SPEC-0008` v10 behaviour 20).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn locked(reference: &SecretRef) -> SecretError {
+    SecretError {
+        service: reference.service.clone(),
+        account: reference.account.clone(),
+        message: "the keyring is locked (the default keyring of the Secret Service, such as GNOME \
+                  Keyring or KWallet): unlock it, then Retry. Until then passwords cannot be \
+                  reached in this session; nothing was stored or deleted"
+            .into(),
     }
 }
 
@@ -285,6 +404,18 @@ mod persistent {
         Ok(Some(old))
     }
 
+    /// While the persistent store is locked only a password still in `legacy` is known; without one
+    /// the answer is "locked", never "no password" (behaviour 20).
+    pub fn get_while_locked(
+        legacy: &dyn SecretStore,
+        reference: &SecretRef,
+    ) -> Result<Option<Secret>, SecretError> {
+        match legacy.get(reference) {
+            Ok(Some(old)) => Ok(Some(old)),
+            _ => Err(super::locked(reference)),
+        }
+    }
+
     /// Stores only in the persistent store; without one the save fails with its reason and
     /// nothing weaker is tried. An older copy in `legacy` is removed.
     pub fn set<P: SecretStore>(
@@ -316,23 +447,150 @@ mod persistent {
 mod secret_service {
     //! The Secret Service (freedesktop.org) on the session bus through `oo7` over `zbus`, the same
     //! crate and features as the remote key store (`ADR-0025` §3, `SPEC-0321` behaviour 20). Only
-    //! an encrypted Secret Service session and the default collection are used, and nothing is
-    //! unlocked here: a locked keyring is refused instead of showing a prompt (resolving
-    //! credentials never waits for input, behaviour 13).
+    //! an encrypted Secret Service session and the default collection are used. A locked keyring is
+    //! asked to open (behaviour 20); when that takes a prompt, it is refused instead of showing it
+    //! (resolving credentials never waits for input, behaviour 13), except with the permission of
+    //! the person's press (behaviour 21).
 
     use std::collections::HashMap;
+    use std::sync::Arc;
+    use std::sync::mpsc::{RecvTimeoutError, channel};
 
-    use futures_lite::future::block_on;
-    use oo7::dbus::{Collection, Service};
+    use futures_lite::StreamExt;
+    use futures_lite::future::{block_on, or};
+    use oo7::dbus::{Collection, Item, Service};
+    use oo7::zbus::{Connection, Error, Proxy, wire::OwnedObjectPath};
 
-    use super::{Secret, SecretError, SecretStore};
+    use super::{KeyringPrompt, Press, Secret, SecretError, SecretStore};
     use crate::SecretRef;
+
+    const SERVICE: &str = "org.freedesktop.secrets";
+
+    /// Held while a prompt is open: there is never a second one (behaviour 21).
+    static PROMPT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     pub struct SecretService {
         // Keeps the D-Bus connection and the encrypted session open for the collection.
-        _service: Service<'static>,
-        collection: Collection<'static>,
+        _service: Service,
+        collection: Collection,
         application: &'static str,
+    }
+
+    /// Why there is no store: the keyring stays locked, or the reason, without values.
+    pub enum Refused {
+        Locked,
+        Because(String),
+    }
+
+    impl Refused {
+        pub fn error(self, reference: &SecretRef) -> SecretError {
+            match self {
+                Self::Locked => super::locked(reference),
+                Self::Because(reason) => super::unreachable(reference, &reason),
+            }
+        }
+    }
+
+    /// Whether the default keyring is open. A locked one is asked to open first (`SPEC-0008` v10):
+    /// a service that needs nobody for it does so at once. It may
+    /// answer with a prompt instead; that is run only as `allowed` by the person's press (v11
+    /// behaviour 21), else dismissed, so nobody is asked for the password.
+    /// `Collection::unlock` would run it, hence the call itself. A failed call changes nothing:
+    /// the keyring's own word decides.
+    async fn opened(
+        bus: &Connection,
+        keyring: &Collection,
+        allowed: &KeyringPrompt,
+    ) -> Result<bool, oo7::dbus::Error> {
+        if !keyring.is_locked().await? {
+            return Ok(true);
+        }
+        let press = allowed.take();
+        let mut one = None;
+        if let Some(press) = &press {
+            one = PROMPT.try_lock().ok();
+            if one.is_none() {
+                // The answer to the prompt that is open counts for this press too.
+                or(async { drop(PROMPT.lock().await) }, press.over()).await;
+                return Ok(!keyring.is_locked().await?);
+            }
+        }
+        if let Ok(answer) = bus
+            .call_method(
+                Some(SERVICE),
+                "/org/freedesktop/secrets",
+                Some("org.freedesktop.Secret.Service"),
+                "Unlock",
+                &vec![keyring.path()],
+            )
+            .await
+            && let Ok((_, prompt)) = answer
+                .body()
+                .deserialize::<(Vec<OwnedObjectPath>, OwnedObjectPath)>()
+            && prompt.as_str() != "/"
+        {
+            let prompt = Proxy::new(bus, SERVICE, prompt, "org.freedesktop.Secret.Prompt").await?;
+            let ended = match press {
+                Some(press) => {
+                    allowed.mark_open(true);
+                    let ended = run(&prompt, press).await;
+                    allowed.mark_open(false);
+                    ended
+                }
+                None => false,
+            };
+            if !ended {
+                let _ = prompt.call_method("Dismiss", &()).await;
+            }
+        }
+        drop(one);
+        Ok(!keyring.is_locked().await?)
+    }
+
+    /// Runs the service's own prompt until it is answered; `false` when it failed, nobody answered in
+    /// time or the permission was taken back. What the answer was, the keyring says.
+    async fn run(prompt: &Proxy<'_>, press: Arc<Press>) -> bool {
+        let Ok(mut completed) = prompt.receive_signal("Completed").await else {
+            return false;
+        };
+        // Takes the permission back at the time limit; ends itself once `_waiting` is dropped.
+        let (_waiting, ended) = channel::<()>();
+        let clock = press.clone();
+        if std::thread::Builder::new()
+            .name("keyring-prompt".into())
+            .spawn(move || {
+                if ended.recv_timeout(clock.limit) == Err(RecvTimeoutError::Timeout) {
+                    clock.withdrawn.send_replace(true);
+                }
+            })
+            .is_err()
+        {
+            return false;
+        }
+        let over = async {
+            press.over().await;
+            false
+        };
+        let answered = async { completed.next().await.is_some() };
+        let asked = async {
+            match prompt.call_method("Prompt", &"").await {
+                Ok(_) => {}
+                // A service that answers the call only once the person has answered outlasts the
+                // time limit for calls, which says nothing.
+                Err(Error::InputOutput(e)) if e.kind() == std::io::ErrorKind::TimedOut => {}
+                Err(_) => return false,
+            }
+            std::future::pending().await
+        };
+        or(over, or(answered, asked)).await
+    }
+
+    /// The session bus with the time limit `Service::encrypted` sets.
+    async fn session_bus() -> Result<Connection, oo7::dbus::Error> {
+        Ok(oo7::zbus::connection::Builder::session()
+            .method_timeout(std::time::Duration::from_secs(30))
+            .build()
+            .await?)
     }
 
     impl SecretService {
@@ -344,24 +602,46 @@ mod secret_service {
             ])
         }
 
-        /// Connects and checks the default collection; the error is the reason, without values.
-        /// Items carry `application` as their application attribute.
-        pub fn connect(application: &'static str) -> Result<Self, String> {
+        /// The entries of `reference`. An empty answer counts only from an open keyring: KeePassXC
+        /// answers a search in a database locked since the start with an empty list, and
+        /// "not there" would make a password look unsaved or removed.
+        async fn search(&self, reference: &SecretRef) -> Result<Vec<Item>, SecretError> {
+            let failed = |e| failed(reference, &e);
+            let items = self
+                .collection
+                .search_items(&self.attributes(reference))
+                .await
+                .map_err(failed)?;
+            if items.is_empty() && self.collection.is_locked().await.map_err(failed)? {
+                return Err(super::locked(reference));
+            }
+            Ok(items)
+        }
+
+        /// Connects and opens the default collection, where that needs nobody or `prompt` allows
+        /// the service to ask. Items carry `application` as their application attribute.
+        pub fn connect(application: &'static str, prompt: &KeyringPrompt) -> Result<Self, Refused> {
+            let unreachable = |e: oo7::dbus::Error| {
+                Refused::Because(format!(
+                    "no Secret Service answers on the session bus over an encrypted session ({e})"
+                ))
+            };
+            let failed =
+                |e: oo7::dbus::Error| Refused::Because(format!("the Secret Service failed ({e})"));
             block_on(async {
-                let service = Service::encrypted().await.map_err(|e| {
-                    format!("no Secret Service answers on the session bus over an encrypted session ({e})")
-                })?;
+                let bus = session_bus().await.map_err(unreachable)?;
+                let service = Service::encrypted_with_connection(&bus)
+                    .await
+                    .map_err(unreachable)?;
                 let collection = service
                     .with_alias(Service::DEFAULT_COLLECTION)
                     .await
-                    .map_err(|e| format!("the Secret Service failed ({e})"))?
-                    .ok_or_else(|| "the Secret Service has no default keyring".to_string())?;
-                let locked = collection
-                    .is_locked()
-                    .await
-                    .map_err(|e| format!("the Secret Service failed ({e})"))?;
-                if locked {
-                    return Err("the default keyring of the Secret Service is locked".into());
+                    .map_err(failed)?
+                    .ok_or_else(|| {
+                        Refused::Because("the Secret Service has no default keyring".into())
+                    })?;
+                if !opened(&bus, &collection, prompt).await.map_err(failed)? {
+                    return Err(Refused::Locked);
                 }
                 Ok(Self {
                     _service: service,
@@ -383,11 +663,7 @@ mod secret_service {
     impl SecretStore for SecretService {
         fn get(&self, reference: &SecretRef) -> Result<Option<Secret>, SecretError> {
             block_on(async {
-                let items = self
-                    .collection
-                    .search_items(&self.attributes(reference))
-                    .await
-                    .map_err(|e| failed(reference, &e))?;
+                let items = self.search(reference).await?;
                 let Some(item) = items.first() else {
                     return Ok(None);
                 };
@@ -422,11 +698,7 @@ mod secret_service {
 
         fn delete(&self, reference: &SecretRef) -> Result<(), SecretError> {
             block_on(async {
-                let items = self
-                    .collection
-                    .search_items(&self.attributes(reference))
-                    .await
-                    .map_err(|e| failed(reference, &e))?;
+                let items = self.search(reference).await?;
                 for item in items {
                     item.delete(None).await.map_err(|e| failed(reference, &e))?;
                 }
@@ -636,6 +908,12 @@ impl SecretStore for FormerKeychainStore {
 pub struct SystemStore;
 
 impl SystemStore {
+    /// The same store, whose keyring service may run its own prompt as `prompt` allows
+    /// (`SPEC-0008` v11 behaviour 21). [`SystemStore`] itself never does.
+    pub fn asking(prompt: KeyringPrompt) -> AskingStore {
+        AskingStore(prompt)
+    }
+
     /// The test secrets folder in effect: the one a test program named with
     /// [`test_store::use_dir`], else `FERRIS_IDEA_TEST_SECRETS_DIR`; always `None` in release builds.
     pub fn test_secrets_dir() -> Option<std::path::PathBuf> {
@@ -656,14 +934,19 @@ impl SystemStore {
 
 /// Runs `op` on [`SystemStore`]'s store, which also finds the entries of the product's former
 /// name (`SPEC-0356` behaviour 11); debug builds with a test secrets folder use that folder.
-fn with_system_store<T>(op: impl FnOnce(&dyn SecretStore) -> T) -> T {
+#[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
+fn with_system_store<T>(prompt: &KeyringPrompt, op: impl FnOnce(&dyn SecretStore) -> T) -> T {
     #[cfg(debug_assertions)]
     if let Some(dir) = SystemStore::test_secrets_dir() {
         let store = test_store::DirStore::new(dir);
         return op(&RenamedStore::new(&store, &store, renamed_services()));
     }
+    #[cfg(target_os = "linux")]
+    let current = SecretServiceStore::with_legacy(KeyringStore).asking(prompt.clone());
+    #[cfg(not(target_os = "linux"))]
+    let current = KeychainStore;
     op(&RenamedStore::new(
-        KeychainStore,
+        current,
         FormerKeychainStore,
         renamed_services(),
     ))
@@ -671,15 +954,33 @@ fn with_system_store<T>(op: impl FnOnce(&dyn SecretStore) -> T) -> T {
 
 impl SecretStore for SystemStore {
     fn get(&self, reference: &SecretRef) -> Result<Option<Secret>, SecretError> {
-        with_system_store(|s| s.get(reference))
+        with_system_store(&KeyringPrompt::default(), |s| s.get(reference))
     }
 
     fn set(&self, reference: &SecretRef, secret: &Secret) -> Result<(), SecretError> {
-        with_system_store(|s| s.set(reference, secret))
+        with_system_store(&KeyringPrompt::default(), |s| s.set(reference, secret))
     }
 
     fn delete(&self, reference: &SecretRef) -> Result<(), SecretError> {
-        with_system_store(|s| s.delete(reference))
+        with_system_store(&KeyringPrompt::default(), |s| s.delete(reference))
+    }
+}
+
+/// [`SystemStore`] with the permission of a press, made by [`SystemStore::asking`].
+#[derive(Debug, Clone)]
+pub struct AskingStore(KeyringPrompt);
+
+impl SecretStore for AskingStore {
+    fn get(&self, reference: &SecretRef) -> Result<Option<Secret>, SecretError> {
+        with_system_store(&self.0, |s| s.get(reference))
+    }
+
+    fn set(&self, reference: &SecretRef, secret: &Secret) -> Result<(), SecretError> {
+        with_system_store(&self.0, |s| s.set(reference, secret))
+    }
+
+    fn delete(&self, reference: &SecretRef) -> Result<(), SecretError> {
+        with_system_store(&self.0, |s| s.delete(reference))
     }
 }
 
@@ -1383,6 +1684,28 @@ mod tests {
                     .unwrap()
                     .is_none()
             );
+        }
+
+        /// SPEC-0008 v10 AK-22: a locked keyring is no missing password.
+        #[test]
+        fn while_locked_reading_says_so_unless_the_kernel_keyring_has_it() {
+            let r = reference();
+            let kernel = MemoryStore::default();
+            let err = persistent::get_while_locked(&kernel, &r)
+                .unwrap_err()
+                .message;
+            assert!(
+                err.contains("locked") && err.contains("then Retry"),
+                "{err}"
+            );
+            let err = persistent::get_while_locked(&Unreachable(UNREACHABLE), &r)
+                .unwrap_err()
+                .message;
+            assert!(err.contains("locked"), "{err}");
+            kernel.set(&r, &Secret::new("session")).unwrap();
+            let got = persistent::get_while_locked(&kernel, &r).unwrap().unwrap();
+            assert_eq!(got.expose(), "session");
+            assert!(kernel.get(&r).unwrap().is_some());
         }
 
         #[test]

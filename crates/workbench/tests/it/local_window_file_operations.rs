@@ -616,6 +616,8 @@ fn a_renamed_files_tabs_stay_in_their_editor_groups(cx: &mut TestAppContext) {
     }
 }
 
+const GONE: &str = "Not saved: a.txt is no longer in its folder. Your text is still here";
+
 /// A file moved behind the window's back (an agent's `move_file` or `rename_file`, a terminal): the
 /// tab keeps the old name, and a save writes the file its tab names; the moved one stays as it is.
 #[gpui::test]
@@ -630,8 +632,12 @@ fn a_file_moved_by_someone_else_is_saved_where_its_tab_says(cx: &mut TestAppCont
     if let Err(why) = &saved {
         // Saved before the backend saw the file go: it asks first, and the tab stays modified.
         assert!(why.contains("tab modified true"), "{why}");
-        assert!(why.contains("save again to overwrite it"), "{why}");
-        saved = edit_and_save(&bench, &root, "a.txt", vcx);
+        assert!(why.contains(GONE), "{why}");
+        assert!(!root.join("a.txt").exists(), "nothing is written");
+        key(vcx, "up");
+        key(vcx, "enter");
+        wait(vcx, "the answer writes", |_| root.join("a.txt").is_file());
+        saved = Ok(());
     }
     saved.unwrap();
     assert_eq!(read(&root, "dir/a.txt"), "alpha\n");
@@ -639,8 +645,8 @@ fn a_file_moved_by_someone_else_is_saved_where_its_tab_says(cx: &mut TestAppCont
 }
 
 /// SPEC-0317 v26 AK-49: the file moved behind the window's back is saved before the backend heard
-/// of it, and after. Both ask in the same words and write nothing; saving again writes the file
-/// where the tab says.
+/// of it, and after. Both ask in the same words and write nothing, also when saved again (v32); the
+/// answer writes the file where the tab says.
 #[gpui::test]
 fn a_file_moved_by_someone_else_is_asked_about_in_both_orders(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
@@ -661,8 +667,9 @@ fn a_file_moved_by_someone_else_is_asked_about_in_both_orders(cx: &mut TestAppCo
         }
         key(vcx, "cmd-s");
         wait(vcx, "the save asks", |cx| {
-            status(&bench, cx).contains("save again to overwrite it")
+            status(&bench, cx).contains(GONE) && bench.read_with(cx, |b, _| b.jvm_popup().is_some())
         });
+        key(vcx, "cmd-s");
         assert!(!root.join("a.txt").exists(), "nothing is written");
         let modified = |cx: &mut VisualTestContext| {
             bench.read_with(cx, |b, cx| {
@@ -671,9 +678,9 @@ fn a_file_moved_by_someone_else_is_asked_about_in_both_orders(cx: &mut TestAppCo
         };
         assert!(modified(vcx));
         if noticed {
-            // Longer than a note stands (SPEC-0070 behaviour 4d): the next save overwrites, so
-            // the question is still there.
-            let time = ferris_idea_workbench::status_note_model::NOTE_TIME;
+            // The question is still there however long that takes
+            // (SPEC-0070 behaviour 4d).
+            let time = Duration::from_secs(10);
             let end = std::time::Instant::now() + time + Duration::from_secs(1);
             while std::time::Instant::now() < end {
                 vcx.executor().advance_clock(Duration::from_millis(500));
@@ -681,10 +688,11 @@ fn a_file_moved_by_someone_else_is_asked_about_in_both_orders(cx: &mut TestAppCo
                 std::thread::sleep(Duration::from_millis(100));
             }
             let note = status(&bench, vcx);
-            assert!(note.contains("save again to overwrite it"), "{note:?}");
+            assert!(note.contains(GONE), "{note:?}");
         }
-        key(vcx, "cmd-s");
-        wait(vcx, "the second save writes", |cx| {
+        key(vcx, "up");
+        key(vcx, "enter");
+        wait(vcx, "the answer writes", |cx| {
             root.join("a.txt").is_file() && !modified(cx)
         });
         assert_eq!(read(&root, "a.txt"), "typed alpha\n");

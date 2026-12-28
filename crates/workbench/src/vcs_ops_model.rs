@@ -599,11 +599,13 @@ mod tests {
                 fetch: outcome(true, &[], ""),
                 merge: None,
                 upstream: "origin/main".into(),
+                branch: "main".into(),
                 rebase: None,
                 replayed: Vec::new(),
                 info: None,
                 dropped,
                 reset: Some(reset),
+                held: Vec::new(),
             })
         };
         assert_eq!(
@@ -659,11 +661,13 @@ mod tests {
                 fetch: outcome(true, &[], ""),
                 merge: None,
                 upstream: "origin/main".into(),
+                branch: "main".into(),
                 rebase: Some(rebase),
                 replayed: vec!["abc1234 a1".into()],
                 info: None,
                 dropped: Vec::new(),
                 reset: None,
+                held: Vec::new(),
             })
         };
         assert_eq!(

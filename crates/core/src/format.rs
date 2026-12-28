@@ -528,6 +528,21 @@ pub const SETTINGS: Shape = Shape::Table(&[
                 "The startup animation while start-up work runs (SPEC-0355).",
             ),
             opt(
+                "focus_line",
+                Shape::Bool,
+                "The status bar names the area with the keyboard focus (SPEC-0061).",
+            ),
+            opt(
+                "success_notes",
+                Shape::Bool,
+                "The status bar shows notes on success; failures always show (SPEC-0061).",
+            ),
+            opt(
+                "button_names",
+                Shape::Bool,
+                "Names and keys under the icons of the side bars, words in the header (SPEC-0061).",
+            ),
+            opt(
                 "ide_zoom",
                 INT,
                 "The zoom of every window in percent, 50 to 200 (SPEC-0061).",

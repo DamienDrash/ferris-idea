@@ -74,15 +74,21 @@ pub struct Availability {
     pub reason: String,
 }
 
-/// Checks the mechanism without starting anything.
+/// Checks the mechanism without starting anything, for a process without hosts.
 pub fn availability() -> Availability {
+    availability_for(false)
+}
+
+/// Checks the mechanism without starting anything; with `hosts` for a process that has some, which
+/// on Linux needs the namespaces layer (behaviours 8d and 13).
+pub fn availability_for(hosts: bool) -> Availability {
     let mechanism = Mechanism::current();
     let (available, reason) = match mechanism {
         Mechanism::MacosSeatbelt if Path::new(SANDBOX_EXEC).exists() => {
             (true, format!("{SANDBOX_EXEC} is present"))
         }
         Mechanism::MacosSeatbelt => (false, format!("{SANDBOX_EXEC} is missing")),
-        Mechanism::LinuxLandlock => linux_available(),
+        Mechanism::LinuxLandlock => linux_available(hosts),
         Mechanism::Unsupported => (
             false,
             "this operating system has no sandbox for agent processes; launches are refused".into(),
@@ -96,14 +102,14 @@ pub fn availability() -> Availability {
 }
 
 #[cfg(target_os = "linux")]
-fn linux_available() -> (bool, String) {
+fn linux_available(hosts: bool) -> (bool, String) {
     let Some(launcher) = default_launcher().filter(|l| l.is_file()) else {
         return (
             false,
             format!("{LAUNCHER} is not beside the running executable"),
         );
     };
-    match offered_by(&launcher).map(|o| layers::check(o, false, false)) {
+    match offered_by(&launcher).map(|o| layers::check(o, hosts, false)) {
         Ok(Ok(c)) => (
             true,
             format!(
@@ -111,7 +117,7 @@ fn linux_available() -> (bool, String) {
                 offered_line(c.offered)
             ),
         ),
-        Ok(Err(r)) => (false, r.reason),
+        Ok(Err(r)) => (false, linux::with_help(&r, &launcher)),
         Err(e) => (false, e),
     }
 }
@@ -168,7 +174,7 @@ pub fn offered_by(launcher: &Path) -> Result<layers::Offered, String> {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn linux_available() -> (bool, String) {
+fn linux_available(_: bool) -> (bool, String) {
     (false, "not Linux".into())
 }
 
@@ -221,7 +227,7 @@ pub struct Summary {
     pub write: Vec<PathBuf>,
     /// The host entries.
     pub hosts: Vec<String>,
-    /// The allowlist proxy's port, when there is one.
+    /// The allowlist proxy's port, when there is one; on Linux the forwarder's inside the sandbox.
     pub proxy_port: Option<u16>,
     /// Whether the process may listen on loopback (behaviour 9a, v3.4).
     pub listen_loopback: bool,
@@ -336,11 +342,13 @@ impl SandboxCommand {
                 AllowlistProxy::start(self.policy.hosts().to_vec())
                     .map_err(|e| SandboxError::Refused(format!("allowlist proxy: {e}")))?,
             ),
-            (Mechanism::LinuxLandlock, false) => {
-                return Err(SandboxError::Refused(
-                    "a policy with hosts cannot be enforced on Linux in this version (SPEC-0347 behaviour 10)".into(),
-                ));
-            }
+            #[cfg(unix)]
+            (Mechanism::LinuxLandlock, false) => Some(
+                AllowlistProxy::start_on_socket(self.policy.hosts().to_vec(), self.policy.write())
+                    .map_err(|e| SandboxError::Refused(format!("allowlist proxy: {e}")))?,
+            ),
+            #[cfg(not(unix))]
+            (Mechanism::LinuxLandlock, false) => None,
             (Mechanism::Unsupported, false) => None,
         };
         let layers: Option<serde_json::Value>;
@@ -379,14 +387,20 @@ impl SandboxCommand {
                 }
                 let json = serde_json::to_string(&self.policy.to_policy())
                     .map_err(|e| SandboxError::Refused(e.to_string()))?;
+                // The proxy's socket, which the launcher needs exactly with hosts (behaviour 8f).
+                let socket: Vec<&OsStr> = proxy
+                    .as_ref()
+                    .and_then(AllowlistProxy::socket)
+                    .map(|s| vec![OsStr::new("--proxy"), s.as_os_str()])
+                    .unwrap_or_default();
                 let mut p = Command::new(&launcher);
-                p.arg(&json).arg("--probe");
+                p.arg(&json).args(&socket).arg("--probe");
                 if let Some(d) = &self.cwd {
                     p.current_dir(d);
                 }
                 layers = serde_json::from_str(probe(&mut p)?.trim()).ok();
                 let mut c = Command::new(&launcher);
-                c.arg(&json).arg("--").arg(&self.program);
+                c.arg(&json).args(&socket).arg("--").arg(&self.program);
                 c
             }
             Mechanism::Unsupported => {
@@ -602,11 +616,42 @@ mod tests {
                 assert_eq!(p[0].message, KEYCHAIN_ONLY_MACOS);
             }
         }
-        let (_d, with_hosts) = policy(&["api.example.com"]);
-        assert!(matches!(
-            SandboxCommand::new(with_hosts, "/bin/true").spawn_on(Mechanism::LinuxLandlock),
-            Err(SandboxError::Refused(_))
-        ));
         assert!(!marker.exists());
+    }
+
+    /// SPEC-0347 v3.14 AK-24: the launcher gets `--proxy` with a socket exactly when the policy has
+    /// hosts, and a write root that holds the proxy's folder refuses the launch.
+    #[cfg(unix)]
+    #[test]
+    fn the_launcher_gets_the_proxy_socket_exactly_with_hosts() {
+        use std::os::unix::fs::PermissionsExt;
+        // A launcher that refuses with what it was given.
+        let given = |hosts: &[&str]| {
+            let (dir, p) = policy(hosts);
+            let launcher = dir.path().join("launcher");
+            std::fs::write(
+                &launcher,
+                "#!/bin/sh\n[ -S \"$3\" ] && kind=socket\necho \"given $2 $kind $4\" >&2\nexit 125\n",
+            )
+            .unwrap();
+            std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
+            match SandboxCommand::new(p, "/bin/true")
+                .launcher(&launcher)
+                .spawn_on(Mechanism::LinuxLandlock)
+            {
+                Err(SandboxError::Refused(m)) => m,
+                other => panic!("{:?}", other.map(|_| ())),
+            }
+        };
+        let m = given(&["api.example.com"]);
+        assert!(m.contains("given --proxy socket --probe"), "{m}");
+        let m = given(&[]);
+        assert!(m.contains("given --probe"), "{m}");
+        let base = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+        let rules = policy(&["api.example.com"]).1.hosts().to_vec();
+        let e = AllowlistProxy::start_on_socket(rules, &[base])
+            .err()
+            .unwrap();
+        assert!(e.to_string().contains("write root"), "{e}");
     }
 }

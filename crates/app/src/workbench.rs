@@ -315,6 +315,15 @@ pub(crate) fn run_started(
         // Two quick clicks on a control of the title bar press it twice and never zoom the
         // window (SPEC-0061 v15 behaviour 61).
         ferris_idea_workbench::title_bar::register(crate::title_bar::pressed);
+        // Two clicks on its empty part do what the system settings say. Other systems draw their
+        // own title bar or have a part that moves the window (`window_buttons::drag_area`).
+        #[cfg(target_os = "macos")]
+        ferris_idea_workbench::title_bar::register_empty(
+            ferris_idea_workbench::title_bar::EmptyClicks {
+                pressed: crate::title_bar::count_anew,
+                double_click: gpui::Window::titlebar_double_click,
+            },
+        );
     }
     if !ferris_idea_workbench::fonts::register(cx) {
         eprintln!("warning: JetBrains Mono could not be registered; using a system font");
@@ -11867,15 +11876,18 @@ fn git_m63_steps() -> Vec<Step> {
         })),
         Step::Key("enter", None),
         Step::Expect(
-            "a checkout with a local change in the way asks for a smart checkout",
+            "a checkout with a local change in the way asks, with Cancel selected",
             Box::new(|b, cx| {
                 b.jvm_popup().is_some_and(|v| {
                     let v = v.read(cx);
-                    v.title() == "Local changes would be overwritten: smart.txt"
-                        && v.items()[0].starts_with("Smart Checkout")
+                    v.title()
+                        == "Not switched: smart.txt has changes here and another version on 'm63-smart'"
+                        && v.items()[1].starts_with("Put my changes aside")
+                        && v.items()[v.selected()] == "Cancel"
                 })
             }),
         ),
+        Step::Key("up", None),
         Step::Key("enter", None),
         Step::WaitFor(
             "Smart Checkout switches and keeps the local change",
@@ -13245,7 +13257,7 @@ fn prompt_ask_trust(opening: bool) -> Step {
         let answers = ferris_idea_workbench::trust_model::answers(&root, opening);
         let buttons = ferris_idea_workbench::trust_model::prompt_buttons(&answers);
         let labels: Vec<String> = answers.into_iter().map(|(label, _)| label).collect();
-        let (message, detail) = ferris_idea_core::trust::question(&root);
+        let (message, detail) = ferris_idea_workbench::trust_model::question(&root);
         let reply = window.prompt(
             gpui::PromptLevel::Warning,
             &message,
@@ -13458,40 +13470,40 @@ fn prompt_keys_steps() -> Vec<Step> {
             "Tab, then Space gave Allow Once, the answer chosen on purpose",
             prompt_answered("AllowOnce"),
         ),
-        // The trust question when the window opens: Preview in Safe Mode is the default and the
+        // The trust question when the window opens: Open in Safe Mode is the default and the
         // safe answer, Don't Open the cancel answer.
         prompt_ask_trust(true),
         Step::WaitFor(
-            "the trust question is drawn, its focus ring on Preview in Safe Mode",
-            prompt_focus_on(0, Some("Preview in Safe Mode")),
+            "the trust question is drawn, its focus ring on Open in Safe Mode",
+            prompt_focus_on(0, Some("Open in Safe Mode")),
         ),
         key("space"),
         Step::WaitFor(
-            "Space gave Preview in Safe Mode",
-            prompt_answered("Preview in Safe Mode"),
+            "Space gave Open in Safe Mode",
+            prompt_answered("Open in Safe Mode"),
         ),
         prompt_ask_trust(true),
         Step::WaitFor(
-            "asked again, the focus ring is on Preview in Safe Mode",
-            prompt_focus_on(0, Some("Preview in Safe Mode")),
+            "asked again, the focus ring is on Open in Safe Mode",
+            prompt_focus_on(0, Some("Open in Safe Mode")),
         ),
         key("enter"),
         Step::WaitFor(
-            "Return gave Preview in Safe Mode",
-            prompt_answered("Preview in Safe Mode"),
+            "Return gave Open in Safe Mode",
+            prompt_answered("Open in Safe Mode"),
         ),
         prompt_ask_trust(true),
         Step::WaitFor(
-            "asked a third time, the focus ring is on Preview in Safe Mode",
-            prompt_focus_on(0, Some("Preview in Safe Mode")),
+            "asked a third time, the focus ring is on Open in Safe Mode",
+            prompt_focus_on(0, Some("Open in Safe Mode")),
         ),
         key("escape"),
-        Step::WaitFor("Escape gave Don't Open", prompt_answered("Don't Open")),
+        Step::WaitFor("Escape gave Don’t Open", prompt_answered("Don’t Open")),
         // Asked again from the banner: no Don't Open, so Escape gives nothing.
         prompt_ask_trust(false),
         Step::WaitFor(
-            "the trust question from the banner is drawn, its focus ring on Preview in Safe Mode",
-            prompt_focus_on(0, Some("Preview in Safe Mode")),
+            "the trust question from the banner is drawn, its focus ring on Stay in Safe Mode",
+            prompt_focus_on(0, Some("Stay in Safe Mode")),
         ),
         key("escape"),
         key("tab"),
@@ -13501,13 +13513,13 @@ fn prompt_keys_steps() -> Vec<Step> {
         ),
         key("shift-tab"),
         Step::WaitFor(
-            "Shift+Tab moved it back to Preview in Safe Mode",
-            prompt_focus_on(0, Some("Preview in Safe Mode")),
+            "Shift+Tab moved it back to Stay in Safe Mode",
+            prompt_focus_on(0, Some("Stay in Safe Mode")),
         ),
         key("enter"),
         Step::WaitFor(
-            "Return gave Preview in Safe Mode",
-            prompt_answered("Preview in Safe Mode"),
+            "Return gave Stay in Safe Mode",
+            prompt_answered("Stay in Safe Mode"),
         ),
         // Delete in the project tree: Delete is the default, Cancel the cancel and safe answer.
         prompt_ask_delete(),

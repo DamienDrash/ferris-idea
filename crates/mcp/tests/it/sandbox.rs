@@ -24,6 +24,20 @@ async fn sandbox_policy_shows_the_default_and_refuses_bad_entries() {
         assert!(!profile.contains("(allow network"), "{profile}");
     }
 
+    // SPEC-0347 v3.14 behaviour 13: hosts make no policy invalid; whether this system can hold a
+    // process to them is `available`, with the reason where it cannot.
+    let hosts = json_text(
+        &client
+            .call("sandbox_policy", json!({"hosts": ["api.example.com"]}))
+            .await,
+    );
+    assert_eq!(hosts["valid"], true, "{hosts}");
+    assert_eq!(hosts["problems"], json!([]), "{hosts}");
+    assert_eq!(hosts["policy"]["hosts"], json!(["api.example.com:443"]));
+    let here = ferris_idea_sandbox::availability_for(true);
+    assert_eq!(hosts["available"], here.available, "{hosts}");
+    assert_eq!(hosts["reason"], here.reason.as_str(), "{hosts}");
+
     std::fs::create_dir_all(root.join("src")).unwrap();
     let bad = json_text(
         &client

@@ -70,13 +70,16 @@ pub fn read(root: &Path, params: &Value) -> Result<(Value, Option<Vec<u8>>), Rpc
     let path = str_param(params, "path")?;
     let entry = Entry::find(root, path)?;
     let (_, bytes) = entry.read(MAX_READ).map_err(|e| io_error(path, &e))?;
+    // Which text this is, for a save over it (`SPEC-0317` v32 detail 39).
+    let hash = crate::docs::bytes_hash(&bytes);
     if bytes.len() <= INLINE_LIMIT
         && let Ok(text) = std::str::from_utf8(&bytes)
     {
-        return Ok((json!({ "path": entry.rel(), "text": text }), None));
+        let read = json!({ "path": entry.rel(), "text": text, "hash": hash });
+        return Ok((read, None));
     }
     Ok((
-        json!({ "path": entry.rel(), "bytes": bytes.len() }),
+        json!({ "path": entry.rel(), "bytes": bytes.len(), "hash": hash }),
         Some(bytes),
     ))
 }

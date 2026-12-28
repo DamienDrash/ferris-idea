@@ -20,7 +20,8 @@
 # 2. The maintainer's Mac adds the signed and notarized DMG and its .sha256 file to the draft
 #    (scripts/release-macos.sh --upload, docs/RELEASE_MACOS.md; the Developer ID never leaves that
 #    Mac). When the release has the Android app, its APK and .sha256 file are added the same way: it is
-#    signed on that Mac too, and its key never comes here.
+#    signed on that Mac too, and its key never comes here. A second DMG for Intel Macs is optional
+#    and comes from the same script.
 # 3. finalize (started by hand): checks that the draft has exactly the expected files, their
 #    .sha256 files, the APK's certificate and the provenance of the files built here, writes SHA256SUMS over every file
 #    (the DMG included) and attests it (SHA256SUMS.intoto.jsonl), and with `publish` publishes the
@@ -488,6 +489,8 @@ jobs:
           apk="ferris-idea-$v-android-arm64.apk"
           # The same for the iPhone app, which has no signature (its users sign it).
           ipa="ferris-idea-$v-ios-unsigned.ipa"
+          # Nor is the DMG for Intel Macs, signed and notarized like the one for Apple silicon.
+          intel="FerrisIDEA-$v-macos-x86_64.dmg"
           # Nor is the Windows preview: its three files are there together or not at all.
           win="ferris-idea-$v-windows-x86_64-unsigned"
           win_provenance="ferris-idea-$v-windows.intoto.jsonl"
@@ -495,6 +498,7 @@ jobs:
             if grep -qxF -e "$win.zip" -e "$win.sha256" -e "$win_provenance" present; then
               printf '%s\n' "$win.zip" "$win.sha256" "$win_provenance"
             fi
+            if grep -qxF -e "$intel" -e "$intel.sha256" present; then printf '%s\n' "$intel" "$intel.sha256"; fi
             if grep -qxF -e "$apk" -e "$apk.sha256" present; then printf '%s\n' "$apk" "$apk.sha256"; fi
             if grep -qxF -e "$ipa" -e "$ipa.sha256" present; then printf '%s\n' "$ipa" "$ipa.sha256"; fi
             printf '%s\n' \
@@ -518,6 +522,10 @@ jobs:
           set -euo pipefail
           cd assets
           for f in *.sha256; do sha256sum -c "$f"; done
+          # sha256sum -c accepts a checksum file that lists another file, e.g. the DMG of the other Macs.
+          for f in FerrisIDEA-*-macos-*.dmg; do
+            [ "$(awk '{print $2}' "$f.sha256")" = "$f" ] || { echo "::error::$f.sha256 does not name exactly $f"; exit 1; }
+          done
       - name: The APK is signed with the project's key
         env:
           VERSION: ${{ steps.v.outputs.version }}

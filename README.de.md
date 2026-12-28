@@ -1,4 +1,4 @@
-<!-- translation-of: README.md blob: 27849bb81d2ffb10eed24629e7b4093e7e603ec7 review: needed -->
+<!-- translation-of: README.md blob: 8dfd6522f0cf17a53654f534fc5abbda9b70d45a review: needed -->
 <!-- Diese Datei ist eine deutsche Übersetzung von README.md. Wo beide voneinander abweichen, gilt die englische Fassung. Die Zeile darüber hält fest, welche englische Fassung (Git-Blob) übersetzt wurde. -->
 <p align="center">
   <picture>
@@ -113,15 +113,16 @@ Installationsbefehl.
 
 <a id="whats-new"></a><a id="whats-new-in-15"></a>
 
-## Neu in 1.16
+## Neu in 1.17
 
-Veröffentlicht am 2026-12-26. **Aktualisiere, wenn du eine ältere Version nutzt:** Sie schließt
+Veröffentlicht am 2026-12-28. **Aktualisiere, wenn du eine ältere Version nutzt:** Sie schließt
 Sicherheitslücken.
 
-- Eine erste Vorschau für Windows 11 und die Apps für Android und iPhone als Downloads.
-- Teile ein Projekt deines eigenen Computers mit einem Gast, der es ansehen, bearbeiten oder ausführen darf.
-- MongoDB- und Redis-Werte ändern und ihre Befehle in einer Konsole mit Vervollständigung schreiben.
-- Mehr vom Fenster funktioniert allein mit der Maus und allein mit der Tastatur.
+- Nichts Getipptes wird ohne Rückfrage überschrieben: Speichern über eine von einem anderen Programm geänderte
+  Datei, Branch-Wechsel, Merge und Reset fragen zuerst.
+- Die Seitenleisten und die Werkzeugleiste zeigen die Namen ihrer Knöpfe, und eine Taste führt von einem Bereich des Fensters zum nächsten.
+- Die lokale Historie listet die gelöschten Dateien eines Ordners auf und holt sie zurück.
+- Verwendungen, das Git-Log, Testergebnisse und Datenbankzeilen sind im Terminal gut lesbar.
 
 In einfachen Worten: [Was ist neu](https://damiendrash.github.io/ferris-idea/whats-new/). Jede Änderung:
 [CHANGELOG.md](CHANGELOG.md).
@@ -223,7 +224,7 @@ Recht. Es gibt 21 Rechte für ein Projekt und 4 für eine Datenbankverbindung, u
 > Zeilen einer Datenbank, geht an den Anbieter seines Modells.
 > [Jede bekannte Grenze](https://damiendrash.github.io/ferris-idea/explanation/security-and-privacy/#known-limits)
 
-Ferris IDEA bietet 507 MCP-Werkzeuge. Gezählt mit v1.16.0 am 2026-12-26. Eine Anzahl sagt nichts über die
+Ferris IDEA bietet 507 MCP-Werkzeuge. Gezählt mit v1.17.0 am 2026-12-28. Eine Anzahl sagt nichts über die
 Tiefe: [alle Werkzeuge mit ihren Rechten](https://damiendrash.github.io/ferris-idea/reference/mcp-tools/).
 
 ## Jetzt nutzen, oder noch nicht

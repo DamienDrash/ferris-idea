@@ -1,6 +1,9 @@
 # SPEC-0028: Keymaps
 
-- **Version:** 11 · **Date:** 2026-12-26 (v11: a character typed with AltGr is text, behaviour 15 — release rehearsal on Windows with a German layout, where `~` and `µ` started commands); 2026-11-24 (v10: the editor asks the keymap for a digit with Shift first as
+- **Version:** 15 · **Date:** 2026-12-27 (v15: the key of the answer's button, behaviour 20 — redesign slice
+  8); 2026-12-26 (v14: the keys of the next and the previous area, behaviour 19 —
+  redesign slice 5); 2026-12-26 (v13: Alt+Shift+1, 2 and 3 for Notifications, AI Chat and
+  Database, and the digit key found on more keyboards, behaviour 18 — redesign slice 2); 2026-12-26 (v12: the list of keys to keep, behaviour 16, and Ctrl+Shift+` for the branches, behaviour 17 — redesign slice 1); 2026-12-26 (v11: a character typed with AltGr is text, behaviour 15 — release rehearsal on Windows with a German layout, where `~` and `µ` started commands); 2026-11-24 (v10: the editor asks the keymap for a digit with Shift first as
   the workbench does, behaviour 10e — hand test AK-11 on a US layout, where ⇧⌘8 did nothing); 2026-11-16 (v9: hints that name the key of a keymap action take it from the keymap in use, behaviour 14); 2026-11-16 (v8: the dialogs that handle their own keys write them
   for the platform and take Ctrl where macOS takes ⌘, behaviour 13); 2026-11-16 (v7: a key named in a button, a hint or a status line is
   written in the system's notation, behaviour 12 — PR #866 Linux window self-test); 2026-11-14 (v6.3: the Run tool window is a part of the window with an action of its own, Send EOF on ⌘D and Ctrl+D, SPEC-0087 v10 behaviour 18; the chords of the four list actions are the focused list's own keys, SPEC-0275 v19 behaviours 47 and 48 — both in behaviour 11. v6.2: the Find tool window's ⌃-letter chords of behaviour 11 also hold ⌃R, ⌃W, ⌃I, ⌃D and ⌃O, SPEC-0293 v9 behaviours 22–26. v6.1: ⌃K in a text input cuts to the end of the
@@ -26,7 +29,9 @@
   the macOS text system), DOC (Apple, Cocoa text system: the default key bindings of text fields),
   SPEC-0063 v10 behaviour 22, GEN; v11: OSS (`gpui` 0.3.0, `gpui_platform_windows/src/events.rs`
   `process_key`: the character of a key press, and that it differs from the key's own), DOC (Microsoft,
-  keyboard input: AltGr is reported as Ctrl and Alt), GEN
+  keyboard input: AltGr is reported as Ctrl and Alt), GEN; v12: OSS (`JetBrains/intellij-community` at
+  `d4018fb`, `plugins/git4idea/backend/resources/intellij.vcs.git.backend.xml`: the shortcut declared
+  with the action `Git.Branches`), GEN
 - **Feature matrix rows:** F-017, F-018
 
 ## Purpose
@@ -245,6 +250,49 @@ memory, and answer "which keys run this action" and "what does this key do".
     - This is one rule at the place where a key press enters the window, not one per field.
     - Linux reports AltGr without Ctrl and Alt, macOS reports ⌥ and ⌃ as held; both are unchanged.
     [OSS, DOC, GEN]
+16. **Keys to keep (v12).** `crates/ui/keymaps/keys-to-keep.tsv` lists the 105 everyday actions whose keys
+    a person coming from the reference has in the hands, with their keys in the default keymap, and
+    `Git.Branches` (behaviour 17). For every row, in both bundled keymaps:
+    a. The action has at least the listed keys; it may have more. In the macOS keymap the keys are those
+       of the upstream macOS keymap (behaviours 3 and 3a); for the actions the keymap files do not hold
+       they are the ones in the deviation table below (⌘K, ⌘T, ⇧⌘K, ⌃⇧`).
+    b. The program carries the action out.
+    c. No other action takes one of these keys, alone or as the first of two strokes, unless the upstream
+       keymap itself binds both there or the pair is named as shared: `FerrisIDEA.AiStop` with Stop,
+       `FerrisIDEA.AiNextNeedsYou` and `FerrisIDEA.AiPreviousNeedsYou` with the next and previous
+       error, `MaximizeEditorInSplit` with `MaximizeToolWindow`, and on macOS `ReopenClosedTab` with
+       `GotoTest`. The focused part or the named specification decides which one runs.
+
+    How the list may change: a row or a key may be added. Removing or changing one, or naming a new
+    shared pair, takes a decision of the project owner, named in the version line of this specification.
+    The user's own keymap is not bound by the list: every key of it can be changed in the settings. [GEN]
+17. **Branches by key (v12).** `Git.Branches` opens the branch popup (SPEC-0068) with Ctrl+Shift+`, on macOS
+    ⌃⇧`. The reference declares Ctrl+Shift+` with the action; on macOS it takes the converted key away
+    again, since ⇧⌘` is the previous window there. The key is the one left of 1. On a US keyboard it
+    arrives as `~` with Ctrl (behaviour 10d). On a layout that moves `` ` `` elsewhere (German) both the
+    key macOS moves it to (⌃⇧<, arriving as `>`) and the key left of 1, which types `°` with Shift, stand
+    for it, as ⌃< and ⌃^ do for ⌃` (IMP-0283). [OSS, GEN]
+18. **Three windows by key (v13).** Alt+Shift+1, 2 and 3 (macOS ⌥⌘1, 2 and 3) are the keys of the
+    Notifications, AI Chat and Database tool windows. They do what Alt with a digit does (SPEC-0167
+    behaviour 2): open the window and focus it, focus a shown one, hide it when it has the focus. The
+    reference binds none of these keys, and none of the three windows has one in its keymap files. They
+    can be changed in the settings; Alt+Shift+0 and Alt+Shift+F10 stay as they are.
+    - The digit key counts, not the character it types with Shift (behaviour 10a: `!`, `@`, `#` on a US
+      keyboard).
+    - **Keyboards the toolkit does not describe** (Linux, Windows): when the keymap binds nothing for
+      the keystrokes of behaviour 10, a character that some layouts type with Shift on the keys 2 and 3
+      stands for that digit with Shift: `"` for 2; `§`, `£` and `·` for 3 (German, British, Italian,
+      Spanish, Nordic). This holds for every chord with Ctrl or Alt, so Ctrl+Shift+3 works there as well.
+      A keystroke the keymap binds keeps its action: Ctrl+`"`, a German Ctrl+Shift+2, stays Maximize Tool
+      Window. The price: on a US
+      keyboard Alt+Shift+' opens AI Chat too, since its event is the same.
+    [GEN]
+19. **Next and previous area (v14).** Ctrl+Alt+Page Down and Ctrl+Alt+Page Up, on macOS ⌥F6 and ⌥⇧F6, are
+    the keys of `FerrisIDEA.NextArea` and `FerrisIDEA.PreviousArea` (SPEC-0275 behaviour 28d). Both
+    upstream keymaps leave them free; F6 stays Move and Shift+F6 Rename. [GEN]
+20. **The button of the answer (v15).** Alt+A, on macOS ⌥⌘A, is the key of `FerrisIDEA.PressAnswer` (SPEC-0061
+    behaviour 74). Both upstream keymaps leave it free. In the terminal Alt+A stays the shell's
+    (SPEC-0062 behaviour 8). [GEN]
 
 ## Acceptance criteria
 - **AK-1** Keystroke parsing incl. `ctrl`/`control`, lower-case key names, `pressed`, invalid input.
@@ -331,6 +379,24 @@ memory, and answer "which keys run this action" and "what does this key do".
 - **AK-19 (v11, behaviour 15)** On Windows with a German layout and real keys: AltGr++ and AltGr+M type
   `~` and `µ` in the editor, AltGr characters reach the Welcome window's search, and the left
   Ctrl+Alt+M opens Extract Method. (Check on Windows.)
+- **AK-20 (v12, behaviour 16)** Every row of the list has its keys in both bundled keymaps, is carried out by the
+  program, and shares its keys only with the pairs named in behaviour 16c; a shared pair that no longer
+  exists fails too.
+- **AK-21 (v12, behaviour 17)** From the events of a US and of a German layout ⌃⇧` resolves to
+  `Git.Branches` in both bundled keymaps, and ⌃` stays Quick Switch Scheme; a key set by the user
+  replaces it. In a window of the test harness ⌃ with `~` opens the branch popup.
+- **AK-22 (v13, behaviour 18)** From the events of a US keyboard and of a German one under macOS,
+  Windows and Linux the three keys reach their windows in the bundled keymaps, and a bound key keeps
+  its action (`keymap::tests::three_windows_open_by_their_digit_keys`). In a window of the test harness
+  each key opens its window with the focus in it, focuses it again from the code, hides it, and the caret
+  stays; the buttons of the side bar do the same (`crates/workbench/tests/it/window_keys.rs`).
+- **AK-23 (v13)** With real keyboards on GNOME, KDE and Windows, US and German, with two input languages
+  set up: the three keys, and which system takes one of them. (Hand test, open.)
+- **AK-24 (v14, behaviour 19)** Both bundled keymaps bind the keys to these actions alone
+  (`keymap::tests::the_areas_have_keys_of_their_own`). On GNOME, KDE and Windows with a real keyboard:
+  no system takes them. (Hand test, open.)
+- **AK-25 (v15, behaviour 20)** Both bundled keymaps bind the key to this action alone
+  (`keymap::tests::the_answer_has_a_key_of_its_own`); from a terminal Alt+A reaches the shell.
 
 ## Out of scope
 The other upstream keymaps (Emacs, Sublime Text, GNOME/KDE, XWin, macOS system shortcuts) — later, same
@@ -339,8 +405,9 @@ stands for (behaviour 10) and the order in a text input (behaviour 11). The edit
 macOS text system the keymap does not bind (⌃Y yank, and ⌃D, ⌃H, ⌃O, ⌃T, ⌃V with their text-system
 meaning) and a kill buffer besides the clipboard (⌃K itself is carried out since v6.1). Shift with a digit on a layout the toolkit does not describe: on Linux and
 Windows the toolkit gives no stand-ins, so there a character is read as a US keyboard types it (a
-German ⌃⇧2 arrives as `"` and is not the digit's chord); it needs the key code, which the toolkit's
-key event does not carry.
+German ⌃⇧6 arrives as `&` and is taken for ⌃⇧7, a French Alt+Shift+1 arrives as Alt+1, and the key
+left of 1 is not Ctrl+Shift+`) but for the characters of behaviour 18; it needs the key code, which the
+toolkit's key event does not carry.
 
 ## Known deviations from the reference
 The bindings are the upstream files. Action ids only take effect where Ferris IDEA implements the action;
@@ -352,6 +419,9 @@ The bindings are the upstream files. Action ids only take effect where Ferris ID
 | `CheckinProject` | ⌘K | (a) key of the reference's version control plugin | SPEC-0063 |
 | `Vcs.UpdateProject` | ⌘T | (a) | SPEC-0109 |
 | `Vcs.Push` | ⇧⌘K | (a) | SPEC-0109 |
+| `Git.Branches` | ⌃⇧` | (d) the reference declares Ctrl+Shift+` with the action and no key on macOS | behaviour 17 |
+| `ActivateNotificationsToolWindow`, `FerrisIDEA.AiChat`, `ActivateDatabaseToolWindow` | ⌥⌘1, ⌥⌘2, ⌥⌘3 | (b) no key upstream | behaviour 18 |
+| `FerrisIDEA.NextArea`, `FerrisIDEA.PreviousArea` | ⌥F6 and ⌥⇧F6 | (b) Ferris IDEA's own actions | behaviour 19 |
 | `ExternalSystem.ProjectRefreshAction` | ⇧⌘I | (a) key of the reference's Maven and Gradle plugins | SPEC-0100 |
 | `ReformatWithPrettierAction` | ⌥⇧⌘P | (a) key of the reference's Prettier plugin | SPEC-0123 |
 | `NextInlineCompletionSuggestionAction`, `PrevInlineCompletionSuggestionAction` | ⌥] and ⌥[ | (a) declared with the actions | SPEC-0162 |

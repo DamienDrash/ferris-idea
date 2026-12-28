@@ -4864,6 +4864,37 @@ async fn language_servers_tool() {
     assert_eq!(sql["selected"], json!(null));
 }
 
+/// SPEC-0044 v6 AK-9: the deleted files of a folder over MCP.
+#[tokio::test]
+async fn local_history_lists_and_restores_deleted_files() {
+    let (mut client, root) = connect().await;
+    let file = root.join("shop/card.txt");
+    std::fs::create_dir_all(root.join("shop")).unwrap();
+    std::fs::write(&file, b"card\r\n").unwrap();
+    let kept = client
+        .call("restore_local_revision", json!({"path": "shop/card.txt"}))
+        .await;
+    assert!(is_error(&kept), "{kept}");
+    let args = json!({"path": "shop", "dry_run": false});
+    client.call("delete_file", args).await;
+    assert!(!root.join("shop").exists());
+    for folder in ["shop", ""] {
+        let list = json_text(&client.call("local_history", json!({"path": folder})).await);
+        assert_eq!(list["deleted"][0]["path"], "shop/card.txt", "{list}");
+        assert_eq!(list["more"], false);
+    }
+    let args = json!({"path": "shop/card.txt"});
+    let preview = json_text(&client.call("restore_local_revision", args).await);
+    assert_eq!(preview["restored"], false);
+    assert_eq!(preview["content"], "card\r\n");
+    assert!(!file.exists(), "a dry run writes nothing");
+    let args = json!({"path": "shop/card.txt", "dry_run": false});
+    let done = json_text(&client.call("restore_local_revision", args).await);
+    assert_eq!(done["restored"], true);
+    assert_eq!(std::fs::read(&file).unwrap(), b"card\r\n");
+    let _ = std::fs::remove_dir_all(root);
+}
+
 #[tokio::test]
 async fn local_history_tools() {
     let (mut client, root) = connect().await;
@@ -13935,9 +13966,10 @@ async fn tool_windows_layout() {
         }
     };
     near(&frame["status"], &[0.0, 768.0, 1200.0, 32.0]);
-    near(&frame["stripes"][0], &[0.0, 40.0, 37.0, 728.0]);
-    near(&frame["sides"][0], &[40.5, 43.0, 391.0, 725.0]);
-    near(&frame["editor"], &[436.5, 43.0, 723.0, 725.0]);
+    // 52 wide: names stand under the icons (SPEC-0061 v28 behaviour 75).
+    near(&frame["stripes"][0], &[0.0, 40.0, 52.0, 728.0]);
+    near(&frame["sides"][0], &[55.5, 43.0, 391.0, 725.0]);
+    near(&frame["editor"], &[451.5, 43.0, 693.0, 725.0]);
     // SPEC-0061 v5 AK-14, v6: the header per window (Problems too), the headers in the frame,
     // the main toolbar.
     let own_header = [
@@ -14010,9 +14042,9 @@ async fn tool_windows_layout() {
     // SPEC-0061 v10: Debug replaces Run in Bottom Left.
     assert_eq!(ids, ["project", "debug"]);
     assert_eq!(headed["frame"]["replaced"], json!(["run"]));
-    near(&headers[0]["rect"], &[40.5, 43.0, 391.0, 41.0]);
-    near(&headers[0]["hide"], &[397.5, 50.5, 26.0, 26.0]);
-    near(&headers[0]["options"], &[371.5, 50.5, 26.0, 26.0]);
+    near(&headers[0]["rect"], &[55.5, 43.0, 391.0, 41.0]);
+    near(&headers[0]["hide"], &[412.5, 50.5, 26.0, 26.0]);
+    near(&headers[0]["options"], &[386.5, 50.5, 26.0, 26.0]);
     for (h, island) in headers[1..]
         .iter()
         .zip(headed["frame"]["bottom"].as_array().unwrap())
@@ -28133,4 +28165,35 @@ async fn ai_assistant_reports_setup_state() {
         json!({"on": true, "request_style": "fim"}),
         "{answer}"
     );
+}
+
+/// SPEC-0138 AK-19 (v10, behaviour 14g): an endpoint over plain http on another computer is named
+/// as refused and the chat is not ready; its text stays in the settings file.
+#[tokio::test]
+async fn ai_assistant_names_a_refused_endpoint() {
+    let (mut client, root) = connect_exact(&[], |s, _| s).await;
+    let settings = root.join(".test-settings.toml");
+    for (chat, completion, refused) in [
+        ("http://192.0.2.7:11434/v1", "https://192.0.2.7/v1", true),
+        ("http://127.0.0.1:9/v1", "http://192.0.2.7:11434/v1", false),
+    ] {
+        let text = format!(
+            "[ai]\nenabled = true\nendpoint = \"{chat}\"\nmodel = \"m\"\ncompletion_endpoint = \"{completion}\"\n"
+        );
+        std::fs::write(&settings, &text).unwrap();
+        let answer = json_text(&client.call("ai_assistant", json!({})).await);
+        assert_eq!(answer["ready"], json!(!refused), "{answer}");
+        let (named, other) = if refused {
+            ("endpoint_refused", "completion_endpoint_refused")
+        } else {
+            ("completion_endpoint_refused", "endpoint_refused")
+        };
+        let why = answer[named].as_str().unwrap_or_default();
+        assert!(
+            why.starts_with("http://192.0.2.7:11434 is not used"),
+            "{answer}"
+        );
+        assert!(answer[other].is_null(), "{answer}");
+        assert_eq!(std::fs::read_to_string(&settings).unwrap(), text);
+    }
 }

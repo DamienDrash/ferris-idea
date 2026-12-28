@@ -1,6 +1,8 @@
 # SPEC-0062: Terminal tool window
 
-- **Version:** 4 · **Date:** 2026-12-26 (v4: on Linux and Windows the keys of tool windows and
+- **Version:** 6 · **Date:** 2026-12-26 (v6: the keys of the next and the previous area leave the
+  terminal, behaviour 8, AK-13); 2026-12-26 (v5: Alt+Shift with the digit of a tool window is the IDE's,
+  behaviour 8, AK-12); 2026-12-26 (v4: on Linux and Windows the keys of tool windows and
   searches are the IDE's, behaviour 8, AK-10, AK-11); 2026-11-13 (v2: several terminal tabs; v3: keys with modifiers as the
   terminfo entry names them, pasted text without control characters)
 - **Sources:** GEN (integrated terminals of IDEs; F-076), STD (xterm key sequences, DECCKM, bracketed paste
@@ -59,18 +61,22 @@ screen model.
 8. **Keys of the IDE (v4), Linux and Windows:** the terminal leaves a key to the IDE when the keymap
    in use binds it to an action that opens or leaves a tool window or a search, and no shell needs
    the key. [GEN]
-   - The actions: showing any tool window (Alt+0 to Alt+9, Alt+F12), Search Everywhere (Double
+   - The actions: showing any tool window (Alt+0 to Alt+9, Alt+F12, v5: Alt+Shift+1, 2
+     and 3), Search Everywhere (Double
      Shift), Find Action (Ctrl+Shift+A), Go to Class, File (Ctrl+Shift+N) and Symbol, Text Search,
      Find and Replace in Files (Ctrl+Shift+F, Ctrl+Shift+R), Recent Files and Locations, the
-     Switcher (Ctrl+Tab), Jump to Last Tool Window, Hide Active Tool Window (Shift+Escape) and Hide
-     All Tool Windows. The keys in parentheses are the bundled ones; a changed shortcut is followed.
+     Switcher (Ctrl+Tab), Jump to Last Tool Window, Hide Active Tool Window (Shift+Escape), Hide
+     All Tool Windows, and the next and previous area (v6: Ctrl+Alt+Page Down and Page Up). The keys in parentheses are the bundled ones; a changed shortcut is followed.
    - Always the shell's, whatever the keymap binds: typed characters; Ctrl with a character; Alt
-     with a character other than a digit; Ctrl+Alt with a character (AltGr); F1–F12 alone or with
+     with a character other than a digit (v5: a character that stands for a digit with Shift counts
+     as that digit, SPEC-0028 behaviours 10a and 18, so Alt+! goes to the IDE only while a tool
+     window has Alt+Shift+1); Ctrl+Alt with a character (AltGr); F1–F12 alone or with
      Shift; Escape and Tab without the modifiers above; Enter, Backspace, Insert, Delete, the arrows,
-     Home, End and Page Up/Down. So Ctrl+N, Ctrl+E and F12 stay the shell's although the bundled
+     Home, End and Page Up/Down (v6: not Page Up/Down with Ctrl and Alt). So Ctrl+N, Ctrl+E and F12 stay the shell's although the bundled
      keymap has Go to Class, Recent Files and Jump to Last Tool Window there.
    - Every other shortcut goes to the shell, as before. Readline's digit argument (Alt+digit) is
-     the price; Escape followed by the digit still gives it.
+     the price, and in v5 Alt with `!`, `@` and `#` (Readline completes and comments with
+     them); Escape followed by the character still gives it.
    - macOS is unchanged: ⌘ shortcuts are the IDE's (behaviour 3), all other keys the shell's.
    - There is no setting for this rule.
 
@@ -100,6 +106,13 @@ screen model.
   comes back, Alt+1 goes to the tree, Ctrl+Shift+A, Ctrl+Shift+N and Double Shift open the search and
   Escape returns to the terminal, Ctrl+Shift+F opens Find in Files; Ctrl+C, Ctrl+R, Alt+B, Escape,
   Ctrl+N and F12 reach the program in the shell.
+- **AK-12 (v5, behaviour 8)** Alt+Shift+1, 2 and 3 are the IDE's from the events of a US and of a
+  German keyboard, Alt with another character stays the shell's, also Alt+Shift+0
+  (`terminal_ide_keys::tests`); from a real shell in a window of the test harness each opens its
+  window and focuses it (`crates/workbench/tests/terminal_ide_keys.rs`).
+- **AK-13 (v6, behaviour 8)** Ctrl+Alt+Page Down and Page Up are the IDE's, Page Up/Down with any other
+  modifiers the shell's (`terminal_ide_keys::tests`); from a real shell the key leaves for the next area
+  (`crates/workbench/tests/terminal_ide_keys.rs`).
 
 ## Out of scope
 Renaming tabs, splitting a tab, scrollback with the wheel, selection and copying with the mouse, links, shell

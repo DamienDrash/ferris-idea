@@ -35,9 +35,20 @@ const PIECE: usize = 128 << 10;
 /// The largest edits in one message; larger ones go as the whole text.
 const EDITS: usize = 512 << 10;
 
-/// The methods whose answer depends on the text of open documents.
+/// The methods whose answer depends on the text of open documents, or on whether it is saved.
 pub(crate) fn reads_documents(method: &str) -> bool {
-    method.starts_with("lsp.") || method.starts_with("search.") || starts_program(method)
+    method.starts_with("lsp.")
+        || method.starts_with("search.")
+        || matches!(
+            method,
+            "git.checkout"
+                | "git.merge"
+                | "git.rebase_onto"
+                | "git.commit_action"
+                | "git.pull"
+                | "git.reset_upstream"
+        )
+        || starts_program(method)
 }
 
 /// The methods that start programs, which read files: what is typed is saved before, as far as the

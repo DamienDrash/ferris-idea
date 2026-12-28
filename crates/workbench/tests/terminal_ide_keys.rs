@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use ferris_idea_ui::keymap::{Keymap, KeymapFile};
 use ferris_idea_ui::tool_windows::ToolWindow;
 use ferris_idea_workbench::appearance::CurrentIdeSettings;
+use ferris_idea_workbench::status_note_model::StatusAnswer;
 use ferris_idea_workbench::{WorkbenchView, keymaps};
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px};
 
@@ -24,6 +25,11 @@ fn use_default_keymap(root: &std::path::Path, cx: &mut TestAppContext) {
         "GotoFile",
         "FindInPath",
         "Switcher",
+        "ActivateNotificationsToolWindow",
+        "FerrisIDEA.AiChat",
+        "ActivateDatabaseToolWindow",
+        "FerrisIDEA.NextArea",
+        "FerrisIDEA.PressAnswer",
     ] {
         let keys = Keymap::bundled_default().shortcuts(action).to_vec();
         assert!(!keys.is_empty(), "{action}");
@@ -102,6 +108,27 @@ fn from_the_terminal_and_back_by_keyboard(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("alt-f12");
     assert!(in_terminal(&bench, cx));
 
+    // Notifications, AI Chat and Database, as Shift with 1, 2 and 3 arrives (AK-12).
+    for (key, w) in [
+        ("alt-!", ToolWindow::Notifications),
+        ("alt-@", ToolWindow::AiChat),
+        ("alt-#", ToolWindow::Database),
+    ] {
+        cx.simulate_keystrokes(key);
+        assert!(
+            bench.update_in(cx, |b, window, cx| b.tool_window_focused(w, window, cx)),
+            "{key}"
+        );
+        cx.simulate_keystrokes("alt-f12");
+        assert!(in_terminal(&bench, cx), "back after {key}");
+    }
+
+    // The next area after the last tool window is the editor (SPEC-0062 v6 AK-13).
+    cx.simulate_keystrokes("ctrl-alt-pagedown");
+    assert!(!in_terminal(&bench, cx), "Ctrl+Alt+Page Down leaves");
+    cx.simulate_keystrokes("alt-f12");
+    assert!(in_terminal(&bench, cx), "back after Ctrl+Alt+Page Down");
+
     // The searches; Escape gives the terminal the keyboard back.
     for keys in ["ctrl-shift-a", "ctrl-shift-n"] {
         cx.simulate_keystrokes(keys);
@@ -136,9 +163,16 @@ fn from_the_terminal_and_back_by_keyboard(cx: &mut TestAppContext) {
     });
     let text = |cx: &mut VisualTestContext| terminal.read_with(cx, |t, _| t.text());
     until(cx, "cat runs", |cx| text(cx).contains("ready"));
-    cx.simulate_keystrokes("ctrl-c ctrl-r alt-b escape ctrl-n f12 ctrl-j");
+    // Alt+A is the shell's also while an answer has a button (SPEC-0061 v27 behaviour 74).
+    let answer = StatusAnswer::failure("Not started").with_button("Show", "FerrisIDEA.FocusLine");
+    bench.update(cx, |b, cx| b.set_answer(answer.clone(), cx));
+    cx.simulate_keystrokes("ctrl-c ctrl-r alt-b alt-a escape ctrl-n f12 ctrl-j");
     until(cx, "the keys arrive", |cx| text(cx).contains("[24~"));
     let got = text(cx);
-    assert!(got.contains("^C^R^[b^[^N^[[24~"), "{got}");
+    assert!(got.contains("^C^R^[b^[a^[^N^[[24~"), "{got}");
+    assert_eq!(bench.read_with(cx, |b, _| b.status_answer()), Some(answer));
+    // Outside it presses the button.
+    cx.simulate_keystrokes("alt-f12 alt-a");
+    assert_eq!(bench.read_with(cx, |b, _| b.status_answer()), None);
     let _ = std::fs::remove_dir_all(&root);
 }

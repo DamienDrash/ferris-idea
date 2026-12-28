@@ -4,6 +4,7 @@
 //! project's window. Exit status: 0 success, 1 a failed assertion or action, 2 a usage error,
 //! 3 no window or the driver is unavailable.
 
+use ferris_idea_core::terminal_text::{eprint_text, print_json, print_text};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -52,7 +53,9 @@ impl Failure {
             Failure::Unavailable(t) => (3, t),
         };
         if json {
-            println!("{}", json!({"ok": false, "error": text}));
+            print_json(&json!({"ok": false, "error": text}).to_string());
+        } else if text == USAGE {
+            eprint_text(&format!("error: {USAGE}\n"));
         } else {
             eprintln!("error: {text}");
         }
@@ -98,7 +101,7 @@ pub fn drive_cli(args: &[String]) -> ExitCode {
             },
             "--json" => options.json = true,
             "-h" | "--help" => {
-                println!("{USAGE}");
+                print_text(&format!("{USAGE}\n"));
                 return ExitCode::SUCCESS;
             }
             _ => rest.push(a.clone()),
@@ -481,7 +484,7 @@ pub(crate) fn as_json(result: &Value) -> String {
 
 fn print(json_out: bool, verb: &str, result: &Value) {
     if json_out {
-        println!("{}", as_json(result));
+        print_json(&as_json(result));
         return;
     }
     let element = |e: &Value| -> String {
@@ -500,11 +503,8 @@ fn print(json_out: bool, verb: &str, result: &Value) {
     };
     match verb {
         "snapshot" => match result["outline"].as_str() {
-            Some(o) => print!("{o}"),
-            None => println!(
-                "{}",
-                serde_json::to_string_pretty(result).unwrap_or_default()
-            ),
+            Some(o) => print_text(o),
+            None => print_json(&as_json(result)),
         },
         "find" => {
             for m in result["matches"].as_array().into_iter().flatten() {
@@ -809,7 +809,7 @@ fn run_script(options: &Options, path: &Path) -> Result<(), Failure> {
         }
     }
     if options.json {
-        println!("{}", json!({"ok": true, "steps": steps.len()}));
+        print_json(&json!({"ok": true, "steps": steps.len()}).to_string());
     }
     Ok(())
 }

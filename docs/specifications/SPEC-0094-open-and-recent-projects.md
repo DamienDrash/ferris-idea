@@ -1,6 +1,8 @@
 # SPEC-0094: Open project and recent projects
 
-- **Version:** 11 · **Date:** 2026-12-26 (v11: the Welcome window opens before the last project window
+- **Version:** 12 · **Date:** 2026-12-28 (v12: an unsaved file outside the project folder is asked about when
+  its project closes, and each file is named once; until v11 Close Project closed the window and dropped
+  the text of such a file, behaviour 7, AK-24 — Linux hand test of 2026-12-28); 2026-12-26 (v11: the Welcome window opens before the last project window
   goes, by every way of closing it; until v10 this ended the program on Linux and Windows, and the
   close button showed no Welcome window on macOS either, behaviour 9, AK-23); 2026-11-18 (v10: the Welcome window of SPEC-0355 replaces the folder chooser at a start without a project and after the last window, behaviour 9; the list keeps folders that no longer exist until the user removes them, behaviour 3; AK-8, AK-21 — gap W0 of F-001, the project owner's decision of 2026-11-18; the forms' fields keep long paths inside, an error goes when a field is edited, New Project has its own hint and its new folder is trusted, behaviours 13a and 14, AK-22 — window check A16, CL1, NP1, NP2); 2026-11-17 (v9: `recent_projects` needs the agent right
   `recent-projects`, behaviour 23, AK-20 — security review: an agent of one project read the
@@ -62,6 +64,9 @@ Switch between projects and open a new one without the command line.
    not named. Closing stops the run configurations, tests and debug sessions of the windows that
    close; a database statement that still runs is left to finish and its result is dropped. Files
    not saved are dropped with their window: nothing of them stays behind to be asked about at quit.
+   (v12) The unsaved files of a project that closes are those in its folder and those its window's
+   editors hold, wherever they lie: a file outside the folder, a scratch file. Each is named once,
+   relative to its project, or by its whole path when it lies in none.
    [GEN, security first]
 8. **Order and recent list (v3):** the other windows close first, the current one last, as in the
    open platform. Each closed project moves to the front of the recent list (behaviour 3), so the
@@ -327,6 +332,10 @@ Switch between projects and open a new one without the command line.
   `missing_folders_stay_until_removed`: remembering keeps a missing folder in the file,
   `load_recent_projects` leaves it out, `load_recent_entries` lists it with `exists` false, and
   `forget_project` removes it. The Welcome window after the last window: SPEC-0355 AK-3.
+- **AK-24 (v12, behaviour 7)** Window tests `close_save_all` (macOS), for the close button, Close
+  Project and quitting: with a file outside the project folder as the only unsaved one the question
+  comes and names it, and Save All writes it; with a file of the project unsaved too, each of the two
+  is named once.
 - **AK-23 (v11, behaviour 9)** Window tests: with one project open, Close Project, the close button and
   *Don't Open* each leave the Welcome window, and at no moment is the program without a window
   (`crates/workbench/tests/it/welcome_window.rs`, `crates/workbench/tests/local_window_safe_mode.rs`).

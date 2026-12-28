@@ -3909,10 +3909,38 @@ impl IdeServer {
         Ok(())
     }
 
-    /// Refuses while any open file under `folder` has unsaved changes: for changes of the working
-    /// tree as a whole (`SPEC-0220` v2 behaviour 9).
-    fn refuse_unsaved_under(&self, folder: &Path) -> Result<(), McpError> {
-        self.refuse_unsaved([folder])
+    /// Refuses while any open file of the repository of `root` has unsaved changes, naming each: for
+    /// changes of the working tree as a whole (`SPEC-0220` v8 behaviour 9).
+    fn refuse_unsaved_under(&self, root: &Path) -> Result<(), McpError> {
+        let repo = ferris_idea_vcs::Repo::discover(root).ok();
+        let work = repo.as_ref().and_then(|r| r.workdir()).unwrap_or(root);
+        let key = ferris_idea_editor::documents::DocumentRegistry::key(work);
+        let own = ferris_idea_editor::documents::DocumentRegistry::key(root);
+        let open = self.documents.list().into_iter().filter(|d| d.modified);
+        let mut files: Vec<String> = open
+            .filter(|d| d.path.starts_with(&key))
+            .map(|d| match d.path.starts_with(&own) {
+                true => self.shown_path(&d.path),
+                // A file of the repository outside the workspace: without its folder.
+                false => {
+                    let name = d.path.file_name().unwrap_or_default();
+                    format!("…/{}", name.to_string_lossy())
+                }
+            })
+            .collect();
+        files.sort();
+        let (have, them) = match files.len() {
+            0 => return Ok(()),
+            1 => ("has", "it"),
+            _ => ("have", "them"),
+        };
+        Err(McpError::invalid_params(
+            format!(
+                "{} {have} unsaved changes in an editor: save {them} first; nothing was changed",
+                files.join(", ")
+            ),
+            None,
+        ))
     }
 
     /// "Ignore '…'" or "Disable rule '…'" of a grammar finding in `file`, chosen by its title in
@@ -4911,6 +4939,12 @@ impl IdeServer {
         }
     }
 
+    /// The `run` right in a trusted project, for what starts a program (SPEC-0278 v11 behaviour 5d).
+    async fn require_run_in_trusted(&self) -> Result<(), McpError> {
+        self.require(ferris_idea_core::Grant::Run).await?;
+        self.require_trusted()
+    }
+
     /// The trust file this server changes.
     fn trust_file(&self) -> Result<PathBuf, McpError> {
         self.trust_settings()
@@ -5816,6 +5850,7 @@ fn tool_window_frame(
     layout: &ferris_idea_ui::tool_windows::Layout,
     requested: &[ferris_idea_ui::tool_windows::ToolWindow],
     split_shown: &[ferris_idea_ui::tool_windows::ToolWindow],
+    names: bool,
     width: f32,
     height: f32,
 ) -> serde_json::Value {
@@ -5885,7 +5920,7 @@ fn tool_window_frame(
         gap,
         edge: m.island.edge,
         top: m.island.top,
-        stripe: layout.stripes.then(|| m.stripe.width()),
+        stripe: layout.stripes.then(|| m.stripe.bar_width(names)),
         left,
         right,
         bottom: bottom_left.len() + bottom_right.len(),

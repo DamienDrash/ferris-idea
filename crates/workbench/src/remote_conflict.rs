@@ -119,9 +119,11 @@ pub fn question(
         message: format!("{name} changed on the host since you opened it"),
         detail: detail.join("\n"),
         buttons,
-        // Return merges (or compares); Escape cancels; Overwrite is never a key's answer.
+        // Return merges (or compares); Escape cancels; Overwrite is a key's answer
+        // only once Tab or an arrow chose it.
         default: 0,
         cancel: Some(answers.len() - 1),
+        keys: Default::default(),
     };
     (q, answers)
 }

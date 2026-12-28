@@ -2,6 +2,7 @@
 //! machine running `ferris-idea serve --pair`, list and forget hosts, add a path, call one method, and
 //! show this device's public key for a relay's allow list (`SPEC-0324` v7 behaviour 7i).
 
+use ferris_idea_core::terminal_text::print_json;
 use std::io::{BufRead, IsTerminal, Write};
 use std::process::ExitCode;
 
@@ -110,23 +111,20 @@ fn pair_link(link: &str) -> Result<(), String> {
 
 fn hosts() -> Result<(), String> {
     let list = paired::paired_hosts().map_err(|e| e.to_string())?;
-    println!("{}", json!({ "hosts": list }));
+    print_json(&json!({ "hosts": list }).to_string());
     Ok(())
 }
 
 fn key() -> Result<(), String> {
     let (public_key, fingerprint) = paired::device_key().map_err(|e| e.to_string())?;
-    println!(
-        "{}",
-        json!({ "public_key": public_key, "fingerprint": fingerprint })
-    );
+    print_json(&json!({ "public_key": public_key, "fingerprint": fingerprint }).to_string());
     Ok(())
 }
 
 fn forget(address_text: &str) -> Result<(), String> {
     let address = address(address_text)?;
     let removed = paired::forget_paired(&address).map_err(|e| e.to_string())?;
-    println!("{}", json!({ "removed": removed }));
+    print_json(&json!({ "removed": removed }).to_string());
     Ok(())
 }
 
@@ -136,7 +134,7 @@ fn add_path(address_text: &str, path: &str) -> Result<(), String> {
     if !paired::add_path(&address, &path).map_err(|e| e.to_string())? {
         return Err(format!("{address} is not paired"));
     }
-    println!("{}", json!({ "added": path }));
+    print_json(&json!({ "added": path }).to_string());
     Ok(())
 }
 
@@ -149,7 +147,7 @@ fn call(address_text: &str, folder: &str, method: &str, params: &str) -> Result<
         .call(method, params)
         .map_err(|e| format!("{}: {}", e.code.as_str(), e.message));
     let _ = project.close(ferris_idea_remote::Unsaved::Discard);
-    println!("{}", result?);
+    print_json(&result?.to_string());
     Ok(())
 }
 

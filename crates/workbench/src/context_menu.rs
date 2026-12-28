@@ -160,7 +160,7 @@ pub const OPEN_IN_TERMINAL: &str = "Terminal.OpenInTerminal";
 pub const RENAME_FILE: &str = "RenameElement";
 /// Delete the selected file or folder (asks first).
 pub const DELETE_FILE: &str = "$Delete";
-/// Local history of the selected file.
+/// Local history of the selected file, or the deleted files of the selected folder.
 pub const SHOW_HISTORY: &str = "LocalHistory.ShowHistory";
 /// Cut the selected file or folder (moved on Paste).
 pub const CUT_FILE: &str = "$Cut";
@@ -326,7 +326,7 @@ pub fn project_tree_menu(t: TreeTarget) -> Vec<MenuEntry> {
         MenuEntry::Separator,
         sub(
             "Local History",
-            vec![item("Show History", SHOW_HISTORY, !t.dir)],
+            vec![item("Show History", SHOW_HISTORY, true)],
         ),
         sub("Git", git_entries(t.repository, (!t.dir).then_some(false))),
     ]
@@ -1478,7 +1478,7 @@ mod tests {
         });
         assert!(!find(&root, "Rename…").unwrap().enabled, "root");
         assert!(!find(&root, "Delete…").unwrap().enabled, "root");
-        assert!(!find(&root, "Local History › Show History").unwrap().enabled);
+        assert!(find(&root, "Local History › Show History").unwrap().enabled);
         assert!(
             !find(&root, "Git › Commit…").unwrap().enabled,
             "no repository"

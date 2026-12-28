@@ -47,6 +47,7 @@ mod room_comment;
 mod room_history;
 mod room_runs;
 mod safe_mode_git;
+mod safe_mode_programs;
 // Its stand-ins for the servers are shell scripts, which Windows never starts as programs.
 #[cfg(unix)]
 mod safe_mode_servers;

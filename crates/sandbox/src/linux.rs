@@ -6,10 +6,12 @@
 //! falls back to less.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use landlock::{
-    ABI, Access, AccessFs, AccessNet, CompatLevel, Compatible, PathBeneath, PathFd, Ruleset,
-    RulesetAttr, RulesetCreatedAttr, RulesetStatus, Scope, path_beneath_rules,
+    ABI, Access, AccessFs, AccessNet, CompatLevel, Compatible, NetPort, PathBeneath, PathFd,
+    Ruleset, RulesetAttr, RulesetCreatedAttr, RulesetStatus, Scope, path_beneath_rules,
 };
 use nix::libc;
 use nix::mount::{MntFlags, MsFlags, mount, umount2};
@@ -17,8 +19,10 @@ use nix::sched::{CloneFlags, unshare};
 use nix::sys::statvfs::{FsFlags, statvfs};
 use nix::unistd::{getgid, getuid};
 
-use crate::layers::Offered;
+use crate::LAUNCHER;
+use crate::layers::{NoUserNamespaces, Offered, Place, Refusal};
 use crate::policy::ValidPolicy;
+use crate::proxy::{FORWARDER_PORT, MAX_TUNNELS, tunnel};
 
 /// The system locations every sandboxed process may read and execute below on Linux
 /// (behaviour 5); missing ones are skipped.
@@ -87,6 +91,30 @@ pub fn offered_by_trying(launcher: &Path) -> Offered {
         landlock_abi,
         seccomp,
     }
+}
+
+/// The reason of `r`, and when user namespaces are missing why this system refuses them to
+/// `launcher` and what a person can do (v3.14 behaviour 8d).
+pub fn with_help(r: &Refusal, launcher: &Path) -> String {
+    if r.offered.user_namespaces {
+        return r.reason.clone();
+    }
+    let setting = |name: &str| {
+        std::fs::read_to_string(format!("/proc/sys/{name}"))
+            .ok()
+            .and_then(|t| t.trim().parse().ok())
+    };
+    let why = NoUserNamespaces::from_settings(
+        setting("kernel/apparmor_restrict_unprivileged_userns"),
+        setting("kernel/unprivileged_userns_clone"),
+        setting("user/max_user_namespaces"),
+    );
+    let place = Place::of(launcher, Path::new(&format!("/etc/apparmor.d/{LAUNCHER}")));
+    format!(
+        "{}. {}",
+        r.reason,
+        why.help(&launcher.to_string_lossy(), place)
+    )
 }
 
 /// Enters a new user namespace and with it `flags`. With `as_root` the caller's user and group id
@@ -262,9 +290,9 @@ const OLD: &str = "/.ferris-idea-old-root";
 /// Builds the new root in the mount namespace (behaviour 8b) and changes into it: an empty
 /// `tmpfs` with the fixed locations and read roots bound read-only and the write roots
 /// read-write, each at its own path, all `nosuid` and `nodev`; `/dev` with only [`DEVICES`];
-/// `/proc` of the new PID namespace; the old root detached and the new root read-only. Runs in
-/// the PID namespace's first process.
-pub fn build_root(policy: &ValidPolicy) -> Result<(), String> {
+/// `/proc` of the new PID namespace; `proxy`, the proxy's socket, alone and read-only (behaviour
+/// 10); the old root detached and the new root read-only. Runs in the PID namespace's first process.
+pub fn build_root(policy: &ValidPolicy, proxy: Option<&Path>) -> Result<(), String> {
     let cwd = std::env::current_dir().map_err(|e| format!("no working folder: {e}"))?;
     let m = |what: &str, e: nix::Error| format!("{what}: {e}");
     mount(
@@ -290,6 +318,9 @@ pub fn build_root(policy: &ValidPolicy) -> Result<(), String> {
 
     for (path, writable) in mounts(policy) {
         bind(&path, writable, false)?;
+    }
+    if let Some(socket) = proxy {
+        bind(socket, false, false)?;
     }
     std::fs::create_dir("/dev").map_err(|e| format!("cannot create /dev: {e}"))?;
     for d in DEVICES {
@@ -500,8 +531,20 @@ fn ruleset_with(
 /// Landlock at `abi` (behaviour 8b; ABI 0: only `no_new_privs`), each right that ABI knows, then the seccomp filter: the
 /// last steps before the program. `in_namespaces` says whether the namespaces layer applied:
 /// then the new `/proc` (only the sandbox's processes) may be read and inet and Unix sockets
-/// stay allowed (they reach only the namespaces). Landlock restricts TCP by [`restricted_tcp`].
-pub fn confine(policy: &ValidPolicy, abi: u8, in_namespaces: bool) -> Result<(), String> {
+/// stay allowed (they reach only the namespaces). Landlock restricts TCP by [`restricted_tcp`];
+/// with `proxy`, the proxy's socket, it lets through connections to the forwarder's port and to
+/// that socket (behaviour 10).
+pub fn confine(
+    policy: &ValidPolicy,
+    abi: u8,
+    in_namespaces: bool,
+    proxy: Option<&Path>,
+) -> Result<(), String> {
+    if proxy.is_some() && !in_namespaces {
+        return Err(
+            "a policy with hosts needs the namespaces layer (SPEC-0347 behaviour 8d)".into(),
+        );
+    }
     if policy.listen_loopback() && !in_namespaces {
         return Err(
             "a policy with listen_loopback needs the namespaces layer (SPEC-0347 behaviour 8d)"
@@ -518,6 +561,7 @@ pub fn confine(policy: &ValidPolicy, abi: u8, in_namespaces: bool) -> Result<(),
             abi,
             in_namespaces,
             restricted_tcp(abi, policy.listen_loopback()),
+            proxy,
         )?;
     }
     crate::seccomp::apply(crate::seccomp::Options {
@@ -531,14 +575,72 @@ pub fn confine(policy: &ValidPolicy, abi: u8, in_namespaces: bool) -> Result<(),
 /// agent sandbox, which only the launcher builds.
 pub fn enter(policy: &ValidPolicy) -> Result<(), String> {
     if !policy.hosts().is_empty() {
-        return Err("a policy with hosts cannot be enforced on Linux in this version".into());
+        return Err("a helper process has no hosts; only the launcher enforces them".into());
     }
     let abi = landlock_abi();
     if abi == 0 {
         return Err("Landlock is not enabled on this kernel".into());
     }
     enter_namespaces(CloneFlags::CLONE_NEWNET, false)?;
-    landlock(policy, abi, false, landlock::BitFlags::empty())
+    landlock(policy, abi, false, landlock::BitFlags::empty(), None)
+}
+
+/// The sandbox's side of the allowlist proxy (behaviour 10): it listens on
+/// `127.0.0.1:`[`FORWARDER_PORT`] of the sandbox's own network namespace and passes each
+/// connection on to the proxy's socket. It decides nothing; the proxy outside does.
+pub struct Forwarder {
+    listener: std::net::TcpListener,
+    socket: PathBuf,
+}
+
+impl Forwarder {
+    /// Listens, before Landlock allows no port to be listened on.
+    pub fn listen(socket: &Path) -> Result<Self, String> {
+        std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, FORWARDER_PORT))
+            .map(|listener| Self {
+                listener,
+                socket: socket.to_path_buf(),
+            })
+            .map_err(|e| format!("cannot listen for the proxy on port {FORWARDER_PORT}: {e}"))
+    }
+
+    /// Starts passing on, in threads of this process, which is confined by now. Signals stay with
+    /// the thread that waits for them.
+    pub fn start(self) -> Result<(), String> {
+        let open = Arc::new(AtomicUsize::new(0));
+        let serve = move || {
+            let _ = nix::sys::signal::SigSet::all().thread_block();
+            for client in self.listener.incoming() {
+                let Ok(client) = client else { continue };
+                if open.fetch_add(1, Ordering::SeqCst) >= 2 * MAX_TUNNELS {
+                    open.fetch_sub(1, Ordering::SeqCst);
+                    continue;
+                }
+                let one = Open(open.clone());
+                let socket = self.socket.clone();
+                let _ = std::thread::Builder::new().spawn(move || {
+                    let _one = one;
+                    if let Ok(proxy) = std::os::unix::net::UnixStream::connect(socket) {
+                        tunnel(client, proxy);
+                    }
+                });
+            }
+        };
+        std::thread::Builder::new()
+            .name("sandbox-forward".into())
+            .spawn(serve)
+            .map(drop)
+            .map_err(|e| format!("cannot start the forwarder: {e}"))
+    }
+}
+
+/// One connection of the forwarder; counted until it is dropped.
+struct Open(Arc<AtomicUsize>);
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 fn landlock(
@@ -546,6 +648,7 @@ fn landlock(
     abi: u8,
     in_namespaces: bool,
     net: landlock::BitFlags<AccessNet>,
+    proxy: Option<&Path>,
 ) -> Result<(), String> {
     let level = abi_of(abi).ok_or_else(|| format!("Landlock ABI {abi} is not known"))?;
     let read = AccessFs::from_read(level);
@@ -576,15 +679,21 @@ fn landlock(
                 .map_err(rule_err)?;
         }
     }
-    // Behaviour 9d: from ABI 9 Landlock decides which sockets can be reached; the host's one
-    // socket gets that right alone. Below ABI 9 the namespaces layer's root holds it alone, and
-    // without that layer the seccomp filter allows no Unix socket at all.
-    if let Some(socket) = policy.connect_socket()
-        && all.contains(AccessFs::ResolveUnix)
-    {
+    // Behaviour 10: of the restricted TCP rights only the connection to the forwarder.
+    if proxy.is_some() && net.contains(AccessNet::ConnectTcp) {
         created = created
-            .add_rule(beneath(socket, AccessFs::ResolveUnix.into(), all)?)
+            .add_rule(NetPort::new(FORWARDER_PORT, AccessNet::ConnectTcp))
             .map_err(rule_err)?;
+    }
+    // Behaviours 9d and 10: from ABI 9 Landlock decides which sockets can be reached; the host's
+    // one socket and the proxy's get that right alone. Below ABI 9 the namespaces layer's root holds it alone, and
+    // without that layer the seccomp filter allows no Unix socket at all.
+    if all.contains(AccessFs::ResolveUnix) {
+        for socket in policy.connect_socket().into_iter().chain(proxy) {
+            created = created
+                .add_rule(beneath(socket, AccessFs::ResolveUnix.into(), all)?)
+                .map_err(rule_err)?;
+        }
     }
     let status = created
         .restrict_self()

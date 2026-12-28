@@ -11,6 +11,183 @@ are pull requests; a short hash marks a commit made without one.
 
 ## Unreleased
 
+## Ferris IDEA v1.17.0 — 2026-12-28
+
+Stage: stable
+
+**Update if you use an earlier version.** This version closes security gaps and stops several ways in
+which unsaved or changed text could be overwritten without a question.
+
+**Your work is safer**
+
+- **Saving asks.** When another program changed a file you are editing, you can compare, overwrite, load
+  the other version or cancel. Before, a second save overwrote it. Save All and saving on closing leave
+  such a file alone and name it.
+- **Git asks.** Switching a branch looks at text that is not saved yet. If something is in the way,
+  nothing happens until you answer, and Cancel is selected.
+- **The same holds for merge, rebase, cherry-pick, revert and reset.** Before, your next save could
+  write the old text over what they had brought in.
+- **And for Update Project,** after it fetched.
+- **Deleted files come back.** Local History on a folder lists its deleted files and restores them.
+
+**New**
+
+- **Names instead of riddles.** The buttons of the side bars and Save, Run, Debug and Stop show their
+  names. View › Appearance › Button Names switches them off.
+- **From area to area by key.** Ctrl+Alt+Page Down and Page Up (macOS ⌥F6 and ⌥⇧F6) go round the
+  window; a frame and the status bar show where the keyboard is.
+- **Answers that stay.** What an action did, or why it was refused, stays in the status bar until your
+  next action, with a button where there is something to do.
+- **Readable commands.** Usages, the Git log, test results and database rows are laid out for people in a
+  terminal. Scripts and pipes get the same bytes as before.
+- **Try it first.** [A page in the browser](https://damiendrash.github.io/ferris-idea/try/) opens the editor with a
+  sample project. It is not the full IDE.
+
+**Repaired**
+
+- **The trust question comes for every new project,** also from the Welcome window, File › Open and the
+  recent projects. Before, only the first project after a start was asked about.
+- **macOS:** Ferris IDEA no longer crashes when a window closes on a Mac with a Touch Bar; this was not tried
+  on such a Mac yet. A double click on the empty part of the header zooms the window on macOS 15 too.
+- **Linux passwords:** a locked keyring is asked to open instead of reporting a missing password, and saved
+  database passwords work on KDE after you sign in.
+- **Linux windows:** a new window fits its screen on KDE, and typing ÄÖ quickly on GNOME no longer opens the search.
+- **Save As… and Update Project:** Save As… works again, and Update Project has buttons.
+
+**What changes for you**
+
+- **Projects on another computer:** update the window and the Ferris IDEA there together. An older one is
+  refused when you open the project, and the message says what to do.
+- **AI on another computer needs https.** An `http` address works only for this computer now. If you used one
+  with an API key, replace the key: it was sent unencrypted.
+- **Agents need your trust to start programs.** In a project you have not trusted, an agent's tools start
+  none, whatever rights it has.
+- **Merge and checkout with changes in the way** select Cancel at first, no longer the automatic way.
+- **The side bars are wider** (52 px) while the names are shown.
+
+**Still limited**
+
+- **Windows** stays an unsigned preview without an installer, tried only in virtual machines, not on a
+  Windows 11 PC. Agents that Ferris IDEA hosts, the link to Claude Code, most debuggers and a local Docker
+  engine do not work there yet.
+  [The full list](https://github.com/DamienDrash/ferris-idea/blob/v1.17.0/docs/PACKAGING.md#windows-preview).
+- **Linux:** the packages are unsigned, and the window was not checked on a real desktop, only on virtual ones.
+- **Agents on Linux** need user namespaces. Ubuntu needs a restart or one command after the Debian
+  package is installed; with the AppImage it is not possible there.
+  [How](https://github.com/DamienDrash/ferris-idea/blob/v1.17.0/packaging/linux/README.md#ai-agents-and-apparmor).
+- The sandbox for agents that need the network was tested on Linux with a made-up agent, not with a real
+  one from an installed package.
+- **Intel Macs** have no download yet.
+- **Phones:** the apps were tested on a simulator, an emulator and, as development builds, on one iPhone.
+  The iPhone app is not offered in France.
+- **Screen readers** get only parts of the window; the editor's text is not among them.
+
+### Added
+- The macOS release scripts can also build a signed and notarized DMG for Intel Macs, as an optional file of a release; no release has it yet. Contributed by pengpercy and shihuili1218 (SPEC-0282) (#2360)
+- `ferris-idea git log` draws the history with its branches and merges at a terminal, with the day in your time zone (SPEC-0366) (#2358)
+- Test runs and test reports show at a terminal what failed first and why, and database queries show their rows as a table that fits the terminal: `ferris-idea execution run-configuration`, `execution parse-test-report`, `database run-sql` and `database read-table-data` (SPEC-0366) (#2358)
+- `ferris-idea code find-usages` shows its answer at a terminal as a readable list by file, in the terminal's own colors; `--linear`, `FERRIS_IDEA_LINEAR=1` or `TERM=dumb` gives plain sentences for screen readers, and `--json` and redirected output stay as they were (SPEC-0366) (#2358)
+- The buttons of the two side bars show the name of their window and its key under the icon. What does not fit goes under "…", whose list now works with the arrow keys and Return; the right bar gets a "…" when it needs one (SPEC-0061) (#2350)
+- Save, Run, Debug and Stop in the header have their word beside the icon; Save is a new button that saves every changed file (SPEC-0061) (#2350)
+- View › Appearance › Button Names, also in Settings › Appearance, switches names and words off; the side bars and the header then look as before (SPEC-0061) (#2350)
+- Search Everywhere finds a tool window by its name in your language as well as by its English name (SPEC-0061) (#2350)
+- The README and the start page of the documentation, in all ten languages, link to the page to try the editor in the browser: a sample project and a SQLite database, without installation; it is not the full IDE (SPEC-0390) (#2344)
+- An answer in the status bar can have a button: a run refused in safe mode offers "Trust Project…", which only opens the question. Alt+A (macOS ⌥⌘A) presses the button, a cross dismisses the answer (SPEC-0061) (#2313)
+- In Notifications the arrow keys choose a row and Return presses its button (SPEC-0061) (#2313)
+- View › Appearance › Success Notes hides messages about things that went well; failures always show (SPEC-0061) (#2313)
+- Ctrl+Alt+Page Down and Page Up (macOS ⌥F6 and ⌥⇧F6) move the keyboard round the toolbar, the safe mode bar, the side bars, the shown tool windows, the editor and the status bar, from the terminal as well; the buttons there work with Tab, the arrows and Return (SPEC-0275) (#2304)
+- A frame shows the area with the keyboard focus, and the status bar names it with the next keys; View › Appearance › Focus Line switches the line off (SPEC-0061) (#2304)
+- Notifications, AI Chat and Database open, get the focus and hide with Alt+Shift+1, 2 and 3 (macOS ⌥⌘1, 2 and 3), from the terminal as well; the keys can be changed in the settings (SPEC-0028) (#2297)
+- Agents list the deleted files of a folder with `local_history` and bring one back with `restore_local_revision` (SPEC-0044) (#2293)
+- Local History › Show History on a folder lists its deleted files and puts one back, by keys or mouse, also in safe mode (SPEC-0085) (#2293)
+- The question before a branch switch that clashes with your changes can show both versions side by side (SPEC-0231) (#2291)
+- Ctrl+Shift+` (⌃⇧` on macOS) opens the Git branches (SPEC-0028) (#2289)
+
+### Changed
+- Git tools for agents that change the working tree name every file with unsaved text instead of the first, also in a repository above the workspace (SPEC-0220) (#2365)
+- A project on another computer needs a Ferris IDEA there that looks at unsaved text before Update Project joins the upstream; an older one is refused when the project is opened, with the sentence to update it (SPEC-0318) (#2365)
+- The question whether you trust a project says in your language what trusting means: the full path of the folder, that programs from it may start by themselves, that language servers restart with all their functions and build files may be run, and what each file that was found starts (SPEC-0278) (#2362)
+- What safe mode refuses is said in your language, for example that Git changed nothing, with "Trust Project…" as the button also for Git; the command line and MCP keep their words (SPEC-0278) (#2362)
+- The icon of the selected side bar button has the color of its name (SPEC-0061) (#2362)
+- The questions about saving over a changed file, before a switch of the branch, about trusting a project on another computer and about forwarding a database port are written in the normal text color, over several lines if it is long (SPEC-0061) (#2362)
+- A project on another computer needs a Ferris IDEA there that looks at unsaved text before a merge, rebase, cherry-pick, revert, reset or Drop Commit; an older one is refused when the project is opened, with the sentence to update it (SPEC-0318) (#2361)
+- A merge with local changes in its way asks as a checkout does, with Cancel selected; so do Rebase onto, Cherry-Pick, Revert, Reset and Drop Commit (SPEC-0231) (#2361)
+- Save All, saving on losing the focus, saving before a run and saving on closing leave a file another program changed as it is and name it, with a button to decide (SPEC-0026) (#2355)
+- The side bars are 52 px wide instead of 37 to 40 while names are shown (SPEC-0061) (#2350)
+- Checkout and Rebase asks when a change or text that is not saved is in its way, with Cancel selected, and can put the changes aside, rebase and bring them back (SPEC-0068, SPEC-0231) (#2348)
+- A project on another computer needs a Ferris IDEA there that looks at unsaved text before a rebase; an older one is refused when the project is opened, with the sentence to update it (SPEC-0318) (#2348)
+- README and documentation: the phone and tablet apps, paired devices, the window on Linux, the self-hosted server and project rooms are now called Experimental instead of In progress, with their limits beside them. The pages now say that development builds of the iPhone app ran on one real iPhone. (#2347)
+- The README is an entrance of about 300 lines instead of 1,663: what Ferris IDEA is, how to install it, what is not finished; everything else is on the documentation website (#2331)
+- Documentation website: the menu is ordered by what you want to do and is there on phones on the home page too, a search finds the guide before the pages of single MCP tools, the changelog has a page per version line, and What's new says the main changes in plain words (#2331)
+- A project on another computer needs a Ferris IDEA there that starts a new branch where the window asks for it; an older one is refused when the project is opened, with the sentence to update it (SPEC-0318) (#2323)
+- A project on another computer needs a Ferris IDEA there that looks at unsaved text when branches are switched; an older one is refused when the project is opened, with the sentence to update it (SPEC-0318) (#2314)
+- What an action did, or why it was refused, now stands at the left of the status bar until you dismiss it or start the next action. Before it went after 10 or 30 seconds, and a problem at the caret hid it (SPEC-0070) (#2313)
+- Switching to a branch that has another version of a changed file asks with Cancel selected, from the branch popup and the Git log alike (SPEC-0231) (#2291)
+
+### Fixed
+- Go to File, Go to Class, Go to Symbol and Search Everywhere find the project's files, classes, symbols and text again after a file outside the project folder or a scratch file was opened or came back with the tabs; before, they found nothing until the project was opened again without that file (SPEC-0318) (#2381)
+- Close Project, Close All Projects and Close Other Projects ask about unsaved files outside the project folder and unsaved scratch files too; before, their text was lost without a question. Each unsaved file is named once (SPEC-0094) (#2380)
+- macOS: the menu bar is no longer rebuilt each time macOS reports the keyboard without a change of its keys; a rebuild closes an open menu (SPEC-0124) (#2380)
+- New Connection: in a low window the fields scroll, and Test Connection, Cancel and Save stay in view, also after a long error (#2378)
+- Two capitals outside ASCII typed quickly, such as ÄÖ or ДА, no longer open Search Everywhere on GNOME (#2378)
+- Ctrl+Shift+N in the Database window is Go to File again, not New Connection (#2378)
+- Linux: on KDE Plasma and other Wayland desktops a new window is no longer larger than the usable part of its screen (#2378)
+- KDE: saved database passwords work after the login although KWallet still counts as locked: Save, Test Connection, opening a connection and Retry let the keyring open itself or ask in its own dialog; background work and agents never do (#2377)
+- On macOS 15, a double click on the empty part of the project window's header zooms or minimizes the window, as set in System Settings (SPEC-0061) (#2376)
+- Linux: a locked keyring is asked to open before Ferris IDEA gives up, so one that needs no password for it opens at once (#2375)
+- Linux: a password in a locked keyring is no longer "missing": the message says that the keyring is locked, to unlock it and then to press Retry (#2375)
+- On a Mac with a Touch Bar, Ferris IDEA no longer crashes when a window closes, for example the Welcome window when a project opens (SPEC-0319) (#2374)
+- Opening a project from the Welcome window, with File › Open or from the recent projects asks whether to trust it; only the first project of a start did (SPEC-0278) (#2373)
+- After a merge "Keep" is selected instead of "Delete branch", so a Return meant for the text deletes nothing, and `main` and `master` are not offered for deletion (SPEC-0068) (#2373)
+- Save As… works again in a project of this computer (SPEC-0317) (#2373)
+- Update Project has the buttons Update and Cancel, so it can be started and left with the mouse alone (SPEC-0144) (#2373)
+- The branch popup names its keys as they are on Linux and Windows (SPEC-0068) (#2373)
+- Linux: a keyring that was locked while Ferris IDEA ran no longer looks like an empty one, so no new identity, pairing or vault key can replace the stored one (#2368)
+- Error marks and the entries in the Problems window come back when a word is replaced and typed again, or an edit is undone, within a moment; before, they stayed away until the next edit (SPEC-0090) (#2367)
+- In a project on another computer, Update Project looks at text that is not saved, in any session there, and asks instead of changing files beneath it (SPEC-0318, SPEC-0144) (#2365)
+- Update Project (merge, rebase and reset) looks at text that is not saved after the fetch: before, the next save wrote the old text over what came in. Now nothing is joined and the program asks, with Cancel selected (SPEC-0144) (#2365)
+- A phone or window that is newer than Ferris IDEA on the host says so in plain words and what to do: update Ferris IDEA on the host, then open the project again (SPEC-0321) (#2365)
+- A phone no longer says "Done." when a pull on the host joined nothing: it names the files in the way, and a failed fetch, pull or push gives Git's reason; phones with version 1.16.0 say so too once the host is updated (SPEC-0326) (#2365)
+- On Linux the refusal to start an AI agent names the step that fits: load the installed AppArmor profile, or install Ferris IDEA where only an administrator can write; so far it could advise a profile for a folder of your own or for an AppImage's changing path (SPEC-0347) (#2364)
+- The AppArmor profile of the Debian package can also be read by AppArmor 3, whose service failed over it (SPEC-0347, SPEC-0354) (#2364)
+- After a crash the folder of an agent's network proxy no longer stays in the temporary folder: the next agent that needs the network removes it (SPEC-0347) (#2364)
+- In a project on another computer, Merge, Rebase onto, Cherry-Pick, Revert, Reset and Drop Commit look at text that is not saved, in any session there, and ask with Cancel selected instead of changing files beneath it (SPEC-0318, SPEC-0068) (#2361)
+- Merge, Rebase onto, Cherry-Pick, Revert, Reset and Drop Commit look at text that is not saved, in a project on this computer: before, the next save wrote the old text over their result. Now nothing happens and the program asks (SPEC-0068) (#2361)
+- A hard reset no longer replaces an untracked file that the commit has too without asking (SPEC-0068) (#2361)
+- Saving over a file another program changed asks: Compare, Overwrite, Load the Other Version or Cancel, with Cancel selected. Before, a second ⌘S overwrote it, and even the first one when the change had been noticed (SPEC-0026, SPEC-0317) (#2355)
+- An edit of an agent that would be saved over another program's change is refused with the reason (SPEC-0220) (#2355)
+- Checkout Tag or Revision and New Branch from another branch look at text that is not saved: with a clash nothing happens and the program asks, with Cancel selected (SPEC-0068) (#2348)
+- Checkout Tag or Revision works in a project on another computer (SPEC-0318) (#2348)
+- The Linux packages contain `ferris-idea-sandbox-launch`, without which no AI agent could start in AI Chat: the Debian package, the AppImage, the archive and the server archive; the release script fails without it (SPEC-0347, SPEC-0354) (#2333)
+- The Debian package installs an AppArmor profile that allows user namespaces to this one program, which Ubuntu refuses otherwise; no system setting changes. The README has the step for the archive, and says why the AppImage cannot have one (SPEC-0347) (#2333)
+- Documentation: a new reference page says where settings, caches, logs and passwords are kept on macOS, Linux and Windows and what `.ferris-idea/` in a project holds; the instructions for agents name the Windows preview; shell completion, SDK versions, connector files and the comparison match v1.16.0 (#2330)
+- On Linux an agent that needs the network, the Claude Agent included, starts in its sandbox and reaches only its listed hosts, where the system allows user namespaces; so far every such agent was refused (SPEC-0347) (#2329)
+- Where the system refuses user namespaces, the refusal says why and what an administrator can do (SPEC-0347) (#2329)
+- "New Branch from …" in a project on another computer begins at the chosen branch; it began at the current commit without saying so (SPEC-0318) (#2323)
+- "New Branch from …" and the Git log's Checkout of a commit in a project on another computer never overwrite text that is not saved there: they are refused with the files named (SPEC-0318) (#2323)
+- Documentation: the language, version control, terminal and editor pages say what a project in safe mode does not do (rust-analyzer, jdtls and others are not started, Git only reads), how unsaved text is kept, and the keys on Linux and Windows (#2322)
+- Documentation: the database pages say which of the 41 systems were tested, which were never tried and which ten cannot be connected, and how to change MongoDB and Redis values (#2322)
+- Documentation: the settings pages name all 19 themes, the languages of the window and the Dev Containers page; new sections describe how to translate the window and how to allow only pinned plugins (#2322)
+- Switching branches in a project on another computer looks at text that is not saved, in every window and session: with a clash nothing happens and the program asks, with Cancel selected (SPEC-0068) (#2314)
+- The action AI Chat focuses the shown window when the keyboard is elsewhere, instead of hiding it (SPEC-0028) (#2297)
+- Notifications no longer lists a successful checkout as a failure because of the branch's name, and lists a run that could not start as a failure (SPEC-0070) (#2291)
+- Switching branches looks at text that is not saved: it is never laid over another version of its file, and text that comes along is named (SPEC-0068) (#2291)
+- Local History notes the deletion of a file, and keeps what a lately deleted file held when it drops old revisions (SPEC-0085, SPEC-0044) (#2291)
+- Every answer of the question before closing a window, closing a project or quitting is reached with the keyboard alone: Tab, Shift+Tab and the arrows move the focus, Return gives the focused answer (SPEC-0261) (#2289)
+- A refused checkout of a remote branch no longer leaves a new local branch behind (SPEC-0068) (#2289)
+- Switching branches no longer stops half-way when a local file is where the other branch has a folder, or the other way round: it is refused with the path before anything is written (SPEC-0035) (#2289)
+- Escape in the commit message goes back to the editor; the typed message stays (SPEC-0063) (#2289)
+- Shift+Esc hides the tool window that has the keyboard, also Project, Commit, Bookmarks, Problems and Structure, and no other one (SPEC-0167) (#2289)
+
+### Security
+- Severity moderate (up to v1.16.0). Every command cleans what it prints at a terminal: folder names, text of files and errors stand as readable text on one line in `open`, `trust`, `call`, `quit`, `serve`, `device`, `agent-bench` and `drive`; `serve --pair` shows the name of a device in quotes, shortened to 60 characters; JSON at a terminal writes characters that draw nothing as `\uXXXX` and stays the same value; redirected output stays as it was (SPEC-0366) (#2371)
+- Linux: a faulty message from another program on the computer no longer cuts Ferris IDEA off from file dialogs, desktop settings and the key store until it is restarted (RUSTSEC-2026-0724); only the link to screen readers still waits for a fixed release (#2368)
+- Severity high (v0.6.0 to v1.16.0). Tools of agents that start programs need a trusted project (SPEC-0278) (#2363)
+- Severity moderate (v0.6.0 to v1.16.0). Line breaks, marks of the writing direction and invisible characters in a folder's name are shown as codes in the trust question, so a name cannot change what the question appears to say (SPEC-0278) (#2362)
+- Severity moderate (v1.7.0 to v1.16.0). `ferris-idea <domain> <verb>` cleans what it prints at a terminal: escape sequences, invisible and text-turning characters in file names, files, commit messages and database rows no longer reach it; `--json` and redirected output stay as they were (SPEC-0366) (#2356)
+- Severity low (v0.4.0 to v1.16.0). If you entered an http address of another computer together with an API key, replace that key. AI endpoints on another computer are asked over https only: an http address, with or without an API key, is refused before anything is sent, and Settings › AI says so where it is entered; http keeps working for this computer, a saved address is not changed (SPEC-0138) (#2345)
+- Severity low (v0.2.0 to v1.16.0). A restore from Local History writes only inside the project: not through a link, and not into .git or .ferris-idea (SPEC-0044) (#2293)
+
 ## Ferris IDEA v1.16.0 — 2026-12-26
 
 Stage: stable

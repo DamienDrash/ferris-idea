@@ -1,12 +1,13 @@
 //! The code style and generation tools of the MCP server: ESLint and Prettier on a file, the run
-//! markers of a file, optimizing imports and generating code. Their own tool router and their own
-//! rows of the effects table, the open-files list, the groups and the sources of untrusted text:
+//! markers of a file, optimizing imports and generating code (`SPEC-0122` v11). Their own tool
+//! router and rows of the effects table, the open-files list, the groups and the sources of untrusted text:
 //! `build.rs` finds them (ADR-0035). Moved out of `lib.rs` without a change (ROADMAP M8.8).
 
 use crate::effects::{Change, Dry, Reach, TRUSTED, ToolEffect, WRITE, tool};
 use crate::groups::Group;
 use crate::untrusted::Source as S;
 use crate::*;
+use ferris_idea_languages::rust_generate;
 
 /// The tools of this module split into one capability per operation (`SPEC-0361` v3.2
 /// behaviours 25, 31): every kind of `generate_code` writes its file and keeps the tool's row.
@@ -111,13 +112,14 @@ pub struct EslintFileArgs {
 /// Arguments of `generate_code`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct GenerateCodeArgs {
-    /// Workspace-relative `.java` file.
+    /// Workspace-relative `.java`, `.kt` or `.rs` file.
     pub path: String,
-    /// 1-based line inside the class to generate in.
+    /// 1-based line inside the class or Rust struct.
     pub line: usize,
     /// What to generate.
     pub kind: GenerateKindArg,
-    /// Java only: field names (default: every field; may be empty for a constructor).
+    /// Java or Rust field names. Defaults to all eligible fields. A Java constructor accepts
+    /// an empty list.
     pub fields: Option<Vec<String>>,
     /// Java only: a template of `generate_choices` (default `default`).
     pub template: Option<String>,
@@ -130,10 +132,27 @@ pub struct GenerateCodeArgs {
 /// Arguments of `generate_choices`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct GenerateChoicesArgs {
-    /// Workspace-relative `.java` file.
+    /// Workspace-relative `.java` or `.rs` file.
     pub path: String,
-    /// 1-based line inside the class.
+    /// 1-based line inside the class or Rust struct.
     pub line: usize,
+}
+
+fn generate_offset(text: &str, line: usize, rust: bool) -> Result<usize, McpError> {
+    let mut lines = text.split_inclusive('\n');
+    let start = lines
+        .by_ref()
+        .take(line.saturating_sub(1))
+        .map(str::len)
+        .sum::<usize>();
+    if !rust {
+        return Ok(start);
+    }
+    // On an indented declaration, the line starts outside the struct.
+    let row = lines.next().filter(|_| line > 0).ok_or_else(|| {
+        McpError::invalid_params(format!("line {line} is outside the file"), None)
+    })?;
+    Ok(start + row.len() - row.trim_start_matches([' ', '\t']).len())
 }
 
 #[tool_router(router = code_style_router, vis = "pub(crate)")]
@@ -339,24 +358,49 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "What Generate offers in the Java class around a 1-based line: for each kind that applies its fields with `checked` (the default selection) and its `templates`, usable as `fields` and `template` of generate_code. Reads only."
+        description = "List what generate_code offers at a 1-based line in a Java class or a Rust struct with named fields. Each kind lists its eligible fields with `checked` for the default selection. Only Java has templates. Reads only."
     )]
     async fn generate_choices(
         &self,
         Parameters(args): Parameters<GenerateChoicesArgs>,
     ) -> Result<CallToolResult, McpError> {
         use ferris_idea_languages::jvm::{GenerateTemplate, applicable_kinds, chooser_fields};
-        if !args.path.ends_with(".java") {
-            return Err(McpError::invalid_params("not a .java file", None));
+        let rust = args.path.ends_with(".rs");
+        if !args.path.ends_with(".java") && !rust {
+            return Err(McpError::invalid_params("not a .java or .rs file", None));
         }
         let (_, file) = self.source(&args.path)?;
-        let text = std::fs::read_to_string(&file)
-            .map_err(|e| McpError::invalid_params(e.to_string(), None))?;
-        let offset = text
-            .split_inclusive('\n')
-            .take(args.line.saturating_sub(1))
-            .map(str::len)
-            .sum::<usize>();
+        let text = if rust {
+            self.read_document(&file)?
+        } else {
+            std::fs::read_to_string(&file)
+                .map_err(|e| McpError::invalid_params(e.to_string(), None))?
+        };
+        let offset = generate_offset(&text, args.line, rust)?;
+        if rust {
+            let item = rust_generate::RustStruct::at(&text, offset)
+                .map_err(|e| McpError::invalid_params(e, None))?;
+            let kinds: Vec<_> = item
+                .kinds()
+                .into_iter()
+                .map(|kind| {
+                    let fields: Vec<_> = item
+                        .fields(kind)
+                        .into_iter()
+                        .map(|(name, ty)| {
+                            serde_json::json!({"name": name, "type": ty, "checked": true})
+                        })
+                        .collect();
+                    serde_json::json!({
+                        "kind": kind,
+                        "label": rust_generate::label(kind),
+                        "fields": fields,
+                        "templates": [],
+                    })
+                })
+                .collect();
+            return json_result(serde_json::json!({ "kinds": kinds }));
+        }
         let kinds: Vec<_> = applicable_kinds(&text, offset)
             .into_iter()
             .map(|kind| {
@@ -378,27 +422,36 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Generate code in the Java class around a line from its non-static fields, like the Generate menu:. Existing methods are not duplicated; imports are added. In Kotlin classes: secondary `constructor`, `equals_hash_code` and `to_string` over properties; data classes are refused. Dry run unless `dry_run` false, which writes the file and refuses if it changed meanwhile. Kinds: `constructor`, `getters`, `setters`, `getters_and_setters`, `equals_hash_code` or `to_string`; Java `template` picks one of generate_choices."
+        description = "Generate methods at a 1-based line. In Rust structs with named fields, `constructor` makes `new` and fills omitted fields with Default::default(). Rust also supports `getters` and `setters`. Java supports all kinds on non-static fields and adds imports. See generate_choices for eligible fields and Java templates. Kotlin supports secondary `constructor`, `equals_hash_code` and `to_string` except on data classes. Dry run unless `dry_run` is false. A write refuses a file that changed meanwhile."
     )]
     async fn generate_code(
         &self,
         Parameters(args): Parameters<GenerateCodeArgs>,
     ) -> Result<CallToolResult, McpError> {
         let kotlin = args.path.ends_with(".kt");
-        if !args.path.ends_with(".java") && !kotlin {
-            return Err(McpError::invalid_params("not a .java or .kt file", None));
+        let rust = args.path.ends_with(".rs");
+        if !args.path.ends_with(".java") && !kotlin && !rust {
+            return Err(McpError::invalid_params(
+                "not a .java, .kt or .rs file",
+                None,
+            ));
         }
         let (_, file) = self.source(&args.path)?;
         let text = self.read_document(&file)?;
-        let offset = text
-            .split_inclusive('\n')
-            .take(args.line.saturating_sub(1))
-            .map(str::len)
-            .sum::<usize>();
-        let edits = if kotlin {
+        let offset = generate_offset(&text, args.line, rust)?;
+        let edits = if rust {
+            if args.template.is_some() || args.override_annotation.is_some() {
+                return Err(McpError::invalid_params(
+                    "Rust does not support template or override_annotation",
+                    None,
+                ));
+            }
+            rust_generate::RustStruct::at(&text, offset)
+                .and_then(|item| item.generate(args.kind.into(), args.fields.as_deref()))
+        } else if kotlin {
             if args.fields.is_some() || args.template.is_some() {
                 return Err(McpError::invalid_params(
-                    "fields and template work in Java only",
+                    "Kotlin does not support fields or template",
                     None,
                 ));
             }

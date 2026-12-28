@@ -2,7 +2,7 @@
 //! AK-10; OBS-0027 L10, L36, L37): they open at the caret, typed text narrows them, a shown import
 //! hint imports at once and the hint outside a class passes. Generate works from the syntax tree,
 //! so nothing here needs a language server; Delegate Methods and the import hint with a real jdtls
-//! are in `java_delegate_import.rs`.
+//! are in `java_delegate_import.rs`. Rust structs use the same lists (`SPEC-0122` v11 AK-28).
 
 #![cfg(target_os = "macos")]
 
@@ -17,6 +17,7 @@ use gpui::{Entity, TestAppContext, VisualTestContext, px};
 const PERSON: &str =
     "package shop;\n\npublic class Person {\n    private String name;\n    private int age;\n}\n";
 const OUTSIDE: &str = "Put the caret inside a class to generate code";
+const USER: &str = "struct User {\n    name: String,\n    age: u32,\n}\n";
 
 fn workspace(tag: &str) -> PathBuf {
     let root =
@@ -340,6 +341,101 @@ fn checked_rows_count_also_when_hidden(cx: &mut TestAppContext) {
     let generated = text(&bench, cx);
     assert!(generated.contains("public int getAge()"), "{generated}");
     assert!(!generated.contains("getName"), "{generated}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[gpui::test]
+fn rust_generate_chooses_fields_and_undoes_each_edit(cx: &mut TestAppContext) {
+    let root = workspace("rust");
+    let file = root.join("user.rs");
+    std::fs::write(&file, USER).unwrap();
+    let (bench, cx) = open(&root, &file, 0, 8, cx);
+
+    cx.simulate_keystrokes("cmd-n");
+    assert_eq!(
+        list(&bench, cx, "Generate", |p| p.items().to_vec()),
+        ["new", "Getter", "Setter"]
+    );
+    cx.simulate_keystrokes("enter");
+    list(&bench, cx, "new", |p| {
+        assert!(p.title().contains("must implement Default"));
+        assert_eq!(p.items(), ["name: String", "age: u32"]);
+        assert_eq!(p.checked(), [0, 1]);
+    });
+    cx.simulate_keystrokes("down space enter");
+    let generated = text(&bench, cx);
+    assert!(
+        generated.contains("fn new(name: String) -> Self"),
+        "{generated}"
+    );
+    assert!(generated.contains("age: Default::default()"), "{generated}");
+    cx.simulate_keystrokes("cmd-z");
+    assert_eq!(text(&bench, cx), USER);
+
+    for (keys, wanted, skipped) in [
+        ("g enter", "fn age(&self) -> &u32", "fn name("),
+        (
+            "s enter",
+            "fn set_age(&mut self, value: u32)",
+            "fn set_name(",
+        ),
+    ] {
+        go_to(&bench, 1, 5, cx);
+        cx.simulate_keystrokes("cmd-n");
+        cx.simulate_keystrokes(keys);
+        assert_eq!(list(&bench, cx, "fields", |p| p.checked()), [0, 1]);
+        cx.simulate_keystrokes("space enter");
+        let generated = text(&bench, cx);
+        assert!(generated.contains(wanted), "{generated}");
+        assert!(!generated.contains(skipped), "{generated}");
+        cx.simulate_keystrokes("cmd-z");
+        assert_eq!(text(&bench, cx), USER);
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[gpui::test]
+fn rust_generate_skips_cancelled_empty_and_stale_choices(cx: &mut TestAppContext) {
+    let root = workspace("rust-stale");
+    let file = root.join("user.rs");
+    std::fs::write(&file, USER).unwrap();
+    let (bench, cx) = open(&root, &file, 0, 8, cx);
+    for keys in ["cmd-n enter escape", "cmd-n enter space down space enter"] {
+        cx.simulate_keystrokes(keys);
+        assert!(closed(&bench, cx));
+        assert_eq!(text(&bench, cx), USER);
+    }
+
+    // Even another file with the same text and revision must not receive the edit.
+    let other = root.join("other.rs");
+    std::fs::write(&other, USER).unwrap();
+    cx.simulate_keystrokes("cmd-n enter");
+    let popup = bench.read_with(cx, |b, _| b.jvm_popup()).unwrap();
+    let first = bench
+        .read_with(cx, |b, _| b.active_editor_entity())
+        .unwrap();
+    bench.update_in(cx, |b, window, cx| {
+        b.open(&other, window, cx);
+        b.focus_editor(window, cx);
+    });
+    popup.update(cx, |p, cx| cx.emit(p.accept()));
+    cx.run_until_parked();
+    assert_eq!(bench.read_with(cx, |b, _| b.active_path()), Some(other));
+    assert_eq!(text(&bench, cx), USER);
+    assert_eq!(first.read_with(cx, |e, _| e.state.buffer.text()), USER);
+
+    // The field list still refers to the old struct while the buffer changes underneath it.
+    go_to(&bench, 0, 8, cx);
+    cx.simulate_keystrokes("cmd-n enter");
+    let popup = bench.read_with(cx, |b, _| b.jvm_popup()).unwrap();
+    let editor = bench
+        .read_with(cx, |b, _| b.active_editor_entity())
+        .unwrap();
+    let changed = USER.replace("age", "years");
+    editor.update(cx, |e, cx| e.set_text(&changed, cx));
+    popup.update(cx, |p, cx| cx.emit(p.accept()));
+    cx.run_until_parked();
+    assert_eq!(text(&bench, cx), changed);
     let _ = std::fs::remove_dir_all(&root);
 }
 

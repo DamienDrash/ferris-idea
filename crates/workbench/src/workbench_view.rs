@@ -4915,7 +4915,7 @@ impl WorkbenchView {
         cx.notify();
     }
 
-    /// The Generate menu of a Java class (`Generate`, behaviour 3).
+    /// The Generate menu of a Java or Kotlin class or a Rust struct (`SPEC-0122` behaviour 3).
     pub fn generate_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use ferris_idea_languages::jvm::GenerateKind;
         let (Some(path), Some(editor)) = (self.active_path(), self.active_editor()) else {
@@ -4925,6 +4925,28 @@ impl WorkbenchView {
         let text = editor.read(cx).state.buffer.text();
         let caret = editor.read(cx).state.carets.primary().head;
         let at = byte_of(&text, caret);
+        if editor.read(cx).language_id() == Some("rust") {
+            use ferris_idea_languages::rust_generate::{RustStruct, label};
+            let structure = match RustStruct::at(&text, at) {
+                Ok(s) => std::rc::Rc::new(s),
+                Err(why) => return self.hint_status(why, cx),
+            };
+            let kinds = structure.kinds();
+            if kinds.is_empty() {
+                return self.hint_status("No methods to generate in this struct".into(), cx);
+            }
+            let source = (editor.entity_id(), editor.read(cx).revision());
+            self.show_caret_list(
+                format!("Generate in {}", structure.name),
+                kinds.iter().map(|&kind| label(kind).to_owned()).collect(),
+                window,
+                cx,
+                move |this, i, window, cx| {
+                    this.rust_generate_choose(structure.clone(), kinds[i], source, window, cx)
+                },
+            );
+            return;
+        }
         // Kotlin has its own Generate menu (SPEC-0132 behaviour 1).
         if lang == Some(ferris_idea_languages::jvm::Jvm::Kotlin) {
             let rows = java_actions::kotlin_generate_rows();
@@ -4948,7 +4970,10 @@ impl WorkbenchView {
         }
         // The refusals pass with the caret (SPEC-0122 v5 behaviour 3c).
         if lang != Some(ferris_idea_languages::jvm::Jvm::Java) {
-            self.hint_status("Generate works in Java and Kotlin classes".into(), cx);
+            self.hint_status(
+                "Generate works in Java and Kotlin classes and Rust structs".into(),
+                cx,
+            );
             return;
         }
         let Some((class, _)) =

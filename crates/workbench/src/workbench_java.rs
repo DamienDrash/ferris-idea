@@ -3,7 +3,8 @@
 //! Methods (⌃I) and Surround With (⌥⌘T). The lists of Generate, Override/Implement and Delegate
 //! Methods open at the caret and filter while typing, and a shown import hint imports at once
 //! (`SPEC-0122` v5 behaviours 11a, 13 and 14). The hierarchies, Go to Super Method and the two
-//! choosers work in Kotlin files as well (`SPEC-0082` v6, `SPEC-0122` v6).
+//! choosers work in Kotlin files as well (`SPEC-0082` v6, `SPEC-0122` v6). Rust structs share
+//! Generate's field chooser (`SPEC-0122` v11 behaviour 3f).
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -289,6 +290,71 @@ impl WorkbenchView {
                 .with_filter()
                 .with_effects(&[crate::semantics::Effect::Write])
         });
+        self.show_generate_fields(view, names, window, cx, move |this, chosen, window, cx| {
+            this.generate_template(kind, Some(chosen), window, cx);
+        });
+    }
+
+    /// Generate in the struct the menu was opened on (`SPEC-0122` v11 behaviour 3f).
+    pub(super) fn rust_generate_choose(
+        &mut self,
+        structure: std::rc::Rc<ferris_idea_languages::rust_generate::RustStruct>,
+        kind: ferris_idea_languages::jvm::GenerateKind,
+        source: (gpui::EntityId, u64),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use ferris_idea_languages::{jvm::GenerateKind, rust_generate::label};
+        let title = if kind == GenerateKind::Constructor {
+            "Unchecked fields must implement Default"
+        } else {
+            "Choose Fields"
+        };
+        let (items, names): (Vec<_>, _) = structure
+            .fields(kind)
+            .into_iter()
+            .map(|(name, ty)| (format!("{name}: {ty}"), Some(name.to_owned())))
+            .unzip();
+        let checked = vec![true; items.len()];
+        let view = cx.new(|cx| {
+            crate::ChoiceView::new(title.into(), items, cx)
+                .with_checks(checked, vec![])
+                .with_none_allowed()
+                .with_filter()
+                .with_effects(&[crate::semantics::Effect::Write])
+        });
+        self.show_generate_fields(view, names, window, cx, move |this, chosen, _, cx| {
+            if chosen.is_empty() {
+                return;
+            }
+            let Some(editor) = this.active_editor() else {
+                return;
+            };
+            if (editor.entity_id(), editor.read(cx).revision()) != source {
+                return this.hint_status("The file changed. Open Generate again.".into(), cx);
+            }
+            if editor.read(cx).is_read_only() {
+                return this.hint_status("The file is read-only".into(), cx);
+            }
+            match structure.generate(kind, Some(&chosen)) {
+                Ok(edits) => {
+                    let text = editor.read(cx).state.buffer.text();
+                    apply_byte_edits(&editor, &text, &edits, false, cx);
+                    this.status = Some(format!("Generated {}", label(kind)));
+                }
+                Err(why) => this.status = Some(why),
+            }
+        });
+    }
+
+    fn show_generate_fields(
+        &mut self,
+        view: Entity<crate::ChoiceView>,
+        names: Vec<Option<String>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        accept: impl Fn(&mut Self, Vec<String>, &mut Window, &mut Context<Self>) + 'static,
+    ) {
         self.jvm_popup_place = self.caret_list_place(cx);
         self._jvm_popup_events = Some(cx.subscribe_in(
             &view,
@@ -301,7 +367,7 @@ impl WorkbenchView {
                         .iter()
                         .filter_map(|r| names.get(*r).cloned().flatten())
                         .collect();
-                    this.generate_template(kind, Some(chosen), window, cx);
+                    accept(this, chosen, window, cx);
                 }
                 cx.notify();
             },

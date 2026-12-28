@@ -17077,6 +17077,101 @@ async fn column_edit_preview() {
     );
 }
 
+/// SPEC-0122 v11 AK-29: Rust choices, preview and write in a nested module.
+#[tokio::test]
+async fn rust_generate_code() {
+    let (mut client, root) = connect().await;
+    let path = "src/lib.rs";
+    let file = root.join(path);
+    let source = "mod inner {\n    struct P {\n        foo: String,\n        bar: u32,\n    }\n}\n";
+    std::fs::write(&file, source).unwrap();
+    let ctor = json!({"path": path, "line": 2, "kind": "constructor", "fields": ["foo"]});
+    let preview = json_text(&client.call("generate_code", ctor).await);
+    assert_eq!(preview["applied"], false);
+    let text = preview["text"].as_str().unwrap();
+    assert!(text.contains("pub fn new(foo: String) -> Self"), "{text}");
+    assert!(text.contains("bar: Default::default()"), "{text}");
+    for line in [0, 99] {
+        let mut bad = json!({"path": path, "line": line});
+        let refused = client.call("generate_choices", bad.clone()).await;
+        assert!(
+            error_message(&refused).contains("outside the file"),
+            "{refused}"
+        );
+        bad["kind"] = json!("constructor");
+        bad["dry_run"] = json!(false);
+        assert!(is_error(&client.call("generate_code", bad).await));
+    }
+    for mut args in [
+        json!({"kind": "getters", "fields": ["missing"]}),
+        json!({"kind": "getters", "template": "fluent"}),
+        json!({"kind": "setters", "override_annotation": true}),
+        json!({"kind": "to_string"}),
+    ] {
+        args["path"] = json!(path);
+        args["line"] = json!(3);
+        args["dry_run"] = json!(false);
+        assert!(is_error(&client.call("generate_code", args).await));
+    }
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), source);
+
+    let args =
+        json!({"path": path, "line": 3, "kind": "getters", "fields": ["foo"], "dry_run": false});
+    let applied = json_text(&client.call("generate_code", args).await);
+    assert_eq!(applied["applied"], true);
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(applied["text"], text);
+    assert!(text.contains("pub fn foo(&self) -> &String"), "{text}");
+    assert!(!text.contains("fn bar("), "{text}");
+    let choices = json_text(
+        &client
+            .call("generate_choices", json!({"path": path, "line": 2}))
+            .await,
+    );
+    let kinds = choices["kinds"].as_array().unwrap();
+    assert_eq!(kinds.len(), 3);
+    assert_eq!(kinds[0]["kind"], "constructor");
+    assert_eq!(kinds[0]["label"], "new");
+    assert_eq!(kinds[1]["kind"], "getters");
+    assert_eq!(
+        kinds[1]["fields"],
+        json!([{"name": "bar", "type": "u32", "checked": true}])
+    );
+    assert_eq!(kinds[2]["kind"], "setters");
+    assert!(kinds.iter().all(|k| k["templates"] == json!([])));
+}
+
+/// The chooser and preview see unsaved Rust fields even without the right to write.
+#[tokio::test]
+async fn rust_generate_code_reads_the_open_document_without_write() {
+    use ferris_idea_editor::{TextSnapshot, documents::DocumentRegistry};
+    let docs = DocumentRegistry::default();
+    let (mut client, root) =
+        connect_exact(&[], |server, _| server.with_documents(docs.clone())).await;
+    let file = root.join("src/lib.rs");
+    std::fs::write(&file, "").unwrap();
+    docs.open(
+        &DocumentRegistry::key(&file),
+        TextSnapshot::from_text("struct P { foo: String }"),
+        true,
+    );
+    let mut args = json!({"path": "src/lib.rs", "line": 1});
+    let choices = json_text(&client.call("generate_choices", args.clone()).await);
+    assert_eq!(choices["kinds"][0]["fields"][0]["name"], "foo");
+    args["kind"] = json!("setters");
+    let preview = json_text(&client.call("generate_code", args.clone()).await);
+    assert!(
+        preview["text"]
+            .as_str()
+            .unwrap()
+            .contains("pub fn set_foo(&mut self, value: String)")
+    );
+    args["dry_run"] = json!(false);
+    let refused = client.call("generate_code", args).await;
+    assert!(error_message(&refused).contains("write"), "{refused}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "");
+}
+
 /// SPEC-0132: Generate in a Kotlin class.
 #[tokio::test]
 async fn kotlin_generate_code() {

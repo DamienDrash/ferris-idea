@@ -82,6 +82,7 @@ pub mod reference_name;
 pub mod related;
 pub mod rename;
 pub mod rename_text;
+pub mod rust_generate;
 pub mod safe_delete;
 pub mod script_completion;
 pub mod script_structure;

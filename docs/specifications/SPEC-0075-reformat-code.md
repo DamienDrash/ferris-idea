@@ -1,6 +1,6 @@
 # SPEC-0075: Reformat Code from the editor
 
-- **Version:** 7 · **Date:** 2026-11-17 (v7: through a language server every caret and the selection stay on their text and a text changed meanwhile is left alone, behaviour 2, AK-8; a selection in a Go, Rust, TOML, YAML, Svelte or Kotlin file goes through the whole file, SPEC-0043 v8 behaviour 15; headless pre-check OBS-0074); 2026-11-14 (v6: Reformat File… with its options, behaviour 8, AK-6 and AK-7; ninth package of docs/research/KEYMAP_COVERAGE.md); 2026-11-13 (v5: the layout of both formatters follows the second comparison, SPEC-0043 v6, OBS-0036 FM5b and FM6b, and the Markdown formatter can refuse a file, behaviour 7); 2026-11-13 (v4: SQL and Markdown files are formatted by Ferris IDEA itself, behaviour 7, SPEC-0043 v5, OBS-0036 FM5 and FM6; SCSS and Less indent with two spaces, behaviour 1, OBS-0036 FM1); 2026-11-13 (v3: a file nothing can format says so in the status bar instead of doing nothing, behaviour 6, with the sentences of SPEC-0043 v4; headless run for F-039); 2026-11-12 (v2: Python files are formatted with the project's ruff or black, SPEC-0329; OBS-0034 L9)
+- **Version:** 8 · **Date:** 2026-12-28 (v8: Optimize Imports in Rust, behaviour 9, AK-9 to AK-11) · 2026-11-17 (v7: through a language server every caret and the selection stay on their text and a text changed meanwhile is left alone, behaviour 2, AK-8; a selection in a Go, Rust, TOML, YAML, Svelte or Kotlin file goes through the whole file, SPEC-0043 v8 behaviour 15; headless pre-check OBS-0074); 2026-11-14 (v6: Reformat File… with its options, behaviour 8, AK-6 and AK-7; ninth package of docs/research/KEYMAP_COVERAGE.md); 2026-11-13 (v5: the layout of both formatters follows the second comparison, SPEC-0043 v6, OBS-0036 FM5b and FM6b, and the Markdown formatter can refuse a file, behaviour 7); 2026-11-13 (v4: SQL and Markdown files are formatted by Ferris IDEA itself, behaviour 7, SPEC-0043 v5, OBS-0036 FM5 and FM6; SCSS and Less indent with two spaces, behaviour 1, OBS-0036 FM1); 2026-11-13 (v3: a file nothing can format says so in the status bar instead of doing nothing, behaviour 6, with the sentences of SPEC-0043 v4; headless run for F-039); 2026-11-12 (v2: Python files are formatted with the project's ruff or black, SPEC-0329; OBS-0034 L9)
 - **Sources:** GEN (reformat the file or the selection by shortcut; F-039), OSS (action id `ReformatCode`
   with ⌥⌘L / Ctrl+Alt+L in the ported keymaps), SPEC-0043 (formatting through the language server),
   SPEC-0072 (requests on unsaved text)
@@ -76,7 +76,8 @@ Lay out code according to the language's formatter without leaving the editor.
       the status bar says so.
    c. **Optimize imports** — after formatting, the imports are optimized as `OptimizeImports`
       does (Java and Kotlin by Ferris IDEA, Python by ruff or the language server, SPEC-0329;
-      JavaScript, TypeScript, Vue and Svelte by the language server, SPEC-0123 v4). In a file
+      JavaScript, TypeScript, Vue and Svelte by the language server, SPEC-0123 v4, and Rust
+      as in behaviour 9). In a file
       of another language the status bar says that imports were not optimized there.
    The list shows the options' last choice in this window (Optimize imports unchecked at
    first). Space toggles the selected row, Enter runs with the checked ones (none checked:
@@ -92,6 +93,19 @@ Lay out code according to the language's formatter without leaving the editor.
    `git_diff` gives the changed lines, `format_file` with `range` formats them, and
    `optimize_imports` follows. [OSS: id, keys and the title "Reformat File…" of the open
    platform; GEN]
+
+9. **Rust imports (v8).** `OptimizeImports` sorts consecutive private `use` declarations in
+   each scope and the names in brace groups. It drops identical imports within a run or group.
+   Blank lines separate runs. Comments, attributes, re-exports, glob imports and anonymous trait
+   imports stay in place. Other code keeps its formatting. [GEN, OSS: tree-sitter-rust grammar]
+   - Only a matching `rustc` diagnostic for `unused_imports` from rust-analyzer allows removing
+     an unused name. A trait may be used without its name appearing again. If the buffer differs
+     from disk or diagnostics are unavailable, sort and deduplicate without guessing. Report when
+     unused imports could not be checked. [GEN, STD: LSP publishDiagnostics, SPEC-0042]
+   - Use the visible text, apply one undoable edit and leave read-only or changed documents alone.
+     Reformat File with Optimize imports uses the same rules. The MCP tool `optimize_imports`
+     previews the text by default. Only a request with `dry_run: false` and write permission
+     can apply changes. [GEN, SPEC-0053, SPEC-0220]
 
 ## Acceptance criteria
 - **AK-1** Formatting and rename plans on unsaved text, with the replaced texts taken from that text
@@ -125,6 +139,14 @@ Lay out code according to the language's formatter without leaving the editor.
   the text and the selection (`a_reformatted_selection_stays_selected`); with two carets in the
   file both stay before the same character after the whole file is formatted
   (`every_caret_stays_on_its_text`).
+
+- **AK-9 (v8, behaviour 9)** Rust imports sort within a scope, preserve comments, line endings
+  and re-exports and keep implicitly used traits. Only diagnosed unused names disappear. A
+  second pass on the result makes no further edits. [GEN]
+- **AK-10 (v8, behaviour 9)** Both editor actions sort Rust imports with one undo step. A
+  read-only buffer and a buffer changed during the request stay untouched. [GEN]
+- **AK-11 (v8, behaviour 9)** MCP previews the open Rust document, refuses an unauthorized write
+  and reports no change after a successful write. [GEN]
 
 ## Out of scope
 Optimize imports from `ReformatCode` itself (v6: from Reformat File…, behaviour 8), rearrange code,

@@ -3,7 +3,7 @@
 <package xmlns="http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd">
   <metadata>
     <id>ferris-idea</id>
-    <version>1.16.0</version>
+    <version>1.17.0</version>
     <title>Ferris IDEA</title>
     <authors>Ferris IDEA project</authors>
     <owners>DamienDrash</owners>
@@ -17,7 +17,7 @@
     <tags>code-editor database developer-tools ide mcp rust</tags>
     <summary>Experimental Rust-native IDE for code and databases</summary>
     <description>Ferris IDEA is an integrated development environment written in Rust. It edits, navigates, runs and debugs code in many languages, works with databases, and offers its operations to AI agents through the Model Context Protocol. It sends no telemetry and does not look for updates by itself.</description>
-    <releaseNotes>https://github.com/DamienDrash/ferris-idea/releases/tag/v1.16.0</releaseNotes>
+    <releaseNotes>https://github.com/DamienDrash/ferris-idea/releases/tag/v1.17.0</releaseNotes>
   </metadata>
   <files>
     <file src="tools\**" target="tools" />

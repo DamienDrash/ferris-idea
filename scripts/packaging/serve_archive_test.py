@@ -21,6 +21,7 @@ esac
 """
 FILES = {
     "bin/ferris-idea-serve": STUB,
+    "bin/ferris-idea-sandbox-launch": STUB,
     "README.md": "readme",
     "selfhost.toml": 'data_dir = "/var/lib/ferris-idea"',
     "LICENSE.md": "licence",

@@ -27,6 +27,34 @@ fn sandbox_child() {
     }
 }
 
+/// What the made-up provider's answer contains.
+pub const PROVIDER_ANSWER: &str = "made-up provider";
+
+/// A tunnel to `target` through the proxy that `HTTPS_PROXY` names, or its refusal.
+fn proxied(target: &str) -> Result<std::net::TcpStream, String> {
+    let url = std::env::var("HTTPS_PROXY").map_err(|_| "no HTTPS_PROXY")?;
+    let addr = url.trim_start_matches("http://");
+    let s = std::net::TcpStream::connect(addr).map_err(|e| e.to_string())?;
+    s.set_read_timeout(Some(std::time::Duration::from_secs(5)))
+        .ok();
+    connect_through(s, target)
+}
+
+/// Asks the proxy at the other end of `s` for a tunnel to `target`.
+fn connect_through<S: std::io::Read + std::io::Write>(mut s: S, target: &str) -> Result<S, String> {
+    write!(s, "CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n").map_err(|e| e.to_string())?;
+    let mut head = Vec::new();
+    let mut byte = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") && s.read(&mut byte).map_err(|e| e.to_string())? == 1 {
+        head.push(byte[0]);
+    }
+    let head = String::from_utf8_lossy(&head).into_owned();
+    match head.lines().next() {
+        Some(line) if line.contains(" 200 ") => Ok(s),
+        line => Err(line.unwrap_or_default().to_owned()),
+    }
+}
+
 fn run(action: &str) -> Result<(), String> {
     use std::io::{Read, Write};
     use std::time::Duration;
@@ -84,26 +112,48 @@ fn run(action: &str) -> Result<(), String> {
                 .map_err(|e| e.to_string())
         }
         // `proxy:<host:port>`: CONNECT through HTTPS_PROXY; ok only for `200`.
-        "proxy" => {
-            let url = std::env::var("HTTPS_PROXY").map_err(|_| "no HTTPS_PROXY")?;
-            let addr = url.trim_start_matches("http://");
-            let mut s = std::net::TcpStream::connect(addr).map_err(|e| e.to_string())?;
-            s.set_read_timeout(Some(Duration::from_secs(5))).ok();
-            write!(s, "CONNECT {arg} HTTP/1.1\r\nHost: {arg}\r\n\r\n")
-                .map_err(|e| e.to_string())?;
-            let mut buf = [0u8; 256];
-            let n = s.read(&mut buf).map_err(|e| e.to_string())?;
-            let line = String::from_utf8_lossy(&buf[..n])
-                .lines()
-                .next()
-                .unwrap_or_default()
-                .to_string();
-            if line.contains(" 200 ") {
-                Ok(())
-            } else {
-                Err(line)
+        "proxy" => proxied(arg).map(|_| ()),
+        // `ask:<host:port>`: asks a provider through the proxy, as an agent does; ok only when its
+        // answer arrives. `follow:<host:port>`: asks it, then follows the redirect it answers.
+        "ask" | "follow" => {
+            let mut s = proxied(arg)?;
+            write!(s, "GET / HTTP/1.0\r\nHost: {arg}\r\n\r\n").map_err(|e| e.to_string())?;
+            let mut answer = String::new();
+            s.read_to_string(&mut answer).map_err(|e| e.to_string())?;
+            if !answer.contains(PROVIDER_ANSWER) {
+                return Err(format!("the provider did not answer: {answer}"));
             }
+            if kind == "ask" {
+                return Ok(());
+            }
+            let to = answer
+                .lines()
+                .find_map(|l| l.strip_prefix("Location: http://"))
+                .ok_or("no redirect")?;
+            proxied(to.trim_end_matches('/')).map(|_| ())
         }
+        // `past:<host:port>`: asks the proxy's own socket, past the forwarder, after trying to
+        // remove it; the socket is the one mounted as `proxy.sock`.
+        #[cfg(unix)]
+        "past" => {
+            let mounts = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
+            let socket = mounts
+                .lines()
+                .filter_map(|l| l.split_whitespace().nth(4))
+                .find(|p| p.ends_with("/proxy.sock"))
+                .ok_or("no proxy socket is mounted")?;
+            if std::fs::remove_file(socket).is_ok() {
+                return Ok(());
+            }
+            let s = std::os::unix::net::UnixStream::connect(socket).map_err(|e| e.to_string())?;
+            connect_through(s, arg).map(|_| ())
+        }
+        // `datagram:<addr>`: sends one UDP datagram, as a name lookup does; whether it arrives is
+        // checked by the receiver.
+        "datagram" => std::net::UdpSocket::bind("127.0.0.1:0")
+            .and_then(|s| s.send_to(b"lookup", arg))
+            .map(|_| ())
+            .map_err(|e| e.to_string()),
         // `pty:`: `script` creates a new pseudo-terminal pair and runs `stty` and `tty` in it
         // (SPEC-0347 v3.9 behaviours 6b and 8h); ok only when both work there.
         "pty" => {

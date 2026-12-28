@@ -259,7 +259,26 @@ pub fn open_project(path: &Path, cx: &mut App) -> Result<bool, String> {
     }
     // A local folder opens through the in-process path, the only one (`SPEC-0317` v17
     // detail 16).
-    crate::workbench_view::open_local_in_process(&root, file.as_deref(), cx)
+    let new = crate::workbench_view::open_local_in_process(&root, file.as_deref(), cx)?;
+    if new {
+        ask_about_trust(&root, cx)?;
+    }
+    Ok(new)
+}
+
+/// Lets the new window of `root` ask whether to trust an untrusted project (`SPEC-0278`
+/// behaviour 1), whichever way the project was opened. Returns the window.
+fn ask_about_trust(root: &Path, cx: &mut App) -> Result<AnyWindowHandle, String> {
+    let handle = project_window(root, cx).ok_or("the project window is not registered")?;
+    let bench = handle
+        .downcast::<WorkbenchView>()
+        .ok_or("the window is no project window")?;
+    bench
+        .update(cx, |_, window, cx| {
+            cx.defer_in(window, |b, window, cx| b.ask_trust(true, window, cx));
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(handle)
 }
 
 /// Opens the first window of a start on the folder `root` and `file` in it: the in-process window
@@ -271,16 +290,7 @@ pub fn open_first_project(
     cx: &mut App,
 ) -> Result<AnyWindowHandle, String> {
     crate::workbench_view::open_local_in_process(root, file, cx)?;
-    let handle = project_window(root, cx).ok_or("the project window is not registered")?;
-    let bench = handle
-        .downcast::<WorkbenchView>()
-        .ok_or("the window is no project window")?;
-    bench
-        .update(cx, |_, window, cx| {
-            cx.defer_in(window, |b, window, cx| b.ask_trust(true, window, cx));
-        })
-        .map_err(|e| e.to_string())?;
-    Ok(handle)
+    ask_about_trust(root, cx)
 }
 
 /// Opens the folder `root` in a window that keeps its files in its own editors, without a

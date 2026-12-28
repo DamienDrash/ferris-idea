@@ -6,6 +6,27 @@
 //! nothing listens on the network. `--wss` (`SPEC-0325`) starts the secure WebSocket endpoint for
 //! browsers: TLS only, authenticated, on loopback unless the network is explicitly allowed.
 
+// A message that goes around the cleaner of `terminal_text` is an error (`SPEC-0366` v7).
+#![cfg_attr(not(test), deny(clippy::print_stdout, clippy::print_stderr))]
+
+// The messages of every file below are cleaned at a terminal (`SPEC-0366` v7 behaviour 21): the
+// printing macros here are those of `terminal_text`, not those of the standard library.
+macro_rules! println {
+    ($($text:tt)*) => {
+        ferris_idea_core::clean_println!($($text)*)
+    };
+}
+macro_rules! eprintln {
+    ($($text:tt)*) => {
+        ferris_idea_core::clean_eprintln!($($text)*)
+    };
+}
+macro_rules! eprint {
+    ($($text:tt)*) => {
+        ferris_idea_core::clean_eprint!($($text)*)
+    };
+}
+
 pub mod control;
 pub mod device;
 pub mod identity;
@@ -372,12 +393,12 @@ pub fn serve_cli(args: &[String]) -> ExitCode {
         Ok(o) => o,
         Err(e) => {
             eprintln!("error: {e}");
-            eprint!("{SERVE_USAGE}");
+            ferris_idea_core::terminal_text::eprint_text(SERVE_USAGE);
             return ExitCode::from(2);
         }
     };
     if o.help {
-        print!("{SERVE_USAGE}");
+        ferris_idea_core::terminal_text::print_text(SERVE_USAGE);
         return ExitCode::SUCCESS;
     }
     // `SPEC-0324` v6 behaviour 7g: the relay belongs to `--pair` only.

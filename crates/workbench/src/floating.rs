@@ -68,6 +68,11 @@ impl Render for FloatingToolWindow {
             .text_color(c(p.ui_text))
             .text_size(px(13.))
             .children(body);
-        crate::window_buttons::with_title_bar(root, tool.title(), window, cx)
+        crate::window_buttons::with_title_bar(
+            root,
+            &crate::button_names::window_name(tool),
+            window,
+            cx,
+        )
     }
 }

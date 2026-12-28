@@ -429,11 +429,20 @@ impl IdeServer {
                         .iter()
                         .map(|id| window_of(id))
                         .collect::<Result<_, _>>()?;
+                    // Names under the buttons make the stripes wider (SPEC-0061 v28 behaviour 75).
+                    let names = self
+                        .ide_settings_file
+                        .as_deref()
+                        .map(ferris_idea_core::load_ide_settings)
+                        .unwrap_or_default()
+                        .appearance
+                        .button_names;
                     Some(tool_window_frame(
                         theme,
                         &layout,
                         &shown,
                         &split_shown,
+                        names,
                         width,
                         height,
                     ))

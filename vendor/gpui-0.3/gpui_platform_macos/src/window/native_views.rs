@@ -1,3 +1,4 @@
+// Modified by Ferris IDEA (what and why: vendor/gpui-0.3/FERRIS_IDEA.md).
 //! Composites platform views beneath a window's GPUI content.
 //!
 //! GPUI's focus decides which view receives keyboard input: the window's first
@@ -1382,13 +1383,13 @@ pub(super) fn gpui_view_is_focused(state: &MacWindowState) -> bool {
 /// which the window does not report correctly while that is changing.
 fn update_accessibility_focus(window_state: &Rc<Mutex<MacWindowState>>, is_first_responder: bool) {
     let events = {
-        let Some(mut lock) = window_state.try_lock() else {
+        let Some(lock) = window_state.try_lock() else {
             return;
         };
         let is_focused = is_first_responder && lock.native_window().isKeyWindow();
-        lock.accesskit_adapter
-            .as_mut()
-            .and_then(|adapter| adapter.update_view_focus_state(is_focused))
+        // Ferris IDEA change 23 (see FERRIS_IDEA.md).
+        lock.accessibility
+            .update(|adapter| adapter.update_view_focus_state(is_focused))
     };
     if let Some(events) = events {
         events.raise();

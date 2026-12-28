@@ -117,7 +117,7 @@ impl IdeServer {
             "top" => blocking(move || host.top(&name))
                 .await
                 .and_then(|t| json_result(json!({"container": args.container, "titles": t.titles, "processes": t.processes}))),
-            "files" => match self.require(ferris_idea_core::Grant::Run).await {
+            "files" => match self.require_run_in_trusted().await {
                 Err(e) => Err(e),
                 Ok(()) => {
                     let p = path.clone();
@@ -126,7 +126,7 @@ impl IdeServer {
                     })
                 }
             },
-            "read_file" => match self.require(ferris_idea_core::Grant::Run).await {
+            "read_file" => match self.require_run_in_trusted().await {
                 Err(e) => Err(e),
                 Ok(()) => blocking(move || host.read_file(&name, &path))
                     .await

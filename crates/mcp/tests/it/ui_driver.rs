@@ -135,6 +135,14 @@ fn fixture(frame: u64) -> Tree {
             .effects(&[Effect::None]),
         Rect::new(700., 100., 200., 24.),
     );
+    push(
+        Semantics::new(Role::Terminal)
+            .name("Terminal")
+            .test_id("terminal-view")
+            .action(AxAction::Click)
+            .effects(&[Effect::Run]),
+        Rect::new(10., 300., 600., 150.),
+    );
     b.finish(frame)
 }
 
@@ -287,7 +295,7 @@ async fn connect(
     grants: &[ferris_idea_core::Grant],
     window: Option<Arc<DriverWindow>>,
 ) -> (Client, PathBuf) {
-    connect_with(grants, window, true).await
+    connect_with(grants, window, true, None).await
 }
 
 /// Like [`connect`]; without `keeps` there is no grant file, so what the person allows holds for
@@ -296,6 +304,7 @@ async fn connect_with(
     grants: &[ferris_idea_core::Grant],
     window: Option<Arc<DriverWindow>>,
     keeps: bool,
+    trust: Option<ferris_idea_core::trust::TrustSettings>,
 ) -> (Client, PathBuf) {
     let root = temp_workspace();
     let (client_io, server_io) = tokio::io::duplex(256 * 1024);
@@ -310,6 +319,9 @@ async fn connect_with(
     if let Some(w) = window {
         let w: Arc<dyn Window> = w;
         server = server.with_window(w);
+    }
+    if let Some(trust) = trust {
+        server = server.with_trust(trust);
     }
     tokio::spawn(async move {
         let running = server.serve(tokio::io::split(server_io)).await.unwrap();
@@ -479,6 +491,41 @@ async fn uisec3_missing_rights_over_mcp() {
     );
 }
 
+/// SPEC-0319 v16 behaviour 34, SPEC-0278 v11 AK-18: in a project that is not trusted `run` does
+/// not reach the window, nobody is asked for it, and the words are those of safe mode.
+#[tokio::test]
+async fn v16_no_run_through_the_window_in_an_untrusted_project() {
+    use ferris_idea_core::Grant;
+    let click = json!({"locator": "id=terminal-view", "action": "click"});
+    let shown = json!({"command": "tool_window", "id": "terminal"});
+    let file = std::env::temp_dir().join(format!("ferris-idea-ui-trust-{}", std::process::id()));
+    let _ = std::fs::remove_file(&file);
+    for grants in [&[Grant::Ui][..], &[Grant::Ui, Grant::Run]] {
+        let window = Arc::new(DriverWindow::default());
+        *window.answer.lock().unwrap() = Some(PermissionAnswer::AllowOnce);
+        let trust = ferris_idea_core::trust::TrustSettings::with_file(&file);
+        let (mut client, root) =
+            connect_with(grants, Some(window.clone()), true, Some(trust)).await;
+        set_external(&root, true);
+        for (tool, arguments) in [("ui_act", &click), ("ui_command", &shown)] {
+            let e = error(&client.call(tool, arguments.clone()).await);
+            assert!(e.starts_with("Safe mode:"), "{tool}: {e}");
+        }
+        assert_eq!(*window.delivered.lock().unwrap(), 0);
+        assert_eq!(*window.asked.lock().unwrap(), 0);
+        // Reading the window stays as it was.
+        ok(&client
+            .call("ui_find", json!({"locator": "id=terminal-view"}))
+            .await);
+    }
+    // Trusted (safe mode is off in this program), the same click arrives.
+    let window = Arc::new(DriverWindow::default());
+    let (mut client, root) = connect(&[Grant::Ui, Grant::Run], Some(window.clone())).await;
+    set_external(&root, true);
+    ok(&client.call("ui_act", click).await);
+    assert!(*window.delivered.lock().unwrap() > 0);
+}
+
 /// AK-8 (MCP part) and UISEC-7: a shortcut, a find, an assertion; every call carries the route's
 /// own workspace; a disabled button is found and asserted disabled.
 #[tokio::test]
@@ -617,7 +664,7 @@ async fn uisec10_stop_withdraws_ui_of_this_session() {
     let _one = STOPS.lock().await;
     let window = Arc::new(DriverWindow::default());
     *window.answer.lock().unwrap() = Some(PermissionAnswer::Always);
-    let (mut client, root) = connect_with(&[], Some(window.clone()), false).await;
+    let (mut client, root) = connect_with(&[], Some(window.clone()), false, None).await;
     set_external(&root, true);
     let find = json!({"locator": "id=commit-button"});
     ok(&client.call("ui_find", find.clone()).await);

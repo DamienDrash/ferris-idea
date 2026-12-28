@@ -1,6 +1,10 @@
 # SPEC-0278: Project trust and safe mode
 
-- **Version:** 9 · **Date:** 2026-12-26 (v9: Trust Project… is an action, so a project in safe mode can
+- **Version:** 11 · **Date:** 2026-12-27 (v11: every MCP tool that starts a program needs a trusted
+  project, behaviour 5d, AK-18; `trust add` is not for hosted agents, behaviour 10a, AK-19);
+  2026-12-27 (v10: the window has words of its own for the question, the banner
+  and the refusals, which name the whole risk, in its languages; a name cannot change what they appear to say,
+  behaviours 2, 3, 3a, 5 and 7, AK-17 — redesign slice 12); 2026-12-26 (v9: Trust Project… is an action, so a project in safe mode can
   be trusted later by keyboard, behaviour 7a, AK-16); 2026-12-22 (v8: one change of the trusted locations at a time across
   processes, behaviour 6a, AK-15); 2026-12-22 (v7: a language server starts in safe mode only when it is
   known to run nothing of the project, behaviours 9 to 9b, AK-13, AK-14; until v6 rust-analyzer,
@@ -37,8 +41,9 @@ until then opens it in safe mode: files open and can be edited, nothing of the p
    holding nothing but what `git init` wrote: it is trusted as a project at once and opens without
    the question (SPEC-0094 v10 behaviour 14, `project_popup_model::trust_new_project`); a clone still
    asks.
-2. **Answers.** *Preview in Safe Mode* (the default answer, Return), *Trust Project*, *Trust
-   Projects in "<parent>"* (trusts the parent folder, so every project below it, behaviour 6) and
+2. **Answers.** *Open in Safe Mode* (the default answer, Return; asked again from the banner *Stay in
+   Safe Mode*; until v9 *Preview in Safe Mode*), *Trust Project*, *Trust Every Project in “<parent>”*
+   (until v9 *Trust Projects in "<parent>"*; trusts the parent folder, so every project below it, behaviour 6) and
    *Don't Open* (Escape: closes the window; the project was not opened, so it does not move to
    the front of the recent projects). When it was the only project window, the Welcome window
    follows, as after Close Project of the last window (SPEC-0094 v10 behaviour 9, SPEC-0355
@@ -51,8 +56,19 @@ until then opens it in safe mode: files open and can be edited, nothing of the p
    `Gemfile` (Ruby code run by Bundler), `.Rprofile`, `package.json` scripts, `node_modules`
    (ESLint, Prettier, TypeScript of the project), `.venv` (the project's Python interpreter),
    run configurations (`.ferris-idea/run.toml`, `.run/`, `.idea/runConfigurations`). With nothing
-   found it says so and that trusting allows running configurations, tests and tasks. [GEN,
-   IMP-0006]
+   found it says so. [GEN, IMP-0006]
+   **v10:** the window's question has these parts, in its language (SPEC-0369): whether to trust the
+   project, by its name; the full path of the folder on a line of its own; that programs from the folder may
+   start, some by themselves and without asking again, that language servers restart with all their
+   functions and build files may be run to read the project, and that all these can read, change and delete
+   the person's files; what was found, each with what it starts, or that nothing was found yet and what is
+   added later may run too; what safe mode allows, and that commands typed in the Terminal still run. The command
+   line and MCP keep their words. [GEN: decision of the panel of 2026-12-26]
+   **3a. (v10) Names are not trusted either.** In the question, its answers and what the window says after an
+   answer, a control character, a mark that changes the writing direction or another invisible character of a
+   folder's name is shown as its code (`<U+202E>`), so it neither starts a line nor turns text round nor
+   hides; a part of a path written from right to left stays in its place. What is trusted is the folder itself,
+   whatever is shown. [STD: Unicode UAX #9 and UTR #36; rule 12]
 4. **Native and accessible.** The question is a native alert of the platform, so screen readers and
    automation can answer it (unlike drawn dialogs, IMP-0005). [GEN]
 
@@ -70,6 +86,10 @@ until then opens it in safe mode: files open and can be edited, nothing of the p
      startup script are whatever the repository says (SPEC-0012 v3 behaviour 12). [rule 12]
    A refused action says why and how to trust: `Safe mode: <root> is not trusted, so Ferris IDEA
    runs none of its code. Trust it with "Trust Project…" in the banner …`. [IMP-0006]
+   v10: the window says it in its own words and language, in the status bar and in the Run tab — `Not started: this
+   project is in safe mode …`, for Git `Not done: … Your files are as they were` — with *Trust Project…* as the
+   button of the answer (SPEC-0061 behaviour 74), which only asks. The sentence above stays that of the
+   command line and MCP.
    **5a. Git reads only (v6).** A repository's own configuration can name programs: content
    filters, a file system monitor, converters and programs for differences, merge drivers, hooks,
    helpers for credentials, the `ssh` command, the signing program. In an untrusted project the
@@ -90,6 +110,21 @@ until then opens it in safe mode: files open and can be edited, nothing of the p
    **5c. The default (v6).** Opening a repository asks for the project's trust itself, and starting
    `git` needs a repository opened with trust; a new caller gets the reading form without doing
    anything. A trusted project works as before. [rule 12]
+   **5d. Programs an agent starts (v11).** What behaviour 5 leaves open for the person at the window,
+   the terminal above all, is not open for agents. In an untrusted project every MCP tool that
+   starts a program, a shell or a command, here, in a container, in a cluster or on a remote host,
+   is refused with the words of behaviour 5, after its right was checked and before anything
+   starts. That is `run_command`, `terminal_command`, the run, build, test, profiling and package
+   tools, `run_plugin_configuration`, `model_server_start`, `docker_compose`, `docker_container`,
+   `docker_exec`, `devcontainer_up`, `kubernetes_exec`, `kubernetes_debug`, `kubernetes_workload`,
+   `kubernetes_port_forward`, `remote_exec`, and starting or attaching a debugger, here and on a
+   host. `set_ide_settings` does not change `shell` there, because that program starts later. The
+   UI driver takes the rights `run` and `debug` as missing there, so a client neither types into a
+   running terminal nor starts anything through the window, and gets the same words. Dry runs and
+   reading stay free, and so does what only ends or removes something. Tools whose program is fixed
+   and that need no trust are listed with the reason beside the effects table; a new tool with
+   `run`, `debug` or an effect on processes fails the tests until it checks the trust or has its
+   reason there. [rule 12, SPEC-0053]
 6. **Remembered per path.** Trusted locations are kept in `trusted-projects.toml` in the user's
    settings folder (SPEC-0053), never in the project, written atomically when they change
    (SPEC-0262). Each entry is a path and whether it was trusted as a project or as a folder; a
@@ -101,7 +136,8 @@ until then opens it in safe mode: files open and can be edited, nothing of the p
    another. Without the lock within 2 seconds nothing is changed and the reason is shown.
    [GEN, CLAUDE.md rule 12]
 7. **Banner.** A window in safe mode shows a banner above the editors: that the project is in safe
-   mode, what it would run (behaviour 3) and a *Trust Project…* button, which asks behaviour 2's
+   mode, what works and what does not until it is trusted (v10; until v9 what it would run, which the
+   question names) and a *Trust Project…* button, which asks behaviour 2's
    question again without *Don't Open*. Trusting removes the banner at once and restarts the
    project's language servers with full options. [DOC]
 7a. **(v9) By keyboard.** *Trust Project…* is also an action (`TrustProject`) in the File menu and in
@@ -170,6 +206,13 @@ until then opens it in safe mode: files open and can be edited, nothing of the p
     - `ferris-idea trust status <folder>`, `ferris-idea trust add <folder> [--folder]`,
       `ferris-idea trust list`, `ferris-idea trust remove <path>` read and change the remembered entries;
     - the window self-test trusts its own fixture folders for the process. [PO 2026-11-04]
+    **10a. Not for hosted agents (v11).** `ferris-idea trust add` changes nothing and says why when a
+    hosted agent of Ferris IDEA (SPEC-0348) started it, or when it cannot tell because the list of
+    hosted agents cannot be read. It looks at the parent chain, as SPEC-0349 behaviour 3a does.
+    `trust status`, `list` and `remove` stay free, scripts of the user work as before, and nothing
+    is asked at the terminal. This guards against accidents and is **not a boundary**: a process
+    with the user's whole shell can write the trust file itself. The boundaries are the agent's
+    sandbox (SPEC-0347), which does not let it write there, and behaviour 5d. [GEN, rule 12]
 11. **Headless MCP is gated too.** `ferris-idea mcp` applies safe mode to untrusted projects like the
     window; the library used by tests applies it only when the program switches it on, so unit
     tests see trusted projects. [GEN]
@@ -238,6 +281,19 @@ until then opens it in safe mode: files open and can be edited, nothing of the p
 - **AK-16 (v9, behaviour 7a)** In a window in safe mode the action asks the question and trusts nothing
   on its own; it is in the File menu and in Find Action's list, and `invoke` refuses it
   (`crates/workbench/tests/local_window_safe_mode.rs`).
+- **AK-17 (v10, behaviours 2, 3, 3a and 5)** In all four languages the question has the full path, every
+  kind of finding with what it starts, the sentence on language servers and build files, and *Don’t Open*;
+  a name with a line break, direction marks or Hebrew letters neither adds a line nor turns text round; both
+  refusals are in the window's words with *Trust Project…* as the button, the sentence of the command line and MCP
+  is the one of v9 (`trust_model::tests`, `crates/workbench/tests/safe_mode_git.rs`).
+- **AK-18 (v11, behaviour 5d)** Over MCP with every right, in an untrusted project, the tools that start
+  programs are refused with the words of behaviour 5 and nothing starts, the shell setting stays,
+  and the UI driver does not take a control with the effect `run`; trusted, a command runs
+  (`crates/mcp/tests/it/safe_mode_programs.rs`). Every row of the effects table with `run`, `debug`
+  or processes checks the trust or is listed with its reason (`crates/mcp/tests/it/effects.rs`).
+- **AK-19 (v11, behaviour 10a)** Below a hosted agent, and with a list that cannot be read, adding a
+  trusted location is refused with the reason; without a hosted agent among the parents it is not
+  (`agent_host::nested::tests`).
 
 ## Out of scope
 v6: Git hooks (SPEC-0230) run in trusted projects only; until v5 they ran in untrusted ones too,

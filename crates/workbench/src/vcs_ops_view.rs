@@ -759,6 +759,25 @@ impl Render for UpdateView {
                     .text_color(c(p.ui_dim))
                     .child("Local changes are stashed and restored around a rebase or reset. Enter updates, Escape cancels."),
             )
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap_2()
+                    .pt_1()
+                    .child(
+                        crate::metrics::button("update-cancel", "Cancel", false).debug_selector(|| "update-cancel".into()).on_click(
+                            cx.listener(|_, _: &gpui::ClickEvent, _, cx| {
+                                cx.emit(UpdateEvent::Close)
+                            }),
+                        ),
+                    )
+                    .child(
+                        crate::metrics::button("update-run", "Update", true).debug_selector(|| "update-run".into()).on_click(
+                            cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.run(cx)),
+                        ),
+                    ),
+            )
     }
 }
 

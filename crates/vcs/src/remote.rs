@@ -96,6 +96,9 @@ pub struct PullOutcome {
     pub merge: Option<MergeOutcome>,
     /// Upstream that was merged.
     pub upstream: String,
+    /// The branch it was joined into.
+    #[serde(default)]
+    pub branch: String,
     /// The rebase onto the upstream, when the update rebased (`SPEC-0144`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rebase: Option<crate::OpOutcome>,
@@ -112,6 +115,21 @@ pub struct PullOutcome {
     /// The reset to the upstream, when the update reset (`SPEC-0144` v4 behaviour 9).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reset: Option<crate::OpOutcome>,
+    /// Files with changes, saved or not, that kept the update from starting (`SPEC-0144` v7 behaviour
+    /// 11): only the fetch happened.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub held: Vec<String>,
+}
+
+/// How an update joins the upstream into the branch here (`SPEC-0144`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Update {
+    /// Merges it.
+    Merge,
+    /// Replays the branch's own commits onto it.
+    Rebase,
+    /// Gives the branch's own commits up.
+    Reset,
 }
 
 /// Options of the Push dialog (`SPEC-0144`).
@@ -628,55 +646,18 @@ impl Repo {
     /// only the merge is a preview; the fetch updates remote-tracking branches, as it changes no
     /// local branch or file.
     pub fn pull(&self, dry_run: bool, timeout: Duration) -> Result<PullOutcome, GitError> {
-        let current = self
-            .tracking()?
-            .into_iter()
-            .find(|t| t.current)
-            .ok_or_else(|| GitError::Rejected("HEAD is not on a branch".into()))?;
-        let upstream = current.upstream.ok_or_else(|| {
-            GitError::Rejected(format!("branch {} has no upstream", current.branch))
-        })?;
-        let remote = upstream.split('/').next().unwrap_or_default().to_owned();
-        let fetch = self.fetch(Some(&remote), timeout)?;
-        if !fetch.ok {
-            return Ok(PullOutcome {
-                fetch,
-                merge: None,
-                upstream,
-                rebase: None,
-                replayed: Vec::new(),
-                info: None,
-                dropped: Vec::new(),
-                reset: None,
-            });
-        }
-        let before = self.head_id();
-        // Preview first: a merge that would conflict is reported and not attempted.
-        let preview = self.merge(&upstream, true)?;
-        let blocked =
-            preview.kind == crate::git::MergeKind::Conflict || !preview.local_conflicts.is_empty();
-        let merge = if dry_run || blocked {
-            preview
-        } else {
-            self.merge_as(crate::JournalAction::Pull, &upstream)?
-        };
-        let info = self.moved_since(before)?;
-        Ok(PullOutcome {
-            fetch,
-            merge: Some(merge),
-            upstream,
-            rebase: None,
-            replayed: Vec::new(),
-            info,
-            dropped: Vec::new(),
-            reset: None,
-        })
+        self.update_from(self.update_fetch(timeout)?, Update::Merge, dry_run, &[])
     }
 
     /// Fetches like [`Repo::pull`], then replays the current branch's own commits onto its
     /// upstream, stashing local changes around it (`SPEC-0144`). With `dry_run` only the commits
     /// to replay are listed. A rebase that stops on conflicts waits for Continue or Abort.
     pub fn pull_rebase(&self, dry_run: bool, timeout: Duration) -> Result<PullOutcome, GitError> {
+        self.update_from(self.update_fetch(timeout)?, Update::Rebase, dry_run, &[])
+    }
+
+    /// The first half of an update: fetches the upstream's remote, the files here stay.
+    pub fn update_fetch(&self, timeout: Duration) -> Result<PullOutcome, GitError> {
         let current = self
             .tracking()?
             .into_iter()
@@ -686,28 +667,83 @@ impl Repo {
             GitError::Rejected(format!("branch {} has no upstream", current.branch))
         })?;
         let remote = upstream.split('/').next().unwrap_or_default().to_owned();
-        let fetch = self.fetch(Some(&remote), timeout)?;
-        let mut out = PullOutcome {
-            fetch,
+        Ok(PullOutcome {
+            fetch: self.fetch(Some(&remote), timeout)?,
             merge: None,
             upstream,
+            branch: current.branch,
             rebase: None,
             replayed: Vec::new(),
             info: None,
             dropped: Vec::new(),
             reset: None,
-        };
+            held: Vec::new(),
+        })
+    }
+
+    /// The second half: joins what [`Self::update_fetch`] brought, beside the files `unsaved`, whose
+    /// text only an editor has. With changes in the way nothing happens and `held` names them.
+    pub fn update_from(
+        &self,
+        mut out: PullOutcome,
+        how: Update,
+        dry_run: bool,
+        unsaved: &[String],
+    ) -> Result<PullOutcome, GitError> {
         if !out.fetch.ok {
             return Ok(out);
         }
-        out.replayed = self.rebase_preview(&out.upstream)?;
-        if !dry_run {
-            let before = self.head_id();
-            out.rebase = Some(self.pull_onto(&out.upstream)?);
-            if out.rebase.as_ref().is_some_and(|r| r.ok) {
-                out.info = self.moved_since(before)?;
+        let before = self.head_id();
+        match how {
+            Update::Merge => {
+                // Preview first: a merge that would conflict is reported and not attempted.
+                let preview = self.merge_now(&out.upstream, true, unsaved)?;
+                let conflict = preview.kind == crate::git::MergeKind::Conflict;
+                if !dry_run && !conflict {
+                    out.held.clone_from(&preview.local_conflicts);
+                }
+                out.merge = Some(if dry_run || conflict || !out.held.is_empty() {
+                    preview
+                } else {
+                    self.merge_as(crate::JournalAction::Pull, &out.upstream)?
+                });
+            }
+            Update::Rebase => {
+                out.replayed = self.rebase_preview(&out.upstream)?;
+                // Without anything new the rebase writes no file.
+                if dry_run {
+                    return Ok(out);
+                }
+                if !unsaved.is_empty() && !self.commits_between("HEAD", &out.upstream)?.is_empty() {
+                    out.held = unsaved.to_vec();
+                    return Ok(out);
+                }
+                let done = self.pull_onto(&out.upstream)?;
+                let ok = done.ok;
+                out.rebase = Some(done);
+                if !ok {
+                    return Ok(out);
+                }
+            }
+            Update::Reset => {
+                out.dropped = self
+                    .commits_between(&out.upstream, "HEAD")?
+                    .into_iter()
+                    .map(|c| format!("{} {}", c.short_id, c.summary))
+                    .collect();
+                if dry_run {
+                    return Ok(out);
+                }
+                let hard = crate::Act::Reset(crate::ResetMode::Hard);
+                out.held = self.in_the_way_of(hard, &out.upstream, unsaved)?;
+                // Saved changes, untracked files too, go into a stash around this reset.
+                out.held.retain(|f| unsaved.contains(f));
+                if out.held.is_empty() {
+                    out.reset = Some(self.reset_upstream(&out.upstream)?);
+                }
             }
         }
+        out.info = self.moved_since(before)?;
         Ok(out)
     }
 

@@ -1,0 +1,107 @@
+area	action	keys (default keymap)
+text	EditorSelectWord	control W
+text	EditorUnSelectWord	control shift W
+text	EditorDuplicate	control D
+text	EditorDeleteLine	control Y
+text	EditorJoinLines	control shift J
+text	EditorStartNewLine	shift ENTER
+text	EditorCompleteStatement	control shift ENTER
+text	MoveStatementUp	control shift UP
+text	MoveStatementDown	control shift DOWN
+text	MoveLineUp	alt shift UP
+text	MoveLineDown	alt shift DOWN
+text	CommentByLineComment	control SLASH | control DIVIDE
+text	CommentByBlockComment	control shift SLASH | control shift DIVIDE
+text	SelectNextOccurrence	alt J
+text	SelectAllOccurrences	control alt shift J
+text	EditorToggleColumnMode	alt shift INSERT
+text	$Undo	control Z | alt BACK_SPACE
+text	$Redo	control shift Z | alt shift BACK_SPACE
+text	CollapseRegion	control SUBTRACT | control MINUS
+text	ExpandRegion	control ADD | control EQUALS
+code	ShowIntentionActions	alt ENTER
+code	CodeCompletion	control SPACE
+code	SmartTypeCompletion	control shift SPACE
+code	ParameterInfo	control P
+code	QuickJavaDoc	control Q
+code	Generate	alt INSERT
+code	SurroundWith	control alt T
+code	ReformatCode	control alt L
+code	OptimizeImports	control alt O
+code	RenameElement	shift F6
+code	Move	F6
+code	SafeDelete	alt DELETE
+code	ChangeSignature	control F6
+code	IntroduceVariable	control alt V
+code	ExtractMethod	control alt M
+code	Inline	control alt N
+code	Refactorings.QuickListPopupAction	control alt shift T
+code	GotoNextError	F2
+code	GotoPreviousError	shift F2
+go	SearchEverywhere	double shift
+go	GotoAction	control shift A
+go	GotoClass	control N
+go	GotoFile	control shift N
+go	GotoSymbol	control shift alt N
+go	RecentFiles	control E
+go	RecentLocations	control shift E
+go	GotoDeclaration	control B
+go	GotoImplementation	control alt B
+go	GotoSuperMethod	control U
+go	GotoTest	control shift T
+go	FindUsages	alt F7
+go	ShowUsages	control alt F7
+go	FileStructurePopup	control F12
+go	GotoLine	control G
+go	Back	control alt LEFT
+go	Forward	control alt RIGHT
+go	JumpToLastChange	control shift BACK_SPACE
+go	Find	control F | alt F3
+go	Replace	control R
+go	FindInPath	control shift F
+go	ReplaceInPath	control shift R
+go	SelectIn	alt F1
+run	Run	shift F10
+run	Debug	shift F9
+run	RunClass	control shift F10
+run	ChooseRunConfiguration	alt shift F10
+run	ChooseDebugConfiguration	alt shift F9
+run	Rerun	control F5
+run	Stop	control F2
+run	CompileDirty	control F9
+run	ToggleLineBreakpoint	control F8
+run	ViewBreakpoints	control shift F8
+run	StepOver	F8
+run	StepInto	F7
+run	StepOut	shift F8
+run	Resume	F9
+run	EvaluateExpression	alt F8
+git	CheckinProject	control K
+git	Vcs.UpdateProject	control T
+git	Vcs.Push	control shift K
+git	Git.Branches	control shift BACK_QUOTE
+git	Vcs.QuickListPopupAction	alt BACK_QUOTE
+git	ChangesView.Revert	control alt Z
+git	NextDiff	F7
+git	PreviousDiff	shift F7
+window	ActivateProjectToolWindow	alt 1
+window	ActivateCommitToolWindow	alt 0
+window	ActivateRunToolWindow	alt 4
+window	ActivateDebugToolWindow	alt 5
+window	ActivateProblemsViewToolWindow	alt 6
+window	ActivateStructureToolWindow	alt 7
+window	ActivateServicesToolWindow	alt 8
+window	ActivateVersionControlToolWindow	alt 9
+window	ActivateTerminalToolWindow	alt F12
+window	HideActiveWindow	shift ESCAPE
+window	HideAllWindows	control shift F12
+window	JumpToLastWindow	F12
+window	MaximizeToolWindow	control shift QUOTE
+window	Switcher	ctrl TAB | ctrl shift TAB
+window	NextTab	alt RIGHT
+window	PreviousTab	alt LEFT
+window	CloseContent	control F4
+window	ShowSettings	control alt S
+window	SaveAll	control S
+window	QuickChangeScheme	control BACK_QUOTE
+window	ToggleBookmark	F11

@@ -15,7 +15,7 @@ use gpui::{Entity, TestAppContext, VisualTestContext, px};
 
 const A: &str = "hello world\nsecond line\n";
 
-fn scratch(tag: &str) -> PathBuf {
+pub(crate) fn scratch(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
         "ferris-idea-local-in-process-{tag}-{}",
         std::process::id()
@@ -29,7 +29,7 @@ fn scratch(tag: &str) -> PathBuf {
 }
 
 /// The default settings: nothing chooses the path (`SPEC-0317` v17 detail 16).
-fn settings(dir: &Path, cx: &mut TestAppContext) {
+pub(crate) fn settings(dir: &Path, cx: &mut TestAppContext) {
     let s = ferris_idea_core::IdeSettings::default();
     cx.update(|cx| {
         cx.set_global(IdeSettingsFile(dir.join("settings/settings.toml")));
@@ -40,7 +40,7 @@ fn settings(dir: &Path, cx: &mut TestAppContext) {
 }
 
 /// Lets the window's frame loop and the backend's threads run until `done` holds.
-fn wait_for(
+pub(crate) fn wait_for(
     cx: &mut VisualTestContext,
     what: &str,
     mut done: impl FnMut(&mut VisualTestContext) -> bool,
@@ -68,7 +68,7 @@ struct Seen {
 }
 
 /// The project window `open_project` opened for `root`.
-fn window_of(root: &Path, cx: &mut TestAppContext) -> Entity<WorkbenchView> {
+pub(crate) fn window_of(root: &Path, cx: &mut TestAppContext) -> Entity<WorkbenchView> {
     let root = root.to_path_buf();
     cx.update(|cx| {
         ferris_idea_workbench::project_windows::workbenches(cx)
@@ -84,7 +84,10 @@ fn window_of(root: &Path, cx: &mut TestAppContext) -> Entity<WorkbenchView> {
 }
 
 /// The window whose root view is `bench`.
-fn handle_of(bench: &Entity<WorkbenchView>, cx: &mut TestAppContext) -> gpui::AnyWindowHandle {
+pub(crate) fn handle_of(
+    bench: &Entity<WorkbenchView>,
+    cx: &mut TestAppContext,
+) -> gpui::AnyWindowHandle {
     cx.update(|cx| {
         cx.windows()
             .into_iter()

@@ -128,6 +128,21 @@ pub fn no_new_privs(status: &str) -> bool {
     })
 }
 
+/// Why `ferris-idea trust add` changes nothing for this caller (`SPEC-0278` v11 behaviour 10a): a
+/// hosted agent of the list in `registry` started it, or that is unknown. A guard against
+/// accidents, not a boundary: whoever has the user's shell can write the trust file. The Linux
+/// flag of [`nested_reason`] does not count, since the user's own scripts can run with it too.
+pub fn trust_refusal(registry: Option<&Path>) -> Option<String> {
+    let why = match inside_hosted(registry?) {
+        Ok(false) => return None,
+        Ok(true) => "a hosted agent started this command".to_owned(),
+        Err(why) => format!("whether a hosted agent started this command is unknown ({why})"),
+    };
+    Some(format!(
+        "refused: {why}; only the person trusts a project, in the window or in a terminal of their own (SPEC-0278)"
+    ))
+}
+
 fn inside_hosted(dir: &Path) -> Result<bool, String> {
     let entries = match std::fs::read_dir(dir) {
         Ok(e) => e,
@@ -224,17 +239,24 @@ mod tests {
         }
         // No list: outside every hosted agent.
         assert_eq!(nested_reason(false, Some(&dir)), None);
+        assert_eq!(trust_refusal(Some(&dir)), None);
+        assert_eq!(trust_refusal(None), None);
         // This test's own parent on the list: inside.
         let parent = std::os::unix::process::parent_id();
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join(parent.to_string()), "").unwrap();
         let why = nested_reason(false, Some(&dir)).unwrap();
         assert!(why.contains("inside a hosted agent"), "{why}");
+        // SPEC-0278 AK-19 (v11): adding a trusted location is refused there too.
+        let why = trust_refusal(Some(&dir)).unwrap();
+        assert!(why.starts_with("refused: a hosted agent started"), "{why}");
         // A list that cannot be read fails closed.
         std::fs::remove_dir_all(&dir).unwrap();
         std::fs::write(&dir, "not a folder").unwrap();
         let why = nested_reason(false, Some(&dir)).unwrap();
         assert!(why.contains("unknown"), "{why}");
+        let why = trust_refusal(Some(&dir)).unwrap();
+        assert!(why.contains("is unknown"), "{why}");
         let _ = std::fs::remove_file(&dir);
     }
 }

@@ -59,8 +59,8 @@ async fn agent_host_adapters_shows_records_limits_and_problems() {
 }
 
 /// SPEC-0348 v9.2 AK-26: `agent_host_start` starts a headless CLI only with its one prompt. On
-/// Linux one with `hosts` is refused, since the sandbox cannot enforce them there yet (SPEC-0347
-/// behaviour 10); there the one without network runs (SPEC-0348 behaviour 56).
+/// Linux one with `hosts` needs the sandbox's namespaces layer (SPEC-0347 v3.14 behaviour 8d);
+/// where only Landlock is there it is refused and the one without network runs.
 #[tokio::test]
 async fn agent_host_start_runs_a_headless_cli_with_its_prompt() {
     use ferris_idea_core::Grant;
@@ -127,7 +127,8 @@ async fn agent_host_start_runs_a_headless_cli_with_its_prompt() {
     let list = json_text(&client.call("agent_host_list", json!({})).await);
     assert_eq!(list["hosted"], json!([]), "nothing ran: {list}");
 
-    if cfg!(target_os = "linux") {
+    if !ferris_idea_sandbox::availability_for(true).available {
+        assert_eq!(dry["sandbox"]["ready"], false, "{dry}");
         let refused = client
             .call(
                 "agent_host_start",
@@ -136,10 +137,8 @@ async fn agent_host_start_runs_a_headless_cli_with_its_prompt() {
             .await;
         assert!(is_error(&refused), "{refused}");
         assert!(
-            error_message(&refused).contains(
-                "agent `cli` is not started: the sandbox refused it: a policy with hosts cannot \
-                 be enforced on Linux in this version (SPEC-0347 behaviour 10)"
-            ),
+            error_message(&refused)
+                .contains("the policy has hosts and user namespaces are not available"),
             "{refused}"
         );
         let list = json_text(&client.call("agent_host_list", json!({})).await);

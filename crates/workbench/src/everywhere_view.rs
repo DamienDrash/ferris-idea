@@ -167,12 +167,17 @@ fn host_hits(
     if wanted.is_empty() || query.trim().is_empty() {
         return None;
     }
+    // Only paths the host accepts: one outside the project would make it refuse the whole search.
+    let recent: Vec<String> = known
+        .iter()
+        .filter_map(|p| ferris_idea_session::paths::check_relative(&p.to_string_lossy()).ok())
+        .collect();
     let v = host(
         "search.everywhere",
         serde_json::json!({
             "query": query, "categories": wanted, "limit": limit,
             "include_non_project": everything,
-            "recent": known.iter().map(|p| p.to_string_lossy().replace('\\', "/")).collect::<Vec<_>>(),
+            "recent": recent,
         }),
     )
     .ok()?;

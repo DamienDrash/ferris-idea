@@ -6,6 +6,7 @@
 
 #[cfg(unix)]
 mod agent_way;
+mod branch_switch;
 mod device_mcp;
 mod device_runs;
 mod git_ops;

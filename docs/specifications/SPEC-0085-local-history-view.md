@@ -1,6 +1,8 @@
 # SPEC-0085: Local History view
 
-- **Version:** 2 · **Date:** 2026-11-15 (v2: title with the file, entries as changes with date and time showing the state before them, search, patch, stepping through the differences, both sides marked; OBS-0057 H1–H5)
+- **Version:** 4 · **Date:** 2026-12-26 (v4: the deleted files of a folder in the window,
+  behaviours 19 to 22); 2026-12-26 (v3: the deleted files below a folder are listed and restored,
+  behaviours 14 to 18, core part); 2026-11-15 (v2: title with the file, entries as changes with date and time showing the state before them, search, patch, stepping through the differences, both sides marked; OBS-0057 H1–H5)
 - **Sources:** GEN (the saved versions of a file listed by time, each compared with the current text,
   one of them put back; F-019), OSS (action id `LocalHistory.ShowHistory`, which has no default shortcut
   and is found through Search Everywhere), SPEC-0044 (local history), SPEC-0084 (diff viewer); v2: OBS
@@ -54,6 +56,44 @@ Get back a version of a file that was never committed.
    other way round; modified lines on both sides as before. Only this view does so; the diff viewer
    of SPEC-0084 keeps its look. [OBS]
 
+**Deleted files of a folder (v3).** The core part; the folder's view comes with the window.
+
+14. **Deletion noted (v3):** deleting in the IDE, by an agent's `delete_path`, or by undo and redo of a
+   file operation records each file before it goes and, once it is gone, its deletion. [GEN]
+15. **List (v3):** for a folder of the project, or the whole project, also when the folder itself is
+   gone: every recorded file below it that is not on disk and whose contents are still kept, the
+   newest deletion first, each with the time, the size and the revision that would come back. A file
+   gone without a noted deletion (removed outside the IDE) counts with the time of its last
+   revision. At most 500 are listed, and the answer says when there are more. Without such a file the
+   list is empty. [GEN]
+16. **Restore (v3):** writes the last contents before the deletion, byte for byte (line ends and
+   any encoding as they were), creating missing folders. The present state (the file is gone) is
+   recorded first, and the restore as "Revert". File permissions are not kept. [GEN]
+17. **Refused (v3), nothing written:** something already has that name; the path is not a plain path
+   inside the project (`..`, absolute); a folder on the way, or the name itself, is a link, wherever
+   it leads (SPEC-0317 behaviour 18b); the path lies in `.git` or in `.ferris-idea`. The history is a
+   file in the project and is not trusted to name a place. Such paths of `.git` and `.ferris-idea`
+   are not listed either. [GEN]
+18. **Limit (v3):** a file larger than 2 MiB is not recorded (SPEC-0044 behaviour 2); one that grew
+   beyond that after its last record comes back in the older state. [GEN]
+
+**Deleted files in the window (v4).**
+
+19. **Open (v4):** Local History › Show History of a folder, the project folder included, in the
+   Project tree's menu; and `LocalHistory.ShowHistory` (Search Everywhere) with the tree focused on a
+   folder. With the tree focused on a file it opens that file and its history; elsewhere the history
+   of the active file as before; with neither, the deleted files of the project folder. [GEN]
+20. **Never silent (v4):** without a deleted file below the folder the status bar says so and names
+   the folder; a file that cannot be opened has its reason there too. [GEN]
+21. **View (v4):** over the editor area, headed "Deleted Files: <folder name>": one row per file
+   (behaviour 15) with its path below the folder and date and time, the newest selected. Up, Down,
+   Home, End or a click choose; Restore (Enter) restores it (behaviour 16); Close (Escape) closes.
+   With more than 500 the view says so. [GEN]
+22. **After a restore (v4):** the view closes, the Project tree shows the file selected and has the
+   focus, and the status bar says "Restored <path>". A refusal (behaviour 17) is said in the status
+   bar and the view stays. Safe mode does not stand in the way: nothing of the project runs. In a
+   project on another computer the view says that it is not available there. [GEN]
+
 ## Acceptance criteria
 - **AK-1** Ages, row texts and the filter of workspace labels (unit tests of `history_model`).
 - **AK-2** In a real window (`ferris-idea ui --selftest`, workspace in the temp folder behind `/var`):
@@ -69,9 +109,20 @@ Get back a version of a file that was never committed.
   side is the state before it; typed text narrows the list; Create Patch puts the patch on the
   clipboard; Next Difference steps; Revert puts the state before back as one undo step.
 
+- **AK-6 (v3)** (`crates/core/tests/it/history_deleted.rs`): deleted files below a folder are listed
+  newest first, also with the folder gone, bounded; nothing deleted gives an empty list; restore
+  after delete gives the same bytes (CRLF, not UTF-8) and creates the folders.
+- **AK-7 (v3)** (same file): an existing file is refused and unchanged; a linked folder on the way,
+  `..`, `.git` and `.ferris-idea` are refused and nothing is written.
+
+- **AK-8 (v4)** In a window in safe mode (`crates/workbench/tests/folder_history_window.rs`):
+  `GiftCard.java` deleted, then restored byte for byte from its folder's history by keys alone, by
+  the mouse alone, and from Search Everywhere with the tree focused; without a deleted file and
+  with nothing chosen the status bar or the view answers.
+
 ## Out of scope
 History of a directory or the whole project, a selection's history, putting labels from the view,
-recent changes across files, the history of deleted files.
+recent changes across files.
 
 ## Known deviations from the reference
 The reference shows the history in a separate window and offers Revert for single changes; Ferris IDEA

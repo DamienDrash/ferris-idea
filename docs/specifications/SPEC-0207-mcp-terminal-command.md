@@ -1,6 +1,7 @@
 # SPEC-0207: Running a command in a terminal from MCP
 
-- **Version:** 4 · **Date:** 2026-12-26 (v4: messages of safe mode and Create File name paths without the
+- **Version:** 5 · **Date:** 2026-12-27 (v5: it needs a trusted project, as `run_command` does, SPEC-0278 v11
+  behaviour 5d); 2026-12-26 (v4: messages of safe mode and Create File name paths without the
   prefix, behaviour 3b, AK-6); 2026-12-09 (v3: the quiet pause of behaviour 3c counts only time the
   wait watched the output, after a test on a loaded build server took a stall of its own wait for
   silence of the program; AK-5 checks the timing with a clock of the test's own); 2026-12-04 (v2: `terminal_command` on a Windows host — the shell of
@@ -26,7 +27,7 @@
    `dry_run`. [ADR-0008]
 2. **Preview:** `dry_run` defaults to true and returns the shell, the command line, folder, timeout and
    size without starting anything. [Decision 2026-10-31]
-3. **Run:** `dry_run=false` needs the `run` right. The command runs as `<shell> -c <command>` in a
+3. **Run:** `dry_run=false` needs the `run` right and (v5) a trusted project. The command runs as `<shell> -c <command>` in a
    pseudo terminal (`$SHELL`, else `/bin/sh`; `TERM=xterm-256color`), in its own process group. The
    result is the exit code (null after the timeout, which ends the group), `timed_out`, the duration
    and the output as the terminal shows it: scrollback and screen as text without trailing empty

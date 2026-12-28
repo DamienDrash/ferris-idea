@@ -228,6 +228,7 @@ impl WorkbenchView {
                         buttons: vec!["Delete".into(), "Cancel".into()],
                         default: 1,
                         cancel: Some(1),
+                        keys: Default::default(),
                     },
                     DrawnFor::DeleteLayout(saved),
                 ));

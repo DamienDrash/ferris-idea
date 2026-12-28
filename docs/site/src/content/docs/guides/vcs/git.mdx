@@ -142,8 +142,8 @@ A file belongs to one list as a whole; there are no partial changelists. Up to 1
 
 You can look at status, file colors, the gutter, diffs, annotations, the log and the list of
 branches. Committing, staging, rolling back, switching or creating a branch, merging, rebasing,
-stashing, tagging, undoing, fetching, pulling and pushing are refused with "Safe mode: … is not
-trusted, so Ferris IDEA only reads its repository", and nothing is changed.
+stashing, tagging, undoing, fetching, pulling and pushing are refused with "Not done: this
+project is in safe mode", and nothing is changed.
 
 Some views show less: files kept in Git LFS may appear as modified, changes inside a submodule do not
 appear, and the counters of incoming and outgoing commits, upstreams, tags and recent branches are
@@ -159,7 +159,7 @@ commit signing, no code analysis before a commit, no shelf, and no other version
 
 ## When it does not work
 
-- **"Safe mode: … is not trusted, so Ferris IDEA only reads its repository"**: trust the project
+- **"Not done: this project is in safe mode"**: trust the project
   first, as described above.
 - **"Commit blocked by … hook"**: read the hook's output under the message, fix the problem and
   commit again, or untick **Run Git hooks** if you mean to skip it.

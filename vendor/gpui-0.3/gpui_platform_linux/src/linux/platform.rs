@@ -1,3 +1,4 @@
+// Modified by Ferris IDEA (what and why: vendor/gpui-0.3/FERRIS_IDEA.md).
 use std::{
     cell::RefCell,
     env,
@@ -14,12 +15,10 @@ use std::{io::Read as _, os::fd::AsRawFd};
 use anyhow::ensure;
 use anyhow::{Context as _, anyhow};
 #[cfg(any(feature = "wayland", feature = "x11"))]
-use ashpd::{
-    desktop::{
-        Request,
-        inhibit::{InhibitFlags, InhibitOptions, InhibitProxy},
-    },
-    enumflags2::BitFlags,
+// Ferris IDEA change 22: ashpd 0.14 has its own flags type.
+use ashpd::desktop::{
+    Request,
+    inhibit::{InhibitFlags, InhibitOptions, InhibitProxy},
 };
 use calloop::{EventLoop, LoopHandle, LoopSignal, channel::Sender};
 use futures::channel::oneshot;
@@ -1720,7 +1719,7 @@ async fn inhibit_idle_sleep(reason: String, executor: BackgroundExecutor) -> Res
     let request = proxy
         .inhibit(
             None,
-            BitFlags::from(InhibitFlags::Suspend),
+            InhibitFlags::SUSPEND, // Ferris IDEA change 22
             InhibitOptions::default().set_reason(reason.as_str()),
         )
         .await

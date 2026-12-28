@@ -5,11 +5,15 @@
 //! `SPEC-0387` behaviour 7: a cloud metadata address is never reached, not even through a rule that
 //! names it; behaviour 2: the web IDE's egress gateway is the same proxy on the address of a
 //! workspace's private network ([`AllowlistProxy::start_on`]).
+//!
+//! `SPEC-0347` v3.14 behaviour 10: on Linux the proxy listens on a Unix socket and on no port
+//! ([`AllowlistProxy::start_on_socket`]); the sandbox's forwarder passes its loopback port on to it.
 
 use std::io::{self, Read, Write};
 use std::net::{
     IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs,
 };
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -25,6 +29,14 @@ pub const MAX_HEAD: usize = 8 * 1024;
 pub const HEAD_TIMEOUT: Duration = Duration::from_secs(10);
 /// Most tunnels open at once.
 pub const MAX_TUNNELS: usize = 64;
+/// The port of the sandbox's own loopback on which the Linux forwarder listens (`SPEC-0347` v3.14
+/// behaviour 10). The network namespace is new, so nothing else can hold it.
+pub const FORWARDER_PORT: u16 = 3128;
+/// How the folder of a proxy's socket begins its name, and the socket in it.
+#[cfg(unix)]
+const FOLDER: &str = "fi-proxy-";
+#[cfg(unix)]
+const SOCKET: &str = "proxy.sock";
 /// Most decisions kept for the summary; older ones are dropped.
 const MAX_DECISIONS: usize = 1000;
 
@@ -100,9 +112,40 @@ impl Shared {
     }
 }
 
+/// A connection the proxy and the Linux forwarder carry: TCP or a Unix socket.
+pub(crate) trait Stream: Read + Write + Send + Sized + 'static {
+    /// Another handle of the same connection.
+    fn another(&self) -> io::Result<Self>;
+    /// Says that nothing more is written.
+    fn end_writing(&self);
+    /// The longest a read waits; `None` waits for ever.
+    fn read_within(&self, limit: Option<Duration>) -> io::Result<()>;
+}
+
+macro_rules! stream {
+    ($t:ty) => {
+        impl Stream for $t {
+            fn another(&self) -> io::Result<Self> {
+                self.try_clone()
+            }
+            fn end_writing(&self) {
+                let _ = self.shutdown(Shutdown::Write);
+            }
+            fn read_within(&self, limit: Option<Duration>) -> io::Result<()> {
+                self.set_read_timeout(limit)
+            }
+        }
+    };
+}
+stream!(TcpStream);
+#[cfg(unix)]
+stream!(std::os::unix::net::UnixStream);
+
 /// A running proxy; it stops accepting when dropped.
 pub struct AllowlistProxy {
     addr: SocketAddr,
+    /// Its Unix socket, when it listens on one instead of `addr`.
+    socket: Option<PathBuf>,
     shared: Arc<Shared>,
     accept: Option<JoinHandle<()>>,
 }
@@ -125,6 +168,54 @@ impl AllowlistProxy {
         }
         let listener = TcpListener::bind(addr)?;
         let addr = listener.local_addr()?;
+        Self::accept(addr, None, rules, move || listener.accept().map(|(c, _)| c))
+    }
+
+    /// Starts the proxy on a Unix socket of its own instead of a port (`SPEC-0347` v3.14 behaviour
+    /// 10): in a new folder below the system's temporary folder that only the person can open and
+    /// that goes with the proxy. Refused when that folder would lie in one of `write`, where the
+    /// sandboxed process could replace it.
+    #[cfg(unix)]
+    pub fn start_on_socket(rules: Vec<HostRule>, write: &[PathBuf]) -> io::Result<Self> {
+        let base = std::fs::canonicalize(std::env::temp_dir())?;
+        if let Some(root) = write.iter().find(|w| base.starts_with(w)) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!(
+                    "the temporary folder {} lies in the write root {}, where the process could replace the proxy's socket",
+                    base.display(),
+                    root.display()
+                ),
+            ));
+        }
+        Self::start_in(&base, rules)
+    }
+
+    /// [`Self::start_on_socket`] in a new folder below `base`.
+    #[cfg(unix)]
+    fn start_in(base: &Path, rules: Vec<HostRule>) -> io::Result<Self> {
+        let folder = new_folder(base)?;
+        remove_left_over(base, &folder);
+        let socket = folder.join(SOCKET);
+        let started = std::os::unix::net::UnixListener::bind(&socket).and_then(|listener| {
+            let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, FORWARDER_PORT));
+            Self::accept(addr, Some(socket.clone()), rules, move || {
+                listener.accept().map(|(c, _)| c)
+            })
+        });
+        if started.is_err() {
+            remove_socket(&socket);
+        }
+        started
+    }
+
+    /// The proxy over whatever `next` accepts.
+    fn accept<C: Stream>(
+        addr: SocketAddr,
+        socket: Option<PathBuf>,
+        rules: Vec<HostRule>,
+        next: impl Fn() -> io::Result<C> + Send + 'static,
+    ) -> io::Result<Self> {
         let shared = Arc::new(Shared {
             rules,
             stop: AtomicBool::new(false),
@@ -135,7 +226,8 @@ impl AllowlistProxy {
         let accept = std::thread::Builder::new()
             .name("sandbox-proxy".into())
             .spawn(move || {
-                for conn in listener.incoming() {
+                loop {
+                    let conn = next();
                     if s.stop.load(Ordering::SeqCst) {
                         break;
                     }
@@ -148,19 +240,25 @@ impl AllowlistProxy {
             })?;
         Ok(Self {
             addr,
+            socket,
             shared,
             accept: Some(accept),
         })
     }
 
-    /// The port it listens on.
+    /// The port the process finds it on; with a Unix socket the forwarder's inside the sandbox.
     pub fn port(&self) -> u16 {
         self.addr.port()
     }
 
-    /// The address it listens on.
+    /// The address of [`Self::port`].
     pub fn addr(&self) -> SocketAddr {
         self.addr
+    }
+
+    /// Its Unix socket, when it listens on one ([`Self::start_on_socket`]).
+    pub fn socket(&self) -> Option<&Path> {
+        self.socket.as_deref()
     }
 
     /// The decisions so far, oldest first.
@@ -186,16 +284,86 @@ impl AllowlistProxy {
 impl Drop for AllowlistProxy {
     fn drop(&mut self) {
         self.shared.stop.store(true, Ordering::SeqCst);
-        // Wakes the accept loop.
-        let _ = TcpStream::connect_timeout(&self.addr, Duration::from_secs(1));
-        if let Some(t) = self.accept.take() {
+        // Wakes the accept loop. A socket somebody removed cannot be reached; the loop is then not
+        // waited for, and nobody else can reach it either.
+        let woken = match &self.socket {
+            None => {
+                let _ = TcpStream::connect_timeout(&self.addr, Duration::from_secs(1));
+                true
+            }
+            #[cfg(unix)]
+            Some(socket) => std::os::unix::net::UnixStream::connect(socket).is_ok(),
+            #[cfg(not(unix))]
+            Some(_) => false,
+        };
+        if let Some(t) = self.accept.take()
+            && woken
+        {
             let _ = t.join();
+        }
+        if let Some(socket) = &self.socket {
+            remove_socket(socket);
         }
     }
 }
 
+/// A new folder below `base` that only the person can open; one that exists is never taken.
+#[cfg(unix)]
+fn new_folder(base: &Path) -> io::Result<PathBuf> {
+    use std::os::unix::fs::DirBuilderExt;
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    loop {
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let folder = base.join(format!("{FOLDER}{}-{n}", std::process::id()));
+        match std::fs::DirBuilder::new().mode(0o700).create(&folder) {
+            Ok(()) => return Ok(folder),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists && n < 10_000 => {}
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Removes the folders below `base` that a crash left (`SPEC-0347` v3.15 behaviour 10): only real
+/// folders of the owner of `new`, older than a minute (a younger one may not listen yet), whose
+/// socket is absent or answers nobody.
+#[cfg(unix)]
+fn remove_left_over(base: &Path, new: &Path) {
+    use std::os::unix::fs::MetadataExt;
+    let (Ok(owner), Ok(entries)) = (std::fs::symlink_metadata(new), std::fs::read_dir(base)) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let old = entry.metadata().is_ok_and(|m| {
+            m.is_dir()
+                && m.uid() == owner.uid()
+                && m.modified()
+                    .is_ok_and(|t| t.elapsed().is_ok_and(|e| e > Duration::from_secs(60)))
+        });
+        if !old || !entry.file_name().to_string_lossy().starts_with(FOLDER) {
+            continue;
+        }
+        let socket = entry.path().join(SOCKET);
+        if std::os::unix::net::UnixStream::connect(&socket).is_err_and(|e| {
+            matches!(
+                e.kind(),
+                io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound
+            )
+        }) {
+            remove_socket(&socket);
+        }
+    }
+}
+
+/// Removes the proxy's socket and its folder, nothing else in it.
+fn remove_socket(socket: &Path) {
+    let _ = std::fs::remove_file(socket);
+    if let Some(folder) = socket.parent() {
+        let _ = std::fs::remove_dir(folder);
+    }
+}
+
 /// Answers one client connection.
-fn serve(mut client: TcpStream, shared: &Shared) {
+fn serve<C: Stream>(mut client: C, shared: &Shared) {
     let (head, rest) = match read_head(&mut client) {
         Ok(h) => h,
         Err(reason) => {
@@ -215,7 +383,7 @@ fn serve(mut client: TcpStream, shared: &Shared) {
         let _ = client.write_all(b"HTTP/1.1 405 Method Not Allowed\r\nConnection: close\r\n\r\n");
         return;
     }
-    let refuse = |client: &mut TcpStream, reason: &str| {
+    let refuse = |client: &mut C, reason: &str| {
         shared.record(target, false, reason);
         let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
     };
@@ -261,7 +429,7 @@ fn serve(mut client: TcpStream, shared: &Shared) {
     let opened = client
         .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
         .and_then(|()| upstream.write_all(&rest))
-        .and_then(|()| client.set_read_timeout(None));
+        .and_then(|()| client.read_within(None));
     if opened.is_ok() {
         tunnel(client, upstream);
     }
@@ -270,7 +438,7 @@ fn serve(mut client: TcpStream, shared: &Shared) {
 
 /// Reads the request head within [`HEAD_TIMEOUT`] and [`MAX_HEAD`]; answers it and the bytes
 /// that came after it.
-fn read_head(client: &mut TcpStream) -> Result<(String, Vec<u8>), String> {
+fn read_head(client: &mut impl Stream) -> Result<(String, Vec<u8>), String> {
     let deadline = Instant::now() + HEAD_TIMEOUT;
     let mut buf = Vec::new();
     let mut chunk = [0u8; 1024];
@@ -286,9 +454,7 @@ fn read_head(client: &mut TcpStream) -> Result<(String, Vec<u8>), String> {
         if left.is_zero() {
             return Err("request head too slow".into());
         }
-        client
-            .set_read_timeout(Some(left))
-            .map_err(|e| e.to_string())?;
+        client.read_within(Some(left)).map_err(|e| e.to_string())?;
         match client.read(&mut chunk) {
             Ok(0) => return Err("closed before the request head ended".into()),
             Ok(n) => buf.extend_from_slice(&chunk[..n]),
@@ -344,17 +510,17 @@ fn v4_local(v4: Ipv4Addr) -> bool {
 }
 
 /// Copies both ways until both directions have ended.
-fn tunnel(client: TcpStream, upstream: TcpStream) {
-    let (Ok(mut c2), Ok(mut u2)) = (client.try_clone(), upstream.try_clone()) else {
+pub(crate) fn tunnel(client: impl Stream, upstream: impl Stream) {
+    let (Ok(mut c2), Ok(mut u2)) = (client.another(), upstream.another()) else {
         return;
     };
     let (mut c1, mut u1) = (client, upstream);
     let up = std::thread::spawn(move || {
         let _ = io::copy(&mut c1, &mut u1);
-        let _ = u1.shutdown(Shutdown::Write);
+        u1.end_writing();
     });
     let _ = io::copy(&mut u2, &mut c2);
-    let _ = c2.shutdown(Shutdown::Write);
+    c2.end_writing();
     let _ = up.join();
 }
 
@@ -428,5 +594,57 @@ mod tests {
         assert_eq!(split_target("example.com"), None);
         assert_eq!(split_target("example.com:0"), None);
         assert_eq!(split_target(":80"), None);
+    }
+
+    /// SPEC-0347 v3.15 AK-26.
+    #[cfg(unix)]
+    #[test]
+    fn the_folder_a_crash_left_goes_at_the_next_start() {
+        use std::os::unix::net::UnixListener;
+        let base = tempfile::tempdir().unwrap();
+        let folder = |name: &str| {
+            let path = base.path().join(name);
+            std::fs::create_dir(&path).unwrap();
+            path
+        };
+        let age = |path: &Path| {
+            let before = std::time::SystemTime::now() - Duration::from_secs(120);
+            std::fs::File::open(path)
+                .and_then(|f| f.set_modified(before))
+                .unwrap();
+        };
+        // Closing a listener leaves its socket in the file system, as a killed process does.
+        let crashed = folder("fi-proxy-1-0");
+        drop(UnixListener::bind(crashed.join(SOCKET)).unwrap());
+        let empty = folder("fi-proxy-1-1");
+        let living = folder("fi-proxy-1-2");
+        let _listener = UnixListener::bind(living.join(SOCKET)).unwrap();
+        let used = folder("fi-proxy-1-3");
+        std::fs::write(used.join("notes.txt"), "x").unwrap();
+        let other = folder("somebody-else");
+        for path in [&crashed, &empty, &living, &used, &other] {
+            age(path);
+        }
+        let new = folder("fi-proxy-1-4");
+        // A link of the name leads to a folder that would go if it had the name itself.
+        let target = folder("target");
+        age(&target);
+        let link = base.path().join("fi-proxy-1-5");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+
+        let proxy = AllowlistProxy::start_in(base.path(), Vec::new()).unwrap();
+        assert!(!crashed.exists());
+        assert!(!empty.exists());
+        for kept in [
+            &living.join(SOCKET),
+            &used.join("notes.txt"),
+            &other,
+            &new,
+            &target,
+            &link,
+        ] {
+            assert!(kept.exists(), "{}", kept.display());
+        }
+        assert!(proxy.socket().unwrap().exists());
     }
 }

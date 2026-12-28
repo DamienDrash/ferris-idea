@@ -1,7 +1,8 @@
 //! Optional AI Assistant for Ferris IDEA (`SPEC-0138`): a chat with an OpenAI-compatible endpoint the
 //! user names — a local server (Ollama, LM Studio, llama.cpp) or any provider. Off by default; no
 //! provider is built in, and nothing is sent until the user switches it on and names an endpoint.
-//! The API key stays in the system keychain and is sent only to that endpoint (no redirects).
+//! The API key stays in the system keychain and is sent only to that endpoint (no redirects), over
+//! plain `http` only to this computer ([`endpoint_request`]).
 
 pub mod agent_config;
 pub mod claude_acp;
@@ -10,6 +11,7 @@ pub mod claude_plan;
 pub mod claude_run;
 pub mod claude_session;
 pub mod context;
+pub mod endpoint_request;
 pub mod inline_parts;
 pub mod live;
 pub mod presence_check;
@@ -21,8 +23,11 @@ use std::time::Duration;
 
 use ferris_idea_core::{AiSettings, CompletionApi};
 use ferris_idea_database::{SecretRef, SecretStore};
-use ferris_idea_http::{ResolvedRequest, parse_url, send_once, send_streaming};
+use ferris_idea_http::parse_url;
 use serde::{Deserialize, Serialize};
+
+use endpoint_request::EndpointRequest;
+pub use endpoint_request::plain_http_refusal;
 
 /// Providers with an OpenAI-compatible API the settings offer as templates (`SPEC-0143`): name and
 /// base URL. Each bills its API separately from its chat subscription; the user's key decides.
@@ -48,30 +53,18 @@ pub fn provider_of(endpoint: &str) -> Option<&'static str> {
 /// The model ids the endpoint offers (`GET {endpoint}/models`), sorted; sends nothing else.
 pub fn list_models(endpoint: &str, key: Option<&str>) -> Result<Vec<String>, AiError> {
     let url = format!("{}/models", endpoint.trim().trim_end_matches('/'));
-    parse_url(&url).map_err(|e| AiError::Endpoint(endpoint.to_owned(), e.to_string()))?;
-    let mut headers = vec![("Accept".to_owned(), "application/json".to_owned())];
-    if let Some(k) = key.filter(|k| !k.is_empty()) {
-        headers.push(("Authorization".into(), format!("Bearer {k}")));
-        // Anthropic's native header, which its compatibility layer accepts too.
-        if url.starts_with("https://api.anthropic.com/") {
-            headers.push(("x-api-key".into(), k.to_owned()));
-            headers.push(("anthropic-version".into(), "2023-06-01".into()));
-        }
+    // Anthropic's native header, which its compatibility layer accepts too.
+    let native = key.filter(|k| !k.is_empty() && url.starts_with("https://api.anthropic.com/"));
+    let mut request = EndpointRequest::new(endpoint, url.clone(), key, None, "application/json")?;
+    if let Some(k) = native {
+        request = request
+            .with("x-api-key", k)
+            .with("anthropic-version", "2023-06-01");
     }
-    let request = ResolvedRequest {
-        name: None,
-        line: 0,
-        method: "GET".into(),
-        url,
-        headers,
-        body: String::new(),
-        unresolved: Vec::new(),
-    };
-    let response = send_once(&request, TIMEOUT).map_err(|e| AiError::Transport(e.to_string()))?;
-    let text = response.text.unwrap_or_default();
+    let (status, text) = request.send(TIMEOUT)?;
     let json: serde_json::Value = serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
-    if !(200..300).contains(&response.status) {
-        return Err(status_error(response.status, &text, key));
+    if !(200..300).contains(&status) {
+        return Err(status_error(status, &text, key));
     }
     let mut ids: Vec<String> = json["data"]
         .as_array()
@@ -148,6 +141,10 @@ pub enum AiError {
     /// The endpoint is not a usable URL.
     #[error("endpoint `{0}`: {1}")]
     Endpoint(String, String),
+    /// The endpoint is on another computer over plain `http`; nothing was sent
+    /// ([`plain_http_refusal`], `SPEC-0138` v10 behaviour 14).
+    #[error("{0}")]
+    PlainHttp(String),
     /// Sending failed.
     #[error("{0}")]
     Transport(String),
@@ -368,7 +365,7 @@ fn chat_request(
     key: Option<&str>,
     body: String,
     stream: bool,
-) -> Result<ResolvedRequest, AiError> {
+) -> Result<EndpointRequest, AiError> {
     request_at(
         settings,
         key,
@@ -445,35 +442,19 @@ fn request_at(
     url: String,
     body: String,
     stream: bool,
-) -> Result<ResolvedRequest, AiError> {
+) -> Result<EndpointRequest, AiError> {
     if !settings.enabled {
         return Err(AiError::Disabled);
     }
     if settings.endpoint.trim().is_empty() || settings.model.trim().is_empty() {
         return Err(AiError::NotConfigured);
     }
-    parse_url(&url).map_err(|e| AiError::Endpoint(settings.endpoint.clone(), e.to_string()))?;
     let accept = if stream {
         "text/event-stream"
     } else {
         "application/json"
     };
-    let mut headers = vec![
-        ("Content-Type".to_owned(), "application/json".to_owned()),
-        ("Accept".to_owned(), accept.to_owned()),
-    ];
-    if let Some(k) = key.filter(|k| !k.is_empty()) {
-        headers.push(("Authorization".into(), format!("Bearer {k}")));
-    }
-    Ok(ResolvedRequest {
-        name: None,
-        line: 0,
-        method: "POST".into(),
-        url,
-        headers,
-        body,
-        unresolved: Vec::new(),
-    })
+    EndpointRequest::new(&settings.endpoint, url, key, Some(body), accept)
 }
 
 fn status_error(status: u16, text: &str, key: Option<&str>) -> AiError {
@@ -528,10 +509,9 @@ pub fn chat(
     }
     let body = request_body(settings.model.trim(), messages);
     let request = chat_request(settings, key, body, false)?;
-    let response = send_once(&request, TIMEOUT).map_err(|e| AiError::Transport(e.to_string()))?;
-    let text = response.text.unwrap_or_default();
-    if !(200..300).contains(&response.status) {
-        return Err(status_error(response.status, &text, key));
+    let (status, text) = request.send(TIMEOUT)?;
+    if !(200..300).contains(&status) {
+        return Err(status_error(status, &text, key));
     }
     answer_of(&text)
 }
@@ -589,7 +569,7 @@ pub fn chat_stream(
     let mut done = false;
     let mut stopped = false;
     let mut events = None;
-    let (status, headers) = send_streaming(&request, TIMEOUT, &mut |bytes: &[u8]| {
+    let status = request.stream(TIMEOUT, &mut |bytes: &[u8]| {
         raw.extend_from_slice(bytes);
         let sse = *events.get_or_insert_with(|| {
             String::from_utf8_lossy(&raw)
@@ -615,9 +595,7 @@ pub fn chat_stream(
             }
         }
         !done
-    })
-    .map_err(|e| AiError::Transport(e.to_string()))?;
-    let _ = headers;
+    })?;
     if !(200..300).contains(&status) {
         return Err(status_error(status, &String::from_utf8_lossy(&raw), key));
     }
@@ -760,11 +738,9 @@ fn fim_answer(
 ) -> Result<String, AiError> {
     let body = fim_body(settings.model.trim(), before, after, varied);
     let request = request_at(settings, key, fim_url(&settings.endpoint), body, false)?;
-    let response = send_once(&request, Duration::from_secs(20))
-        .map_err(|e| AiError::Transport(e.to_string()))?;
-    let text = response.text.unwrap_or_default();
-    if !(200..300).contains(&response.status) {
-        return Err(status_error(response.status, &text, key));
+    let (status, text) = request.send(Duration::from_secs(20))?;
+    if !(200..300).contains(&status) {
+        return Err(status_error(status, &text, key));
     }
     let json: serde_json::Value = serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
     let answer = json["choices"][0]["text"]
@@ -800,11 +776,9 @@ fn inline_answer(
         false,
     );
     let request = chat_request(settings, key, body, false)?;
-    let response = send_once(&request, Duration::from_secs(20))
-        .map_err(|e| AiError::Transport(e.to_string()))?;
-    let text = response.text.unwrap_or_default();
-    if !(200..300).contains(&response.status) {
-        return Err(status_error(response.status, &text, key));
+    let (status, text) = request.send(Duration::from_secs(20))?;
+    if !(200..300).contains(&status) {
+        return Err(status_error(status, &text, key));
     }
     Ok(clean_completion(&answer_of(&text)?, &before_part))
 }

@@ -266,6 +266,46 @@ fn a_call_inside_reads_what_was_typed_just_before() {
     assert!(place.inner().documents().is_empty());
 }
 
+/// `SPEC-0318` v14 behaviour 50: a checkout in the workspace knows the text just typed on the server.
+#[test]
+fn a_checkout_inside_sees_what_was_typed_just_before() {
+    let dir = scratch("checkout");
+    let p = dir.join("p");
+    let git = |args: &[&str]| {
+        let id = ["-c", "user.name=T", "-c", "user.email=t@example.org"];
+        let mut git = std::process::Command::new("git");
+        let git = git.args(id).args(["-c", "commit.gpgsign=false"]).args(args);
+        assert!(git.current_dir(&p).status().unwrap().success(), "{args:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["add", "one.rs", "two.rs"]);
+    git(&["commit", "-q", "-m", "base"]);
+    git(&["checkout", "-q", "-b", "other"]);
+    std::fs::write(p.join("one.rs"), "fn other() {}\n").unwrap();
+    git(&["commit", "-q", "-am", "other"]);
+    git(&["checkout", "-q", "main"]);
+    let (outer, _place) = server(&dir, inside(&dir), false);
+    let mut s = open(&outer, &dir);
+    s.open_doc("one.rs").unwrap();
+    s.edit("one.rs", &insert(0, "// typed\n")).unwrap();
+    assert!(s.settle(SLOW));
+    let ask = |params: Value| call(&s, "git.checkout", params);
+    let said = ask(json!({"name": "other", "unsaved": []})).unwrap();
+    assert_eq!(said["conflicts"], json!(["one.rs"]), "{said}");
+    assert_eq!(said["switched"], false, "{said}");
+    let from = json!({"name": "mine", "create": true, "start": "other", "unsaved": []});
+    let said = ask(from).unwrap();
+    assert_eq!(said["conflicts"], json!(["one.rs"]), "{said}");
+    let said = call(&s, "git.merge", json!({"source": "other", "unsaved": []})).unwrap();
+    assert_eq!(said["conflicts"], json!(["one.rs"]), "{said}");
+    let refused = ask(json!({"name": "other", "unsaved": ["../x"]})).unwrap_err();
+    assert_eq!(refused.code, ErrorCode::Invalid, "{refused}");
+    let disk = std::fs::read_to_string(p.join("one.rs")).unwrap();
+    assert_eq!(disk, "fn one() {}\n");
+    let head = std::fs::read_to_string(p.join(".git/HEAD")).unwrap();
+    assert_eq!(head.trim(), "ref: refs/heads/main");
+}
+
 /// Behaviour 65: two people type at once while the connection is cut again and again and the
 /// backend inside is replaced; both sides end with the same texts at the same revisions.
 #[test]

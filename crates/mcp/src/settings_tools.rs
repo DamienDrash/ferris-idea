@@ -3,7 +3,7 @@
 //! of the effects table, the groups and the sources of untrusted text: `build.rs` finds them
 //! (ADR-0035). Moved out of `lib.rs` without a change (ROADMAP M8.8).
 
-use crate::effects::{Change, Dry, RUN, SETTINGS, ToolEffect, tool};
+use crate::effects::{Change, Dry, RUN, SETTINGS, TRUSTED, ToolEffect, tool};
 use crate::groups::Group;
 use crate::untrusted::Source as S;
 use crate::*;
@@ -12,7 +12,7 @@ use crate::*;
 #[rustfmt::skip]
 pub(crate) const TOOL_EFFECTS: &[ToolEffect] = &[
     tool("ide_settings", &[], Dry::None, &[], &[]),
-    tool("set_ide_settings", &[Change::Settings], Dry::DryRun(true), &[], &[RUN, SETTINGS]),
+    tool("set_ide_settings", &[Change::Settings], Dry::DryRun(true), &[], &[RUN, SETTINGS, TRUSTED]),
 ];
 
 /// The groups of this module's tools (`SPEC-0006` v58 behaviour 17; joined by `build.rs`).
@@ -464,6 +464,7 @@ impl IdeServer {
             self.require(ferris_idea_core::Grant::Settings).await?;
             if sets_shell {
                 self.require(ferris_idea_core::Grant::Run).await?;
+                self.require_trusted()?;
             }
             ferris_idea_core::save_ide_changes(&file, &before, &s)
                 .map_err(|e| McpError::internal_error(e.to_string(), None))?;

@@ -4,14 +4,35 @@
 
 // The self-test chains its steps of every feature into one iterator, deeper than the default.
 #![recursion_limit = "256"]
+// A message that goes around the cleaner of `terminal_text` is an error (`SPEC-0366` v7).
+#![cfg_attr(not(test), deny(clippy::print_stdout, clippy::print_stderr))]
+
+/// `ferris-idea <domain> <verb>` (SPEC-0366): prints through its own `say` and `complain`, and
+/// answers drawn from clean text with colors, so it stands before the macros.
+#[allow(clippy::print_stdout, clippy::print_stderr)]
+mod cli_verbs;
+
+mod cli_draw;
+mod cli_views;
+
+// The messages of every file below are cleaned at a terminal (`SPEC-0366` v7 behaviour 21): the
+// printing macros here are those of `terminal_text`, not those of the standard library.
+macro_rules! println {
+    ($($text:tt)*) => {
+        ferris_idea_core::clean_println!($($text)*)
+    };
+}
+macro_rules! eprintln {
+    ($($text:tt)*) => {
+        ferris_idea_core::clean_eprintln!($($text)*)
+    };
+}
 
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod app_icon;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod claude_link;
-/// `ferris-idea <domain> <verb>` (SPEC-0366).
 mod cli_completions;
-mod cli_verbs;
 mod drive;
 #[cfg(all(test, target_os = "macos"))]
 mod f083_driver_tests;
@@ -70,6 +91,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::ExitCode;
 
+use ferris_idea_core::terminal_text::{Cleaned, print_json, print_text};
 use ferris_idea_core::{Layer, LayeredConfig, Workspace};
 use ferris_idea_languages::LanguageId;
 
@@ -331,7 +353,7 @@ fn main() -> ExitCode {
         // `--help` and `-h` (`SPEC-0321` v6 behaviour 1a); `serve`, `device`, `drive`, `trust`
         // and `quit` answer it themselves.
         [flag] if ferris_idea_serve::is_help(flag) => {
-            print!("{}", help_text(None).unwrap_or_default());
+            print_text(&help_text(None).unwrap_or_default());
             ExitCode::SUCCESS
         }
         [cmd, flag]
@@ -342,7 +364,7 @@ fn main() -> ExitCode {
                 )
                 && help_text(Some(cmd)).is_some() =>
         {
-            print!("{}", help_text(Some(cmd)).unwrap_or_default());
+            print_text(&help_text(Some(cmd)).unwrap_or_default());
             ExitCode::SUCCESS
         }
         [cmd, flag, file] if cmd == "open" && flag == "--print" => print_preview(Path::new(file)),
@@ -812,10 +834,7 @@ fn capabilities_cli(args: &[String]) -> ExitCode {
     let json = args.iter().any(|a| a == "--json");
     let rest: Vec<&String> = args.iter().filter(|a| *a != "--json").collect();
     let print = |v: serde_json::Value| {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&v).unwrap_or_else(|_| v.to_string())
-        );
+        print_json(&serde_json::to_string_pretty(&v).unwrap_or_else(|_| v.to_string()));
     };
     let domains: Vec<&str> = ferris_idea_mcp::groups::Group::ALL
         .iter()
@@ -913,10 +932,7 @@ fn call_cli(folder: &str, tool: &str, arguments: Option<&str>) -> ExitCode {
     );
     match answer {
         Ok(Answer::Ok(value)) => {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&value).unwrap_or_else(|_| value.to_string())
-            );
+            print_json(&serde_json::to_string_pretty(&value).unwrap_or_else(|_| value.to_string()));
             ExitCode::SUCCESS
         }
         Ok(Answer::ToolError(message)) | Err(message) => {
@@ -980,7 +996,7 @@ fn agent_bench_cli(args: &[String]) -> ExitCode {
                 return ExitCode::FAILURE;
             }
         }
-        None => println!("{text}"),
+        None => print_json(&text),
     }
     for r in report.runs.iter().filter(|r| r.control == r.success) {
         eprintln!(
@@ -1005,15 +1021,19 @@ fn quit_cli(args: &[String]) -> ExitCode {
     use std::io::IsTerminal;
     let stdin = std::io::stdin();
     let terminal = stdin.is_terminal();
-    let (mut input, mut out, mut err) = (stdin.lock(), std::io::stdout(), std::io::stderr());
+    let mut input = stdin.lock();
+    // What the window answers names files and projects (`SPEC-0366` v7 behaviour 21).
+    let (mut out, mut err) = (std::io::stdout(), std::io::stderr());
+    let (at_out, at_err) = (out.is_terminal(), err.is_terminal());
+    let (mut clean_out, mut clean_err) = (Cleaned(std::io::stdout()), Cleaned(std::io::stderr()));
     ExitCode::from(quit_with(
         args,
         ferris_idea_core::user_config_dir().as_deref(),
         &mut Console {
             terminal,
             input: &mut input,
-            out: &mut out,
-            err: &mut err,
+            out: if at_out { &mut clean_out } else { &mut out },
+            err: if at_err { &mut clean_err } else { &mut err },
         },
     ))
 }
@@ -1247,6 +1267,11 @@ fn trust_cli(args: &[String]) -> ExitCode {
             ExitCode::SUCCESS
         }
         [cmd, dir, rest @ ..] if cmd == "add" && rest.iter().all(|a| a == "--folder") => {
+            // Not for a hosted agent (SPEC-0278 v11 behaviour 10a).
+            use ferris_idea_core::agent_host::nested;
+            if let Some(why) = nested::trust_refusal(nested::default_registry().as_deref()) {
+                return fail(why);
+            }
             let kind = if rest.is_empty() {
                 TrustKind::Project
             } else {

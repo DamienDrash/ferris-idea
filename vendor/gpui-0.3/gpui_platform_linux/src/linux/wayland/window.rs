@@ -142,6 +142,8 @@ pub struct WaylandWindowState {
     presentation: PresentationState,
     pending_frame_callback: Option<wl_callback::WlCallback>,
     in_progress_configure: Option<InProgressConfigure>,
+    /// Ferris IDEA change 24: the usable area of the screen the compositor named, 0 when unknown.
+    room: (f32, f32),
     resize_throttle: bool,
     in_progress_window_controls: Option<WindowControls>,
     window_controls: WindowControls,
@@ -639,6 +641,7 @@ impl WaylandWindowState {
             tiling: Tiling::default(),
             window_bounds: bounds,
             in_progress_configure: None,
+            room: (0., 0.),
             resize_throttle: false,
             client,
             appearance,
@@ -1144,6 +1147,17 @@ impl WaylandWindowStatePtr {
                             } else {
                                 compute_outer_size(state.inset(), configure.size, state.tiling)
                             };
+                            // Ferris IDEA change 24: a new window fits the area the compositor named.
+                            if configure.size.is_none()
+                                && self.frame_loop.get() == FrameLoop::Unconfigured
+                            {
+                                let wanted = state.bounds.size;
+                                configure.size = super::first_size::first_size(
+                                    (f32::from(wanted.width), f32::from(wanted.height)),
+                                    state.room,
+                                )
+                                .map(|(width, height)| size(px(width), px(height)));
+                            }
                             if let Some(size) = configure.size {
                                 state.window_bounds = Bounds {
                                     origin: Point::default(),
@@ -1308,6 +1322,11 @@ impl WaylandWindowStatePtr {
                     tiling,
                 });
 
+                false
+            }
+            // Ferris IDEA change 24.
+            xdg_toplevel::Event::ConfigureBounds { width, height } => {
+                self.state.borrow_mut().room = (width as f32, height as f32);
                 false
             }
             xdg_toplevel::Event::Close => {

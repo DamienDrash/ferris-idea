@@ -43,6 +43,8 @@ on:
       - rust-toolchain.toml
   push:
     branches: [main]
+  # Of the program only: a release whose tag is not v* (a test build) is skipped in `build`, because
+  # `on:` cannot filter a release by its tag.
   release:
     types: [published]
   # Weekly: a fresh dependency audit, and the site rebuilt from main.
@@ -52,12 +54,14 @@ on:
 
 permissions: {}
 
+# A skipped run has a group of its own: in `pages` it would push a waiting deployment out.
 concurrency:
-  group: docs-${{ github.event_name == 'pull_request' && github.ref || 'pages' }}
+  group: docs-${{ (github.event_name == 'pull_request' || (github.event_name == 'release' && !startsWith(github.event.release.tag_name, 'v'))) && github.ref || 'pages' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v')
     # glibc 2.39, as the released Linux archive needs.
     runs-on: ubuntu-24.04
     permissions:
@@ -106,7 +110,7 @@ jobs:
           cp -R web-try/dist docs/site/dist/try
           test -f docs/site/dist/start/install/index.html
       - if: github.event_name != 'pull_request'
-        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: docs/site/dist
 

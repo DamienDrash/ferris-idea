@@ -223,6 +223,7 @@ impl WorkbenchView {
                                 buttons: vec!["Discard".into(), "Cancel".into()],
                                 default: 1,
                                 cancel: Some(1),
+                                keys: Default::default(),
                             },
                             DrawnFor::DiscardRunEdits,
                         ));
@@ -291,6 +292,7 @@ impl WorkbenchView {
                 buttons: vec!["Delete".into(), "Cancel".into()],
                 default: 1,
                 cancel: Some(1),
+                keys: Default::default(),
             },
             DrawnFor::DeleteRun(name.to_owned(), temporary),
         ));

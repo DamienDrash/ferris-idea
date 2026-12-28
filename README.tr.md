@@ -1,4 +1,4 @@
-<!-- translation-of: README.md blob: 27849bb81d2ffb10eed24629e7b4093e7e603ec7 review: needed -->
+<!-- translation-of: README.md blob: 8dfd6522f0cf17a53654f534fc5abbda9b70d45a review: needed -->
 <!-- Bu dosya README.md dosyasının Türkçe çevirisidir. İkisi birbirinden farklı olduğunda İngilizce sürüm geçerlidir. Üstteki satır, hangi İngilizce sürümün (Git blob) çevrildiğini kaydeder. -->
 <p align="center">
   <picture>
@@ -112,14 +112,15 @@ bağdaştırıcıları (debug adapter) dahil değildir; eksik olanın kurulum ko
 
 <a id="whats-new"></a><a id="whats-new-in-15"></a>
 
-## 1.16'daki yenilikler
+## 1.17'deki yenilikler
 
-2026-12-26'da yayımlandı. **Daha eski bir sürüm kullanıyorsan güncelle:** güvenlik açıklarını kapatır.
+2026-12-28'da yayımlandı. **Daha eski bir sürüm kullanıyorsan güncelle:** güvenlik açıklarını kapatır.
 
-- Windows 11 için ilk önizleme ve indirilebilir Android ile iPhone uygulamaları.
-- Kendi bilgisayarındaki bir projeyi bir konukla paylaş; konuk görüntüleyebilir, düzenleyebilir ya da çalıştırabilir.
-- MongoDB ve Redis değerlerini değiştir ve komutlarını tamamlama sunan bir konsolda yaz.
-- Pencerenin daha büyük bölümü yalnızca fareyle ve yalnızca klavyeyle kullanılabiliyor.
+- Yazdığın hiçbir şeyin üzerine sorulmadan yazılmaz: başka bir programın değiştirdiği dosyanın üzerine kaydetmek,
+  dal değiştirmek, birleştirmek ve reset önce sorar.
+- Yan çubuklar ve araç çubuğu düğmelerinin adlarını gösterir; bir tuş seni pencerenin bir bölümünden sonrakine götürür.
+- Yerel geçmiş bir klasörün silinen dosyalarını listeler ve geri getirir.
+- Kullanımlar, Git günlüğü, test sonuçları ve veritabanı satırları terminalde rahat okunur.
 
 Sade bir dille: [Yenilikler](https://damiendrash.github.io/ferris-idea/whats-new/) (İngilizce). Tüm değişiklikler:
 [CHANGELOG.md](CHANGELOG.md) (İngilizce).
@@ -216,7 +217,7 @@ için 4 yetki vardır ve bir şeyi değiştiren her çağrı yerel bir günlükt
 > modelinin sağlayıcısına gider.
 > [Bilinen her sınır](https://damiendrash.github.io/ferris-idea/explanation/security-and-privacy/#known-limits) (İngilizce)
 
-Ferris IDEA 507 MCP aracı sunar. v1.16.0 ile 2026-12-26'da sayıldı. Sayı derinlik hakkında bir şey söylemez:
+Ferris IDEA 507 MCP aracı sunar. v1.17.0 ile 2026-12-28'da sayıldı. Sayı derinlik hakkında bir şey söylemez:
 [tüm araçlar ve yetkileri](https://damiendrash.github.io/ferris-idea/reference/mcp-tools/) (İngilizce).
 
 <a id="use-it-or-not-yet"></a>

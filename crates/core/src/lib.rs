@@ -90,6 +90,7 @@ pub mod source_roots;
 pub mod spawn;
 pub mod takeover;
 pub mod terminal_agents;
+pub mod terminal_text;
 mod test_history;
 mod test_rerun;
 mod testreport;
@@ -112,8 +113,9 @@ pub use config::{ConfigError, Layer, LayeredConfig};
 pub use deptree::{DepNode, MAX_DEPTH, dependency_tree, module_tasks, without_omitted};
 pub use fuzzy::{FuzzyMatch, fuzzy_match, hump_match, hump_words_match, rank, words_match};
 pub use history::{
-    COMPACT_AT, DEFAULT_RETENTION, HISTORY_DIR, HistoryError, LocalHistory, MAX_RECORDED_BYTES,
-    MAX_REVISIONS_PER_FILE, Revision, RevisionKind,
+    COMPACT_AT, DEFAULT_RETENTION, DeletedFile, DeletedFiles, HISTORY_DIR, HistoryError,
+    LocalHistory, MAX_DELETED_LISTED, MAX_RECORDED_BYTES, MAX_REVISIONS_PER_FILE, Revision,
+    RevisionKind,
 };
 pub use ide_settings::{
     ActivateOnClose, AiSessionSettings, AiSettings, AppearanceSettings, CLAUDE_PLAN_MAX_SESSIONS,

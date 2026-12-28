@@ -126,7 +126,8 @@ pub struct ConfigKeyArgs {
 pub struct LocalHistoryArgs {
     /// Workspace-relative path (the file may no longer exist).
     pub path: String,
-    /// Revision id: whose content to return (`local_history`) or to restore.
+    /// Revision id: whose content to return (`local_history`) or to restore; not needed to bring
+    /// back a deleted file.
     pub revision: Option<usize>,
     /// Dry run (default true; `restore_local_revision` only).
     pub dry_run: Option<bool>,
@@ -190,13 +191,25 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Local history of a workspace file, independent of Git: records the file's current state, then lists its revisions newest first (id, time in ms, size, label, deleted). With `revision`, also returns that revision's content as text."
+        description = "Local history of a workspace file, independent of Git: records the file's current state, then lists its revisions newest first (id, time in ms, size, label, deleted). With `revision`, also returns that revision's content as text. For a folder (empty path: the project) lists the deleted files below it instead (path, time in ms, revision, size), also when the folder is gone."
     )]
     async fn local_history(
         &self,
         Parameters(args): Parameters<LocalHistoryArgs>,
     ) -> Result<CallToolResult, McpError> {
         let path = self.history_path(&args.path)?;
+        // A folder, or what was one: its deleted files (`SPEC-0044` v6 behaviour 7).
+        if args.revision.is_none() {
+            let at = self.workspace.root().join(&path);
+            let below = self.with_history(|history| Ok(history.deleted_below(&path)))?;
+            if at.is_dir() || (!at.exists() && !below.files.is_empty()) {
+                return json_result(serde_json::json!({
+                    "path": path,
+                    "deleted": below.files,
+                    "more": below.more,
+                }));
+            }
+        }
         let (revisions, content) = self.with_history(|history| {
             history
                 .record(&path)
@@ -218,20 +231,31 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Restore a workspace file to a local-history revision. The current state is recorded first, so the restore can be undone. Dry run by default: returns the content that would be written (null = the file would be deleted)."
+        description = "Restore a workspace file to a local-history revision; `revision` may be left out for a deleted file, which comes back as it last was. The current state is recorded first, so the restore can be undone. Dry run by default: returns the content that would be written (null = the file would be deleted)."
     )]
     async fn restore_local_revision(
         &self,
         Parameters(args): Parameters<LocalHistoryArgs>,
     ) -> Result<CallToolResult, McpError> {
         let path = self.history_path(&args.path)?;
-        let revision = args
-            .revision
-            .ok_or_else(|| McpError::invalid_params("revision is required", None))?;
-        let content = self.with_history(|history| {
-            history
+        let gone = std::fs::symlink_metadata(self.workspace.root().join(&path))
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+        let (revision, deleted, content) = self.with_history(|history| {
+            // The contents a deleted file had last.
+            let last = history
+                .revisions(&path)
+                .into_iter()
+                .find(|r| !r.deleted && r.kind != ferris_idea_core::RevisionKind::Label)
+                .filter(|_| gone)
+                .map(|r| r.id);
+            let revision = args
+                .revision
+                .or(last)
+                .ok_or_else(|| McpError::invalid_params("revision is required", None))?;
+            let content = history
                 .content(&path, revision)
-                .map_err(|e| McpError::invalid_params(e.to_string(), None))
+                .map_err(|e| McpError::invalid_params(e.to_string(), None))?;
+            Ok((revision, last == Some(revision), content))
         })?;
         let restored = !args.dry_run.unwrap_or(true);
         if restored {
@@ -250,9 +274,13 @@ impl IdeServer {
                 _ => {
                     self.refuse_unsaved([file.as_path()])?;
                     self.with_history(|history| {
-                        history
-                            .restore(&path, revision)
-                            .map_err(|e| McpError::internal_error(e.to_string(), None))
+                        // A deleted file never replaces what has taken its place meanwhile.
+                        if deleted {
+                            history.restore_deleted(&path)
+                        } else {
+                            history.restore(&path, revision)
+                        }
+                        .map_err(|e| McpError::internal_error(e.to_string(), None))
                     })?;
                 }
             }

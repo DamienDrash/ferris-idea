@@ -1,6 +1,6 @@
 # SPEC-0281: Dialog decisions for automation and assistive technology
 
-- **Version:** 6 · **Date:** 2026-12-26 (v6: in the question Ferris IDEA draws on Linux and Windows,
+- **Version:** 7 · **Date:** 2026-12-26 (v7: the keys of the questions drawn in the window are named, behaviour 6 and SPEC-0261 v12 behaviour 5a; v6: in the question Ferris IDEA draws on Linux and Windows,
   Return gives the answer with the focus ring, as every dialog there does; until v5 it gave the
   first answer, so a user who had moved the ring to Trust Project stayed in safe mode without a word.
   Its long text wraps and scrolls instead of being cut off, and it has the theme's colours,
@@ -81,7 +81,7 @@ simple confirmations are native alerts that screen readers can read and press.
    files are unsaved", the files named, **Save All** (default), **Don't Save**, **Cancel**). In the
    coordinator's window run of 2026-11-10 (macOS 27, Stage Manager on) the quit question as a
    system sheet never appeared and nothing quit; a sheet that does not appear must never be the
-   only way out. Their decisions stay available through MCP (`quit_ide`, `remote_project_close`).
+   only way out. Their keys: SPEC-0261 v12 behaviour 5a. Their decisions stay available through MCP (`quit_ide`, `remote_project_close`).
    [GEN]
 7. **Window self-test.** The self-test cannot answer a native alert, so it shows the same question
    drawn in the window, answered with the same keys and the same code path. [GEN]
@@ -95,7 +95,7 @@ simple confirmations are native alerts that screen readers can read and press.
    default (the first answer, the one Return gives). Return keeps giving the default and Escape
    the cancel answer; any other answer needs the mouse, VoiceOver or Tab first. The focus per
    question: an agent's request for a right names Deny (also its default); the trust question
-   names Preview in Safe Mode (also its default; it grants no trust and changes nothing — Don't
+   names Open in Safe Mode, from the banner Stay in Safe Mode (SPEC-0278 v10; also its default; it grants no trust and changes nothing — Don't
    Open, its cancel answer when the window opens, would close the window and may quit Ferris IDEA),
    both when the window opens and when asked again from the safe-mode banner; Delete in the
    project tree — Cancel (Return stays Delete); pairing with a remote host — Cancel (Return stays

@@ -18,7 +18,7 @@ tar -xzf "$archive" -C "$work/unpacked" || fail "cannot unpack $archive"
 [ "$(ls -A "$work/unpacked")" = "$top" ] || fail "the archive does not hold exactly the folder $top"
 d="$work/unpacked/$top"
 have=$(cd "$d" && find . ! -type d ! -path './LICENSES/*' | sed 's|^\./||' | LC_ALL=C sort | tr '\n' ' ')
-want="LICENSE.md NOTICE README.md THIRD-PARTY-NOTICES.md bin/ferris-idea-serve selfhost.toml "
+want="LICENSE.md NOTICE README.md THIRD-PARTY-NOTICES.md bin/ferris-idea-sandbox-launch bin/ferris-idea-serve selfhost.toml "
 [ "$have" = "$want" ] || fail "the files are '$have', expected '$want'"
 [ -n "$(find "$d/LICENSES" -type f 2>/dev/null)" ] || fail "LICENSES/ is missing or empty"
 [ -z "$(find "$d" -type l)" ] || fail "the archive holds a link"

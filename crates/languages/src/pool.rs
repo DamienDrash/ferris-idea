@@ -479,6 +479,18 @@ impl Server {
         self.docs.lock().await.get(uri).map_or(0, |(_, _, n)| *n)
     }
 
+    /// The editor brought the text the server has: what the server said about it is news again. A
+    /// text changed and put back before the server heard of it lost its problems in the editor, and
+    /// the server does not repeat them (`SPEC-0090` v5 behaviour 4a).
+    async fn show_again(&self, uri: &str) {
+        let docs = self.docs.lock().await;
+        let Some((_, _, sent_at)) = docs.get(uri) else {
+            return;
+        };
+        let published = self.publication(uri) > *sent_at;
+        self.note_problems(uri, |p| published || p.answered());
+    }
+
     async fn close_document(&self, uri: &str) {
         if self.docs.lock().await.remove(uri).is_some() {
             // Opened again, it publishes twice again.
@@ -1043,8 +1055,12 @@ pub async fn sync_newest(
     let resolved = crate::servers::resolve_for(language, root)?;
     let wait = Duration::from_secs(60);
     let server = pool.server(root, resolved, wait).await?;
-    pool.sync_newest(&server, file, language, text, wait)
-        .await?;
+    if !pool
+        .sync_newest(&server, file, language, text, wait)
+        .await?
+    {
+        server.show_again(&file_uri(file)).await;
+    }
     Ok(())
 }
 
@@ -1760,6 +1776,38 @@ mod tests {
         assert_eq!(shown(&file).unwrap(), [""; 0], "what is gone is gone");
         publish(&server, &uri, None, &["unversioned"]);
         assert_eq!(shown(&file).unwrap(), ["unversioned"]);
+    }
+
+    /// SPEC-0090 AK-10 (v5, behaviour 4a): the text the server has, brought again by the editor,
+    /// gives its problems as an update of their own; nothing before the server has spoken about it.
+    #[tokio::test(start_paused = true)]
+    async fn a_text_put_back_has_its_problems_again() {
+        let (server, messages) = scripted(json!({}), false);
+        let (file, uri) = document("ferris-idea-put-back.rs");
+        // Other tests publish too: only this file's updates count.
+        let updated = |since: &mut u64| {
+            let (now, changed) = diagnostics_since(*since);
+            *since = now;
+            let (_, found) = changed.into_iter().find(|(p, _)| *p == file)?;
+            Some(found.into_iter().map(|d| d.message).collect::<Vec<_>>())
+        };
+        let mut seen = 0;
+        send(&server, &uri, "Main").await;
+        publish(&server, &uri, None, &["wrong name"]);
+        assert_eq!(updated(&mut seen).unwrap(), ["wrong name"]);
+        send(&server, &uri, "Main").await;
+        assert_eq!(updated(&mut seen), None, "a question is no update");
+        server.show_again(&uri).await;
+        assert_eq!(updated(&mut seen).unwrap(), ["wrong name"]);
+
+        send(&server, &uri, "test").await;
+        server.show_again(&uri).await;
+        assert_eq!(updated(&mut seen), None, "the list is about `Main`");
+        publish(&server, &uri, None, &[]);
+        server.show_again(&uri).await;
+        assert_eq!(updated(&mut seen).unwrap(), [""; 0]);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(heard(&messages, "textDocument/didChange"), 1);
     }
 
     /// SPEC-0042 AK-58 (v32, behaviour 51): a server that publishes only empty lists is asked for

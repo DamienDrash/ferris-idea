@@ -12,7 +12,7 @@ use ferris_idea_ui::theme::Rgba;
 use ferris_idea_ui::tool_windows::{
     HideAll, Layout as ToolLayout, Placement, Rect, Side, ToolWindow, ViewMode,
 };
-use ferris_idea_vcs::Repo;
+use ferris_idea_vcs::{Repo, SwitchTo};
 use gpui::{
     ClickEvent, Context, Entity, FocusHandle, Hsla, KeyDownEvent, UniformListScrollHandle, Window,
     div, prelude::*, px, rgb, rgba, uniform_list,
@@ -31,15 +31,17 @@ use crate::nav_model::{NavHistory, Place};
 use crate::palette::Palette;
 use crate::project_tree::ProjectTree;
 use crate::services_view::{ConsoleRun, ResultSet, ServicesEvent, ServicesView};
+use crate::status_note_model::StatusAnswer;
 use crate::tabs::Tabs;
 use crate::tips::{Tipped, declared};
 use crate::usages_model;
 use crate::{
-    BranchesEvent, BranchesView, CommitEvent, CommitView, DatabaseEvent, DatabaseView, DiffEvent,
-    DiffView, EditorEvent, EditorView, EverywhereEvent, EverywhereView, FindInFilesEvent,
-    FindInFilesView, GitLogEvent, GitLogView, GotoEvent, GotoView, HierarchyView, HistoryEvent,
-    HistoryView, IntentionsEvent, IntentionsView, RunChooser, RunChooserEvent, RunView,
-    RunViewEvent, StructureEvent, StructureView, TerminalView, UsagesEvent, UsagesView,
+    BranchesEvent, BranchesView, CommitEvent, CommitView, DatabaseEvent, DatabaseView,
+    DeletedEvent, DeletedView, DiffEvent, DiffView, EditorEvent, EditorView, EverywhereEvent,
+    EverywhereView, FindInFilesEvent, FindInFilesView, GitLogEvent, GitLogView, GotoEvent,
+    GotoView, HierarchyView, HistoryEvent, HistoryView, IntentionsEvent, IntentionsView,
+    RunChooser, RunChooserEvent, RunView, RunViewEvent, StructureEvent, StructureView,
+    TerminalView, UsagesEvent, UsagesView,
 };
 
 #[path = "workbench_menus.rs"]
@@ -60,6 +62,8 @@ pub use tabs_view::EditorSelectionState;
 #[path = "workbench_annotate.rs"]
 mod annotate;
 
+#[path = "workbench_branch_switch.rs"]
+mod branch_switch;
 #[path = "workbench_changes.rs"]
 mod changes;
 #[path = "workbench_focus.rs"]
@@ -68,6 +72,8 @@ mod focus;
 mod git_log_actions;
 #[path = "workbench_revisions.rs"]
 mod revisions;
+#[path = "workbench_save_asks.rs"]
+mod save_asks;
 
 #[path = "workbench_ai.rs"]
 mod ai;
@@ -104,6 +110,18 @@ mod memory;
 mod session_history;
 #[path = "workbench_tickets.rs"]
 mod tickets;
+#[path = "workbench_update.rs"]
+mod update_project;
+
+#[path = "workbench_areas.rs"]
+mod areas;
+pub use areas::Area;
+
+#[path = "workbench_answer.rs"]
+mod answer;
+
+#[path = "workbench_bars.rs"]
+mod bars;
 
 #[path = "workbench_notifications.rs"]
 pub(crate) mod notifications;
@@ -745,8 +763,12 @@ pub struct WorkbenchView {
     last_shown: Vec<ToolWindow>,
     /// The tool window that had the focus last (`JumpToLastWindow`, SPEC-0167 v5 behaviour 16).
     last_tool_window: crate::keymap_actions::LastToolWindow,
-    /// The More tool windows popup is open (SPEC-0061 v7 behaviour 41).
-    more_menu: bool,
+    /// The More tool windows popup is open (SPEC-0061 v7 behaviour 41): at which side bar, and the
+    /// row highlighted by keyboard (v28 behaviour 75).
+    more_menu: Option<(Side, Option<usize>)>,
+    more_scroll: gpui::ScrollHandle,
+    /// Return or Space went to that list: letting it go presses no button behind it.
+    more_key_held: bool,
     /// The Structure tool window: its list, the file it was loaded for, whether it is shown
     /// (SPEC-0061 v7 behaviour 42).
     structure_tool: Option<Entity<StructureView>>,
@@ -780,6 +802,8 @@ pub struct WorkbenchView {
     session_history: session_history::SessionHistoryState,
     /// The Notifications tool window (SPEC-0061 v17 behaviour 64).
     notifications: notifications::NotificationsState,
+    /// Saving over another program's text (`SPEC-0026` v6 behaviours 7 to 9).
+    save_asks: save_asks::SaveAsks,
     /// Build Project or a build tool task ran in this window (SPEC-0061 v17 behaviour 65).
     build_ran: bool,
     /// The project has build files the build tools read (behaviour 65).
@@ -883,6 +907,8 @@ pub struct WorkbenchView {
     _merge_events: Option<gpui::Subscription>,
     /// The local history view over the editor area (SPEC-0085).
     history: Option<Entity<HistoryView>>,
+    /// The deleted files of a folder, over the editor area (`SPEC-0085` v4).
+    deleted: Option<Entity<DeletedView>>,
     _history_events: Option<gpui::Subscription>,
     show_commit: bool,
     /// The open files with unsaved changes the shown Commit window knows of (SPEC-0063 v13
@@ -1182,6 +1208,8 @@ pub struct WorkbenchView {
     problems_scope: crate::problems_model::Scope,
     problems_selected: Option<usize>,
     problems_focus: FocusHandle,
+    notifications_focus: FocusHandle,
+    area_focus: areas::AreaFocus,
     /// Results of the last Inspect Code run, and whether one is running (SPEC-0098).
     inspection: Vec<crate::problems_model::Located>,
     inspecting: bool,
@@ -1685,7 +1713,6 @@ impl WorkbenchView {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 let alive = this.update(cx, |this, cx| {
                     this.sync_bookmarks(cx);
-                    this.expire_status(cx);
                     this.tell_held_address(cx);
                     // A connection saved by an agent shows without a restart (SPEC-0089 v18
                     // behaviour 30).
@@ -1772,7 +1799,9 @@ impl WorkbenchView {
             auto_hide: Default::default(),
             last_shown: Vec::new(),
             last_tool_window: Default::default(),
-            more_menu: false,
+            more_menu: None,
+            more_scroll: gpui::ScrollHandle::new(),
+            more_key_held: false,
             structure_tool: None,
             structure_tool_for: None,
             show_structure_tool: false,
@@ -1792,6 +1821,7 @@ impl WorkbenchView {
             change_sets: change_sets::ChangeSetsState::default(),
             session_history: session_history::SessionHistoryState::default(),
             notifications: Default::default(),
+            save_asks: Default::default(),
             build_ran: false,
             has_build_files: false,
             run_file: Default::default(),
@@ -1856,6 +1886,7 @@ impl WorkbenchView {
             merge: None,
             _merge_events: None,
             history: None,
+            deleted: None,
             _history_events: None,
             show_commit: false,
             commit_unsaved: Vec::new(),
@@ -2019,6 +2050,8 @@ impl WorkbenchView {
             problems_scope: crate::problems_model::Scope::File,
             problems_selected: None,
             problems_focus: cx.focus_handle(),
+            notifications_focus: cx.focus_handle(),
+            area_focus: areas::AreaFocus::new(cx),
             inspection: Vec::new(),
             inspecting: false,
             problems_options: Default::default(),
@@ -2550,7 +2583,7 @@ impl WorkbenchView {
             ToolWindow::Knowledge => self.toggle_knowledge_tool(window, cx),
             ToolWindow::ChangeSets => self.toggle_change_sets_tool(window, cx),
             ToolWindow::SessionHistory => self.toggle_session_history_tool(window, cx),
-            ToolWindow::Notifications => self.toggle_notifications(cx),
+            ToolWindow::Notifications => self.toggle_notifications(window, cx),
         }
     }
 
@@ -2609,7 +2642,7 @@ impl WorkbenchView {
                 .tool
                 .as_ref()
                 .map(|v| v.read(cx).focus()),
-            ToolWindow::Notifications => None,
+            ToolWindow::Notifications => Some(self.notifications_focus.clone()),
         }
     }
 
@@ -2808,7 +2841,13 @@ impl WorkbenchView {
 
     /// Opens or closes the More tool windows popup (SPEC-0061 v7 behaviour 41).
     pub fn toggle_more_tool_windows(&mut self, cx: &mut Context<Self>) {
-        self.more_menu = !self.more_menu;
+        self.toggle_more_at(Side::Left, cx);
+    }
+
+    /// The same at the "…" button of the bar on `side`.
+    pub(super) fn toggle_more_at(&mut self, side: Side, cx: &mut Context<Self>) {
+        let open = self.more_menu.is_some_and(|(at, _)| at == side);
+        self.more_menu = (!open).then_some((side, None));
         self.stripe_menu = None;
         self.header_menu = None;
         cx.notify();
@@ -2823,7 +2862,7 @@ impl WorkbenchView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.more_menu = false;
+        self.more_menu = None;
         // A Spring window that is marked as shown but was never painted is not there for the
         // user: the row shows it instead of hiding what nobody sees (SPEC-0115 v6 behaviour 18).
         let unseen = w == ToolWindow::Spring
@@ -2844,7 +2883,7 @@ impl WorkbenchView {
 
     /// Whether the More tool windows popup is open.
     pub fn more_tool_windows_open(&self) -> bool {
-        self.more_menu
+        self.more_menu.is_some()
     }
 
     /// The entries of the More tool windows popup: every tool window that can be opened now —
@@ -2859,7 +2898,10 @@ impl WorkbenchView {
                 _ => true,
             })
             .collect();
-        ferris_idea_ui::tool_windows::more_tool_windows(&openable)
+        let mut listed = ferris_idea_ui::tool_windows::more_tool_windows(&openable);
+        // By the names shown (SPEC-0061 v28 behaviour 75).
+        listed.sort_by_cached_key(|w| crate::button_names::window_name(*w).to_lowercase());
+        listed
     }
 
     /// The tool windows shown in a separate window of their own (SPEC-0061 v7 behaviour 39).
@@ -3054,7 +3096,7 @@ impl WorkbenchView {
                 gpui::size(px(frame.w), px(frame.h)),
             ))),
             titlebar: Some(gpui::TitlebarOptions {
-                title: Some(w.title().into()),
+                title: Some(crate::button_names::window_name(w).into()),
                 appears_transparent: false,
                 traffic_light_position: None,
             }),
@@ -3391,6 +3433,7 @@ impl WorkbenchView {
                         let path = path.clone();
                         this.show_diff(&path, window, cx);
                     }
+                    CommitEvent::FocusEditor => this.focus_active(window, cx),
                     CommitEvent::OpenFile(path) => {
                         let file = ferris_idea_vcs::Repo::discover(&this.root)
                             .ok()
@@ -3401,6 +3444,7 @@ impl WorkbenchView {
                         }
                     }
                     CommitEvent::Commit if this.remote_project.is_some() => {
+                        this.next_action();
                         // The remote documents are saved on the host first (SPEC-0318 v2
                         // detail 7).
                         this.remote_save_all_now(cx);
@@ -3409,6 +3453,7 @@ impl WorkbenchView {
                         }
                     }
                     CommitEvent::Commit => {
+                        this.next_action();
                         // The commit takes what the editors show (SPEC-0063 v3 behaviour 7).
                         for editor in this.editors.values() {
                             editor.update(cx, |e, cx| {
@@ -4559,6 +4604,22 @@ impl WorkbenchView {
         cx.notify();
     }
 
+    /// [`Self::show_jvm_popup`] with the sentence of a question above its answers (`SPEC-0061` v29
+    /// behaviour 78).
+    fn show_popup_question(
+        &mut self,
+        question: String,
+        answers: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        chosen: impl Fn(&mut Self, usize, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        self.show_jvm_popup(question, answers, window, cx, chosen);
+        if let Some(popup) = &self.jvm_popup {
+            popup.update(cx, |p, _| p.set_question());
+        }
+    }
+
     /// A list that picks one row, opened at the caret; typed text narrows it (`SPEC-0122` v5
     /// behaviours 13 and 14).
     fn show_caret_list(
@@ -5343,7 +5404,7 @@ impl WorkbenchView {
             };
             let saved = editor.update(cx, |e, cx| {
                 e.is_modified() && {
-                    e.run_action("SaveDocument", cx);
+                    e.save_quietly(cx);
                     true
                 }
             });
@@ -5398,23 +5459,12 @@ impl WorkbenchView {
     /// Everything quitting would lose, over all project windows (`SPEC-0261` v2 behaviour 6):
     /// unsaved files named as the question names them, and running work.
     pub fn pending_work(cx: &gpui::App) -> (Vec<String>, Vec<String>) {
-        let unsaved: Vec<PathBuf> = ferris_idea_editor::documents::DocumentRegistry::global()
-            .list()
-            .into_iter()
-            .filter(|d| d.modified)
-            .map(|d| d.path)
-            .collect();
         let roots = crate::project_windows::open_project_roots(cx);
         let running = crate::project_windows::workbenches(cx)
             .iter()
             .flat_map(|b| b.read(cx).running_work(cx))
             .collect();
-        let mut names = crate::quit_model::names(&unsaved, &roots);
-        // Unsaved files of remote projects, as `host:folder/file` (SPEC-0317 v3 behaviour 11).
-        for bench in crate::project_windows::workbenches(cx) {
-            names.extend(bench.read(cx).remote_unsaved_names(cx));
-        }
-        (names, running)
+        (Self::unsaved_everywhere(&[], &roots, cx), running)
     }
 
     /// Saves every editor of every project window (`SPEC-0261` behaviour 3); the files still
@@ -5430,18 +5480,23 @@ impl WorkbenchView {
             .iter()
             .map(|p| ferris_idea_editor::documents::DocumentRegistry::key(p))
             .collect();
-        let registry: Vec<PathBuf> = ferris_idea_editor::documents::DocumentRegistry::global()
-            .list()
-            .into_iter()
-            .filter(|d| d.modified)
-            .map(|d| d.path)
-            .collect();
         let roots = crate::project_windows::open_project_roots(cx);
-        let mut left = crate::quit_model::left_after_save(&editors, &registry, &roots);
+        Self::unsaved_everywhere(&editors, &roots, cx)
+    }
+
+    /// The unsaved files of all windows and `more`, each named once; those of remote projects as
+    /// `host:folder/file` (`SPEC-0317` v3 behaviour 11).
+    fn unsaved_everywhere(more: &[PathBuf], roots: &[PathBuf], cx: &gpui::App) -> Vec<String> {
+        let mut files = Self::modified_documents();
+        let mut elsewhere = Vec::new();
         for bench in crate::project_windows::workbenches(cx) {
-            left.extend(bench.read(cx).remote_unsaved_names(cx));
+            let (here, names) = bench.read(cx).unsaved_held(cx);
+            files.extend(here);
+            elsewhere.extend(names);
         }
-        left
+        let mut names = crate::quit_model::left_after_save(more, &files, roots);
+        names.extend(elsewhere);
+        names
     }
 
     /// The one step before Ferris IDEA quits, for ⌘Q, the menu, `quit_ide` and `ferris-idea quit` alike
@@ -5596,7 +5651,8 @@ impl WorkbenchView {
                 if i == 0 {
                     self.start_run_in(&name, RunStart::Replace, window, cx);
                 } else {
-                    self.status = Some(format!("Not started: {name} keeps running"));
+                    let kept = format!("Not started: {name} keeps running");
+                    self.set_answer(StatusAnswer::outcome(kept), cx);
                 }
             }
             DrawnFor::DiscardRunEdits => {
@@ -5645,30 +5701,39 @@ impl WorkbenchView {
         }
     }
 
-    /// Return and Escape while the drawn question is shown; every other key is held back from the
+    /// The keys of the drawn question while it is shown; every other key is held back from the
     /// window under it. Returns whether the question took the key.
     pub(crate) fn drawn_question_key(
         &mut self,
-        key: &str,
+        event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some((q, _)) = &self.drawn_question else {
+        let Some((q, _)) = &mut self.drawn_question else {
             return false;
         };
-        if let Some(i) = q.answer_for_key(key) {
+        let now = cx.background_executor().now();
+        if let Some(i) = q.key(&event.keystroke, event.is_held, now) {
             self.answer_drawn_question(i, window, cx);
         }
+        cx.notify();
         true
     }
 
     /// The drawn question: a dimmed backdrop over the whole window and the question in a frame.
     fn drawn_question_frame(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let (q, _) = self.drawn_question.as_ref()?;
+        q.drawn_at(cx.background_executor().now());
         let p = Palette::current();
         let buttons = q.drawn_order().into_iter().map(|i| {
-            crate::metrics::button(("drawn-question", i), q.buttons[i].clone(), i == q.default)
+            let focused = i == q.focused_answer();
+            crate::metrics::button(("drawn-question", i), q.buttons[i].clone(), focused)
                 .relative()
+                // The focus ring, outside the button so that nothing moves with it.
+                .when(focused, |b| {
+                    let ring = div().absolute().inset(px(-4.)).rounded(px(7.));
+                    b.child(ring.border_2().border_color(c(p.focus)))
+                })
                 // Marked without a tooltip for the self-test's size check (SPEC-0261 v5).
                 .tip_text(
                     format!("drawn-question-button-{i}"),
@@ -5776,7 +5841,7 @@ impl WorkbenchView {
         }
         let answers = crate::trust_model::answers(&self.root, opening);
         let buttons = crate::trust_model::prompt_buttons(&answers);
-        let (message, detail) = ferris_idea_core::trust::question(&self.root);
+        let (message, detail) = crate::trust_model::question(&self.root);
         window.activate_window();
         let reply = window.prompt(
             gpui::PromptLevel::Warning,
@@ -5849,7 +5914,8 @@ impl WorkbenchView {
             return;
         }
         let Some(file) = ferris_idea_core::trust::trust_file() else {
-            self.status = Some("Cannot remember the trust decision: no settings folder".into());
+            let why = ferris_idea_i18n::t!("trust-no-folder");
+            self.set_answer(StatusAnswer::failure(why), cx);
             cx.notify();
             return;
         };
@@ -5859,7 +5925,10 @@ impl WorkbenchView {
                 self.refresh_trust(cx);
             }
             Ok(None) => {}
-            Err(e) => self.status = Some(format!("Cannot remember the trust decision: {e}")),
+            Err(e) => {
+                let why = ferris_idea_i18n::t!("trust-not-kept", why = e);
+                self.set_answer(StatusAnswer::failure(why), cx);
+            }
         }
         cx.notify();
     }
@@ -5888,7 +5957,7 @@ impl WorkbenchView {
                 .children(crate::hit_targets::mark("safe-mode-banner"))
                 .semantics(
                     Semantics::new(Role::Status)
-                        .name(crate::trust_model::banner(&self.root))
+                        .name(ferris_idea_i18n::t!("trust-banner"))
                         .test_id("safe-mode-banner"),
                 )
                 .child(div().text_color(c(p.accent)).child("⚠"))
@@ -5898,7 +5967,7 @@ impl WorkbenchView {
                         .min_w_0()
                         .text_sm()
                         .text_color(c(p.ui_text))
-                        .child(crate::trust_model::banner(&self.root)),
+                        .child(ferris_idea_i18n::t!("trust-banner")),
                 )
                 .children(trust_keys().map(|keys| {
                     div()
@@ -5908,18 +5977,23 @@ impl WorkbenchView {
                         .child(keys)
                 }))
                 .child(
-                    crate::metrics::button("trust-project", "Trust Project…", false)
-                        .semantics(
-                            Semantics::new(Role::Button)
-                                .name("Trust Project…")
-                                .test_id("trust-project")
-                                .action(AxAction::Click)
-                                .effects(&[Effect::Trust])
-                                .reserved(Reserved::Trust),
-                        )
-                        .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
-                            this.ask_trust(false, window, cx)
-                        })),
+                    crate::metrics::button(
+                        "trust-project",
+                        ferris_idea_i18n::t!("answer-trust"),
+                        false,
+                    )
+                    .map(crate::welcome_view::stop)
+                    .semantics(
+                        Semantics::new(Role::Button)
+                            .name(ferris_idea_i18n::t!("answer-trust"))
+                            .test_id("trust-project")
+                            .action(AxAction::Click)
+                            .effects(&[Effect::Trust])
+                            .reserved(Reserved::Trust),
+                    )
+                    .on_click(cx.listener(
+                        |this, _: &gpui::ClickEvent, window, cx| this.ask_trust(false, window, cx),
+                    )),
                 ),
         )
     }
@@ -6020,9 +6094,8 @@ impl WorkbenchView {
                 self.show_commit_diff(&commit, &path, window, cx);
             }
             GitLogEvent::CherryPick(commit) => {
-                let commit = commit.clone();
-                let label = format!("Cherry-pick {}", &commit[..commit.len().min(7)]);
-                self.git_operation(label, move |r| r.cherry_pick(&commit), cx);
+                let (commit, pick) = (commit.clone(), ferris_idea_vcs::CommitAction::CherryPick);
+                self.run_commit_action(commit, pick, None, None, window, cx);
             }
             GitLogEvent::RebaseFrom(commit) => {
                 let onto = format!("{commit}^");
@@ -6204,15 +6277,22 @@ impl WorkbenchView {
         self.merge.clone()
     }
 
-    /// Shows the local history of the active file over the editor area (`LocalHistory.ShowHistory`;
-    /// SPEC-0085 behaviour 1).
+    /// Shows the local history over the editor area (`LocalHistory.ShowHistory`; SPEC-0085
+    /// behaviours 1 and 19): of the folder or file selected in a focused Project tree, else of the
+    /// active file, else the deleted files of the project.
     pub fn show_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(path) = self.here(cx).map(|h| h.path) else {
-            return;
+        if self.tree_focus.is_focused(window) {
+            let chosen = self.tree.selected_path().to_path_buf();
+            if chosen.is_dir() {
+                return self.show_deleted_below(&chosen, window, cx);
+            }
+            self.open(&chosen, window, cx);
+        }
+        let (Some(path), Some(editor)) = (self.here(cx).map(|h| h.path), self.active_editor())
+        else {
+            return self.show_deleted_below(&self.root.clone(), window, cx);
         };
-        let Some(editor) = self.active_editor() else {
-            return;
-        };
+        self.deleted = None;
         let root = self.root.canonicalize().unwrap_or(self.root.clone());
         let Some(rel) = path
             .strip_prefix(&root)
@@ -6282,6 +6362,83 @@ impl WorkbenchView {
         cx.notify();
     }
 
+    /// Shows the deleted files below `folder`, or says why not (`SPEC-0085` v4 behaviours 20 and
+    /// 21).
+    pub(super) fn show_deleted_below(
+        &mut self,
+        folder: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.notify();
+        if self.files_elsewhere() {
+            self.status = Some(
+                "Local History of a folder is not available yet in a project on another computer"
+                    .into(),
+            );
+            return;
+        }
+        let root = self.root.canonicalize().unwrap_or(self.root.clone());
+        let at = folder.canonicalize().unwrap_or(folder.to_path_buf());
+        let Ok(rel) = at.strip_prefix(&root) else {
+            self.status = Some("This folder is not in the project".into());
+            return;
+        };
+        let rel = rel.to_string_lossy().replace('\\', "/");
+        let name = at
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let deleted = match ferris_idea_core::LocalHistory::open(&root) {
+            Ok(history) => history.deleted_below(&rel),
+            Err(e) => {
+                self.status = Some(e.to_string());
+                return;
+            }
+        };
+        if deleted.files.is_empty() {
+            self.status = Some(format!("No deleted files in the local history of {name}"));
+            return;
+        }
+        let view = cx.new(|cx| DeletedView::new(&name, &rel, deleted, cx));
+        self._history_events = Some(cx.subscribe_in(
+            &view,
+            window,
+            move |this, _, event: &DeletedEvent, window, cx| {
+                match event {
+                    DeletedEvent::Restore(path) => {
+                        let restored = ferris_idea_core::LocalHistory::open(&root)
+                            .and_then(|mut history| history.restore_deleted(path));
+                        if let Err(e) = restored {
+                            this.status = Some(e.to_string());
+                            cx.notify();
+                            return;
+                        }
+                        let file = root.join(path);
+                        this.deleted = None;
+                        this.relist(std::slice::from_ref(&file));
+                        this.reveal_in_tree(&file, cx);
+                        this.focus_tree(window, cx);
+                        this.status = Some(format!("Restored {path}"));
+                    }
+                    DeletedEvent::Close => {
+                        this.deleted = None;
+                        this.focus_active(window, cx);
+                    }
+                }
+                cx.notify();
+            },
+        ));
+        window.focus(&view.read(cx).focus(), cx);
+        self.history = None;
+        self.deleted = Some(view);
+    }
+
+    /// The view of deleted files, if it is open.
+    pub fn deleted_view(&self) -> Option<Entity<DeletedView>> {
+        self.deleted.clone()
+    }
+
     /// The local history view, if it is open.
     pub fn history_view(&self) -> Option<Entity<HistoryView>> {
         self.history.clone()
@@ -6335,7 +6492,9 @@ impl WorkbenchView {
     /// stays modified, and the status bar names it.
     pub fn save_on_deactivation(&mut self, cx: &mut Context<Self>) {
         let left = self.save_all_editors(cx);
-        if let Some(first) = left.first() {
+        if let Some(said) = self.not_saved_by_itself(left.len(), cx) {
+            self.set_answer(said, cx);
+        } else if let Some(first) = left.first() {
             self.status = Some(format!(
                 "Not saved when the window lost the focus: {}{}",
                 first.strip_prefix(&self.root).unwrap_or(first).display(),
@@ -6720,9 +6879,17 @@ impl WorkbenchView {
                             }
                         }
                         EditorEvent::Saved if editor.read(cx).is_remote_document() => {
-                            this.remote_save(&path, cx)
+                            this.document_saved();
+                            this.remote_save(&path, window, cx)
                         }
-                        EditorEvent::SaveAll => this.save_all_action(Some(editor.clone()), cx),
+                        EditorEvent::SaveRefused => {
+                            this.document_saved();
+                            this.mirror(&path, Some(editor), &[], cx);
+                            this.ask_about_changes(vec![path.clone()], window, cx);
+                        }
+                        EditorEvent::SaveAll => {
+                            this.save_all_action(Some(editor.clone()), window, cx)
+                        }
                         EditorEvent::GotoDeclaration => this.goto_declaration(window, cx),
                         EditorEvent::BreakpointsChanged => this.breakpoints_changed(&path, cx),
                         EditorEvent::BookmarkEdits(edits) => this.bookmark_edits(&path, edits, cx),
@@ -6738,6 +6905,7 @@ impl WorkbenchView {
                             this.typed_here(&path, editor, cx);
                         }
                         EditorEvent::Saved => {
+                            this.document_saved();
                             this.mirror(&path, None, &[], cx);
                             // Hot swap: a saved Java source is built for the session (SPEC-0091 v12
                             // behaviour 37).
@@ -6837,7 +7005,7 @@ impl WorkbenchView {
         self.close_diff_for_file_tab();
         self.plugin_status_key = None;
         window.focus(&editor.read(cx).focus(), cx);
-        self.status = None;
+        self.progress_over();
         cx.notify();
     }
 
@@ -7952,8 +8120,9 @@ impl WorkbenchView {
         })
     }
 
-    /// The message at the right of the status bar. The problem under the caret wins over older notes
-    /// such as "Saved": it describes what the user is looking at now (SPEC-0070 v2 behaviour 4).
+    /// The one text of the status bar that counts most. The problem under the caret wins over older
+    /// notes such as "Saved": it describes what the user is looking at now (SPEC-0070 v2 behaviour 4).
+    /// The bar itself shows both: the answer at the left, [`Self::side_message`] at the right.
     pub fn status_message(&self, cx: &gpui::App) -> Option<String> {
         // A held failure stays in front of the caret's problem until the user moves on: the
         // caret moves, another file becomes active, or a newer note replaces it (SPEC-0070 v9
@@ -7985,7 +8154,7 @@ impl WorkbenchView {
         let problem = editor.as_ref().and_then(|s| s.problem_at_caret.clone());
         let from_tool = editor.as_ref().is_some_and(|s| s.problem_from_tool);
         let note = editor.as_ref().and_then(|s| s.note.clone());
-        let own = self.status.clone().filter(|_| !self.hint_gone());
+        let own = self.shown_answer(cx).map(|a| a.text);
         // How long the own note has stood (SPEC-0070 v11 behaviour 4c).
         let age = own.as_ref().map(|o| {
             let mut seen = self.status_seen.borrow_mut();
@@ -8000,30 +8169,14 @@ impl WorkbenchView {
         status_order(problem, from_tool, own, age, note)
     }
 
-    /// Removes the own note once it has stood its time (SPEC-0070 v13 behaviour 4d); a newer note
-    /// starts the time again. Checked every second.
-    fn expire_status(&mut self, cx: &mut Context<Self>) {
-        let Some(note) = self.status.clone() else {
-            return;
-        };
-        if self.save_question_stands(&note) {
-            return;
-        }
-        let age = {
-            let mut seen = self.status_seen.borrow_mut();
-            match seen.as_ref() {
-                Some((m, at)) if *m == note => at.elapsed(),
-                _ => {
-                    *seen = Some((note.clone(), std::time::Instant::now()));
-                    Duration::ZERO
-                }
-            }
-        };
-        if crate::status_note_model::expired(&note, age) {
-            self.status = None;
-            *self.status_hold.borrow_mut() = None;
-            cx.notify();
-        }
+    /// What stands at the right of the status bar: a passing hint, else the problem at the caret,
+    /// else the editor's own note. None of them is an answer (SPEC-0070 v16 behaviour 4d).
+    fn side_message(&self, cx: &gpui::App) -> Option<String> {
+        let hint = self.status_note().filter(|_| self.status_is_passing_hint());
+        hint.map(str::to_owned).or_else(|| {
+            let editor = self.active_editor()?.read(cx).status();
+            editor.problem_at_caret.or(editor.note)
+        })
     }
 
     /// Shows `message` as a passing hint (SPEC-0070 v10 behaviour 4b): held like a failure, and
@@ -8407,6 +8560,7 @@ impl WorkbenchView {
         }
         // Settings pages are found among the actions (v5 behaviour 16, IMP-0332).
         let mut extra = plugin_actions;
+        extra.extend(crate::button_names::search_titles());
         extra.extend(crate::settings_model::Page::ALL.iter().map(|p| {
             (
                 format!("{}{}", crate::everywhere_view::SETTINGS_PREFIX, p.title()),
@@ -8579,10 +8733,10 @@ impl WorkbenchView {
                             this.status = Some(format!("Settings not saved: {e}"));
                         }
                     }
-                    this.update_project(method, cx);
+                    this.update_project(method, window, cx);
                 }
                 if let crate::UpdateEvent::Reset = *event {
-                    this.reset_to_upstream(cx);
+                    this.reset_to_upstream(window, cx);
                 }
                 this.update = None;
                 this.focus_active(window, cx);
@@ -8699,36 +8853,6 @@ impl WorkbenchView {
     /// The Update Project dialog, if it is open.
     pub fn update_dialog(&self) -> Option<Entity<crate::UpdateView>> {
         self.update.clone()
-    }
-
-    /// Fetches and merges or rebases the current branch's upstream in the background.
-    pub fn update_project(
-        &mut self,
-        method: ferris_idea_core::UpdateMethod,
-        cx: &mut Context<Self>,
-    ) {
-        if self.files_elsewhere() {
-            self.remote_pull(method == ferris_idea_core::UpdateMethod::Rebase, cx);
-            return;
-        }
-        self.update_operation(
-            "Update".into(),
-            crate::vault_git::VaultTarget::Upstream,
-            move |r| {
-                let done = match method {
-                    ferris_idea_core::UpdateMethod::Merge => {
-                        r.pull(false, ferris_idea_vcs::REMOTE_TIMEOUT)
-                    }
-                    ferris_idea_core::UpdateMethod::Rebase => {
-                        r.pull_rebase(false, ferris_idea_vcs::REMOTE_TIMEOUT)
-                    }
-                };
-                // What came in opens in the Update Info popup (SPEC-0144 v4 behaviour 8).
-                let info = done.as_ref().ok().and_then(|p| p.info.clone());
-                (crate::vcs_ops_model::pull_report(&done), info)
-            },
-            cx,
-        );
     }
 
     /// Runs a fetch, pull or push in the background and puts its report into the status bar; open
@@ -9180,29 +9304,6 @@ impl WorkbenchView {
         .detach();
     }
 
-    /// Merges `source` into the current branch from the branch popup; a merge that stops leaves
-    /// the conflicts for the merge view, local changes in the way ask for a smart merge
-    /// (SPEC-0036 v2 behaviour 7, SPEC-0231).
-    pub fn merge_branch(&mut self, source: String, window: &mut Window, cx: &mut Context<Self>) {
-        let refused = Repo::discover(&self.root)
-            .and_then(|r| r.merge(&source, true))
-            .map(|preview| preview.local_conflicts)
-            .unwrap_or_default();
-        if !refused.is_empty() {
-            let files = refused.join(", ");
-            self.ask_smart(source, false, true, &files, window, cx);
-            return;
-        }
-        let label = format!("Merge {source}");
-        let merged = source.clone();
-        self.git_operation_then(
-            label,
-            move |r| r.merge_stopping(&source),
-            move |this, done| this.after_branch_merge(&merged, done),
-            cx,
-        );
-    }
-
     /// Continue, abort or skip the waiting operation (`Git.Continue`, `Git.Abort`, `Git.Skip`;
     /// SPEC-0106 v2, SPEC-0068 v3 behaviour 11).
     pub fn run_git_action(
@@ -9218,63 +9319,6 @@ impl WorkbenchView {
             OpAction::Abort => self.git_operation("Abort".into(), |r| r.abort_operation(), cx),
             OpAction::Skip => self.git_operation("Skip".into(), |r| r.skip_operation(), cx),
         }
-    }
-
-    /// Asks whether to put local changes in the way aside (SPEC-0231 behaviour 1); `merge` asks for
-    /// a smart merge of `target`, else for a smart checkout.
-    fn ask_smart(
-        &mut self,
-        target: String,
-        create: bool,
-        merge: bool,
-        files: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let title = format!(
-            "Local changes would be overwritten: {}",
-            crate::git_ops_model::short_file_list(files)
-        );
-        let first = if merge {
-            "Smart Merge (stash, merge, unstash)"
-        } else {
-            "Smart Checkout (stash, check out, unstash)"
-        };
-        self.show_jvm_popup(
-            title,
-            vec![first.into(), "Cancel".into()],
-            window,
-            cx,
-            move |this, i, _window, cx| {
-                if i != 0 {
-                    return;
-                }
-                let target = target.clone();
-                if merge {
-                    let label = format!("Smart merge {target}");
-                    let merged = target.clone();
-                    this.git_operation_then(
-                        label,
-                        move |r| {
-                            r.smart_merge(&target)
-                                .map(crate::git_ops_model::smart_outcome)
-                        },
-                        move |this, done| this.after_branch_merge(&merged, done),
-                        cx,
-                    );
-                } else {
-                    let label = format!("Smart checkout {target}");
-                    this.git_operation(
-                        label,
-                        move |r| {
-                            r.smart_checkout(&target, create)
-                                .map(crate::git_ops_model::smart_checkout_outcome)
-                        },
-                        cx,
-                    );
-                }
-            },
-        );
     }
 
     /// Opens the branch popup under the branch widget (SPEC-0068 behaviour 1).
@@ -9355,36 +9399,23 @@ impl WorkbenchView {
             return;
         }
         if let BranchesEvent::Rebase(onto) = event {
-            let onto = onto.clone();
-            let label = format!("Rebase onto {onto}");
-            self.git_operation(label, move |r| r.rebase(&onto), cx);
+            let (branch, onto) = (ferris_idea_vcs::HERE.into(), onto.clone());
+            self.switch_to(SwitchTo::Rebase { branch, onto }, window, cx);
         }
         if let BranchesEvent::Merge(source) = event {
-            let source = source.clone();
-            self.merge_branch(source, window, cx);
+            let (act, rev) = (ferris_idea_vcs::Act::Merge, source.clone());
+            self.switch_to(SwitchTo::Here { act, rev }, window, cx);
         }
         if let BranchesEvent::Operation(action) = event {
             self.run_git_action(*action, cx);
         }
         if let BranchesEvent::Checkout(name, create) = event {
-            let done = Repo::discover(&self.root).and_then(|r| r.checkout(name, *create));
-            self.status = Some(match done {
-                Ok(out) => format!("Checked out {}", out.branch),
-                Err(ferris_idea_vcs::GitError::Rejected(m))
-                    if m.starts_with("local changes would be overwritten") =>
-                {
-                    let files = m.split_once(": ").map(|(_, f)| f).unwrap_or_default();
-                    self.ask_smart(name.clone(), *create, false, files, window, cx);
-                    m
-                }
-                Err(e) => format!("Checkout failed: {e}"),
-            });
-            self.refresh_branch();
-            self.reload_git_log(cx);
-            // Open editors pick up the new file contents through the disk check.
-            for editor in self.editors.values() {
-                editor.update(cx, |e, cx| e.check_disk(cx));
-            }
+            let name = name.clone();
+            let to = match create {
+                true => SwitchTo::New { name, start: None },
+                false => SwitchTo::Branch(name),
+            };
+            self.switch_to(to, window, cx);
         }
         cx.notify();
     }
@@ -9834,6 +9865,10 @@ impl WorkbenchView {
         let m = &event.modifiers;
         if crate::key_diagnostics::is_on() {
             self.record_modifiers(m, window, cx);
+        }
+        if crate::committed_text::take_typed() {
+            self.double_shift.key();
+            self.double_control.key();
         }
         // The double taps open popups of the window under Settings (SPEC-0388 behaviour 1a).
         if self.settings_on_top() {
@@ -10362,9 +10397,8 @@ impl WorkbenchView {
         true
     }
 
-    /// Carries out a workbench action by id; returns whether it is one (behaviour 6 of SPEC-0059,
-    /// also used by Search Everywhere, SPEC-0067).
-    fn run_action(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    /// [`Self::run_action`] without what it does to the answer before it.
+    fn carry_out(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if id.starts_with("Plugin.") {
             return self.run_plugin_action_asking(id, window, cx);
         }
@@ -10480,7 +10514,7 @@ impl WorkbenchView {
             "Synchronize" => self.synchronize(cx),
             "SaveAs" => return self.save_as(window, cx),
             // With the focus outside the editors (SPEC-0058 v4 behaviour 12).
-            "SaveAll" => self.save_all_action(self.active_editor(), cx),
+            "SaveAll" => self.save_all_action(self.active_editor(), window, cx),
             "ManageRecentProjects" => self.open_projects(window, cx),
             // In the Database window New is a data source (SPEC-0089 v20 behaviour 31).
             "NewElement" if self.tool_window_focused(ToolWindow::Database, window, cx) => {
@@ -10553,7 +10587,9 @@ impl WorkbenchView {
             // Like the stripe button and the More list: the window of its placement gives way
             // at once, and a shown window without the focus takes it (SPEC-0115 v6 behaviour 18).
             "Spring.ToolWindow" => self.toggle_tool_window(ToolWindow::Spring, window, cx),
-            "FerrisIDEA.AiChat" => self.show_ai_chat(true, window, cx),
+            // Shown without the focus it gets it, as every tool window does (SPEC-0028 v13
+            // behaviour 18).
+            "FerrisIDEA.AiChat" => self.toggle_tool_window(ToolWindow::AiChat, window, cx),
             // Stop of the shown AI Chat session (SPEC-0363 behaviour 56); nothing runs: the key
             // goes on to the next action.
             crate::ai_chat_view::AI_STOP => {
@@ -10623,8 +10659,20 @@ impl WorkbenchView {
             }
             "HideAllWindows" => self.hide_all_tool_windows(window, cx),
             "ViewToolButtons" => self.toggle_tool_window_bars(cx),
-            // ⇧Esc hides the bottom tool window: Git, Hierarchy, then Find in Files, then Terminal.
+            "FerrisIDEA.NextArea" => return self.step_area(false, window, cx),
+            "FerrisIDEA.PreviousArea" => return self.step_area(true, window, cx),
+            "FerrisIDEA.FocusLine" => self.toggle_focus_line(cx),
+            "FerrisIDEA.SuccessNotes" => self.toggle_success_notes(cx),
+            "FerrisIDEA.ButtonNames" => self.toggle_button_names(cx),
+            "FerrisIDEA.PressAnswer" => self.press_answer(window, cx),
+            "FerrisIDEA.DismissAnswer" => self.dismiss_answer(window, cx),
+            "FerrisIDEA.FileConflict" => self.decide_file_conflict(window, cx),
+            // ⇧Esc hides the tool window with the focus (SPEC-0167 v8 behaviour 20), from the editor
+            // a bottom one: Git, Hierarchy, then Find in Files, then Terminal.
             "HideActiveWindow" => {
+                if self.hide_focused_window(window, cx) {
+                    return true;
+                }
                 if self.git_log.is_some() {
                     self.git_log = None;
                 } else if self.show_problems {
@@ -11325,7 +11373,7 @@ impl WorkbenchView {
         let p = Palette::current();
         let size = window.viewport_size();
         let stripe = if self.tool_layout.stripes {
-            stripe_width()
+            stripe_width(cx)
         } else {
             0.0
         };
@@ -11920,6 +11968,11 @@ impl WorkbenchView {
     fn project_view_title(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let p = Palette::current();
         let views = [("Project", false), ("Project Files", true)];
+        // The first view has the window's own name (SPEC-0061 v28 behaviour 75).
+        let shown = |label: &str| match label {
+            "Project" => crate::button_names::window_name(ToolWindow::Project),
+            other => other.to_owned(),
+        };
         let chosen = self.tree.project_files();
         let menu = self.view_menu.then(|| {
             let items = views.into_iter().map(|(label, files)| {
@@ -11934,7 +11987,7 @@ impl WorkbenchView {
                         .w(px(12.))
                         .child(if files == chosen { "✓" } else { "" }),
                 )
-                .child(label)
+                .child(shown(label))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.view_menu = false;
@@ -11973,7 +12026,7 @@ impl WorkbenchView {
                     .gap_1()
                     .rounded(px(4.))
                     .hover(|s| s.bg(c(p.toolbar_hover)))
-                    .child(views[usize::from(chosen)].0)
+                    .child(shown(views[usize::from(chosen)].0))
                     .child(icon("general/chevronDown"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         cx.stop_propagation();
@@ -11989,10 +12042,10 @@ impl WorkbenchView {
     /// The width of tool window `w` on the left or right: a third of the window less the gap, or
     /// the dragged size, never wider than the room between the stripes (SPEC-0061 v6
     /// behaviours 22 and 34).
-    fn side_width(&self, w: ToolWindow, window: &Window) -> f32 {
+    fn side_width(&self, w: ToolWindow, window: &Window, cx: &gpui::App) -> f32 {
         let p = Palette::current();
         let viewport = f32::from(window.viewport_size().width);
-        let room = viewport - 2.0 * (stripe_width() + p.metrics.island.edge) - p.island_gap;
+        let room = viewport - 2.0 * (stripe_width(cx) + p.metrics.island.edge) - p.island_gap;
         self.tool_layout
             .size(w)
             .unwrap_or_else(|| w.width_in(viewport, p.island_gap))
@@ -12033,7 +12086,7 @@ impl WorkbenchView {
         let halves: Vec<ToolWindow> = [first(false), first(true)].into_iter().flatten().collect();
         let mut panels: Vec<gpui::AnyElement> = Vec::new();
         if let Some(&lead) = halves.first() {
-            let width = self.side_width(lead, window);
+            let width = self.side_width(lead, window, cx);
             let islands: Vec<gpui::AnyElement> = halves
                 .iter()
                 .filter_map(|&w| {
@@ -12046,6 +12099,7 @@ impl WorkbenchView {
                             .child(self.measure("side"))
                             .child(body)
                             .child(resize_handle(w, side))
+                            .children(self.area_frame(Area::Panel(w), window, cx))
                             .into_any_element(),
                     )
                 })
@@ -12096,18 +12150,19 @@ impl WorkbenchView {
                     .occlude()
                     .child(self.measure("undocked"))
                     .child(body)
-                    .child(resize_handle(w, side));
+                    .child(resize_handle(w, side))
+                    .children(self.area_frame(Area::Panel(w), window, cx));
                 let d = match side {
                     Side::Left => d
                         .top(px(m.top))
                         .bottom_0()
                         .left(px(m.edge))
-                        .w(px(self.side_width(w, window))),
+                        .w(px(self.side_width(w, window, cx))),
                     Side::Right => d
                         .top(px(m.top))
                         .bottom_0()
                         .right(px(m.edge))
-                        .w(px(self.side_width(w, window))),
+                        .w(px(self.side_width(w, window, cx))),
                     Side::Bottom => d.left(px(m.edge)).right(px(m.edge)).bottom_0().h(px(self
                         .tool_layout
                         .size(w)
@@ -12345,7 +12400,14 @@ impl WorkbenchView {
             // The status bar's notes with Clear All (SPEC-0061 v17 behaviour 64).
             ToolWindow::Notifications => {
                 let toolbar = vec![self.notifications_clear_button(cx)];
-                let body = self.notifications_body(window);
+                // The window as a whole has the keyboard focus, also after a click into it (v25).
+                let body = div()
+                    .size_full()
+                    .relative()
+                    .track_focus(&self.notifications_focus)
+                    .on_key_down(cx.listener(Self::notifications_key))
+                    .semantics(self.notifications_semantics())
+                    .child(self.notifications_body(window, cx));
                 self.headed(w, Vec::new(), toolbar, body, focused, cx)
             }
         })
@@ -12383,7 +12445,7 @@ impl WorkbenchView {
             .group(tool_window_group(w))
             .child(self.tool_window_header(
                 w,
-                w.header().title.into_any_element(),
+                crate::button_names::window_name(w).into_any_element(),
                 tabs,
                 Vec::new(),
                 focused,
@@ -12572,7 +12634,7 @@ impl WorkbenchView {
 
     /// Status bar: breadcrumbs, caret position, line ending, encoding, indentation (SPEC-0061
     /// behaviour 5).
-    fn status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn status_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::current();
         let active = self.active_path();
         // A diff tab in front of the main group shows its own file (SPEC-0061 v13 behaviour 60).
@@ -12626,17 +12688,43 @@ impl WorkbenchView {
             }
             path = path.child(crumb);
         }
-        bar = bar.child(path).child(div().flex_1());
-        if let Some(message) = self.status_message(cx) {
+        // Ends the hold of a passing hint once the caret has moved (SPEC-0070 v10 behaviour 4b).
+        let _ = self.status_message(cx);
+        // An answer takes the place of the path (SPEC-0061 v27 behaviour 74).
+        let answer = self.shown_answer(cx);
+        let answered = answer.is_some();
+        bar = match answer {
+            Some(answer) => bar.child(self.answer_place(answer, cx)),
+            None => bar.child(path),
+        };
+        bar = bar.child(div().flex_1());
+        if let Some(message) = self.side_message(cx) {
             bar = bar.child(
                 div()
                     .mx_2()
-                    .flex_shrink_0()
+                    .min_w_0()
+                    // Cut before the answer, after the focus line.
+                    .flex_shrink(if answered { 1000. } else { 0. })
                     .max_w(gpui::relative(0.7))
-                    .overflow_hidden()
-                    .whitespace_nowrap()
+                    .truncate()
                     .text_color(c(p.ui_text))
+                    .semantics(
+                        Semantics::new(Role::Status)
+                            .name(message.clone())
+                            .test_id("status-message"),
+                    )
                     .child(message),
+            );
+        }
+        // Where the keyboard is, cut before anything else (SPEC-0061 v26 behaviour 73).
+        if let Some(line) = self.focus_line(window, cx) {
+            bar = bar.child(
+                div()
+                    .mx_2()
+                    .min_w_0()
+                    .flex_shrink(1_000_000.)
+                    .truncate()
+                    .child(line),
             );
         }
         // The project room, before the connection (SPEC-0323 v6 behaviour 43).
@@ -12810,7 +12898,7 @@ impl WorkbenchView {
                 );
             }
         }
-        bar
+        self.bar_area(Area::Status, bar, window, cx)
     }
 }
 
@@ -12821,7 +12909,8 @@ fn status_widget(d: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
     let p = Palette::current();
     let s = &p.metrics.status;
     let [top, left, bottom, right] = s.hover_insets;
-    d.flex_none()
+    crate::welcome_view::stop(d)
+        .flex_none()
         .flex()
         .items_center()
         .h(px(s.height - top - bottom))
@@ -12841,8 +12930,7 @@ fn toolbar_widget(id: &'static str) -> gpui::Stateful<gpui::Div> {
     let p = Palette::current();
     let m = &p.metrics.toolbar;
     let [top, left, bottom, right] = m.dropdown_insets;
-    div()
-        .id(id)
+    crate::welcome_view::stop(div().id(id))
         .flex()
         .flex_none()
         .items_center()
@@ -12887,7 +12975,6 @@ fn toolbar_label(text: String) -> gpui::Div {
         .child(text)
 }
 
-/// Width of a stripe: one button of the theme (SPEC-0061 v4 behaviour 12).
 /// With `FERRIS_IDEA_TRACE_RUN_EDITOR` set, names a step of opening and closing the run
 /// configuration editor on stderr and in `run-editor-trace.log` of the log folder (window check
 /// of #485, D1).
@@ -12918,8 +13005,11 @@ fn run_chooser_right(stripes: bool, stripe: f32) -> f32 {
     if stripes { stripe + GAP } else { GAP }
 }
 
-fn stripe_width() -> f32 {
-    Palette::current().metrics.stripe.width()
+/// Width of a stripe: one button of the theme (SPEC-0061 v4 behaviour 12), wider with names under
+/// the icons (v28 behaviour 75).
+fn stripe_width(cx: &gpui::App) -> f32 {
+    let names = crate::appearance::ide_settings(cx).appearance.button_names;
+    Palette::current().metrics.stripe.bar_width(names)
 }
 
 /// A rounded island on the window background (OBS-0007, item 1).
@@ -13186,6 +13276,7 @@ impl Render for WorkbenchView {
         // The other editor groups (SPEC-0112 v5), hidden while a view covers the editors.
         let covered = self.diff.is_some()
             || self.history.is_some()
+            || self.deleted.is_some()
             || self.merge.is_some()
             || self.er.is_some()
             || self.inbox.is_some();
@@ -13283,12 +13374,17 @@ impl Render for WorkbenchView {
         } else {
             ferris_idea_ui::tool_windows::bottom_heights_in(column, p.island_gap, rows, preferred).1
         };
+        let frames = [&bottom_left, &bottom_right].map(|part| {
+            let mut windows = part.iter().map(|(w, _)| *w);
+            windows.find(|w| self.focused_area(window, cx) == Some(Area::Panel(*w)))
+        });
         let bottom_island = |this: &Self, w: ToolWindow, body: gpui::AnyElement| {
             island()
                 .relative()
                 .child(this.measure("bottom"))
                 .child(body)
                 .child(resize_handle(w, Side::Bottom))
+                .when(frames.contains(&Some(w)), |d| d.child(areas::frame(true)))
         };
         let bottom_area: Vec<gpui::AnyElement> = if both_parts {
             let area = bottom_heights.iter().sum::<f32>() + p.island_gap * (rows as f32 - 1.0);
@@ -13338,14 +13434,13 @@ impl Render for WorkbenchView {
             .text_size(px(13.))
             .relative()
             // A key closes the More tool windows popup; Escape only that (SPEC-0061 v11).
-            .capture_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
-                if this.more_menu {
-                    this.more_menu = false;
-                    cx.notify();
-                    if e.keystroke.key == "escape" {
-                        cx.stop_propagation();
-                    }
+            .capture_key_up(cx.listener(|this, _: &gpui::KeyUpEvent, _, cx| {
+                if std::mem::take(&mut this.more_key_held) {
+                    cx.stop_propagation();
                 }
+            }))
+            .capture_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
+                this.more_menu_key(e, window, cx);
             }))
             .on_key_down(cx.listener(Self::on_key_down))
             .map(|d| crate::window_menu::with_keys(d, self.window_menu.as_ref()))
@@ -13422,7 +13517,10 @@ impl Render for WorkbenchView {
                                                 .flex_col()
                                                 .relative()
                                                 .child(self.measure("editor"))
-                                                .children(self.safe_mode_banner(cx))
+                                                .children(self.safe_mode_banner(cx).map(|b| {
+                                                    let bar = div().flex_none().child(b);
+                                                    self.bar_area(Area::SafeMode, bar, window, cx)
+                                                }))
                                                 .children(self.remote_port_banner(cx))
                                                 .capture_any_mouse_down(cx.listener(
                                                     |this, _, _, cx| {
@@ -13436,6 +13534,7 @@ impl Render for WorkbenchView {
                                                 .when(
                                                     self.diff.is_none()
                                                         && self.history.is_none()
+                                                        && self.deleted.is_none()
                                                         && self.merge.is_none()
                                                         && self.er.is_none()
                                                         && self.inbox.is_none(),
@@ -13477,7 +13576,8 @@ impl Render for WorkbenchView {
                                                 .when(
                                                     self.diff.is_some()
                                                         && self.merge.is_none()
-                                                        && self.history.is_none(),
+                                                        && self.history.is_none()
+                                                        && self.deleted.is_none(),
                                                     |d| {
                                                         d.child(self.group_tab_bar(
                                                             crate::editor_layout::MAIN,
@@ -13494,12 +13594,14 @@ impl Render for WorkbenchView {
                                                 .when_some(self.history.clone(), |d, history| {
                                                     d.child(history)
                                                 })
+                                                .children(self.deleted.clone())
                                                 // Over a changed build file, drawn last so it
                                                 // stays above the text (SPEC-0100 v2
                                                 // behaviour 9).
                                                 .children(self.build_sync_badge(cx))
                                                 .into_any_element(),
                                             covered,
+                                            window,
                                             cx,
                                         ),
                                     )
@@ -13513,7 +13615,7 @@ impl Render for WorkbenchView {
                         d.child(self.right_stripe(window, cx))
                     }),
             )
-            .child(self.status_bar(cx))
+            .child(self.status_bar(window, cx))
             .children(self.key_diagnostics_overlay())
             .children(self.tab_list_overlay(cx))
             .children(self.completion_popup(f32::from(window.viewport_size().width), cx))
@@ -13534,7 +13636,7 @@ impl Render for WorkbenchView {
             }))
             .when_some(self.run_chooser.clone(), |d, popup| {
                 // Inside the right stripe, never over its buttons (window check of #485, D2).
-                let right = run_chooser_right(self.tool_layout.stripes, stripe_width());
+                let right = run_chooser_right(self.tool_layout.stripes, stripe_width(cx));
                 d.child(
                     div()
                         .absolute()
@@ -14795,6 +14897,8 @@ pub fn write_connection_export(
 struct PendingPluginTest {
     dialog: Entity<crate::ConnectionDialog>,
     id: Option<String>,
+    /// The permission of the press of Test Connection.
+    keyring: ferris_idea_database::KeyringPrompt,
     request: ferris_idea_plugins::ConnectorRequest,
     dir: PathBuf,
     module: String,

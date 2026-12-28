@@ -7,6 +7,7 @@ impl WorkbenchView {
     /// Debugs the selected run configuration with lldb-dap, with the breakpoints of the open editors
     /// (`Debug`, SPEC-0091 behaviour 2).
     pub fn debug_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.next_action();
         if self.files_elsewhere() {
             match self.run_selected.clone() {
                 Some(name) => {

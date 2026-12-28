@@ -18,6 +18,8 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
+use ferris_idea_core::terminal_text::is_hidden;
+
 use crate::context::mask_secrets;
 
 /// Most characters of the action text the system dialog shows; longer text ends in "…".
@@ -108,21 +110,6 @@ impl fmt::Debug for PresenceAction {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_tuple("PresenceAction").field(&self.0).finish()
     }
-}
-
-/// Characters that draw nothing or change how the text around them is drawn: control
-/// characters, zero-width characters, bidirectional controls, the byte-order mark.
-fn is_hidden(c: char) -> bool {
-    c.is_control()
-        || matches!(c,
-            '\u{00AD}'
-            | '\u{061C}'
-            | '\u{180E}'
-            | '\u{200B}'..='\u{200F}'
-            | '\u{2028}'..='\u{202E}'
-            | '\u{2060}'..='\u{206F}'
-            | '\u{FEFF}'
-            | '\u{FFF9}'..='\u{FFFB}')
 }
 
 /// The operating system's presence check. An implementation keeps no confirmation: each

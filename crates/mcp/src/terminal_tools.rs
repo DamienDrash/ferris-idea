@@ -147,6 +147,7 @@ impl IdeServer {
             }));
         }
         self.require(ferris_idea_core::Grant::Run).await?;
+        self.require_trusted()?;
         let result = tokio::task::spawn_blocking(move || {
             let start = std::time::Instant::now();
             let mut session = ferris_idea_terminal::Session::spawn(&argv, &dir, rows, cols)?;

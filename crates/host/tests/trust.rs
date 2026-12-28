@@ -145,7 +145,22 @@ fn git_processes_stay_off_for_an_untrusted_project() {
         ("git.rebase_todo", json!({ "onto": "HEAD" })),
         // SPEC-0318 v6 AK-22.
         ("git.merge", json!({ "source": "HEAD" })),
+        ("git.merge", json!({ "source": "HEAD", "unsaved": [] })),
+        (
+            "git.commit_action",
+            json!({ "action": "reset", "id": "HEAD", "unsaved": [] }),
+        ),
+        ("git.checkout", json!({ "name": "main", "unsaved": [] })),
+        ("git.checkout", json!({ "name": "main", "aside": true })),
+        (
+            "git.checkout",
+            json!({ "name": "main", "detach": true, "unsaved": [] }),
+        ),
         ("git.rebase_onto", json!({ "onto": "HEAD" })),
+        (
+            "git.rebase_onto",
+            json!({ "onto": "HEAD", "branch": "main", "unsaved": [] }),
+        ),
         ("git.rename_branch", json!({ "old": "main", "new": "m" })),
         ("git.delete_branch", json!({ "name": "main" })),
     ] {

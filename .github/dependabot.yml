@@ -20,10 +20,14 @@ updates:
       cargo-minor-and-patch:
         update-types: [minor, patch]
     ignore:
-      # libc 0.2.190 removed the Linux `ENOATTR` (rust-lang/libc#5401); xattr 0.2.3, which the
-      # vendored gpui pulls in through zed-async-tar, still uses it and has no fixed 0.2 release.
-      - dependency-name: libc
-        versions: [">= 0.2.190"]
+      # Only the versions looked at are skipped: the next release opens a pull request again, so a
+      # security fix is never hidden. openssl 0.10.83 needs openssl-src 400, which moves the vendored
+      # library from OpenSSL 3.6 (long-term support) to 4.1.
+      - dependency-name: openssl
+        versions: ["0.10.83"]
+      # mongodb 3.11.0 brings aws-lc-rs as a second C crypto library, not checked on Windows.
+      - dependency-name: mongodb
+        versions: ["3.11.0"]
 
   - package-ecosystem: github-actions
     directory: /

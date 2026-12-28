@@ -104,7 +104,7 @@ pub struct OpOutcome {
 }
 
 /// Local changes a smart checkout or merge put aside (`SPEC-0231`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SmartStash {
     /// Commit id of the stash.
     pub id: String,
@@ -117,7 +117,7 @@ pub struct SmartStash {
 }
 
 /// An operation run with local changes put aside around it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SmartOutcome<T> {
     /// What the operation did.
     pub result: T,
@@ -729,23 +729,11 @@ impl Repo {
         name: &str,
         create: bool,
     ) -> Result<SmartOutcome<SwitchOutcome>, GitError> {
-        let from = self.current_branch_name().unwrap_or_else(|| "HEAD".into());
-        let stash = self.smart_stash(&format!("Ferris IDEA smart checkout: {from} → {name}"))?;
-        match self.checkout(name, create) {
-            Ok(result) => Ok(SmartOutcome {
-                result,
-                stash: match stash {
-                    Some(_) => self.restore_smart_stash()?,
-                    None => None,
-                },
-            }),
-            Err(e) => {
-                if stash.is_some() {
-                    self.restore_smart_stash()?;
-                }
-                Err(e)
-            }
-        }
+        let name = name.to_owned();
+        self.smart_switch(&match create {
+            true => crate::SwitchTo::New { name, start: None },
+            false => crate::SwitchTo::Branch(name),
+        })
     }
 
     /// Merge that may stop, with local changes put aside around it; they stay aside while the
@@ -758,8 +746,19 @@ impl Repo {
 
     fn merge_around(&self, source: &str) -> Result<SmartOutcome<OpOutcome>, GitError> {
         let into = self.current_branch_name().unwrap_or_else(|| "HEAD".into());
-        let stash = self.put_aside(&format!("Ferris IDEA smart merge: {source} → {into}"))?;
-        match self.git_run(&["merge", "--no-edit", source]) {
+        let message = format!("Ferris IDEA smart merge: {source} → {into}");
+        self.with_changes_aside(&message, &["merge", "--no-edit", source])
+    }
+
+    /// `git` with `args` and the local changes put aside in the stash `message` around it; they stay
+    /// aside while it waits on conflicts.
+    pub(crate) fn with_changes_aside(
+        &self,
+        message: &str,
+        args: &[&str],
+    ) -> Result<SmartOutcome<OpOutcome>, GitError> {
+        let stash = self.put_aside(message)?;
+        match self.git_run(args) {
             Ok(done) if done.in_progress.is_some() || !done.conflicts.is_empty() => {
                 Ok(SmartOutcome {
                     result: done,

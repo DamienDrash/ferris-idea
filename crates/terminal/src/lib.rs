@@ -26,7 +26,7 @@ pub use registry::{Registration, TabInfo, TerminalRegistry};
 pub use saved::{SAVED_FILE, SAVED_LINES, SavedShell, SavedTab, SavedTerminals, next_tab_name};
 pub use screen::{
     Cell, Color, DEFAULT_SCROLLBACK, LastCommand, MouseEncoding, MouseMode, Prompt, Screen, Style,
-    Terminal,
+    Terminal, char_width,
 };
 pub use search::{Match, search};
 pub use selection::{Point, Selection, SelectionUnit};

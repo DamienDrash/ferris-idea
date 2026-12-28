@@ -20,13 +20,27 @@ Ferris IDEA brings no agent and no model. You need one of these:
 
 | Agent | What you need | Where it runs |
 |---|---|---|
-| **Claude Agent** | Claude Code installed, and your Claude plan | macOS, in a sandbox |
+| **Claude Agent** | Claude Code installed, and your Claude plan | macOS, in a sandbox; Linux too, not tried there with the real agent |
 | **Claude Code in Terminal…** | Claude Code installed | a terminal tab, on macOS and Linux; not tested on Windows |
-| An agent that speaks ACP, the Agent Client Protocol | its program and one entry in a file | macOS; Linux only without network access |
+| An agent that speaks ACP, the Agent Client Protocol | its program and one entry in a file | macOS and Linux, in a sandbox |
 
-On Linux v1.16.0 refuses a sandbox that lists network hosts. The Claude Agent and other agents that
-call a model on the network therefore do not start there. On Windows there is no sandbox for agents,
-so the terminal is the only way there.
+On Windows there is no sandbox for agents, so the terminal is the only way there.
+
+### On Linux
+
+The sandbox uses user namespaces. Where the system refuses them, the agent does not start, and the message
+says why. Ubuntu refuses them to programs without an AppArmor profile:
+
+- **Debian package:** it brings the profile. Restart the computer once, or load it now:
+
+  ```sh
+  sudo apparmor_parser -r /etc/apparmor.d/ferris-idea-sandbox-launch
+  ```
+
+- **Archive:** its `README.md` has the steps, under "AI agents and AppArmor".
+- **AppImage:** not possible on such a system. Use one of the other two.
+
+In v1.16.0 and earlier no agent starts on Linux.
 
 ## Start an agent
 
@@ -136,8 +150,8 @@ Both menu entries are found by **Find Action** too.
 ## If it does not work
 
 - **Claude Code is not installed.** Install it, then choose **Claude Agent** again.
-- **The agent is not started, with a word about the sandbox.** On Linux, remove `hosts` or use the terminal
-  way. On Windows, use the terminal way.
+- **The agent is not started, with a word about the sandbox.** On Linux, see
+  [On Linux](#on-linux). On Windows, use the terminal way.
 - **No sign of life.** The agent has sent nothing for 30 seconds. It may be thinking; stop it if it stays so.
 - **It cannot reach a server.** Add the host to `hosts` and start a new session.
 

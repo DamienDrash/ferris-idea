@@ -1,6 +1,6 @@
 # SPEC-0067: Search Everywhere popup
 
-- **Version:** 14 · **Date:** 2026-11-26 (v14: a `/` command per tab, completed by
+- **Version:** 15 · **Date:** 2026-12-28 (v15: text from an input method ends a tap, behaviour 1, AK-15); 2026-11-26 (v14: a `/` command per tab, completed by
   `SearchEverywhere.CompleteCommand`, Tab, behaviour 24, AK-14; thirteenth package of
   docs/research/KEYMAP_COVERAGE.md); 2026-11-17 (v13: the rows item of v5 had the number of Close, 5; it is behaviour 23 now, no change of behaviour); 2026-11-14 (v12: the focus goes back to the element that had it — a list or tree of the tool window, not only the window —, and a tool window counts as focused wherever in it the focus is, behaviour 21, AK-13; second window check of 2026-11-14; v11: `SearchEverywhere.NavigateToNextGroup` and `SearchEverywhere.NavigateToPrevGroup` go from group to group of the results, behaviour 22, AK-12; sixth package of docs/research/KEYMAP_COVERAGE.md; v10: the focus goes back to the tool window that had it when the popup closes or runs an action, behaviour 21); 2026-11-13 (v9: an Endpoints tab that searches the rows of the Endpoints tool window by path, HTTP method and handler, opened by `GotoUrlAction`, behaviour 20; v8: `TextSearchAction` opens the Text tab and ⇧Enter is the keymap action `OpenInRightSplit`, behaviour 19; v7: Tab, ⇧Tab and Enter of the popup are the keymap actions `SearchEverywhere.NextTab`, `SearchEverywhere.PrevTab` and `SearchEverywhere.SelectItem`, behaviour 18); 2026-11-12 (v6: the files are the project's own sources and the popup says what it left out, behaviour 13, SPEC-0031 v5); 2026-11-06 (v2: readable rows, raised popup; v3: action titles; v4: only
   Shift tapped alone counts, OBS-0021 item 12; v5: side-by-side comparison OBS-0023 — Classes and Text
@@ -29,7 +29,9 @@ Everywhere.
    no other modifier is held and released before any key or other modifier. The Shift left over
    when ⌘ of ⌘⇧← is released first, or the Shift of a capital letter, is no tap, so ⌘⇧← followed
    quickly by ⇧P types `P`. [GEN; OBS-0021 item 12: Ferris IDEA opened the popup there, the reference
-   did not]
+   did not] (v15) Text the input method commits or composes counts as a key: GNOME sends a letter
+   outside ASCII that way, with no key event, so two such capitals (`ÄÖ`, `ДА`) are no gesture. The
+   double tap of Control (SPEC-0087) follows the same rule.
 2. **Search while typing:** each change searches in the background with SPEC-0031's matching and ranking,
    at most 8 results per category on "All" and 50 on a single tab. A newer query cancels the running
    search (symbol scanning stops between files). The file list is read once each time the popup opens.
@@ -283,6 +285,10 @@ Everywhere.
   (`thirteenth_package_keymap.rs::tab_completes_a_command_of_search_everywhere`): on the Actions
   tab `/fi` and Tab open the Files tab with an empty query; with `alpha` Tab opens the next tab and
   keeps the query. Not compared next to the reference (OBS-0023 L18).
+- **AK-15 (v15, behaviour 1)** `crates/workbench/tests/it/window_check_1114b.rs`
+  `capitals_from_an_input_method_are_no_double_shift`: Shift, committed `Ä`, Shift released, twice
+  within 400 ms, leaves Search Everywhere closed and the text in the editor; two taps of Shift alone
+  after it still open it.
 
 ## Out of scope
 Until v11 jumping to the next or previous group of results, until v14 completing a command with

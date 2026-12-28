@@ -35,6 +35,7 @@ mod reading;
 mod remote;
 mod resolve;
 mod stage;
+mod switch;
 mod undo;
 mod undo_files;
 mod workspace;
@@ -79,11 +80,12 @@ pub use ops::{
 pub use places::own_places;
 pub use remote::{
     NetworkAuth, Outgoing, PullOutcome, PushOptions, PushPreview, REMOTE_TIMEOUT, RefUpdate,
-    Remote, RemoteOutcome, Started, StartedFn, Tracking, valid_branch_name,
+    Remote, RemoteOutcome, Started, StartedFn, Tracking, Update, valid_branch_name,
 };
 pub use resolve::{
     ConflictRegion, Outcome, Side, merge_model, merge_open, merge_outcome, merge_result,
 };
 pub use stage::{ChangedLine, FileLines, LineRef, LineSide, StagedState};
+pub use switch::{Act, HERE, SwitchTo};
 pub use undo::{JournalRow, UndoReport, UndoStep};
 pub use workspace::{WORKTREE_FILES, WorkspaceRefs, WorktreeState};

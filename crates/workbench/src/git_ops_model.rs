@@ -29,9 +29,13 @@ pub fn smart_outcome(done: SmartOutcome<OpOutcome>) -> OpOutcome {
         out.output.push('\n');
         out.output.push_str(&if stash.restored {
             "local changes restored from the smart checkout stash".to_owned()
-        } else if out.in_progress.is_some() {
+        } else if let Some(waits) = out.in_progress {
+            let what = match waits {
+                Operation::Rebase => "rebase",
+                _ => "merge",
+            };
             format!(
-                "local changes put aside in the stash \"{}\" until the merge is finished",
+                "local changes put aside in the stash \"{}\" until the {what} is finished",
                 stash.message
             )
         } else {
@@ -47,13 +51,15 @@ pub fn smart_outcome(done: SmartOutcome<OpOutcome>) -> OpOutcome {
 
 /// A smart checkout as one outcome for the status bar.
 pub fn smart_checkout_outcome(done: SmartOutcome<SwitchOutcome>) -> OpOutcome {
+    let switched = done.result;
+    let checked_out = OpOutcome {
+        ok: switched.switched || switched.conflicts.is_empty(),
+        conflicts: Vec::new(),
+        in_progress: None,
+        output: format!("checked out {}", switched.branch),
+    };
     smart_outcome(SmartOutcome {
-        result: OpOutcome {
-            ok: done.result.switched || done.result.conflicts.is_empty(),
-            conflicts: Vec::new(),
-            in_progress: None,
-            output: format!("checked out {}", done.result.branch),
-        },
+        result: switched.rebase.unwrap_or(checked_out),
         stash: done.stash,
     })
 }
@@ -82,6 +88,16 @@ pub fn report(label: &str, done: &Result<OpOutcome, GitError>) -> String {
             format!("{label} failed: {first}")
         }
     }
+}
+
+/// [`report`] of an operation on another computer: there it goes on in a terminal of the host
+/// (`SPEC-0318` behaviour 38).
+pub fn host_report(label: &str, done: &Result<OpOutcome, GitError>) -> String {
+    let mut text = report(label, done);
+    if matches!(done, Ok(o) if o.in_progress.is_some()) {
+        text.push_str("; continue in a terminal on the host");
+    }
+    text
 }
 
 /// What the interactive rebase dialog names as its base (hand test 71, D34): a branch name as
@@ -133,6 +149,7 @@ mod tests {
                 switched: true,
                 changes: Vec::new(),
                 conflicts: Vec::new(),
+                rebase: None,
             },
             stash,
         };

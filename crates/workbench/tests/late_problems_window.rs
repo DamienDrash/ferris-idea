@@ -1,5 +1,6 @@
 //! `SPEC-0042` AK-60 (v32, behaviours 50 and 51): problems a language server publishes long after
-//! an empty list, or only hands out on request, stand in the editor and in the Problems window.
+//! an empty list, or only hands out on request, stand in the editor and in the Problems window; and
+//! they come back when the text they stood on is put back at once (`SPEC-0090` v5, AK-10).
 //! Runs itself again with a script in the place of `clangd`, because the servers are looked up on
 //! the `PATH` and the pool is on for the whole process.
 
@@ -141,6 +142,16 @@ fn late_problems_reach_the_editor_and_the_problems_window(cx: &mut TestAppContex
         .unwrap();
     editor.update(cx, |e, cx| e.run_action("SaveDocument", cx));
     shows(&bench, cx, "saved", &["asked", "saved"]);
+
+    // The marked word replaced and typed again before the server hears of it (every 300 ms): the
+    // editor drops its marks at once, and the server has nothing new to say about its text.
+    for word in ["other", "wrong"] {
+        editor.update(cx, |e, cx| e.select_range(0..5, cx));
+        cx.simulate_input(word);
+        let left = editor.read_with(cx, |e, _| e.server_problems().len());
+        assert_eq!(left, 0, "the marks go with the text they stand on");
+    }
+    shows(&bench, cx, "put back", &["asked", "saved"]);
 
     // The repaired text: neither problem stays.
     editor.update(cx, |e, cx| e.select_range(0..6, cx));

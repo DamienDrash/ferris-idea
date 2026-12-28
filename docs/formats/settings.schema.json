@@ -83,6 +83,10 @@
           "additionalProperties": false,
           "description": "Appearance settings.",
           "properties": {
+            "button_names": {
+              "description": "Names and keys under the icons of the side bars, words in the header (SPEC-0061).",
+              "type": "boolean"
+            },
             "compact_mode": {
               "type": "boolean"
             },
@@ -92,6 +96,10 @@
             "editor_scheme": {
               "description": "The editor colour scheme; empty for the theme's own (SPEC-0337).",
               "type": "string"
+            },
+            "focus_line": {
+              "description": "The status bar names the area with the keyboard focus (SPEC-0061).",
+              "type": "boolean"
             },
             "ide_zoom": {
               "description": "The zoom of every window in percent, 50 to 200 (SPEC-0061).",
@@ -106,6 +114,10 @@
             },
             "startup_animation": {
               "description": "The startup animation while start-up work runs (SPEC-0355).",
+              "type": "boolean"
+            },
+            "success_notes": {
+              "description": "The status bar shows notes on success; failures always show (SPEC-0061).",
               "type": "boolean"
             },
             "sync_with_os": {

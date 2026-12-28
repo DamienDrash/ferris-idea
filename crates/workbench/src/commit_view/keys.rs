@@ -3,7 +3,7 @@
 
 use gpui::{App, Context, FocusHandle, KeyDownEvent, Window};
 
-use super::{CommitPlace, CommitView};
+use super::{CommitEvent, CommitPlace, CommitView};
 use crate::commit_model::RowKind;
 
 /// The focus of the controls below the list.
@@ -77,6 +77,29 @@ impl CommitView {
         }
         cx.notify();
         true
+    }
+
+    /// Escape (`SPEC-0063` v14 behaviour 25): closes an open menu of the toolbar, else leads from a
+    /// field to the editor; whether it did one of them. The typed text is not touched.
+    pub(super) fn escape_key(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+        if self.composing(cx) {
+            return false;
+        }
+        if self.group_menu || self.lists_menu {
+            self.group_menu = false;
+            self.lists_menu = false;
+            cx.notify();
+            return true;
+        }
+        let leaves = self.live == CommitPlace::ToolWindow
+            && [&self.message, &self.author].into_iter().any(|field| {
+                let field = field.read(cx);
+                field.focus().is_focused(window) && field.state.carets.carets().len() == 1
+            });
+        if leaves {
+            cx.emit(CommitEvent::FocusEditor);
+        }
+        leaves
     }
 
     /// Selects the next or the previous file of the list, the first one without a selection.

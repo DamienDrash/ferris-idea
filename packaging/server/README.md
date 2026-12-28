@@ -15,10 +15,20 @@ Run it as a user of its own, not as root. All paths below are those of the sampl
 `selfhost.toml` as you like.
 
 ```sh
-sudo install -m 755 bin/ferris-idea-serve /usr/local/bin/
+sudo install -m 755 bin/ferris-idea-serve bin/ferris-idea-sandbox-launch /usr/local/bin/
 sudo useradd --system --create-home ferris-idea
 sudo install -d -o ferris-idea -g ferris-idea -m 700 /etc/ferris-idea /var/lib/ferris-idea /var/lib/ferris-idea/projects
 sudo install -o ferris-idea -g ferris-idea -m 600 selfhost.toml /etc/ferris-idea/selfhost.toml
+```
+
+`ferris-idea-sandbox-launch` stays beside the server: `ferris-idea-serve serve` starts AI agents for
+paired devices only through it, in a sandbox. Where AppArmor refuses user namespaces (Ubuntu), allow
+them for this one program, not for the whole system:
+
+```sh
+echo 'profile ferris-idea-sandbox-launch /usr/local/bin/ferris-idea-sandbox-launch flags=(unconfined) { userns, }' |
+  sudo tee /etc/apparmor.d/ferris-idea-sandbox-launch
+sudo apparmor_parser -r /etc/apparmor.d/ferris-idea-sandbox-launch
 ```
 
 Put your TLS certificate and its key into `/etc/ferris-idea/tls-cert.pem` and `tls-key.pem` (owner

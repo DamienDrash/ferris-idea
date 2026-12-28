@@ -412,6 +412,41 @@ struct State {
 }
 
 impl State {
+    /// Looks at the files of the open documents among `paths` and tells who has them open.
+    fn look_at_disk(&mut self, paths: &[String]) {
+        let mut disk = Vec::new();
+        if let Some(ws) = self.ws.as_mut() {
+            for path in paths {
+                if let Some(doc) = ws.store.id_of(path)
+                    && let Some(ev) = ws.store.disk_check(&doc)
+                {
+                    disk.push((ws.store.clients(&doc), ev));
+                }
+            }
+        }
+        for (clients, ev) in disk {
+            for c in clients {
+                match &ev {
+                    DiskEvent::Reloaded {
+                        doc,
+                        revision,
+                        ops,
+                        hash,
+                    } => self.notify_client(
+                        &c,
+                        "doc.changed",
+                        json!({"doc": doc, "revision": revision, "ops": ops, "author": "disk", "hash": hash}),
+                    ),
+                    DiskEvent::Changed { doc, deleted } => self.notify_client(
+                        &c,
+                        "doc.disk_changed",
+                        json!({"doc": doc, "deleted": deleted}),
+                    ),
+                }
+            }
+        }
+    }
+
     fn notify(&mut self, sid: &str, method: &str, params: Value, priority: Priority) {
         if let Some(s) = self.sessions.get_mut(sid) {
             let (_, text) = s.events.push(method, params);
@@ -1340,6 +1375,23 @@ impl Backend {
             .into_iter()
             .filter_map(|id| ws.store.snapshot(&id).ok().map(|d| (id, d.revision)))
             .collect()
+    }
+
+    /// Runs `act`, which changes files of the project, with the files whose text is not saved: until
+    /// it returns no document is edited, saved, opened or closed. Then the open documents without
+    /// unsaved text take what is on the disk, before anybody edits them again (`SPEC-0318` v14
+    /// behaviour 50). `act` must not ask this backend for anything.
+    pub fn between_edits<T>(
+        &self,
+        act: impl FnOnce(&BTreeSet<PathBuf>) -> T,
+    ) -> Result<T, RpcError> {
+        let mut st = self.state();
+        let none = || RpcError::new(ErrorCode::Unavailable, "no workspace");
+        let ws = st.ws.as_ref().ok_or_else(none)?;
+        let (unsaved, saved) = (ws.store.unsaved_files(), ws.store.saved_ids());
+        let done = act(&unsaved);
+        st.look_at_disk(&saved);
+        Ok(done)
     }
 
     /// Whether a session that holds one of `rights` now has `doc` open.
@@ -2417,52 +2469,24 @@ impl Backend {
             events.push(e);
         }
         let mut st = self.state();
-        let mut disk = Vec::new();
-        if let Some(ws) = st.ws.as_mut() {
-            if ws.store.in_room() {
-                for e in &events {
-                    let path = e["path"].as_str().unwrap_or_default();
-                    if ws.store.id_of(path).is_some() && e["kind"] == "changed" {
-                        continue;
-                    }
-                    let kind = match e["kind"].as_str() {
-                        Some("created") => "created",
-                        Some("deleted") => "deleted",
-                        Some("renamed") => "renamed",
-                        _ => "changed",
-                    };
-                    ws.store.note_external(kind, path, e["from"].as_str());
+        if let Some(ws) = st.ws.as_mut()
+            && ws.store.in_room()
+        {
+            for e in &events {
+                let path = e["path"].as_str().unwrap_or_default();
+                if ws.store.id_of(path).is_some() && e["kind"] == "changed" {
+                    continue;
                 }
-            }
-            for path in &touched {
-                if let Some(doc) = ws.store.id_of(path)
-                    && let Some(ev) = ws.store.disk_check(&doc)
-                {
-                    disk.push((ws.store.clients(&doc), ev));
-                }
+                let kind = match e["kind"].as_str() {
+                    Some("created") => "created",
+                    Some("deleted") => "deleted",
+                    Some("renamed") => "renamed",
+                    _ => "changed",
+                };
+                ws.store.note_external(kind, path, e["from"].as_str());
             }
         }
-        for (clients, ev) in disk {
-            for c in clients {
-                match &ev {
-                    DiskEvent::Reloaded {
-                        doc,
-                        revision,
-                        ops,
-                        hash,
-                    } => st.notify_client(
-                        &c,
-                        "doc.changed",
-                        json!({"doc": doc, "revision": revision, "ops": ops, "author": "disk", "hash": hash}),
-                    ),
-                    DiskEvent::Changed { doc, deleted } => st.notify_client(
-                        &c,
-                        "doc.disk_changed",
-                        json!({"doc": doc, "deleted": deleted}),
-                    ),
-                }
-            }
-        }
+        st.look_at_disk(&touched);
         let watchers: Vec<(String, Vec<String>)> = st
             .sessions
             .iter()
@@ -2935,7 +2959,8 @@ impl Backend {
             .ok_or_else(|| RpcError::new(ErrorCode::Unavailable, "no workspace"))?;
         // By the name it has now: it may have moved since the client asked.
         let doc = ws.store.canonical(&doc);
-        let saved = ws.store.save(&doc, revision, overwrite)?;
+        let over = params["over"].as_str();
+        let saved = ws.store.save_over(&doc, revision, overwrite, over)?;
         let gaps = ws.store.take_history_gaps();
         let others: Vec<String> = ws
             .store

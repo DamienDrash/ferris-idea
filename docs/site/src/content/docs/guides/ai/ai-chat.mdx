@@ -53,8 +53,9 @@ The page names the models the endpoint reported. The key is stored in the macOS 
 in the Secret Service. It is sent to the host you entered it for, and redirects are not followed. The
 page shows it masked, with **Replace** and **Remove**.
 
-Use an `https://` address for a server that is not on your own machine. An `http://` address is
-accepted too, and then your question and key travel unencrypted.
+A server that is not on your own machine needs an `https://` address. An `http://` address is refused
+before anything is sent; it works only for `localhost`, `127.0.0.1` and `::1`. Up to v1.16.0 it was accepted,
+and your question and key traveled unencrypted: if you used one, replace the key.
 
 ### Use a local model
 

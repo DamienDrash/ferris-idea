@@ -1,0 +1,88 @@
+Subject: Change 24: a new window on Wayland fits the usable area of its screen
+
+SPEC-0061 v31 behaviour 79. A Wayland program cannot ask how large the screen without its panels is.
+The compositor names it (`xdg_toplevel.configure_bounds`) before the first size it leaves to the
+window; gpui ignored that, so on KDE Plasma a window of 1300 x 900 opened at that size on a screen of
+1280 x 800, its status bar and right edge outside. The first size is now cut to that area; later
+sizes are untouched. The rule is plain Rust in a file of its own, so its test runs on every system.
+
+Modifies files of gpui 0.3.0 (Apache-2.0, Zed Industries); this header and the comments
+"Ferris IDEA change" in the code are the notice of section 4(b) of the licence.
+
+diff --git a/gpui_platform_linux/src/linux/wayland.rs b/gpui_platform_linux/src/linux/wayland.rs
+--- a/gpui_platform_linux/src/linux/wayland.rs
++++ b/gpui_platform_linux/src/linux/wayland.rs
+@@ -2,6 +2,8 @@ mod client;
+ mod clipboard;
+ mod cursor;
+ mod display;
++// Ferris IDEA change 24.
++mod first_size;
+ mod popup;
+ mod serial;
+ mod window;
+diff --git a/gpui_platform_linux/src/linux/wayland/first_size.rs b/gpui_platform_linux/src/linux/wayland/first_size.rs
+--- /dev/null
++++ b/gpui_platform_linux/src/linux/wayland/first_size.rs
+@@ -0,0 +1,11 @@
++// Added by Ferris IDEA (change 24, vendor/gpui-0.3/FERRIS_IDEA.md). Plain Rust without Wayland types,
++// so that its test runs on every system.
++
++/// The size a new window takes instead of `wanted` when the desktop leaves the size to it: width and
++/// height cut to `room`, the usable area it named; a side of 0 is unknown. `None` when nothing
++/// changes.
++pub(crate) fn first_size(wanted: (f32, f32), room: (f32, f32)) -> Option<(f32, f32)> {
++    let cut = |wanted: f32, room: f32| if room > 0. { wanted.min(room) } else { wanted };
++    let size = (cut(wanted.0, room.0), cut(wanted.1, room.1));
++    (size != wanted).then_some(size)
++}
+diff --git a/gpui_platform_linux/src/linux/wayland/window.rs b/gpui_platform_linux/src/linux/wayland/window.rs
+--- a/gpui_platform_linux/src/linux/wayland/window.rs
++++ b/gpui_platform_linux/src/linux/wayland/window.rs
+@@ -142,6 +142,8 @@ pub struct WaylandWindowState {
+     presentation: PresentationState,
+     pending_frame_callback: Option<wl_callback::WlCallback>,
+     in_progress_configure: Option<InProgressConfigure>,
++    /// Ferris IDEA change 24: the usable area of the screen the compositor named, 0 when unknown.
++    room: (f32, f32),
+     resize_throttle: bool,
+     in_progress_window_controls: Option<WindowControls>,
+     window_controls: WindowControls,
+@@ -639,6 +641,7 @@ impl WaylandWindowState {
+             tiling: Tiling::default(),
+             window_bounds: bounds,
+             in_progress_configure: None,
++            room: (0., 0.),
+             resize_throttle: false,
+             client,
+             appearance,
+@@ -1144,6 +1147,17 @@ impl WaylandWindowStatePtr {
+                             } else {
+                                 compute_outer_size(state.inset(), configure.size, state.tiling)
+                             };
++                            // Ferris IDEA change 24: a new window fits the area the compositor named.
++                            if configure.size.is_none()
++                                && self.frame_loop.get() == FrameLoop::Unconfigured
++                            {
++                                let wanted = state.bounds.size;
++                                configure.size = super::first_size::first_size(
++                                    (f32::from(wanted.width), f32::from(wanted.height)),
++                                    state.room,
++                                )
++                                .map(|(width, height)| size(px(width), px(height)));
++                            }
+                             if let Some(size) = configure.size {
+                                 state.window_bounds = Bounds {
+                                     origin: Point::default(),
+@@ -1310,6 +1324,11 @@ impl WaylandWindowStatePtr {
+ 
+                 false
+             }
++            // Ferris IDEA change 24.
++            xdg_toplevel::Event::ConfigureBounds { width, height } => {
++                self.state.borrow_mut().room = (width as f32, height as f32);
++                false
++            }
+             xdg_toplevel::Event::Close => {
+                 let mut cb = self.callbacks.borrow_mut();
+                 if let Some(mut should_close) = cb.should_close.take() {

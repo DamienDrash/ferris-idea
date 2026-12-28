@@ -1187,7 +1187,7 @@ pub fn start_blocker_trusted(
     trusted: bool,
 ) -> Option<String> {
     if !trusted {
-        return Some("Safe mode: this project is not trusted, so nothing in it runs".into());
+        return Some(crate::trust::NOTHING_RUNS.into());
     }
     let mine = format!("{}: ", c.name);
     if let Some(p) = problems

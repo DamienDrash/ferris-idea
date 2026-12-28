@@ -11,7 +11,12 @@
 //! ([`DrawnQuestion`]): a system sheet that does not appear (seen with Stage Manager on macOS 27)
 //! would leave no way out.
 
-use gpui::{App, Global};
+use std::cell::Cell;
+use std::time::Instant;
+
+use gpui::{App, Global, Keystroke};
+
+use crate::drawn_prompt::SETTLE;
 
 /// Set by the window self-test: confirmations are drawn in the window instead of native alerts.
 pub struct DrawnConfirmations;
@@ -23,6 +28,15 @@ pub fn native_alerts(cx: &App) -> bool {
     !cx.has_global::<DrawnConfirmations>()
 }
 
+/// What the keyboard did to a [`DrawnQuestion`] since it is shown.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct QuestionKeys {
+    /// The answer Tab or an arrow moved the ring to; `None`: it stands on the default.
+    moved: Option<usize>,
+    /// When the question was drawn first.
+    shown: Cell<Option<Instant>>,
+}
+
 /// A question with buttons, drawn by Ferris IDEA above everything else in the window.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DrawnQuestion {
@@ -32,10 +46,12 @@ pub struct DrawnQuestion {
     pub detail: String,
     /// Button labels in the order of the answers.
     pub buttons: Vec<String>,
-    /// The answer Return gives (drawn as the primary button).
+    /// The answer with the focus ring at first, which Return gives until the ring is moved.
     pub default: usize,
     /// The answer Escape gives, if any.
     pub cancel: Option<usize>,
+    /// Where the keyboard is in it; a new question starts with the default of this.
+    pub keys: QuestionKeys,
 }
 
 impl DrawnQuestion {
@@ -48,6 +64,7 @@ impl DrawnQuestion {
             buttons: q.answers.iter().map(|(l, _)| (*l).to_owned()).collect(),
             default: 0,
             cancel: q.answers.iter().position(|(_, c)| c.is_none()),
+            keys: Default::default(),
         }
     }
 
@@ -59,6 +76,7 @@ impl DrawnQuestion {
             buttons: vec!["OK".into()],
             default: 0,
             cancel: Some(0),
+            keys: Default::default(),
         }
     }
 
@@ -85,16 +103,65 @@ impl DrawnQuestion {
             buttons: vec!["Save All".into(), "Don't Save".into(), "Cancel".into()],
             default: 0,
             cancel: Some(2),
+            keys: Default::default(),
         }
     }
 
-    /// The answer a key gives: Return the default, Escape the cancel answer.
+    /// The answer a key gives: Return the one with the ring, Escape the cancel answer.
     pub fn answer_for_key(&self, key: &str) -> Option<usize> {
         match key {
-            "enter" => Some(self.default),
+            "enter" => Some(self.focused_answer()),
             "escape" => self.cancel,
             _ => None,
         }
+    }
+
+    /// The answer with the focus ring (`SPEC-0261` v12 behaviour 5a).
+    pub fn focused_answer(&self) -> usize {
+        self.keys.moved.unwrap_or(self.default)
+    }
+
+    /// Notes that the question is drawn at `now`; only the first time counts.
+    pub fn drawn_at(&self, now: Instant) {
+        self.keys.shown.set(self.keys.shown.get().or(Some(now)));
+    }
+
+    /// Takes a key pressed at `now` and returns the answer it gives, if any (`SPEC-0261` v12
+    /// behaviour 5a). Tab, Shift+Tab, Left and Right move the ring in the order drawn.
+    pub fn key(&mut self, stroke: &Keystroke, held: bool, now: Instant) -> Option<usize> {
+        let m = &stroke.modifiers;
+        if held || m.control || m.alt || m.platform || m.function {
+            return None;
+        }
+        match (stroke.key.as_str(), m.shift) {
+            (key @ ("enter" | "escape"), false) => return self.answer_for_key(key),
+            // A stray Space quits and closes nothing: it presses only what was chosen, or Cancel.
+            ("space", false) => {
+                let at = self.focused_answer();
+                return (self.keys.moved.is_some() || self.cancel == Some(at)).then_some(at);
+            }
+            ("tab", back) => self.move_ring(back, now),
+            ("left", false) => self.move_ring(true, now),
+            ("right", false) => self.move_ring(false, now),
+            // Whoever types on into the question gives at most its default.
+            _ if stroke.key_char.as_deref().is_some_and(|c| !c.is_empty()) => {
+                self.keys.moved = None;
+            }
+            _ => {}
+        }
+        None
+    }
+
+    fn move_ring(&mut self, back: bool, now: Instant) {
+        let settled = |at: Instant| now.saturating_duration_since(at) >= SETTLE;
+        if !self.keys.shown.get().is_some_and(settled) {
+            return;
+        }
+        let order = self.drawn_order();
+        let focused = self.focused_answer();
+        let at = order.iter().position(|i| *i == focused).unwrap_or(0);
+        let step = if back { order.len() - 1 } else { 1 };
+        self.keys.moved = Some(order[(at + step) % order.len()]);
     }
 
     /// The buttons as drawn, left to right: the default rightmost (macOS order), the others in
@@ -168,5 +235,69 @@ mod tests {
             (local.detail.as_str(), &local.buttons),
             ("/w/a.rs", &d.buttons)
         );
+    }
+
+    /// Presses `key` at `now`, as the window does.
+    fn press(d: &mut DrawnQuestion, key: &'static str, now: Instant) -> Option<usize> {
+        let mut stroke = Keystroke::parse(key).unwrap();
+        if key == "x" || key == "space" {
+            stroke.key_char = Some(if key == "x" { "x" } else { " " }.into());
+        }
+        d.key(&stroke, false, now)
+    }
+
+    /// `SPEC-0261` v12 behaviour 5a: the ring reaches every answer, wraps, and only a chosen one
+    /// is pressed.
+    #[test]
+    fn the_ring_reaches_every_answer() {
+        let start = Instant::now();
+        let late = start + SETTLE;
+        let new = || {
+            let d = DrawnQuestion::local_close(&["a.rs".into()]);
+            d.drawn_at(start);
+            d.drawn_at(late);
+            d
+        };
+        for (keys, answer) in [
+            ("enter", Some(0)),
+            ("tab enter", Some(2)),
+            ("tab tab enter", Some(1)),
+            ("tab tab space", Some(1)),
+            ("tab tab tab enter", Some(0)),
+            ("shift-tab enter", Some(1)),
+            ("left enter", Some(1)),
+            ("left left enter", Some(2)),
+            ("right enter", Some(2)),
+            ("left escape", Some(2)),
+            // Nothing chosen: a stray Space neither saves nor closes.
+            ("space", None),
+            // Typing on takes the choice back.
+            ("left x enter", Some(0)),
+            ("left x space", None),
+            ("left ctrl-enter", None),
+            ("left cmd-enter", None),
+            ("left alt-enter", None),
+        ] {
+            let mut d = new();
+            let given = keys
+                .split(' ')
+                .filter_map(|k| press(&mut d, k, late))
+                .last();
+            assert_eq!(given, answer, "{keys}");
+        }
+        // Tab and Return typed just as the question appears give the default.
+        let mut d = new();
+        let early = late - std::time::Duration::from_millis(1);
+        assert_eq!(press(&mut d, "left", early), None);
+        assert_eq!(press(&mut d, "tab", early), None);
+        assert_eq!(press(&mut d, "enter", early), Some(0));
+        // So does a question no frame has shown yet; a held key gives nothing.
+        let mut d = DrawnQuestion::local_close(&["a.rs".into()]);
+        assert_eq!(press(&mut d, "left", late), None);
+        assert_eq!(d.focused_answer(), 0);
+        assert_eq!(d.key(&Keystroke::parse("enter").unwrap(), true, late), None);
+        // The notice's only answer is its cancel answer, so Space closes it.
+        let mut d = DrawnQuestion::notice("Not closed", "why");
+        assert_eq!(press(&mut d, "space", late), Some(0));
     }
 }

@@ -1277,22 +1277,24 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<(), KeyError> {
 mod secret_service {
     //! The Secret Service (freedesktop.org) on the session bus, through `oo7` over `zbus` in pure
     //! Rust (`SPEC-0321` behaviour 20). Only an encrypted Secret Service session is used, only the
-    //! default collection, and nothing is unlocked here: a locked keyring refuses the start
-    //! instead of showing a prompt nobody may be there to answer.
+    //! default collection. A locked keyring is asked to open; when that takes a prompt nobody may
+    //! be there to answer, the start is refused instead of showing it.
 
     use std::collections::HashMap;
     use std::path::Path;
 
     use futures_lite::future::block_on;
-    use oo7::dbus::{Collection, Service};
+    use oo7::dbus::{Collection, Item, Service};
+    use oo7::zbus::{Connection, wire::OwnedObjectPath};
     use zeroize::Zeroizing;
 
     use super::{KeyError, SecretStore};
 
     pub struct SecretService {
         // Keeps the D-Bus connection and the encrypted session open for the collection.
-        _service: Service<'static>,
-        collection: Collection<'static>,
+        _service: Service,
+        bus: Connection,
+        collection: Collection,
         application: &'static str,
         service: &'static str,
     }
@@ -1307,13 +1309,86 @@ mod secret_service {
         ))
     }
 
+    /// Whether the default keyring is open. A locked one is asked to open first (`SPEC-0321` v17):
+    /// a service that needs nobody for it does so at once. It may
+    /// answer with a prompt instead; that is never run, so nobody is asked for the password.
+    /// `Collection::unlock` would run it, hence the call itself. A failed call changes nothing:
+    /// the keyring's own word decides.
+    async fn opened(bus: &Connection, keyring: &Collection) -> Result<bool, oo7::dbus::Error> {
+        if !keyring.is_locked().await? {
+            return Ok(true);
+        }
+        let name = Some("org.freedesktop.secrets");
+        if let Ok(answer) = bus
+            .call_method(
+                name,
+                "/org/freedesktop/secrets",
+                Some("org.freedesktop.Secret.Service"),
+                "Unlock",
+                &vec![keyring.path()],
+            )
+            .await
+            && let Ok((_, prompt)) = answer
+                .body()
+                .deserialize::<(Vec<OwnedObjectPath>, OwnedObjectPath)>()
+            && prompt.as_str() != "/"
+        {
+            let interface = Some("org.freedesktop.Secret.Prompt");
+            let _ = bus
+                .call_method(name, prompt.as_str(), interface, "Dismiss", &())
+                .await;
+        }
+        Ok(!keyring.is_locked().await?)
+    }
+
+    /// The session bus with the time limit `Service::encrypted` sets.
+    async fn session_bus() -> Result<Connection, oo7::dbus::Error> {
+        Ok(oo7::zbus::connection::Builder::session()
+            .method_timeout(std::time::Duration::from_secs(30))
+            .build()
+            .await?)
+    }
+
+    fn locked() -> KeyError {
+        KeyError(
+            "ferris-idea: the default keyring of the Secret Service is locked; unlock it and try \
+             again"
+                .into(),
+        )
+    }
+
     impl SecretService {
+        /// An error while the keyring is locked and does not open by itself.
+        async fn ready(&self) -> Result<(), KeyError> {
+            if opened(&self.bus, &self.collection).await.map_err(failed)? {
+                Ok(())
+            } else {
+                Err(locked())
+            }
+        }
+
         fn attributes<'a>(&self, name: &'a str) -> HashMap<&'a str, &'a str> {
             HashMap::from([
                 ("application", self.application),
                 ("service", self.service),
                 ("name", name),
             ])
+        }
+
+        /// The entries named `name`. An empty answer counts only from an open keyring: KeePassXC
+        /// answers a search in a database locked since the start with an empty list, and
+        /// "not there" would let a new key replace the paired one.
+        async fn search(&self, name: &str) -> Result<Vec<Item>, KeyError> {
+            self.ready().await?;
+            let items = self
+                .collection
+                .search_items(&self.attributes(name))
+                .await
+                .map_err(failed)?;
+            if items.is_empty() && self.collection.is_locked().await.map_err(failed)? {
+                return Err(locked());
+            }
+            Ok(items)
         }
 
         /// Connects and checks the default collection; `key_file` is named in a refusal. Items
@@ -1324,14 +1399,18 @@ mod secret_service {
             service: &'static str,
         ) -> Result<Self, KeyError> {
             block_on(async {
-                let secret_service = Service::encrypted().await.map_err(|e| {
+                let unreachable = |e: oo7::dbus::Error| {
                     refused(
                         &format!(
                             "no Secret Service could be reached over an encrypted session ({e})"
                         ),
                         key_file,
                     )
-                })?;
+                };
+                let bus = session_bus().await.map_err(unreachable)?;
+                let secret_service = Service::encrypted_with_connection(&bus)
+                    .await
+                    .map_err(unreachable)?;
                 let collection = secret_service
                     .with_alias(Service::DEFAULT_COLLECTION)
                     .await
@@ -1339,11 +1418,10 @@ mod secret_service {
                     .ok_or_else(|| {
                         refused("the Secret Service has no default keyring", key_file)
                     })?;
-                let locked = collection
-                    .is_locked()
+                let open = opened(&bus, &collection)
                     .await
                     .map_err(|e| refused(&format!("the Secret Service failed ({e})"), key_file))?;
-                if locked {
+                if !open {
                     return Err(refused(
                         "the default keyring of the Secret Service is locked",
                         key_file,
@@ -1351,6 +1429,7 @@ mod secret_service {
                 }
                 Ok(Self {
                     _service: secret_service,
+                    bus,
                     collection,
                     application,
                     service,
@@ -1369,11 +1448,7 @@ mod secret_service {
     impl SecretStore for SecretService {
         fn get(&self, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, KeyError> {
             block_on(async {
-                let items = self
-                    .collection
-                    .search_items(&self.attributes(name))
-                    .await
-                    .map_err(failed)?;
+                let items = self.search(name).await?;
                 let Some(item) = items.first() else {
                     return Ok(None);
                 };
@@ -1384,6 +1459,7 @@ mod secret_service {
 
         fn set(&self, name: &str, bytes: &[u8]) -> Result<(), KeyError> {
             block_on(async {
+                self.ready().await?;
                 self.collection
                     .create_item(
                         &format!("Ferris IDEA remote key ({name})"),
@@ -1400,11 +1476,7 @@ mod secret_service {
 
         fn delete(&self, name: &str) -> Result<(), KeyError> {
             block_on(async {
-                let items = self
-                    .collection
-                    .search_items(&self.attributes(name))
-                    .await
-                    .map_err(failed)?;
+                let items = self.search(name).await?;
                 for item in items {
                     item.delete(None)
                         .await

@@ -147,3 +147,41 @@ fn the_gateway_listens_on_its_own_address_only() {
     let (line, _) = ask(&proxy, "CONNECT example.com:443 HTTP/1.1\r\n\r\n");
     assert!(line.contains(" 403 "), "{line}");
 }
+
+/// SPEC-0347 v3.14 AK-23: on Linux the proxy listens on a socket in a folder of its own that only
+/// the person can open, serves there as on a port, and takes the folder with it.
+#[cfg(unix)]
+#[test]
+fn the_proxy_on_a_socket_serves_only_its_folder() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::net::UnixStream;
+    let rules = Policy {
+        hosts: vec!["192.0.2.1:443".into()],
+        ..Policy::default()
+    }
+    .validate(None)
+    .unwrap()
+    .hosts()
+    .to_vec();
+    let proxy = AllowlistProxy::start_on_socket(rules.clone(), &[]).unwrap();
+    let second = AllowlistProxy::start_on_socket(rules, &[]).unwrap();
+    let socket = proxy.socket().unwrap().to_path_buf();
+    let folder = socket.parent().unwrap().to_path_buf();
+    assert_ne!(second.socket(), proxy.socket());
+    let mode = std::fs::metadata(&folder).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o700);
+    let mut s = UnixStream::connect(&socket).unwrap();
+    s.write_all(b"CONNECT 192.0.2.2:443 HTTP/1.1\r\n\r\n")
+        .unwrap();
+    let mut answer = String::new();
+    s.read_to_string(&mut answer).unwrap();
+    assert!(answer.starts_with("HTTP/1.1 403 "), "{answer}");
+    assert_eq!(proxy.decisions().len(), 1);
+    drop(proxy);
+    assert!(!folder.exists());
+    // A socket somebody removed does not hold up the end of the proxy.
+    let socket = second.socket().unwrap().to_path_buf();
+    std::fs::remove_file(&socket).unwrap();
+    drop(second);
+    assert!(!socket.parent().unwrap().exists());
+}

@@ -50,6 +50,26 @@ fn off_ui_thread(code: &str, at: usize) -> bool {
     doc.contains("background")
 }
 
+/// `SPEC-0008` AK-23: only the press in the window makes the permission for the keyring's prompt.
+#[test]
+fn only_a_press_in_the_window_lets_the_keyring_ask() {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let mut files = Vec::new();
+    for krate in std::fs::read_dir(crates).unwrap().flatten() {
+        rust_files(&krate.path().join("src"), &mut files);
+    }
+    let makers: Vec<&Path> = files
+        .iter()
+        .filter(|f| {
+            std::fs::read_to_string(f)
+                .unwrap_or_default()
+                .contains("KeyringPrompt::after_press")
+        })
+        .map(|f| f.strip_prefix(crates).unwrap())
+        .collect();
+    assert_eq!(makers, [Path::new("workbench/src/keyring_press.rs")]);
+}
+
 #[test]
 fn the_keychain_is_read_and_written_off_the_ui_thread() {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();

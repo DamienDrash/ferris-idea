@@ -1,6 +1,6 @@
 # SPEC-0318: Remote project — language servers, inspections, search, Git, terminal and running on the host
 
-- **Version:** 13 · **Date:** 2026-12-23 (v13: `vcs-write` and `push` start `git` for the methods that need them and nothing else, behaviour 48); 2026-12-22 (v12: a session without a right that runs programs starts none, behaviours 48 and 49, 39 corrected, AK-27, AK-28); 2026-12-16 (v11: `lsp.highlights`, the usages of the symbol at a position in the document, behaviour 10 and window detail 8, AK-26); 2026-12-04 (v10: `remote_backend_call` on a disconnected remote project points to `remote_project_reconnect`, behaviour 29, AK-25); 2026-12-03 (v9: the shell of a terminal on a Windows host, behaviour 17a, AK-24); 2026-11-12 (v8: `search.text` searches the project's own sources, `include_non_project`, `files`, `not_searched`; behaviour 13, decision of the Project Owner of 2026-11-12; v7: `search.files` and `search.everywhere` list the project's own files, `include_non_project`, `recent`, `not_listed`; behaviour 14); 2026-11-09 (v6: merge, rebase, rename and delete of the Branches popup and the log's path filter on the host; section "Branches and the log's path filter (v6)"; v5: the remaining host actions — network Git, rollback, stash, the log's commit actions, the comments/strings filter, the preview of file and symbol hits, the Ports node; section "Remaining host actions (v5)". v4: `run.stop` asks the program to end first, as SPEC-0087 v4; v1 written before the observation of the reference's
+- **Version:** 18 · **Date:** 2026-12-27 (v18: `git.pull` and `git.reset_upstream` look at text that is not saved after the fetch, behaviour 54, AK-33); 2026-12-27 (v17: `git.merge`, `git.rebase_onto` without a branch, and the commit menu's Cherry-Pick, Revert, Reset and Drop Commit look at text that is not saved, behaviour 53, AK-32); 2026-12-27 (v16: `git.rebase_onto` with a branch looks at text that is not saved, behaviour 52, AK-31; Checkout Tag or Revision runs on the host, window detail 7); 2026-12-27 (v15: `git.checkout` takes `start` and `detach`, and the commit menu's Checkout looks at text that is not saved, behaviour 51, AK-30); 2026-12-27 (v14: `git.checkout` counts text that is not saved, answers a clash and puts changes aside, behaviour 50, AK-29); 2026-12-23 (v13: `vcs-write` and `push` start `git` for the methods that need them and nothing else, behaviour 48); 2026-12-22 (v12: a session without a right that runs programs starts none, behaviours 48 and 49, 39 corrected, AK-27, AK-28); 2026-12-16 (v11: `lsp.highlights`, the usages of the symbol at a position in the document, behaviour 10 and window detail 8, AK-26); 2026-12-04 (v10: `remote_backend_call` on a disconnected remote project points to `remote_project_reconnect`, behaviour 29, AK-25); 2026-12-03 (v9: the shell of a terminal on a Windows host, behaviour 17a, AK-24); 2026-11-12 (v8: `search.text` searches the project's own sources, `include_non_project`, `files`, `not_searched`; behaviour 13, decision of the Project Owner of 2026-11-12; v7: `search.files` and `search.everywhere` list the project's own files, `include_non_project`, `recent`, `not_listed`; behaviour 14); 2026-11-09 (v6: merge, rebase, rename and delete of the Branches popup and the log's path filter on the host; section "Branches and the log's path filter (v6)"; v5: the remaining host actions — network Git, rollback, stash, the log's commit actions, the comments/strings filter, the preview of file and symbol hits, the Ports node; section "Remaining host actions (v5)". v4: `run.stop` asks the program to end first, as SPEC-0087 v4; v1 written before the observation of the reference's
   remote development, like SPEC-0317 v1; the open points at the end are compared after it. v2: the
   window side of step 4 — the tool windows of a remote project and four protocol precisions; see
   "Window details fixed in v2" and "Protocol details" 5–8. v3: the window check of details 2–12,
@@ -148,7 +148,7 @@ machine, and nothing unauthenticated is exposed on either machine.
     `git.status` (per path staged and unstaged change), `git.diff {path}` (side-by-side rows),
     `git.base {path}` (the file's text at HEAD, for the change markers), `git.log {limit, branch}`,
     `git.branches`, `git.commit {message, paths, amend}`, `git.create_branch {name, start}`,
-    `git.checkout {name, create}`; the further methods are in "Remaining host actions (v5)". Commit hooks run on the host only for a trusted project
+    `git.checkout {name, create}` (v14: behaviour 50); the further methods are in "Remaining host actions (v5)". Commit hooks run on the host only for a trusted project
     (behaviour 5). `git.changed {branch, head}` is sent when HEAD, the index or a ref changes on the
     host (checked every second while a client watches). [SPEC-0034, SPEC-0064]
 16. **In the window** the Commit and Git tool windows show the host repository, the status bar
@@ -436,6 +436,67 @@ moves to the host. [GEN]
     goes through a content filter (Git LFS) is compared as it lies on the disk and may show as
     modified, and a submodule shows as modified only when it is at another commit. [rule 12]
 
+### A checkout beside text that is not saved (v14)
+50. **`git.checkout {name, create, unsaved?, aside?}`** (`vcs-write`, audited, as before). `unsaved` lists
+    the project-relative files whose text the window has not saved; a path that leaves the project is
+    `invalid`.
+    - **What counts as a change:** the changes on the host's disk, the files of `unsaved`, and every open
+      document with unsaved text on the host, whichever session or agent holds it.
+    - **One step:** from this look to the end of the switch no document of the host is edited, saved,
+      opened or closed; such requests wait. Open documents without unsaved text take the new files
+      before the next request is served, so an edit that was on its way lands in the new text or
+      is kept as unsaved text over a file changed on disk (SPEC-0317 behaviour 10), and is never lost.
+    - **Clash:** when the branch has another version of such a file, nothing changes on disk and in Git,
+      and no branch is created. With `unsaved` in the request (also empty) the answer is `{branch,
+      switched: false, changes, conflicts, unsaved, source}`; `source` is the full name of the
+      reference whose files the branch would bring, for `git.text_at`. Without it, as from a phone,
+      the request is refused with `conflict` and the files named.
+    - **No clash:** `{branch, switched, changes, conflicts: [], unsaved}`, `unsaved` naming the
+      files whose unsaved text came along.
+    - **`aside: true`** puts the changes aside, switches and brings them back (SPEC-0231 behaviours 2, 3
+      and 5) and answers `{result, stash}`. It starts `git`, so it falls under behaviour 39. While
+      any file has unsaved text it is refused with `conflict` and the file named, and nothing changes.
+    - **Versions:** a window relies on `unsaved`, so the session's `minor` rises to 7 (ADR-0026 §4). A host
+      that would not look at it is refused when the project is opened, with the sentence to update it.
+    - **In a workspace** (SPEC-0386) the server's documents are brought to the inner backend right before
+      the request; if that fails, the request is refused. What is typed on the server after that is
+      kept as unsaved text or merged by the room, as with any change on disk.
+    A long checkout holds back the other requests of the project's sessions until it ends.
+    [SPEC-0068 v14 behaviour 36, rule 12]
+51. **v15 – The other ways to switch** follow behaviour 50, with the same `unsaved`, `aside`, answers, rights
+    and one step:
+    - `git.checkout {name, create: true, start}` creates the branch at `start`, a branch, tag or revision.
+      Before v15 `start` was ignored and the branch began at HEAD.
+    - `git.checkout {name, detach: true}` checks out the tag or revision `name` without a branch. It starts
+      `git`, so it falls under behaviour 39. `detach` with `create` or `start`, and `start` without
+      `create`, are `invalid`.
+    - `git.commit_action` with `checkout` is refused with `conflict` where behaviour 50 finds a clash.
+    - **Versions:** the session's `minor` rises to 8. An older host would leave out `start` and create
+      the branch at HEAD without a word; it is refused when the project is opened, with the
+      sentence to update it, so a window never asks it.
+    [SPEC-0068 v14 behaviours 34 to 36, rule 12]
+52. **v16 – `git.rebase_onto {onto, branch, unsaved?, aside?}`** follows SPEC-0068 v15 behaviour 37, in one
+    step as behaviour 50. With `unsaved` the answer is that of behaviour 50 with `rebase`, the outcome of
+    behaviour 44, once it ran; without it, as from an older window, the outcome alone, or a refusal
+    with `conflict`. `aside` puts the changes aside around the rebase (SPEC-0231 v6). The session's
+    `minor` rises to 9: an older host would rebase beside the text without a word, so it is refused when
+    the project is opened, with the sentence to update it. [SPEC-0068 v15 behaviour 37, rule 12]
+53. **v17 – Actions on the branch here** follow SPEC-0068 v16 behaviour 38, in one step as behaviour 50, with the same
+    `unsaved` and `aside`: `git.merge {source}`, `git.rebase_onto {onto}` without `branch`, and
+    `git.commit_action` with `cherry-pick`, `revert`, `reset` and `drop`. With `unsaved` the answer is that of
+    behaviour 52, `rebase` being the outcome of the action and `branch` the one checked out; without it, as
+    from an older window, the outcome alone, or a refusal with `conflict` and the files named. The other
+    commit actions take neither parameter (`invalid`). In a workspace the server's documents are brought
+    inside first, as in behaviour 50. The session's `minor` rises to 10, for the reason of behaviour 52.
+    [SPEC-0068 v16 behaviour 38, rule 12]
+54. **v18 – `git.pull {rebase?, dry_run?, unsaved?}` and `git.reset_upstream {unsaved?}`** follow SPEC-0144 v7
+    behaviour 11. The fetch holds nobody back; the look and the join are one step as in behaviour 50. With
+    something in the way the answer names it in `held` and nothing was joined; a window then uses the methods
+    of behaviour 53 with `aside` on the `upstream` of the answer, and asks about its `branch`. Without `unsaved`, as from a phone, unsaved
+    text in the way is a refusal with `conflict` and the files named. In a workspace the server's documents
+    are brought inside before the request; what is typed on the server during the fetch is treated as in
+    behaviour 50. The session's `minor` rises to 11. [SPEC-0144 v7 behaviour 11, rule 12]
+
 ### Acceptance (v5)
 - **AK-15** (`crates/host`, in-process backend): fetch, pull and push against a bare repository in
   the test's folder; a rejected ref update reported; a credential the host lacks (a URL needing a
@@ -479,6 +540,25 @@ moves to the host. [GEN]
 - **AK-28 (v12)** A viewer's hover is `unavailable` before anyone started the language server, answered
   once a session with every right opened the document, and `unavailable` again after the server ended;
   the server started once.
+- **AK-29 (v14)** (`crates/host`, in-process backend): a clash with a file named in `unsaved`, with text
+  another session has not saved and with a change on disk leaves HEAD, disk, documents and branches as they
+  are, also for `origin/x`; without a clash it switches, the unsaved text stays and is named, and an open
+  document without changes has the new text with the answer; without `unsaved` a clash is refused; `aside`
+  is refused in an untrusted project and beside unsaved text; edits sent during the switch are
+  neither lost nor written over the new file.
+- **AK-30 (v15)** (`crates/host`, in-process backend): a new branch begins at `start`, also in a workspace;
+  with a clash it is not created. `detach` and `git.commit_action` with text that another session
+  has not saved; an untrusted project refuses both and starts nothing; contradictory parameters are
+  refused.
+- **AK-31 (v16)** (`crates/host`, in-process backend): text of any file that another session has not saved
+  holds a rebase with a branch back, with `unsaved`, without it and with `aside`; an untrusted project
+  refuses it and starts nothing.
+- **AK-32 (v17)** (`crates/host`, in-process backend; `crates/workbench`): for each action of behaviour 53, text
+  that another session has not saved in a file it writes keeps HEAD, disk and documents as they are, with
+  `unsaved`, without it and with `aside`; saved, it is put aside and comes back. SPEC-0068 AK-26 and
+  SPEC-0231 AK-12 in the window of a project on another computer.
+- **AK-33 (v18)** (`crates/host`, in-process backend; `crates/workbench`): AK-32 for the three updates; SPEC-0144
+  AK-12 in the window of a project on another computer.
 
 ## Security (ADR-0025 section 9)
 - **SEC-1, SEC-3, SEC-6, SEC-12, SEC-13, SEC-15, SEC-16:** not applicable — this spec adds no
@@ -576,10 +656,10 @@ where it is and says why, instead of acting on this machine. [GEN]
    host's trust (behaviour 5; the note is shown). The Git window shows `git.log` and
    `git.branches`, the selected commit's details from `git.show` (protocol detail 7); Checkout and
    New Branch in the Branches popup and Checkout in the Git window's branches use `git.checkout`
-   (with `create`). The status bar shows the host branch (`git.status`, `git.changed`). Rollback, Push, Fetch, Pull, stash and the commit actions of the log run
+   (with `create`; v14: with the unsaved files and the question of SPEC-0068 behaviour 36). The status bar shows the host branch (`git.status`, `git.changed`). Rollback, Push, Fetch, Pull, stash and the commit actions of the log run
    on the host since v5, merging, rebasing, renaming and deleting branches from the Branches popup
-   since v6; the merge view for conflicts, Compare with, Show Diff with Working Tree and Checkout
-   Revision are not on the host yet and say "Not available for a remote project yet". [SPEC-0063, SPEC-0064, SPEC-0068, SPEC-0086]
+   since v6; the merge view for conflicts, Compare with and Show Diff with Working Tree
+   (up to v15 also Checkout Tag or Revision) are not on the host yet and say "Not available for a remote project yet". [SPEC-0063, SPEC-0064, SPEC-0068, SPEC-0086]
 8. **Language functions:** Rename (⇧F6) plans and applies on the host (`lsp.rename` with `apply:
    true`, behaviour 12): the editors take the host's edits through the session. ⌥⏎ lists
    Ferris IDEA's own fixes at the caret (computed in the window on the document's text, applied as

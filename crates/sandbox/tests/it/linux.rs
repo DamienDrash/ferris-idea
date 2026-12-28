@@ -47,12 +47,157 @@ fn landlock_confines_writes_and_connections_or_refuses() {
         Err(e) => panic!("{e}"),
     }
     assert!(!escaped.exists());
-    // Hosts cannot be enforced on Linux yet: refused before anything starts.
-    let hosts = policy(&[work_dir], &[addr.to_string()]);
-    assert!(matches!(
-        run(hosts, &actions),
-        Err(SandboxError::Refused(_))
-    ));
+}
+
+/// SPEC-0347 v3.14 AK-23: a made-up agent whose policy names its provider reaches the provider
+/// through the allowlist proxy and nothing else: no other host, no address directly (IPv4, IPv6,
+/// loopback of the machine), no datagram (name lookups), no redirect to a host that is not
+/// listed, no listed name that leads to the machine. Without the namespaces layer it does not
+/// start, with the reason of behaviour 8d.
+#[test]
+fn a_network_agent_reaches_only_its_provider() {
+    use std::io::{Read, Write};
+    use std::net::UdpSocket;
+
+    use ferris_idea_sandbox::Policy;
+
+    use super::PROVIDER_ANSWER;
+    use super::child::{exe_dir, run_with_summary};
+
+    let work = tempfile::tempdir().unwrap();
+    let work_dir = std::fs::canonicalize(work.path()).unwrap();
+    let provider = TcpListener::bind("127.0.0.1:0").unwrap();
+    let provider_addr = provider.local_addr().unwrap();
+    let other = TcpListener::bind("127.0.0.1:0").unwrap();
+    other.set_nonblocking(true).unwrap();
+    let other_addr = other.local_addr().unwrap();
+    let nameserver = UdpSocket::bind("127.0.0.1:0").unwrap();
+    nameserver.set_nonblocking(true).unwrap();
+    std::thread::spawn(move || {
+        for s in provider.incoming() {
+            let Ok(mut s) = s else { continue };
+            let mut request = [0u8; 512];
+            let _ = s.read(&mut request);
+            let _ = write!(
+                s,
+                "HTTP/1.0 302 Found\r\nLocation: http://{other_addr}/\r\n\r\n{PROVIDER_ANSWER}"
+            );
+        }
+    });
+    let reached = format!("ask:{provider_addr}");
+    let mut actions = vec![reached.clone()];
+    actions.extend([
+        format!("follow:{provider_addr}"),
+        format!("proxy:{other_addr}"),
+        format!("proxy:localhost:{}", provider_addr.port()),
+        "proxy:10.0.0.1:443".to_owned(),
+        "proxy:169.254.169.254:80".to_owned(),
+        "proxy:[::1]:443".to_owned(),
+        format!("past:{other_addr}"),
+        format!("connect:{provider_addr}"),
+        format!("connect:{other_addr}"),
+        "connect:192.0.2.1:443".to_owned(),
+        "connect:[2001:db8::1]:443".to_owned(),
+    ]);
+    let sent = format!("datagram:{}", nameserver.local_addr().unwrap());
+    let hosts = [
+        provider_addr.to_string(),
+        format!("localhost:{}", provider_addr.port()),
+    ];
+    let mut all = actions.clone();
+    all.push(sent);
+    let launcher = std::path::Path::new(env!("CARGO_BIN_EXE_ferris-idea-sandbox-launch"));
+    let offered = offered_by(launcher).unwrap();
+    // With `listen_loopback` Landlock restricts no TCP, so the network namespace holds alone.
+    for listen_loopback in [false, true] {
+        let check = layers::check(offered, true, listen_loopback);
+        let policy = Policy {
+            read: vec![exe_dir()],
+            write: vec![work_dir.clone()],
+            hosts: hosts.to_vec(),
+            listen_loopback,
+            ..Policy::default()
+        }
+        .validate(None)
+        .unwrap();
+        match run_with_summary(policy, &all) {
+            Ok((r, summary)) => {
+                assert!(check.is_ok(), "{check:?}");
+                assert_eq!(r[&reached], "ok", "{r:?}");
+                for a in &actions[1..] {
+                    assert!(r[a].starts_with("denied"), "{a}: {r:?}");
+                    // A refusal of the proxy, not a proxy that is not there.
+                    if ["proxy", "follow", "past"].iter().any(|k| a.starts_with(k)) {
+                        assert!(r[a].contains(" 403 "), "{a}: {r:?}");
+                    }
+                }
+                let of = |allowed| {
+                    summary
+                        .decisions
+                        .iter()
+                        .filter(move |d| d.allowed == allowed)
+                };
+                assert!(
+                    of(true).all(|d| d.destination == provider_addr.to_string()),
+                    "{summary:?}"
+                );
+                assert_eq!((of(true).count(), of(false).count()), (2, 7), "{summary:?}");
+            }
+            Err(SandboxError::Refused(m)) => {
+                let Err(refusal) = check else {
+                    panic!("refused although the kernel offers every layer ({offered:?}): {m}");
+                };
+                assert!(m.contains(&refusal.reason), "{m}");
+                eprintln!("namespaces layer not available here, the launch was refused: {m}");
+            }
+            Err(e) => panic!("{e}"),
+        }
+    }
+    let not_reached = |e: std::io::Error| e.kind() == std::io::ErrorKind::WouldBlock;
+    assert!(other.accept().is_err_and(not_reached));
+    let mut b = [0u8; 16];
+    assert!(nameserver.recv_from(&mut b).is_err_and(not_reached));
+}
+
+/// SPEC-0347 v3.14 AK-24: the launcher refuses hosts without the proxy's socket, the socket
+/// without hosts, and a path that is no socket, before it asks the kernel for anything.
+#[test]
+fn the_launcher_needs_the_proxy_socket_exactly_with_hosts() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("file");
+    std::fs::write(&file, "x").unwrap();
+    let file = file.to_str().unwrap();
+    for (policy, args, why) in [
+        (
+            r#"{"hosts":["a.example.com"]}"#,
+            vec!["--probe"],
+            "needs `--proxy",
+        ),
+        (
+            "{}",
+            vec!["--proxy", file, "--probe"],
+            "only for a policy with hosts",
+        ),
+        (
+            r#"{"hosts":["a.example.com"]}"#,
+            vec!["--proxy", file, "--probe"],
+            "not a Unix socket",
+        ),
+        (
+            r#"{"hosts":["a.example.com"]}"#,
+            vec!["--proxy"],
+            "needs `--proxy",
+        ),
+    ] {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_ferris-idea-sandbox-launch"))
+            .arg(policy)
+            .args(&args)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert_eq!(out.status.code(), Some(125), "{args:?}: {said}");
+        assert!(said.contains(why), "{args:?}: {said}");
+    }
 }
 
 /// SPEC-0347 v3.5 AK-15: with `listen_loopback` the process listens on `127.0.0.1:0` of its

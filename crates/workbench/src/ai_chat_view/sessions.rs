@@ -1506,6 +1506,8 @@ impl AiChatView {
         };
         let frame = crate::metrics::menu_frame()
             .id("ai-popup")
+            // It may lie over the side bar: a click on it is not one on the button below it.
+            .occlude()
             .track_focus(&self.popup_focus)
             .bg(c(p.island))
             .min_w(px(280.))

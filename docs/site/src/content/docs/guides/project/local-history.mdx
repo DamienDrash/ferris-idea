@@ -16,7 +16,7 @@ change goes wrong and is not committed yet, local history brings the file back. 
 - every save, in the editor or by **Save All**;
 - changes other programs make to a file, as the file watcher notices them;
 - the text of another program, before you overwrite it: when a file changed on disk while you edited it
-  and you choose to save your text anyway;
+  and you choose **Overwrite**;
 - a file's deletion, and every restore;
 - a labeled version before and after each refactoring, such as `Before Rename helper to calc`.
 
@@ -48,9 +48,15 @@ Ferris IDEA's `.ferris-idea/.gitignore` keeps the history out of Git.
 - **Create Patch** copies a unified patch from the left side to the current text to the clipboard:
   `Patch copied to the clipboard`.
 
+## Bring back a deleted file
+
+Choose **Local History › Show History** on the folder it was in. The view lists the deleted files below
+that folder and puts the chosen one back. It never writes over a file that is there, through a link, or into
+`.git` or `.ferris-idea`. This works in safe mode too.
+
 ## What it does not do
 
-Local history covers one file at a time. It has no history of a folder or the project, no history
+Except for deleted files, local history covers one file at a time. It has no history of the project, no history
 of a selection, no list of recent changes across files, and you cannot add a label of your own.
 A file without versions says `No local history for this file yet.`
 

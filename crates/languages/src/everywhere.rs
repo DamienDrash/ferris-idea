@@ -364,6 +364,14 @@ pub const UNBOUND_ACTIONS: &[&str] = &[
     "MaximizeEditorInSplit",
     "FerrisIDEA.ConfigureEditorTabs",
     "ViewToolButtons",
+    "FerrisIDEA.FocusLine",
+    "FerrisIDEA.SuccessNotes",
+    "FerrisIDEA.ButtonNames",
+    "FerrisIDEA.PressAnswer",
+    "FerrisIDEA.DismissAnswer",
+    "FerrisIDEA.FileConflict",
+    "FerrisIDEA.NextArea",
+    "FerrisIDEA.PreviousArea",
     "Spring.ToolWindow",
     "Spring.GotoBean",
     "FerrisIDEA.AiChat",
@@ -2303,7 +2311,7 @@ mod tests {
     }
 
     /// SPEC-0061 AK-v17b: the Notifications window has its title and is offered by Find Action
-    /// without a key.
+    /// with its one key (v25, behaviour 64).
     #[test]
     fn notifications_action_has_its_title() {
         let id = "ActivateNotificationsToolWindow";
@@ -2311,7 +2319,9 @@ mod tests {
             action_title(id),
             ("Notifications".to_owned(), Some("Tool Windows"))
         );
-        assert!(Keymap::bundled_macos().shortcuts(id).is_empty());
+        let mac = Keymap::bundled_macos();
+        let keys: Vec<String> = mac.shortcuts(id).iter().map(|s| s.display(true)).collect();
+        assert_eq!(keys, ["⌥⌘1"]);
         assert!(UNBOUND_ACTIONS.contains(&id));
         assert_eq!(first_action("notifications").id, id);
     }

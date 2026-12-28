@@ -1,0 +1,121 @@
+Subject: Change 22: the desktop portals on Linux speak zbus 6
+
+RUSTSEC-2026-0724. `ashpd` 0.13 (file dialogs, desktop settings, opening links, keeping the computer
+awake; its `zbus` also serves sleep and power profile messages of the system bus) is on `zbus` 5, which
+one message with an unknown header field cuts off from the bus until the program restarts; no release
+of `zbus` 5 has the fix. `ashpd` 0.14.3 is on `zbus` 6 and already in the tree through `oo7`. Its
+inhibit flags are a type of its own, and the builders of `zbus` 6 report a bad name when they build.
+Nothing else changes. Goes when a gpui release takes `ashpd` 0.14.
+
+Modifies files of gpui 0.3.0 (Apache-2.0, Zed Industries); this header and the comments
+"Ferris IDEA change" in the code are the notice of section 4(b) of the licence.
+
+diff --git a/gpui_platform_linux/Cargo.toml b/gpui_platform_linux/Cargo.toml
+--- a/gpui_platform_linux/Cargo.toml
++++ b/gpui_platform_linux/Cargo.toml
+@@ -89,7 +89,8 @@ version = "1"
+ optional = true
+ 
+ [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.ashpd]
+-version = "0.13"
++# Ferris IDEA change 22: 0.13 is on zbus 5 (RUSTSEC-2026-0724).
++version = "0.14.3"
+ features = [
+     "async-io",
+     "inhibit",
+diff --git a/gpui_platform_linux/src/linux/platform.rs b/gpui_platform_linux/src/linux/platform.rs
+--- a/gpui_platform_linux/src/linux/platform.rs
++++ b/gpui_platform_linux/src/linux/platform.rs
+@@ -1,3 +1,4 @@
++// Modified by Ferris IDEA (what and why: vendor/gpui-0.3/FERRIS_IDEA.md).
+ use std::{
+     cell::RefCell,
+     env,
+@@ -14,12 +15,10 @@ use std::{io::Read as _, os::fd::AsRawFd};
+ use anyhow::ensure;
+ use anyhow::{Context as _, anyhow};
+ #[cfg(any(feature = "wayland", feature = "x11"))]
+-use ashpd::{
+-    desktop::{
+-        Request,
+-        inhibit::{InhibitFlags, InhibitOptions, InhibitProxy},
+-    },
+-    enumflags2::BitFlags,
++// Ferris IDEA change 22: ashpd 0.14 has its own flags type.
++use ashpd::desktop::{
++    Request,
++    inhibit::{InhibitFlags, InhibitOptions, InhibitProxy},
+ };
+ use calloop::{EventLoop, LoopHandle, LoopSignal, channel::Sender};
+ use futures::channel::oneshot;
+@@ -1720,7 +1719,7 @@ async fn inhibit_idle_sleep(reason: String, executor: BackgroundExecutor) -> Res
+     let request = proxy
+         .inhibit(
+             None,
+-            BitFlags::from(InhibitFlags::Suspend),
++            InhibitFlags::SUSPEND, // Ferris IDEA change 22
+             InhibitOptions::default().set_reason(reason.as_str()),
+         )
+         .await
+diff --git a/gpui_platform_linux/src/linux/power.rs b/gpui_platform_linux/src/linux/power.rs
+--- a/gpui_platform_linux/src/linux/power.rs
++++ b/gpui_platform_linux/src/linux/power.rs
+@@ -1,3 +1,4 @@
++// Modified by Ferris IDEA (what and why: vendor/gpui-0.3/FERRIS_IDEA.md).
+ use ashpd::zbus::{
+     Connection, Proxy,
+     fdo::PropertiesProxy,
+@@ -35,15 +36,16 @@ pub(super) async fn monitor_power_mode(
+     let mut changes = Vec::new();
+     for (service, path) in POWER_PROFILES_SERVICES {
+         let proxy = Builder::<Proxy<'_>>::new(connection)
+-            .destination(service)?
+-            .path(path)?
+-            .interface(service)?
++            // Ferris IDEA change 22: zbus 6 reports a bad name when it builds the proxy.
++            .destination(service)
++            .path(path)
++            .interface(service)
+             .cache_properties(CacheProperties::No)
+             .build()
+             .await?;
+         let properties = PropertiesProxy::builder(connection)
+-            .destination(service)?
+-            .path(path)?
++            .destination(service)
++            .path(path)
+             .build()
+             .await?;
+         changes.push(
+@@ -183,18 +185,18 @@ mod tests {
+         let (_bus, address) = TestBus::start()?;
+         let modern_profile = Arc::new(parking_lot::Mutex::new("balanced".to_owned()));
+         let legacy_profile = Arc::new(parking_lot::Mutex::new("balanced".to_owned()));
+-        let server = ashpd::zbus::connection::Builder::address(address.as_str())?
++        let server = ashpd::zbus::connection::Builder::address(address.as_str())
+             .serve_at(
+                 POWER_PROFILES_SERVICES[0].1,
+                 ModernProfiles(modern_profile.clone()),
+-            )?
++            )
+             .serve_at(
+                 POWER_PROFILES_SERVICES[1].1,
+                 LegacyProfiles(legacy_profile.clone()),
+-            )?
++            )
+             .build()
+             .await?;
+-        let connection = ashpd::zbus::connection::Builder::address(address.as_str())?
++        let connection = ashpd::zbus::connection::Builder::address(address.as_str())
+             .build()
+             .await?;
+         let (sender, mut receiver) = mpsc::unbounded();
+@@ -233,7 +235,7 @@ mod tests {
+                             service,
+                             gpui_util::collections::FxHashMap::from_iter([(
+                                 "ActiveProfile",
+-                                ashpd::zbus::zvariant::Value::from(profile),
++                                ashpd::zbus::wire::Variant::from(profile),
+                             )]),
+                             Vec::<&str>::new(),
+                         ),

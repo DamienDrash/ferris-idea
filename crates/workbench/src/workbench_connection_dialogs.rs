@@ -241,7 +241,12 @@ impl WorkbenchView {
             &view,
             window,
             |this, view, event: &crate::ConnectionDialogEvent, window, cx| match event {
-                crate::ConnectionDialogEvent::Save { id, form, password } => {
+                crate::ConnectionDialogEvent::Save {
+                    id,
+                    form,
+                    password,
+                    keyring,
+                } => {
                     // SPEC-0108 v4 behaviour 12 (OBS-0026 L26): the keychain is written off the UI
                     // thread, so a system prompt for keychain access never blocks drawing; the
                     // window is redrawn when the answer is back.
@@ -256,7 +261,9 @@ impl WorkbenchView {
                     // mode does not check.
                     let weaker = view.read(cx).ssl_warning().map(|w| w.text());
                     view.update(cx, |v, cx| v.set_note("Saving…".into(), false, cx));
+                    let keyring = keyring.clone();
                     let task = cx.background_executor().spawn(async move {
+                        let secrets = ferris_idea_database::SystemStore::asking(keyring);
                         // A non-relational store becomes a store profile (SPEC-0310 behaviour 6).
                         match ferris_idea_nosql::dialog_store(
                             &root,
@@ -271,7 +278,7 @@ impl WorkbenchView {
                                         p,
                                         id.as_deref(),
                                         password.as_deref(),
-                                        &ferris_idea_database::SystemStore,
+                                        &secrets,
                                     )
                                 })
                                 .map_err(|e| e.to_string()),
@@ -280,7 +287,7 @@ impl WorkbenchView {
                                 id.as_deref(),
                                 &form,
                                 password.as_deref(),
-                                &ferris_idea_database::SystemStore,
+                                &secrets,
                             ),
                         }
                     });
@@ -315,13 +322,19 @@ impl WorkbenchView {
                     })
                     .detach();
                 }
-                crate::ConnectionDialogEvent::Test { id, form, password } => {
+                crate::ConnectionDialogEvent::Test {
+                    id,
+                    form,
+                    password,
+                    keyring,
+                } => {
                     // A system with a connector plugin connects through it (SPEC-0314).
                     if this.test_through_plugin(
                         view.clone(),
                         id.clone(),
                         form,
                         password.clone(),
+                        keyring.clone(),
                         window,
                         cx,
                     ) {
@@ -335,7 +348,9 @@ impl WorkbenchView {
                     );
                     let pasted = view.read(cx).pasted().cloned();
                     let view = view.clone();
+                    let keyring = keyring.clone();
                     let task = cx.background_executor().spawn(async move {
+                        let secrets = ferris_idea_database::SystemStore::asking(keyring);
                         match ferris_idea_nosql::dialog_store(
                             &root,
                             id.as_deref(),
@@ -347,7 +362,7 @@ impl WorkbenchView {
                                 id.as_deref(),
                                 &store,
                                 password.as_deref(),
-                                &ferris_idea_database::SystemStore,
+                                &secrets,
                             )
                             .map(|note| (note, Vec::new())),
                             Some(Err(e)) => Err(e.to_string()),
@@ -357,7 +372,7 @@ impl WorkbenchView {
                                 id.as_deref(),
                                 &form,
                                 password.as_deref(),
-                                &ferris_idea_database::SystemStore,
+                                &secrets,
                             )
                             .map(|test| (test.summary(), test.detail_lines())),
                         }
@@ -417,6 +432,7 @@ impl WorkbenchView {
                     }
                 }
                 crate::ConnectionDialogEvent::Close => {
+                    view.update(cx, |v, _| v.withdraw_keyring());
                     this.connection_dialog = None;
                     // Back into the Database window while it is shown.
                     match this.database_view() {
@@ -428,7 +444,9 @@ impl WorkbenchView {
             },
         ));
         window.focus(&view.read(cx).focus(cx), cx);
-        self.connection_dialog = Some(view);
+        if let Some(before) = self.connection_dialog.replace(view) {
+            before.update(cx, |v, _| v.withdraw_keyring());
+        }
         cx.notify();
     }
 
@@ -445,12 +463,14 @@ impl WorkbenchView {
     /// Test Connection for a system whose connector plugin speaks the protocol (`SPEC-0314`
     /// behaviour 7): without the user's grant for this plugin, host and port the warning comes
     /// first. False when the form's system has no plugin.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn test_through_plugin(
         &mut self,
         dialog: Entity<crate::ConnectionDialog>,
         id: Option<String>,
         form: &ferris_idea_database::ConnectionForm,
         password: Option<String>,
+        keyring: ferris_idea_database::KeyringPrompt,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -481,6 +501,7 @@ impl WorkbenchView {
         let pending = PendingPluginTest {
             dialog: dialog.clone(),
             id,
+            keyring,
             // The form's SSL mode and CA file go with the grant (`SPEC-0314` v2 behaviour 10).
             request: ferris_idea_plugins::ConnectorRequest {
                 op: "test".into(),
@@ -580,6 +601,7 @@ impl WorkbenchView {
                 let PendingPluginTest {
                     dialog,
                     id,
+                    keyring,
                     mut request,
                     ..
                 } = pending;
@@ -598,7 +620,7 @@ impl WorkbenchView {
                                     })
                                     .and_then(|p| match ferris_idea_database::resolve_credentials(
                                         &p,
-                                        &ferris_idea_database::SystemStore,
+                                        &ferris_idea_database::SystemStore::asking(keyring),
                                     ) {
                                         Ok(ferris_idea_database::Credentials::Available(s)) => {
                                             Some(s.expose().to_owned())

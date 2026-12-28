@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::diff::{LineChange, line_changes, unified_hunks};
 use crate::log_order::{Node, READ_AHEAD, children_first};
+use crate::ops::OpOutcome;
 
 /// What went wrong reading the repository.
 #[derive(Debug, thiserror::Error)]
@@ -384,7 +385,7 @@ pub struct RollbackOutcome {
 }
 
 /// Result of a branch switch or its preview.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SwitchOutcome {
     /// Target branch.
     pub branch: String,
@@ -394,6 +395,35 @@ pub struct SwitchOutcome {
     pub changes: Vec<CommitChange>,
     /// Paths with local changes in the way.
     pub conflicts: Vec<String>,
+    /// What the rebase after the checkout, or the action on the branch here, did (`SPEC-0068` v16
+    /// behaviours 37 and 38), if there was one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rebase: Option<OpOutcome>,
+}
+
+impl SwitchOutcome {
+    /// The refusal that lists every local change in the way (`SPEC-0035` behaviour 2), if any.
+    pub(crate) fn or_refused(self) -> Result<Self, GitError> {
+        if self.conflicts.is_empty() {
+            return Ok(self);
+        }
+        Err(GitError::Rejected(format!(
+            "local changes would be overwritten: {}",
+            self.conflicts.join(", ")
+        )))
+    }
+}
+
+/// Whether writing `change` would touch the local file `local`: the same path, or a file where the
+/// other has a folder (`SPEC-0035` v2 behaviour 2).
+pub(crate) fn in_the_way(change: &CommitChange, local: &str) -> bool {
+    let inside = |file: &str, folder: &str| {
+        let rest = file.strip_prefix(folder);
+        rest.is_some_and(|rest| rest.starts_with('/'))
+    };
+    change.path == local
+        || change.kind != ChangeKind::Deleted
+            && (inside(local, &change.path) || inside(&change.path, local))
 }
 
 /// What a merge does.
@@ -447,7 +477,7 @@ pub(crate) fn flat_tree(repo: &gix::Repository, id: gix::ObjectId) -> Result<Fla
 }
 
 /// Paths that differ between two trees.
-fn tree_changes(old: &Flat, new: &Flat) -> Vec<CommitChange> {
+pub(crate) fn tree_changes(old: &Flat, new: &Flat) -> Vec<CommitChange> {
     let mut paths: Vec<&String> = old.keys().chain(new.keys()).collect();
     paths.sort();
     paths.dedup();
@@ -810,7 +840,7 @@ impl Repo {
     }
 
     /// The commit `rev` names (full or short id, branch, tag, `HEAD~1`, …).
-    fn resolve_commit(&self, rev: &str) -> Result<gix::Commit<'_>, GitError> {
+    pub(crate) fn resolve_commit(&self, rev: &str) -> Result<gix::Commit<'_>, GitError> {
         self.repo
             .rev_parse_single(rev)
             .map_err(|e| GitError::Rejected(format!("unknown revision {rev}: {e}")))?
@@ -1721,19 +1751,26 @@ impl Repo {
     }
 
     /// Files of HEAD's tree (empty for an unborn HEAD).
-    fn head_flat(&self) -> Result<Flat, GitError> {
+    pub(crate) fn head_flat(&self) -> Result<Flat, GitError> {
         match self.repo.head_commit() {
             Ok(c) => flat_tree(&self.repo, c.tree_id().map_err(git)?.detach()),
             Err(_) => Ok(BTreeMap::new()),
         }
     }
 
-    /// Paths of `changes` that have a local change (staged, unstaged or untracked).
-    fn local_conflicts(&self, changes: &[CommitChange]) -> Result<Vec<String>, GitError> {
-        let local = self.status()?;
+    /// Paths of `changes` that have a local change (staged, unstaged or untracked), the files
+    /// `unsaved` counting as changed.
+    pub(crate) fn conflicts_beside(
+        &self,
+        changes: &[CommitChange],
+        unsaved: &[String],
+    ) -> Result<Vec<String>, GitError> {
+        let status = self.status()?;
+        let changed = status.iter().map(|s| &s.path);
+        let local: Vec<&String> = changed.chain(unsaved).collect();
         Ok(changes
             .iter()
-            .filter(|c| local.iter().any(|s| s.path == c.path))
+            .filter(|c| local.iter().any(|l| in_the_way(c, l)))
             .map(|c| c.path.clone())
             .collect())
     }
@@ -1844,7 +1881,7 @@ impl Repo {
     pub fn merge(&self, source: &str, dry_run: bool) -> Result<MergeOutcome, GitError> {
         self.may_change()?;
         if dry_run {
-            return self.merge_now(source, true);
+            return self.merge_now(source, true, &[]);
         }
         self.merge_as(crate::JournalAction::Merge, source)
     }
@@ -1855,11 +1892,17 @@ impl Repo {
         source: &str,
     ) -> Result<MergeOutcome, GitError> {
         self.journaled(action, self.reach_of_merge(source), || {
-            self.merge_now(source, false)
+            self.merge_now(source, false, &[])
         })
     }
 
-    fn merge_now(&self, source: &str, dry_run: bool) -> Result<MergeOutcome, GitError> {
+    /// Merges, or only looks; the files `unsaved` count as local changes.
+    pub(crate) fn merge_now(
+        &self,
+        source: &str,
+        dry_run: bool,
+        unsaved: &[String],
+    ) -> Result<MergeOutcome, GitError> {
         let head = self
             .repo
             .head_commit()
@@ -1935,7 +1978,7 @@ impl Repo {
                     // offer a smart merge (`SPEC-0231` v2 behaviour 7, OBS-0022 L2).
                     let id = merged.tree_merge.tree.write().map_err(git)?.detach();
                     let changes = tree_changes(&old, &flat_tree(&repo, id)?);
-                    outcome.local_conflicts = self.local_conflicts(&changes)?;
+                    outcome.local_conflicts = self.conflicts_beside(&changes, unsaved)?;
                     return Ok(outcome);
                 }
                 return Err(GitError::Rejected(format!(
@@ -1947,7 +1990,7 @@ impl Repo {
         };
         let new = flat_tree(&repo, new_tree)?;
         outcome.changes = tree_changes(&old, &new);
-        outcome.local_conflicts = self.local_conflicts(&outcome.changes)?;
+        outcome.local_conflicts = self.conflicts_beside(&outcome.changes, unsaved)?;
         if !outcome.local_conflicts.is_empty() && !dry_run {
             return Err(GitError::Rejected(format!(
                 "local changes would be overwritten: {}",
@@ -2018,6 +2061,22 @@ impl Repo {
 
     /// Switches to local branch `name` (`SPEC-0035`).
     pub fn switch_branch(&self, name: &str, dry_run: bool) -> Result<SwitchOutcome, GitError> {
+        let outcome = self.switch_beside(name, dry_run, &[])?;
+        if dry_run {
+            return Ok(outcome);
+        }
+        outcome.or_refused()
+    }
+
+    /// [`Self::switch_branch`] beside the files `unsaved`, whose text only an editor has: they
+    /// count as local changes. With local changes in the way nothing is changed and `conflicts`
+    /// names the paths.
+    pub(crate) fn switch_beside(
+        &self,
+        name: &str,
+        dry_run: bool,
+        unsaved: &[String],
+    ) -> Result<SwitchOutcome, GitError> {
         self.may_change()?;
         let full = format!("refs/heads/{name}");
         let mut target_ref = self
@@ -2032,6 +2091,7 @@ impl Repo {
             switched: false,
             changes: Vec::new(),
             conflicts: Vec::new(),
+            rebase: None,
         };
         if head_name
             .as_ref()
@@ -2050,17 +2110,8 @@ impl Repo {
             .detach();
         let new = flat_tree(&self.repo, new_tree)?;
         outcome.changes = tree_changes(&old, &new);
-        outcome.conflicts = self.local_conflicts(&outcome.changes)?;
-        if !outcome.conflicts.is_empty() {
-            if dry_run {
-                return Ok(outcome);
-            }
-            return Err(GitError::Rejected(format!(
-                "local changes would be overwritten: {}",
-                outcome.conflicts.join(", ")
-            )));
-        }
-        if dry_run {
+        outcome.conflicts = self.conflicts_beside(&outcome.changes, unsaved)?;
+        if dry_run || !outcome.conflicts.is_empty() {
             return Ok(outcome);
         }
         let before = self.head_state()?;
@@ -2136,33 +2187,73 @@ impl Repo {
     /// at the remote branch first when missing; with `create`, `name` is first created at HEAD.
     /// Local changes in the way refuse the switch as in `switch_branch`.
     pub fn checkout(&self, name: &str, create: bool) -> Result<SwitchOutcome, GitError> {
-        self.may_change()?;
-        let local = if create {
-            self.create_branch(name, None)?;
-            name.to_owned()
-        } else if self
-            .repo
-            .try_find_reference(format!("refs/remotes/{name}").as_str())
-            .map_err(git)?
-            .is_some()
-        {
-            let local = name
-                .split_once('/')
-                .map(|(_, rest)| rest.to_owned())
-                .unwrap_or_else(|| name.to_owned());
-            let exists = self
-                .repo
-                .try_find_reference(format!("refs/heads/{local}").as_str())
-                .map_err(git)?
-                .is_some();
-            if !exists {
-                self.create_branch(&local, Some(name))?;
-            }
-            local
-        } else {
-            name.to_owned()
+        self.checkout_beside(name, create, &[])?.or_refused()
+    }
+
+    /// The local branch a checkout of `name` switches to, and the full name of the reference it
+    /// takes the files from: that branch, or the remote-tracking one it is created at.
+    pub fn checkout_source(&self, name: &str) -> Result<(String, String), GitError> {
+        let known = |full: &str| -> Result<bool, GitError> {
+            Ok(self.repo.try_find_reference(full).map_err(git)?.is_some())
         };
-        self.switch_branch(&local, false)
+        let remote = format!("refs/remotes/{name}");
+        if !known(&remote)? {
+            return Ok((name.to_owned(), format!("refs/heads/{name}")));
+        }
+        let local = name.split_once('/').map_or(name, |(_, rest)| rest);
+        let full = format!("refs/heads/{local}");
+        let source = if known(&full)? { full } else { remote };
+        Ok((local.to_owned(), source))
+    }
+
+    /// [`Self::checkout`] beside the files `unsaved` (relative to the repository root), whose text
+    /// only an editor has: they count as local changes. With local changes in the way nothing is
+    /// changed, no branch is created, and `conflicts` names the paths (`SPEC-0035` v2 behaviour 7).
+    pub fn checkout_beside(
+        &self,
+        name: &str,
+        create: bool,
+        unsaved: &[String],
+    ) -> Result<SwitchOutcome, GitError> {
+        self.may_change()?;
+        if create {
+            self.create_branch(name, None)?;
+            return self.switch_beside(name, false, unsaved);
+        }
+        let (local, source) = self.checkout_source(name)?;
+        if source.starts_with("refs/remotes/") {
+            // Looked at before the branch is created, so a refusal leaves none behind.
+            let looked = self.look_at(&local, &source, unsaved)?;
+            if !looked.conflicts.is_empty() {
+                return Ok(looked);
+            }
+            self.create_branch(&local, Some(name))?;
+        }
+        self.switch_beside(&local, false, unsaved)
+    }
+
+    /// The files that differ between HEAD and the commit `rev`.
+    pub(crate) fn changes_to(&self, rev: &str) -> Result<Vec<CommitChange>, GitError> {
+        let tree = self.resolve_commit(rev)?.tree_id().map_err(git)?.detach();
+        let new = flat_tree(&self.repo, tree)?;
+        Ok(tree_changes(&self.head_flat()?, &new))
+    }
+
+    /// What a switch to `branch` with the files of `rev` finds in its way; changes nothing.
+    pub(crate) fn look_at(
+        &self,
+        branch: &str,
+        rev: &str,
+        unsaved: &[String],
+    ) -> Result<SwitchOutcome, GitError> {
+        let changes = self.changes_to(rev)?;
+        Ok(SwitchOutcome {
+            branch: branch.to_owned(),
+            switched: false,
+            conflicts: self.conflicts_beside(&changes, unsaved)?,
+            changes,
+            rebase: None,
+        })
     }
 
     /// Content of `path` (relative to the repository root) at HEAD, if it exists there.

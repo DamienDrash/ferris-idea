@@ -820,9 +820,10 @@ pub struct SandboxReport {
 
 /// The sandbox `plan` would start in, checked without starting anything.
 pub fn sandbox_report(plan: &SpawnPlan) -> SandboxReport {
-    let a = ferris_idea_sandbox::availability();
+    // On Linux an agent with hosts needs more of the kernel (SPEC-0347 v3.14 behaviour 8d).
+    let a = ferris_idea_sandbox::availability_for(!plan.sandbox.hosts.is_empty());
     let (ready, reason) = match sandbox_ready() {
-        Ok(()) => (true, a.reason),
+        Ok(()) => (a.available, a.reason),
         Err(e) => (false, e),
     };
     let home = std::env::var_os("HOME").map(PathBuf::from);

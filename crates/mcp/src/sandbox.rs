@@ -15,7 +15,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use ferris_idea_sandbox::{
-    Mechanism, Policy, ValidPolicy, availability, fixed_locations, seatbelt,
+    Mechanism, Policy, ValidPolicy, availability, availability_for, fixed_locations, seatbelt,
 };
 
 use crate::effects::{Dry, ToolEffect, tool};
@@ -101,12 +101,11 @@ impl IdeServer {
                 if a.mechanism == Mechanism::MacosSeatbelt {
                     answer["profile"] = json!(seatbelt::profile(&valid, None));
                 }
-                if a.mechanism == Mechanism::LinuxLandlock && !valid.hosts().is_empty() {
-                    answer["problems"] = json!([{
-                        "entry": "hosts",
-                        "message": "a policy with hosts is refused on Linux in this version (SPEC-0347 behaviour 10)",
-                    }]);
-                    answer["valid"] = json!(false);
+                // On Linux hosts need more of the kernel (behaviours 8d and 13).
+                if !valid.hosts().is_empty() {
+                    let a = availability_for(true);
+                    answer["available"] = json!(a.available);
+                    answer["reason"] = json!(a.reason);
                 }
             }
             Err(problems) => {

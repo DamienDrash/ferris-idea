@@ -1,6 +1,16 @@
 # SPEC-0061: Window chrome in the Islands layout
 
-- **Version:** 23 · **Date:** 2026-12-26 (v23: a window in front on Windows gets back a lost
+- **Version:** 31 · **Date:** 2026-12-28 (v31: a new window on Wayland fits the room the desktop names, behaviour 79,
+  AK-56); 2026-12-28 (v30: a double click on the empty header zooms on every macOS,
+  behaviour 61, AK-55); 2026-12-27 (v29: the icon of the selected side bar button has the colour of its name,
+  behaviour 75; the sentence of a question in the choice popup reads as text, behaviour 78, AK-53 and AK-54);
+  2026-12-27 (v28: names and keys under the buttons of the side bars, words
+  beside Save, Run, Debug and Stop, one switch, and what does not fit under "…", behaviours 75 to 77,
+  AK-49 to AK-52 — redesign slice 9); 2026-12-27 (v27: the answer place at the left of the status bar, behaviour 74, and
+  the rows of Notifications by keyboard, behaviour 64, AK-46 to AK-48 — redesign slice 8); 2026-12-26 (v26: a frame round the area with the focus and the focus line,
+  behaviour 73, AK-45); 2026-12-26 (v25: Notifications has a key and takes the
+  keyboard focus, behaviour 64); 2026-12-26 (v24: the kind of a notification comes with the answer,
+  behaviour 64, AK-44); 2026-12-26 (v23: a window in front on Windows gets back a lost
   keyboard focus, behaviour 72, AK-42 and AK-43); 2026-12-26 (v22: a window comes to the front without a press of Alt on
   Windows, behaviour 71, AK-41); 2026-12-26 (v21: the window draws Minimize, Maximize and Close and is
   moved by its top bar where nobody draws a title bar, behaviour 70, AK-39 and AK-40); 2026-11-26 (v20: Zoom IDE — the zoom actions of the keymap zoom
@@ -531,6 +541,12 @@ window background, a main toolbar in the title bar, a tool window stripe and a s
     of two quick clicks on the run widget zoomed the window and opened nothing. Other systems draw
     their own title bar above the toolbar: nothing changes there. [GEN, STD: the platform's
     double click in a title bar]
+    **v30:** whether macOS does this by itself for a title bar the application draws depends on its
+    version; on macOS 15 nothing happened. The header asks for it now, over its whole height where no
+    control is: two clicks there zoom, fill or minimise the window or do nothing, as set in System
+    Settings › Desktop & Dock, once, when the second click is released; not in full screen, and not
+    when the window was moved in between. The title bar of the Welcome window is the system's own.
+    [GEN: tester's report on macOS 15.8.5, public issue 57]
 62. **v16 – Stop Background Processes…:** `StopBackgroundProcesses` (⇧⌘F2 in the bundled macOS
     keymap, Ctrl+Shift+F2 in the default one; Run › Stop Background Processes…, SPEC-0124 v14
     behaviour 16) opens a list of the background tasks of this window that run now and that
@@ -569,19 +585,23 @@ window background, a main toolbar in the title bar, a tool window stripe and a s
     `toolwindows/structure` (20 px on the stripe, 16 px elsewhere) instead of Ferris IDEA's own tree
     drawing. [OBS-0046 A1, OSS]
 64. **v17 – Notifications tool window (OBS-0046 A2):** id `notifications`, title "Notifications",
-    action `ActivateNotificationsToolWindow` (no key in the bundled keymaps; View › Tool Windows,
+    action `ActivateNotificationsToolWindow` (Alt+Shift+1, macOS ⌥⌘1 since v25, SPEC-0028 behaviour 18; View › Tool Windows,
     Find Action), Right Top, first on the right stripe and on the sidebar by default, open icons
     `toolwindows/notifications` (16 and 20 px). It lists the notes the workbench showed in the status
     bar of this project window (SPEC-0070 behaviour 4: outcomes, hints and failures of actions),
     newest first, each with the time it was first shown (hours and minutes) and an icon: failures
-    (as SPEC-0070 v13 behaviour 4d tells them apart) the error icon, the others the info icon. A note
+    (the kind the answer carries, SPEC-0070 v15 behaviour 4e) the error icon, the others the info icon. A note
     shown again while it is the newest one is not listed twice: the row counts its repeats ("×3")
     and takes the new time. Passing hints that go when the caret moves (SPEC-0070 v10 behaviour 4b)
     are not listed. The window keeps the newest 100 notes of its project window for as long as that
     window is open; nothing is written to disk. Its toolbar has **Clear All** (`general/delete`),
     which empties the list; without notes the window says "No notifications". Shared header without
-    tabs, no focusable content. The notes stay in the status bar as before: there are no balloons
-    over the window. MCP **`notifications`** (reads, needs no right): the notifications of the
+    tabs. Opened by a person the window gets the keyboard focus on its content as a whole (v25): its header
+    shows it, Escape leads back to the editor, Shift+Escape hides the window. While it has the focus one row is
+    highlighted, first the newest (v27): Up and Down, Home and End move it and scroll it into view, a
+    click chooses it, Return presses the row's button. A row has the button its answer had
+    (behaviour 74), also after the answer has gone; a row without one does nothing on Return. A
+    note that arrives never takes the focus. There are no balloons over the window. MCP **`notifications`** (reads, needs no right): the notifications of the
     workspace's window, newest first, each with `text`, `kind` (`error` or `info`), `count` and
     `time` (seconds since the Unix epoch of the last showing), at most `limit` (1–100, default 100);
     an empty list when no window serves the workspace. [OBS-0046 A2, OSS, GEN, ADR-0008]
@@ -651,6 +671,76 @@ window background, a main toolbar in the title bar, a tool window stripe and a s
     minimized, is not disabled by a dialog of its own, and neither it nor a child has the focus: it never
     takes the focus from another program or from a dialog. It sends no key for this. [GEN: Windows'
     rules for focus and activation; release rehearsal on Windows]
+73. **v26 – Where the keyboard is:** the area of SPEC-0275 behaviour 28d with the keyboard focus has a frame
+    of 2 px in the accent colour, drawn over its edge, so nothing moves. At the right of the status bar,
+    before the widgets, a line names it and the ways on: "Focus: Commit · Ctrl+Alt+Page Down next area ·
+    Escape editor". The key is the one in the keymap in use and is left out without one. In the editor the
+    last part is missing; in the terminal, where Escape is the shell's, it is "Shift+Escape hides". When
+    room is short this line is cut first, before a message, the path and the widgets. View › Appearance ›
+    Focus Line switches it off and on (`FerrisIDEA.FocusLine`; setting `appearance.focus_line`, on by
+    default); the frame stays. While a dialog or a popup has the focus there is neither. [GEN: a decision
+    of the project owner of 2026-12-26, a deviation from ADR-0009]
+74. **v27 – The answer place:** an answer (SPEC-0070 behaviour 4d) stands from the left of the status bar and
+    takes the place of the path while it is there: the icon of its kind (as in Notifications), its
+    sentence, at most one button with the key that presses it, and a cross that dismisses it.
+    - It covers nothing and moves nothing: the bar keeps its height. In the 32 px of the Islands
+      layout the sentence has two lines of 16 px; in the lower bars (compact, themes without islands)
+      it has one. What does not fit ends in "…" and is whole in Notifications. When room is short the
+      focus line is cut first, then the text at the right, then the sentence; button, cross and
+      widgets are not cut.
+    - **Alt+A** (macOS ⌥⌘A, `FerrisIDEA.PressAnswer`) presses the button from anywhere in the window but
+      the terminal, where Alt+A is the shell's; without a button the key does nothing.
+      `FerrisIDEA.DismissAnswer` dismisses the answer and has no key. Both are in Window › Active Tool
+      Window and Find Action. In the status bar (SPEC-0275 behaviour 28d) Tab reaches button and cross.
+    - An answer never takes the focus. When its button or cross had it, the focus goes to the editor.
+    - A run refused because the project is not trusted has the button "Trust Project…". It asks the
+      trust question of SPEC-0278 behaviour 7a and nothing more: it trusts nothing by itself and does
+      not start the refused run afterwards. Like the banner's button it is the person's: an external
+      client can press neither it nor its key nor the action (SPEC-0319).
+    - View › Appearance › Success Notes (`FerrisIDEA.SuccessNotes`; setting `appearance.success_notes`, on by
+      default) switches answers off that report a success. They are still listed in Notifications.
+      Failures, answers with a button and plain sentences whose kind is only guessed (SPEC-0070
+      behaviour 4e) always show: a guess must not hide a failure.
+    [GEN: decision of the project owner of 2026-12-26, a deviation from ADR-0009]
+75. **v28 – Names and keys on the side bars:** with Button Names on (behaviour 77) a side bar is 52 px wide in
+    every theme and in compact mode, and each button shows its icon, below it the window's name and below
+    that the first key of its action in the keymap in use, if it has one. Both are 11 px and grow with
+    Zoom IDE (behaviour 69). Nothing is cut: a name too wide for the button goes on in a second or third
+    line, broken at a space or where its translation allows a hyphen, a key after a "+". The button is as
+    high as its lines. The highlight (behaviour 27) covers the whole button. Text reaches 4.5 : 1 on the
+    bar and on both highlights; where the theme's colour does not, the next one that does is used.
+    - **v29:** On the button of the window with the focus the icon is drawn in the colour of the name, all of it in this one
+      colour; its pale areas are left out. This replaces the choice of an icon variant for that button
+      (SPEC-0060 v7).
+    - The names come from the window's language (SPEC-0369). They are the words in the window's own
+      header where that header is shared (behaviour 9), in the "…" list, the switcher and the
+      focus line, and Search Everywhere finds a window by them as well as by the English name.
+    - A screen reader hears a button once: its name, its key as a key, and whether its window is shown. It is a
+      switch, on while the window is shown, so a button inside a window may have the same name.
+    - **What does not fit** in the height of its bar goes under "…". The left bar always has that button; the
+      right one has it only then, below its upper buttons. In each group the last button goes first; one whose
+      window is shown goes last. This holds with the names off as well.
+    - **The "…" list by keyboard:** "…" is a stop of its bar (SPEC-0275 behaviour 28d). In the open list Up,
+      Down, Home and End move a highlighted row, Return and Space choose it as a click does, Escape closes the
+      list. Any other key closes it as before.
+    [GEN: decision of the project owner of 2026-12-26, a deviation from ADR-0009]
+76. **v28 – Words in the header:** with Button Names on, Run, Debug and, while something runs, Stop have their
+    word beside the icon, and Save stands with its word after the branch. Save saves every changed file
+    (`SaveAll`), as its menu entry does. When the header is too narrow the words go first, in the order Save,
+    Stop, Debug, Run; then the Save button goes, whose menu entry and key stay. The other buttons stay as
+    before. Run and Debug without anything to run (behaviour 66) have a grey word. [GEN: as behaviour 75]
+77. **v28 – The switch:** View › Appearance › Button Names (`FerrisIDEA.ButtonNames`), the same row in
+    Settings › Appearance, and Search Everywhere switch names and words together; setting
+    `appearance.button_names`, on by default, at once in every window. Off, the bars and the header are those of
+    behaviours 12 and 14: the theme's width, icons only, no Save button. [GEN: as behaviour 75]
+78. **v29 – A question in the choice popup** shows its sentence in the text colour of the window and at least 4.5 : 1 on
+    the popup, over as many lines as it needs; a popup that only lists things keeps its small grey heading.
+    [GEN: finding of 2026-12-27 on the question about saving over a changed file]
+79. **v31 – A new window fits its screen:** a new window is never larger than the usable area of the screen it
+    opens on. On macOS, Windows and X11 the size is cut to the screen as before. On Wayland a program cannot
+    ask for that area; the desktop names it with the first size it leaves to the window
+    (`xdg_toplevel.configure_bounds`), and the window takes the smaller of both. A later size is the
+    person's. [STD: xdg-shell, GEN]
 
 ## Acceptance criteria
 - **AK-1** Project initials, branch from `HEAD` and from a worktree's `.git` file, detached head and no
@@ -866,6 +956,44 @@ window background, a main toolbar in the title bar, a tool window stripe and a s
 - **AK-43 (v23, behaviour 72)** On Windows: after Win+D twice typing reaches the editor, at the latest
   after one click into the text or on the title bar; with a file dialog open, a click on the window behind
   it leaves the focus in the dialog. (Check on Windows; the compile check holds the change.)
+- **AK-44 (v24, behaviour 64)** The Notifications window and MCP `notifications` give an answer the kind
+  it carries, whatever words its sentence has and in whatever language; with informational notes
+  switched off (SPEC-0337 behaviour 3) a failure said in German is kept.
+- **AK-45 (v26, behaviour 73)** In a window of the test harness: the line in the editor, the tree and the
+  toolbar, none with a popup open, off and on by the action, kept in the settings
+  (`crates/workbench/tests/it/areas.rs`).
+- **AK-46 (v27, behaviour 74)** In a window of the test harness: button and cross by mouse, by key and by Tab in
+  the status bar, the focus in the code throughout; a long German sentence at a zoom of 200 % moves
+  neither the editor, the caret's line, the bar nor a panel, and lies inside the bar with its button; the
+  switch hides a success, no failure and no answer with a button.
+- **AK-47 (v27, behaviour 74)** In a project in safe mode a refused run has the button; the key opens the
+  trust question and trusts nothing, nothing runs afterwards; the action cannot be invoked by an
+  external client, and the button is reserved.
+- **AK-48 (v27, behaviour 64)** In Notifications the arrows, Home and End move the highlighted row, Return
+  presses its button, also after the answer was dismissed.
+- **AK-49 (v28, behaviours 75 and 76)** In a window drawn with the system's font, at 100 % and at a zoom of
+  150 %, in all four languages: every line of a name and a key is no wider than its button and at least
+  11 px, no button covers another or reaches out of its bar; at 1100 × 760 both bars show every
+  default window, or list it under "…". In a window of the test harness: Save saves by mouse and by keyboard.
+- **AK-50 (v28, behaviour 75)** In a low window the buttons that do not fit are missing from both bars,
+  those left are neither cut nor covered, the button of a shown window stays; every window is in the "…"
+  list of either bar and opens from it by keyboard alone and by mouse alone.
+- **AK-51 (v28, behaviour 77)** On by default; off, the bar, its buttons, Run and Debug have the sizes of
+  behaviours 12 and 14 and there is no Save button; the choice is kept in the settings; each button is said
+  once, with its name.
+- **AK-52 (v28, behaviours 75 and 76)** Unit tests: lines broken at spaces, hyphenation points and "+",
+  never cut; the order in which buttons and words give way; the English names are the titles of the windows; names
+  and keys at 4.5 : 1 on the bar and its highlights in every bundled theme.
+- **AK-53 (v29, behaviour 75)** For every tool window and every bundled theme the selected button's icon has no colour
+  but that of the name (`icon_images::tests`).
+- **AK-54 (v29, behaviour 78)** The sentence of a question reaches 4.5 : 1 on the popup in every bundled theme;
+  the questions about saving over a changed file and about a switch of the branch are such, a heading stays grey.
+- **AK-55 (v30, behaviour 61)** A double click on the empty header, also at its lower edge, asks for the
+  system's action once; one on a control, half on a control or under the header does not
+  (`title_bar_clicks`, a window of the test platform). In the real window: self-test group
+  `title-bar-clicks`.
+- **AK-56 (v31, behaviour 79)** `crates/uidriver/tests/it/new_window_room.rs`: the rule of the toolkit cuts 1300 × 900 to
+  1280 × 756, leaves a window that fits alone and changes nothing without named room.
 
 ## Out of scope
 (v21) Resizing by the edge of the window on a desktop without decorations (there the desktop's own way,
@@ -884,6 +1012,10 @@ v7 specifies them in behaviours 37–43.)
 as read, grouping them by day, the settings per kind of notification and balloons over the window.
 
 ## Known deviations from the reference
+(v28) Names and keys under the buttons of the side bars, words and a Save button in the header, a bar of 52 px
+(behaviours 75 to 77, ADR-0009 amendment of 2026-12-26). The reference can show names under the icons as an
+option; here they are the default. Window headers that are not shared (Find, Endpoints and the others of
+behaviour 43) keep their English titles until their texts are translated.
 (v6) Bottom windows stack instead of replacing each other (IMP-0311; v10: they replace each other
 as in the reference, behaviour 49, and ⌥-click opens a window in the other half of its side without
 moving it, behaviour 50); the empty editor's lines are

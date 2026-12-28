@@ -71,13 +71,17 @@ impl IdeServer {
         })
         .collect();
         let subscription = ferris_idea_ai::subscription::Cli::from_id(&ai.subscription);
+        // SPEC-0138 v10 behaviour 14g: why nothing is sent to an endpoint over plain http.
+        let endpoint_refused = ferris_idea_ai::plain_http_refusal(&ai.endpoint);
         // SPEC-0160 v2 behaviour 6: Claude's plan in the Terminal answers in the chat only through
         // the Anthropic API key.
         let configured = if ferris_idea_ai::claude_in_terminal(&ai) {
             ferris_idea_ai::claude_through_api(&ai, key_stored.then_some("stored"))
         } else {
             subscription.is_some()
-                || (!ai.endpoint.trim().is_empty() && !ai.model.trim().is_empty())
+                || (!ai.endpoint.trim().is_empty()
+                    && !ai.model.trim().is_empty()
+                    && endpoint_refused.is_none())
         };
         let programs: Vec<serde_json::Value> = ferris_idea_ai::subscription::CLIS
             .iter()
@@ -110,6 +114,7 @@ impl IdeServer {
             "claude_plan_mode": ai.claude_plan_mode.id(),
             "enabled": ai.enabled,
             "endpoint": ai.endpoint,
+            "endpoint_refused": endpoint_refused,
             "model": ai.model,
             "key_stored": key_stored,
             "ready": ai.enabled && configured,
@@ -118,6 +123,8 @@ impl IdeServer {
             // chat's), its API and whether a key for its host is stored (never the key).
             "completion_model": ai.completion_model,
             "completion_endpoint": ai.completion_endpoint,
+            "completion_endpoint_refused":
+                ferris_idea_ai::plain_http_refusal(&ai.completion_endpoint),
             "completion_api": ai.completion_api.id(),
             "completion_key_stored": completion_key_stored,
             // SPEC-0162 v3 behaviour 5: the inline completion actions with their keys.

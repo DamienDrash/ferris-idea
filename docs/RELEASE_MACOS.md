@@ -2,10 +2,10 @@
 
 **Status:** v1 · 2026-11-17 · in use: the macOS downloads of the releases are signed with the Developer ID
 and notarized this way. How the signed and notarized macOS download of a release is built
-([SPEC-0282](specifications/SPEC-0282-macos-app-bundle.md) v3, behaviours 4a and 9–15).
+([SPEC-0282](specifications/SPEC-0282-macos-app-bundle.md) v7, behaviours 1a, 4a and 9–17).
 
 The download is a DMG with `FerrisIDEA.app`, signed with the project's Developer ID, notarized by
-Apple and stapled, so it opens on any Mac without a Gatekeeper warning, also offline.
+Apple and stapled, so it opens on any Mac with its processor without a Gatekeeper warning, also offline.
 `scripts/release-macos.sh` builds and checks it. With `--upload` it adds the DMG to the release's
 draft; publishing the release is a separate step that needs the project owner's approval.
 
@@ -64,7 +64,7 @@ scripts/release-macos.sh           # build, sign, notarize, staple, check
 ```
 
 For a release, add `--upload` to both: the check then also asks GitHub whether the release `vX.Y.Z`
-of `DamienDrash/ferris-idea` (or `FERRIS_IDEA_RELEASE_REPO`) is a draft without a DMG, and the
+of `DamienDrash/ferris-idea` (or `FERRIS_IDEA_RELEASE_REPO`) is a draft without this DMG, and the
 build ends by adding the DMG and its `.sha256` file to that draft with `gh`. Releases are
 immutable once published, so a published release is refused before anything is built; so are a
 missing release (push the tag first: the Release workflow creates the draft), a tag that is not on
@@ -89,6 +89,37 @@ paths for the compilers).
 
 If notarization is not accepted, the script prints the submission ID; Apple's report is shown by
 `xcrun notarytool log <submission-id> --keychain-profile <profile>`.
+
+## The optional download for Intel Macs
+
+**Planned:** no release has this file yet. The same script builds it on the same Mac, Apple silicon
+included, after the DMG for Apple silicon and before the finalize step:
+
+1. Once per Mac, and again after a change of the Rust version: `rustup target add x86_64-apple-darwin`.
+2. On the same clean checkout of the tagged commit, with the same two variables as above:
+
+   ```sh
+   scripts/release-macos.sh --check --upload --target x86_64-apple-darwin
+   scripts/release-macos.sh --upload --target x86_64-apple-darwin
+   ```
+
+   This adds `FerrisIDEA-<version>-macos-x86_64.dmg` and its `.sha256` file to the draft, signed,
+   notarized and stapled like the first DMG. It is a whole second release build.
+3. **Open the DMG on an Intel Mac**: the window opens, and About shows the version. On Apple silicon
+   without Rosetta the script cannot start the app; it makes every other check and ends with
+   `NOT STARTED`. It never installs Rosetta. With Rosetta installed it also runs the version and MCP
+   checks, which does not replace the look at the window.
+4. If the app does not work there, remove both files from the draft
+   (`gh release delete-asset v<version> <file>`) and release without them. The finalize step takes
+   both Intel files or neither; the DMG for Apple silicon stays required.
+5. In the first release that has the file: move the Intel entry of [PACKAGING.md](PACKAGING.md) from
+   "Not in a release yet" to the table of files, and add the file to the download pages. The Homebrew
+   cask needs nothing: `scripts/packaging/generate.py` writes both processors into it when the
+   release has both DMGs.
+
+`scripts/bundle-macos.sh --target x86_64-apple-darwin` builds only a test bundle, in
+`target/x86_64-apple-darwin/bundle/macos/`. `CARGO_BUILD_TARGET` works like `--target` in both
+scripts. With `--out`, give each processor's test bundle a folder of its own.
 
 ## Without a Developer ID
 

@@ -13,9 +13,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use ferris_idea_database::{SecretRef, SecretStore};
-use ferris_idea_http::{ResolvedRequest, parse_url, send_once};
+use ferris_idea_http::parse_url;
 use serde::{Deserialize, Serialize};
 
+use crate::endpoint_request::EndpointRequest;
 use crate::{AiError, context, key_ref, list_models};
 
 /// The register's file name (behaviour 1).
@@ -827,24 +828,12 @@ pub struct LocalServer {
 }
 
 fn get_json(url: &str, key: Option<&str>) -> Option<serde_json::Value> {
-    let mut headers = vec![("Accept".into(), "application/json".into())];
-    if let Some(k) = key {
-        headers.push(("Authorization".into(), format!("Bearer {k}")));
-    }
-    let request = ResolvedRequest {
-        name: None,
-        line: 0,
-        method: "GET".into(),
-        url: url.to_owned(),
-        headers,
-        body: String::new(),
-        unresolved: Vec::new(),
-    };
-    let response = send_once(&request, PROBE_TIMEOUT).ok()?;
-    if !(200..300).contains(&response.status) {
+    let request = EndpointRequest::new(url, url.to_owned(), key, None, "application/json").ok()?;
+    let (status, text) = request.send(PROBE_TIMEOUT).ok()?;
+    if !(200..300).contains(&status) {
         return None;
     }
-    serde_json::from_str(&response.text.unwrap_or_default()).ok()
+    serde_json::from_str(&text).ok()
 }
 
 fn names(list: Option<&Vec<serde_json::Value>>, key: &str) -> Option<Vec<String>> {

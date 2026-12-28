@@ -1373,7 +1373,7 @@ impl WorkbenchView {
         self.double_control.key();
         // The drawn question (quit, closing a remote project) takes every key (SPEC-0261 v4
         // behaviour 5).
-        if self.drawn_question_key(event.keystroke.key.as_str(), window, cx) {
+        if self.drawn_question_key(event, window, cx) {
             cx.stop_propagation();
             return;
         }
@@ -1392,6 +1392,11 @@ impl WorkbenchView {
         }
         // The keys belong to Settings while it is open (SPEC-0388 behaviour 1a).
         if self.settings_take_key(event, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
+        if self.hide_key(&event.keystroke, window, cx) {
+            crate::key_diagnostics::note_ran("HideActiveWindow", "tool window");
             cx.stop_propagation();
             return;
         }

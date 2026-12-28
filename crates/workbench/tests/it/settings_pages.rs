@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use ferris_idea_core::notifications::Kind;
 use ferris_idea_workbench::appearance::{CurrentIdeSettings, IdeSettingsFile, ThemeFile};
 use ferris_idea_workbench::settings_model::Page;
+use ferris_idea_workbench::status_note_model::StatusAnswer;
 use ferris_idea_workbench::{SettingsView, WorkbenchView};
 use gpui::{Entity, TestAppContext, VisualTestContext, px};
 
@@ -206,6 +207,10 @@ fn settings_pages_of_appearance_and_behavior(cx: &mut TestAppContext) {
     assert!(!saved(&file).notifications.log_info);
     note(&bench, cx, "Copied 3 lines");
     note(&bench, cx, "Cannot open missing.txt: no such file");
+    // The kind an answer carries decides, not its words (SPEC-0061 v24 AK-44).
+    let german = "Nicht gestartet: a.js wurde nicht gespeichert";
+    bench.update(cx, |b, cx| b.set_answer(StatusAnswer::failure(german), cx));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
     let listed: Vec<(String, Kind)> = bench.read_with(cx, |b, _| {
         b.notifications()
             .into_iter()
@@ -218,6 +223,7 @@ fn settings_pages_of_appearance_and_behavior(cx: &mut TestAppContext) {
             .any(|(t, k)| t.starts_with("Cannot open") && *k == Kind::Error),
         "{listed:?}"
     );
+    assert!(listed.contains(&(german.into(), Kind::Error)), "{listed:?}");
     assert!(
         !listed.iter().any(|(t, _)| t == "Copied 3 lines"),
         "{listed:?}"

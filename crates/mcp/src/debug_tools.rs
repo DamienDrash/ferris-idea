@@ -896,6 +896,7 @@ impl IdeServer {
             }));
         }
         self.require(ferris_idea_core::Grant::Debug).await?;
+        self.require_trusted()?;
         if self
             .debug_sessions
             .lock()

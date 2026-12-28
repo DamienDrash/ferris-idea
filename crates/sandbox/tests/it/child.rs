@@ -1,10 +1,11 @@
 //! Starting this test program as the sandboxed child (`super::sandbox_child`).
 
 use std::collections::BTreeMap;
+use std::io::Read;
 use std::path::PathBuf;
 use std::process::Stdio;
 
-use ferris_idea_sandbox::{Policy, SandboxCommand, SandboxError, ValidPolicy};
+use ferris_idea_sandbox::{Policy, SandboxCommand, SandboxError, Summary, ValidPolicy};
 
 /// The folder of this test program, which the child needs to read.
 pub fn exe_dir() -> PathBuf {
@@ -35,6 +36,14 @@ pub fn run(
     policy: ValidPolicy,
     actions: &[String],
 ) -> Result<BTreeMap<String, String>, SandboxError> {
+    run_with_summary(policy, actions).map(|(r, _)| r)
+}
+
+/// As [`run`], with the process's summary after it ended (the proxy's decisions).
+pub fn run_with_summary(
+    policy: ValidPolicy,
+    actions: &[String],
+) -> Result<(BTreeMap<String, String>, Summary), SandboxError> {
     let mut cmd = SandboxCommand::new(policy, std::env::current_exe().unwrap())
         .args([
             "sandbox_child",
@@ -48,9 +57,15 @@ pub fn run(
     if let Some(l) = option_env!("CARGO_BIN_EXE_ferris-idea-sandbox-launch") {
         cmd = cmd.launcher(l);
     }
-    let child = cmd.spawn()?;
-    let out = child.child.wait_with_output().unwrap();
-    let text = String::from_utf8_lossy(&out.stdout);
+    let mut child = cmd.spawn()?;
+    let (mut text, mut errors) = (String::new(), String::new());
+    let mut stdout = child.child.stdout.take().unwrap();
+    let mut stderr = child.child.stderr.take().unwrap();
+    std::thread::scope(|s| {
+        s.spawn(|| stderr.read_to_string(&mut errors));
+        stdout.read_to_string(&mut text).unwrap();
+    });
+    let status = child.child.wait().unwrap();
     let results: BTreeMap<String, String> = text
         .lines()
         .filter_map(|l| l.find("RESULT ").map(|i| &l[i + 7..]))
@@ -60,11 +75,9 @@ pub fn run(
     assert_eq!(
         results.len(),
         actions.len(),
-        "status {}, stdout {text}, stderr {}",
-        out.status,
-        String::from_utf8_lossy(&out.stderr)
+        "status {status}, stdout {text}, stderr {errors}",
     );
-    Ok(results)
+    Ok((results, child.summary()))
 }
 
 /// A pseudo-terminal created outside the sandbox, standing in for one of the person's terminals

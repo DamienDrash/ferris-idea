@@ -3,23 +3,30 @@
 //! its input schema. Nothing is listed here: a new capability is a command by being a capability.
 //! A command makes the call `ferris-idea call` makes, through the same server path, with the same
 //! rights, safe mode, agent log and history; it only reads the arguments from options and ends
-//! with the exit status of the answer's stable error code (`ferris_idea_sdk::ErrorCode`).
+//! with the exit status of the answer's stable error code (`ferris_idea_sdk::ErrorCode`). At a
+//! terminal everything it prints is cleaned first (v3 behaviour 21).
 
+use std::io::IsTerminal;
 use std::path::Path;
 use std::process::ExitCode;
 
 use ferris_idea_core::capability::Capability;
+use ferris_idea_core::terminal_text::{self, clean};
 use ferris_idea_sdk::ErrorCode;
 use serde_json::{Map, Value, json};
 
+use crate::cli_draw::Look;
+use crate::cli_views;
+
 /// The options every verb takes; a property of the same name is given only through `--input`.
-const RESERVED: &[&str] = &["project", "json", "input", "help"];
+const RESERVED: &[&str] = &["project", "json", "linear", "input", "help"];
 
 /// The common options as the help lists them.
 const COMMON: &str = "\
 Common options:
   --project <directory>  the project folder (default: the current folder)
   --json                 the answer as JSON on one line; an error as JSON on standard error
+  --linear               at a terminal: plain sentences instead of a drawn answer (screen readers)
   --input <json>         the arguments as one JSON object; options given beside it win
   -h, --help             this help
 ";
@@ -93,6 +100,28 @@ pub(crate) fn claims(cmd: &str, rest: &[String]) -> bool {
     }
 }
 
+/// Prints an answer, at a terminal cleaned, and as [`terminal_text::json`] when it `is_json`.
+fn say(text: &str, is_json: bool) {
+    if !std::io::stdout().is_terminal() {
+        println!("{text}");
+    } else if is_json {
+        println!("{}", terminal_text::json(text));
+    } else {
+        println!("{}", clean(text));
+    }
+}
+
+/// [`say`] on standard error, for errors and notes.
+fn complain(text: &str, is_json: bool) {
+    if !std::io::stderr().is_terminal() {
+        eprintln!("{text}");
+    } else if is_json {
+        eprintln!("{}", terminal_text::json(text));
+    } else {
+        eprintln!("{}", clean(text));
+    }
+}
+
 /// Runs `ferris-idea <domain> <rest…>` and returns its exit status.
 pub(crate) fn run(domain: &str, rest: &[String]) -> ExitCode {
     let json_mode = rest.iter().any(|a| a == "--json");
@@ -112,7 +141,7 @@ pub(crate) fn run(domain: &str, rest: &[String]) -> ExitCode {
     }
     let found = find(domain, &rest[0]).or_else(|| {
         let (c, notice) = find_old(domain, &rest[0])?;
-        eprintln!("note: {notice}");
+        complain(&format!("note: {notice}"), false);
         Some(c)
     });
     let Some(capability) = found else {
@@ -146,14 +175,23 @@ pub(crate) fn run(domain: &str, rest: &[String]) -> ExitCode {
         return ExitCode::SUCCESS;
     }
     // By id: one value of a split tool is called with its bound argument (v3 behaviour 26).
-    match call(&parsed.project, &capability.id, parsed.arguments) {
+    match call(&parsed.project, &capability.id, parsed.arguments.clone()) {
         Ok(value) => {
+            if !parsed.json && std::io::stdout().is_terminal() {
+                let columns = ferris_idea_containers::exec::output_columns();
+                let look = Look::new(|name| std::env::var(name).ok(), columns, parsed.linear);
+                let drawn = cli_views::draw(&capability.id, &parsed.arguments, &value, &look);
+                if let Some(text) = drawn {
+                    print!("{text}");
+                    return ExitCode::SUCCESS;
+                }
+            }
             match (&value, parsed.json) {
-                (_, true) => println!("{value}"),
-                (Value::String(text), false) => println!("{text}"),
-                (_, false) => println!(
-                    "{}",
-                    serde_json::to_string_pretty(&value).unwrap_or_else(|_| value.to_string())
+                (_, true) => say(&value.to_string(), true),
+                (Value::String(text), false) => say(text, false),
+                (_, false) => say(
+                    &serde_json::to_string_pretty(&value).unwrap_or_else(|_| value.to_string()),
+                    false,
                 ),
             }
             ExitCode::SUCCESS
@@ -166,12 +204,10 @@ pub(crate) fn run(domain: &str, rest: &[String]) -> ExitCode {
 fn failed(json_mode: bool, code: &ErrorCode, message: &str) -> ExitCode {
     let status = code.exit_status();
     if json_mode {
-        eprintln!(
-            "{}",
-            json!({"error": {"code": code.as_str(), "message": message, "exit": status}})
-        );
+        let error = json!({"error": {"code": code.as_str(), "message": message, "exit": status}});
+        complain(&error.to_string(), true);
     } else {
-        eprintln!("error[{code}]: {message}");
+        complain(&format!("error[{code}]: {message}"), false);
     }
     ExitCode::from(status)
 }
@@ -273,6 +309,7 @@ fn value(item: Item, raw: &str, option: &str) -> Result<Value, (ErrorCode, Strin
 struct Parsed {
     project: String,
     json: bool,
+    linear: bool,
     help: bool,
     arguments: Value,
 }
@@ -319,6 +356,7 @@ fn parse(capability: &Capability, args: &[String]) -> Result<Parsed, (ErrorCode,
         };
         match name.as_str() {
             "json" => parsed.json = true,
+            "linear" => parsed.linear = true,
             "project" => parsed.project = take(&mut it)?,
             "input" => match serde_json::from_str::<Value>(&take(&mut it)?) {
                 Ok(Value::Object(map)) => input = Some(map),
@@ -615,6 +653,7 @@ Options:
 Common options:
   --project <directory>  the project folder (default: the current folder)
   --json                 the answer as JSON on one line; an error as JSON on standard error
+  --linear               at a terminal: plain sentences instead of a drawn answer (screen readers)
   --input <json>         the arguments as one JSON object; options given beside it win
   -h, --help             this help
 Exit status: 0 done, 1 failed, 2 wrong arguments or unknown verb, 3 not found, 4 not granted, 5 denied, 6 withheld, 7 refused, 8 safe mode, 9 cancelled.

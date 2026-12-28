@@ -1176,6 +1176,17 @@ impl ClientSession {
     /// Saves `doc` on the host after its edits are acknowledged. While disconnected the save is
     /// remembered and carried out after the resume, and the answer says so.
     pub fn save(&mut self, doc: &str, overwrite: bool) -> Result<u64, RpcError> {
+        self.save_over(doc, overwrite, None)
+    }
+
+    /// [`Self::save`]; with `overwrite` only over the text with the hash `over`, empty for a file
+    /// that is gone (`SPEC-0317` v32 detail 39).
+    pub fn save_over(
+        &mut self,
+        doc: &str,
+        overwrite: bool,
+        over: Option<&str>,
+    ) -> Result<u64, RpcError> {
         let doc = &self.current(doc);
         if !self.docs.contains_key(doc) {
             return Err(RpcError::new(
@@ -1212,7 +1223,7 @@ impl ClientSession {
         let rev = self.docs.get(doc).ok_or_else(gone)?.server_rev;
         let saved = self.call(
             "doc.save",
-            json!({"doc": doc, "revision": rev, "overwrite": overwrite}),
+            json!({"doc": doc, "revision": rev, "overwrite": overwrite, "over": over}),
         );
         let doc = &self.current(doc);
         let d = self.docs.get_mut(doc).ok_or_else(gone)?;

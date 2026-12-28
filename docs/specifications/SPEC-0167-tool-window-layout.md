@@ -1,6 +1,6 @@
 # SPEC-0167: Tool window layout: stripes, show and hide, docking side
 
-- **Version:** 7 · **Date:** 2026-11-14 (v7: `ShowContent` lists the tabs of the focused tool window, behaviour 19, AK-9; sixth package of docs/research/KEYMAP_COVERAGE.md); 2026-11-13 (v6: behaviour 17 is the default layout of SPEC-0333; v5: Jump to Last Tool Window, Restore Default Layout and Close Active Tab, behaviours 16–18; docs/research/KEYMAP_COVERAGE.md; v4 2026-11-06; v2: bottom windows share the height; v3: activation
+- **Version:** 8 · **Date:** 2026-12-26 (v8: `HideActiveWindow` hides the tool window that has the focus, behaviour 20, AK-10); 2026-11-14 (v7: `ShowContent` lists the tabs of the focused tool window, behaviour 19, AK-9; sixth package of docs/research/KEYMAP_COVERAGE.md); 2026-11-13 (v6: behaviour 17 is the default layout of SPEC-0333; v5: Jump to Last Tool Window, Restore Default Layout and Close Active Tab, behaviours 16–18; docs/research/KEYMAP_COVERAGE.md; v4 2026-11-06; v2: bottom windows share the height; v3: activation
   focuses the window, Escape returns to the editor; v4: one window per placement at the bottom too,
   the reference's default sides, behaviours 13–15; SPEC-0061 v10)
 - **Sources:** GEN (IDEs dock tool windows on the left, right and bottom of the editor; a stripe at
@@ -37,7 +37,7 @@ layout survives a restart.
    "Move to Right" (without the current side) and "Hide" while the window is shown. Moving puts the
    window last on the new side and keeps it shown when it was. [GEN]
 6. **Hide all:** `HideAllWindows` hides every shown tool window; run again before another one is
-   shown, it brings back exactly the windows it hid. `HideActiveWindow` keeps its behaviour. [OSS, GEN]
+   shown, it brings back exactly the windows it hid. `HideActiveWindow`: behaviour 20. [OSS, GEN]
 7. **Tool window bars:** `ViewToolButtons` (View › Appearance › Tool Window Bars) hides both stripes;
    tool windows still open from the keyboard and the menu, and run again it shows the stripes. [OSS,
    GEN]
@@ -91,6 +91,12 @@ layout survives a restart.
     its key goes on to the next action. [OSS: id, title, keys and "only with more than one
     tab" from `ShowContentAction.java`, logic template; GEN for the list]
 
+20. **Hide the active window (v8):** `HideActiveWindow` (⇧Esc) hides the tool window that has the
+   keyboard focus, whichever it is and on whichever side, and gives the focus to the editor; the
+   other windows stay. The key comes before what the window itself does with Escape. With the focus
+   elsewhere (the editor) it hides one shown window per press, in a fixed order, as before. In the
+   Terminal the key follows SPEC-0062 behaviour 8: on macOS it is the shell's. [OSS, GEN]
+
 ## Acceptance criteria
 - **AK-1** Default sides, stripe groups, move to another side (order, current side excluded from the
   menu), one window per side, hide all and restore, saving and reading with unknown and missing
@@ -121,6 +127,10 @@ layout survives a restart.
   action is none (`sixth_package_keymap.rs::show_content_lists_the_tabs_of_the_terminal`). The
   Run tool window's list is not exercised by a test (it needs running programs). On screen:
   not checked.
+- **AK-10 (v8, behaviour 20)** In a window of the test harness (`habits.rs`): ⇧Esc hides each of
+  Commit, Project, Bookmarks, Run, Debug, Problems, Structure, Services and Git while it has the
+  focus, and the code has the keyboard; with Database and Run shown and the focus in Run only Run
+  goes; from the editor the key hides Database as before.
 
 ## Out of scope
 Dragging buttons between stripes, split sides (top and bottom half of a side, "Left Bottom", "Right

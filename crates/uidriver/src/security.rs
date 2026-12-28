@@ -95,6 +95,16 @@ pub fn effects_of_action(id: &str) -> Option<Vec<Effect>> {
         | "FindInPath"
         | "Terminal.Find"
         | "HideAllWindows"
+        // Where the focus is, and whether a line says so (SPEC-0275 v30, SPEC-0061 v26).
+        | "FerrisIDEA.NextArea"
+        | "FerrisIDEA.PreviousArea"
+        | "FerrisIDEA.FocusLine"
+        // What the status bar shows; the answer stays in Notifications (SPEC-0061 v27).
+        | "FerrisIDEA.SuccessNotes"
+        | "FerrisIDEA.ButtonNames"
+        | "FerrisIDEA.DismissAnswer"
+        // Only asks; the answers are the user's (SPEC-0026 v6 behaviour 8).
+        | "FerrisIDEA.FileConflict"
         | "CloseContent"
         | "NextTab"
         | "PreviousTab"
@@ -414,7 +424,9 @@ pub fn effects_of_action(id: &str) -> Option<Vec<Effect>> {
         // (SPEC-0094 v3 behaviour 10).
         "CloseProject" | "CloseAllProjects" | "CloseOtherProjects" => vec![Quit],
         // The trust question is the person's (SPEC-0278 v9 behaviour 7a).
-        "TrustProject" => vec![Trust],
+        // The button of the answer may be that question, so its key is the person's too
+        // (SPEC-0061 v27 behaviour 74).
+        "TrustProject" | "FerrisIDEA.PressAnswer" => vec![Trust],
         _ => Vec::new(),
     };
     if !explicit.is_empty() {

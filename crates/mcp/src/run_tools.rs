@@ -700,6 +700,7 @@ impl IdeServer {
             }));
         }
         self.require(ferris_idea_core::Grant::Run).await?;
+        self.require_trusted()?;
         if !allowed {
             return Err(McpError::invalid_params(
                 format!(

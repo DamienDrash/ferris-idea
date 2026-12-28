@@ -804,6 +804,13 @@ fn table_data_editor(
     quote: &str,
     peek: &dyn Fn() -> String,
 ) {
+    // The whole toolbar fits this window beside side bars without names; beside wider ones Commit
+    // is in its ⋮ menu (SPEC-0061 v28 behaviour 75).
+    cx.update(|_, cx| {
+        let mut s = ferris_idea_workbench::appearance::ide_settings(cx);
+        s.appearance.button_names = false;
+        cx.set_global(ferris_idea_workbench::appearance::CurrentIdeSettings(s));
+    });
     click_tree_row(bench, cx, "m56_hand");
     cx.simulate_keystrokes("f4");
     let view = |cx: &mut VisualTestContext| services(bench, cx);

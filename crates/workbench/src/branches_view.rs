@@ -805,7 +805,10 @@ impl Render for BranchesView {
                         .py_1()
                         .text_size(px(11.))
                         .text_color(c(p.ui_muted))
-                        .child(FOOTER),
+                        .child(ferris_idea_ui::keymap::local_keys(
+                            FOOTER,
+                            cfg!(target_os = "macos"),
+                        )),
                 )
             });
         let submenu = self.submenu.as_ref().map(|menu| {

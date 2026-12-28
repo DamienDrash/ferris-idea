@@ -1,6 +1,7 @@
 # SPEC-0317: Remote project — session and window
 
-- **Version:** 31 · **Date:** 2026-12-26 (v31: a save somebody waits for, as Save All on closing and quitting,
+- **Version:** 32 · **Date:** 2026-12-27 (v32: saving over a file that changed on the host asks, and the host
+  overwrites only the text the question was about; see "Details fixed in v32", AK-59); 2026-12-26 (v31: a save somebody waits for, as Save All on closing and quitting,
   saves what the editor shows or says that it did not, also while the session is busy; see "Details fixed in
   v31", AK-58); 2026-12-26 (v30: the offer of kept copies waits for the tabs and holds the
   keyboard, and text a person chose not to save is not offered again; see "Details fixed in v30", AK-56 and
@@ -1300,6 +1301,26 @@ connections on the host (M6.12 step 4, next spec; the protocol families exist in
 forwarding (step 5), MCP tools acting on remote documents through the project route (step 6),
 remote debugging (M6.13), hosts of another platform, Windows hosts, containers, WSL and paired
 `--pair` channels (M6.14), several windows on one session, remote control (M16).
+
+## Details fixed in v32 — saving over a file that changed on the host
+
+39. **The question of SPEC-0026 behaviours 7 to 9 holds here too;** detail 30's "save again to overwrite it" is
+    gone. The window reads the host's text for the question.
+    - The host looks and writes in one step: `doc.save` with `overwrite` takes `over`, the hash of the
+      text the question was about (empty: the file was gone), and is a `conflict` when the file holds
+      anything else by then. Without `over` it overwrites as before, for older windows. `fs.read` answers
+      with that `hash`. An older host does not know `over`: it overwrites also a text that came after the
+      question, and keeps it in its local history as before.
+    - *Load the Other Version* puts the host's text into the document as an edit and saves it, so that the
+      document counts as saved.
+    - A file that is gone has the answers *Write It Again* and *Cancel*. A file whose text is over 512 KiB or
+      not UTF-8 has *Overwrite* and *Cancel*.
+    - A text restored after a lost backend whose file differs asks in the same way, also when a tab
+      or a project closes with Save.
+
+- **AK-59 (v32)** Window (`crates/workbench/tests/it/save_asks.rs`): AK-7 to AK-10 of SPEC-0026 over a session,
+  and a file that is gone. Session (`crates/session/src/docs.rs`): a save over the text the question was
+  about writes, one over a later text is a conflict and writes nothing; an agent's saving edit is refused.
 
 ## Known deviations from the reference
 Not compared yet. Decided independently of the reference and kept unless the comparison shows a

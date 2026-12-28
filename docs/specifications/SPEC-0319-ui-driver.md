@@ -1,6 +1,8 @@
 # SPEC-0319: UI driver and semantic interface tree
 
-- **Version:** 15 · **Date:** 2026-12-25 (v15: a key in a dialog or popup has the effect of the
+- **Version:** 17 · **Date:** 2026-12-28 (v17: a macOS window's link to screen readers never changes the
+  class of a view, behaviour 45b, AK-29); 2026-12-27 (v16: `run` and `debug` count only in a trusted project,
+  behaviour 34); 2026-12-25 (v15: a key in a dialog or popup has the effect of the
   control it triggers, and each key of a call is judged when it goes — behaviours 56f to 56h, section
   "Keys in dialogs and popups (v15)", UISEC-23) · 2026-12-25 (v14: screen readers get the driver's tree; what only the
   person may answer is shown there without actions, a deviation from AK-13 — behaviour 45a,
@@ -231,7 +233,9 @@ Ferris IDEA can use it unless the user switches it on and grants the right.
     read its interface, click, type and press keys in it"), granted as SPEC-0053 describes (grant
     file in the user folder; a client of the window's HTTP server is asked in the window). Every
     call is checked once; a missing right answers `not_granted` naming `ui`. A client of one
-    project's route reaches only windows of that project. [SPEC-0053]
+    project's route reaches only windows of that project. **v16:** In a project that is not trusted
+    the rights `run` and `debug` count as missing, the window does not ask for them, and the refusal
+    is the one of safe mode (SPEC-0278 v11 behaviour 5d). [SPEC-0053]
 34a. **Dialogs that are the person's (2026-12-25):** the question before a command suggested by a
     plugin starts (SPEC-0276), the one before a connector plugin first connects (SPEC-0314), and the
     dialogs that change a database (copy a table, rename or change in the database) are modal and
@@ -310,6 +314,12 @@ Ferris IDEA can use it unless the user switches it on and grants the right.
 45a. **Held back (v14):** an element that is reserved (behaviour 35) or has the effect `trust` is in
     the tree of the system with role, name and state, but offers no action there. Section "Screen
     readers (v14)" gives the reason and says who can answer it how.
+45b. **The class of a view never changes (v17, macOS):** a window's content view answers for
+    accessibility itself, from when it is made until the window is gone; nothing gives a view
+    another class while it lives. macOS observes the views of the window in front, on a Mac with a
+    Touch Bar always, and finds its observers by the class of the view: with another class it does not
+    find them, and that ends the app when the window closes. [GEN: crash report of 2026-12-28 from a
+    MacBookPro15,1, public issue 57; STD: key-value observing]
 
 ## Acceptance criteria
 - **AK-1** *Locators:* given a fixture tree with two buttons "Commit" and "Commit and Push", when
@@ -856,6 +866,10 @@ person's in the window itself, not only in the driver's check before delivery. [
   delivers nothing, with and without a locator (unit `uidriver::tests::synthetic_keys_are_refused_on_trust`);
   in the AI Chat window, a Space delivered as synthesised on an armed Allow once does nothing
   under every keyboard setting (window test `ai_window::keyboard_approval_settings`).
+- **AK-29** v17 (macOS) *A watched window closes:* the content view of a window has the class
+  `GPUIContentView` from the start and still has it after the window closed, so an observer that came
+  meanwhile can be removed (`crates/app/tests/touch_bar.rs`; the window is not shown). By hand,
+  on a Mac with a Touch Bar: open a project from Welcome.
 
 ## Keys in dialogs and popups (v15)
 

@@ -11,7 +11,7 @@ use crate::cli_verbs;
 const SHELLS: &[&str] = &["bash", "zsh", "fish"];
 
 /// Options every verb takes (`SPEC-0366` behaviour 3).
-const COMMON: &[&str] = &["--project", "--json", "--input", "--help"];
+const COMMON: &[&str] = &["--project", "--json", "--linear", "--input", "--help"];
 
 /// A verb with its options.
 type VerbOptions = (String, Vec<String>);
@@ -163,7 +163,7 @@ pub(crate) fn run(rest: &[String], commands: &[&str]) -> ExitCode {
     match rest {
         [shell] => match script(shell, &table(commands)) {
             Some(text) => {
-                print!("{text}");
+                ferris_idea_core::terminal_text::print_text(&text);
                 ExitCode::SUCCESS
             }
             None => refuse(&format!("no completion for the shell `{shell}`")),
@@ -216,7 +216,7 @@ mod tests {
             assert!(text.contains("call ui git"), "{shell}: {text}");
             assert!(text.contains("status log"), "{shell}: {text}");
             assert!(
-                text.contains("--limit --all --no-all --project --json --input --help"),
+                text.contains("--limit --all --no-all --project --json --linear --input --help"),
                 "{shell}: {text}"
             );
             assert!(text.contains("git log"), "{shell}: {text}");

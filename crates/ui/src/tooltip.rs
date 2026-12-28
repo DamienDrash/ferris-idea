@@ -73,6 +73,8 @@ pub const MAIN_TOOLBAR: &[Control] = &[
     c("main-menu-button", "Main Menu").detail("Alt opens it too"),
     c("project-widget", "Recent Projects").detail("Click to open or switch projects"),
     c("branch-widget", "Git Branches").detail("Click for branches and Git actions"),
+    // SPEC-0061 v28 behaviour 76.
+    c("save-button", "Save All").action("SaveAll"),
     c("run-widget", "Run/Debug Configurations").action("ChooseRunConfiguration"),
     c("run-button", "Run").action("Run"),
     c("stop-button", "Stop").action("Stop"),

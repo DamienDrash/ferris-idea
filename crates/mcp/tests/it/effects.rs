@@ -5,7 +5,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ferris_idea_mcp::effects::{Check, TOOLS};
+use ferris_idea_core::Grant;
+use ferris_idea_mcp::effects::{Change, Check, TOOLS, ToolEffect, WITHOUT_TRUST};
 
 /// The sources that hold the tool handlers and the helpers they call: every file under `src/`
 /// with an `impl IdeServer` block, so a new tool module is read without being named here
@@ -274,6 +275,51 @@ async fn every_tool_with_a_changing_effect_checks_a_right() {
         problems.len(),
         problems.join("\n")
     );
+}
+
+/// Whether a tool of this row can start or steer a program.
+fn starts_programs(row: &ToolEffect) -> bool {
+    row.changes.contains(&Change::Processes)
+        || row
+            .checks
+            .iter()
+            .any(|c| matches!(c, Check::Right(Grant::Run | Grant::Debug)))
+}
+
+/// SPEC-0278 v11 AK-18: a tool that starts a program checks the project's trust or has its
+/// reason in `WITHOUT_TRUST`, and the list holds nothing else.
+#[test]
+fn every_tool_that_starts_a_program_needs_a_trusted_project() {
+    let mut reasons: BTreeMap<&str, &str> = BTreeMap::new();
+    let mut problems: Vec<String> = Vec::new();
+    for (tools, reason) in WITHOUT_TRUST {
+        assert!(reason.len() > 20, "a reason in words: {reason:?}");
+        for tool in *tools {
+            if reasons.insert(tool, reason).is_some() {
+                problems.push(format!("{tool}: twice in WITHOUT_TRUST"));
+            }
+        }
+    }
+    for row in TOOLS.iter().filter(|row| starts_programs(row)) {
+        match (
+            row.checks.contains(&Check::Trusted),
+            reasons.remove(row.tool),
+        ) {
+            (true, None) | (false, Some(_)) => {}
+            (true, Some(_)) => problems.push(format!(
+                "{}: checks the trust, so it needs no reason in WITHOUT_TRUST",
+                row.tool
+            )),
+            (false, None) => problems.push(format!(
+                "{}: starts or steers programs without a trusted project; call require_trusted() and add TRUSTED to its row, or give the reason in WITHOUT_TRUST (crates/mcp/src/effects.rs)",
+                row.tool
+            )),
+        }
+    }
+    for tool in reasons.keys() {
+        problems.push(format!("{tool}: in WITHOUT_TRUST, but starts no program"));
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
 /// The ratchet catches what it is there for: a writing tool without a right, a check that is

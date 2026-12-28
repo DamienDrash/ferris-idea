@@ -11,7 +11,7 @@ use crate::*;
 /// The rows of these tools in the effects table (`SPEC-0053` v8 behaviour 13).
 #[rustfmt::skip]
 pub(crate) const TOOL_EFFECTS: &[ToolEffect] = &[
-    tool("profile_attach", &[Change::Processes], Dry::DryRun(true), &[Reach::Process], &[RUN]),
+    tool("profile_attach", &[Change::Processes], Dry::DryRun(true), &[Reach::Process], &[RUN, TRUSTED]),
     tool("profile_last", &[], Dry::None, &[], &[]),
     tool("profile_processes", &[], Dry::None, &[Reach::Process], &[]),
     tool("profile_run", &[Change::Processes], Dry::DryRun(true), &[Reach::Process], &[RUN, TRUSTED]),
@@ -472,6 +472,7 @@ impl IdeServer {
             }));
         }
         self.require(ferris_idea_core::Grant::Run).await?;
+        self.require_trusted()?;
         let root = self.workspace.root().to_path_buf();
         let dir = root.join(ferris_idea_profiler::PROFILES_DIR);
         let run = tokio::task::spawn_blocking(move || {

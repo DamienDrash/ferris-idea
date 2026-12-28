@@ -1,4 +1,4 @@
-<!-- translation-of: README.md blob: 27849bb81d2ffb10eed24629e7b4093e7e603ec7 review: needed -->
+<!-- translation-of: README.md blob: 8dfd6522f0cf17a53654f534fc5abbda9b70d45a review: needed -->
 <!-- 本文件是 README.md 的简体中文译文。两者不一致时以英文版为准。上一行记录了翻译所依据的英文版本（git blob）。 -->
 <p align="center">
   <picture>
@@ -108,14 +108,14 @@ brew install --cask damiendrash/tap/ferris-idea
 
 <a id="whats-new"></a><a id="whats-new-in-15"></a>
 
-## 1.16 的新内容
+## 1.17 的新内容
 
-发布于 2026-12-26。**如果你使用更早的版本，请更新：** 它修补了安全漏洞。
+发布于 2026-12-28。**如果你使用更早的版本，请更新：** 它修补了安全漏洞。
 
-- Windows 11 的首个预览版，以及可下载的 Android 和 iPhone 应用。
-- 与访客共享你自己电脑上的项目，访客可以查看、编辑或运行。
-- 修改 MongoDB 和 Redis 的值，并在带补全的控制台中编写它们的命令。
-- 窗口中更多部分可以只用鼠标或只用键盘操作。
+- 你输入的内容不会在未经询问的情况下被覆盖：保存到已被其他程序修改的文件、切换分支、合并和重置都会先询问。
+- 侧边栏和工具栏显示按钮的名称，用一个按键即可从窗口的一个区域移到下一个。
+- 本地历史会列出文件夹中已删除的文件，并可将其恢复。
+- 用法、Git 日志、测试结果和数据库行在终端中清晰易读。
 
 通俗说明见[新功能](https://damiendrash.github.io/ferris-idea/whats-new/)（英文）。全部改动见 [CHANGELOG.md](CHANGELOG.md)（英文）。
 
@@ -203,7 +203,7 @@ delete files of the workspace); nobody was asked. Only the user can grant it: �
 > 智能体读取的内容（包括数据库中的行）会发送给其模型的提供商。
 > [所有已知限制](https://damiendrash.github.io/ferris-idea/explanation/security-and-privacy/#known-limits)（英文）
 
-Ferris IDEA 提供 507 个 MCP 工具。于 2026-12-26 用 v1.16.0 统计。数量不说明深度：
+Ferris IDEA 提供 507 个 MCP 工具。于 2026-12-28 用 v1.17.0 统计。数量不说明深度：
 [全部工具及其权限](https://damiendrash.github.io/ferris-idea/reference/mcp-tools/)（英文）。
 
 <a id="use-it-or-not-yet"></a>

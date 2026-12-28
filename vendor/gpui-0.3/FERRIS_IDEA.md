@@ -31,6 +31,9 @@ What differs from the published crates, and nothing else, each place marked with
 - Change 19: a character typed with AltGr is text, not a chord ([`0019-altgr-types.patch`](../gpui-patches/0019-altgr-types.patch))
 - Change 20: a window comes to the front without a press of Alt ([`0020-foreground-without-alt.patch`](../gpui-patches/0020-foreground-without-alt.patch))
 - Change 21: a window in front gets back the keyboard focus it lost ([`0021-missing-focus.patch`](../gpui-patches/0021-missing-focus.patch))
+- Change 22: the desktop portals on Linux speak zbus 6 ([`0022-portals-zbus6.patch`](../gpui-patches/0022-portals-zbus6.patch))
+- Change 23: the content view of a macOS window keeps its class ([`0023-content-view-class.patch`](../gpui-patches/0023-content-view-class.patch))
+- Change 24: a new window on Wayland fits the usable area of its screen ([`0024-first-size.patch`](../gpui-patches/0024-first-size.patch))
 
 `scripts/gpui-vendor.sh --verify` shows that the folders are the release plus these patches.
 Why the crates are vendored: `docs/architecture/GPUI_UPSTREAM_MIGRATION.md`, sections 3 and 4.

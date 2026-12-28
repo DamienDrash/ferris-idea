@@ -1,6 +1,6 @@
 # SPEC-0068: Branch popup
 
-- **Version:** 10 · **Date:** 2026-11-18 (v10: "Recent" lists the current branch too, first, as the reference does; window check 2026-11-18 gap BR1, F-074); 2026-11-13 (v9: New Branch and Rename as actions of their own, behaviours 32–33; docs/research/KEYMAP_COVERAGE.md; v8 2026-11-06: favourite branches with a star, favourites first, Space and Mark/Unmark as Favorite, kept per repository in Ferris IDEA's settings, behaviours 25–31; planned by the project owner, partly not observed yet; v7: the actions at the top show their shortcuts, behaviour 24; v6: Compare with, Show Diff with Working Tree and Push… in the submenu of a branch; window comparison after #392; v5: actions at the top, Checkout Tag or Revision, Recent, folders, tracking, tags, a submenu per branch, the offer to delete a merged branch; OBS-0022 L12, L20; v2: "New Branch…" entry, look, fallback identity; from hand test 8; v3: ahead/behind and stopped operations in the widget, Continue/Abort/Skip, merge into current, smart checkout; v4: the widget follows changes made outside without leaving the window; OBS-0022)
+- **Version:** 17 · **Date:** 2026-12-28 (v17: after a merge Keep is selected and the main branch is not offered for deletion, behaviour 22); 2026-12-27 (v16: merge, rebase, cherry-pick, revert, reset and Drop Commit of the branch here look at changes and at text that is not saved first; behaviour 38, AK-26); 2026-12-27 (v15: Checkout Tag or Revision, New Branch from another branch, and Checkout and Rebase look at changes the same way; behaviours 34, 35 and 37, AK-24, AK-25); 2026-12-27 (v14: the same in a project on another computer; behaviours 35 and 36, AK-23); 2026-12-26 (v13: text that is not saved counts as a local change of a checkout; behaviour 35, AK-22); 2026-12-26 (v12: a checkout from the popup and from the Git log goes one way and asks with Cancel selected; behaviour 34, AK-21); 2026-12-26 (v11: a refused checkout of a remote branch leaves no new local branch behind; behaviour 4, AK-20); 2026-11-18 (v10: "Recent" lists the current branch too, first, as the reference does; window check 2026-11-18 gap BR1, F-074); 2026-11-13 (v9: New Branch and Rename as actions of their own, behaviours 32–33; docs/research/KEYMAP_COVERAGE.md; v8 2026-11-06: favourite branches with a star, favourites first, Space and Mark/Unmark as Favorite, kept per repository in Ferris IDEA's settings, behaviours 25–31; planned by the project owner, partly not observed yet; v7: the actions at the top show their shortcuts, behaviour 24; v6: Compare with, Show Diff with Working Tree and Push… in the submenu of a branch; window comparison after #392; v5: actions at the top, Checkout Tag or Revision, Recent, folders, tracking, tags, a submenu per branch, the offer to delete a merged branch; OBS-0022 L12, L20; v2: "New Branch…" entry, look, fallback identity; from hand test 8; v3: ahead/behind and stopped operations in the widget, Continue/Abort/Skip, merge into current, smart checkout; v4: the widget follows changes made outside without leaving the window; OBS-0022)
 - **Sources:** GEN (the branch widget of the main toolbar opens a list of local and remote branches with a
   filter, "new branch" and checkout; F-074), SPEC-0033 (branches), SPEC-0034 (create branch), SPEC-0035
   (switch branch), SPEC-0061 (branch widget)
@@ -20,7 +20,8 @@ Switch and create branches from the toolbar, as with the reference's branch widg
    the rows (skipping headings) and wrap around. [GEN, STD (Git ref names)]
 4. **Checkout:** Enter or a click: a local branch is switched to; a remote-tracking branch `origin/x` is
    switched to the local branch `x`, created at `origin/x` when missing; "New Branch" creates the branch at
-   HEAD and switches to it. Local changes in the way refuse the switch with the paths (SPEC-0035). The
+   HEAD and switches to it. Local changes in the way refuse the switch with the paths (SPEC-0035),
+   v11: before `x` is created, so a refusal leaves no new branch. The
    result appears in the status bar, the toolbar shows the new branch, and open editors pick up changed
    files through the disk check (SPEC-0058 behaviour 11). Choosing the current branch just closes. [GEN]
 5. **Close:** Escape closes the popup and returns to the editor. [GEN]
@@ -53,6 +54,52 @@ Switch and create branches from the toolbar, as with the reference's branch widg
     names the three keys: "↩ Checkout · ⌥↩ Rebase onto · ⌘↩ Merge into current". [GEN, OBS-0009]
 13. **v3 – Local changes in the way:** a checkout or merge refused because of local changes asks for a
     smart checkout or smart merge (SPEC-0231). [OBS-0009]
+34. **v12 – One way to switch:** a checkout from the popup and one from the Git log (branches pane and
+    commit menu) are the same. A file with local changes that the branch has another version of is a
+    **clash**: HEAD, the files on disk and the branches stay as they are, and the question of SPEC-0231
+    v3 behaviour 1 names the files and the branch. Safe mode refuses as before. [GEN, rule 12]
+    v15: Checkout Tag or Revision (also a tag's row and the commit menu's Checkout) and New Branch from
+    another branch go this way too. With a clash no branch is created; the question names the tag,
+    revision or branch the other version comes from, a commit by its short id.
+35. **v13 – Text that is not saved is a change too:** in any window of Ferris IDEA or held by an agent, for
+    the files of this repository, also what was typed while the project's session is busy.
+    - In a file the branch has another version of it is a clash of behaviour 34; the text stays as it is.
+    - Otherwise the switch happens, the text stays in its editor, unsaved, and the status bar names the
+      files: "Checked out <branch>; unsaved text came along: <files>" (at most three, then "+n more").
+    - v15: this holds for every way of behaviour 34. Checkout and Rebase: behaviour 37.
+    [GEN, rule 12]
+36. **v14 – Project on another computer:** the switch, its question and its answers are those of behaviours 34
+    and 35. The host decides (SPEC-0318 v14 behaviour 50): it counts what this window has not saved, what
+    any other session has not saved there, and the changes on its disk, all at the moment of the switch.
+    A file of the repository outside the project is named `…/<file>`. When the host cannot be asked,
+    nothing is switched and the reason is said. [GEN, SPEC-0317, rule 12]
+37. **v15 – Checkout and Rebase starts only without changes:** a rebase writes the files several times and
+    may stop on the way, so text that is not saved never stays beside one.
+    - In the way are: every changed file Git tracks, every file with text that is not saved, whatever the
+      branches have of it, and an untracked file that either branch has. `rebase.autoStash` does not
+      change that. Any other untracked file stays where it is.
+    - With one of them nothing changes and the question of SPEC-0231 v6 behaviour 1 comes, Cancel
+      selected. Without one the rebase runs, as in behaviour 20.
+    - Text typed while the rebase runs is kept, unsaved: in a local project the editor says that the
+      file changed on disk; the host holds edits back until the rebase ended or stopped.
+    [STD (`git rebase` refuses with changes of tracked files), GEN, rule 12]
+38. **v16 – Actions on the branch here:** Merge into current, Rebase onto, and the Git log's Cherry-Pick, Revert,
+    Reset and Drop Commit leave the branch checked out and write its files all the same. Before v16 they ran beside text
+    that is not saved: the editor kept the old text, and the next save wrote it over the result of the action.
+    Text that is not saved counts as in behaviour 35, and with something in the way nothing changes and the
+    question of SPEC-0231 v7 behaviour 1 comes, Cancel selected. In the way are:
+    - **Merge, Cherry-Pick, Revert, Reset (keep):** files with changes, saved or not, that the result has
+      another version of, or that the action would stop on with a conflict.
+    - **Rebase onto:** what behaviour 37 names; with a detached HEAD too.
+    - **Drop Commit:** any text that is not saved, because it is a rebase. Saved changes do not ask: Git puts
+      them aside itself (SPEC-0145).
+    - **Reset (hard):** text that is not saved, in a file the reset writes: one the commit has another version
+      of, or one with saved changes. Saved changes of tracked files alone do not ask: the reset keeps them in a
+      stash (SPEC-0086 v7 behaviour 13). An untracked file the commit has asks: no stash keeps it, and Git
+      would replace it.
+    - **Reset (soft, mixed), Undo Commit:** nothing, because they write no file.
+    Text of any other file stays in its editor, unsaved. Text typed while the action runs: behaviour 37.
+    [GEN, rule 12]
 
 14. **v4 – Changes from outside:** the branch widget reads branch, ahead/behind and a waiting operation
     in the background every 2 seconds (with the file status of SPEC-0059 behaviour 7), so a checkout,
@@ -95,7 +142,7 @@ Switch and create branches from the toolbar, as with the reference's branch widg
     rebases, and tells whether a branch is merged; write actions default to a dry run and need the
     `vcs-write` right. [ADR-0008]
 22. **v5 – Delete after merge:** after a merge of a local branch from the popup (⌘↩ or the submenu,
-    also a smart merge) a popup offers "Delete branch '<b>'" or "Keep '<b>'"; a merge that waits on
+    also a smart merge) a popup offers "Keep '<b>'", which is selected (v17), or "Delete branch '<b>'"; `main` and `master` are never offered (v17); a merge that waits on
     conflicts offers it once the merge commit exists (the branch is in HEAD's history and no operation
     waits), an aborted merge never. Deleting uses the same safe delete as behaviour 20. [OBS-0009
     item 5, OBS-0022 L20]
@@ -207,6 +254,22 @@ Switch and create branches from the toolbar, as with the reference's branch widg
   star, hover, order with folders and while filtering, Space, the defaults `main`/`master` and the
   remote ones, the submenu entry.
 - **AK-19 (v9)** The popup started by the two actions takes a name for a new branch and for the rename of a given local branch, and refuses to rename what is not a local branch (unit test `branches_view::tests::naming_started_by_the_actions`); the keys act only in the popup (`keymap_actions::tests::scoped_actions_run_first_and_only_in_their_focus`). In the window (open): ⌥⌘N, a name and Enter create and check out the branch.
+- **AK-20 (v11)** With a local change in the way, `origin/x` without a local `x` is refused like a local branch, and `x` does not exist afterwards.
+- **AK-21 (v12)** In windows of the test harness, from the popup and the Git log: with a clash HEAD and disk
+  stay, the question names file and branch, and Return, Escape and a click on Cancel change nothing.
+- **AK-22 (v13)** The same with text that is not saved, also in a busy session: HEAD, disk and text stay.
+  Unsaved text of another file comes along, still unsaved, and is named.
+- **AK-23 (v14)** AK-21 and AK-22 in the window of a project on another computer, by mouse and by keys:
+  HEAD, the host's disk and the text on both sides stay.
+- **AK-24 (v15)** AK-21 to AK-23 for Checkout Tag or Revision and New Branch from another branch, in a local
+  window and in one of a project on another computer; the new branch begins at the chosen branch.
+- **AK-25 (v15)** Checkout and Rebase asks for a clash and for unsaved text of any file, and nothing changes;
+  after "Put my changes aside …" the branch stands on the other one and the changes are back; when the
+  rebase stops, they come back once it is finished. Without changes it runs without a question.
+- **AK-26 (v16)** For each action of behaviour 38 with text that is not saved in a file it would write: HEAD, disk
+  and text stay and the program asks with Cancel selected; after "Put my changes aside …" the action is done
+  and the text is there too, on the disk and in the editor. Beside text of another file the action runs and the
+  text stays unsaved; a rebase and Drop Commit ask. A soft and a mixed reset run and change neither disk nor text.
 
 ## Out of scope
 Upstream tracking configuration for branches created from remote branches, worktrees,

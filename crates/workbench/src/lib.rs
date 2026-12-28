@@ -14,6 +14,7 @@ pub mod breakpoint_dialog;
 pub mod breakpoint_popup;
 pub mod build_sync_model;
 pub mod build_tools_model;
+pub mod button_names;
 pub mod caret_gesture;
 pub mod change_bar_model;
 pub mod change_sets_model;
@@ -71,6 +72,7 @@ pub mod intentions_model;
 pub mod key_diagnostics;
 pub mod keymap_actions;
 pub mod keymaps;
+mod keyring_press;
 pub mod language;
 pub mod layout;
 pub mod line_authors_model;
@@ -323,7 +325,7 @@ pub use goto_view::{GotoEvent, GotoView};
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub use hierarchy_view::{HierarchyEvent, HierarchyMode, HierarchyView};
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
-pub use history_view::{HistoryEvent, HistoryView};
+pub use history_view::{DeletedEvent, DeletedView, HistoryEvent, HistoryView};
 pub use import_preview::{ImportPreview, ImportPreviewEvent};
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub use intentions_view::{IntentionsEvent, IntentionsView};
@@ -370,7 +372,7 @@ pub use vcs_ops_view::{PushEvent, PushView, UpdateEvent, UpdateView, VcsOpsEvent
 pub use welcome_view::WelcomeView;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub use workbench_view::{
-    EditorSelectionState, HiddenBottom, HostKeySource, JoinOpen, JoinOpener, MenuPlace,
+    Area, EditorSelectionState, HiddenBottom, HostKeySource, JoinOpen, JoinOpener, MenuPlace,
     PluginPanel, RemoteStateDir, WorkbenchView, link_label, open_live_window,
     open_local_in_process, queue_opened, take_opened,
 };

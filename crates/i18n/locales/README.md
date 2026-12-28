@@ -18,9 +18,11 @@ key names, file names or code.
 
 ## Add a language
 
-1. Copy `meta.ftl` of English into `locales/<tag>/meta.ftl` and set `language-name` to the
-   language's name in its own words.
-2. Translate the areas you want; anything left out is shown in English.
+1. Run `scripts/new-locale.sh <tag> --label "<its name in itself>"`, for example
+   `scripts/new-locale.sh pt-BR --label "Português (Brasil)"`. It creates the folder with
+   `meta.ftl` and every English message as a comment, and the files for the documentation
+   ([Translations](../../../docs/TRANSLATIONS.md)).
+2. Translate the messages you want; anything left out is shown in English.
 3. A translation drafted by a machine or by someone who is not a native speaker keeps the line
    `### needs native review` at the top of its files until a native speaker has read it.
 

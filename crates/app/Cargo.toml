@@ -57,6 +57,16 @@ nix = { version = "0.32", default-features = false, features = ["process"] }
 name = "functional"
 path = "../../tests/functional/main.rs"
 
+# The system's font and renderer exist on the main thread only, where the test harness runs nothing.
+[[test]]
+name = "button_names"
+harness = false
+
+# Windows of the real platform, never shown: on the main thread only.
+[[test]]
+name = "touch_bar"
+harness = false
+
 # UI toolkit (ADR-0003). macOS: shaders compiled at run time (no Metal toolchain needed);
 # Linux: X11 and Wayland backends.
 [target.'cfg(target_os = "macos")'.dependencies]

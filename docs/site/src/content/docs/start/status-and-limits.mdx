@@ -1,14 +1,13 @@
 ---
 title: Status and known limits
 seoTitle: Status and known limits of Ferris IDEA
-description: What works in Ferris IDEA v1.16.0, what is experimental or missing on macOS, Linux, Windows and phones, and what was never tested or reviewed.
+description: What works in Ferris IDEA v1.17.0, what is experimental or missing on macOS, Linux, Windows and phones, and what was never tested or reviewed.
 sidebar:
   order: 9
 ---
 import Status from '../../../components/Status.astro';
 
-This page lists what you can rely on in **v1.16.0** (26 December 2026) and what you cannot. It was
-checked on 27 December 2026.
+This page lists what you can rely on in **v1.17.0** (28 December 2026) and what you cannot.
 
 :::caution[The four things to know first]
 - "Stable" is a claim about **two workflows only**: a project in a priority language (Python,
@@ -54,6 +53,10 @@ get each download: [Install](/start/install/).
 - Tests without a window run on Linux. The window's self-test passed once, in a virtual machine on a
   virtual X display. A real X11 or Wayland desktop is not verified.
 - The packages need glibc 2.39 or later: Debian 13, Ubuntu 24.04 or newer.
+- AI agents in the window start in a sandbox that needs user namespaces. Ubuntu allows them after
+  [one step](/guides/ai/agents/#on-linux); with the AppImage it is not possible there.
+- The sandbox for agents that need the network was tested with a made-up agent, not with a real one from an
+  installed package.
 
 ### Windows preview
 
@@ -93,8 +96,8 @@ is shown until the window appears.
   with typing, saving and a SQLite query (16 December), and pairing by camera over Wi-Fi and work on a
   paired project (22 and 23 December).
 - The files of a release have not been installed on a real device.
-- Neither app is in a store. An iPhone installs the file only after you sign it with your own Apple
-  account.
+- Neither app is in a store. The iPhone app is in a [public beta](/start/install/#iphone); the file of a
+  release installs only after you sign it with your own Apple account.
 - The iPhone app is not offered in France; [Install](/start/install/#iphone) says why.
 
 ## Features

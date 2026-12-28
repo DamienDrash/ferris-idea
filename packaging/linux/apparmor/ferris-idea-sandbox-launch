@@ -1,0 +1,13 @@
+# Lets the launcher of Ferris IDEA's agent sandbox, and no other program, create user namespaces
+# where AppArmor refuses them to unprivileged programs (Ubuntu since 23.10). It changes no setting of
+# the system. The launcher uses the namespaces to confine the agent it starts, and its own filter
+# refuses the agent new ones (SPEC-0347 behaviour 15).
+#
+# The ABI 3.0 knows no user namespaces, so nothing refuses them to this program, and no rule names
+# them. AppArmor 3 (Debian 12) cannot read the rule `userns` or the ABI 4.0, and one profile it cannot
+# read makes its whole service fail.
+abi <abi/3.0>,
+include <tunables/global>
+
+profile ferris-idea-sandbox-launch /usr/bin/ferris-idea-sandbox-launch flags=(unconfined) {
+}

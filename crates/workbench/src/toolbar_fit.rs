@@ -25,6 +25,11 @@ pub fn text_width(label: &str) -> f32 {
 /// the ⋮ button fit; groups that never give way stay even when they do not fit. A width of zero
 /// or less (not measured yet) keeps every group.
 pub fn fit<K: Copy>(groups: &[Group<K>], available: f32) -> (Vec<K>, Vec<K>) {
+    fit_with(groups, available, MORE_WIDTH)
+}
+
+/// [`fit`] where what gives way needs `more` pixels of its own instead of the ⋮ button's.
+pub fn fit_with<K: Copy>(groups: &[Group<K>], available: f32, more: f32) -> (Vec<K>, Vec<K>) {
     let total: f32 = groups.iter().map(|g| g.width).sum();
     if available <= 0.0 || total <= available {
         return (groups.iter().map(|g| g.key).collect(), Vec::new());
@@ -40,7 +45,7 @@ pub fn fit<K: Copy>(groups: &[Group<K>], available: f32) -> (Vec<K>, Vec<K>) {
             .then(b.cmp(&a))
     });
     let mut hidden = vec![false; groups.len()];
-    let mut width = total + MORE_WIDTH;
+    let mut width = total + more;
     for i in order {
         if width <= available {
             break;
@@ -49,15 +54,15 @@ pub fn fit<K: Copy>(groups: &[Group<K>], available: f32) -> (Vec<K>, Vec<K>) {
         width -= groups[i].width;
     }
     let mut shown = Vec::new();
-    let mut more = Vec::new();
+    let mut gone = Vec::new();
     for (g, h) in groups.iter().zip(hidden) {
         if h {
-            more.push(g.key);
+            gone.push(g.key);
         } else {
             shown.push(g.key);
         }
     }
-    (shown, more)
+    (shown, gone)
 }
 
 #[cfg(test)]

@@ -2,6 +2,8 @@ mod client;
 mod clipboard;
 mod cursor;
 mod display;
+// Ferris IDEA change 24.
+mod first_size;
 mod popup;
 mod serial;
 mod window;

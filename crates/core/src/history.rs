@@ -1,8 +1,9 @@
-//! Local history of workspace files (`SPEC-0044` v2: bounded log, stable revision ids).
+//! Local history of workspace files (`SPEC-0044` v4: bounded log, stable revision ids) and its
+//! deleted files (`SPEC-0085` v3).
 
 use std::collections::{BTreeMap, HashSet};
 use std::io::{BufRead, Read, Seek, SeekFrom};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -25,6 +26,9 @@ pub const MAX_REVISIONS_PER_FILE: usize = 1000;
 /// Entries of one file (or workspace labels) that trigger a compaction (behaviour 8).
 pub const COMPACT_AT: usize = MAX_REVISIONS_PER_FILE + MAX_REVISIONS_PER_FILE / 4;
 
+/// Most deleted files [`LocalHistory::deleted_below`] lists (`SPEC-0085` behaviour 15).
+pub const MAX_DELETED_LISTED: usize = 500;
+
 /// What went wrong with the local history.
 #[derive(Debug, thiserror::Error)]
 pub enum HistoryError {
@@ -39,6 +43,15 @@ pub enum HistoryError {
         /// The revision id asked for.
         revision: usize,
     },
+    /// The history keeps no deleted file of that name.
+    #[error("no deleted file {0} in the local history")]
+    NotDeleted(String),
+    /// A restore never writes over what is there.
+    #[error("{0} already exists")]
+    Exists(String),
+    /// The place is not one a deleted file is put back to (`SPEC-0085` behaviour 17).
+    #[error("{0} is not restored: {1}")]
+    Refused(String, &'static str),
 }
 
 fn io<E: std::fmt::Display>(e: E) -> HistoryError {
@@ -96,6 +109,45 @@ pub struct Revision {
     pub deleted: bool,
     /// Whether this is a workspace-wide label.
     pub workspace_label: bool,
+}
+
+/// A deleted file that can be restored.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DeletedFile {
+    /// Workspace-relative path, with `/`.
+    pub path: String,
+    /// When it was deleted, in milliseconds since the epoch; for a deletion that was not noted,
+    /// the time of its last revision.
+    pub time: u64,
+    /// The revision that holds what comes back.
+    pub revision: usize,
+    /// Its size in bytes.
+    pub size: u64,
+}
+
+/// The answer of [`LocalHistory::deleted_below`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DeletedFiles {
+    /// Newest deletion first.
+    pub files: Vec<DeletedFile>,
+    /// Whether there are more than [`MAX_DELETED_LISTED`].
+    pub more: bool,
+}
+
+/// Why `path` is no place to put a deleted file back to, if it is none.
+fn unfit(path: &str) -> Option<&'static str> {
+    let parts = Path::new(path).components();
+    if path.is_empty() || !parts.clone().all(|c| matches!(c, Component::Normal(_))) {
+        return Some("not a plain path inside the project");
+    }
+    // Any case: some disks do not tell them apart.
+    let own = |c: Component| {
+        let name = c.as_os_str();
+        name.eq_ignore_ascii_case(".git") || name.eq_ignore_ascii_case(".ferris-idea")
+    };
+    { parts }
+        .any(own)
+        .then_some("it lies in .git or .ferris-idea")
 }
 
 /// The local history of one workspace.
@@ -447,22 +499,24 @@ impl LocalHistory {
         revision: usize,
         time: u64,
     ) -> Result<(), HistoryError> {
+        // Before anything is read or recorded through it.
+        self.guard(path)?;
         let content = self.content(path, revision)?;
         // Keep what is there now, so the restore can be undone.
         self.record_at(path, time)?;
-        let file = self.root.join(path);
         match content {
-            Some(bytes) => {
-                if let Some(parent) = file.parent() {
-                    std::fs::create_dir_all(parent).map_err(io)?;
+            Some(bytes) => self
+                .beneath_root(path, true)
+                .and_then(|file| file.replace(&bytes))
+                .map_err(io)?,
+            // Only a file: `remove` would take a folder with everything in it.
+            None => match self.beneath_root(path, false) {
+                Ok(file) if file.stat().is_ok_and(|m| m.kind != "dir") => {
+                    file.remove().map_err(io)?;
                 }
-                std::fs::write(&file, bytes).map_err(io)?;
-            }
-            None => {
-                if file.exists() {
-                    std::fs::remove_file(&file).map_err(io)?;
-                }
-            }
+                Ok(file) if file.exists() => return Err(io("a folder has that name")),
+                _ => {}
+            },
         }
         self.record_kind(path, time, RevisionKind::Restore)?;
         Ok(())
@@ -471,6 +525,111 @@ impl LocalHistory {
     /// Restores `path` to `revision` now.
     pub fn restore(&mut self, path: &str, revision: usize) -> Result<(), HistoryError> {
         self.restore_at(path, revision, now_ms())
+    }
+
+    /// Per file, the index of its latest contents or deletion, and of its latest contents.
+    fn states(&self) -> BTreeMap<&str, (usize, Option<usize>)> {
+        let mut states: BTreeMap<&str, (usize, Option<usize>)> = BTreeMap::new();
+        for (i, e) in self.entries.iter().enumerate() {
+            if let (Some(p), true) = (e.path.as_deref(), e.kind != RevisionKind::Label) {
+                let state = states.entry(p).or_insert((i, None));
+                state.0 = i;
+                if e.hash.is_some() {
+                    state.1 = Some(i);
+                }
+            }
+        }
+        states
+    }
+
+    /// The deleted files below `folder` (workspace-relative; empty for the whole project), which
+    /// need not exist any more (`SPEC-0085` behaviour 15).
+    pub fn deleted_below(&self, folder: &str) -> DeletedFiles {
+        let folder = folder.trim_end_matches('/');
+        let mut found: Vec<(u64, usize, &str, &Entry)> = self
+            .states()
+            .into_iter()
+            .filter(|(path, _)| {
+                folder.is_empty()
+                    || path
+                        .strip_prefix(folder)
+                        .is_some_and(|rest| rest.starts_with('/'))
+            })
+            .filter_map(|(path, (last, kept))| {
+                Some((self.entries[last].time, last, path, &self.entries[kept?]))
+            })
+            .collect();
+        found.sort_unstable_by_key(|f| std::cmp::Reverse((f.0, f.1)));
+        // The disk is asked last and only until the list is full.
+        let mut files: Vec<DeletedFile> = found
+            .into_iter()
+            .filter(|(_, _, path, _)| {
+                unfit(path).is_none()
+                    && std::fs::symlink_metadata(self.root.join(path))
+                        .is_err_and(|e| beneath::is_gone(&e))
+            })
+            .take(MAX_DELETED_LISTED + 1)
+            .map(|(time, _, path, kept)| DeletedFile {
+                path: path.to_owned(),
+                time,
+                revision: kept.id.unwrap_or_default(),
+                size: kept.size,
+            })
+            .collect();
+        let more = files.len() > MAX_DELETED_LISTED;
+        files.truncate(MAX_DELETED_LISTED);
+        DeletedFiles { files, more }
+    }
+
+    /// Refuses a place nothing is restored to (`SPEC-0085` behaviour 17).
+    fn guard(&self, path: &str) -> Result<(), HistoryError> {
+        let refused = |why| HistoryError::Refused(path.to_owned(), why);
+        if let Some(why) = unfit(path) {
+            return Err(refused(why));
+        }
+        let mut on_the_way = self.root.clone();
+        for part in Path::new(path) {
+            on_the_way.push(part);
+            if std::fs::symlink_metadata(&on_the_way).is_ok_and(|m| m.is_symlink()) {
+                return Err(refused("a link is on the way"));
+            }
+        }
+        Ok(())
+    }
+
+    /// `path` beneath the project folder, following no link, whatever changed since the look of
+    /// [`LocalHistory::guard`].
+    fn beneath_root(&self, path: &str, make: bool) -> std::io::Result<beneath::Entry> {
+        let root = std::fs::canonicalize(&self.root)?;
+        beneath::Entry::inside(&root, Path::new(path), make)
+    }
+
+    /// Puts the deleted file `path` back as it last was (`SPEC-0085` behaviours 16 and 17).
+    pub fn restore_deleted(&mut self, path: &str) -> Result<(), HistoryError> {
+        self.guard(path)?;
+        self.refresh()?;
+        let revision = self
+            .states()
+            .get(path)
+            .and_then(|(_, kept)| self.entries[(*kept)?].id)
+            .ok_or_else(|| HistoryError::NotDeleted(path.to_owned()))?;
+        if std::fs::symlink_metadata(self.root.join(path)).is_ok() {
+            return Err(HistoryError::Exists(path.to_owned()));
+        }
+        let bytes = self.content(path, revision)?.unwrap_or_default();
+        let time = now_ms();
+        self.record_at(path, time)?;
+        let file = self.beneath_root(path, true).map_err(io)?;
+        if let Err(e) = file.create(&bytes) {
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                return Err(HistoryError::Exists(path.to_owned()));
+            }
+            // Half a file would stand in the way of the next try.
+            let _ = file.remove();
+            return Err(io(e));
+        }
+        self.record_kind(path, time, RevisionKind::Restore)?;
+        Ok(())
     }
 
     /// Drops revisions older than `retention` before `now` (keeping each file's latest), all but
@@ -482,13 +641,14 @@ impl LocalHistory {
 
     fn compact(&mut self, retention: Duration, now: u64) -> Result<usize, HistoryError> {
         let cutoff = now.saturating_sub(retention.as_millis() as u64);
-        let mut latest: BTreeMap<&str, usize> = BTreeMap::new();
-        for (i, e) in self.entries.iter().enumerate() {
-            if let (Some(p), true) = (e.path.as_deref(), e.kind != RevisionKind::Label) {
-                latest.insert(p, i);
+        // Each file's latest; of a file deleted lately also what it held (behaviour 6).
+        let mut keep = HashSet::new();
+        for (last, kept) in self.states().into_values() {
+            keep.insert(last);
+            if self.entries[last].time >= cutoff {
+                keep.extend(kept);
             }
         }
-        let keep: HashSet<usize> = latest.into_values().collect();
         // Newest first: how many entries of the same file (or workspace labels) came later.
         let mut seen: BTreeMap<Option<&str>, usize> = BTreeMap::new();
         let mut within = vec![false; self.entries.len()];

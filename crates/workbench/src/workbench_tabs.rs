@@ -16,6 +16,7 @@ use gpui::{Context, Entity, MouseButton, Window, div, prelude::*, px};
 use super::{EditorEvent, EditorView, Split, WorkbenchView, c, icon, island, problem_mark};
 use crate::editor_layout::{GroupId, Layout, MAIN, Node, SavedEditors, SavedGroup, SplitPath};
 use crate::palette::Palette;
+use crate::status_note_model::StatusAnswer;
 use crate::tabs::{CloseScope, ClosedTab, TabOptions, Tabs};
 use crate::tips::{Tipped, declared};
 use crate::{TabListEvent, TabListRow, TabListView};
@@ -385,15 +386,22 @@ impl WorkbenchView {
                         this.mirror(&path, Some(editor), edits, cx)
                     }
                     EditorEvent::Saved if editor.read(cx).is_remote_document() => {
+                        this.document_saved();
                         this.mirror(&path, Some(editor), &[], cx);
-                        this.remote_save(&path, cx);
+                        this.remote_save(&path, window, cx);
+                    }
+                    EditorEvent::SaveRefused => {
+                        this.document_saved();
+                        this.mirror(&path, Some(editor), &[], cx);
+                        this.ask_about_changes(vec![path.clone()], window, cx);
                     }
                     EditorEvent::Saved => {
+                        this.document_saved();
                         this.mirror(&path, Some(editor), &[], cx);
                         this.upload_remote(&path, cx);
                         this.editorconfig_saved(&path, cx);
                     }
-                    EditorEvent::SaveAll => this.save_all_action(Some(editor.clone()), cx),
+                    EditorEvent::SaveAll => this.save_all_action(Some(editor.clone()), window, cx),
                     EditorEvent::RunMarker(line) => this.run_marker_menu(&path, *line, window, cx),
                     EditorEvent::DeclarationMark(line) => {
                         this.declaration_mark(&path, *line, window, cx)
@@ -453,7 +461,7 @@ impl WorkbenchView {
     }
 
     /// Any view of `path`: the main group's first.
-    fn any_view(&self, path: &Path) -> Option<Entity<EditorView>> {
+    pub(super) fn any_view(&self, path: &Path) -> Option<Entity<EditorView>> {
         self.editors
             .get(path)
             .cloned()
@@ -657,7 +665,13 @@ impl WorkbenchView {
         }
         let buffer = source.read(cx).state.buffer.clone();
         for to in targets {
-            to.update(cx, |e, cx| e.adopt(&buffer, edits, cx));
+            to.update(cx, |e, cx| {
+                e.adopt(&buffer, edits, cx);
+                if edits.is_empty() {
+                    // Else the other view takes this one's save for another program's.
+                    e.follow_disk(source.read(cx));
+                }
+            });
         }
         cx.notify();
     }
@@ -1070,13 +1084,10 @@ impl WorkbenchView {
                         ask.iter().filter(|p| !left.contains(p)).cloned().collect();
                     this.close_in_group(gid, &saved, window, cx);
                     if !left.is_empty() {
-                        this.status = Some(format!(
-                            "Could not save {}; left open",
-                            left.iter()
-                                .map(|p| file_name(p))
-                                .collect::<Vec<_>>()
-                                .join(", ")
-                        ));
+                        let left: Vec<_> = left.iter().map(|p| file_name(p)).collect();
+                        let said = format!("Could not save {}; left open", left.join(", "));
+                        let said = StatusAnswer::failure(said);
+                        this.set_answer(this.with_decide(said, cx), cx);
                     }
                 }
                 Some(1) => {
@@ -1101,7 +1112,12 @@ impl WorkbenchView {
 
     /// Saves the document of `path`; whether it has no unsaved changes afterwards.
     /// A busy backend is tried again until `until`.
-    fn save_doc(&mut self, path: &Path, until: std::time::Instant, cx: &mut Context<Self>) -> bool {
+    pub(super) fn save_doc(
+        &mut self,
+        path: &Path,
+        until: std::time::Instant,
+        cx: &mut Context<Self>,
+    ) -> bool {
         // The backend of a `local://` or remote project saves in the background; the tab closes only
         // once the text is on the disk, and not while a busy session has not taken what was typed.
         if let Some(saved) = self.remote_save_now(path, until, cx) {
@@ -1112,7 +1128,7 @@ impl WorkbenchView {
         };
         view.update(cx, |e, cx| {
             if e.is_modified() {
-                e.run_action("SaveDocument", cx);
+                e.save_quietly(cx);
             }
         });
         self.mirror(path, Some(&view), &[], cx);
@@ -1128,10 +1144,10 @@ impl WorkbenchView {
     pub(super) fn save_all_action(
         &mut self,
         front: Option<Entity<EditorView>>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Taken before the others are saved, so a file is never written twice in one Save All:
-        // the second save of a file changed on disk would overwrite it.
+        // Taken before the others are saved, so a file is never written twice in one Save All.
         let front = front.filter(|e| !e.read(cx).is_modified());
         if self.remote_project.is_some() {
             let views = crate::split_model::views_to_save(
@@ -1150,6 +1166,7 @@ impl WorkbenchView {
             }
         } else {
             self.save_all_editors(cx);
+            self.decide_file_conflict(window, cx);
         }
         if let Some(front) = front {
             front.update(cx, |e, cx| e.run_action("SaveDocument", cx));
@@ -1413,7 +1430,8 @@ impl WorkbenchView {
     }
 
     /// The digit of `action`'s shortcut in the keymap in use, when it has a shortcut of one
-    /// keystroke whose key is a digit (the Switcher's characters, `SPEC-0059` v9.4 behaviour 27b).
+    /// keystroke whose key is a digit with one modifier (the Switcher's characters, `SPEC-0059`
+    /// v9.14 behaviour 27b): the 1 of ⌥⌘1 would be a second one beside ⌘1.
     fn shortcut_digit(action: &str) -> Option<char> {
         crate::keymaps::current()
             .shortcuts(action)
@@ -1422,7 +1440,7 @@ impl WorkbenchView {
                 ferris_idea_ui::keymap::Shortcut::Keyboard {
                     first,
                     second: None,
-                } => {
+                } if first.modifiers.len() == 1 => {
                     let mut key = first.key.chars();
                     match (key.next(), key.next()) {
                         (Some(d), None) if d.is_ascii_digit() => Some(d),
@@ -1516,7 +1534,8 @@ impl WorkbenchView {
             });
             targets.push(Some(ListTarget::File(p.clone())));
         }
-        let titles: Vec<&str> = ToolWindow::ALL.iter().map(|w| w.title()).collect();
+        let titles = ToolWindow::ALL.map(crate::button_names::window_name);
+        let titles: Vec<&str> = titles.iter().map(String::as_str).collect();
         let digits: Vec<Option<char>> = ToolWindow::ALL
             .iter()
             .map(|w| Self::shortcut_digit(w.action()))
@@ -1524,7 +1543,7 @@ impl WorkbenchView {
         let characters = crate::tabs::switcher_characters(&titles, &digits);
         for (w, character) in ToolWindow::ALL.into_iter().zip(characters) {
             rows.push(TabListRow {
-                label: w.title().into(),
+                label: crate::button_names::window_name(w),
                 icon: w.icon(),
                 left: true,
                 character,
@@ -2463,6 +2482,17 @@ impl WorkbenchView {
     /// tree of splits with draggable dividers (`SPEC-0112` v5 behaviour 10). A maximized editor
     /// shows the focused group alone.
     pub(super) fn editor_area(
+        &self,
+        main: gpui::AnyElement,
+        covered: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let groups = self.editor_groups(main, covered, cx);
+        self.editor_frame(groups, window, cx)
+    }
+
+    fn editor_groups(
         &self,
         main: gpui::AnyElement,
         covered: bool,

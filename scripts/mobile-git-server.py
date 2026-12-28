@@ -175,6 +175,7 @@ def handler(folder, bare, work, token, controls):
 def listen(answers, certificate):
     server = ThreadingHTTPServer(("127.0.0.1", 0), answers)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(certificate[1], certificate[0])
     # The handshake belongs to the connection's own thread, not to the one that accepts.
     server.socket = context.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)

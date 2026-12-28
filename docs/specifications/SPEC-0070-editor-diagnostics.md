@@ -1,6 +1,7 @@
 # SPEC-0070: Diagnostics in the editor
 
-- **Version:** 14 · **Date:** 2026-12-26 (v14: with the server pool the published lists alone are shown, behaviour 1); 2026-11-14 (v13: the workbench's own status note goes after a fixed time, failures later, behaviour 4d); 2026-11-13 (v12: occurrence marks below problems, behaviour 14, SPEC-0295; v11: a tool's finding does not hide a fresh note, behaviour 4c, AK-11, OBS-0028 T6); 2026-11-11 (v10: a passing hint leaves with the caret, behaviour 4b — OBS-0027 second window re-check; v9: a failure the user just caused is held in front of the caret's problem, behaviour 4a — OBS-0034 L4; v8: the second view counts the same problems, the compact form follows a split at once, behaviour 13; v2: the problem under the caret wins over older notes; v3: diagnostics while typing through the server pool, SPEC-0090; v4: the counts move to a problem indicator in the editor's top right corner, behaviour 3; v5: grey unused code, one problem per place, error stripe,
+- **Version:** 16 · **Date:** 2026-12-27 (v16: an answer stands until it is dismissed or the next action comes,
+  in a place of its own, behaviours 4a, 4c and 4d, AK-12 and AK-15 — redesign slice 8); 2026-12-26 (v15: an answer carries its kind as data, behaviour 4e, AK-14); 2026-12-26 (v14: with the server pool the published lists alone are shown, behaviour 1); 2026-11-14 (v13: the workbench's own status note goes after a fixed time, failures later, behaviour 4d); 2026-11-13 (v12: occurrence marks below problems, behaviour 14, SPEC-0295; v11: a tool's finding does not hide a fresh note, behaviour 4c, AK-11, OBS-0028 T6); 2026-11-11 (v10: a passing hint leaves with the caret, behaviour 4b — OBS-0027 second window re-check; v9: a failure the user just caused is held in front of the caret's problem, behaviour 4a — OBS-0034 L4; v8: the second view counts the same problems, the compact form follows a split at once, behaviour 13; v2: the problem under the caret wins over older notes; v3: diagnostics while typing through the server pool, SPEC-0090; v4: the counts move to a problem indicator in the editor's top right corner, behaviour 3; v5: grey unused code, one problem per place, error stripe,
   weak warnings and arrows at the indicator, problems inside folded text — OBS-0019 items 1–2; v6: the
   highlighting level per file at the indicator — defect F032-1; v7: a compact indicator in narrow
   editors and one per split view, behaviour 12 — OBS-0022 L27)
@@ -59,12 +60,30 @@ See the language server's errors and warnings where they are, while editing.
      the next update of the status bar, the finding shows again. A language server's problem keeps
      winning at once, so after saving the problem under the caret still replaces "Saved" (hand test
      2026-11-01). [GEN, OBS-0028]
-   - **4d. A note goes (v13, window check 2026-11-14):** the workbench's own note in the status bar
-     — the outcome of an action or why it could not be done — gives way to the next note at once,
-     and otherwise goes by itself: a hint or outcome after 10 s, a failure (a note that says
-     something could not be done, failed, was refused or not found) after 30 s. Running a statement
-     takes the note away before it runs. Problems under the caret (behaviour 4) are not notes and
-     stay while they hold. Until v13 a note stood until the next one. [GEN]
+   - **4d. An answer stands (v16; until v15 it went after 10 s, a failure after 30 s):** the
+     workbench's own note — the outcome of an action or why it could not be done — is an answer. It
+     stands until the person dismisses it, a newer answer replaces it or the next action begins,
+     however long that takes. The next action is one that starts, writes or changes something: Run,
+     Debug, saving, a commit, a Git operation, an action of the keymap, the menus or Find Action
+     whose declared effect is not "none" (SPEC-0319 behaviour 34). None is: waiting, typing and moving the caret,
+     moving the focus, showing or hiding a window, opening a file (which only ends a note of progress, one that ends in "…"), a search. An action that turns out
+     not to apply takes nothing away. Pressing the answer's button
+     takes it away. A document saved for a start does not take away the refusal of that start. Running a statement takes it away before it runs. Where it stands: SPEC-0061
+     behaviour 74. The problem at the caret, the editor's own note and a passing hint (4b) are no
+     answers; they keep their place at the right and are shown beside an answer, so none hides the
+     other. Where only one text is asked for (the self-test), 4, 4a and 4c say which. [GEN: decision of the
+     project owner of 2026-12-26]
+   - **4e. The kind is data (v15):** an answer has a kind (failure, or outcome and hint), a sentence
+     and at most one button, a label with the action it runs. The place that writes the answer says
+     its kind; the sentence is never searched for it, so it can be reworded and translated, and a
+     name in it changes nothing: "Checked out error-page" is an outcome, "Nicht gestartet: …" a
+     failure. The switch of SPEC-0061 behaviour 74, the Notifications window and MCP `notifications` (SPEC-0061 behaviour
+     64) take the kind from there. A place that still writes a plain sentence gets its kind from the
+     English words of the sentence, as until v14. Given as data so far: Run and Debug that do not
+     start (documents not saved, no or no valid configuration, project on the host not trusted, the
+     host's refusal) are failures, the user's own Cancel before a start is an outcome; a document
+     saved on the host, or not; files not saved when closing; a branch checked out, or not. The button
+     is kept with the answer and not drawn yet. [GEN]
 5. The MCP counterpart is `file_diagnostics` (SPEC-0023). [ADR-0008]
 6. **Unused code (v5):** a problem that marks something unused — Ferris IDEA's rules `java.unused-import`,
    `java.unused-local`, `java.unused-private` and `java.unused-parameter` (SPEC-0125 v2), and every
@@ -166,8 +185,14 @@ See the language server's errors and warnings where they are, while editing.
   (`workbench_view::status_order_tests::a_fresh_note_stands_before_the_problem_at_the_caret`).
 - **AK-13 (v12, behaviour 14)** By hand in a window, not done yet: an error on a marked occurrence keeps
   its underline; the stripe shows both marks (SPEC-0295/AK-8).
-- **AK-12 (v13, behaviour 4d)** `status_note_model::tests::notes_go_after_a_fixed_time_failures_later`:
-  outcomes go after 10 s, failures after 30 s. By hand: Copy Path — the note goes after 10 s.
+- **AK-12 (v16, behaviour 4d; until v15 the times of 10 s and 30 s)** An answer does not go by itself, neither
+  an outcome nor a failure. By hand: Copy Path — the answer stands until the next action.
+- **AK-14 (v15, behaviour 4e)** An answer keeps the kind it was given, in English and in German; a plain sentence is judged as before. In a window: checking out
+  the branch `error-page` is an outcome, Run without a configuration a failure, a Cancel before the
+  start of `error-server` an outcome.
+- **AK-15 (v16, behaviour 4d)** In a window: a refused run still stands after 40 s, after typing, after moving the
+  focus and showing a window, and with a problem at the caret, whose message is shown beside it; the
+  next run and saving take it away, an action that does not apply does not.
 
 ## Out of scope
 The Problems tool window, quick fixes from the underline and hover popups (SPEC-0078 v2), the

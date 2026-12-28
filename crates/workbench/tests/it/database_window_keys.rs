@@ -134,3 +134,17 @@ fn ak36_a_first_connection_with_the_mouse(cx: &mut TestAppContext) {
     assert!(!root.join(".ferris-idea/connections.toml").exists());
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// SPEC-0089 v21 AK-37: Ctrl+Shift+N is Go to File, not New Connection.
+#[gpui::test]
+fn ak37_new_with_shift_is_not_new_connection(cx: &mut TestAppContext) {
+    let (root, bench, cx) = open("db-shift-n", cx);
+    for keys in ["cmd-shift-n", "cmd-alt-n", "ctrl-cmd-n"] {
+        cx.simulate_keystrokes(keys);
+        assert!(dialog_note(&bench, cx).is_none(), "{keys}");
+        act(&bench, cx, "ActivateDatabaseToolWindow");
+    }
+    cx.simulate_keystrokes("cmd-n");
+    assert!(dialog_note(&bench, cx).is_some());
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use ferris_idea_vcs::{OpOutcome, Repo, UpdateInfo};
+use ferris_idea_vcs::{OpOutcome, Repo, SwitchTo, UpdateInfo};
 use gpui::{AppContext, Context, Entity, Window};
 
 use super::WorkbenchView;
@@ -54,30 +54,16 @@ impl WorkbenchView {
             BranchesEvent::Run(action) => {
                 self.run_action(action, window, cx);
             }
+            // One way with every checkout (v15 behaviours 34 and 37).
             BranchesEvent::CheckoutRevision(rev) => {
-                let label = format!("Checkout {rev}");
-                self.git_operation(label, move |r| r.checkout_revision(&rev), cx);
+                self.switch_to(SwitchTo::Revision(rev), window, cx)
             }
             BranchesEvent::CreateFrom(name, start) => {
-                let label = format!("New branch {name} from {start}");
-                self.git_operation(
-                    label,
-                    move |r| {
-                        r.create_branch(&name, Some(&start))?;
-                        let out = r.checkout(&name, false)?;
-                        Ok(OpOutcome {
-                            ok: true,
-                            conflicts: Vec::new(),
-                            in_progress: None,
-                            output: format!("checked out {}", out.branch),
-                        })
-                    },
-                    cx,
-                );
+                let start = Some(start);
+                self.switch_to(SwitchTo::New { name, start }, window, cx);
             }
             BranchesEvent::CheckoutAndRebase(branch, onto) => {
-                let label = format!("Rebase {branch} onto {onto}");
-                self.git_operation(label, move |r| r.checkout_and_rebase(&branch, &onto), cx);
+                self.switch_to(SwitchTo::Rebase { branch, onto }, window, cx)
             }
             BranchesEvent::Rename(old, new) => {
                 let label = format!("Rename {old} to {new}");
@@ -189,20 +175,24 @@ impl WorkbenchView {
         }
     }
 
-    /// Asks whether to delete the merged branch (`SPEC-0068` v5 behaviour 22).
+    /// Asks whether to delete the merged branch (`SPEC-0068` v5 behaviour 22). Keep is selected,
+    /// so a Return meant for the text deletes nothing, and the main branch is never offered.
     fn offer_branch_delete(&mut self, source: String, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(source.as_str(), "main" | "master") {
+            return;
+        }
         let into = self.branch.clone().unwrap_or_else(|| "HEAD".into());
         let title = format!("Merged '{source}' into '{into}'");
         self.show_jvm_popup(
             title,
             vec![
-                format!("Delete branch '{source}'"),
                 format!("Keep '{source}'"),
+                format!("Delete branch '{source}'"),
             ],
             window,
             cx,
             move |this, i, _window, cx| {
-                if i == 0 {
+                if i == 1 {
                     let source = source.clone();
                     let label = format!("Delete branch {source}");
                     this.git_operation(label, move |r| r.delete_branch(&source), cx);
@@ -496,75 +486,6 @@ impl WorkbenchView {
             return true;
         }
         false
-    }
-
-    /// Update Project with the reset to the upstream (`SPEC-0144` v4 behaviour 9); the choice is
-    /// never remembered (IMP-0322).
-    pub fn reset_to_upstream(&mut self, cx: &mut Context<Self>) {
-        if self.files_elsewhere() {
-            self.remote_reset_upstream(cx);
-            return;
-        }
-        self.update_operation(
-            "Reset".into(),
-            crate::vault_git::VaultTarget::Upstream,
-            |r| {
-                let done = r.reset_to_upstream(false, ferris_idea_vcs::REMOTE_TIMEOUT);
-                let info = done.as_ref().ok().and_then(|p| p.info.clone());
-                (crate::vcs_ops_model::reset_report(&done), info)
-            },
-            cx,
-        );
-    }
-
-    /// Runs an update in the background; the report goes to the status bar and what came in to
-    /// the Update Info popup (`SPEC-0144` v4 behaviour 8).
-    pub(super) fn update_operation(
-        &mut self,
-        label: String,
-        target: crate::vault_git::VaultTarget,
-        op: impl FnOnce(&Repo) -> (String, Option<UpdateInfo>) + Send + 'static,
-        cx: &mut Context<Self>,
-    ) {
-        let root: PathBuf = self.root.clone();
-        self.status = Some(format!("{label}…"));
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            // A fitting vault entry is offered first (`SPEC-0353` v6 behaviour 12e).
-            let (lease, note) =
-                crate::vault_git::lease(root.clone(), target, label.clone(), cx).await;
-            let (report, info) = cx
-                .background_executor()
-                .spawn(async move {
-                    let (report, info) = match Repo::discover(&root) {
-                        Ok(r) => match &lease {
-                            Some(l) => op(&r.with_network_auth(l.auth.clone())),
-                            None => op(&r),
-                        },
-                        Err(e) => (format!("{label} failed: {e}"), None),
-                    };
-                    (
-                        crate::vault_git::with_note(report, lease.as_ref(), note),
-                        info,
-                    )
-                })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                this.status = Some(report);
-                this.close_merge_next = this.merge.is_some();
-                if let Some(info) = info.filter(|i| !i.commits.is_empty() || !i.files.is_empty()) {
-                    this.git_ui.last_update_info = Some(info.clone());
-                    this.git_ui.update_info_next = Some(info);
-                }
-                this.refresh_branch();
-                this.reload_git_log(cx);
-                for editor in this.editors.values() {
-                    editor.update(cx, |e, cx| e.check_disk(cx));
-                }
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     /// The Update Info popup: commits and files that came in; Enter on a commit selects it in the

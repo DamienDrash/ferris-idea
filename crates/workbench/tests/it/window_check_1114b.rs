@@ -7,6 +7,8 @@
 //!   in front becomes the tab in front; the viewer closes.
 //! - `SPEC-0108` v10 AK-21: the buttons of the connection dialog stay where they are when the
 //!   result of Test Connection arrives.
+//! - `SPEC-0108` v19 AK-34: in a low window its form scrolls and the buttons stay in view.
+//! - `SPEC-0067` v15 AK-15: capitals from an input method are no double Shift.
 //! - `SPEC-0327` v4 AK-13: the run configuration editor shows every row of its form; in a low
 //!   window the form scrolls and the buttons stay in view.
 
@@ -277,6 +279,93 @@ fn the_connection_dialog_keeps_its_buttons_in_place(cx: &mut TestAppContext) {
         )
     });
     assert_eq!(buttons(cx), before, "after an error of many lines");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// SPEC-0108 v19 AK-34: in a window too low for the dialog the form scrolls; the buttons lie inside the
+/// window with the warning and a long error, and Tab scrolls what it reaches into view.
+#[gpui::test]
+fn the_connection_dialog_fits_a_low_window(cx: &mut TestAppContext) {
+    let root = repo("conn-low");
+    for height in [800., 720.] {
+        let (bench, cx) = open(&root, (1280., height), cx);
+        bench.update_in(cx, |b, window, cx| {
+            b.open_connection_dialog(None, window, cx)
+        });
+        cx.run_until_parked();
+        let dialog = bench
+            .read_with(cx, |b, _| b.connection_dialog())
+            .expect("the dialog is open");
+        dialog.update(cx, |d, cx| {
+            d.set_field("Name", "shop", cx);
+            let error = "the server closed the connection; ".repeat(40);
+            d.set_note(error, true, cx)
+        });
+        let result = bounds("conn-result", cx);
+        for id in ["conn-test", "conn-cancel", "conn-save"] {
+            let b = bounds(id, cx);
+            assert!(b.1 >= result.1 + result.3, "{id} is under the result");
+            assert!(b.1 + b.3 <= height, "{id} {b:?} in a window {height} high");
+        }
+        // Round all stops, there and back.
+        let mut reached = std::collections::BTreeSet::new();
+        for keys in ["tab", "shift-tab"] {
+            for _ in 0..30 {
+                cx.simulate_keystrokes(keys);
+                cx.run_until_parked();
+                let Some(id) = cx.update(|window, cx| dialog.read(cx).focused_button(window))
+                else {
+                    continue;
+                };
+                reached.insert(id);
+                let b = bounds(id, cx);
+                assert!(b.1 >= 0. && b.1 + b.3 <= height, "{id} {b:?} after {keys}");
+                // The row of buttons under the result; the rest is the form.
+                if !["conn-test", "conn-report", "conn-cancel", "conn-save"].contains(&id) {
+                    assert!(
+                        b.1 + b.3 <= result.1,
+                        "{id} {b:?} is under {result:?} after {keys}"
+                    );
+                }
+            }
+        }
+        for id in ["conn-system", "conn-ssl", "conn-read-only", "conn-save"] {
+            assert!(reached.contains(id), "{id} in {reached:?}");
+        }
+        let b = bounds("conn-cancel", cx);
+        let middle = gpui::point(px(b.0 + b.2 / 2.), px(b.1 + b.3 / 2.));
+        cx.simulate_click(middle, gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert!(bench.read_with(cx, |b, _| b.connection_dialog().is_none()));
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// SPEC-0067 v15 AK-15: a capital the input method commits, as GNOME does for letters outside ASCII,
+/// ends the tap of Shift; two taps alone still open Search Everywhere.
+#[gpui::test]
+fn capitals_from_an_input_method_are_no_double_shift(cx: &mut TestAppContext) {
+    let root = repo("ime-shift");
+    let (bench, cx) = open(&root, (1372., 885.), cx);
+    let editor = bench
+        .read_with(cx, |b, _| b.active_editor_entity())
+        .unwrap();
+    let shift = gpui::Modifiers::shift();
+    for letter in ["Ä", "Ö"] {
+        cx.simulate_modifiers_change(shift);
+        editor.update_in(cx, |e, window, cx| {
+            gpui::EntityInputHandler::replace_text_in_range(e, None, letter, window, cx)
+        });
+        cx.simulate_modifiers_change(gpui::Modifiers::none());
+    }
+    assert!(bench.read_with(cx, |b, _| b.everywhere().is_none()));
+    let text = editor.read_with(cx, |e, _| e.state.buffer.text());
+    assert!(text.starts_with("ÄÖ"), "{text}");
+    for _ in 0..2 {
+        cx.simulate_modifiers_change(shift);
+        cx.simulate_modifiers_change(gpui::Modifiers::none());
+    }
+    assert!(bench.read_with(cx, |b, _| b.everywhere().is_some()));
     let _ = std::fs::remove_dir_all(&root);
 }
 

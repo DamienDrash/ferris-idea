@@ -14,7 +14,7 @@ pub const MAJOR: u32 = 1;
 /// `minor` in `session.hello`; a backend without one predates this check. A newer backend serves a
 /// superset (removing anything raises the major), so only an older one is refused. Over SSH the
 /// backend is meant to be the window's own build, so a lower `minor` means a stale file.
-pub const MINOR: u32 = 6;
+pub const MINOR: u32 = 11;
 
 /// The majors this backend accepts: the current one and the previous one, once there is one.
 pub fn supported_majors() -> Vec<u32> {
@@ -56,10 +56,10 @@ pub fn check_backend_minor(minor: Option<u64>, build: &str) -> Result<(), RpcErr
     Err(RpcError::new(
         ErrorCode::UnsupportedVersion,
         format!(
-            "the backend on the host ({build}) is older than this window, even if the version \
-             number is the same: it serves protocol revision {revision}, this window needs \
-             {MINOR}. Build the backends again (scripts/build-backends.sh) or update Ferris IDEA on \
-             the host, then open the project again",
+            "Ferris IDEA on the host ({build}) is older than this app. Update Ferris IDEA on the \
+             host, then open the project again. (The host serves protocol revision {revision}, this \
+             app needs {MINOR}. A build of your own can be older with the same version number: run \
+             scripts/build-backends.sh again.)"
         ),
     )
     .hint("the backend's code does not match this window; nothing was opened"))
@@ -156,6 +156,20 @@ mod tests {
             assert!(e.message.contains("build-backends.sh"), "{e}");
             assert!(e.message.contains(&format!("needs {MINOR}")), "{e}");
         }
+    }
+
+    /// `SPEC-0321` behaviour 5a: whoever reads the refusal, on a phone too, learns first which side
+    /// is older and what to do; what only a builder needs comes last.
+    #[test]
+    fn the_refusal_begins_with_what_to_do() {
+        let e = check_backend_minor(Some(1), "ferris-idea 1.16.0 (stable)").unwrap_err();
+        assert!(
+            e.message.starts_with(
+                "Ferris IDEA on the host (ferris-idea 1.16.0 (stable)) is older than this app. \
+                 Update Ferris IDEA on the host, then open the project again."
+            ),
+            "{e}"
+        );
     }
 
     #[test]

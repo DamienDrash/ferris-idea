@@ -10,7 +10,7 @@ use super::with_editors;
 
 #[allow(dead_code)]
 #[path = "../../../../vcs/tests/it/scratch.rs"]
-mod scratch;
+pub(super) mod scratch;
 
 use scratch::{commit_all, git, isolated, write};
 

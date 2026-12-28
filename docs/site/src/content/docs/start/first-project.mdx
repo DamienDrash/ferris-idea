@@ -54,19 +54,20 @@ Pick one of these ways in.
 
 ## Trust the project, or keep safe mode
 
-The first time a window opens a folder, Ferris IDEA asks **Trust and open project "demo-shop"?**
-and lists what in the folder would run code: `Cargo.toml` runs Cargo build scripts and procedural
-macros, `package.json` its scripts, `gradlew` and `mvnw` the build tool, run configurations their
-programs.
+The first time a window opens a folder, Ferris IDEA asks **Do you trust the project “demo-shop”?**
+It shows the full path of the folder and lists what in it can start programs, such as `Cargo.toml`,
+`package.json`, `gradlew` and run configurations. If you trust the project, some of these programs start
+by themselves: language servers restart with all their functions, and build files may be run to read
+the project.
 
 | Button | What happens |
 |---|---|
-| **Preview in Safe Mode** (the default, <kbd>↩</kbd>) | The project opens. You read, edit and search, and see status, differences and history of its Git repository; nothing of the project runs. Committing and everything else that needs Git waits until you trust it. |
-| **Trust Projects in "Projects"** | Trusts the parent folder: every project in it and below opens trusted. |
+| **Open in Safe Mode** (the default, <kbd>↩</kbd>) | The project opens. You read, edit and search, and see status, differences and history of its Git repository; nothing of the project runs. Committing and everything else that needs Git waits until you trust it. |
+| **Trust Every Project in “Projects”** | Trusts the parent folder: every project in it and below opens trusted. |
 | **Trust Project** | Trusts this folder. |
-| **Don't Open** (<kbd>Esc</kbd>) | The window does not open. |
+| **Don’t Open** (<kbd>Esc</kbd>) | The window does not open. |
 
-In safe mode a banner at the top of the editor says what was found and offers **Trust Project…**. The
+In safe mode a banner at the top of the editor says what works and offers **Trust Project…**. The
 same question is in **File › Trust Project…** and in Find Action (<kbd>⇧</kbd><kbd>⌘</kbd><kbd>A</kbd>,
 <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>A</kbd>).
 
@@ -188,10 +189,12 @@ To move between open project windows:
 
 - **`… is a file, not a project folder; its project is … — pass that folder`**: `ferris-idea mcp`,
   `call` and `open` take a folder. Pass the folder the message names.
-- **`Safe mode: … is not trusted, so Ferris IDEA runs none of its code …`**: a run, test or build
+- **`Not started: this project is in safe mode …`**, on the command line and over MCP
+  **`Safe mode: … is not trusted, so Ferris IDEA runs none of its code …`**: a run, test or build
   was asked for in an untrusted project. Choose **File › Trust Project…** or run
   `ferris-idea trust add <folder>`.
-- **`Safe mode: … is not trusted, so Ferris IDEA only reads its repository …`**: Git could start
+- **`Not done: this project is in safe mode …`**, on the command line and over MCP
+  **`Safe mode: … is not trusted, so Ferris IDEA only reads its repository …`**: Git could start
   programs the repository names, such as filters and hooks. Trust the project to commit, switch
   branches, fetch or push.
 - **A language server says it `is not started in safe mode`**: the server would run project code.

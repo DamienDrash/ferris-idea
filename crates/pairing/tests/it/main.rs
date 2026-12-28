@@ -3,6 +3,7 @@
 
 mod guests;
 mod listener;
+mod locked_keyring;
 mod pairing_window;
 mod paths;
 mod relay;

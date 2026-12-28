@@ -35,6 +35,15 @@ impl Kind {
     }
 }
 
+/// The one button of a notification.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoteButton {
+    /// Its label.
+    pub label: String,
+    /// The id of the action it runs.
+    pub action: String,
+}
+
 /// One notification.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notification {
@@ -42,6 +51,8 @@ pub struct Notification {
     pub text: String,
     /// Error or info.
     pub kind: Kind,
+    /// What the user can do about it, if anything.
+    pub button: Option<NoteButton>,
     /// How often it was shown in a row (1 the first time).
     pub count: u32,
     /// When it was shown last.
@@ -67,6 +78,17 @@ impl Log {
     /// Adds `text` as shown at `time`; the same text as the newest entry counts as a repeat.
     /// Blank texts are not kept. Returns whether the log changed.
     pub fn record(&mut self, text: &str, kind: Kind, time: SystemTime) -> bool {
+        self.record_with(text, kind, None, time)
+    }
+
+    /// [`Log::record`] with the button of the note.
+    pub fn record_with(
+        &mut self,
+        text: &str,
+        kind: Kind,
+        button: Option<NoteButton>,
+        time: SystemTime,
+    ) -> bool {
         let text = text.trim();
         if text.is_empty() {
             return false;
@@ -78,11 +100,13 @@ impl Log {
             newest.count = newest.count.saturating_add(1);
             newest.time = time;
             newest.kind = kind;
+            newest.button = button;
             return true;
         }
         self.entries.push_front(Notification {
             text,
             kind,
+            button,
             count: 1,
             time,
         });
@@ -133,10 +157,23 @@ impl NotificationRegistry {
 
     /// Records `text` for the window of `root` (see [`Log::record`]).
     pub fn record(&self, root: &Path, text: &str, kind: Kind) -> bool {
-        self.logs()
-            .entry(Self::key(root))
-            .or_default()
-            .record(text, kind, SystemTime::now())
+        self.record_with(root, text, kind, None)
+    }
+
+    /// [`NotificationRegistry::record`] with the button of the note.
+    pub fn record_with(
+        &self,
+        root: &Path,
+        text: &str,
+        kind: Kind,
+        button: Option<NoteButton>,
+    ) -> bool {
+        self.logs().entry(Self::key(root)).or_default().record_with(
+            text,
+            kind,
+            button,
+            SystemTime::now(),
+        )
     }
 
     /// The notifications of `root`'s window, newest first; none without a window.

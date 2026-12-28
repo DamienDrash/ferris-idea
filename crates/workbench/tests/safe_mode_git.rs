@@ -139,6 +139,13 @@ fn a_window_in_safe_mode_starts_no_program_the_repository_names(cx: &mut TestApp
         seen.join("\n")
     );
     assert!(note.contains("Safe mode:"), "{note}");
+    // SPEC-0278 AK-17: the window's own words, with the button that only asks.
+    let answer = bench.read_with(vcx, |b, _| b.status_answer()).unwrap();
+    assert!(
+        answer.text.starts_with("Not done: this project"),
+        "{answer:?}"
+    );
+    assert_eq!(answer.button.unwrap().action, "TrustProject");
     let text = std::fs::read_to_string(dir.join("project/a.txt")).unwrap();
     assert_eq!(text, "two\n");
 

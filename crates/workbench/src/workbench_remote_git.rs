@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ferris_idea_vcs::{
-    CommitAction, GitError, OpOutcome, PushOptions, ResetMode, StashOptions, TodoEntry,
+    Act, CommitAction, GitError, PushOptions, ResetMode, StashOptions, SwitchTo, TodoEntry,
 };
 use gpui::{Context, Window, prelude::*};
 use serde::de::DeserializeOwned;
@@ -21,13 +21,13 @@ use super::{HostCall, WorkbenchView};
 const GIT_LIMIT: Duration = Duration::from_secs(150);
 
 /// An answer of the host as a typed result; a refusal stays a Git error for the local reports.
-fn typed<T: DeserializeOwned>(r: Result<Value, String>) -> Result<T, GitError> {
+pub(super) fn typed<T: DeserializeOwned>(r: Result<Value, String>) -> Result<T, GitError> {
     r.map_err(GitError::Git)
         .and_then(|v| serde_json::from_value(v).map_err(|e| GitError::Git(e.to_string())))
 }
 
 impl WorkbenchView {
-    fn remote_git_call(&self) -> Option<HostCall> {
+    pub(super) fn remote_git_call(&self) -> Option<HostCall> {
         let live = self.remote_project.as_ref()?.live.clone();
         Some(Arc::new(move |method: &str, params: Value| {
             live.host_call(method, params, GIT_LIMIT)
@@ -37,7 +37,7 @@ impl WorkbenchView {
 
     /// Runs `method` on the host; the status bar shows `label…`, then `report`'s text. The window
     /// follows through `git.changed` and the documents' own events.
-    fn remote_git(
+    pub(super) fn remote_git(
         &mut self,
         label: String,
         method: &'static str,
@@ -83,20 +83,9 @@ impl WorkbenchView {
         cx: &mut Context<Self>,
     ) {
         let name = label.clone();
-        self.remote_git(
-            label,
-            method,
-            params,
-            move |_, done| {
-                let done: Result<OpOutcome, GitError> = typed(done);
-                let mut text = crate::git_ops_model::report(&name, &done);
-                if matches!(&done, Ok(o) if o.in_progress.is_some()) {
-                    text.push_str("; continue in a terminal on the host");
-                }
-                text
-            },
-            cx,
-        );
+        let report =
+            move |_: &mut Self, done| crate::git_ops_model::host_report(&name, &typed(done));
+        self.remote_git(label, method, params, report, cx);
     }
 
     /// Fetches every remote of the host repository (`git.fetch`).
@@ -106,40 +95,6 @@ impl WorkbenchView {
             "git.fetch",
             json!({}),
             |_, done| crate::vcs_ops_model::fetch_report(&typed(done)),
-            cx,
-        );
-    }
-
-    /// Update Project on the host (`git.pull`); what came in opens the Update Info popup.
-    pub(super) fn remote_pull(&mut self, rebase: bool, cx: &mut Context<Self>) {
-        self.remote_git(
-            "Update".into(),
-            "git.pull",
-            json!({ "rebase": rebase }),
-            |this, done| {
-                let done: Result<ferris_idea_vcs::PullOutcome, GitError> = typed(done);
-                if let Some(info) = done
-                    .as_ref()
-                    .ok()
-                    .and_then(|p| p.info.clone())
-                    .filter(|i| !i.commits.is_empty() || !i.files.is_empty())
-                {
-                    this.git_ui.last_update_info = Some(info.clone());
-                    this.git_ui.update_info_next = Some(info);
-                }
-                crate::vcs_ops_model::pull_report(&done)
-            },
-            cx,
-        );
-    }
-
-    /// Update Project's reset to the upstream on the host (`git.reset_upstream`).
-    pub(super) fn remote_reset_upstream(&mut self, cx: &mut Context<Self>) {
-        self.remote_git(
-            "Reset".into(),
-            "git.reset_upstream",
-            json!({}),
-            |_, done| crate::vcs_ops_model::reset_report(&typed(done)),
             cx,
         );
     }
@@ -319,24 +274,23 @@ impl WorkbenchView {
         cx: &mut Context<Self>,
     ) {
         let short = commit[..commit.len().min(7)].to_owned();
+        let here = |act: Act| SwitchTo::Here {
+            act,
+            rev: commit.clone(),
+        };
         match action {
             CommitAction::CopyRevision | CommitAction::GoToChild | CommitAction::GoToParent => {}
-            CommitAction::CherryPick
-            | CommitAction::Checkout
-            | CommitAction::Reset
-            | CommitAction::Revert
-            | CommitAction::Undo
-            | CommitAction::Drop
-            | CommitAction::NewBranch
-            | CommitAction::NewTag => {
-                let mode = mode.unwrap_or(ResetMode::Mixed);
+            CommitAction::Checkout => self.switch_to(SwitchTo::Revision(commit), window, cx),
+            CommitAction::CherryPick => self.switch_to(here(Act::CherryPick), window, cx),
+            CommitAction::Revert => self.switch_to(here(Act::Revert), window, cx),
+            CommitAction::Drop => self.switch_to(here(Act::Drop), window, cx),
+            CommitAction::Reset => {
+                let act = Act::Reset(mode.unwrap_or(ResetMode::Mixed));
+                self.switch_to(here(act), window, cx)
+            }
+            CommitAction::Undo | CommitAction::NewBranch | CommitAction::NewTag => {
                 let label = match action {
-                    CommitAction::CherryPick => format!("Cherry-pick {short}"),
-                    CommitAction::Checkout => format!("Checkout {short}"),
-                    CommitAction::Reset => format!("Reset ({}) to {short}", mode.id()),
-                    CommitAction::Revert => format!("Revert {short}"),
                     CommitAction::Undo => format!("Undo commit {short}"),
-                    CommitAction::Drop => format!("Drop {short}"),
                     CommitAction::NewTag => format!("New tag at {short}"),
                     _ => format!("New branch at {short}"),
                 };
@@ -344,7 +298,7 @@ impl WorkbenchView {
                     label,
                     "git.commit_action",
                     json!({
-                        "action": action.id(), "id": commit, "mode": mode.id(), "name": name,
+                        "action": action.id(), "id": commit, "name": name,
                     }),
                     cx,
                 );
@@ -424,7 +378,7 @@ impl WorkbenchView {
 
     /// Reads `method` from the host, then `then` on the window's thread; a refusal goes to the
     /// status bar.
-    fn remote_read(
+    pub(super) fn remote_read(
         &mut self,
         method: &'static str,
         params: Value,
@@ -572,35 +526,41 @@ impl WorkbenchView {
                     let Some(path) = paths.get(i).cloned() else {
                         return;
                     };
-                    let (rev, shown, label) = (rev.clone(), path.clone(), short.clone());
-                    this.remote_read(
-                        "git.text_at",
-                        json!({ "id": rev, "path": path }),
-                        move |this, v, window, cx| {
-                            let old = v["text"].as_str().unwrap_or_default().to_owned();
-                            let again = shown.clone();
-                            this.remote_read(
-                                "git.worktree_text",
-                                json!({ "path": shown }),
-                                move |this, v, window, cx| {
-                                    let new = v["text"].as_str().unwrap_or_default();
-                                    this.present_worktree_diff(
-                                        &label, &again, &old, new, window, cx,
-                                    );
-                                },
-                                window,
-                                cx,
-                            );
-                        },
-                        window,
-                        cx,
-                    );
+                    this.remote_worktree_diff(&rev, short.clone(), path, window, cx);
                 });
                 this.revision_popup(title, items, on_choose, window, cx);
             },
             window,
             cx,
         );
+    }
+
+    /// The project's file `path` at `rev` (named `label`) against its text now, unsaved text
+    /// included: this window's, else what the host has.
+    pub(super) fn remote_worktree_diff(
+        &mut self,
+        rev: &str,
+        label: String,
+        path: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let at = json!({ "id": rev, "path": path });
+        let then = move |this: &mut Self, v: Value, window: &mut Window, cx: &mut Context<Self>| {
+            let old = v["text"].as_str().unwrap_or_default().to_owned();
+            if let Some(view) = this.any_view(&this.root.join(&path)) {
+                let new = view.read(cx).state.buffer.text();
+                return this.present_worktree_diff(&label, &path, &old, &new, window, cx);
+            }
+            let now = json!({ "path": path });
+            let then =
+                move |this: &mut Self, v: Value, window: &mut Window, cx: &mut Context<Self>| {
+                    let new = v["text"].as_str().unwrap_or_default();
+                    this.present_worktree_diff(&label, &path, &old, new, window, cx);
+                };
+            this.remote_read("git.worktree_text", now, then, window, cx);
+        };
+        self.remote_read("git.text_at", at, then, window, cx);
     }
 
     // ---------------------------------------------------------------------------------------
@@ -689,6 +649,7 @@ pub(super) fn port_rows(listed: &Value, forwards: &[Value]) -> Vec<crate::servic
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ferris_idea_vcs::OpOutcome;
 
     // SPEC-0318 v5 behaviour 42: a forward once, the detected ports without one, debug kept.
     #[test]

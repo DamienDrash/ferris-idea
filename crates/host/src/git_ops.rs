@@ -11,8 +11,8 @@ use std::path::Path;
 
 use ferris_idea_session::{Backend, Call, ErrorCode, Right, RpcError};
 use ferris_idea_vcs::{
-    CommitAction, OpOutcome, PushOptions, REMOTE_TIMEOUT, Repo, ResetMode, StashOptions, TodoEntry,
-    valid_branch_name,
+    Act, CommitAction, HERE, OpOutcome, PushOptions, REMOTE_TIMEOUT, Repo, ResetMode, StashOptions,
+    SwitchTo, TodoEntry, Update, valid_branch_name,
 };
 use serde_json::{Value, json};
 
@@ -92,7 +92,7 @@ pub(crate) fn tidy(v: &mut Value, prefix: &str, project: &Path) {
                     }
                     (
                         "conflicts" | "restored" | "unstaged" | "deleted" | "local_conflicts"
-                        | "merge_conflicts",
+                        | "merge_conflicts" | "unsaved" | "held",
                         Value::Array(a),
                     ) => {
                         for p in a.iter_mut() {
@@ -110,14 +110,67 @@ pub(crate) fn tidy(v: &mut Value, prefix: &str, project: &Path) {
     }
 }
 
-fn finish<T: serde::Serialize>(value: T, prefix: &str, project: &Path) -> Result<Value, RpcError> {
+pub(crate) fn finish<T: serde::Serialize>(
+    value: T,
+    prefix: &str,
+    project: &Path,
+) -> Result<Value, RpcError> {
     let mut v = out(value, prefix)?;
     tidy(&mut v, prefix, project);
+    say_what_failed(&mut v);
     Ok(v)
 }
 
+/// A phone reads `ok`, `conflicts` and `output` of every answer and says "Done." without them; a
+/// fetch, push or update has its own names for these (`SPEC-0326` behaviour 33). They are added
+/// beside those, so that phones of earlier versions tell the truth too.
+fn say_what_failed(v: &mut Value) {
+    let texts = |v: &Value| {
+        let of = v["output"].as_str().or(v["messages"].as_str());
+        json!(of.unwrap_or_default())
+    };
+    if !v["fetch"].is_object() {
+        if v["ok"] == false && v["messages"].is_string() {
+            v["output"] = texts(v);
+        }
+        return;
+    }
+    if let Some(failed) = ["fetch", "rebase", "reset"]
+        .into_iter()
+        .find(|k| v[*k]["ok"] == false)
+    {
+        let part = &v[failed];
+        let (output, conflicts) = (texts(part), part["conflicts"].clone());
+        v["ok"] = json!(false);
+        v["output"] = output;
+        if conflicts.is_array() {
+            v["conflicts"] = conflicts;
+        }
+        return;
+    }
+    let files = |list: &Value| list.as_array().cloned().unwrap_or_default();
+    let both = files(&v["merge"]["merge_conflicts"]);
+    let mut here = files(&v["merge"]["local_conflicts"]);
+    // Both can name the same file.
+    for file in files(&v["held"]) {
+        if !here.contains(&file) {
+            here.push(file);
+        }
+    }
+    let (files, why) = if !both.is_empty() {
+        (both, "both sides changed these files; merge them there")
+    } else {
+        (here, "changed files are in the way; commit them first")
+    };
+    v["ok"] = json!(files.is_empty());
+    if !files.is_empty() {
+        v["output"] = json!(format!("On the host nothing was pulled: {why}."));
+        v["conflicts"] = json!(files);
+    }
+}
+
 /// A revision from the window: never something Git could read as an option.
-fn revision<'a>(params: &'a Value, key: &str) -> Result<&'a str, RpcError> {
+pub(crate) fn revision<'a>(params: &'a Value, key: &str) -> Result<&'a str, RpcError> {
     let id = text(params, key)?;
     if id.is_empty() || id.len() > 256 || id.starts_with('-') || id.contains(char::is_whitespace) {
         return Err(invalid(format!("`{key}` is not a revision")));
@@ -125,7 +178,7 @@ fn revision<'a>(params: &'a Value, key: &str) -> Result<&'a str, RpcError> {
     Ok(id)
 }
 
-fn opt_revision<'a>(params: &'a Value, key: &str) -> Result<Option<&'a str>, RpcError> {
+pub(crate) fn opt_revision<'a>(params: &'a Value, key: &str) -> Result<Option<&'a str>, RpcError> {
     match params[key] {
         Value::Null => Ok(None),
         _ => revision(params, key).map(Some),
@@ -227,13 +280,20 @@ fn branch<'a>(params: &'a Value, key: &str) -> Result<&'a str, RpcError> {
     ref_name(params, key)?.ok_or_else(|| invalid(format!("`{key}` is missing")))
 }
 
+/// Runs `to` as `git.checkout` does (`SPEC-0318` v17 behaviours 52 and 53). A caller that names no
+/// unsaved files, as an older window or a phone, knows the outcome of the action alone.
+fn act(call: &Call, to: &SwitchTo) -> Result<Value, RpcError> {
+    let mut said = crate::git::switch(call, to)?;
+    let old = call.params["unsaved"].is_null() && call.params["aside"] != true;
+    Ok(if old { said["rebase"].take() } else { said })
+}
+
 /// The Branches popup's actions on the host (`SPEC-0318` v6 behaviours 44–46): each starts a `git`
 /// process, so all need a trusted host project (behaviour 39).
 fn branch_actions(backend: &Backend) {
     add(backend, "git", "git.merge", Right::VcsWrite, true, |call| {
-        let (repo, prefix, _) = opened(call)?;
-        let source = revision(&call.params, "source")?;
-        op(call, repo.merge_stopping(source), &prefix)
+        let (act, rev) = (Act::Merge, revision(&call.params, "source")?.to_owned());
+        self::act(call, &SwitchTo::Here { act, rev })
     });
     add(
         backend,
@@ -242,13 +302,10 @@ fn branch_actions(backend: &Backend) {
         Right::VcsWrite,
         true,
         |call| {
-            let (repo, prefix, _) = opened(call)?;
-            let onto = revision(&call.params, "onto")?;
-            let done = match ref_name(&call.params, "branch")? {
-                Some(branch) => repo.checkout_and_rebase(branch, onto),
-                None => repo.rebase(onto),
-            };
-            op(call, done, &prefix)
+            let p = &call.params;
+            let onto = revision(p, "onto")?.to_owned();
+            let branch = ref_name(p, "branch")?.unwrap_or(HERE).to_owned();
+            act(call, &SwitchTo::Rebase { branch, onto })
         },
     );
     add(
@@ -277,6 +334,28 @@ fn branch_actions(backend: &Backend) {
     );
 }
 
+/// Fetches, then joins the upstream beside text that is not saved (`SPEC-0318` v18 behaviour 54): only
+/// the second half holds the documents back.
+fn update(call: &Call, how: Update) -> Result<Value, RpcError> {
+    let (repo, prefix, backend) = opened(call)?;
+    let p = &call.params;
+    let named = crate::git::named_unsaved(p, &prefix)?;
+    let fetched = repo.update_fetch(REMOTE_TIMEOUT).map_err(git_error)?;
+    let dry_run = p["dry_run"].as_bool() == Some(true);
+    let done = crate::git::beside_unsaved(&backend, &repo, named, |unsaved| {
+        let done = repo.update_from(fetched, how, dry_run, &unsaved);
+        done.map(|done| (done, unsaved))
+    })?;
+    let (done, unsaved) = done.map_err(git_error)?;
+    // An older window or a phone would not say what kept the update from starting.
+    if p["unsaved"].is_null() && done.held.iter().any(|f| unsaved.contains(f)) {
+        let files: Vec<String> = done.held.iter().map(|f| shown_path(f, &prefix)).collect();
+        let why = format!("local changes would be overwritten: {}", files.join(", "));
+        return Err(RpcError::new(ErrorCode::Conflict, why).hint("save the text first"));
+    }
+    finish(done, &prefix, &call.root)
+}
+
 fn network(backend: &Backend) {
     add(backend, "git", "git.fetch", Right::VcsWrite, true, |call| {
         let (repo, prefix, _) = opened(call)?;
@@ -287,15 +366,13 @@ fn network(backend: &Backend) {
         finish(done, &prefix, &call.root)
     });
     add(backend, "git", "git.pull", Right::VcsWrite, true, |call| {
-        let (repo, prefix, _) = opened(call)?;
-        let dry_run = call.params["dry_run"].as_bool() == Some(true);
-        let done = if call.params["rebase"].as_bool() == Some(true) {
-            repo.pull_rebase(dry_run, REMOTE_TIMEOUT)
-        } else {
-            repo.pull(dry_run, REMOTE_TIMEOUT)
-        }
-        .map_err(git_error)?;
-        finish(done, &prefix, &call.root)
+        update(
+            call,
+            match call.params["rebase"].as_bool() == Some(true) {
+                true => Update::Rebase,
+                false => Update::Merge,
+            },
+        )
     });
     add(
         backend,
@@ -303,13 +380,7 @@ fn network(backend: &Backend) {
         "git.reset_upstream",
         Right::VcsWrite,
         true,
-        |call| {
-            let (repo, prefix, _) = opened(call)?;
-            let done = repo
-                .reset_to_upstream(false, REMOTE_TIMEOUT)
-                .map_err(git_error)?;
-            finish(done, &prefix, &call.root)
-        },
+        |call| update(call, Update::Reset),
     );
     add(backend, "git", "git.outgoing", Right::View, false, |call| {
         let (repo, prefix, _) = opened_to_read(call)?;
@@ -456,17 +527,39 @@ fn log_actions(backend: &Backend) {
             let action = text(p, "action")?;
             let action = CommitAction::from_id(action)
                 .ok_or_else(|| invalid(format!("`{action}` is no commit action")))?;
+            let here = |act: Act| {
+                let rev = id.to_owned();
+                self::act(call, &SwitchTo::Here { act, rev })
+            };
+            if !(p["unsaved"].is_null() && p["aside"].is_null())
+                && !matches!(
+                    action,
+                    CommitAction::CherryPick
+                        | CommitAction::Reset
+                        | CommitAction::Revert
+                        | CommitAction::Drop
+                )
+            {
+                return Err(invalid(match action {
+                    CommitAction::Checkout => "use `git.checkout` with `detach`",
+                    _ => "this action takes no `unsaved` or `aside`",
+                }));
+            }
             let done = match action {
-                CommitAction::CherryPick => repo.cherry_pick(id),
-                CommitAction::Checkout => repo.checkout_revision(id),
+                CommitAction::CherryPick => return here(Act::CherryPick),
+                // As `git.checkout` (`SPEC-0318` v15 behaviour 51).
+                CommitAction::Checkout => {
+                    crate::git::switch(call, &SwitchTo::Revision(id.to_owned()))?;
+                    Ok(done_output(format!("checked out {id}")))
+                }
                 CommitAction::Reset => {
                     let mode = ResetMode::from_id(p["mode"].as_str().unwrap_or("mixed"))
                         .ok_or_else(|| invalid("`mode` is no reset mode"))?;
-                    repo.reset_to(id, mode)
+                    return here(Act::Reset(mode));
                 }
-                CommitAction::Revert => repo.revert_commit(id),
+                CommitAction::Revert => return here(Act::Revert),
                 CommitAction::Undo => repo.undo_commit(id),
-                CommitAction::Drop => repo.drop_commit(id),
+                CommitAction::Drop => return here(Act::Drop),
                 CommitAction::EditMessage => {
                     let message = text(p, "message")?;
                     if message.trim().is_empty() {

@@ -1,4 +1,4 @@
-//! `ferris-idea-sandbox-launch <policy as JSON> (--probe | -- <program> <args>…)`: the Linux
+//! `ferris-idea-sandbox-launch <policy as JSON> [--proxy <socket>] (--probe | -- <program> <args>…)`: the Linux
 //! launcher of `SPEC-0347` v3 behaviours 8–8d. It checks which layers the kernel offers and
 //! refuses when a protection would have none (behaviour 8d); then, with user namespaces, it
 //! enters new user, mount, PID and network namespaces, in which the person's ids are root, and
@@ -12,8 +12,13 @@
 //! `--offered` prints what the kernel offers; the namespaces count only when a probe through
 //! them succeeds. Every failure ends it with exit code 125 and a line
 //! starting with `ferris-idea-sandbox: refused:`; it never starts the program after a failed step.
+//!
+//! `--proxy` (v3.14 behaviours 8f, 10) names the Unix socket of the allowlist proxy and is needed
+//! exactly when the policy has hosts: the first process listens on the sandbox's own loopback and
+//! passes each connection on to that socket.
 
 use std::ffi::OsString;
+use std::path::Path;
 use std::process::ExitCode;
 
 use ferris_idea_sandbox::{Policy, REFUSED_EXIT, REFUSED_PREFIX, ValidPolicy};
@@ -23,23 +28,22 @@ fn refuse(reason: &str) -> ExitCode {
     ExitCode::from(REFUSED_EXIT as u8)
 }
 
-const USAGE: &str =
-    "usage: ferris-idea-sandbox-launch <policy as JSON> (--probe | -- <program> <args>…)";
+const USAGE: &str = "usage: ferris-idea-sandbox-launch <policy as JSON> [--proxy <socket>] (--probe | -- <program> <args>…)";
 
 fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     match args.first().and_then(|a| a.to_str()) {
         Some("--offered") if args.len() == 1 => offered(),
         Some("--inner") => match parse(&args[1..]) {
-            Ok((policy, _)) => inner(&policy, &args[1..]),
+            Ok(launch) => inner(&launch, &args[1..]),
             Err(e) => refuse(&e),
         },
         Some("--contained") => match parse(&args[1..]) {
-            Ok((policy, run)) => contained(&policy, run),
+            Ok(launch) => contained(&launch),
             Err(e) => refuse(&e),
         },
         Some(_) => match parse(&args) {
-            Ok((policy, run)) => outer(&policy, run),
+            Ok(launch) => outer(&launch),
             Err(e) => refuse(&e),
         },
         None => refuse(USAGE),
@@ -49,7 +53,27 @@ fn main() -> ExitCode {
 /// `None` for `--probe`, else the program and its arguments.
 type Run<'a> = Option<(&'a OsString, &'a [OsString])>;
 
-fn parse(args: &[OsString]) -> Result<(ValidPolicy, Run<'_>), String> {
+/// What the launcher is asked for.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+struct Launch<'a> {
+    policy: ValidPolicy,
+    /// The allowlist proxy's socket; there exactly when the policy has hosts.
+    proxy: Option<&'a Path>,
+    run: Run<'a>,
+}
+
+#[cfg(unix)]
+fn is_socket(path: &Path) -> bool {
+    use std::os::unix::fs::FileTypeExt;
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_socket())
+}
+
+#[cfg(not(unix))]
+fn is_socket(_: &Path) -> bool {
+    false
+}
+
+fn parse(args: &[OsString]) -> Result<Launch<'_>, String> {
     let json = args.first().and_then(|a| a.to_str()).ok_or(USAGE)?;
     let policy: Policy =
         serde_json::from_str(json).map_err(|e| format!("the policy is not valid JSON: {e}"))?;
@@ -58,12 +82,35 @@ fn parse(args: &[OsString]) -> Result<(ValidPolicy, Run<'_>), String> {
         let text: Vec<String> = problems.iter().map(ToString::to_string).collect();
         format!("invalid policy: {}", text.join("; "))
     })?;
-    let run = match args.get(1).and_then(|a| a.to_str()) {
-        Some("--probe") if args.len() == 2 => None,
-        Some("--") if args.len() > 2 => Some((&args[2], &args[3..])),
+    let (proxy, rest) = match args.get(1).and_then(|a| a.to_str()) {
+        Some("--proxy") => (
+            args.get(2).map(Path::new),
+            args.get(3..).unwrap_or_default(),
+        ),
+        _ => (None, &args[1..]),
+    };
+    match proxy {
+        None if !valid.hosts().is_empty() => {
+            return Err("a policy with hosts needs `--proxy <socket>`".into());
+        }
+        Some(_) if valid.hosts().is_empty() => {
+            return Err("`--proxy` is only for a policy with hosts".into());
+        }
+        Some(p) if !p.is_absolute() || !is_socket(p) => {
+            return Err(format!("{} is not a Unix socket", p.display()));
+        }
+        _ => {}
+    }
+    let run = match rest.first().and_then(|a| a.to_str()) {
+        Some("--probe") if rest.len() == 1 => None,
+        Some("--") if rest.len() > 1 => Some((&rest[1], &rest[2..])),
         _ => return Err("expected `--probe` or `-- <program> <args>…` after the policy".into()),
     };
-    Ok((valid, run))
+    Ok(Launch {
+        policy: valid,
+        proxy,
+        run,
+    })
 }
 
 #[cfg(target_os = "linux")]
@@ -77,8 +124,9 @@ fn offered() -> ExitCode {
 }
 
 #[cfg(target_os = "linux")]
-fn outer(policy: &ValidPolicy, run: Run<'_>) -> ExitCode {
+fn outer(launch: &Launch<'_>) -> ExitCode {
     use ferris_idea_sandbox::{layers, linux};
+    let Launch { policy, proxy, run } = launch;
     let Ok(me) = std::env::current_exe() else {
         return refuse("the launcher cannot find itself");
     };
@@ -92,11 +140,8 @@ fn outer(policy: &ValidPolicy, run: Run<'_>) -> ExitCode {
         policy.listen_loopback(),
     ) {
         Ok(c) => c,
-        Err(r) => return refuse(&r.reason),
+        Err(r) => return refuse(&linux::with_help(&r, &me)),
     };
-    if !policy.hosts().is_empty() {
-        return refuse("a policy with hosts cannot be enforced on Linux in this version");
-    }
     let layers_json = serde_json::to_string(&coverage).unwrap_or_default();
     if offered.user_namespaces {
         if let Err(e) = linux::enter_launch_namespaces() {
@@ -110,7 +155,7 @@ fn outer(policy: &ValidPolicy, run: Run<'_>) -> ExitCode {
         }
         return code;
     }
-    if let Err(e) = linux::confine(policy, offered.landlock_abi, false) {
+    if let Err(e) = linux::confine(policy, offered.landlock_abi, false, *proxy) {
         return refuse(&e);
     }
     match run {
@@ -123,10 +168,11 @@ fn outer(policy: &ValidPolicy, run: Run<'_>) -> ExitCode {
 }
 
 /// The PID namespace's first process, root of the launch namespaces: builds the new root, brings
-/// up loopback with `listen_loopback`, gives up root and executes itself as `--contained` (`args`: the policy and what to run).
+/// up loopback with `listen_loopback` or hosts, gives up root and executes itself as `--contained` (`args`: the policy and what to run).
 #[cfg(target_os = "linux")]
-fn inner(policy: &ValidPolicy, args: &[OsString]) -> ExitCode {
+fn inner(launch: &Launch<'_>, args: &[OsString]) -> ExitCode {
     use ferris_idea_sandbox::linux;
+    let Launch { policy, proxy, .. } = launch;
     // When the outer launcher ends, so does everything inside.
     if let Err(e) = nix::sys::prctl::set_pdeathsig(nix::sys::signal::Signal::SIGKILL) {
         return refuse(&format!("cannot tie the sandbox to the launcher: {e}"));
@@ -135,12 +181,12 @@ fn inner(policy: &ValidPolicy, args: &[OsString]) -> ExitCode {
         Ok(ids) => ids,
         Err(e) => return refuse(&e),
     };
-    if let Err(e) = linux::build_root(policy) {
+    if let Err(e) = linux::build_root(policy, *proxy) {
         return refuse(&e);
     }
-    // `listen_loopback` (SPEC-0347 v3.5 behaviour 9a): the namespace's own loopback, brought up
-    // while this process still holds the capabilities of the launch namespaces.
-    if policy.listen_loopback()
+    // `listen_loopback` (SPEC-0347 v3.5 behaviour 9a) and hosts (behaviour 10): the namespace's own
+    // loopback, brought up while this process still holds the capabilities of the launch namespaces.
+    if (policy.listen_loopback() || proxy.is_some())
         && let Err(e) = linux::bring_up_loopback()
     {
         return refuse(&e);
@@ -157,10 +203,12 @@ fn inner(policy: &ValidPolicy, args: &[OsString]) -> ExitCode {
     refuse(&format!("cannot give up root of the namespaces: {e}"))
 }
 
-/// The same process without capabilities: Landlock and seccomp, then the program.
+/// The same process without capabilities: with hosts the forwarder's listener, Landlock and
+/// seccomp, the forwarder, then the program.
 #[cfg(target_os = "linux")]
-fn contained(policy: &ValidPolicy, run: Run<'_>) -> ExitCode {
+fn contained(launch: &Launch<'_>) -> ExitCode {
     use ferris_idea_sandbox::linux;
+    let Launch { policy, proxy, run } = launch;
     if let Err(e) = nix::sys::prctl::set_pdeathsig(nix::sys::signal::Signal::SIGKILL) {
         return refuse(&format!("cannot tie the sandbox to the launcher: {e}"));
     }
@@ -170,14 +218,23 @@ fn contained(policy: &ValidPolicy, run: Run<'_>) -> ExitCode {
     if let Err(e) = linux::holds_no_capabilities() {
         return refuse(&e);
     }
-    if let Err(e) = linux::confine(policy, linux::landlock_abi(), true) {
+    let forwarder = match proxy.map(linux::Forwarder::listen).transpose() {
+        Ok(f) => f,
+        Err(e) => return refuse(&e),
+    };
+    if let Err(e) = linux::confine(policy, linux::landlock_abi(), true, *proxy) {
+        return refuse(&e);
+    }
+    if let Some(f) = forwarder
+        && let Err(e) = f.start()
+    {
         return refuse(&e);
     }
     match run {
         None => ExitCode::SUCCESS,
         Some((program, args)) => {
             let mut cmd = std::process::Command::new(program);
-            cmd.args(args);
+            cmd.args(*args);
             supervise(&mut cmd)
         }
     }
@@ -249,17 +306,17 @@ fn offered() -> ExitCode {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn outer(_: &ValidPolicy, _: Run<'_>) -> ExitCode {
+fn outer(_: &Launch<'_>) -> ExitCode {
     refuse("this launcher sandboxes on Linux only")
 }
 
 #[cfg(not(target_os = "linux"))]
-fn inner(_: &ValidPolicy, _: &[OsString]) -> ExitCode {
+fn inner(_: &Launch<'_>, _: &[OsString]) -> ExitCode {
     refuse("this launcher sandboxes on Linux only")
 }
 
 #[cfg(not(target_os = "linux"))]
-fn contained(_: &ValidPolicy, _: Run<'_>) -> ExitCode {
+fn contained(_: &Launch<'_>) -> ExitCode {
     refuse("this launcher sandboxes on Linux only")
 }
 

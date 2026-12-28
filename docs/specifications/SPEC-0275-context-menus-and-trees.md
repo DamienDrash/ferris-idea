@@ -1,6 +1,6 @@
 # SPEC-0275: Context menus, new files and shared tree behaviour
 
-- **Version:** 28 · **Date:** 2026-12-26 (v28: undo and redo by key in the Project tree also where no menu bar takes the key, behaviour 38, AK-53; v27: a rename in the Project tree leaves the keyboard on the renamed row and opens nothing, behaviour 5, AK-51; the context menu key opens the menu of what has the focus, behaviour 50, AK-52; v26: the main window always has a keyboard focus that is drawn, behaviour 28c, AK-50); 2026-11-23 (v25: the package icon is the open package node icon of
+- **Version:** 30 · **Date:** 2026-12-26 (v30: next and previous area, behaviour 28d, AK-54 — redesign slice 5); 2026-12-26 (v29: Show History is on for folders, SPEC-0085 v4 behaviour 19; v28: undo and redo by key in the Project tree also where no menu bar takes the key, behaviour 38, AK-53; v27: a rename in the Project tree leaves the keyboard on the renamed row and opens nothing, behaviour 5, AK-51; the context menu key opens the menu of what has the focus, behaviour 50, AK-52; v26: the main window always has a keyboard focus that is drawn, behaviour 28c, AK-50); 2026-11-23 (v25: the package icon is the open package node icon of
   `intellij-community` (`nodes/package`, Apache-2.0) instead of Ferris IDEA's own drawing, and a module
   file shows the open module-file icon, behaviour 30, AK-49, OBS-0093 T1 and T2); 2026-11-19 (v24: the icon of each Project tree row is in the window's semantic tree, named by its icon, so a driver tells a package, a module file and a folder apart, behaviour 30, AK-48, OBS-0093 T1 and T2); 2026-11-18 (v23: a package in a source or test folder has a package icon of Ferris IDEA's own in the Project tree, behaviour 30, AK-47, OBS-0093 T1); 2026-11-18 (v22: Move (F6) from the Project tree moves the tree's selection, a file or a folder, and is a step of the history, behaviour 49, AK-45; the checks of behaviour 40 run before the question, behaviour 38, AK-46; OBS-0088 U1, U3); 2026-11-15 (v21: `create_file` takes `text` and is a dry run unless `dry_run: false`, behaviour 13, SPEC-0006 v54); 2026-11-15 (v20: a secondary click inside a selection keeps it and the caret, behaviour 14b — OBS-0051 L8); 2026-11-14 (v19.1: outside a tree `+` and `*` are typed, behaviour 32, from the window self-test of 15:15: the terminal lost the `+` of `echo $((40+2))`); 2026-11-14 (v19: the first and the last row of a list — Home and End, and the keymap's `List-selectFirstRow` and `List-selectLastRow` — decided in one place for the lists with keyboard selection, and `List-selectFirstRowExtendSelection` and `List-selectLastRowExtendSelection` in the Project tree, behaviours 47 and 48, AK-42 and AK-43; seventh package of docs/research/KEYMAP_COVERAGE.md; v18: Show Source (`ViewSource`) opens the selection of the Project tree or of the Find tool window without moving the focus, and Copy… (`CopyElement`) copies the selected file under a new name, behaviours 45 and 46, AK-40 and AK-41; sixth package of docs/research/KEYMAP_COVERAGE.md; v17: the New popup opens with its first entry chosen, behaviour 44); 2026-11-14 (v16: the file operations of the project tree can be undone and redone from the tree, with a question first; a deleted item is kept inside the project's `.ferris-idea` folder for it; the MCP tool `file_operation_undo`; behaviours 37–43, AK-34 to AK-38, OBS-0042; v15: Path From Source Root among the tree's copy entries, behaviour 1, SPEC-0332 v2; v14: a click inside a popup never reaches what lies under it, behaviour 28b, AK-33; window check of 2026-11-14: a click on a row of Quick Switch Scheme also moved the editor's caret); 2026-11-13 (v13: the tree keys are keymap actions, Expand All and Collapse All of the focused tree, File Path, New in the same place and Open in Right Split, behaviours 32–36, docs/research/KEYMAP_COVERAGE.md; v12: a Maven or Gradle module in a sub-folder of a project without a build file of its own has its folder roles and compacted packages, SPEC-0048 v7 behaviour 10a; v11: packages are compacted and new files get their package also in source folders recognised from the files of a project without a build file, OBS-0031 finding T1, behaviours 3, 30 and 31; v10: packages in source folders compacted to one row, the option "Compact Middle Packages" and the MCP tool `project_tree`, OBS-0024 L3, behaviours 30 and 31); 2026-11-06 (v9: a submenu near the window edge moves into the window, behaviour 29; v2: Cut, Copy and Paste of files, behaviours 17–23;
   v3: several selected items in the project tree, the package of a pasted Java or Kotlin file,
@@ -67,7 +67,7 @@ way. Agents create, rename and delete files over MCP with the same rules.
    Name; what each copies: SPEC-0332 v2 behaviours 13–13f), Rename…,
    Delete…, Reveal in Finder (Open Containing Folder elsewhere), Open in Terminal, Local History ›
    Show History, Git › (Commit…, Show Git Log, Branches…). Rename and Delete are off for the project
-   folder, Show History for folders, Git outside a repository. A secondary click below the rows acts
+   folder, Git outside a repository. A secondary click below the rows acts
    on the project folder. [GEN, DOC]
 2. **Secondary click:** the right button, a two-finger trackpad click and, on macOS, a Control-click
    open a context menu; every context menu (project tree, editor, database tree, editor tabs, stripe
@@ -271,6 +271,21 @@ way. Agents create, rename and delete files over MCP with the same rules.
     never lose it to this rule. Until v26 the tree got the focus while it was hidden; no key
     reached the window then, after a restart either (usability run of 2026-12-26). The empty
     editor area shows no focus frame: its lines name the keys. [GEN]
+28d. **Next and previous area (v30):** the actions `FerrisIDEA.NextArea` and `FerrisIDEA.PreviousArea`
+    (Window › Active Tool Window; keys in SPEC-0028 behaviour 19) move the keyboard focus round the
+    main window in this order and back: the toolbar, the safe mode bar, the left and the right side
+    bar, the shown tool windows (left, bottom, right), the editor, the status bar. [GEN]
+    - What is not shown is left out: the bar of a trusted project, hidden side bars, hidden tool
+      windows, those in a window of their own, and one with nothing that can take the focus.
+    - In a tool window the focus goes where its own key puts it, in the editor area to the view over
+      the editors or the active editor; the caret, the selection and the scroll position stay.
+    - In the toolbar, the bars and the status bar it goes to the first button. Tab, Shift+Tab and the
+      arrows go round the area's buttons, Return and Space press the focused one, Escape leads to the
+      editor. A click on one of them presses it and leaves the focus where it is, as before.
+    - The safe mode bar's only button is "Trust Project…". Return there opens the question of SPEC-0278
+      with its safe answer focused, and decides nothing; a UI automation client cannot press it
+      (SPEC-0319).
+    - While a dialog or a popup has the focus the keys do nothing.
 28b. **Clicks inside a popup stay there (v14):** a press or release of a mouse button and the
     wheel over a popup of behaviour 28 act on the popup only and never reach what lies under it:
     a click on a row chooses the row and does nothing else — the editor under it keeps its caret,
@@ -885,6 +900,12 @@ way. Agents create, rename and delete files over MCP with the same rules.
   (`the_context_menu_key_opens_the_menu_of_what_has_the_focus`): the key opens the editor's menu
   with the caret unmoved, the Project tree's for the selected row and the Git log's for the selected
   commit; ⇧F10 opens none. Open: the key on a real Linux and Windows keyboard.
+- **AK-54 (v30, behaviour 28d)** In a window of the test harness (`crates/workbench/tests/it/areas.rs`)
+  with the project tree, Run and AI Chat shown and the project in safe mode: the key visits each shown
+  area once and returns to the same caret, backwards too; hidden ones are left out; Return on "Trust
+  Project…" opens the question, and Cancel leaves the project in safe mode; Tab goes round a bar's
+  buttons and Return presses one; clicks on them leave the focus in the code; with a popup open the key
+  does nothing.
 - **AK-53 (v28, behaviour 38)** In a local and a `local://` window of the test harness
   (`crates/workbench/tests/it/undo_file_operations.rs::the_keys_undo_and_redo_in_the_tree_without_a_menu_bar`),
   with keystrokes only: the last file is deleted in the tree with no editor open; ⌘Z asks, Cancel

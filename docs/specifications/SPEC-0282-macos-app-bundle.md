@@ -1,6 +1,6 @@
 # SPEC-0282: macOS app bundle and signed download
 
-- **Version:** 6 · **Date:** 2026-12-01 (v6: `--upload` adds the DMG to the draft release of its version and refuses a published one, because published releases are immutable, behaviours 15 and 16, AK-8; the project owner's decision of 2026-12-01 to make releases immutable); 2026-11-24 (v5: test bundles are signed with an Apple Development identity so the keychain's "Always allow" survives rebuilds, behaviour 4, AK-7; the project owner's decision of 2026-11-24, open question 37); 2026-11-18 (v4: without a project to reopen the Welcome window of SPEC-0355 appears instead of the folder chooser, behaviour 6); 2026-11-17 (v3: signing with an identity and the hardened runtime, the notarized and stapled DMG of a release, behaviours 4, 4a, 9–15, AK-4–AK-6; the project owner's decision of 2026-11-17 to publish 1.0 with a signed and notarized macOS download); 2026-11-15 (v2: a file opens its project and the file, SPEC-0094 v7 behaviours 18 and 19); 2026-11-04 (v1)
+- **Version:** 7 · **Date:** 2026-12-27 (v7: a second, optional DMG for Intel Macs, built on Apple silicon with a named target, behaviours 1a, 13, 14a, 16 and 17, AK-9–AK-11; proposed by the contributors pengpercy and shihuili1218 in the public pull requests 57 and 58); 2026-12-01 (v6: `--upload` adds the DMG to the draft release of its version and refuses a published one, because published releases are immutable, behaviours 15 and 16, AK-8; the project owner's decision of 2026-12-01 to make releases immutable); 2026-11-24 (v5: test bundles are signed with an Apple Development identity so the keychain's "Always allow" survives rebuilds, behaviour 4, AK-7; the project owner's decision of 2026-11-24, open question 37); 2026-11-18 (v4: without a project to reopen the Welcome window of SPEC-0355 appears instead of the folder chooser, behaviour 6); 2026-11-17 (v3: signing with an identity and the hardened runtime, the notarized and stapled DMG of a release, behaviours 4, 4a, 9–15, AK-4–AK-6; the project owner's decision of 2026-11-17 to publish 1.0 with a signed and notarized macOS download); 2026-11-15 (v2: a file opens its project and the file, SPEC-0094 v7 behaviours 18 and 19); 2026-11-04 (v1)
 - **Sources:** STD (Apple bundle layout `Contents/{Info.plist,MacOS,Resources}`, Info.plist keys
   `CFBundleIdentifier`, `CFBundleExecutable`, `CFBundleIconFile`, `CFBundleShortVersionString`,
   `CFBundleVersion`, `LSMinimumSystemVersion`, `NSHighResolutionCapable`, privacy usage
@@ -28,6 +28,14 @@ is added to the release while it is still a draft.
    check in `scripts/ci-local.sh`), `--no-build` takes the binary that is already built, and
    `--out <folder>` chooses where the bundle goes (default `target/bundle/macos`, honouring
    `CARGO_TARGET_DIR`). It runs on macOS only and replaces an older bundle at the same place.
+   1a. **Processor (v7).** Without a target the build is Cargo's native one, for the host of the Rust
+   toolchain (`rustc -vV`, not the processor of the Mac: an Intel toolchain on Apple silicon builds
+   Intel programs). `--target <triple>`, or `CARGO_BUILD_TARGET`, names `aarch64-apple-darwin` or
+   `x86_64-apple-darwin`; any other is refused before the build. A named target has a folder of its
+   own, `target/<triple>/bundle/macos`, so it never replaces the native app. The program must hold
+   exactly the expected processor's code (`lipo -archs`), also with `--no-build`; otherwise the
+   script stops before it touches an older bundle. A build that names Intel is linked for macOS 11.0
+   or later like the one for Apple silicon, unless `MACOSX_DEPLOYMENT_TARGET` says otherwise.
 2. **Contents.** `Contents/MacOS/ferris-idea` (the binary), `Contents/Resources/FerrisIDEA.icns`
    (unchanged from `packaging/icons/macos/`), `Contents/Info.plist` and `Contents/PkgInfo`.
 3. **Info.plist.** Identifier `dev.ferrisidea.FerrisIDEA` and name `Ferris IDEA` as in the plist embedded
@@ -125,8 +133,8 @@ is added to the release while it is still a draft.
    still opens offline after it was copied out of the DMG.
 13. **DMG.** The download is a DMG — chosen over a zip because a DMG can carry its own signature
    and stapled ticket, so the first open is checked offline too, and it offers the usual drag to
-   Applications — named `Ferris IDEA-<version>-macos-<arch>.dmg` (`arm64`, `x86_64` or `universal`,
-   from the binary), compressed (UDZO, HFS+), volume name `Ferris IDEA <version>`, holding the
+   Applications — named `Ferris IDEA-<version>-macos-<arch>.dmg` (`arm64` or `x86_64`,
+   from the binary, which must be the one asked for, behaviour 1a), compressed (UDZO, HFS+), volume name `Ferris IDEA <version>`, holding the
    stapled app and a link to `/Applications`. The DMG is signed with the same identity and a
    timestamp, notarized and stapled like the app.
 14. **Checks.** The script fails unless: `codesign --verify --deep --strict` accepts the app,
@@ -136,6 +144,12 @@ is added to the release while it is still a draft.
    DMG (read-only, not shown in Finder) passes the same three app checks and its `--version`
    prints the release version. It also fails when `HEAD` moved during the run. At the end it
    writes `<dmg>.sha256` and prints the commit, the version, the DMG's path and its SHA-256.
+   14a. **A program this Mac cannot run (v7).** An Intel program on Apple silicon without Rosetta
+   cannot be started. Only then (another processor than the Mac's, and macOS refuses to run it) do
+   both scripts leave out the start, the version it prints and the MCP server, make every other
+   check, and end with "NOT STARTED" and what is unchecked. A program that starts and fails is an
+   error as before. The scripts never install Rosetta, whose licence is the user's to accept. Someone
+   opens such a DMG on a Mac that can run it before the release is published.
 15. **Nothing is published.** The script talks only to Apple's notary and timestamp services; it
    never creates or publishes a release, never pushes a tag, and uploads nothing unless `--upload`
    is given (behaviour 16). Publishing the release is a separate step that needs the project
@@ -147,9 +161,15 @@ is added to the release while it is still a draft.
    upload: a release that is already published (published releases are immutable: no file can be
    added or replaced, so the fix is a new version), a missing release (the tag push creates the
    draft), a tag `v<version>` that is not on the built commit, and a draft that already has a file
-   of the DMG's name. A draft is not visible to the public; the release is published later, by the
+   of the DMG's name or its checksum file's (v7: the DMG for the other processor does not
+   count). A draft is not visible to the public; the release is published later, by the
    release's finalize step, which checks every expected file and writes `SHA256SUMS` over all of
    them, the DMG included.
+17. **The Intel download is optional (v7).** A release has the DMG for Apple silicon and its
+   `.sha256` file, always. `FerrisIDEA-<version>-macos-x86_64.dmg` and its `.sha256` file may be
+   there, both or neither: the finalize step refuses one without the other, and a DMG's checksum
+   file that names another file. The Intel DMG is signed and notarized like the first one on the
+   maintainer's Mac; the release waits for no macOS runner, and no ad-hoc signed app is offered.
 
 ## Acceptance criteria
 - **AK-1** Bundle build and checks with the debug binary in `scripts/ci-local.sh` (macOS); the
@@ -180,10 +200,18 @@ is added to the release while it is still a draft.
   release, a tag that is not on the commit and a draft that already has the DMG, each with a
   message that names the reason and uploads nothing; on a draft release it uploads the DMG and its
   `.sha256` file.
+- **AK-9** (v7) `scripts/packaging/macos_target_test.py` (stand-ins for the tools): the native
+  bundle, both named targets, an Intel toolchain on Apple silicon, a wrong and an unknown processor,
+  a program that cannot be started and one that crashes (behaviours 1a and 14a).
+- **AK-10** (v7) The same tests: the release for Intel beside the one for Apple silicon, each in a
+  file of its own name; the upload is refused when the DMG or its checksum file is there; the finalize
+  step takes both Intel files or none and still requires those for Apple silicon (behaviours 16, 17).
+- **AK-11** (v7) A real Intel app built on Apple silicon holds only `x86_64` code; the window opens on
+  an Intel Mac.
 
 ## Out of scope
 An installer package, automatic updates, publishing the release (a separate, approved step); a
-universal binary (the DMG holds the architecture it was built on); opening folders dropped on the
+universal binary (each DMG holds one processor's code); opening folders dropped on the
 Dock icon while Ferris IDEA runs; a Windows installer.
 
 ## Known deviations from the reference

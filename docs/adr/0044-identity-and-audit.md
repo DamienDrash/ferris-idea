@@ -252,7 +252,7 @@ Only crates already in the tree (`Cargo.lock`), all on the allow list of `deny.t
 | `ring` 0.17 | signature verification (RSA PKCS#1 v1.5 and PSS with SHA-256, ECDSA P-256, Ed25519), SHA-256, random | already used by `rustls` and `crates/web`; pinned exactly |
 | `chacha20poly1305` 0.11 | XChaCha20-Poly1305 with random 192-bit nonces | already used by the vault; pinned exactly |
 | `data-encoding`, `serde`, `serde_json`, `zeroize` | base64url and hex, the formats, wiping keys | already used |
-| `keyring` 3, `oo7` 0.5 (v3) | the platform key store: Keychain and Credential Manager through `keyring`, the Secret Service through `oo7`, never the Linux kernel keyring | already used by the paired channel and the database passwords, same features |
+| `keyring` 3, `oo7` 0.7 (v3) | the platform key store: Keychain and Credential Manager through `keyring`, the Secret Service through `oo7`, never the Linux kernel keyring | already used by the paired channel and the database passwords, same features |
 
 Not chosen: `openidconnect` and `jsonwebtoken` (they bring an HTTP client or the `rsa` crate with
 RUSTSEC-2023-0071 and a larger surface than the checks above), `webauthn-rs` (needs OpenSSL,

@@ -135,10 +135,10 @@ pub use secret::SecretServiceStore;
 #[cfg(debug_assertions)]
 pub use secret::test_store;
 pub use secret::{
-    Credentials, FormerKeychainStore, KeychainStore, KeyringStore, MemoryStore, RenamedStore,
-    Secret, SecretError, SecretStore, SystemStore, UNREACHABLE as KEYCHAIN_UNREACHABLE,
-    VAULT_KEY_SERVICE, current_secret_ref, is_vault_key_service, keychain_reachable,
-    renamed_services, resolve_credentials,
+    AskingStore, Credentials, FormerKeychainStore, KeychainStore, KeyringPrompt, KeyringStore,
+    MemoryStore, RenamedStore, Secret, SecretError, SecretStore, SystemStore,
+    UNREACHABLE as KEYCHAIN_UNREACHABLE, VAULT_KEY_SERVICE, current_secret_ref,
+    is_vault_key_service, keychain_reachable, renamed_services, resolve_credentials,
 };
 pub use session::{
     CONNECT_TIMEOUT, CancelHandle, Driver, Session, SessionError, TlsPlan, is_loopback, tls_plan,

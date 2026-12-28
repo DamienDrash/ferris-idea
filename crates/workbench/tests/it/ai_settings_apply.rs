@@ -309,3 +309,49 @@ fn apply_revert_and_the_masked_key(cx: &mut gpui::TestAppContext) {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// SPEC-0138 AK-19 (v10 behaviour 14e, f): an address over plain http on another computer is named
+/// where it is entered, saved as typed and never asked. 192.0.2.0/24 is for documentation only.
+#[gpui::test]
+fn an_http_address_of_another_computer_is_refused_where_it_is_entered(
+    cx: &mut gpui::TestAppContext,
+) {
+    const REFUSED: &str = "http://192.0.2.7:11434/v1";
+    let why = |cx: &mut VisualTestContext, label: &str| {
+        let id = format!("settings-ai-refused-{label}");
+        node(cx, &id, |n| n.name().unwrap_or_default().to_owned())
+    };
+    let root = workspace("settings-plain-http", &[]);
+    let (bench, cx) = window(&root, on(REFUSED), cx);
+    bench.update_in(cx, |b, window, cx| b.open_settings(Page::Ai, window, cx));
+
+    // Saved by an earlier version: kept, and named as soon as the page is shown.
+    assert_eq!(saved_endpoint(&bench, cx), REFUSED);
+    let said = why(cx, "Endpoint").expect("the page says it");
+    assert!(
+        said.starts_with("http://192.0.2.7:11434 is not used"),
+        "{said}"
+    );
+    assert!(said.contains("use https"), "{said}");
+
+    // While typing, before anything is applied.
+    retype(cx, "Endpoint", "https://192.0.2.7/v1");
+    assert_eq!(why(cx, "Endpoint"), None);
+    retype(cx, "Endpoint", "http://192.0.2.8:1/v1");
+    assert!(why(cx, "Endpoint").is_some_and(|w| w.starts_with("http://192.0.2.8:1 ")));
+    assert_eq!(saved_endpoint(&bench, cx), REFUSED);
+
+    // Applied: saved as typed, the note gives the sentence, no model list is asked for.
+    click(cx, "settings-ai-apply-Endpoint");
+    assert_eq!(saved_endpoint(&bench, cx), "http://192.0.2.8:1/v1");
+    assert_eq!(Some(note(&bench, cx)), why(cx, "Endpoint"));
+
+    // The completion's own endpoint has the same line.
+    click(cx, "settings-ai-9");
+    click(cx, "settings-ai-completion-uses-other");
+    assert_eq!(why(cx, "Completion endpoint"), None);
+    retype(cx, "Completion endpoint", REFUSED);
+    assert_eq!(why(cx, "Completion endpoint"), Some(said));
+
+    let _ = std::fs::remove_dir_all(&root);
+}

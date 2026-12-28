@@ -1,6 +1,6 @@
 # SPEC-0089: Database tool window
 
-- **Version:** 20 · **Date:** 2026-12-26 (v20: the window is used with the keyboard alone and adds the
+- **Version:** 21 · **Date:** 2026-12-28 (v21: the keys of the window hold only with exactly their modifiers, behaviour 33, AK-37); 2026-12-26 (v20: the window is used with the keyboard alone and adds the
   first connection itself, behaviours 31 and 32, AK-35 and AK-36 — usability runs of 2026-12-26);
   2026-12-04 (v19: behaviour 12 names every dialect with sequences, as
   the window lists them since SPEC-0116 v3 behaviour 11 — MariaDB, DuckDB, Oracle, SQL Server besides
@@ -250,6 +250,8 @@ See what is in the project's databases without leaving the editor.
     Source and running a statement without any connection open the connection dialog, which says what
     it is for, instead of naming the file. Nothing connects before the person saves and opens it, and a
     statement never runs by itself afterwards. [GEN]
+33. **v21 – Only its own keys:** a key of the window holds with exactly its modifiers. New (⌘N, Ctrl+N) with
+    Shift or Alt goes to the keymap, so Ctrl+Shift+N (⇧⌘O) is Go to File there as everywhere. [GEN]
 
 ## Acceptance criteria
 - **AK-1** Connection rows and details, loading, failure and empty states, groups, sections and the texts
@@ -373,6 +375,9 @@ See what is in the project's databases without leaving the editor.
 - **AK-36 (v20, behaviours 31 and 32)** Same file, `ak36_a_first_connection_with_the_mouse`: the button of the
   empty window and "+" open the dialog; the action has its title in the search; New Console and Choose Data
   Source open the dialog with a note; nothing is written.
+- **AK-37 (v21, behaviour 33)** `crates/workbench/tests/it/database_window_keys.rs`
+  `ak37_new_with_shift_is_not_new_connection`: with the focus in the window, ⌘N (Ctrl+N) opens the connection
+  dialog; with Shift or Alt added it does not.
 
 ## Out of scope
 Adding or editing connections in a dialog (F-051 remains partly open), renaming or comparing objects of

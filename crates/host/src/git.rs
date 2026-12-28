@@ -3,12 +3,13 @@
 //! repository path outside the project (a project in a sub-folder of its repository) goes out as a
 //! file name with `outside: true`.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use ferris_idea_session::watch::pause;
 use ferris_idea_session::{Backend, ErrorCode, Right, RpcError};
-use ferris_idea_vcs::{CommitOptions, Repo};
+use ferris_idea_vcs::{CommitOptions, Repo, SwitchTo};
 use serde_json::{Value, json};
 
 use crate::{HostOptions, add, backend_of, internal, invalid, text};
@@ -290,14 +291,110 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
         "git.checkout",
         Right::VcsWrite,
         true,
-        |call| {
-            let (repo, _, prefix) = open(&backend_of(call)?)?;
-            let name = text(&call.params, "name")?;
-            let create = call.params["create"].as_bool() == Some(true);
-            out(repo.checkout(name, create).map_err(git_error)?, &prefix)
-        },
+        checkout,
     );
     watch(backend, options);
+}
+
+/// `git.checkout` (`SPEC-0318` v14 behaviour 50, v15 behaviour 51).
+fn checkout(call: &ferris_idea_session::Call) -> Result<Value, RpcError> {
+    let p = &call.params;
+    let name = text(p, "name")?.to_owned();
+    let flag = |key: &str| p[key].as_bool() == Some(true);
+    let start = crate::git_ops::opt_revision(p, "start")?.map(str::to_owned);
+    let to = match (flag("create"), flag("detach"), start) {
+        (false, false, None) => SwitchTo::Branch(name),
+        (true, false, start) => SwitchTo::New { name, start },
+        (false, true, None) => SwitchTo::Revision(crate::git_ops::revision(p, "name")?.to_owned()),
+        _ => {
+            return Err(invalid(
+                "`start` needs `create`, `detach` goes with neither",
+            ));
+        }
+    };
+    switch(call, &to)
+}
+
+/// Switches to `to`: text that is not saved, in the caller's window or in any document of the host,
+/// counts as a change; from that look to the end of the switch no document changes. A clash
+/// changes nothing.
+pub(crate) fn switch(call: &ferris_idea_session::Call, to: &SwitchTo) -> Result<Value, RpcError> {
+    let p = &call.params;
+    let aside = p["aside"].as_bool() == Some(true);
+    let backend = backend_of(call)?;
+    let (repo, prefix) = if aside || to.starts_git() {
+        let (repo, prefix, _) = crate::git_ops::opened(call)?;
+        (repo, prefix)
+    } else {
+        let (repo, _, prefix) = open(&backend)?;
+        (repo, prefix)
+    };
+    // A caller that names its unsaved files takes a clash as an answer; for others it is a refusal.
+    let asks = !p["unsaved"].is_null();
+    let named = named_unsaved(p, &prefix)?;
+    let shown = |files: &[String]| {
+        let shown = files.iter().map(|f| crate::git_ops::shown_path(f, &prefix));
+        shown.collect::<Vec<_>>().join(", ")
+    };
+    beside_unsaved(&backend, &repo, named, |unsaved| {
+        if aside {
+            if !unsaved.is_empty() {
+                let why = format!("not saved on the host yet: {}", shown(&unsaved));
+                return Err(RpcError::new(ErrorCode::Conflict, why)
+                    .hint("nothing was put aside or switched; save the text first"));
+            }
+            let done = repo.smart_switch(to).map_err(git_error)?;
+            return crate::git_ops::finish(done, &prefix, &call.root);
+        }
+        let done = repo.switch_to(to, &unsaved).map_err(git_error)?;
+        let clash = !done.conflicts.is_empty();
+        if clash && !asks {
+            let files = shown(&done.conflicts);
+            let why = format!("local changes would be overwritten: {files}");
+            return Err(RpcError::new(ErrorCode::Conflict, why));
+        }
+        let mut answer = out(done, &prefix)?;
+        answer["unsaved"] = json!(unsaved);
+        if clash {
+            answer["source"] = json!(repo.switch_source(to).map_err(git_error)?);
+        }
+        crate::git_ops::tidy(&mut answer, &prefix, &call.root);
+        Ok(answer)
+    })?
+}
+
+/// The files `unsaved` of a request, by their paths in the repository; empty without one.
+pub(crate) fn named_unsaved(p: &Value, prefix: &str) -> Result<BTreeSet<String>, RpcError> {
+    if p["unsaved"].is_null() {
+        return Ok(BTreeSet::new());
+    }
+    let odd = || invalid("`unsaved` is not a list of paths");
+    let files = p["unsaved"].as_array().ok_or_else(odd)?.iter();
+    let files = files.map(|file| {
+        let file = file.as_str().ok_or_else(odd)?;
+        let file = ferris_idea_session::paths::check_relative(file)?;
+        Ok(to_repo(prefix, &file))
+    });
+    files.collect()
+}
+
+/// Runs `act` with the files whose text is not saved, those `named` and those of any document of the
+/// host; until it returns no document changes.
+pub(crate) fn beside_unsaved<T>(
+    backend: &Backend,
+    repo: &Repo,
+    mut named: BTreeSet<String>,
+    act: impl FnOnce(Vec<String>) -> T,
+) -> Result<T, RpcError> {
+    let work = repo
+        .workdir()
+        .and_then(|w| std::fs::canonicalize(w).ok())
+        .ok_or_else(|| RpcError::new(ErrorCode::NotFound, "the repository has no working tree"))?;
+    backend.between_edits(|held| {
+        let held = held.iter();
+        named.extend(held.filter_map(|f| ferris_idea_session::paths::relative(&work, f)));
+        act(named.into_iter().collect())
+    })
 }
 
 /// The modification times that change with HEAD, the index and the refs.

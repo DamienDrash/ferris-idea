@@ -86,8 +86,8 @@ Copies the switch brings side by side, none of them a licence question:
 
 | Crate | Versions | What to do |
 |---|---|---|
-| `oo7` (Linux) | 0.5.0 (ours), 0.7.3 (`gpui_platform_linux`) | raise ours to 0.7 in a dependency pull request after the switch; until then the window links two Secret Service clients |
-| `zbus` (Linux) | 5.13 (`accesskit_unix`, our `oo7`), 6.6 | goes down to what `accesskit_unix` needs |
+| `oo7` (Linux) | 0.5.0 (ours), 0.7.3 (`gpui_platform_linux`) | done 2026-12-27: ours is 0.7.3 as well, one Secret Service client |
+| `zbus` (Linux) | 5.13 (`accesskit_unix`, our `oo7`), 6.6 | since 2026-12-27: 6.9, and 5.13 only for `accesskit_unix` (change 22; exception for RUSTSEC-2026-0724 in `deny.toml`) |
 | `accesskit` | 0.25.2 (`crates/uidriver`), 0.24.1 (`gpui`) | step 5 needs one schema: `uidriver` takes the version of `gpui` |
 
 `NOTICE` and `THIRD-PARTY-NOTICES.md` keep naming GPUI (Apache-2.0, Zed Industries). The vendored
@@ -117,6 +117,8 @@ Read in the published sources; paths are relative to the crate named.
 | 13 | `App::open_window_sync` is public (new with 0.3.0) | **not public:** `App::open_window` returns a task in 0.3.0 and opens the window later; the function that opens it at once is private to the crate | **carried** (`gpui`), so that the order in which windows open stays as it is |
 | 15 | The app of a test ends with the test (new with 0.3.0) | **not there:** the test macro calls `App::quit`, which does nothing on the test platform, instead of `TestAppContext::quit`; the windows of a test live on in the tests after it | **carried** (`gpui`, `src/app/test_context.rs`). Only in builds with `test-support`, which only the tests have (`cargo tree -p ferris-idea -e normal,build,features -i gpui` names it nowhere); test: `crates/workbench/tests/it/test_app_ends.rs` |
 | 16 | A window takes the nodes of a view that describes itself in one place, and says where the focus is in it (new with 0.3.0) | **not there:** only an element with an id and a role gets a node, one by one, and only an element that tracks the focus reports it | **carried** (`gpui`). Without it about 190 places would get other ids, focus and key dispatch (SPEC-0319 behaviour 45); test: `crates/workbench/tests/screen_reader.rs` |
+| 22 | `ashpd` 0.14 instead of 0.13, so the desktop portals are on `zbus` 6 (new with 0.3.0, RUSTSEC-2026-0724) | **not there:** `gpui_platform_linux/Cargo.toml` asks for `ashpd` 0.13, which needs `zbus` 5 | **carried** (`gpui_platform_linux`) until a release of gpui takes `ashpd` 0.14 |
+| 23 | The content view of a macOS window keeps its class (new with 0.3.0, crash on Macs with a Touch Bar) | **not there:** `a11y_init` in `gpui_platform_macos/src/window.rs` takes `accesskit_macos::SubclassingAdapter`, which changes the class of a view AppKit may observe (AccessKit issue 823) | **carried** (`gpui_platform_macos`) until a release makes the content view its own class |
 
 Item 10 is the notice of change, repeated in every changed file. Summary: of the eleven changes of
 0.2.2 three are dropped (1, 4, 5) and eight are carried (2, 3, 6, 7, 8, 9, 11, 12); 13, 15 and 16 are new.
@@ -230,7 +232,7 @@ upstream sets none, so the first answer is focused) is part of patch 2 (section 
 | The Windows backend was never built (0.2.2 or upstream) | W3 starts from zero either way | unchanged by the switch; built in the Windows virtual machine in W3 at the pin |
 | A 0.x release: the next one may break the API again | every raise is porting work | small patches, breaks fixed by script where only the form changes, deliberate raises (step 8) |
 | A patch is lost or half ported | Space grants an agent's right (2), or a program's key approves one (12) | both land with the switch, each with a test that is red without it |
-| Two copies of `oo7` / `zbus` | larger binary, two Secret Service clients | `oo7` 0.7 in a pull request after the switch (section 2) |
+| Two copies of `zbus` | larger binary; `zbus` 5 has no fix for RUSTSEC-2026-0724 | only the screen reader link uses `zbus` 5, and `[bans]` in `deny.toml` refuses a second path (section 2) |
 
 ## 8. Rollback
 

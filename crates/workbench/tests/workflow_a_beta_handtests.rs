@@ -1552,7 +1552,7 @@ fn hand_test_197_safe_mode_until_trusted(cx: &mut TestAppContext) {
     );
     let said = status(&bench, cx);
     assert!(
-        said.contains("Safe mode: this project is not trusted"),
+        said.starts_with("Not started: this project is in safe mode"),
         "{said}"
     );
 

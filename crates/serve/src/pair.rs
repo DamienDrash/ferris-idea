@@ -1,6 +1,7 @@
 //! `ferris-idea serve --pair`, `--devices` and `--revoke` (`SPEC-0321` behaviours 13, 17–20), and
 //! `--relay`/`--relay-key` (`SPEC-0324` v6 behaviour 7g).
 
+use ferris_idea_core::terminal_text::{eprint_text, one_line, print_json};
 use std::io::{BufRead, IsTerminal, Write};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -46,6 +47,18 @@ struct Terminal {
     workspaces: Option<Vec<String>>,
 }
 
+/// The name a device gave itself, as a question at a terminal shows it: in quotes and
+/// shortened (`SPEC-0366` v7 behaviour 21).
+fn named(device: &str, terminal: bool) -> String {
+    if !terminal {
+        return device.to_owned();
+    }
+    let name = one_line(device);
+    let short: String = name.chars().take(60).collect();
+    let more = if short.len() < name.len() { "…" } else { "" };
+    format!("{:?}", short + more)
+}
+
 fn ask(question: &str) -> String {
     eprint!("{question}");
     let _ = std::io::stderr().flush();
@@ -60,6 +73,7 @@ impl Console for Terminal {
     }
 
     fn confirm(&self, device: &str, fingerprint: &str, digits: &str) -> bool {
+        let device = named(device, std::io::stderr().is_terminal());
         eprintln!("Device {device} ({fingerprint}) wants to pair. Digits: {digits}");
         if !std::io::stdin().is_terminal() {
             eprintln!("standard input is not a terminal; the pairing is declined (SPEC-0324)");
@@ -74,7 +88,7 @@ impl Console for Terminal {
     }
 
     fn pairing_link(&self, link: &str) {
-        eprintln!("{}", crate::pair::qr_text(link));
+        eprint_text(&(qr_text(link) + "\n"));
         eprintln!("Pairing link: {link}");
     }
 
@@ -86,6 +100,7 @@ impl Console for Terminal {
         if !std::io::stdin().is_terminal() {
             return Vec::new();
         }
+        let device = named(device, std::io::stderr().is_terminal());
         let answer = ask(&format!(
             "Workspaces {device} may open (comma separated, from {}; none if empty): ",
             offered.join(", ")
@@ -103,6 +118,7 @@ impl Console for Terminal {
             return g.clone();
         }
         let names: Vec<&str> = offered.iter().map(|r| r.name()).collect();
+        let device = named(device, std::io::stderr().is_terminal());
         let answer = ask(&format!(
             "Rights for {device} (view is always granted; `agents` includes what the project's agent tools may do; more, comma separated, from {}): ",
             names.join(", ")
@@ -419,7 +435,7 @@ pub fn revoke_workspace(
 /// `--device-log`: the newest lines of the log, one JSON object per line.
 pub fn show_log(state: &Path, fingerprint: Option<&str>) -> ExitCode {
     for line in ferris_idea_pairing::audit::read_log(state, fingerprint, 200) {
-        println!("{line}");
+        print_json(&line.to_string());
     }
     ExitCode::SUCCESS
 }
@@ -527,6 +543,22 @@ pub fn run(set: Option<WorkspaceSet>, state: &Path, o: PairOptions) -> ExitCode 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SPEC-0366 v7 AK-17: the name in the questions of a pairing is one short line in quotes at a
+    /// terminal, and as the device sent it elsewhere.
+    #[test]
+    fn a_device_is_named_in_quotes_at_a_terminal() {
+        let name = "pad\u{1b}[2J\nDigits: \"1\"\u{202e}";
+        assert_eq!(
+            named(name, true),
+            "\"pad\u{fffd}↵Digits: \\\"1\\\"\u{fffd}\""
+        );
+        assert_eq!(named(name, false), name);
+        assert_eq!(named(&"x".repeat(9000), true).chars().count(), 63);
+        // The picture of the link holds nothing the cleaner takes out.
+        let qr = qr_text("ferris-idea-pair://example");
+        assert_eq!(ferris_idea_core::terminal_text::clean(&qr), qr);
+    }
 
     #[test]
     fn rights_always_hold_view_and_refuse_unknown_names() {

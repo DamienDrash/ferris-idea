@@ -315,6 +315,20 @@ struct FollowsLayout;
 
 impl gpui::Global for FollowsLayout {}
 
+/// The keys the active layout puts in place of a US keyboard's, as the menu bar shows them now.
+/// macOS reports its keyboard also when no key changed, and a new main menu closes an open one, so
+/// the menu bar is built again only when the layout moves other keys.
+struct ShownKeys<S>(Option<std::collections::HashMap<char, char, S>>);
+
+impl<S: std::hash::BuildHasher> ShownKeys<S> {
+    /// Takes the keys `now` and says whether they differ from those shown.
+    fn changed(&mut self, now: Option<std::collections::HashMap<char, char, S>>) -> bool {
+        let changed = self.0 != now;
+        self.0 = now;
+        changed
+    }
+}
+
 /// Installs the menu bar and its shortcut labels; call again after the keymap changed. The labels
 /// follow the active keyboard layout and are set again when it changes (behaviour 3a).
 pub fn install(cx: &mut App) {
@@ -336,7 +350,13 @@ pub fn install(cx: &mut App) {
     }
     if !cx.has_global::<FollowsLayout>() {
         cx.set_global(FollowsLayout);
-        cx.on_keyboard_layout_change(install).detach();
+        let mut shown = ShownKeys(mapper.get_key_equivalents().cloned());
+        cx.on_keyboard_layout_change(move |cx| {
+            if shown.changed(cx.keyboard_mapper().get_key_equivalents().cloned()) {
+                install(cx);
+            }
+        })
+        .detach();
     }
     if cfg!(target_os = "macos") {
         bindings.push(KeyBinding::new("cmd-q", QuitIde, Some(MENU_ONLY)));
@@ -449,6 +469,16 @@ fn set_menus(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_menu_bar_is_built_again_only_for_other_keys() {
+        let german = || Some(std::collections::HashMap::from([('[', 'ö'), (']', 'ä')]));
+        let mut shown = ShownKeys(german());
+        assert!(!shown.changed(german()), "the same keyboard reported again");
+        assert!(shown.changed(None), "a US keyboard");
+        assert!(!shown.changed(None));
+        assert!(shown.changed(german()));
+    }
 
     #[test]
     fn keystrokes_in_toolkit_notation() {

@@ -7,7 +7,7 @@ Ferris IDEA's own licence ([`LICENSE.md`](LICENSE.md)) does not apply to it. Mat
 repository itself (keymaps, themes, icons, font, the built-in English dictionary) is named in
 [`NOTICE`](NOTICE) and [`LICENSES/`](docs/legal/THIRD_PARTY_LICENCES.md).
 
-The list has every package in `Cargo.lock`, for all platforms and features: 1188 packages.
+The list has every package in `Cargo.lock`, for all platforms and features: 1178 packages.
 A given binary contains only part of them; build tools, test helpers and packages of other
 platforms are listed too. The fuzzing workspace (`fuzz/`) is not shipped and not listed.
 
@@ -15,13 +15,13 @@ platforms are listed too. The fuzzing workspace (`fuzz/`) is not shipped and not
 
 | Library | Through package | Licence | Note | Texts |
 |---|---|---|---|---|
-| OpenSSL | `openssl-src` 300.6.1+3.6.3 | Apache-2.0 | Vendored build for the HTTP client on Android and for `ferris-idea serve` on Linux. | T0326 |
-| DuckDB | `libduckdb-sys` 1.20001.0 | MIT | Bundled build of the DuckDB library. DuckDB bundles further third-party code of its own; its source distribution lists it. | T0154 |
+| OpenSSL | `openssl-src` 300.6.1+3.6.3 | Apache-2.0 | Vendored build for the HTTP client on Android and for `ferris-idea serve` on Linux. | T0322 |
+| DuckDB | `libduckdb-sys` 1.20001.0 | MIT | Bundled build of the DuckDB library. DuckDB bundles further third-party code of its own; its source distribution lists it. | T0152 |
 | SQLite | `libsqlite3-sys` 0.41.0 | Public domain (blessing instead of a licence) | Bundled build of the SQLite amalgamation. | — |
-| FreeType | `freetype-sys` 0.20.1 | FTL OR GPL-2.0-only; used under the FreeType License (FTL) | Linux builds only. The FTL asks for this credit: portions of this software are copyright © The FreeType Project (www.freetype.org). All rights reserved. | T0208, T0207 |
-| BoringSSL and fiat-crypto code inside ring | `ring` 0.17.14 | Apache-2.0 AND ISC (and the notices in its files) | TLS and cryptography. | T0077, T0075, T0076, T0078 |
-| tree-sitter runtime with ICU Unicode headers | `tree-sitter` 0.26.13 | MIT; Unicode data files under the Unicode licence | The parser runtime. The grammars (`tree-sitter-*`) are generated C code in their packages, listed in the table of packages. | T0473, T0474 |
-| ODPI-C | `odpic-sys` 0.1.1 | UPL-1.0 OR Apache-2.0 | Oracle driver interface. The Oracle Instant Client it loads at run time is proprietary, installed by the user and never shipped. | T0320, T0321 |
+| FreeType | `freetype-sys` 0.20.1 | FTL OR GPL-2.0-only; used under the FreeType License (FTL) | Linux builds only. The FTL asks for this credit: portions of this software are copyright © The FreeType Project (www.freetype.org). All rights reserved. | T0206, T0205 |
+| BoringSSL and fiat-crypto code inside ring | `ring` 0.17.14 | Apache-2.0 AND ISC (and the notices in its files) | TLS and cryptography. | T0076, T0074, T0075, T0077 |
+| tree-sitter runtime with ICU Unicode headers | `tree-sitter` 0.26.13 | MIT; Unicode data files under the Unicode licence | The parser runtime. The grammars (`tree-sitter-*`) are generated C code in their packages, listed in the table of packages. | T0471, T0472 |
+| ODPI-C | `odpic-sys` 0.1.1 | UPL-1.0 OR Apache-2.0 | Oracle driver interface. The Oracle Instant Client it loads at run time is proprietary, installed by the user and never shipped. | T0316, T0317 |
 | libmongocrypt (bindings) | `mongocrypt-sys` 0.1.6+1.18.2 | Apache-2.0 | Bindings only; the package ships no licence file of its own. | — |
 
 ## 2. Rust packages
@@ -41,95 +41,91 @@ uses the package under a permissive option of that choice. "Texts" points to sec
 | [addr2line](https://crates.io/crates/addr2line/0.27.1) | 0.27.1 | Apache-2.0 OR MIT | T0002, T0003 |
 | [adler2](https://crates.io/crates/adler2/2.0.1) | 2.0.1 | 0BSD OR MIT OR Apache-2.0 | T0004, T0005, T0006 |
 | [aead](https://crates.io/crates/aead/0.6.1) | 0.6.1 | MIT OR Apache-2.0 | T0007, T0008 |
-| [aes](https://crates.io/crates/aes/0.8.4) | 0.8.4 | MIT OR Apache-2.0 | T0007, T0009 |
-| [aes](https://crates.io/crates/aes/0.9.4) | 0.9.4 | MIT OR Apache-2.0 | T0007, T0010 |
-| [aes-gcm](https://crates.io/crates/aes-gcm/0.11.1) | 0.11.1 | Apache-2.0 OR MIT | T0007, T0011 |
-| [ahash](https://crates.io/crates/ahash/0.8.12) | 0.8.12 | MIT OR Apache-2.0 | T0002, T0012 |
-| [aho-corasick](https://crates.io/crates/aho-corasick/1.1.5) | 1.1.5 | Unlicense OR MIT | T0013, T0014, T0015 |
-| [aligned](https://crates.io/crates/aligned/0.4.3) | 0.4.3 | MIT OR Apache-2.0 | T0002, T0016 |
-| [aligned-vec](https://crates.io/crates/aligned-vec/0.6.4) | 0.6.4 | MIT | T0017 |
-| [alloca](https://crates.io/crates/alloca/0.4.0) | 0.4.0 | MIT | T0018 |
-| [allocator-api2](https://crates.io/crates/allocator-api2/0.2.21) | 0.2.21 | MIT OR Apache-2.0 | T0019, T0006 |
-| [android_system_properties](https://crates.io/crates/android_system_properties/0.1.6) | 0.1.6 | MIT OR Apache-2.0 | T0020, T0021 |
+| [aes](https://crates.io/crates/aes/0.9.4) | 0.9.4 | MIT OR Apache-2.0 | T0007, T0009 |
+| [aes-gcm](https://crates.io/crates/aes-gcm/0.11.1) | 0.11.1 | Apache-2.0 OR MIT | T0007, T0010 |
+| [ahash](https://crates.io/crates/ahash/0.8.12) | 0.8.12 | MIT OR Apache-2.0 | T0002, T0011 |
+| [aho-corasick](https://crates.io/crates/aho-corasick/1.1.5) | 1.1.5 | Unlicense OR MIT | T0012, T0013, T0014 |
+| [aligned](https://crates.io/crates/aligned/0.4.3) | 0.4.3 | MIT OR Apache-2.0 | T0002, T0015 |
+| [aligned-vec](https://crates.io/crates/aligned-vec/0.6.4) | 0.6.4 | MIT | T0016 |
+| [alloca](https://crates.io/crates/alloca/0.4.0) | 0.4.0 | MIT | T0017 |
+| [allocator-api2](https://crates.io/crates/allocator-api2/0.2.21) | 0.2.21 | MIT OR Apache-2.0 | T0018, T0006 |
+| [android_system_properties](https://crates.io/crates/android_system_properties/0.1.6) | 0.1.6 | MIT OR Apache-2.0 | T0019, T0020 |
 | [anes](https://crates.io/crates/anes/0.1.6) | 0.1.6 | MIT OR Apache-2.0 | T0001 |
-| [anstyle](https://crates.io/crates/anstyle/1.0.14) | 1.0.14 | MIT OR Apache-2.0 | T0022, T0023 |
-| [anyhow](https://crates.io/crates/anyhow/1.0.104) | 1.0.104 | MIT OR Apache-2.0 | T0019, T0006 |
-| [arbitrary](https://crates.io/crates/arbitrary/1.5.0) | 1.5.0 | MIT OR Apache-2.0 | T0002, T0024 |
-| [arc-swap](https://crates.io/crates/arc-swap/1.9.3) | 1.9.3 | MIT OR Apache-2.0 | T0002, T0025 |
-| [arcstr](https://crates.io/crates/arcstr/1.2.0) | 1.2.0 | Apache-2.0 OR MIT OR Zlib | T0026, T0027, T0028 |
-| [arg_enum_proc_macro](https://crates.io/crates/arg_enum_proc_macro/0.3.4) | 0.3.4 | MIT | T0029 |
-| [arrayref](https://crates.io/crates/arrayref/0.3.9) | 0.3.9 | BSD-2-Clause | T0030 |
-| [arrayvec](https://crates.io/crates/arrayvec/0.7.8) | 0.7.8 | MIT OR Apache-2.0 | T0002, T0031 |
-| [arrow](https://crates.io/crates/arrow/60.1.0) | 60.1.0 | Apache-2.0 | T0032, T0033 |
-| [arrow-arith](https://crates.io/crates/arrow-arith/60.1.0) | 60.1.0 | Apache-2.0 | T0032, T0033 |
-| [arrow-array](https://crates.io/crates/arrow-array/60.1.0) | 60.1.0 | Apache-2.0 AND MIT | T0034, T0032, T0033 |
-| [arrow-buffer](https://crates.io/crates/arrow-buffer/60.1.0) | 60.1.0 | Apache-2.0 | T0032, T0033 |
-| [arrow-cast](https://crates.io/crates/arrow-cast/60.1.0) | 60.1.0 | Apache-2.0 | T0032, T0033 |
-| [arrow-cmp](https://crates.io/crates/arrow-cmp/60.1.0) | 60.1.0 | Apache-2.0 | T0032, T0033 |
-| [arrow-data](https://crates.io/crates/arrow-data/60.1.0) | 60.1.0 | Apache-2.0 | T0032, T0033 |
-| [arrow-ord](https://crates.io/crates/arrow-ord/60.1.0) | 60.1.0 | Apache-2.0 | T0032, T0033 |
-| [arrow-row](https://crates.io/crates/arrow-row/60.1.0) | 60.1.0 | Apache-2.0 | T0032, T0033 |
-| [arrow-schema](https://crates.io/crates/arrow-schema/60.1.0) | 60.1.0 | Apache-2.0 | T0032, T0033 |
-| [arrow-select](https://crates.io/crates/arrow-select/60.1.0) | 60.1.0 | Apache-2.0 | T0032, T0033 |
-| [arrow-string](https://crates.io/crates/arrow-string/60.1.0) | 60.1.0 | Apache-2.0 | T0032, T0033 |
-| [as-raw-xcb-connection](https://crates.io/crates/as-raw-xcb-connection/1.0.1) | 1.0.1 | MIT OR Apache-2.0 | T0035, T0036 |
-| [as-slice](https://crates.io/crates/as-slice/0.2.1) | 0.2.1 | MIT OR Apache-2.0 | T0002, T0037 |
-| [ash](https://crates.io/crates/ash/0.38.0+1.3.281) | 0.38.0+1.3.281 | MIT OR Apache-2.0 | T0038, T0039 |
-| [ashpd](https://crates.io/crates/ashpd/0.12.3) | 0.12.3 | MIT | T0040 |
-| [ashpd](https://crates.io/crates/ashpd/0.13.13) | 0.13.13 | MIT | T0040 |
-| [ashpd](https://crates.io/crates/ashpd/0.14.3) | 0.14.3 | MIT | T0040 |
-| [askama](https://crates.io/crates/askama/0.16.1) | 0.16.1 | MIT OR Apache-2.0 | T0041, T0042 |
-| [askama_derive](https://crates.io/crates/askama_derive/0.16.1) | 0.16.1 | MIT OR Apache-2.0 | T0041, T0042 |
-| [askama_macros](https://crates.io/crates/askama_macros/0.16.1) | 0.16.1 | MIT OR Apache-2.0 | T0041, T0042 |
-| [askama_parser](https://crates.io/crates/askama_parser/0.16.1) | 0.16.1 | MIT OR Apache-2.0 | T0041, T0042 |
-| [asn1-rs](https://crates.io/crates/asn1-rs/0.7.2) | 0.7.2 | MIT OR Apache-2.0 | T0002, T0043 |
-| [asn1-rs-derive](https://crates.io/crates/asn1-rs-derive/0.6.0) | 0.6.0 | MIT OR Apache-2.0 | T0002, T0043 |
+| [anstyle](https://crates.io/crates/anstyle/1.0.14) | 1.0.14 | MIT OR Apache-2.0 | T0021, T0022 |
+| [anyhow](https://crates.io/crates/anyhow/1.0.104) | 1.0.104 | MIT OR Apache-2.0 | T0018, T0006 |
+| [arbitrary](https://crates.io/crates/arbitrary/1.5.0) | 1.5.0 | MIT OR Apache-2.0 | T0002, T0023 |
+| [arc-swap](https://crates.io/crates/arc-swap/1.9.3) | 1.9.3 | MIT OR Apache-2.0 | T0002, T0024 |
+| [arcstr](https://crates.io/crates/arcstr/1.2.0) | 1.2.0 | Apache-2.0 OR MIT OR Zlib | T0025, T0026, T0027 |
+| [arg_enum_proc_macro](https://crates.io/crates/arg_enum_proc_macro/0.3.4) | 0.3.4 | MIT | T0028 |
+| [arrayref](https://crates.io/crates/arrayref/0.3.9) | 0.3.9 | BSD-2-Clause | T0029 |
+| [arrayvec](https://crates.io/crates/arrayvec/0.7.8) | 0.7.8 | MIT OR Apache-2.0 | T0002, T0030 |
+| [arrow](https://crates.io/crates/arrow/60.1.0) | 60.1.0 | Apache-2.0 | T0031, T0032 |
+| [arrow-arith](https://crates.io/crates/arrow-arith/60.1.0) | 60.1.0 | Apache-2.0 | T0031, T0032 |
+| [arrow-array](https://crates.io/crates/arrow-array/60.1.0) | 60.1.0 | Apache-2.0 AND MIT | T0033, T0031, T0032 |
+| [arrow-buffer](https://crates.io/crates/arrow-buffer/60.1.0) | 60.1.0 | Apache-2.0 | T0031, T0032 |
+| [arrow-cast](https://crates.io/crates/arrow-cast/60.1.0) | 60.1.0 | Apache-2.0 | T0031, T0032 |
+| [arrow-cmp](https://crates.io/crates/arrow-cmp/60.1.0) | 60.1.0 | Apache-2.0 | T0031, T0032 |
+| [arrow-data](https://crates.io/crates/arrow-data/60.1.0) | 60.1.0 | Apache-2.0 | T0031, T0032 |
+| [arrow-ord](https://crates.io/crates/arrow-ord/60.1.0) | 60.1.0 | Apache-2.0 | T0031, T0032 |
+| [arrow-row](https://crates.io/crates/arrow-row/60.1.0) | 60.1.0 | Apache-2.0 | T0031, T0032 |
+| [arrow-schema](https://crates.io/crates/arrow-schema/60.1.0) | 60.1.0 | Apache-2.0 | T0031, T0032 |
+| [arrow-select](https://crates.io/crates/arrow-select/60.1.0) | 60.1.0 | Apache-2.0 | T0031, T0032 |
+| [arrow-string](https://crates.io/crates/arrow-string/60.1.0) | 60.1.0 | Apache-2.0 | T0031, T0032 |
+| [as-raw-xcb-connection](https://crates.io/crates/as-raw-xcb-connection/1.0.1) | 1.0.1 | MIT OR Apache-2.0 | T0034, T0035 |
+| [as-slice](https://crates.io/crates/as-slice/0.2.1) | 0.2.1 | MIT OR Apache-2.0 | T0002, T0036 |
+| [ash](https://crates.io/crates/ash/0.38.0+1.3.281) | 0.38.0+1.3.281 | MIT OR Apache-2.0 | T0037, T0038 |
+| [ashpd](https://crates.io/crates/ashpd/0.14.3) | 0.14.3 | MIT | T0039 |
+| [askama](https://crates.io/crates/askama/0.16.1) | 0.16.1 | MIT OR Apache-2.0 | T0040, T0041 |
+| [askama_derive](https://crates.io/crates/askama_derive/0.16.1) | 0.16.1 | MIT OR Apache-2.0 | T0040, T0041 |
+| [askama_macros](https://crates.io/crates/askama_macros/0.16.1) | 0.16.1 | MIT OR Apache-2.0 | T0040, T0041 |
+| [askama_parser](https://crates.io/crates/askama_parser/0.16.1) | 0.16.1 | MIT OR Apache-2.0 | T0040, T0041 |
+| [asn1-rs](https://crates.io/crates/asn1-rs/0.7.2) | 0.7.2 | MIT OR Apache-2.0 | T0002, T0042 |
+| [asn1-rs-derive](https://crates.io/crates/asn1-rs-derive/0.6.0) | 0.6.0 | MIT OR Apache-2.0 | T0002, T0042 |
 | [asn1-rs-impl](https://crates.io/crates/asn1-rs-impl/0.2.0) | 0.2.0 | MIT/Apache-2.0 | T0001 |
-| [async-broadcast](https://crates.io/crates/async-broadcast/0.7.2) | 0.7.2 | MIT OR Apache-2.0 | T0044, T0045 |
+| [async-broadcast](https://crates.io/crates/async-broadcast/0.7.2) | 0.7.2 | MIT OR Apache-2.0 | T0043, T0044 |
 | [async-channel](https://crates.io/crates/async-channel/2.5.0) | 2.5.0 | Apache-2.0 OR MIT | T0002, T0006 |
 | [async-executor](https://crates.io/crates/async-executor/1.14.1) | 1.14.1 | Apache-2.0 OR MIT | T0002, T0006 |
 | [async-fs](https://crates.io/crates/async-fs/2.2.0) | 2.2.0 | Apache-2.0 OR MIT | T0002, T0006 |
 | [async-io](https://crates.io/crates/async-io/2.6.0) | 2.6.0 | Apache-2.0 OR MIT | T0002, T0006 |
 | [async-lock](https://crates.io/crates/async-lock/3.4.2) | 3.4.2 | Apache-2.0 OR MIT | T0002, T0006 |
-| [async-native-tls](https://crates.io/crates/async-native-tls/0.6.0) | 0.6.0 | MIT/Apache-2.0 | T0046, T0006 |
+| [async-native-tls](https://crates.io/crates/async-native-tls/0.6.0) | 0.6.0 | MIT/Apache-2.0 | T0045, T0006 |
 | [async-net](https://crates.io/crates/async-net/2.0.0) | 2.0.0 | Apache-2.0 OR MIT | T0002, T0006 |
 | [async-process](https://crates.io/crates/async-process/2.5.0) | 2.5.0 | Apache-2.0 OR MIT | T0002, T0006 |
 | [async-recursion](https://crates.io/crates/async-recursion/1.2.0) | 1.2.0 | MIT OR Apache-2.0 | T0002, T0006 |
 | [async-signal](https://crates.io/crates/async-signal/0.2.14) | 0.2.14 | Apache-2.0 OR MIT | T0002, T0006 |
 | [async-task](https://crates.io/crates/async-task/4.8.0) | 4.8.0 | Apache-2.0 OR MIT | T0002, T0006 |
-| [async-trait](https://crates.io/crates/async-trait/0.1.92) | 0.1.92 | MIT OR Apache-2.0 | T0019, T0006 |
-| [asynchronous-codec](https://crates.io/crates/asynchronous-codec/0.7.0) | 0.7.0 | MIT | T0047 |
-| [atoi](https://crates.io/crates/atoi/3.1.1) | 3.1.1 | MIT | T0048 |
-| [atomic](https://crates.io/crates/atomic/0.5.3) | 0.5.3 | Apache-2.0/MIT | T0002, T0049 |
-| [atomic-waker](https://crates.io/crates/atomic-waker/1.1.2) | 1.1.2 | Apache-2.0 OR MIT | T0002, T0006, T0050 |
-| [atspi](https://crates.io/crates/atspi/0.29.0) | 0.29.0 | Apache-2.0 OR MIT | T0051, T0052 |
-| [atspi-common](https://crates.io/crates/atspi-common/0.13.0) | 0.13.0 | Apache-2.0 OR MIT | T0051, T0052 |
-| [atspi-proxies](https://crates.io/crates/atspi-proxies/0.13.0) | 0.13.0 | Apache-2.0 OR MIT | T0051, T0052 |
-| [autocfg](https://crates.io/crates/autocfg/1.5.1) | 1.5.1 | Apache-2.0 OR MIT | T0002, T0053 |
-| [av-scenechange](https://crates.io/crates/av-scenechange/0.14.1) | 0.14.1 | MIT | T0054 |
-| [av1-grain](https://crates.io/crates/av1-grain/0.2.5) | 0.2.5 | BSD-2-Clause | T0055 |
-| [avif-serialize](https://crates.io/crates/avif-serialize/0.8.9) | 0.8.9 | BSD-3-Clause | T0056 |
-| [backtrace](https://crates.io/crates/backtrace/0.3.77) | 0.3.77 | MIT OR Apache-2.0 | T0002, T0057 |
-| [base16ct](https://crates.io/crates/base16ct/1.0.0) | 1.0.0 | Apache-2.0 OR MIT | T0007, T0058 |
-| [base64](https://crates.io/crates/base64/0.22.1) | 0.22.1 | MIT OR Apache-2.0 | T0002, T0059 |
-| [base64](https://crates.io/crates/base64/0.23.1) | 0.23.1 | MIT OR Apache-2.0 | T0002, T0060 |
-| [base64ct](https://crates.io/crates/base64ct/1.8.3) | 1.8.3 | Apache-2.0 OR MIT | T0007, T0061 |
-| [basic-toml](https://crates.io/crates/basic-toml/0.1.10) | 0.1.10 | MIT OR Apache-2.0 | T0019, T0006 |
-| [bindgen](https://crates.io/crates/bindgen/0.73.2) | 0.73.2 | BSD-3-Clause | T0062 |
-| [bit-set](https://crates.io/crates/bit-set/0.11.1) | 0.11.1 | Apache-2.0 OR MIT | T0063, T0064 |
-| [bit-vec](https://crates.io/crates/bit-vec/0.10.2) | 0.10.2 | Apache-2.0 OR MIT | T0063, T0064 |
-| [bit-vec](https://crates.io/crates/bit-vec/0.9.1) | 0.9.1 | Apache-2.0 OR MIT | T0063, T0064 |
-| [bit_field](https://crates.io/crates/bit_field/0.10.3) | 0.10.3 | Apache-2.0/MIT | T0022, T0065 |
-| [bitflags](https://crates.io/crates/bitflags/1.3.2) | 1.3.2 | MIT/Apache-2.0 | T0002, T0066 |
-| [bitflags](https://crates.io/crates/bitflags/2.13.2) | 2.13.2 | MIT OR Apache-2.0 | T0002, T0066 |
-| [bitstream-io](https://crates.io/crates/bitstream-io/4.10.0) | 4.10.0 | MIT/Apache-2.0 | T0002, T0067 |
-| [bitvec](https://crates.io/crates/bitvec/1.1.1) | 1.1.1 | MIT | T0068 |
-| [blake2](https://crates.io/crates/blake2/0.11.0) | 0.11.0 | MIT OR Apache-2.0 | T0007, T0069 |
-| [blake3](https://crates.io/crates/blake3/1.8.9) | 1.8.9 | CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception | T0070, T0071, T0072 |
-| [block-buffer](https://crates.io/crates/block-buffer/0.10.4) | 0.10.4 | MIT OR Apache-2.0 | T0007, T0073 |
-| [block-buffer](https://crates.io/crates/block-buffer/0.12.1) | 0.12.1 | MIT OR Apache-2.0 | T0007, T0074 |
-| [block-padding](https://crates.io/crates/block-padding/0.3.3) | 0.3.3 | MIT OR Apache-2.0 | T0007, T0073 |
-| [block-padding](https://crates.io/crates/block-padding/0.4.2) | 0.4.2 | MIT OR Apache-2.0 | T0007, T0074 |
+| [async-trait](https://crates.io/crates/async-trait/0.1.92) | 0.1.92 | MIT OR Apache-2.0 | T0018, T0006 |
+| [asynchronous-codec](https://crates.io/crates/asynchronous-codec/0.7.0) | 0.7.0 | MIT | T0046 |
+| [atoi](https://crates.io/crates/atoi/3.1.1) | 3.1.1 | MIT | T0047 |
+| [atomic](https://crates.io/crates/atomic/0.5.3) | 0.5.3 | Apache-2.0/MIT | T0002, T0048 |
+| [atomic-waker](https://crates.io/crates/atomic-waker/1.1.2) | 1.1.2 | Apache-2.0 OR MIT | T0002, T0006, T0049 |
+| [atspi](https://crates.io/crates/atspi/0.29.0) | 0.29.0 | Apache-2.0 OR MIT | T0050, T0051 |
+| [atspi-common](https://crates.io/crates/atspi-common/0.13.0) | 0.13.0 | Apache-2.0 OR MIT | T0050, T0051 |
+| [atspi-proxies](https://crates.io/crates/atspi-proxies/0.13.0) | 0.13.0 | Apache-2.0 OR MIT | T0050, T0051 |
+| [autocfg](https://crates.io/crates/autocfg/1.5.1) | 1.5.1 | Apache-2.0 OR MIT | T0002, T0052 |
+| [av-scenechange](https://crates.io/crates/av-scenechange/0.14.1) | 0.14.1 | MIT | T0053 |
+| [av1-grain](https://crates.io/crates/av1-grain/0.2.5) | 0.2.5 | BSD-2-Clause | T0054 |
+| [avif-serialize](https://crates.io/crates/avif-serialize/0.8.9) | 0.8.9 | BSD-3-Clause | T0055 |
+| [backtrace](https://crates.io/crates/backtrace/0.3.77) | 0.3.77 | MIT OR Apache-2.0 | T0002, T0056 |
+| [base16ct](https://crates.io/crates/base16ct/1.0.0) | 1.0.0 | Apache-2.0 OR MIT | T0007, T0057 |
+| [base64](https://crates.io/crates/base64/0.22.1) | 0.22.1 | MIT OR Apache-2.0 | T0002, T0058 |
+| [base64](https://crates.io/crates/base64/0.23.1) | 0.23.1 | MIT OR Apache-2.0 | T0002, T0059 |
+| [base64ct](https://crates.io/crates/base64ct/1.8.3) | 1.8.3 | Apache-2.0 OR MIT | T0007, T0060 |
+| [basic-toml](https://crates.io/crates/basic-toml/0.1.10) | 0.1.10 | MIT OR Apache-2.0 | T0018, T0006 |
+| [bindgen](https://crates.io/crates/bindgen/0.73.2) | 0.73.2 | BSD-3-Clause | T0061 |
+| [bit-set](https://crates.io/crates/bit-set/0.11.1) | 0.11.1 | Apache-2.0 OR MIT | T0062, T0063 |
+| [bit-vec](https://crates.io/crates/bit-vec/0.10.2) | 0.10.2 | Apache-2.0 OR MIT | T0062, T0063 |
+| [bit-vec](https://crates.io/crates/bit-vec/0.9.1) | 0.9.1 | Apache-2.0 OR MIT | T0062, T0063 |
+| [bit_field](https://crates.io/crates/bit_field/0.10.3) | 0.10.3 | Apache-2.0/MIT | T0021, T0064 |
+| [bitflags](https://crates.io/crates/bitflags/1.3.2) | 1.3.2 | MIT/Apache-2.0 | T0002, T0065 |
+| [bitflags](https://crates.io/crates/bitflags/2.13.2) | 2.13.2 | MIT OR Apache-2.0 | T0002, T0065 |
+| [bitstream-io](https://crates.io/crates/bitstream-io/4.10.0) | 4.10.0 | MIT/Apache-2.0 | T0002, T0066 |
+| [bitvec](https://crates.io/crates/bitvec/1.1.1) | 1.1.1 | MIT | T0067 |
+| [blake2](https://crates.io/crates/blake2/0.11.0) | 0.11.0 | MIT OR Apache-2.0 | T0007, T0068 |
+| [blake3](https://crates.io/crates/blake3/1.8.9) | 1.8.9 | CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception | T0069, T0070, T0071 |
+| [block-buffer](https://crates.io/crates/block-buffer/0.10.4) | 0.10.4 | MIT OR Apache-2.0 | T0007, T0072 |
+| [block-buffer](https://crates.io/crates/block-buffer/0.12.1) | 0.12.1 | MIT OR Apache-2.0 | T0007, T0073 |
+| [block-padding](https://crates.io/crates/block-padding/0.4.2) | 0.4.2 | MIT OR Apache-2.0 | T0007, T0073 |
 | [block2](https://crates.io/crates/block2/0.5.1) | 0.5.1 | MIT | T0001 |
 | [block2](https://crates.io/crates/block2/0.6.2) | 0.6.2 | MIT | T0001 |
 | [blocking](https://crates.io/crates/blocking/1.7.0) | 1.7.0 | Apache-2.0 OR MIT | T0002, T0006 |
@@ -140,493 +136,486 @@ uses the package under a permissive option of that choice. "Texts" points to sec
 | [boa_macros](https://crates.io/crates/boa_macros/0.22.0) | 0.22.0 | Unlicense OR MIT | T0001 |
 | [boa_parser](https://crates.io/crates/boa_parser/0.22.0) | 0.22.0 | Unlicense OR MIT | T0001 |
 | [boa_string](https://crates.io/crates/boa_string/0.22.0) | 0.22.0 | Unlicense OR MIT | T0001 |
-| [borsh](https://crates.io/crates/borsh/1.9.0) | 1.9.0 | MIT OR Apache-2.0 | T0079, T0006 |
-| [borsh-derive](https://crates.io/crates/borsh-derive/1.9.0) | 1.9.0 | Apache-2.0 | T0079, T0006 |
-| [bson](https://crates.io/crates/bson/2.15.0) | 2.15.0 | MIT | T0080 |
-| [bstr](https://crates.io/crates/bstr/1.13.1) | 1.13.1 | MIT OR Apache-2.0 | T0081, T0002, T0082 |
-| [btoi](https://crates.io/crates/btoi/0.5.0) | 0.5.0 | MIT OR Apache-2.0 | T0002, T0083 |
-| [built](https://crates.io/crates/built/0.8.0) | 0.8.0 | MIT | T0084 |
-| [bumpalo](https://crates.io/crates/bumpalo/3.20.3) | 3.20.3 | MIT OR Apache-2.0 | T0002, T0085 |
-| [bytemuck](https://crates.io/crates/bytemuck/1.25.2) | 1.25.2 | Zlib OR Apache-2.0 OR MIT | T0086, T0087, T0088 |
-| [bytemuck_derive](https://crates.io/crates/bytemuck_derive/1.12.1) | 1.12.1 | Zlib OR Apache-2.0 OR MIT | T0086, T0087, T0088 |
-| [byteorder](https://crates.io/crates/byteorder/1.5.0) | 1.5.0 | Unlicense OR MIT | T0013, T0014, T0015 |
-| [byteorder-lite](https://crates.io/crates/byteorder-lite/0.1.0) | 0.1.0 | Unlicense OR MIT | T0014, T0015 |
-| [bytes](https://crates.io/crates/bytes/1.12.2) | 1.12.2 | MIT | T0089 |
+| [borsh](https://crates.io/crates/borsh/1.9.0) | 1.9.0 | MIT OR Apache-2.0 | T0078, T0006 |
+| [borsh-derive](https://crates.io/crates/borsh-derive/1.9.0) | 1.9.0 | Apache-2.0 | T0078, T0006 |
+| [bson](https://crates.io/crates/bson/2.15.0) | 2.15.0 | MIT | T0079 |
+| [bstr](https://crates.io/crates/bstr/1.13.1) | 1.13.1 | MIT OR Apache-2.0 | T0080, T0002, T0081 |
+| [btoi](https://crates.io/crates/btoi/0.5.0) | 0.5.0 | MIT OR Apache-2.0 | T0002, T0082 |
+| [built](https://crates.io/crates/built/0.8.0) | 0.8.0 | MIT | T0083 |
+| [bumpalo](https://crates.io/crates/bumpalo/3.20.3) | 3.20.3 | MIT OR Apache-2.0 | T0002, T0084 |
+| [bytemuck](https://crates.io/crates/bytemuck/1.25.2) | 1.25.2 | Zlib OR Apache-2.0 OR MIT | T0085, T0086, T0087 |
+| [bytemuck_derive](https://crates.io/crates/bytemuck_derive/1.12.1) | 1.12.1 | Zlib OR Apache-2.0 OR MIT | T0085, T0086, T0087 |
+| [byteorder](https://crates.io/crates/byteorder/1.5.0) | 1.5.0 | Unlicense OR MIT | T0012, T0013, T0014 |
+| [byteorder-lite](https://crates.io/crates/byteorder-lite/0.1.0) | 0.1.0 | Unlicense OR MIT | T0013, T0014 |
+| [bytes](https://crates.io/crates/bytes/1.12.2) | 1.12.2 | MIT | T0088 |
 | [c-enum](https://crates.io/crates/c-enum/0.2.3) | 0.2.3 | MIT OR Apache-2.0 | T0002, T0006 |
-| [calloop](https://crates.io/crates/calloop/0.14.5) | 0.14.5 | MIT | T0090 |
-| [calloop-wayland-source](https://crates.io/crates/calloop-wayland-source/0.4.2) | 0.4.2 | MIT | T0091 |
+| [calloop](https://crates.io/crates/calloop/0.14.5) | 0.14.5 | MIT | T0089 |
+| [calloop-wayland-source](https://crates.io/crates/calloop-wayland-source/0.4.2) | 0.4.2 | MIT | T0090 |
 | [camino](https://crates.io/crates/camino/1.2.6) | 1.2.6 | MIT OR Apache-2.0 | T0002, T0006 |
 | [cargo-platform](https://crates.io/crates/cargo-platform/0.3.2) | 0.3.2 | MIT OR Apache-2.0 | T0005, T0006 |
 | [cargo_metadata](https://crates.io/crates/cargo_metadata/0.23.1) | 0.23.1 | MIT | T0006 |
-| [cast](https://crates.io/crates/cast/0.3.0) | 0.3.0 | MIT OR Apache-2.0 | T0002, T0092 |
-| [cbc](https://crates.io/crates/cbc/0.1.2) | 0.1.2 | MIT OR Apache-2.0 | T0007, T0093 |
-| [cbc](https://crates.io/crates/cbc/0.2.1) | 0.2.1 | MIT OR Apache-2.0 | T0007, T0093 |
-| [cbindgen](https://crates.io/crates/cbindgen/0.28.0) | 0.28.0 | MPL-2.0 | T0094 |
-| [cc](https://crates.io/crates/cc/1.2.67) | 1.2.67 | MIT OR Apache-2.0 | T0002, T0057 |
-| [cexpr](https://crates.io/crates/cexpr/0.6.0) | 0.6.0 | Apache-2.0/MIT | T0002, T0095 |
-| [cfg-if](https://crates.io/crates/cfg-if/1.0.5) | 1.0.5 | MIT OR Apache-2.0 | T0002, T0057 |
-| [cfg_aliases](https://crates.io/crates/cfg_aliases/0.1.1) | 0.1.1 | MIT | T0096, T0097 |
-| [cfg_aliases](https://crates.io/crates/cfg_aliases/0.2.2) | 0.2.2 | MIT | T0096, T0097 |
-| [chacha20](https://crates.io/crates/chacha20/0.10.2) | 0.10.2 | MIT OR Apache-2.0 | T0007, T0011 |
-| [chacha20poly1305](https://crates.io/crates/chacha20poly1305/0.11.0) | 0.11.0 | Apache-2.0 OR MIT | T0007, T0011 |
-| [chrono](https://crates.io/crates/chrono/0.4.46) | 0.4.46 | MIT OR Apache-2.0 | T0098 |
-| [ciborium](https://crates.io/crates/ciborium/0.2.2) | 0.2.2 | Apache-2.0 | T0035 |
-| [ciborium-io](https://crates.io/crates/ciborium-io/0.2.2) | 0.2.2 | Apache-2.0 | T0035 |
-| [ciborium-ll](https://crates.io/crates/ciborium-ll/0.2.2) | 0.2.2 | Apache-2.0 | T0035 |
-| [cipher](https://crates.io/crates/cipher/0.4.4) | 0.4.4 | MIT OR Apache-2.0 | T0007, T0099 |
-| [cipher](https://crates.io/crates/cipher/0.5.2) | 0.5.2 | MIT OR Apache-2.0 | T0007, T0100 |
-| [clang-sys](https://crates.io/crates/clang-sys/1.9.1) | 1.9.1 | Apache-2.0 | T0035 |
-| [clap](https://crates.io/crates/clap/4.6.7) | 4.6.7 | MIT OR Apache-2.0 | T0101, T0023 |
-| [clap_builder](https://crates.io/crates/clap_builder/4.6.7) | 4.6.7 | MIT OR Apache-2.0 | T0101, T0023 |
-| [clap_derive](https://crates.io/crates/clap_derive/4.6.7) | 4.6.7 | MIT OR Apache-2.0 | T0101, T0023 |
-| [clap_lex](https://crates.io/crates/clap_lex/1.1.1) | 1.1.1 | MIT OR Apache-2.0 | T0101, T0023 |
-| [clru](https://crates.io/crates/clru/0.6.3) | 0.6.3 | MIT | T0102 |
-| [cmov](https://crates.io/crates/cmov/0.5.4) | 0.5.4 | Apache-2.0 OR MIT | T0035, T0103 |
-| [codespan-reporting](https://crates.io/crates/codespan-reporting/0.13.1) | 0.13.1 | Apache-2.0 | T0035 |
-| [color_quant](https://crates.io/crates/color_quant/1.1.0) | 1.1.0 | MIT | T0104 |
-| [combine](https://crates.io/crates/combine/4.6.9) | 4.6.9 | MIT | T0105 |
-| [comfy-table](https://crates.io/crates/comfy-table/8.0.0) | 8.0.0 | MIT | T0106 |
+| [cast](https://crates.io/crates/cast/0.3.0) | 0.3.0 | MIT OR Apache-2.0 | T0002, T0091 |
+| [cbc](https://crates.io/crates/cbc/0.2.1) | 0.2.1 | MIT OR Apache-2.0 | T0007, T0092 |
+| [cbindgen](https://crates.io/crates/cbindgen/0.28.0) | 0.28.0 | MPL-2.0 | T0093 |
+| [cc](https://crates.io/crates/cc/1.2.67) | 1.2.67 | MIT OR Apache-2.0 | T0002, T0056 |
+| [cexpr](https://crates.io/crates/cexpr/0.6.0) | 0.6.0 | Apache-2.0/MIT | T0002, T0094 |
+| [cfg-if](https://crates.io/crates/cfg-if/1.0.5) | 1.0.5 | MIT OR Apache-2.0 | T0002, T0056 |
+| [cfg_aliases](https://crates.io/crates/cfg_aliases/0.1.1) | 0.1.1 | MIT | T0095, T0096 |
+| [cfg_aliases](https://crates.io/crates/cfg_aliases/0.2.2) | 0.2.2 | MIT | T0095, T0096 |
+| [chacha20](https://crates.io/crates/chacha20/0.10.2) | 0.10.2 | MIT OR Apache-2.0 | T0007, T0010 |
+| [chacha20poly1305](https://crates.io/crates/chacha20poly1305/0.11.0) | 0.11.0 | Apache-2.0 OR MIT | T0007, T0010 |
+| [chrono](https://crates.io/crates/chrono/0.4.46) | 0.4.46 | MIT OR Apache-2.0 | T0097 |
+| [ciborium](https://crates.io/crates/ciborium/0.2.2) | 0.2.2 | Apache-2.0 | T0034 |
+| [ciborium-io](https://crates.io/crates/ciborium-io/0.2.2) | 0.2.2 | Apache-2.0 | T0034 |
+| [ciborium-ll](https://crates.io/crates/ciborium-ll/0.2.2) | 0.2.2 | Apache-2.0 | T0034 |
+| [cipher](https://crates.io/crates/cipher/0.5.2) | 0.5.2 | MIT OR Apache-2.0 | T0007, T0098 |
+| [clang-sys](https://crates.io/crates/clang-sys/1.9.1) | 1.9.1 | Apache-2.0 | T0034 |
+| [clap](https://crates.io/crates/clap/4.6.7) | 4.6.7 | MIT OR Apache-2.0 | T0099, T0022 |
+| [clap_builder](https://crates.io/crates/clap_builder/4.6.7) | 4.6.7 | MIT OR Apache-2.0 | T0099, T0022 |
+| [clap_derive](https://crates.io/crates/clap_derive/4.6.7) | 4.6.7 | MIT OR Apache-2.0 | T0099, T0022 |
+| [clap_lex](https://crates.io/crates/clap_lex/1.1.1) | 1.1.1 | MIT OR Apache-2.0 | T0099, T0022 |
+| [clru](https://crates.io/crates/clru/0.6.3) | 0.6.3 | MIT | T0100 |
+| [cmov](https://crates.io/crates/cmov/0.5.4) | 0.5.4 | Apache-2.0 OR MIT | T0034, T0101 |
+| [codespan-reporting](https://crates.io/crates/codespan-reporting/0.13.1) | 0.13.1 | Apache-2.0 | T0034 |
+| [color_quant](https://crates.io/crates/color_quant/1.1.0) | 1.1.0 | MIT | T0102 |
+| [combine](https://crates.io/crates/combine/4.6.9) | 4.6.9 | MIT | T0103 |
+| [comfy-table](https://crates.io/crates/comfy-table/8.0.0) | 8.0.0 | MIT | T0104 |
 | [concurrent-queue](https://crates.io/crates/concurrent-queue/2.5.0) | 2.5.0 | Apache-2.0 OR MIT | T0002, T0006 |
-| [connection-string](https://crates.io/crates/connection-string/0.2.0) | 0.2.0 | MIT OR Apache-2.0 | T0044, T0045 |
-| [console_error_panic_hook](https://crates.io/crates/console_error_panic_hook/0.1.7) | 0.1.7 | Apache-2.0/MIT | T0107, T0108 |
-| [const-oid](https://crates.io/crates/const-oid/0.10.2) | 0.10.2 | Apache-2.0 OR MIT | T0007, T0109 |
-| [const-random](https://crates.io/crates/const-random/0.1.18) | 0.1.18 | MIT OR Apache-2.0 | T0002, T0110 |
-| [const-random-macro](https://crates.io/crates/const-random-macro/0.1.16) | 0.1.16 | MIT OR Apache-2.0 | T0002, T0110 |
-| [constant_time_eq](https://crates.io/crates/constant_time_eq/0.6.2) | 0.6.2 | CC0-1.0 OR MIT-0 OR Apache-2.0 | T0019, T0072, T0111 |
-| [convert_case](https://crates.io/crates/convert_case/0.10.0) | 0.10.0 | MIT | T0112 |
-| [convert_case](https://crates.io/crates/convert_case/0.11.0) | 0.11.0 | MIT | T0112 |
-| [core-foundation](https://crates.io/crates/core-foundation/0.10.0) | 0.10.0 | MIT OR Apache-2.0 | T0002, T0113 |
-| [core-foundation](https://crates.io/crates/core-foundation/0.9.4) | 0.9.4 | MIT OR Apache-2.0 | T0002, T0113 |
-| [core-foundation-sys](https://crates.io/crates/core-foundation-sys/0.8.7) | 0.8.7 | MIT OR Apache-2.0 | T0002, T0113 |
-| [core-graphics](https://crates.io/crates/core-graphics/0.24.0) | 0.24.0 | MIT OR Apache-2.0 | T0114, T0002, T0113 |
-| [core-graphics-types](https://crates.io/crates/core-graphics-types/0.2.0) | 0.2.0 | MIT OR Apache-2.0 | T0002, T0113 |
-| [core-models](https://crates.io/crates/core-models/0.0.7) | 0.0.7 | Apache-2.0 | T0035 |
-| [core-text](https://crates.io/crates/core-text/21.0.0) | 21.0.0 | MIT OR Apache-2.0 | T0114, T0002, T0113 |
-| [core_detect](https://crates.io/crates/core_detect/1.0.0) | 1.0.0 | MIT/Apache-2.0 | T0002, T0115 |
-| [core_maths](https://crates.io/crates/core_maths/0.1.1) | 0.1.1 | MIT | T0116 |
-| [cosmic-text](https://crates.io/crates/cosmic-text/0.19.0) | 0.19.0 | MIT OR Apache-2.0 | T0117, T0118 |
-| [cow-utils](https://crates.io/crates/cow-utils/0.1.3) | 0.1.3 | MIT | T0119 |
-| [cpubits](https://crates.io/crates/cpubits/0.1.1) | 0.1.1 | MIT OR Apache-2.0 | T0007, T0120 |
-| [cpufeatures](https://crates.io/crates/cpufeatures/0.2.17) | 0.2.17 | MIT OR Apache-2.0 | T0007, T0121 |
-| [cpufeatures](https://crates.io/crates/cpufeatures/0.3.1) | 0.3.1 | MIT OR Apache-2.0 | T0007, T0109 |
+| [connection-string](https://crates.io/crates/connection-string/0.2.0) | 0.2.0 | MIT OR Apache-2.0 | T0043, T0044 |
+| [console_error_panic_hook](https://crates.io/crates/console_error_panic_hook/0.1.7) | 0.1.7 | Apache-2.0/MIT | T0105, T0106 |
+| [const-oid](https://crates.io/crates/const-oid/0.10.2) | 0.10.2 | Apache-2.0 OR MIT | T0007, T0107 |
+| [const-random](https://crates.io/crates/const-random/0.1.18) | 0.1.18 | MIT OR Apache-2.0 | T0002, T0108 |
+| [const-random-macro](https://crates.io/crates/const-random-macro/0.1.16) | 0.1.16 | MIT OR Apache-2.0 | T0002, T0108 |
+| [constant_time_eq](https://crates.io/crates/constant_time_eq/0.6.2) | 0.6.2 | CC0-1.0 OR MIT-0 OR Apache-2.0 | T0018, T0071, T0109 |
+| [convert_case](https://crates.io/crates/convert_case/0.10.0) | 0.10.0 | MIT | T0110 |
+| [convert_case](https://crates.io/crates/convert_case/0.11.0) | 0.11.0 | MIT | T0110 |
+| [core-foundation](https://crates.io/crates/core-foundation/0.10.0) | 0.10.0 | MIT OR Apache-2.0 | T0002, T0111 |
+| [core-foundation](https://crates.io/crates/core-foundation/0.9.4) | 0.9.4 | MIT OR Apache-2.0 | T0002, T0111 |
+| [core-foundation-sys](https://crates.io/crates/core-foundation-sys/0.8.7) | 0.8.7 | MIT OR Apache-2.0 | T0002, T0111 |
+| [core-graphics](https://crates.io/crates/core-graphics/0.24.0) | 0.24.0 | MIT OR Apache-2.0 | T0112, T0002, T0111 |
+| [core-graphics-types](https://crates.io/crates/core-graphics-types/0.2.0) | 0.2.0 | MIT OR Apache-2.0 | T0002, T0111 |
+| [core-models](https://crates.io/crates/core-models/0.0.7) | 0.0.7 | Apache-2.0 | T0034 |
+| [core-text](https://crates.io/crates/core-text/21.0.0) | 21.0.0 | MIT OR Apache-2.0 | T0112, T0002, T0111 |
+| [core_detect](https://crates.io/crates/core_detect/1.0.0) | 1.0.0 | MIT/Apache-2.0 | T0002, T0113 |
+| [core_maths](https://crates.io/crates/core_maths/0.1.1) | 0.1.1 | MIT | T0114 |
+| [cosmic-text](https://crates.io/crates/cosmic-text/0.19.0) | 0.19.0 | MIT OR Apache-2.0 | T0115, T0116 |
+| [cow-utils](https://crates.io/crates/cow-utils/0.1.3) | 0.1.3 | MIT | T0117 |
+| [cpubits](https://crates.io/crates/cpubits/0.1.1) | 0.1.1 | MIT OR Apache-2.0 | T0007, T0118 |
+| [cpufeatures](https://crates.io/crates/cpufeatures/0.2.17) | 0.2.17 | MIT OR Apache-2.0 | T0007, T0119 |
+| [cpufeatures](https://crates.io/crates/cpufeatures/0.3.2) | 0.3.2 | MIT OR Apache-2.0 | T0007, T0107 |
 | [crabgrind](https://crates.io/crates/crabgrind/0.4.0) | 0.4.0 | MIT | T0001 |
-| [crc32fast](https://crates.io/crates/crc32fast/1.5.3) | 1.5.3 | MIT OR Apache-2.0 | T0022, T0122 |
-| [criterion](https://crates.io/crates/criterion/0.8.2) | 0.8.2 | Apache-2.0 OR MIT | T0002, T0123 |
-| [criterion-plot](https://crates.io/crates/criterion-plot/0.8.2) | 0.8.2 | Apache-2.0 OR MIT | T0002, T0123 |
-| [critical-section](https://crates.io/crates/critical-section/1.2.0) | 1.2.0 | MIT OR Apache-2.0 | T0002, T0124 |
-| [crossbeam-channel](https://crates.io/crates/crossbeam-channel/0.5.17) | 0.5.17 | MIT OR Apache-2.0 | T0002, T0125, T0126 |
-| [crossbeam-deque](https://crates.io/crates/crossbeam-deque/0.8.8) | 0.8.8 | MIT OR Apache-2.0 | T0002, T0125 |
-| [crossbeam-epoch](https://crates.io/crates/crossbeam-epoch/0.9.21) | 0.9.21 | MIT OR Apache-2.0 | T0002, T0125 |
-| [crossbeam-queue](https://crates.io/crates/crossbeam-queue/0.3.14) | 0.3.14 | MIT OR Apache-2.0 | T0002, T0125 |
-| [crossbeam-utils](https://crates.io/crates/crossbeam-utils/0.8.23) | 0.8.23 | MIT OR Apache-2.0 | T0002, T0125 |
-| [crunchy](https://crates.io/crates/crunchy/0.2.4) | 0.2.4 | MIT | T0127 |
-| [crypto-bigint](https://crates.io/crates/crypto-bigint/0.7.11) | 0.7.11 | Apache-2.0 OR MIT | T0007, T0128 |
-| [crypto-common](https://crates.io/crates/crypto-common/0.1.7) | 0.1.7 | MIT OR Apache-2.0 | T0007, T0129 |
-| [crypto-common](https://crates.io/crates/crypto-common/0.2.2) | 0.2.2 | MIT OR Apache-2.0 | T0007, T0130 |
-| [ctor](https://crates.io/crates/ctor/1.0.15) | 1.0.15 | Apache-2.0 OR MIT | T0131, T0132 |
-| [ctr](https://crates.io/crates/ctr/0.10.1) | 0.10.1 | MIT OR Apache-2.0 | T0007, T0093 |
-| [ctutils](https://crates.io/crates/ctutils/0.4.8) | 0.4.8 | Apache-2.0 OR MIT | T0035, T0133 |
-| [curve25519-dalek](https://crates.io/crates/curve25519-dalek/5.1.0) | 5.1.0 | BSD-3-Clause | T0134 |
+| [crc32fast](https://crates.io/crates/crc32fast/1.5.3) | 1.5.3 | MIT OR Apache-2.0 | T0021, T0120 |
+| [criterion](https://crates.io/crates/criterion/0.8.2) | 0.8.2 | Apache-2.0 OR MIT | T0002, T0121 |
+| [criterion-plot](https://crates.io/crates/criterion-plot/0.8.2) | 0.8.2 | Apache-2.0 OR MIT | T0002, T0121 |
+| [critical-section](https://crates.io/crates/critical-section/1.2.0) | 1.2.0 | MIT OR Apache-2.0 | T0002, T0122 |
+| [crossbeam-channel](https://crates.io/crates/crossbeam-channel/0.5.17) | 0.5.17 | MIT OR Apache-2.0 | T0002, T0123, T0124 |
+| [crossbeam-deque](https://crates.io/crates/crossbeam-deque/0.8.8) | 0.8.8 | MIT OR Apache-2.0 | T0002, T0123 |
+| [crossbeam-epoch](https://crates.io/crates/crossbeam-epoch/0.9.21) | 0.9.21 | MIT OR Apache-2.0 | T0002, T0123 |
+| [crossbeam-queue](https://crates.io/crates/crossbeam-queue/0.3.14) | 0.3.14 | MIT OR Apache-2.0 | T0002, T0123 |
+| [crossbeam-utils](https://crates.io/crates/crossbeam-utils/0.8.23) | 0.8.23 | MIT OR Apache-2.0 | T0002, T0123 |
+| [crunchy](https://crates.io/crates/crunchy/0.2.4) | 0.2.4 | MIT | T0125 |
+| [crypto-bigint](https://crates.io/crates/crypto-bigint/0.7.11) | 0.7.11 | Apache-2.0 OR MIT | T0007, T0126 |
+| [crypto-common](https://crates.io/crates/crypto-common/0.1.7) | 0.1.7 | MIT OR Apache-2.0 | T0007, T0127 |
+| [crypto-common](https://crates.io/crates/crypto-common/0.2.2) | 0.2.2 | MIT OR Apache-2.0 | T0007, T0128 |
+| [ctor](https://crates.io/crates/ctor/1.0.15) | 1.0.15 | Apache-2.0 OR MIT | T0129, T0130 |
+| [ctr](https://crates.io/crates/ctr/0.10.1) | 0.10.1 | MIT OR Apache-2.0 | T0007, T0092 |
+| [ctutils](https://crates.io/crates/ctutils/0.4.8) | 0.4.8 | Apache-2.0 OR MIT | T0034, T0131 |
+| [curve25519-dalek](https://crates.io/crates/curve25519-dalek/5.1.0) | 5.1.0 | BSD-3-Clause | T0132 |
 | [curve25519-dalek-derive](https://crates.io/crates/curve25519-dalek-derive/0.1.1) | 0.1.1 | MIT/Apache-2.0 | T0002, T0006 |
-| [darling](https://crates.io/crates/darling/0.13.4) | 0.13.4 | MIT | T0135 |
-| [darling](https://crates.io/crates/darling/0.24.1) | 0.24.1 | MIT | T0135 |
-| [darling_core](https://crates.io/crates/darling_core/0.13.4) | 0.13.4 | MIT | T0135 |
-| [darling_core](https://crates.io/crates/darling_core/0.24.1) | 0.24.1 | MIT | T0135 |
-| [darling_macro](https://crates.io/crates/darling_macro/0.13.4) | 0.13.4 | MIT | T0135 |
-| [darling_macro](https://crates.io/crates/darling_macro/0.24.1) | 0.24.1 | MIT | T0135 |
-| [dashmap](https://crates.io/crates/dashmap/6.2.1) | 6.2.1 | MIT | T0136 |
-| [data-encoding](https://crates.io/crates/data-encoding/2.11.1) | 2.11.1 | MIT | T0137 |
-| [data-url](https://crates.io/crates/data-url/0.3.2) | 0.3.2 | MIT OR Apache-2.0 | T0002, T0138 |
+| [darling](https://crates.io/crates/darling/0.13.4) | 0.13.4 | MIT | T0133 |
+| [darling](https://crates.io/crates/darling/0.24.1) | 0.24.1 | MIT | T0133 |
+| [darling_core](https://crates.io/crates/darling_core/0.13.4) | 0.13.4 | MIT | T0133 |
+| [darling_core](https://crates.io/crates/darling_core/0.24.1) | 0.24.1 | MIT | T0133 |
+| [darling_macro](https://crates.io/crates/darling_macro/0.13.4) | 0.13.4 | MIT | T0133 |
+| [darling_macro](https://crates.io/crates/darling_macro/0.24.1) | 0.24.1 | MIT | T0133 |
+| [dashmap](https://crates.io/crates/dashmap/6.2.1) | 6.2.1 | MIT | T0134 |
+| [data-encoding](https://crates.io/crates/data-encoding/2.11.1) | 2.11.1 | MIT | T0135 |
+| [data-url](https://crates.io/crates/data-url/0.3.2) | 0.3.2 | MIT OR Apache-2.0 | T0002, T0136 |
 | [defmt](https://crates.io/crates/defmt/0.3.101) | 0.3.101 | MIT OR Apache-2.0 | T0001 |
-| [defmt](https://crates.io/crates/defmt/1.2.0) | 1.2.0 | MIT OR Apache-2.0 | T0063, T0139 |
-| [defmt-macros](https://crates.io/crates/defmt-macros/1.2.0) | 1.2.0 | MIT OR Apache-2.0 | T0063, T0139 |
-| [defmt-parser](https://crates.io/crates/defmt-parser/1.1.0) | 1.1.0 | MIT OR Apache-2.0 | T0063, T0139 |
+| [defmt](https://crates.io/crates/defmt/1.2.0) | 1.2.0 | MIT OR Apache-2.0 | T0062, T0137 |
+| [defmt-macros](https://crates.io/crates/defmt-macros/1.2.0) | 1.2.0 | MIT OR Apache-2.0 | T0062, T0137 |
+| [defmt-parser](https://crates.io/crates/defmt-parser/1.1.0) | 1.1.0 | MIT OR Apache-2.0 | T0062, T0137 |
 | [delegate](https://crates.io/crates/delegate/0.13.5) | 0.13.5 | MIT OR Apache-2.0 | T0001 |
-| [der](https://crates.io/crates/der/0.8.3) | 0.8.3 | Apache-2.0 OR MIT | T0007, T0109 |
-| [der-parser](https://crates.io/crates/der-parser/10.0.0) | 10.0.0 | MIT OR Apache-2.0 | T0002, T0043 |
-| [deranged](https://crates.io/crates/deranged/0.5.9) | 0.5.9 | MIT OR Apache-2.0 | T0140, T0141 |
+| [der](https://crates.io/crates/der/0.8.3) | 0.8.3 | Apache-2.0 OR MIT | T0007, T0107 |
+| [der-parser](https://crates.io/crates/der-parser/10.0.0) | 10.0.0 | MIT OR Apache-2.0 | T0002, T0042 |
+| [deranged](https://crates.io/crates/deranged/0.5.9) | 0.5.9 | MIT OR Apache-2.0 | T0138, T0139 |
 | [derive-syn-parse](https://crates.io/crates/derive-syn-parse/0.2.0) | 0.2.0 | MIT OR Apache-2.0 | T0002, T0006 |
-| [derive-where](https://crates.io/crates/derive-where/1.7.0) | 1.7.0 | MIT OR Apache-2.0 | T0035, T0142 |
-| [derive_more](https://crates.io/crates/derive_more/2.1.1) | 2.1.1 | MIT | T0143 |
-| [derive_more-impl](https://crates.io/crates/derive_more-impl/2.1.1) | 2.1.1 | MIT | T0143 |
-| [des](https://crates.io/crates/des/0.9.0) | 0.9.0 | MIT OR Apache-2.0 | T0144, T0145 |
-| [digest](https://crates.io/crates/digest/0.10.7) | 0.10.7 | MIT OR Apache-2.0 | T0007, T0146 |
-| [digest](https://crates.io/crates/digest/0.11.3) | 0.11.3 | MIT OR Apache-2.0 | T0007, T0147 |
-| [dirs](https://crates.io/crates/dirs/6.0.0) | 6.0.0 | MIT OR Apache-2.0 | T0148, T0149 |
-| [dirs-sys](https://crates.io/crates/dirs-sys/0.5.0) | 0.5.0 | MIT OR Apache-2.0 | T0148, T0149 |
+| [derive-where](https://crates.io/crates/derive-where/1.7.0) | 1.7.0 | MIT OR Apache-2.0 | T0034, T0140 |
+| [derive_more](https://crates.io/crates/derive_more/2.1.1) | 2.1.1 | MIT | T0141 |
+| [derive_more-impl](https://crates.io/crates/derive_more-impl/2.1.1) | 2.1.1 | MIT | T0141 |
+| [des](https://crates.io/crates/des/0.9.0) | 0.9.0 | MIT OR Apache-2.0 | T0142, T0143 |
+| [digest](https://crates.io/crates/digest/0.10.7) | 0.10.7 | MIT OR Apache-2.0 | T0007, T0144 |
+| [digest](https://crates.io/crates/digest/0.11.3) | 0.11.3 | MIT OR Apache-2.0 | T0007, T0145 |
+| [dirs](https://crates.io/crates/dirs/6.0.0) | 6.0.0 | MIT OR Apache-2.0 | T0146, T0147 |
+| [dirs-sys](https://crates.io/crates/dirs-sys/0.5.0) | 0.5.0 | MIT OR Apache-2.0 | T0146, T0147 |
 | [dispatch2](https://crates.io/crates/dispatch2/0.3.1) | 0.3.1 | Zlib OR Apache-2.0 OR MIT | T0001 |
 | [displaydoc](https://crates.io/crates/displaydoc/0.2.7) | 0.2.7 | MIT OR Apache-2.0 | T0002, T0006 |
-| [dlib](https://crates.io/crates/dlib/0.5.3) | 0.5.3 | MIT | T0150 |
-| [document-features](https://crates.io/crates/document-features/0.2.12) | 0.2.12 | MIT OR Apache-2.0 | T0151, T0152 |
-| [downcast-rs](https://crates.io/crates/downcast-rs/1.2.1) | 1.2.1 | MIT/Apache-2.0 | T0063, T0153 |
+| [dlib](https://crates.io/crates/dlib/0.5.3) | 0.5.3 | MIT | T0148 |
+| [document-features](https://crates.io/crates/document-features/0.2.12) | 0.2.12 | MIT OR Apache-2.0 | T0149, T0150 |
+| [downcast-rs](https://crates.io/crates/downcast-rs/1.2.1) | 1.2.1 | MIT/Apache-2.0 | T0062, T0151 |
 | [duckdb](https://crates.io/crates/duckdb/1.20001.0) | 1.20001.0 | MIT | T0001 |
-| [dunce](https://crates.io/crates/dunce/1.0.5) | 1.0.5 | CC0-1.0 OR MIT-0 OR Apache-2.0 | T0072 |
-| [dwrote](https://crates.io/crates/dwrote/0.11.5) | 0.11.5 | MPL-2.0 | T0094 |
-| [dyn-clone](https://crates.io/crates/dyn-clone/1.0.20) | 1.0.20 | MIT OR Apache-2.0 | T0019, T0006 |
-| [dynify](https://crates.io/crates/dynify/0.1.2) | 0.1.2 | MIT OR Apache-2.0 | T0155, T0156 |
-| [dynify-macros](https://crates.io/crates/dynify-macros/0.1.2) | 0.1.2 | MIT OR Apache-2.0 | T0155, T0156 |
-| [ecdsa](https://crates.io/crates/ecdsa/0.17.1) | 0.17.1 | Apache-2.0 OR MIT | T0157, T0158 |
-| [ed25519](https://crates.io/crates/ed25519/3.0.0) | 3.0.0 | Apache-2.0 OR MIT | T0157, T0158 |
-| [ed25519-dalek](https://crates.io/crates/ed25519-dalek/3.0.0) | 3.0.0 | BSD-3-Clause | T0159 |
-| [either](https://crates.io/crates/either/1.19.0) | 1.19.0 | MIT OR Apache-2.0 | T0002, T0160 |
-| [elliptic-curve](https://crates.io/crates/elliptic-curve/0.14.3) | 0.14.3 | Apache-2.0 OR MIT | T0007, T0161 |
-| [embed-resource](https://crates.io/crates/embed-resource/3.0.12) | 3.0.12 | MIT | T0162 |
-| [encoding_rs](https://crates.io/crates/encoding_rs/0.8.35) | 0.8.35 | (Apache-2.0 OR MIT) AND BSD-3-Clause | T0163, T0035, T0164, T0165 |
+| [dunce](https://crates.io/crates/dunce/1.0.5) | 1.0.5 | CC0-1.0 OR MIT-0 OR Apache-2.0 | T0071 |
+| [dwrote](https://crates.io/crates/dwrote/0.11.5) | 0.11.5 | MPL-2.0 | T0093 |
+| [dyn-clone](https://crates.io/crates/dyn-clone/1.0.20) | 1.0.20 | MIT OR Apache-2.0 | T0018, T0006 |
+| [dynify](https://crates.io/crates/dynify/0.1.2) | 0.1.2 | MIT OR Apache-2.0 | T0153, T0154 |
+| [dynify-macros](https://crates.io/crates/dynify-macros/0.1.2) | 0.1.2 | MIT OR Apache-2.0 | T0153, T0154 |
+| [ecdsa](https://crates.io/crates/ecdsa/0.17.1) | 0.17.1 | Apache-2.0 OR MIT | T0155, T0156 |
+| [ed25519](https://crates.io/crates/ed25519/3.0.0) | 3.0.0 | Apache-2.0 OR MIT | T0155, T0156 |
+| [ed25519-dalek](https://crates.io/crates/ed25519-dalek/3.0.0) | 3.0.0 | BSD-3-Clause | T0157 |
+| [either](https://crates.io/crates/either/1.19.0) | 1.19.0 | MIT OR Apache-2.0 | T0002, T0158 |
+| [elliptic-curve](https://crates.io/crates/elliptic-curve/0.14.3) | 0.14.3 | Apache-2.0 OR MIT | T0007, T0159 |
+| [embed-resource](https://crates.io/crates/embed-resource/3.0.12) | 3.0.12 | MIT | T0160 |
+| [encoding_rs](https://crates.io/crates/encoding_rs/0.8.35) | 0.8.35 | (Apache-2.0 OR MIT) AND BSD-3-Clause | T0161, T0034, T0162, T0163 |
 | [endi](https://crates.io/crates/endi/1.1.1) | 1.1.1 | MIT | T0006 |
-| [enum_dispatch](https://crates.io/crates/enum_dispatch/0.3.13) | 0.3.13 | MIT OR Apache-2.0 | T0166 |
-| [enumflags2](https://crates.io/crates/enumflags2/0.7.12) | 0.7.12 | MIT OR Apache-2.0 | T0167, T0168 |
-| [enumflags2_derive](https://crates.io/crates/enumflags2_derive/0.7.12) | 0.7.12 | MIT OR Apache-2.0 | T0169, T0170 |
-| [enumn](https://crates.io/crates/enumn/0.1.14) | 0.1.14 | MIT OR Apache-2.0 | T0019, T0006 |
-| [equator](https://crates.io/crates/equator/0.4.2) | 0.4.2 | MIT | T0171 |
-| [equator-macro](https://crates.io/crates/equator-macro/0.4.2) | 0.4.2 | MIT | T0171 |
-| [equivalent](https://crates.io/crates/equivalent/1.0.3) | 1.0.3 | Apache-2.0 OR MIT | T0002, T0172 |
-| [errno](https://crates.io/crates/errno/0.3.14) | 0.3.14 | MIT OR Apache-2.0 | T0002, T0173 |
-| [etagere](https://crates.io/crates/etagere/0.2.15) | 0.2.15 | MIT/Apache-2.0 | T0174, T0175 |
-| [euclid](https://crates.io/crates/euclid/0.22.14) | 0.22.14 | MIT OR Apache-2.0 | T0114, T0002, T0113 |
+| [enum_dispatch](https://crates.io/crates/enum_dispatch/0.3.13) | 0.3.13 | MIT OR Apache-2.0 | T0164 |
+| [enumflags2](https://crates.io/crates/enumflags2/0.7.12) | 0.7.12 | MIT OR Apache-2.0 | T0165, T0166 |
+| [enumflags2_derive](https://crates.io/crates/enumflags2_derive/0.7.12) | 0.7.12 | MIT OR Apache-2.0 | T0167, T0168 |
+| [enumn](https://crates.io/crates/enumn/0.1.14) | 0.1.14 | MIT OR Apache-2.0 | T0018, T0006 |
+| [equator](https://crates.io/crates/equator/0.4.2) | 0.4.2 | MIT | T0169 |
+| [equator-macro](https://crates.io/crates/equator-macro/0.4.2) | 0.4.2 | MIT | T0169 |
+| [equivalent](https://crates.io/crates/equivalent/1.0.3) | 1.0.3 | Apache-2.0 OR MIT | T0002, T0170 |
+| [errno](https://crates.io/crates/errno/0.3.14) | 0.3.14 | MIT OR Apache-2.0 | T0002, T0171 |
+| [etagere](https://crates.io/crates/etagere/0.2.15) | 0.2.15 | MIT/Apache-2.0 | T0172, T0173 |
+| [euclid](https://crates.io/crates/euclid/0.22.14) | 0.22.14 | MIT OR Apache-2.0 | T0112, T0002, T0111 |
 | [event-listener](https://crates.io/crates/event-listener/5.4.2) | 5.4.2 | Apache-2.0 OR MIT | T0002, T0006 |
 | [event-listener-strategy](https://crates.io/crates/event-listener-strategy/0.5.4) | 0.5.4 | Apache-2.0 OR MIT | T0002, T0006 |
-| [exr](https://crates.io/crates/exr/1.74.2) | 1.74.2 | BSD-3-Clause | T0176 |
-| [fallible-iterator](https://crates.io/crates/fallible-iterator/0.2.0) | 0.2.0 | MIT/Apache-2.0 | T0022, T0177 |
-| [fallible-iterator](https://crates.io/crates/fallible-iterator/0.3.0) | 0.3.0 | MIT/Apache-2.0 | T0022, T0177 |
-| [fallible-streaming-iterator](https://crates.io/crates/fallible-streaming-iterator/0.1.9) | 0.1.9 | MIT/Apache-2.0 | T0022, T0178 |
-| [fast-float2](https://crates.io/crates/fast-float2/0.2.4) | 0.2.4 | MIT OR Apache-2.0 | T0179, T0006 |
-| [faster-hex](https://crates.io/crates/faster-hex/0.10.1) | 0.10.1 | MIT | T0180 |
+| [exr](https://crates.io/crates/exr/1.74.2) | 1.74.2 | BSD-3-Clause | T0174 |
+| [fallible-iterator](https://crates.io/crates/fallible-iterator/0.2.0) | 0.2.0 | MIT/Apache-2.0 | T0021, T0175 |
+| [fallible-iterator](https://crates.io/crates/fallible-iterator/0.3.0) | 0.3.0 | MIT/Apache-2.0 | T0021, T0175 |
+| [fallible-streaming-iterator](https://crates.io/crates/fallible-streaming-iterator/0.1.9) | 0.1.9 | MIT/Apache-2.0 | T0021, T0176 |
+| [fast-float2](https://crates.io/crates/fast-float2/0.2.4) | 0.2.4 | MIT OR Apache-2.0 | T0177, T0006 |
+| [faster-hex](https://crates.io/crates/faster-hex/0.10.1) | 0.10.1 | MIT | T0178 |
 | [fastrand](https://crates.io/crates/fastrand/2.5.0) | 2.5.0 | Apache-2.0 OR MIT | T0002, T0006 |
-| [fax](https://crates.io/crates/fax/0.2.7) | 0.2.7 | MIT | T0181 |
-| [fdeflate](https://crates.io/crates/fdeflate/0.3.7) | 0.3.7 | MIT OR Apache-2.0 | T0155, T0182 |
-| [fearless_simd](https://crates.io/crates/fearless_simd/1.3.0) | 1.3.0 | Apache-2.0 OR MIT | T0155, T0183 |
-| [ff](https://crates.io/crates/ff/0.14.0) | 0.14.0 | MIT/Apache-2.0 | T0002, T0184 |
-| [fiat-crypto](https://crates.io/crates/fiat-crypto/0.3.0) | 0.3.0 | MIT OR Apache-2.0 OR BSD-1-Clause | T0185, T0078, T0186, T0187 |
-| [filedescriptor](https://crates.io/crates/filedescriptor/0.8.3) | 0.8.3 | MIT | T0188 |
-| [filetime](https://crates.io/crates/filetime/0.2.29) | 0.2.29 | MIT/Apache-2.0 | T0002, T0057 |
-| [filtra](https://crates.io/crates/filtra/0.1.1) | 0.1.1 | Apache-2.0 OR MIT | T0155, T0189 |
-| [filtra_core](https://crates.io/crates/filtra_core/0.1.1) | 0.1.1 | Apache-2.0 OR MIT | T0155, T0189 |
-| [filtra_kernels](https://crates.io/crates/filtra_kernels/0.1.1) | 0.1.1 | Apache-2.0 OR MIT | T0155, T0189 |
-| [filtra_types](https://crates.io/crates/filtra_types/0.1.1) | 0.1.1 | Apache-2.0 OR MIT | T0155, T0189 |
-| [find-msvc-tools](https://crates.io/crates/find-msvc-tools/0.1.15) | 0.1.15 | MIT OR Apache-2.0 | T0002, T0057 |
-| [fixedbitset](https://crates.io/crates/fixedbitset/0.5.9) | 0.5.9 | MIT OR Apache-2.0 | T0002, T0190 |
-| [flate2](https://crates.io/crates/flate2/1.1.11) | 1.1.11 | MIT OR Apache-2.0 | T0002, T0191 |
-| [float-cmp](https://crates.io/crates/float-cmp/0.9.0) | 0.9.0 | MIT | T0192 |
-| [float-ord](https://crates.io/crates/float-ord/0.3.2) | 0.3.2 | MIT / Apache-2.0 | T0022, T0193 |
-| [fluent-bundle](https://crates.io/crates/fluent-bundle/0.16.0) | 0.16.0 | Apache-2.0 OR MIT | T0194, T0195 |
+| [fax](https://crates.io/crates/fax/0.2.7) | 0.2.7 | MIT | T0179 |
+| [fdeflate](https://crates.io/crates/fdeflate/0.3.7) | 0.3.7 | MIT OR Apache-2.0 | T0153, T0180 |
+| [fearless_simd](https://crates.io/crates/fearless_simd/1.3.0) | 1.3.0 | Apache-2.0 OR MIT | T0153, T0181 |
+| [ff](https://crates.io/crates/ff/0.14.0) | 0.14.0 | MIT/Apache-2.0 | T0002, T0182 |
+| [fiat-crypto](https://crates.io/crates/fiat-crypto/0.3.0) | 0.3.0 | MIT OR Apache-2.0 OR BSD-1-Clause | T0183, T0077, T0184, T0185 |
+| [filedescriptor](https://crates.io/crates/filedescriptor/0.8.3) | 0.8.3 | MIT | T0186 |
+| [filetime](https://crates.io/crates/filetime/0.2.29) | 0.2.29 | MIT/Apache-2.0 | T0002, T0056 |
+| [filtra](https://crates.io/crates/filtra/0.1.1) | 0.1.1 | Apache-2.0 OR MIT | T0153, T0187 |
+| [filtra_core](https://crates.io/crates/filtra_core/0.1.1) | 0.1.1 | Apache-2.0 OR MIT | T0153, T0187 |
+| [filtra_kernels](https://crates.io/crates/filtra_kernels/0.1.1) | 0.1.1 | Apache-2.0 OR MIT | T0153, T0187 |
+| [filtra_types](https://crates.io/crates/filtra_types/0.1.1) | 0.1.1 | Apache-2.0 OR MIT | T0153, T0187 |
+| [find-msvc-tools](https://crates.io/crates/find-msvc-tools/0.1.15) | 0.1.15 | MIT OR Apache-2.0 | T0002, T0056 |
+| [fixedbitset](https://crates.io/crates/fixedbitset/0.5.9) | 0.5.9 | MIT OR Apache-2.0 | T0002, T0188 |
+| [flate2](https://crates.io/crates/flate2/1.1.11) | 1.1.11 | MIT OR Apache-2.0 | T0002, T0189 |
+| [float-cmp](https://crates.io/crates/float-cmp/0.9.0) | 0.9.0 | MIT | T0190 |
+| [float-ord](https://crates.io/crates/float-ord/0.3.2) | 0.3.2 | MIT / Apache-2.0 | T0021, T0191 |
+| [fluent-bundle](https://crates.io/crates/fluent-bundle/0.16.0) | 0.16.0 | Apache-2.0 OR MIT | T0192, T0193 |
 | [fluent-langneg](https://crates.io/crates/fluent-langneg/0.13.1) | 0.13.1 | Apache-2.0 OR MIT | T0001 |
-| [fluent-syntax](https://crates.io/crates/fluent-syntax/0.12.0) | 0.12.0 | Apache-2.0 OR MIT | T0194, T0195 |
-| [flume](https://crates.io/crates/flume/0.12.0) | 0.12.0 | Apache-2.0/MIT | T0196, T0006 |
-| [fnv](https://crates.io/crates/fnv/1.0.7) | 1.0.7 | Apache-2.0 / MIT | T0002, T0197 |
-| [foldhash](https://crates.io/crates/foldhash/0.1.5) | 0.1.5 | Zlib | T0198 |
-| [foldhash](https://crates.io/crates/foldhash/0.2.0) | 0.2.0 | Zlib | T0198 |
-| [font-types](https://crates.io/crates/font-types/0.11.3) | 0.11.3 | MIT OR Apache-2.0 | T0199, T0200 |
-| [font-types](https://crates.io/crates/font-types/0.12.7) | 0.12.7 | MIT OR Apache-2.0 | T0201, T0202 |
-| [fontconfig-parser](https://crates.io/crates/fontconfig-parser/0.5.8) | 0.5.8 | MIT | T0203 |
-| [fontdb](https://crates.io/crates/fontdb/0.23.0) | 0.23.0 | MIT | T0204 |
-| [fontdb](https://crates.io/crates/fontdb/0.24.0) | 0.24.0 | MIT | T0204 |
-| [foreign-types](https://crates.io/crates/foreign-types/0.3.2) | 0.3.2 | MIT/Apache-2.0 | T0022, T0205 |
-| [foreign-types](https://crates.io/crates/foreign-types/0.5.0) | 0.5.0 | MIT/Apache-2.0 | T0022, T0205 |
-| [foreign-types-macros](https://crates.io/crates/foreign-types-macros/0.2.4) | 0.2.4 | MIT/Apache-2.0 | T0022, T0205 |
-| [foreign-types-shared](https://crates.io/crates/foreign-types-shared/0.1.1) | 0.1.1 | MIT/Apache-2.0 | T0022, T0205 |
-| [foreign-types-shared](https://crates.io/crates/foreign-types-shared/0.3.1) | 0.3.1 | MIT/Apache-2.0 | T0022, T0205 |
-| [form_urlencoded](https://crates.io/crates/form_urlencoded/1.2.3) | 1.2.3 | MIT OR Apache-2.0 | T0002, T0206 |
-| [freetype-sys](https://crates.io/crates/freetype-sys/0.20.1) | 0.20.1 | MIT | T0209 |
+| [fluent-syntax](https://crates.io/crates/fluent-syntax/0.12.0) | 0.12.0 | Apache-2.0 OR MIT | T0192, T0193 |
+| [flume](https://crates.io/crates/flume/0.12.0) | 0.12.0 | Apache-2.0/MIT | T0194, T0006 |
+| [fnv](https://crates.io/crates/fnv/1.0.7) | 1.0.7 | Apache-2.0 / MIT | T0002, T0195 |
+| [foldhash](https://crates.io/crates/foldhash/0.1.5) | 0.1.5 | Zlib | T0196 |
+| [foldhash](https://crates.io/crates/foldhash/0.2.0) | 0.2.0 | Zlib | T0196 |
+| [font-types](https://crates.io/crates/font-types/0.11.3) | 0.11.3 | MIT OR Apache-2.0 | T0197, T0198 |
+| [font-types](https://crates.io/crates/font-types/0.12.7) | 0.12.7 | MIT OR Apache-2.0 | T0199, T0200 |
+| [fontconfig-parser](https://crates.io/crates/fontconfig-parser/0.5.8) | 0.5.8 | MIT | T0201 |
+| [fontdb](https://crates.io/crates/fontdb/0.23.0) | 0.23.0 | MIT | T0202 |
+| [fontdb](https://crates.io/crates/fontdb/0.24.0) | 0.24.0 | MIT | T0202 |
+| [foreign-types](https://crates.io/crates/foreign-types/0.3.2) | 0.3.2 | MIT/Apache-2.0 | T0021, T0203 |
+| [foreign-types](https://crates.io/crates/foreign-types/0.5.0) | 0.5.0 | MIT/Apache-2.0 | T0021, T0203 |
+| [foreign-types-macros](https://crates.io/crates/foreign-types-macros/0.2.4) | 0.2.4 | MIT/Apache-2.0 | T0021, T0203 |
+| [foreign-types-shared](https://crates.io/crates/foreign-types-shared/0.1.1) | 0.1.1 | MIT/Apache-2.0 | T0021, T0203 |
+| [foreign-types-shared](https://crates.io/crates/foreign-types-shared/0.3.1) | 0.3.1 | MIT/Apache-2.0 | T0021, T0203 |
+| [form_urlencoded](https://crates.io/crates/form_urlencoded/1.2.3) | 1.2.3 | MIT OR Apache-2.0 | T0002, T0204 |
+| [freetype-sys](https://crates.io/crates/freetype-sys/0.20.1) | 0.20.1 | MIT | T0207 |
 | [fs-err](https://crates.io/crates/fs-err/3.3.2) | 3.3.2 | MIT OR Apache-2.0 | T0002, T0006 |
-| [funty](https://crates.io/crates/funty/2.0.0) | 2.0.0 | MIT | T0210 |
-| [futures](https://crates.io/crates/futures/0.3.34) | 0.3.34 | MIT OR Apache-2.0 | T0211, T0212 |
-| [futures-channel](https://crates.io/crates/futures-channel/0.3.34) | 0.3.34 | MIT OR Apache-2.0 | T0211, T0212 |
-| [futures-concurrency](https://crates.io/crates/futures-concurrency/7.7.1) | 7.7.1 | MIT OR Apache-2.0 | T0044, T0045 |
-| [futures-core](https://crates.io/crates/futures-core/0.3.34) | 0.3.34 | MIT OR Apache-2.0 | T0211, T0212 |
-| [futures-executor](https://crates.io/crates/futures-executor/0.3.34) | 0.3.34 | MIT OR Apache-2.0 | T0211, T0212 |
-| [futures-io](https://crates.io/crates/futures-io/0.3.34) | 0.3.34 | MIT OR Apache-2.0 | T0211, T0212 |
-| [futures-lite](https://crates.io/crates/futures-lite/2.7.0) | 2.7.0 | Apache-2.0 OR MIT | T0002, T0006, T0050 |
-| [futures-macro](https://crates.io/crates/futures-macro/0.3.34) | 0.3.34 | MIT OR Apache-2.0 | T0211, T0212 |
-| [futures-sink](https://crates.io/crates/futures-sink/0.3.34) | 0.3.34 | MIT OR Apache-2.0 | T0211, T0212 |
-| [futures-task](https://crates.io/crates/futures-task/0.3.34) | 0.3.34 | MIT OR Apache-2.0 | T0211, T0212 |
-| [futures-timer](https://crates.io/crates/futures-timer/3.0.4) | 3.0.4 | MIT/Apache-2.0 | T0002, T0057 |
-| [futures-util](https://crates.io/crates/futures-util/0.3.34) | 0.3.34 | MIT OR Apache-2.0 | T0211, T0212 |
-| [generic-array](https://crates.io/crates/generic-array/0.14.7) | 0.14.7 | MIT | T0213 |
+| [funty](https://crates.io/crates/funty/2.0.0) | 2.0.0 | MIT | T0208 |
+| [futures](https://crates.io/crates/futures/0.3.34) | 0.3.34 | MIT OR Apache-2.0 | T0209, T0210 |
+| [futures-channel](https://crates.io/crates/futures-channel/0.3.34) | 0.3.34 | MIT OR Apache-2.0 | T0209, T0210 |
+| [futures-concurrency](https://crates.io/crates/futures-concurrency/7.7.1) | 7.7.1 | MIT OR Apache-2.0 | T0043, T0044 |
+| [futures-core](https://crates.io/crates/futures-core/0.3.34) | 0.3.34 | MIT OR Apache-2.0 | T0209, T0210 |
+| [futures-executor](https://crates.io/crates/futures-executor/0.3.34) | 0.3.34 | MIT OR Apache-2.0 | T0209, T0210 |
+| [futures-io](https://crates.io/crates/futures-io/0.3.34) | 0.3.34 | MIT OR Apache-2.0 | T0209, T0210 |
+| [futures-lite](https://crates.io/crates/futures-lite/2.7.0) | 2.7.0 | Apache-2.0 OR MIT | T0002, T0006, T0049 |
+| [futures-macro](https://crates.io/crates/futures-macro/0.3.34) | 0.3.34 | MIT OR Apache-2.0 | T0209, T0210 |
+| [futures-sink](https://crates.io/crates/futures-sink/0.3.34) | 0.3.34 | MIT OR Apache-2.0 | T0209, T0210 |
+| [futures-task](https://crates.io/crates/futures-task/0.3.34) | 0.3.34 | MIT OR Apache-2.0 | T0209, T0210 |
+| [futures-timer](https://crates.io/crates/futures-timer/3.0.4) | 3.0.4 | MIT/Apache-2.0 | T0002, T0056 |
+| [futures-util](https://crates.io/crates/futures-util/0.3.34) | 0.3.34 | MIT OR Apache-2.0 | T0209, T0210 |
+| [generic-array](https://crates.io/crates/generic-array/0.14.7) | 0.14.7 | MIT | T0211 |
 | [gethostname](https://crates.io/crates/gethostname/1.1.0) | 1.1.0 | Apache-2.0 | T0002 |
-| [getrandom](https://crates.io/crates/getrandom/0.2.17) | 0.2.17 | MIT OR Apache-2.0 | T0214, T0215 |
-| [getrandom](https://crates.io/crates/getrandom/0.3.4) | 0.3.4 | MIT OR Apache-2.0 | T0214, T0216 |
-| [getrandom](https://crates.io/crates/getrandom/0.4.3) | 0.4.3 | MIT OR Apache-2.0 | T0214, T0217 |
-| [ghash](https://crates.io/crates/ghash/0.6.0) | 0.6.0 | Apache-2.0 OR MIT | T0007, T0011 |
-| [gif](https://crates.io/crates/gif/0.14.2) | 0.14.2 | MIT OR Apache-2.0 | T0002, T0218 |
-| [gimli](https://crates.io/crates/gimli/0.34.0) | 0.34.0 | MIT OR Apache-2.0 | T0002, T0219 |
-| [gix](https://crates.io/crates/gix/0.90.0) | 0.90.0 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-actor](https://crates.io/crates/gix-actor/0.44.1) | 0.44.1 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-attributes](https://crates.io/crates/gix-attributes/0.37.1) | 0.37.1 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-bitmap](https://crates.io/crates/gix-bitmap/0.6.2) | 0.6.2 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-blame](https://crates.io/crates/gix-blame/0.20.0) | 0.20.0 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-chunk](https://crates.io/crates/gix-chunk/0.10.2) | 0.10.2 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-command](https://crates.io/crates/gix-command/0.12.2) | 0.12.2 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-commitgraph](https://crates.io/crates/gix-commitgraph/0.42.0) | 0.42.0 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-config](https://crates.io/crates/gix-config/0.62.2) | 0.62.2 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-config-value](https://crates.io/crates/gix-config-value/0.21.2) | 0.21.2 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-date](https://crates.io/crates/gix-date/0.18.1) | 0.18.1 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-diff](https://crates.io/crates/gix-diff/0.70.0) | 0.70.0 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-dir](https://crates.io/crates/gix-dir/0.32.0) | 0.32.0 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-discover](https://crates.io/crates/gix-discover/0.57.1) | 0.57.1 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-error](https://crates.io/crates/gix-error/0.5.3) | 0.5.3 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-filter](https://crates.io/crates/gix-filter/0.36.1) | 0.36.1 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-fs](https://crates.io/crates/gix-fs/0.24.1) | 0.24.1 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-glob](https://crates.io/crates/gix-glob/0.29.1) | 0.29.1 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-hash](https://crates.io/crates/gix-hash/0.28.1) | 0.28.1 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-hashtable](https://crates.io/crates/gix-hashtable/0.18.1) | 0.18.1 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-ignore](https://crates.io/crates/gix-ignore/0.24.1) | 0.24.1 | MIT OR Apache-2.0 | T0155, T0156 |
+| [getrandom](https://crates.io/crates/getrandom/0.2.17) | 0.2.17 | MIT OR Apache-2.0 | T0212, T0213 |
+| [getrandom](https://crates.io/crates/getrandom/0.3.4) | 0.3.4 | MIT OR Apache-2.0 | T0212, T0214 |
+| [getrandom](https://crates.io/crates/getrandom/0.4.4) | 0.4.4 | MIT OR Apache-2.0 | T0212, T0215 |
+| [ghash](https://crates.io/crates/ghash/0.6.0) | 0.6.0 | Apache-2.0 OR MIT | T0007, T0010 |
+| [gif](https://crates.io/crates/gif/0.14.2) | 0.14.2 | MIT OR Apache-2.0 | T0002, T0216 |
+| [gimli](https://crates.io/crates/gimli/0.34.0) | 0.34.0 | MIT OR Apache-2.0 | T0002, T0217 |
+| [gix](https://crates.io/crates/gix/0.90.0) | 0.90.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-actor](https://crates.io/crates/gix-actor/0.44.1) | 0.44.1 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-attributes](https://crates.io/crates/gix-attributes/0.37.1) | 0.37.1 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-bitmap](https://crates.io/crates/gix-bitmap/0.6.2) | 0.6.2 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-blame](https://crates.io/crates/gix-blame/0.20.0) | 0.20.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-chunk](https://crates.io/crates/gix-chunk/0.10.2) | 0.10.2 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-command](https://crates.io/crates/gix-command/0.12.2) | 0.12.2 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-commitgraph](https://crates.io/crates/gix-commitgraph/0.42.0) | 0.42.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-config](https://crates.io/crates/gix-config/0.62.2) | 0.62.2 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-config-value](https://crates.io/crates/gix-config-value/0.21.2) | 0.21.2 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-date](https://crates.io/crates/gix-date/0.18.1) | 0.18.1 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-diff](https://crates.io/crates/gix-diff/0.70.0) | 0.70.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-dir](https://crates.io/crates/gix-dir/0.32.0) | 0.32.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-discover](https://crates.io/crates/gix-discover/0.57.1) | 0.57.1 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-error](https://crates.io/crates/gix-error/0.5.3) | 0.5.3 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-filter](https://crates.io/crates/gix-filter/0.36.1) | 0.36.1 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-fs](https://crates.io/crates/gix-fs/0.24.1) | 0.24.1 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-glob](https://crates.io/crates/gix-glob/0.29.1) | 0.29.1 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-hash](https://crates.io/crates/gix-hash/0.28.1) | 0.28.1 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-hashtable](https://crates.io/crates/gix-hashtable/0.18.1) | 0.18.1 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-ignore](https://crates.io/crates/gix-ignore/0.24.1) | 0.24.1 | MIT OR Apache-2.0 | T0153, T0154 |
 | [gix-imara-diff](https://crates.io/crates/gix-imara-diff/0.3.4) | 0.3.4 | Apache-2.0 | T0002 |
-| [gix-index](https://crates.io/crates/gix-index/0.58.0) | 0.58.0 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-lock](https://crates.io/crates/gix-lock/26.0.1) | 26.0.1 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-macros](https://crates.io/crates/gix-macros/0.2.2) | 0.2.2 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-merge](https://crates.io/crates/gix-merge/0.23.0) | 0.23.0 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-note](https://crates.io/crates/gix-note/0.3.1) | 0.3.1 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-object](https://crates.io/crates/gix-object/0.66.1) | 0.66.1 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-odb](https://crates.io/crates/gix-odb/0.87.0) | 0.87.0 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-pack](https://crates.io/crates/gix-pack/0.77.0) | 0.77.0 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-packetline](https://crates.io/crates/gix-packetline/0.24.1) | 0.24.1 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-parallel](https://crates.io/crates/gix-parallel/0.50.1) | 0.50.1 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-path](https://crates.io/crates/gix-path/0.14.2) | 0.14.2 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-pathspec](https://crates.io/crates/gix-pathspec/0.22.1) | 0.22.1 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-protocol](https://crates.io/crates/gix-protocol/0.68.0) | 0.68.0 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-quote](https://crates.io/crates/gix-quote/0.10.2) | 0.10.2 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-ref](https://crates.io/crates/gix-ref/0.69.1) | 0.69.1 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-refspec](https://crates.io/crates/gix-refspec/0.47.1) | 0.47.1 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-revision](https://crates.io/crates/gix-revision/0.52.0) | 0.52.0 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-revwalk](https://crates.io/crates/gix-revwalk/0.38.0) | 0.38.0 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-sec](https://crates.io/crates/gix-sec/0.16.1) | 0.16.1 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-shallow](https://crates.io/crates/gix-shallow/0.15.1) | 0.15.1 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-status](https://crates.io/crates/gix-status/0.37.0) | 0.37.0 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-submodule](https://crates.io/crates/gix-submodule/0.36.1) | 0.36.1 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-tempfile](https://crates.io/crates/gix-tempfile/26.0.1) | 26.0.1 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-trace](https://crates.io/crates/gix-trace/0.3.2) | 0.3.2 | MIT OR Apache-2.0 | T0155, T0156, T0220 |
-| [gix-transport](https://crates.io/crates/gix-transport/0.62.0) | 0.62.0 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-traverse](https://crates.io/crates/gix-traverse/0.64.0) | 0.64.0 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-url](https://crates.io/crates/gix-url/0.40.1) | 0.40.1 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-utils](https://crates.io/crates/gix-utils/0.5.3) | 0.5.3 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-validate](https://crates.io/crates/gix-validate/0.13.2) | 0.13.2 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-worktree](https://crates.io/crates/gix-worktree/0.59.0) | 0.59.0 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-worktree-stream](https://crates.io/crates/gix-worktree-stream/0.39.0) | 0.39.0 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gix-zlib](https://crates.io/crates/gix-zlib/0.4.1) | 0.4.1 | MIT OR Apache-2.0 | T0155, T0156 |
-| [gl_generator](https://crates.io/crates/gl_generator/0.14.0) | 0.14.0 | Apache-2.0 | T0035 |
-| [glob](https://crates.io/crates/glob/0.3.4) | 0.3.4 | MIT OR Apache-2.0 | T0002, T0066 |
-| [globset](https://crates.io/crates/globset/0.4.22) | 0.4.22 | Unlicense OR MIT | T0013, T0014, T0015 |
-| [glow](https://crates.io/crates/glow/0.18.0) | 0.18.0 | MIT OR Apache-2.0 OR Zlib | T0002, T0006, T0221 |
-| [glutin_wgl_sys](https://crates.io/crates/glutin_wgl_sys/0.6.1) | 0.6.1 | Apache-2.0 | T0222 |
-| [goblin](https://crates.io/crates/goblin/0.8.2) | 0.8.2 | MIT | T0223 |
-| [gpu-allocator](https://crates.io/crates/gpu-allocator/0.28.0) | 0.28.0 | MIT OR Apache-2.0 | T0224, T0225 |
-| [gpui](https://crates.io/crates/gpui/0.3.0) | 0.3.0 | Apache-2.0; kept in `vendor/gpui-0.3/gpui/` with changes of Ferris IDEA, named in `vendor/gpui-0.3/FERRIS_IDEA.md` | T0226 |
-| [gpui-macros](https://crates.io/crates/gpui-macros/0.3.0) | 0.3.0 | Apache-2.0 | T0226 |
-| [gpui_bench_metrics](https://crates.io/crates/gpui_bench_metrics/0.3.0) | 0.3.0 | Apache-2.0 | T0226 |
-| [gpui_derive_refineable](https://crates.io/crates/gpui_derive_refineable/0.3.0) | 0.3.0 | Apache-2.0 | T0226 |
-| [gpui_http_client](https://crates.io/crates/gpui_http_client/0.3.0) | 0.3.0 | Apache-2.0 | T0226 |
-| [gpui_platform](https://crates.io/crates/gpui_platform/0.3.0) | 0.3.0 | Apache-2.0 | T0226 |
-| [gpui_platform_apple](https://crates.io/crates/gpui_platform_apple/0.3.0) | 0.3.0 | Apache-2.0; kept in `vendor/gpui-0.3/gpui_platform_apple/` with changes of Ferris IDEA, named in `vendor/gpui-0.3/FERRIS_IDEA.md` | T0226 |
-| [gpui_platform_ios](https://crates.io/crates/gpui_platform_ios/0.3.0) | 0.3.0 | Apache-2.0 | T0226 |
-| [gpui_platform_linux](https://crates.io/crates/gpui_platform_linux/0.3.0) | 0.3.0 | Apache-2.0; kept in `vendor/gpui-0.3/gpui_platform_linux/` with changes of Ferris IDEA, named in `vendor/gpui-0.3/FERRIS_IDEA.md` | T0226 |
-| [gpui_platform_macos](https://crates.io/crates/gpui_platform_macos/0.3.0) | 0.3.0 | Apache-2.0; kept in `vendor/gpui-0.3/gpui_platform_macos/` with changes of Ferris IDEA, named in `vendor/gpui-0.3/FERRIS_IDEA.md` | T0226 |
-| [gpui_platform_web](https://crates.io/crates/gpui_platform_web/0.3.0) | 0.3.0 | Apache-2.0 | T0226 |
-| [gpui_platform_windows](https://crates.io/crates/gpui_platform_windows/0.3.0) | 0.3.0 | Apache-2.0; kept in `vendor/gpui-0.3/gpui_platform_windows/` with changes of Ferris IDEA, named in `vendor/gpui-0.3/FERRIS_IDEA.md` | T0226 |
-| [gpui_refineable](https://crates.io/crates/gpui_refineable/0.3.0) | 0.3.0 | Apache-2.0 | T0226 |
-| [gpui_renderer_d3d11](https://crates.io/crates/gpui_renderer_d3d11/0.3.0) | 0.3.0 | Apache-2.0 | T0226 |
-| [gpui_renderer_wgpu](https://crates.io/crates/gpui_renderer_wgpu/0.3.0) | 0.3.0 | Apache-2.0 | T0226 |
-| [gpui_scheduler](https://crates.io/crates/gpui_scheduler/0.3.0) | 0.3.0 | Apache-2.0 | T0226 |
-| [gpui_shared_string](https://crates.io/crates/gpui_shared_string/0.3.0) | 0.3.0 | Apache-2.0 | T0226 |
-| [gpui_sum_tree](https://crates.io/crates/gpui_sum_tree/0.3.0) | 0.3.0 | Apache-2.0 | T0226 |
-| [gpui_util](https://crates.io/crates/gpui_util/0.3.0) | 0.3.0 | Apache-2.0 | T0226 |
-| [group](https://crates.io/crates/group/0.14.0) | 0.14.0 | MIT/Apache-2.0 | T0227, T0002, T0006 |
-| [half](https://crates.io/crates/half/2.7.1) | 2.7.1 | MIT OR Apache-2.0 | T0155, T0228 |
-| [harfrust](https://crates.io/crates/harfrust/0.12.0) | 0.12.0 | MIT | T0229 |
-| [harfrust](https://crates.io/crates/harfrust/0.16.2) | 0.16.2 | MIT | T0229, T0230 |
+| [gix-index](https://crates.io/crates/gix-index/0.58.0) | 0.58.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-lock](https://crates.io/crates/gix-lock/26.0.1) | 26.0.1 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-macros](https://crates.io/crates/gix-macros/0.2.2) | 0.2.2 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-merge](https://crates.io/crates/gix-merge/0.23.0) | 0.23.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-note](https://crates.io/crates/gix-note/0.3.1) | 0.3.1 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-object](https://crates.io/crates/gix-object/0.66.1) | 0.66.1 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-odb](https://crates.io/crates/gix-odb/0.87.0) | 0.87.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-pack](https://crates.io/crates/gix-pack/0.77.0) | 0.77.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-packetline](https://crates.io/crates/gix-packetline/0.24.1) | 0.24.1 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-parallel](https://crates.io/crates/gix-parallel/0.50.1) | 0.50.1 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-path](https://crates.io/crates/gix-path/0.14.2) | 0.14.2 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-pathspec](https://crates.io/crates/gix-pathspec/0.22.1) | 0.22.1 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-protocol](https://crates.io/crates/gix-protocol/0.68.0) | 0.68.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-quote](https://crates.io/crates/gix-quote/0.10.2) | 0.10.2 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-ref](https://crates.io/crates/gix-ref/0.69.1) | 0.69.1 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-refspec](https://crates.io/crates/gix-refspec/0.47.1) | 0.47.1 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-revision](https://crates.io/crates/gix-revision/0.52.0) | 0.52.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-revwalk](https://crates.io/crates/gix-revwalk/0.38.0) | 0.38.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-sec](https://crates.io/crates/gix-sec/0.16.1) | 0.16.1 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-shallow](https://crates.io/crates/gix-shallow/0.15.1) | 0.15.1 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-status](https://crates.io/crates/gix-status/0.37.0) | 0.37.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-submodule](https://crates.io/crates/gix-submodule/0.36.1) | 0.36.1 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-tempfile](https://crates.io/crates/gix-tempfile/26.0.1) | 26.0.1 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-trace](https://crates.io/crates/gix-trace/0.3.2) | 0.3.2 | MIT OR Apache-2.0 | T0153, T0154, T0218 |
+| [gix-transport](https://crates.io/crates/gix-transport/0.62.0) | 0.62.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-traverse](https://crates.io/crates/gix-traverse/0.64.0) | 0.64.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-url](https://crates.io/crates/gix-url/0.40.1) | 0.40.1 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-utils](https://crates.io/crates/gix-utils/0.5.3) | 0.5.3 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-validate](https://crates.io/crates/gix-validate/0.13.2) | 0.13.2 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-worktree](https://crates.io/crates/gix-worktree/0.59.0) | 0.59.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-worktree-stream](https://crates.io/crates/gix-worktree-stream/0.39.0) | 0.39.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-zlib](https://crates.io/crates/gix-zlib/0.4.1) | 0.4.1 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gl_generator](https://crates.io/crates/gl_generator/0.14.0) | 0.14.0 | Apache-2.0 | T0034 |
+| [glob](https://crates.io/crates/glob/0.3.4) | 0.3.4 | MIT OR Apache-2.0 | T0002, T0065 |
+| [globset](https://crates.io/crates/globset/0.4.22) | 0.4.22 | Unlicense OR MIT | T0012, T0013, T0014 |
+| [glow](https://crates.io/crates/glow/0.18.0) | 0.18.0 | MIT OR Apache-2.0 OR Zlib | T0002, T0006, T0219 |
+| [glutin_wgl_sys](https://crates.io/crates/glutin_wgl_sys/0.6.1) | 0.6.1 | Apache-2.0 | T0220 |
+| [goblin](https://crates.io/crates/goblin/0.8.2) | 0.8.2 | MIT | T0221 |
+| [gpu-allocator](https://crates.io/crates/gpu-allocator/0.28.0) | 0.28.0 | MIT OR Apache-2.0 | T0222, T0223 |
+| [gpui](https://crates.io/crates/gpui/0.3.0) | 0.3.0 | Apache-2.0; kept in `vendor/gpui-0.3/gpui/` with changes of Ferris IDEA, named in `vendor/gpui-0.3/FERRIS_IDEA.md` | T0224 |
+| [gpui-macros](https://crates.io/crates/gpui-macros/0.3.0) | 0.3.0 | Apache-2.0 | T0224 |
+| [gpui_bench_metrics](https://crates.io/crates/gpui_bench_metrics/0.3.0) | 0.3.0 | Apache-2.0 | T0224 |
+| [gpui_derive_refineable](https://crates.io/crates/gpui_derive_refineable/0.3.0) | 0.3.0 | Apache-2.0 | T0224 |
+| [gpui_http_client](https://crates.io/crates/gpui_http_client/0.3.0) | 0.3.0 | Apache-2.0 | T0224 |
+| [gpui_platform](https://crates.io/crates/gpui_platform/0.3.0) | 0.3.0 | Apache-2.0 | T0224 |
+| [gpui_platform_apple](https://crates.io/crates/gpui_platform_apple/0.3.0) | 0.3.0 | Apache-2.0; kept in `vendor/gpui-0.3/gpui_platform_apple/` with changes of Ferris IDEA, named in `vendor/gpui-0.3/FERRIS_IDEA.md` | T0224 |
+| [gpui_platform_ios](https://crates.io/crates/gpui_platform_ios/0.3.0) | 0.3.0 | Apache-2.0 | T0224 |
+| [gpui_platform_linux](https://crates.io/crates/gpui_platform_linux/0.3.0) | 0.3.0 | Apache-2.0; kept in `vendor/gpui-0.3/gpui_platform_linux/` with changes of Ferris IDEA, named in `vendor/gpui-0.3/FERRIS_IDEA.md` | T0224 |
+| [gpui_platform_macos](https://crates.io/crates/gpui_platform_macos/0.3.0) | 0.3.0 | Apache-2.0; kept in `vendor/gpui-0.3/gpui_platform_macos/` with changes of Ferris IDEA, named in `vendor/gpui-0.3/FERRIS_IDEA.md` | T0224 |
+| [gpui_platform_web](https://crates.io/crates/gpui_platform_web/0.3.0) | 0.3.0 | Apache-2.0 | T0224 |
+| [gpui_platform_windows](https://crates.io/crates/gpui_platform_windows/0.3.0) | 0.3.0 | Apache-2.0; kept in `vendor/gpui-0.3/gpui_platform_windows/` with changes of Ferris IDEA, named in `vendor/gpui-0.3/FERRIS_IDEA.md` | T0224 |
+| [gpui_refineable](https://crates.io/crates/gpui_refineable/0.3.0) | 0.3.0 | Apache-2.0 | T0224 |
+| [gpui_renderer_d3d11](https://crates.io/crates/gpui_renderer_d3d11/0.3.0) | 0.3.0 | Apache-2.0 | T0224 |
+| [gpui_renderer_wgpu](https://crates.io/crates/gpui_renderer_wgpu/0.3.0) | 0.3.0 | Apache-2.0 | T0224 |
+| [gpui_scheduler](https://crates.io/crates/gpui_scheduler/0.3.0) | 0.3.0 | Apache-2.0 | T0224 |
+| [gpui_shared_string](https://crates.io/crates/gpui_shared_string/0.3.0) | 0.3.0 | Apache-2.0 | T0224 |
+| [gpui_sum_tree](https://crates.io/crates/gpui_sum_tree/0.3.0) | 0.3.0 | Apache-2.0 | T0224 |
+| [gpui_util](https://crates.io/crates/gpui_util/0.3.0) | 0.3.0 | Apache-2.0 | T0224 |
+| [group](https://crates.io/crates/group/0.14.0) | 0.14.0 | MIT/Apache-2.0 | T0225, T0002, T0006 |
+| [half](https://crates.io/crates/half/2.7.1) | 2.7.1 | MIT OR Apache-2.0 | T0153, T0226 |
+| [harfrust](https://crates.io/crates/harfrust/0.12.0) | 0.12.0 | MIT | T0227 |
+| [harfrust](https://crates.io/crates/harfrust/0.16.2) | 0.16.2 | MIT | T0227, T0228 |
 | [harfrust](https://crates.io/crates/harfrust/0.5.2) | 0.5.2 | MIT | T0001 |
-| [hash32](https://crates.io/crates/hash32/0.3.1) | 0.3.1 | MIT OR Apache-2.0 | T0002, T0037 |
-| [hashbrown](https://crates.io/crates/hashbrown/0.14.5) | 0.14.5 | MIT OR Apache-2.0 | T0002, T0110 |
-| [hashbrown](https://crates.io/crates/hashbrown/0.15.5) | 0.15.5 | MIT OR Apache-2.0 | T0002, T0110 |
-| [hashbrown](https://crates.io/crates/hashbrown/0.16.1) | 0.16.1 | MIT OR Apache-2.0 | T0002, T0110 |
-| [hashbrown](https://crates.io/crates/hashbrown/0.17.1) | 0.17.1 | MIT OR Apache-2.0 | T0002, T0110 |
-| [hashlink](https://crates.io/crates/hashlink/0.10.0) | 0.10.0 | MIT OR Apache-2.0 | T0063, T0231 |
-| [hashlink](https://crates.io/crates/hashlink/0.12.2) | 0.12.2 | MIT OR Apache-2.0 | T0063, T0231 |
-| [hax-lib](https://crates.io/crates/hax-lib/0.3.7) | 0.3.7 | Apache-2.0 | T0035 |
-| [hax-lib](https://crates.io/crates/hax-lib/0.4.2) | 0.4.2 | Apache-2.0 | T0232 |
-| [hax-lib-macros](https://crates.io/crates/hax-lib-macros/0.3.7) | 0.3.7 | Apache-2.0 | T0035 |
-| [hax-lib-macros](https://crates.io/crates/hax-lib-macros/0.4.2) | 0.4.2 | Apache-2.0 | T0232 |
-| [hax-lib-macros-types](https://crates.io/crates/hax-lib-macros-types/0.3.7) | 0.3.7 | Apache-2.0 | T0035 |
-| [hax-lib-macros-types](https://crates.io/crates/hax-lib-macros-types/0.4.2) | 0.4.2 | Apache-2.0 | T0232 |
-| [heapless](https://crates.io/crates/heapless/0.8.0) | 0.8.0 | MIT OR Apache-2.0 | T0002, T0016 |
-| [heapless](https://crates.io/crates/heapless/0.9.4) | 0.9.4 | MIT OR Apache-2.0 | T0002, T0016 |
-| [heck](https://crates.io/crates/heck/0.4.1) | 0.4.1 | MIT OR Apache-2.0 | T0002, T0219 |
-| [heck](https://crates.io/crates/heck/0.5.0) | 0.5.0 | MIT OR Apache-2.0 | T0002, T0219 |
+| [hash32](https://crates.io/crates/hash32/0.3.1) | 0.3.1 | MIT OR Apache-2.0 | T0002, T0036 |
+| [hashbrown](https://crates.io/crates/hashbrown/0.14.5) | 0.14.5 | MIT OR Apache-2.0 | T0002, T0108 |
+| [hashbrown](https://crates.io/crates/hashbrown/0.15.5) | 0.15.5 | MIT OR Apache-2.0 | T0002, T0108 |
+| [hashbrown](https://crates.io/crates/hashbrown/0.16.1) | 0.16.1 | MIT OR Apache-2.0 | T0002, T0108 |
+| [hashbrown](https://crates.io/crates/hashbrown/0.17.1) | 0.17.1 | MIT OR Apache-2.0 | T0002, T0108 |
+| [hashlink](https://crates.io/crates/hashlink/0.10.0) | 0.10.0 | MIT OR Apache-2.0 | T0062, T0229 |
+| [hashlink](https://crates.io/crates/hashlink/0.12.2) | 0.12.2 | MIT OR Apache-2.0 | T0062, T0229 |
+| [hax-lib](https://crates.io/crates/hax-lib/0.3.7) | 0.3.7 | Apache-2.0 | T0034 |
+| [hax-lib](https://crates.io/crates/hax-lib/0.4.2) | 0.4.2 | Apache-2.0 | T0230 |
+| [hax-lib-macros](https://crates.io/crates/hax-lib-macros/0.3.7) | 0.3.7 | Apache-2.0 | T0034 |
+| [hax-lib-macros](https://crates.io/crates/hax-lib-macros/0.4.2) | 0.4.2 | Apache-2.0 | T0230 |
+| [hax-lib-macros-types](https://crates.io/crates/hax-lib-macros-types/0.3.7) | 0.3.7 | Apache-2.0 | T0034 |
+| [hax-lib-macros-types](https://crates.io/crates/hax-lib-macros-types/0.4.2) | 0.4.2 | Apache-2.0 | T0230 |
+| [heapless](https://crates.io/crates/heapless/0.8.0) | 0.8.0 | MIT OR Apache-2.0 | T0002, T0015 |
+| [heapless](https://crates.io/crates/heapless/0.9.4) | 0.9.4 | MIT OR Apache-2.0 | T0002, T0015 |
+| [heck](https://crates.io/crates/heck/0.4.1) | 0.4.1 | MIT OR Apache-2.0 | T0002, T0217 |
+| [heck](https://crates.io/crates/heck/0.5.0) | 0.5.0 | MIT OR Apache-2.0 | T0002, T0217 |
 | [hermit-abi](https://crates.io/crates/hermit-abi/0.5.3) | 0.5.3 | MIT OR Apache-2.0 | T0002, T0006 |
-| [hex](https://crates.io/crates/hex/0.4.3) | 0.4.3 | MIT OR Apache-2.0 | T0022, T0233 |
-| [hex-literal](https://crates.io/crates/hex-literal/1.1.0) | 1.1.0 | MIT OR Apache-2.0 | T0007, T0234 |
-| [hickory-net](https://crates.io/crates/hickory-net/0.26.3) | 0.26.3 | MIT OR Apache-2.0 | T0235, T0236 |
-| [hickory-proto](https://crates.io/crates/hickory-proto/0.26.3) | 0.26.3 | MIT OR Apache-2.0 | T0235, T0236 |
-| [hickory-resolver](https://crates.io/crates/hickory-resolver/0.26.3) | 0.26.3 | MIT OR Apache-2.0 | T0235, T0236 |
-| [hkdf](https://crates.io/crates/hkdf/0.12.4) | 0.12.4 | MIT OR Apache-2.0 | T0007, T0237 |
-| [hkdf](https://crates.io/crates/hkdf/0.13.0) | 0.13.0 | MIT OR Apache-2.0 | T0007, T0237 |
-| [hmac](https://crates.io/crates/hmac/0.12.1) | 0.12.1 | MIT OR Apache-2.0 | T0007, T0146 |
-| [hmac](https://crates.io/crates/hmac/0.13.0) | 0.13.0 | MIT OR Apache-2.0 | T0007, T0146 |
-| [http](https://crates.io/crates/http/1.5.0) | 1.5.0 | MIT OR Apache-2.0 | T0238, T0239 |
-| [http-body](https://crates.io/crates/http-body/1.1.0) | 1.1.0 | MIT | T0240 |
-| [http-body-util](https://crates.io/crates/http-body-util/0.1.5) | 0.1.5 | MIT | T0240 |
-| [httparse](https://crates.io/crates/httparse/1.10.1) | 1.10.1 | MIT OR Apache-2.0 | T0002, T0241 |
-| [httpdate](https://crates.io/crates/httpdate/1.0.3) | 1.0.3 | MIT OR Apache-2.0 | T0242, T0243 |
-| [hybrid-array](https://crates.io/crates/hybrid-array/0.4.15) | 0.4.15 | MIT OR Apache-2.0 | T0007, T0103 |
-| [hyper](https://crates.io/crates/hyper/1.13.1) | 1.13.1 | MIT | T0244 |
-| [hyper-util](https://crates.io/crates/hyper-util/0.1.22) | 0.1.22 | MIT | T0245 |
-| [iana-time-zone](https://crates.io/crates/iana-time-zone/0.1.65) | 0.1.65 | MIT OR Apache-2.0 | T0246, T0247 |
-| [iana-time-zone-haiku](https://crates.io/crates/iana-time-zone-haiku/0.1.2) | 0.1.2 | MIT OR Apache-2.0 | T0246, T0247 |
-| [icu_collections](https://crates.io/crates/icu_collections/2.3.0) | 2.3.0 | Unicode-3.0 | T0248 |
-| [icu_locale_core](https://crates.io/crates/icu_locale_core/2.4.0) | 2.4.0 | Unicode-3.0 | T0248 |
-| [icu_locale_fallback](https://crates.io/crates/icu_locale_fallback/2.3.0) | 2.3.0 | Unicode-3.0 | T0248 |
-| [icu_locale_fallback_data](https://crates.io/crates/icu_locale_fallback_data/2.3.0) | 2.3.0 | Unicode-3.0 | T0248 |
-| [icu_normalizer](https://crates.io/crates/icu_normalizer/2.3.0) | 2.3.0 | Unicode-3.0 | T0248 |
-| [icu_normalizer_data](https://crates.io/crates/icu_normalizer_data/2.3.0) | 2.3.0 | Unicode-3.0 | T0248 |
-| [icu_properties](https://crates.io/crates/icu_properties/2.3.0) | 2.3.0 | Unicode-3.0 | T0248 |
-| [icu_properties_data](https://crates.io/crates/icu_properties_data/2.3.0) | 2.3.0 | Unicode-3.0 | T0248 |
-| [icu_provider](https://crates.io/crates/icu_provider/2.4.0) | 2.4.0 | Unicode-3.0 | T0248 |
-| [icu_segmenter](https://crates.io/crates/icu_segmenter/2.3.0) | 2.3.0 | Unicode-3.0 | T0248 |
-| [icu_segmenter_data](https://crates.io/crates/icu_segmenter_data/2.3.0) | 2.3.0 | Unicode-3.0 | T0248 |
-| [ident_case](https://crates.io/crates/ident_case/1.0.1) | 1.0.1 | MIT/Apache-2.0 | T0228 |
-| [idna](https://crates.io/crates/idna/1.1.0) | 1.1.0 | MIT OR Apache-2.0 | T0002, T0138 |
-| [idna_adapter](https://crates.io/crates/idna_adapter/1.2.1) | 1.2.1 | Apache-2.0 OR MIT | T0002, T0249 |
-| [ignore](https://crates.io/crates/ignore/0.4.35) | 0.4.35 | Unlicense OR MIT | T0013, T0014, T0015 |
-| [image](https://crates.io/crates/image/0.25.10) | 0.25.10 | MIT OR Apache-2.0 | T0155, T0182 |
-| [image-webp](https://crates.io/crates/image-webp/0.2.4) | 0.2.4 | MIT OR Apache-2.0 | T0155, T0182 |
-| [imagesize](https://crates.io/crates/imagesize/0.15.0) | 0.15.0 | MIT | T0250 |
-| [imgref](https://crates.io/crates/imgref/1.12.3) | 1.12.3 | CC0-1.0 OR Apache-2.0 | T0035, T0072 |
-| [indexmap](https://crates.io/crates/indexmap/2.14.2) | 2.14.2 | Apache-2.0 OR MIT | T0002, T0251 |
-| [inout](https://crates.io/crates/inout/0.1.4) | 0.1.4 | MIT OR Apache-2.0 | T0007, T0252 |
-| [inout](https://crates.io/crates/inout/0.2.6) | 0.2.6 | MIT OR Apache-2.0 | T0007, T0253 |
-| [interpolate_name](https://crates.io/crates/interpolate_name/0.2.4) | 0.2.4 | MIT | T0029 |
-| [intl-memoizer](https://crates.io/crates/intl-memoizer/0.5.3) | 0.5.3 | Apache-2.0 OR MIT | T0194, T0195 |
+| [hex](https://crates.io/crates/hex/0.4.3) | 0.4.3 | MIT OR Apache-2.0 | T0021, T0231 |
+| [hex-literal](https://crates.io/crates/hex-literal/1.1.0) | 1.1.0 | MIT OR Apache-2.0 | T0007, T0232 |
+| [hickory-net](https://crates.io/crates/hickory-net/0.26.3) | 0.26.3 | MIT OR Apache-2.0 | T0233, T0234 |
+| [hickory-proto](https://crates.io/crates/hickory-proto/0.26.3) | 0.26.3 | MIT OR Apache-2.0 | T0233, T0234 |
+| [hickory-resolver](https://crates.io/crates/hickory-resolver/0.26.3) | 0.26.3 | MIT OR Apache-2.0 | T0233, T0234 |
+| [hkdf](https://crates.io/crates/hkdf/0.13.0) | 0.13.0 | MIT OR Apache-2.0 | T0007, T0235 |
+| [hmac](https://crates.io/crates/hmac/0.13.0) | 0.13.0 | MIT OR Apache-2.0 | T0007, T0144 |
+| [http](https://crates.io/crates/http/1.5.0) | 1.5.0 | MIT OR Apache-2.0 | T0236, T0237 |
+| [http-body](https://crates.io/crates/http-body/1.1.0) | 1.1.0 | MIT | T0238 |
+| [http-body-util](https://crates.io/crates/http-body-util/0.1.5) | 0.1.5 | MIT | T0238 |
+| [httparse](https://crates.io/crates/httparse/1.10.1) | 1.10.1 | MIT OR Apache-2.0 | T0002, T0239 |
+| [httpdate](https://crates.io/crates/httpdate/1.0.3) | 1.0.3 | MIT OR Apache-2.0 | T0240, T0241 |
+| [hybrid-array](https://crates.io/crates/hybrid-array/0.4.15) | 0.4.15 | MIT OR Apache-2.0 | T0007, T0101 |
+| [hyper](https://crates.io/crates/hyper/1.13.1) | 1.13.1 | MIT | T0242 |
+| [hyper-util](https://crates.io/crates/hyper-util/0.1.22) | 0.1.22 | MIT | T0243 |
+| [iana-time-zone](https://crates.io/crates/iana-time-zone/0.1.65) | 0.1.65 | MIT OR Apache-2.0 | T0244, T0245 |
+| [iana-time-zone-haiku](https://crates.io/crates/iana-time-zone-haiku/0.1.2) | 0.1.2 | MIT OR Apache-2.0 | T0244, T0245 |
+| [icu_collections](https://crates.io/crates/icu_collections/2.3.0) | 2.3.0 | Unicode-3.0 | T0246 |
+| [icu_locale_core](https://crates.io/crates/icu_locale_core/2.4.0) | 2.4.0 | Unicode-3.0 | T0246 |
+| [icu_locale_fallback](https://crates.io/crates/icu_locale_fallback/2.3.0) | 2.3.0 | Unicode-3.0 | T0246 |
+| [icu_locale_fallback_data](https://crates.io/crates/icu_locale_fallback_data/2.3.0) | 2.3.0 | Unicode-3.0 | T0246 |
+| [icu_normalizer](https://crates.io/crates/icu_normalizer/2.3.0) | 2.3.0 | Unicode-3.0 | T0246 |
+| [icu_normalizer_data](https://crates.io/crates/icu_normalizer_data/2.3.0) | 2.3.0 | Unicode-3.0 | T0246 |
+| [icu_properties](https://crates.io/crates/icu_properties/2.3.0) | 2.3.0 | Unicode-3.0 | T0246 |
+| [icu_properties_data](https://crates.io/crates/icu_properties_data/2.3.0) | 2.3.0 | Unicode-3.0 | T0246 |
+| [icu_provider](https://crates.io/crates/icu_provider/2.4.0) | 2.4.0 | Unicode-3.0 | T0246 |
+| [icu_segmenter](https://crates.io/crates/icu_segmenter/2.3.0) | 2.3.0 | Unicode-3.0 | T0246 |
+| [icu_segmenter_data](https://crates.io/crates/icu_segmenter_data/2.3.0) | 2.3.0 | Unicode-3.0 | T0246 |
+| [ident_case](https://crates.io/crates/ident_case/1.0.1) | 1.0.1 | MIT/Apache-2.0 | T0226 |
+| [idna](https://crates.io/crates/idna/1.1.0) | 1.1.0 | MIT OR Apache-2.0 | T0002, T0136 |
+| [idna_adapter](https://crates.io/crates/idna_adapter/1.2.1) | 1.2.1 | Apache-2.0 OR MIT | T0002, T0247 |
+| [ignore](https://crates.io/crates/ignore/0.4.35) | 0.4.35 | Unlicense OR MIT | T0012, T0013, T0014 |
+| [image](https://crates.io/crates/image/0.25.10) | 0.25.10 | MIT OR Apache-2.0 | T0153, T0180 |
+| [image-webp](https://crates.io/crates/image-webp/0.2.4) | 0.2.4 | MIT OR Apache-2.0 | T0153, T0180 |
+| [imagesize](https://crates.io/crates/imagesize/0.15.0) | 0.15.0 | MIT | T0248 |
+| [imgref](https://crates.io/crates/imgref/1.12.3) | 1.12.3 | CC0-1.0 OR Apache-2.0 | T0034, T0071 |
+| [indexmap](https://crates.io/crates/indexmap/2.14.2) | 2.14.2 | Apache-2.0 OR MIT | T0002, T0249 |
+| [inout](https://crates.io/crates/inout/0.2.6) | 0.2.6 | MIT OR Apache-2.0 | T0007, T0250 |
+| [interpolate_name](https://crates.io/crates/interpolate_name/0.2.4) | 0.2.4 | MIT | T0028 |
+| [intl-memoizer](https://crates.io/crates/intl-memoizer/0.5.3) | 0.5.3 | Apache-2.0 OR MIT | T0192, T0193 |
 | [intl_pluralrules](https://crates.io/crates/intl_pluralrules/7.0.2) | 7.0.2 | Apache-2.0/MIT | T0001 |
-| [intrusive-collections](https://crates.io/crates/intrusive-collections/0.10.3) | 0.10.3 | MIT OR Apache-2.0 | T0002, T0110 |
-| [inventory](https://crates.io/crates/inventory/0.3.25) | 0.3.25 | MIT OR Apache-2.0 | T0019, T0006 |
-| [ipconfig](https://crates.io/crates/ipconfig/0.3.4) | 0.3.4 | MIT/Apache-2.0 | T0002, T0254 |
-| [ipnet](https://crates.io/crates/ipnet/2.12.2) | 2.12.2 | MIT OR Apache-2.0 | T0255, T0256 |
-| [is-docker](https://crates.io/crates/is-docker/0.2.0) | 0.2.0 | MIT | T0257 |
-| [is-wsl](https://crates.io/crates/is-wsl/0.4.0) | 0.4.0 | MIT | T0257 |
-| [itertools](https://crates.io/crates/itertools/0.13.0) | 0.13.0 | MIT OR Apache-2.0 | T0002, T0160 |
-| [itertools](https://crates.io/crates/itertools/0.14.0) | 0.14.0 | MIT OR Apache-2.0 | T0002, T0160 |
-| [itertools](https://crates.io/crates/itertools/0.15.0) | 0.15.0 | MIT OR Apache-2.0 | T0002, T0160 |
-| [itoa](https://crates.io/crates/itoa/1.0.18) | 1.0.18 | MIT OR Apache-2.0 | T0019, T0006 |
-| [jiff](https://crates.io/crates/jiff/0.2.38) | 0.2.38 | Unlicense OR MIT | T0013, T0014, T0015 |
-| [jiff](https://crates.io/crates/jiff/1.1.1) | 1.1.1 | Unlicense OR MIT | T0013, T0014, T0015 |
-| [jiff-core](https://crates.io/crates/jiff-core/0.1.1) | 0.1.1 | Unlicense OR MIT | T0013, T0014, T0015 |
-| [jiff-core](https://crates.io/crates/jiff-core/1.1.1) | 1.1.1 | Unlicense OR MIT | T0013, T0014, T0015 |
-| [jiff-static](https://crates.io/crates/jiff-static/0.2.38) | 0.2.38 | Unlicense OR MIT | T0013, T0014, T0015 |
-| [jiff-static](https://crates.io/crates/jiff-static/1.1.1) | 1.1.1 | Unlicense OR MIT | T0013, T0014, T0015 |
-| [jiff-tzdb](https://crates.io/crates/jiff-tzdb/0.1.9) | 0.1.9 | Unlicense OR MIT | T0013, T0014, T0015 |
-| [jiff-tzdb](https://crates.io/crates/jiff-tzdb/1.0.0) | 1.0.0 | Unlicense OR MIT | T0013, T0014, T0015 |
-| [jiff-tzdb-platform](https://crates.io/crates/jiff-tzdb-platform/0.1.3) | 0.1.3 | Unlicense OR MIT | T0013, T0014, T0015 |
-| [jiff-tzdb-platform](https://crates.io/crates/jiff-tzdb-platform/1.0.0) | 1.0.0 | Unlicense OR MIT | T0013, T0014, T0015 |
+| [intrusive-collections](https://crates.io/crates/intrusive-collections/0.10.3) | 0.10.3 | MIT OR Apache-2.0 | T0002, T0108 |
+| [inventory](https://crates.io/crates/inventory/0.3.25) | 0.3.25 | MIT OR Apache-2.0 | T0018, T0006 |
+| [ipconfig](https://crates.io/crates/ipconfig/0.3.4) | 0.3.4 | MIT/Apache-2.0 | T0002, T0251 |
+| [ipnet](https://crates.io/crates/ipnet/2.12.2) | 2.12.2 | MIT OR Apache-2.0 | T0252, T0253 |
+| [is-docker](https://crates.io/crates/is-docker/0.2.0) | 0.2.0 | MIT | T0254 |
+| [is-wsl](https://crates.io/crates/is-wsl/0.4.0) | 0.4.0 | MIT | T0254 |
+| [itertools](https://crates.io/crates/itertools/0.13.0) | 0.13.0 | MIT OR Apache-2.0 | T0002, T0158 |
+| [itertools](https://crates.io/crates/itertools/0.14.0) | 0.14.0 | MIT OR Apache-2.0 | T0002, T0158 |
+| [itertools](https://crates.io/crates/itertools/0.15.0) | 0.15.0 | MIT OR Apache-2.0 | T0002, T0158 |
+| [itoa](https://crates.io/crates/itoa/1.0.18) | 1.0.18 | MIT OR Apache-2.0 | T0018, T0006 |
+| [jiff](https://crates.io/crates/jiff/0.2.38) | 0.2.38 | Unlicense OR MIT | T0012, T0013, T0014 |
+| [jiff](https://crates.io/crates/jiff/1.1.1) | 1.1.1 | Unlicense OR MIT | T0012, T0013, T0014 |
+| [jiff-core](https://crates.io/crates/jiff-core/0.1.1) | 0.1.1 | Unlicense OR MIT | T0012, T0013, T0014 |
+| [jiff-core](https://crates.io/crates/jiff-core/1.1.1) | 1.1.1 | Unlicense OR MIT | T0012, T0013, T0014 |
+| [jiff-static](https://crates.io/crates/jiff-static/0.2.38) | 0.2.38 | Unlicense OR MIT | T0012, T0013, T0014 |
+| [jiff-static](https://crates.io/crates/jiff-static/1.1.1) | 1.1.1 | Unlicense OR MIT | T0012, T0013, T0014 |
+| [jiff-tzdb](https://crates.io/crates/jiff-tzdb/0.1.9) | 0.1.9 | Unlicense OR MIT | T0012, T0013, T0014 |
+| [jiff-tzdb](https://crates.io/crates/jiff-tzdb/1.0.0) | 1.0.0 | Unlicense OR MIT | T0012, T0013, T0014 |
+| [jiff-tzdb-platform](https://crates.io/crates/jiff-tzdb-platform/0.1.3) | 0.1.3 | Unlicense OR MIT | T0012, T0013, T0014 |
+| [jiff-tzdb-platform](https://crates.io/crates/jiff-tzdb-platform/1.0.0) | 1.0.0 | Unlicense OR MIT | T0012, T0013, T0014 |
 | [jni](https://crates.io/crates/jni/0.22.4) | 0.22.4 | MIT OR Apache-2.0 | T0001 |
 | [jni-macros](https://crates.io/crates/jni-macros/0.22.4) | 0.22.4 | MIT OR Apache-2.0 | T0001 |
-| [jni-sys](https://crates.io/crates/jni-sys/0.3.1) | 0.3.1 | MIT OR Apache-2.0 | T0022, T0258 |
-| [jni-sys](https://crates.io/crates/jni-sys/0.4.1) | 0.4.1 | MIT OR Apache-2.0 | T0022, T0258 |
+| [jni-sys](https://crates.io/crates/jni-sys/0.3.1) | 0.3.1 | MIT OR Apache-2.0 | T0021, T0255 |
+| [jni-sys](https://crates.io/crates/jni-sys/0.4.1) | 0.4.1 | MIT OR Apache-2.0 | T0021, T0255 |
 | [jni-sys-macros](https://crates.io/crates/jni-sys-macros/0.4.1) | 0.4.1 | MIT OR Apache-2.0 | T0001 |
-| [jobserver](https://crates.io/crates/jobserver/0.1.35) | 0.1.35 | MIT OR Apache-2.0 | T0002, T0057 |
-| [js-sys](https://crates.io/crates/js-sys/0.3.107) | 0.3.107 | MIT OR Apache-2.0 | T0002, T0057 |
-| [keccak](https://crates.io/crates/keccak/0.2.2) | 0.2.2 | Apache-2.0 OR MIT | T0007, T0259 |
-| [kem](https://crates.io/crates/kem/0.3.0) | 0.3.0 | Apache-2.0 OR MIT | T0260, T0130 |
+| [jobserver](https://crates.io/crates/jobserver/0.1.35) | 0.1.35 | MIT OR Apache-2.0 | T0002, T0056 |
+| [js-sys](https://crates.io/crates/js-sys/0.3.107) | 0.3.107 | MIT OR Apache-2.0 | T0002, T0056 |
+| [keccak](https://crates.io/crates/keccak/0.2.4) | 0.2.4 | Apache-2.0 OR MIT | T0007, T0256 |
+| [kem](https://crates.io/crates/kem/0.3.0) | 0.3.0 | Apache-2.0 OR MIT | T0257, T0128 |
 | [keyed_priority_queue](https://crates.io/crates/keyed_priority_queue/0.4.2) | 0.4.2 | MIT | T0001 |
-| [keyring](https://crates.io/crates/keyring/3.6.3) | 3.6.3 | MIT OR Apache-2.0 | T0261, T0262 |
+| [keyring](https://crates.io/crates/keyring/3.6.3) | 3.6.3 | MIT OR Apache-2.0 | T0258, T0259 |
 | [khronos-egl](https://crates.io/crates/khronos-egl/6.0.0) | 6.0.0 | MIT/Apache-2.0 | T0002, T0006 |
-| [khronos_api](https://crates.io/crates/khronos_api/3.1.0) | 3.1.0 | Apache-2.0 | T0035 |
-| [kurbo](https://crates.io/crates/kurbo/0.13.1) | 0.13.1 | Apache-2.0 OR MIT | T0035, T0183 |
-| [landlock](https://crates.io/crates/landlock/0.4.8) | 0.4.8 | MIT OR Apache-2.0 | T0263, T0264, T0265 |
+| [khronos_api](https://crates.io/crates/khronos_api/3.1.0) | 3.1.0 | Apache-2.0 | T0034 |
+| [kurbo](https://crates.io/crates/kurbo/0.13.1) | 0.13.1 | Apache-2.0 OR MIT | T0034, T0181 |
+| [landlock](https://crates.io/crates/landlock/0.4.8) | 0.4.8 | MIT OR Apache-2.0 | T0260, T0261, T0262 |
 | [lazy_static](https://crates.io/crates/lazy_static/1.5.1) | 1.5.1 | MIT OR Apache-2.0 | T0002, T0006 |
 | [leb128fmt](https://crates.io/crates/leb128fmt/0.1.0) | 0.1.0 | MIT OR Apache-2.0 | T0002, T0006 |
-| [lebe](https://crates.io/crates/lebe/0.5.3) | 0.5.3 | BSD-3-Clause | T0266 |
-| [lexical-core](https://crates.io/crates/lexical-core/1.0.6) | 1.0.6 | MIT/Apache-2.0 | T0063, T0006, T0267 |
-| [lexical-parse-float](https://crates.io/crates/lexical-parse-float/1.0.6) | 1.0.6 | MIT/Apache-2.0 | T0063, T0006, T0267 |
-| [lexical-parse-integer](https://crates.io/crates/lexical-parse-integer/1.0.6) | 1.0.6 | MIT/Apache-2.0 | T0063, T0006, T0267 |
-| [lexical-util](https://crates.io/crates/lexical-util/1.0.7) | 1.0.7 | MIT/Apache-2.0 | T0063, T0006 |
-| [lexical-write-float](https://crates.io/crates/lexical-write-float/1.0.6) | 1.0.6 | MIT/Apache-2.0 | T0063, T0006, T0267 |
-| [lexical-write-integer](https://crates.io/crates/lexical-write-integer/1.0.6) | 1.0.6 | MIT/Apache-2.0 | T0063, T0006, T0267 |
-| [libc](https://crates.io/crates/libc/0.2.189) | 0.2.189 | MIT OR Apache-2.0 | T0019, T0268 |
-| [libcrux-intrinsics](https://crates.io/crates/libcrux-intrinsics/0.0.11) | 0.0.11 | Apache-2.0 | T0035 |
-| [libcrux-ml-kem](https://crates.io/crates/libcrux-ml-kem/0.0.13) | 0.0.13 | Apache-2.0 | T0035 |
-| [libcrux-platform](https://crates.io/crates/libcrux-platform/0.0.5) | 0.0.5 | Apache-2.0 | T0035 |
-| [libcrux-secrets](https://crates.io/crates/libcrux-secrets/0.0.9) | 0.0.9 | Apache-2.0 | T0035 |
-| [libcrux-sha3](https://crates.io/crates/libcrux-sha3/0.0.13) | 0.0.13 | Apache-2.0 | T0035 |
-| [libcrux-traits](https://crates.io/crates/libcrux-traits/0.0.11) | 0.0.11 | Apache-2.0 | T0035 |
-| [libduckdb-sys](https://crates.io/crates/libduckdb-sys/1.20001.0) | 1.20001.0 | MIT | T0154 |
-| [libfuzzer-sys](https://crates.io/crates/libfuzzer-sys/0.4.13) | 0.4.13 | (MIT OR Apache-2.0) AND NCSA | T0002, T0269 |
-| [libloading](https://crates.io/crates/libloading/0.8.9) | 0.8.9 | ISC | T0270 |
-| [libm](https://crates.io/crates/libm/0.2.16) | 0.2.16 | MIT | T0271 |
-| [libredox](https://crates.io/crates/libredox/0.1.25) | 0.1.25 | MIT | T0272 |
-| [libsqlite3-sys](https://crates.io/crates/libsqlite3-sys/0.41.0) | 0.41.0 | MIT | T0273 |
-| [linebender_resource_handle](https://crates.io/crates/linebender_resource_handle/0.1.1) | 0.1.1 | Apache-2.0 OR MIT | T0155, T0228 |
-| [link-section](https://crates.io/crates/link-section/0.19.5) | 0.19.5 | Apache-2.0 OR MIT | T0131, T0132 |
-| [linktime-proc-macro](https://crates.io/crates/linktime-proc-macro/0.2.3) | 0.2.3 | Apache-2.0 OR MIT | T0131, T0132 |
+| [lebe](https://crates.io/crates/lebe/0.5.3) | 0.5.3 | BSD-3-Clause | T0263 |
+| [lexical-core](https://crates.io/crates/lexical-core/1.0.6) | 1.0.6 | MIT/Apache-2.0 | T0062, T0006, T0264 |
+| [lexical-parse-float](https://crates.io/crates/lexical-parse-float/1.0.6) | 1.0.6 | MIT/Apache-2.0 | T0062, T0006, T0264 |
+| [lexical-parse-integer](https://crates.io/crates/lexical-parse-integer/1.0.6) | 1.0.6 | MIT/Apache-2.0 | T0062, T0006, T0264 |
+| [lexical-util](https://crates.io/crates/lexical-util/1.0.7) | 1.0.7 | MIT/Apache-2.0 | T0062, T0006 |
+| [lexical-write-float](https://crates.io/crates/lexical-write-float/1.0.6) | 1.0.6 | MIT/Apache-2.0 | T0062, T0006, T0264 |
+| [lexical-write-integer](https://crates.io/crates/lexical-write-integer/1.0.6) | 1.0.6 | MIT/Apache-2.0 | T0062, T0006, T0264 |
+| [libc](https://crates.io/crates/libc/0.2.192) | 0.2.192 | MIT OR Apache-2.0 | T0018, T0265 |
+| [libcrux-intrinsics](https://crates.io/crates/libcrux-intrinsics/0.0.11) | 0.0.11 | Apache-2.0 | T0034 |
+| [libcrux-ml-kem](https://crates.io/crates/libcrux-ml-kem/0.0.13) | 0.0.13 | Apache-2.0 | T0034 |
+| [libcrux-platform](https://crates.io/crates/libcrux-platform/0.0.5) | 0.0.5 | Apache-2.0 | T0034 |
+| [libcrux-secrets](https://crates.io/crates/libcrux-secrets/0.0.9) | 0.0.9 | Apache-2.0 | T0034 |
+| [libcrux-sha3](https://crates.io/crates/libcrux-sha3/0.0.13) | 0.0.13 | Apache-2.0 | T0034 |
+| [libcrux-traits](https://crates.io/crates/libcrux-traits/0.0.11) | 0.0.11 | Apache-2.0 | T0034 |
+| [libduckdb-sys](https://crates.io/crates/libduckdb-sys/1.20001.0) | 1.20001.0 | MIT | T0152 |
+| [libfuzzer-sys](https://crates.io/crates/libfuzzer-sys/0.4.13) | 0.4.13 | (MIT OR Apache-2.0) AND NCSA | T0002, T0266 |
+| [libloading](https://crates.io/crates/libloading/0.8.9) | 0.8.9 | ISC | T0267 |
+| [libm](https://crates.io/crates/libm/0.2.16) | 0.2.16 | MIT | T0268 |
+| [libredox](https://crates.io/crates/libredox/0.1.25) | 0.1.25 | MIT | T0269 |
+| [libsqlite3-sys](https://crates.io/crates/libsqlite3-sys/0.41.0) | 0.41.0 | MIT | T0270 |
+| [linebender_resource_handle](https://crates.io/crates/linebender_resource_handle/0.1.1) | 0.1.1 | Apache-2.0 OR MIT | T0153, T0226 |
+| [link-section](https://crates.io/crates/link-section/0.19.5) | 0.19.5 | Apache-2.0 OR MIT | T0129, T0130 |
+| [linktime-proc-macro](https://crates.io/crates/linktime-proc-macro/0.2.3) | 0.2.3 | Apache-2.0 OR MIT | T0129, T0130 |
 | [linux-keyutils](https://crates.io/crates/linux-keyutils/0.2.5) | 0.2.5 | Apache-2.0 OR MIT | T0001 |
-| [linux-raw-sys](https://crates.io/crates/linux-raw-sys/0.12.1) | 0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | T0274, T0002, T0275, T0006 |
-| [litemap](https://crates.io/crates/litemap/0.8.3) | 0.8.3 | Unicode-3.0 | T0248 |
-| [litrs](https://crates.io/crates/litrs/1.1.0) | 1.1.0 | MIT OR Apache-2.0 | T0019, T0276 |
-| [lock_api](https://crates.io/crates/lock_api/0.4.14) | 0.4.14 | MIT OR Apache-2.0 | T0002, T0049 |
-| [log](https://crates.io/crates/log/0.4.35) | 0.4.35 | MIT OR Apache-2.0 | T0002, T0066 |
-| [loop9](https://crates.io/crates/loop9/0.1.5) | 0.1.5 | MIT | T0277 |
-| [lru](https://crates.io/crates/lru/0.18.5) | 0.18.5 | MIT | T0278 |
+| [linux-raw-sys](https://crates.io/crates/linux-raw-sys/0.12.1) | 0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | T0271, T0002, T0272, T0006 |
+| [litemap](https://crates.io/crates/litemap/0.8.3) | 0.8.3 | Unicode-3.0 | T0246 |
+| [litrs](https://crates.io/crates/litrs/1.1.0) | 1.1.0 | MIT OR Apache-2.0 | T0018, T0273 |
+| [lock_api](https://crates.io/crates/lock_api/0.4.14) | 0.4.14 | MIT OR Apache-2.0 | T0002, T0048 |
+| [log](https://crates.io/crates/log/0.4.35) | 0.4.35 | MIT OR Apache-2.0 | T0002, T0065 |
+| [loop9](https://crates.io/crates/loop9/0.1.5) | 0.1.5 | MIT | T0274 |
+| [lru](https://crates.io/crates/lru/0.18.5) | 0.18.5 | MIT | T0275 |
 | [lyon_geom](https://crates.io/crates/lyon_geom/1.0.20) | 1.0.20 | MIT OR Apache-2.0 | T0001 |
 | [lyon_path](https://crates.io/crates/lyon_path/1.0.19) | 1.0.19 | MIT OR Apache-2.0 | T0001 |
 | [mac-notification-sys](https://crates.io/crates/mac-notification-sys/0.6.16) | 0.6.16 | MIT/Apache-2.0 | T0001 |
-| [mach2](https://crates.io/crates/mach2/0.6.0) | 0.6.0 | BSD-2-Clause OR MIT OR Apache-2.0 | T0019, T0279, T0280 |
-| [macro_magic](https://crates.io/crates/macro_magic/0.5.1) | 0.5.1 | MIT | T0281 |
-| [macro_magic_core](https://crates.io/crates/macro_magic_core/0.5.1) | 0.5.1 | MIT | T0281 |
-| [macro_magic_core_macros](https://crates.io/crates/macro_magic_core_macros/0.5.1) | 0.5.1 | MIT | T0281 |
-| [macro_magic_macros](https://crates.io/crates/macro_magic_macros/0.5.1) | 0.5.1 | MIT | T0281 |
-| [macro_rules_attribute](https://crates.io/crates/macro_rules_attribute/0.2.3) | 0.2.3 | Apache-2.0 OR MIT OR Zlib | T0282, T0283, T0284 |
-| [macro_rules_attribute-proc_macro](https://crates.io/crates/macro_rules_attribute-proc_macro/0.2.3) | 0.2.3 | Apache-2.0 OR MIT OR Zlib | T0282, T0283, T0284 |
-| [maybe-rayon](https://crates.io/crates/maybe-rayon/0.1.1) | 0.1.1 | MIT | T0285 |
-| [md-5](https://crates.io/crates/md-5/0.10.6) | 0.10.6 | MIT OR Apache-2.0 | T0007, T0286 |
-| [md-5](https://crates.io/crates/md-5/0.11.0) | 0.11.0 | MIT OR Apache-2.0 | T0007, T0287 |
-| [memchr](https://crates.io/crates/memchr/2.8.3) | 2.8.3 | Unlicense OR MIT | T0013, T0014, T0015 |
-| [memmap2](https://crates.io/crates/memmap2/0.9.12) | 0.9.12 | MIT OR Apache-2.0 | T0288, T0289 |
-| [memoffset](https://crates.io/crates/memoffset/0.9.1) | 0.9.1 | MIT | T0290 |
-| [minimal-lexical](https://crates.io/crates/minimal-lexical/0.2.1) | 0.2.1 | MIT/Apache-2.0 | T0063, T0006, T0291 |
-| [miniz_oxide](https://crates.io/crates/miniz_oxide/0.8.9) | 0.8.9 | MIT OR Zlib OR Apache-2.0 | T0294, T0155, T0292, T0293 |
-| [miniz_oxide](https://crates.io/crates/miniz_oxide/0.9.1) | 0.9.1 | MIT OR Zlib OR Apache-2.0 | T0294, T0155, T0292, T0293 |
-| [mio](https://crates.io/crates/mio/1.2.4) | 1.2.4 | MIT | T0295 |
-| [ml-dsa](https://crates.io/crates/ml-dsa/0.1.3) | 0.1.3 | Apache-2.0 OR MIT | T0296, T0297 |
-| [ml-kem](https://crates.io/crates/ml-kem/0.3.7) | 0.3.7 | Apache-2.0 OR MIT | T0007, T0298 |
-| [module-lattice](https://crates.io/crates/module-lattice/0.2.7) | 0.2.7 | Apache-2.0 OR MIT | T0007, T0298 |
-| [moka](https://crates.io/crates/moka/0.12.16) | 0.12.16 | (MIT OR Apache-2.0) AND Apache-2.0 | T0299, T0300, T0301 |
-| [mongocrypt](https://crates.io/crates/mongocrypt/0.4.0) | 0.4.0 | Apache-2.0 | T0035 |
-| [mongocrypt-sys](https://crates.io/crates/mongocrypt-sys/0.1.6+1.18.2) | 0.1.6+1.18.2 | Apache-2.0 | T0035 |
-| [mongodb](https://crates.io/crates/mongodb/3.10.2) | 3.10.2 | Apache-2.0 | T0035 |
-| [mongodb-internal-macros](https://crates.io/crates/mongodb-internal-macros/3.10.2) | 3.10.2 | Apache-2.0 | T0035 |
-| [moxcms](https://crates.io/crates/moxcms/0.8.1) | 0.8.1 | BSD-3-Clause OR Apache-2.0 | T0302, T0303 |
-| [mysql_async](https://crates.io/crates/mysql_async/0.37.1) | 0.37.1 | MIT OR Apache-2.0 | T0002, T0304 |
-| [mysql_common](https://crates.io/crates/mysql_common/0.37.3) | 0.37.3 | MIT OR Apache-2.0 | T0002, T0304 |
-| [naga](https://crates.io/crates/naga/31.0.1) | 31.0.1 | MIT OR Apache-2.0 | T0155, T0305 |
-| [naga-types](https://crates.io/crates/naga-types/31.0.1) | 31.0.1 | MIT OR Apache-2.0 | T0155, T0305 |
-| [native-tls](https://crates.io/crates/native-tls/0.2.18) | 0.2.18 | MIT OR Apache-2.0 | T0022, T0306 |
+| [mach2](https://crates.io/crates/mach2/0.6.0) | 0.6.0 | BSD-2-Clause OR MIT OR Apache-2.0 | T0018, T0276, T0277 |
+| [macro_magic](https://crates.io/crates/macro_magic/0.5.1) | 0.5.1 | MIT | T0278 |
+| [macro_magic_core](https://crates.io/crates/macro_magic_core/0.5.1) | 0.5.1 | MIT | T0278 |
+| [macro_magic_core_macros](https://crates.io/crates/macro_magic_core_macros/0.5.1) | 0.5.1 | MIT | T0278 |
+| [macro_magic_macros](https://crates.io/crates/macro_magic_macros/0.5.1) | 0.5.1 | MIT | T0278 |
+| [macro_rules_attribute](https://crates.io/crates/macro_rules_attribute/0.2.3) | 0.2.3 | Apache-2.0 OR MIT OR Zlib | T0279, T0280, T0281 |
+| [macro_rules_attribute-proc_macro](https://crates.io/crates/macro_rules_attribute-proc_macro/0.2.3) | 0.2.3 | Apache-2.0 OR MIT OR Zlib | T0279, T0280, T0281 |
+| [maybe-rayon](https://crates.io/crates/maybe-rayon/0.1.1) | 0.1.1 | MIT | T0282 |
+| [md-5](https://crates.io/crates/md-5/0.11.0) | 0.11.0 | MIT OR Apache-2.0 | T0007, T0283 |
+| [memchr](https://crates.io/crates/memchr/2.8.3) | 2.8.3 | Unlicense OR MIT | T0012, T0013, T0014 |
+| [memmap2](https://crates.io/crates/memmap2/0.9.12) | 0.9.12 | MIT OR Apache-2.0 | T0284, T0285 |
+| [memoffset](https://crates.io/crates/memoffset/0.9.1) | 0.9.1 | MIT | T0286 |
+| [minimal-lexical](https://crates.io/crates/minimal-lexical/0.2.1) | 0.2.1 | MIT/Apache-2.0 | T0062, T0006, T0287 |
+| [miniz_oxide](https://crates.io/crates/miniz_oxide/0.8.9) | 0.8.9 | MIT OR Zlib OR Apache-2.0 | T0290, T0153, T0288, T0289 |
+| [miniz_oxide](https://crates.io/crates/miniz_oxide/0.9.1) | 0.9.1 | MIT OR Zlib OR Apache-2.0 | T0290, T0153, T0288, T0289 |
+| [mio](https://crates.io/crates/mio/1.2.4) | 1.2.4 | MIT | T0291 |
+| [ml-dsa](https://crates.io/crates/ml-dsa/0.1.3) | 0.1.3 | Apache-2.0 OR MIT | T0292, T0293 |
+| [ml-kem](https://crates.io/crates/ml-kem/0.3.8) | 0.3.8 | Apache-2.0 OR MIT | T0007, T0294 |
+| [module-lattice](https://crates.io/crates/module-lattice/0.2.7) | 0.2.7 | Apache-2.0 OR MIT | T0007, T0294 |
+| [moka](https://crates.io/crates/moka/0.12.16) | 0.12.16 | (MIT OR Apache-2.0) AND Apache-2.0 | T0295, T0296, T0297 |
+| [mongocrypt](https://crates.io/crates/mongocrypt/0.4.0) | 0.4.0 | Apache-2.0 | T0034 |
+| [mongocrypt-sys](https://crates.io/crates/mongocrypt-sys/0.1.6+1.18.2) | 0.1.6+1.18.2 | Apache-2.0 | T0034 |
+| [mongodb](https://crates.io/crates/mongodb/3.10.2) | 3.10.2 | Apache-2.0 | T0034 |
+| [mongodb-internal-macros](https://crates.io/crates/mongodb-internal-macros/3.10.2) | 3.10.2 | Apache-2.0 | T0034 |
+| [moxcms](https://crates.io/crates/moxcms/0.8.1) | 0.8.1 | BSD-3-Clause OR Apache-2.0 | T0298, T0299 |
+| [mysql_async](https://crates.io/crates/mysql_async/0.37.1) | 0.37.1 | MIT OR Apache-2.0 | T0002, T0300 |
+| [mysql_common](https://crates.io/crates/mysql_common/0.37.3) | 0.37.3 | MIT OR Apache-2.0 | T0002, T0300 |
+| [naga](https://crates.io/crates/naga/31.0.1) | 31.0.1 | MIT OR Apache-2.0 | T0153, T0301 |
+| [naga-types](https://crates.io/crates/naga-types/31.0.1) | 31.0.1 | MIT OR Apache-2.0 | T0153, T0301 |
+| [native-tls](https://crates.io/crates/native-tls/0.2.18) | 0.2.18 | MIT OR Apache-2.0 | T0021, T0302 |
 | [ndk-context](https://crates.io/crates/ndk-context/0.1.1) | 0.1.1 | MIT OR Apache-2.0 | T0001 |
 | [ndk-sys](https://crates.io/crates/ndk-sys/0.6.0+11769913) | 0.6.0+11769913 | MIT OR Apache-2.0 | T0001 |
-| [new_debug_unreachable](https://crates.io/crates/new_debug_unreachable/1.0.6) | 1.0.6 | MIT | T0307 |
-| [nix](https://crates.io/crates/nix/0.28.0) | 0.28.0 | MIT | T0308 |
-| [nix](https://crates.io/crates/nix/0.31.4) | 0.31.4 | MIT | T0308 |
-| [nix](https://crates.io/crates/nix/0.32.0) | 0.32.0 | MIT | T0308 |
-| [no_std_io2](https://crates.io/crates/no_std_io2/0.9.4) | 0.9.4 | Apache-2.0 OR MIT | T0022, T0309 |
-| [nom](https://crates.io/crates/nom/7.1.3) | 7.1.3 | MIT | T0310 |
-| [nom](https://crates.io/crates/nom/8.0.0) | 8.0.0 | MIT | T0310 |
-| [nonempty](https://crates.io/crates/nonempty/0.12.0) | 0.12.0 | MIT | T0311 |
-| [noop_proc_macro](https://crates.io/crates/noop_proc_macro/0.3.0) | 0.3.0 | MIT | T0312 |
-| [notify-rust](https://crates.io/crates/notify-rust/4.19.1) | 4.19.1 | MIT OR Apache-2.0 | T0022, T0313 |
-| [ntapi](https://crates.io/crates/ntapi/0.4.3) | 0.4.3 | Apache-2.0 OR MIT | T0035, T0314 |
-| [num](https://crates.io/crates/num/0.4.3) | 0.4.3 | MIT OR Apache-2.0 | T0002, T0066 |
-| [num-bigint](https://crates.io/crates/num-bigint/0.4.8) | 0.4.8 | MIT OR Apache-2.0 | T0002, T0066 |
-| [num-bigint](https://crates.io/crates/num-bigint/0.5.1) | 0.5.1 | MIT OR Apache-2.0 | T0002, T0066 |
-| [num-bigint-dig](https://crates.io/crates/num-bigint-dig/0.8.6) | 0.8.6 | MIT/Apache-2.0 | T0002, T0066 |
-| [num-bigint-dig](https://crates.io/crates/num-bigint-dig/0.9.1) | 0.9.1 | MIT/Apache-2.0 | T0002, T0066 |
-| [num-complex](https://crates.io/crates/num-complex/0.4.6) | 0.4.6 | MIT OR Apache-2.0 | T0002, T0066 |
-| [num-conv](https://crates.io/crates/num-conv/0.2.2) | 0.2.2 | MIT OR Apache-2.0 | T0155, T0315 |
-| [num-derive](https://crates.io/crates/num-derive/0.4.2) | 0.4.2 | MIT OR Apache-2.0 | T0002, T0066 |
-| [num-integer](https://crates.io/crates/num-integer/0.1.47) | 0.1.47 | MIT OR Apache-2.0 | T0002, T0066 |
-| [num-iter](https://crates.io/crates/num-iter/0.1.46) | 0.1.46 | MIT OR Apache-2.0 | T0002, T0066 |
-| [num-rational](https://crates.io/crates/num-rational/0.4.2) | 0.4.2 | MIT OR Apache-2.0 | T0002, T0066 |
-| [num-traits](https://crates.io/crates/num-traits/0.2.19) | 0.2.19 | MIT OR Apache-2.0 | T0002, T0066 |
-| [num_cpus](https://crates.io/crates/num_cpus/1.17.0) | 1.17.0 | MIT OR Apache-2.0 | T0002, T0241 |
-| [num_enum](https://crates.io/crates/num_enum/0.7.6) | 0.7.6 | BSD-3-Clause OR MIT OR Apache-2.0 | T0019, T0316, T0006 |
-| [num_enum_derive](https://crates.io/crates/num_enum_derive/0.7.6) | 0.7.6 | BSD-3-Clause OR MIT OR Apache-2.0 | T0019, T0316, T0006 |
-| [num_threads](https://crates.io/crates/num_threads/0.1.8) | 0.1.8 | MIT OR Apache-2.0 | T0317, T0318 |
+| [new_debug_unreachable](https://crates.io/crates/new_debug_unreachable/1.0.6) | 1.0.6 | MIT | T0303 |
+| [nix](https://crates.io/crates/nix/0.28.0) | 0.28.0 | MIT | T0304 |
+| [nix](https://crates.io/crates/nix/0.31.4) | 0.31.4 | MIT | T0304 |
+| [nix](https://crates.io/crates/nix/0.32.0) | 0.32.0 | MIT | T0304 |
+| [no_std_io2](https://crates.io/crates/no_std_io2/0.9.4) | 0.9.4 | Apache-2.0 OR MIT | T0021, T0305 |
+| [nom](https://crates.io/crates/nom/7.1.3) | 7.1.3 | MIT | T0306 |
+| [nom](https://crates.io/crates/nom/8.0.0) | 8.0.0 | MIT | T0306 |
+| [nonempty](https://crates.io/crates/nonempty/0.12.0) | 0.12.0 | MIT | T0307 |
+| [noop_proc_macro](https://crates.io/crates/noop_proc_macro/0.3.0) | 0.3.0 | MIT | T0308 |
+| [notify-rust](https://crates.io/crates/notify-rust/4.19.1) | 4.19.1 | MIT OR Apache-2.0 | T0021, T0309 |
+| [ntapi](https://crates.io/crates/ntapi/0.4.3) | 0.4.3 | Apache-2.0 OR MIT | T0034, T0310 |
+| [num](https://crates.io/crates/num/0.4.3) | 0.4.3 | MIT OR Apache-2.0 | T0002, T0065 |
+| [num-bigint](https://crates.io/crates/num-bigint/0.4.8) | 0.4.8 | MIT OR Apache-2.0 | T0002, T0065 |
+| [num-bigint](https://crates.io/crates/num-bigint/0.5.1) | 0.5.1 | MIT OR Apache-2.0 | T0002, T0065 |
+| [num-bigint-dig](https://crates.io/crates/num-bigint-dig/0.9.1) | 0.9.1 | MIT/Apache-2.0 | T0002, T0065 |
+| [num-complex](https://crates.io/crates/num-complex/0.4.6) | 0.4.6 | MIT OR Apache-2.0 | T0002, T0065 |
+| [num-conv](https://crates.io/crates/num-conv/0.2.2) | 0.2.2 | MIT OR Apache-2.0 | T0153, T0311 |
+| [num-derive](https://crates.io/crates/num-derive/0.4.2) | 0.4.2 | MIT OR Apache-2.0 | T0002, T0065 |
+| [num-integer](https://crates.io/crates/num-integer/0.1.47) | 0.1.47 | MIT OR Apache-2.0 | T0002, T0065 |
+| [num-iter](https://crates.io/crates/num-iter/0.1.46) | 0.1.46 | MIT OR Apache-2.0 | T0002, T0065 |
+| [num-rational](https://crates.io/crates/num-rational/0.4.2) | 0.4.2 | MIT OR Apache-2.0 | T0002, T0065 |
+| [num-traits](https://crates.io/crates/num-traits/0.2.19) | 0.2.19 | MIT OR Apache-2.0 | T0002, T0065 |
+| [num_cpus](https://crates.io/crates/num_cpus/1.17.0) | 1.17.0 | MIT OR Apache-2.0 | T0002, T0239 |
+| [num_enum](https://crates.io/crates/num_enum/0.7.6) | 0.7.6 | BSD-3-Clause OR MIT OR Apache-2.0 | T0018, T0312, T0006 |
+| [num_enum_derive](https://crates.io/crates/num_enum_derive/0.7.6) | 0.7.6 | BSD-3-Clause OR MIT OR Apache-2.0 | T0018, T0312, T0006 |
+| [num_threads](https://crates.io/crates/num_threads/0.1.8) | 0.1.8 | MIT OR Apache-2.0 | T0313, T0314 |
 | [objc-sys](https://crates.io/crates/objc-sys/0.3.5) | 0.3.5 | MIT | T0001 |
 | [objc2](https://crates.io/crates/objc2/0.5.3) | 0.5.3 | MIT | T0001 |
 | [objc2](https://crates.io/crates/objc2/0.6.5) | 0.6.5 | MIT | T0001 |
@@ -653,570 +642,571 @@ uses the package under a permissive option of that choice. "Texts" points to sec
 | [objc2-ui-kit](https://crates.io/crates/objc2-ui-kit/0.3.2) | 0.3.2 | Zlib OR Apache-2.0 OR MIT | T0001 |
 | [objc2-uniform-type-identifiers](https://crates.io/crates/objc2-uniform-type-identifiers/0.3.2) | 0.3.2 | Zlib OR Apache-2.0 OR MIT | T0001 |
 | [objc2-user-notifications](https://crates.io/crates/objc2-user-notifications/0.3.2) | 0.3.2 | Zlib OR Apache-2.0 OR MIT | T0001 |
-| [object](https://crates.io/crates/object/0.40.0) | 0.40.0 | Apache-2.0 OR MIT | T0002, T0319 |
-| [odpic-sys](https://crates.io/crates/odpic-sys/0.1.1) | 0.1.1 | UPL-1.0/Apache-2.0 | T0035 |
-| [oid-registry](https://crates.io/crates/oid-registry/0.8.1) | 0.8.1 | MIT OR Apache-2.0 | T0002, T0043 |
+| [object](https://crates.io/crates/object/0.40.0) | 0.40.0 | Apache-2.0 OR MIT | T0002, T0315 |
+| [odpic-sys](https://crates.io/crates/odpic-sys/0.1.1) | 0.1.1 | UPL-1.0/Apache-2.0 | T0034 |
+| [oid-registry](https://crates.io/crates/oid-registry/0.8.1) | 0.8.1 | MIT OR Apache-2.0 | T0002, T0042 |
 | [once_cell](https://crates.io/crates/once_cell/1.21.4) | 1.21.4 | MIT OR Apache-2.0 | T0002, T0006 |
-| [oneshot](https://crates.io/crates/oneshot/0.2.1) | 0.2.1 | MIT OR Apache-2.0 | T0019, T0006 |
-| [oo7](https://crates.io/crates/oo7/0.5.0) | 0.5.0 | MIT | T0322 |
-| [oo7](https://crates.io/crates/oo7/0.7.3) | 0.7.3 | MIT | T0322 |
-| [oorandom](https://crates.io/crates/oorandom/11.1.5) | 11.1.5 | MIT | T0323 |
-| [open](https://crates.io/crates/open/5.4.5) | 5.4.5 | MIT | T0324 |
-| [openssl](https://crates.io/crates/openssl/0.10.82) | 0.10.82 | Apache-2.0 | T0325, T0022 |
-| [openssl-macros](https://crates.io/crates/openssl-macros/0.1.1) | 0.1.1 | MIT/Apache-2.0 | T0022, T0327 |
-| [openssl-probe](https://crates.io/crates/openssl-probe/0.2.2) | 0.2.2 | MIT OR Apache-2.0 | T0002, T0057 |
-| [openssl-src](https://crates.io/crates/openssl-src/300.6.1+3.6.3) | 300.6.1+3.6.3 | MIT/Apache-2.0 | T0002, T0057 |
-| [openssl-sys](https://crates.io/crates/openssl-sys/0.9.118) | 0.9.118 | MIT | T0057 |
-| [option-ext](https://crates.io/crates/option-ext/0.2.0) | 0.2.0 | MPL-2.0 | T0328 |
-| [oracle](https://crates.io/crates/oracle/0.6.3) | 0.6.3 | UPL-1.0/Apache-2.0 | T0035 |
-| [oracle_procmacro](https://crates.io/crates/oracle_procmacro/0.1.2) | 0.1.2 | UPL-1.0/Apache-2.0 | T0035 |
-| [ordered-float](https://crates.io/crates/ordered-float/5.4.0) | 5.4.0 | MIT | T0307 |
+| [oneshot](https://crates.io/crates/oneshot/0.2.1) | 0.2.1 | MIT OR Apache-2.0 | T0018, T0006 |
+| [oo7](https://crates.io/crates/oo7/0.7.3) | 0.7.3 | MIT | T0318 |
+| [oorandom](https://crates.io/crates/oorandom/11.1.5) | 11.1.5 | MIT | T0319 |
+| [open](https://crates.io/crates/open/5.4.5) | 5.4.5 | MIT | T0320 |
+| [openssl](https://crates.io/crates/openssl/0.10.82) | 0.10.82 | Apache-2.0 | T0321, T0021 |
+| [openssl-macros](https://crates.io/crates/openssl-macros/0.1.1) | 0.1.1 | MIT/Apache-2.0 | T0021, T0323 |
+| [openssl-probe](https://crates.io/crates/openssl-probe/0.2.2) | 0.2.2 | MIT OR Apache-2.0 | T0002, T0056 |
+| [openssl-src](https://crates.io/crates/openssl-src/300.6.1+3.6.3) | 300.6.1+3.6.3 | MIT/Apache-2.0 | T0002, T0056 |
+| [openssl-sys](https://crates.io/crates/openssl-sys/0.9.118) | 0.9.118 | MIT | T0056 |
+| [option-ext](https://crates.io/crates/option-ext/0.2.0) | 0.2.0 | MPL-2.0 | T0324 |
+| [oracle](https://crates.io/crates/oracle/0.6.3) | 0.6.3 | UPL-1.0/Apache-2.0 | T0034 |
+| [oracle_procmacro](https://crates.io/crates/oracle_procmacro/0.1.2) | 0.1.2 | UPL-1.0/Apache-2.0 | T0034 |
+| [ordered-float](https://crates.io/crates/ordered-float/5.4.0) | 5.4.0 | MIT | T0303 |
 | [ordered-stream](https://crates.io/crates/ordered-stream/0.2.0) | 0.2.0 | MIT OR Apache-2.0 | T0002, T0006 |
-| [p256](https://crates.io/crates/p256/0.14.0) | 0.14.0 | Apache-2.0 OR MIT | T0007, T0161 |
-| [p384](https://crates.io/crates/p384/0.14.0) | 0.14.0 | Apache-2.0 OR MIT | T0007, T0329 |
-| [p521](https://crates.io/crates/p521/0.14.1) | 0.14.1 | Apache-2.0 OR MIT | T0007, T0161 |
-| [page_size](https://crates.io/crates/page_size/0.6.0) | 0.6.0 | MIT/Apache-2.0 | T0002, T0066 |
-| [pageant](https://crates.io/crates/pageant/0.2.5) | 0.2.5 | Apache-2.0 | T0035 |
-| [parking](https://crates.io/crates/parking/2.2.1) | 2.2.1 | Apache-2.0 OR MIT | T0002, T0006, T0330 |
-| [parking_lot](https://crates.io/crates/parking_lot/0.12.5) | 0.12.5 | MIT OR Apache-2.0 | T0002, T0049 |
-| [parking_lot_core](https://crates.io/crates/parking_lot_core/0.9.12) | 0.9.12 | MIT OR Apache-2.0 | T0002, T0049 |
-| [paste](https://crates.io/crates/paste/1.0.15) | 1.0.15 | MIT OR Apache-2.0 | T0019, T0006 |
-| [pastey](https://crates.io/crates/pastey/0.1.1) | 0.1.1 | MIT OR Apache-2.0 | T0019, T0006 |
-| [pastey](https://crates.io/crates/pastey/0.2.3) | 0.2.3 | MIT OR Apache-2.0 | T0019, T0006 |
+| [p256](https://crates.io/crates/p256/0.14.0) | 0.14.0 | Apache-2.0 OR MIT | T0007, T0159 |
+| [p384](https://crates.io/crates/p384/0.14.0) | 0.14.0 | Apache-2.0 OR MIT | T0007, T0325 |
+| [p521](https://crates.io/crates/p521/0.14.1) | 0.14.1 | Apache-2.0 OR MIT | T0007, T0159 |
+| [page_size](https://crates.io/crates/page_size/0.6.0) | 0.6.0 | MIT/Apache-2.0 | T0002, T0065 |
+| [pageant](https://crates.io/crates/pageant/0.2.5) | 0.2.5 | Apache-2.0 | T0034 |
+| [parking](https://crates.io/crates/parking/2.2.1) | 2.2.1 | Apache-2.0 OR MIT | T0002, T0006, T0326 |
+| [parking_lot](https://crates.io/crates/parking_lot/0.12.5) | 0.12.5 | MIT OR Apache-2.0 | T0002, T0048 |
+| [parking_lot_core](https://crates.io/crates/parking_lot_core/0.9.12) | 0.9.12 | MIT OR Apache-2.0 | T0002, T0048 |
+| [paste](https://crates.io/crates/paste/1.0.15) | 1.0.15 | MIT OR Apache-2.0 | T0018, T0006 |
+| [pastey](https://crates.io/crates/pastey/0.1.1) | 0.1.1 | MIT OR Apache-2.0 | T0018, T0006 |
+| [pastey](https://crates.io/crates/pastey/0.2.3) | 0.2.3 | MIT OR Apache-2.0 | T0018, T0006 |
 | [pathfinder_geometry](https://crates.io/crates/pathfinder_geometry/0.5.1) | 0.5.1 | MIT/Apache-2.0 | T0001 |
 | [pathfinder_simd](https://crates.io/crates/pathfinder_simd/0.5.6) | 0.5.6 | MIT OR Apache-2.0 | T0001 |
-| [pbkdf2](https://crates.io/crates/pbkdf2/0.12.2) | 0.12.2 | MIT OR Apache-2.0 | T0007, T0331 |
-| [pbkdf2](https://crates.io/crates/pbkdf2/0.13.0) | 0.13.0 | MIT OR Apache-2.0 | T0007, T0331 |
-| [pem](https://crates.io/crates/pem/3.0.6) | 3.0.6 | MIT | T0332 |
-| [pem](https://crates.io/crates/pem/4.0.0) | 4.0.0 | MIT | T0332 |
-| [pem-rfc7468](https://crates.io/crates/pem-rfc7468/1.0.0) | 1.0.0 | Apache-2.0 OR MIT | T0007, T0333 |
-| [percent-encoding](https://crates.io/crates/percent-encoding/2.3.2) | 2.3.2 | MIT OR Apache-2.0 | T0002, T0138 |
+| [pbkdf2](https://crates.io/crates/pbkdf2/0.13.0) | 0.13.0 | MIT OR Apache-2.0 | T0007, T0327 |
+| [pem](https://crates.io/crates/pem/3.0.6) | 3.0.6 | MIT | T0328 |
+| [pem](https://crates.io/crates/pem/4.0.0) | 4.0.0 | MIT | T0328 |
+| [pem-rfc7468](https://crates.io/crates/pem-rfc7468/1.0.0) | 1.0.0 | Apache-2.0 OR MIT | T0007, T0329 |
+| [percent-encoding](https://crates.io/crates/percent-encoding/2.3.2) | 2.3.2 | MIT OR Apache-2.0 | T0002, T0136 |
 | [perf-event-data](https://crates.io/crates/perf-event-data/0.1.8) | 0.1.8 | MIT OR Apache-2.0 | T0002, T0006 |
 | [perf-event-open-sys2](https://crates.io/crates/perf-event-open-sys2/5.0.6) | 5.0.6 | MIT OR Apache-2.0 | T0001 |
 | [perf-event2](https://crates.io/crates/perf-event2/0.7.4) | 0.7.4 | MIT OR Apache-2.0 | T0001 |
-| [phf](https://crates.io/crates/phf/0.13.1) | 0.13.1 | MIT | T0334 |
-| [phf](https://crates.io/crates/phf/0.14.0) | 0.14.0 | MIT | T0334 |
-| [phf_generator](https://crates.io/crates/phf_generator/0.13.1) | 0.13.1 | MIT | T0334 |
-| [phf_generator](https://crates.io/crates/phf_generator/0.14.0) | 0.14.0 | MIT | T0334 |
-| [phf_macros](https://crates.io/crates/phf_macros/0.13.1) | 0.13.1 | MIT | T0334 |
-| [phf_macros](https://crates.io/crates/phf_macros/0.14.0) | 0.14.0 | MIT | T0334 |
-| [phf_shared](https://crates.io/crates/phf_shared/0.13.1) | 0.13.1 | MIT | T0334 |
-| [phf_shared](https://crates.io/crates/phf_shared/0.14.0) | 0.14.0 | MIT | T0334 |
-| [pico-args](https://crates.io/crates/pico-args/0.5.0) | 0.5.0 | MIT | T0335 |
-| [pin-project](https://crates.io/crates/pin-project/1.1.13) | 1.1.13 | Apache-2.0 OR MIT | T0155, T0006 |
-| [pin-project-internal](https://crates.io/crates/pin-project-internal/1.1.13) | 1.1.13 | Apache-2.0 OR MIT | T0155, T0006 |
-| [pin-project-lite](https://crates.io/crates/pin-project-lite/0.2.17) | 0.2.17 | Apache-2.0 OR MIT | T0155, T0006 |
+| [phf](https://crates.io/crates/phf/0.13.1) | 0.13.1 | MIT | T0330 |
+| [phf](https://crates.io/crates/phf/0.14.0) | 0.14.0 | MIT | T0330 |
+| [phf_generator](https://crates.io/crates/phf_generator/0.13.1) | 0.13.1 | MIT | T0330 |
+| [phf_generator](https://crates.io/crates/phf_generator/0.14.0) | 0.14.0 | MIT | T0330 |
+| [phf_macros](https://crates.io/crates/phf_macros/0.13.1) | 0.13.1 | MIT | T0330 |
+| [phf_macros](https://crates.io/crates/phf_macros/0.14.0) | 0.14.0 | MIT | T0330 |
+| [phf_shared](https://crates.io/crates/phf_shared/0.13.1) | 0.13.1 | MIT | T0330 |
+| [phf_shared](https://crates.io/crates/phf_shared/0.14.0) | 0.14.0 | MIT | T0330 |
+| [pico-args](https://crates.io/crates/pico-args/0.5.0) | 0.5.0 | MIT | T0331 |
+| [pin-project](https://crates.io/crates/pin-project/1.1.13) | 1.1.13 | Apache-2.0 OR MIT | T0153, T0006 |
+| [pin-project-internal](https://crates.io/crates/pin-project-internal/1.1.13) | 1.1.13 | Apache-2.0 OR MIT | T0153, T0006 |
+| [pin-project-lite](https://crates.io/crates/pin-project-lite/0.2.17) | 0.2.17 | Apache-2.0 OR MIT | T0153, T0006 |
 | [piper](https://crates.io/crates/piper/0.2.5) | 0.2.5 | MIT OR Apache-2.0 | T0002, T0006 |
-| [pkcs8](https://crates.io/crates/pkcs8/0.11.0) | 0.11.0 | Apache-2.0 OR MIT | T0007, T0109 |
-| [pkg-config](https://crates.io/crates/pkg-config/0.3.34) | 0.3.34 | MIT OR Apache-2.0 | T0002, T0057 |
-| [plain](https://crates.io/crates/plain/0.2.3) | 0.2.3 | MIT/Apache-2.0 | T0002, T0336 |
-| [plotters](https://crates.io/crates/plotters/0.3.7) | 0.3.7 | MIT | T0337 |
-| [plotters-backend](https://crates.io/crates/plotters-backend/0.3.7) | 0.3.7 | MIT | T0337 |
-| [plotters-svg](https://crates.io/crates/plotters-svg/0.3.7) | 0.3.7 | MIT | T0337 |
-| [png](https://crates.io/crates/png/0.18.1) | 0.18.1 | MIT OR Apache-2.0 | T0002, T0338 |
+| [pkcs8](https://crates.io/crates/pkcs8/0.11.0) | 0.11.0 | Apache-2.0 OR MIT | T0007, T0107 |
+| [pkg-config](https://crates.io/crates/pkg-config/0.3.34) | 0.3.34 | MIT OR Apache-2.0 | T0002, T0056 |
+| [plain](https://crates.io/crates/plain/0.2.3) | 0.2.3 | MIT/Apache-2.0 | T0002, T0332 |
+| [plotters](https://crates.io/crates/plotters/0.3.7) | 0.3.7 | MIT | T0333 |
+| [plotters-backend](https://crates.io/crates/plotters-backend/0.3.7) | 0.3.7 | MIT | T0333 |
+| [plotters-svg](https://crates.io/crates/plotters-svg/0.3.7) | 0.3.7 | MIT | T0333 |
+| [png](https://crates.io/crates/png/0.18.1) | 0.18.1 | MIT OR Apache-2.0 | T0002, T0334 |
 | [polling](https://crates.io/crates/polling/3.11.0) | 3.11.0 | Apache-2.0 OR MIT | T0002, T0006 |
-| [pollster](https://crates.io/crates/pollster/0.2.5) | 0.2.5 | Apache-2.0/MIT | T0002, T0339 |
-| [pollster](https://crates.io/crates/pollster/0.4.0) | 0.4.0 | Apache-2.0/MIT | T0002, T0339 |
-| [poly1305](https://crates.io/crates/poly1305/0.9.1) | 0.9.1 | Apache-2.0 OR MIT | T0007, T0340 |
-| [polycool](https://crates.io/crates/polycool/0.4.0) | 0.4.0 | MIT OR Apache-2.0 | T0035, T0183 |
-| [polyval](https://crates.io/crates/polyval/0.7.3) | 0.7.3 | Apache-2.0 OR MIT | T0007, T0011 |
-| [portable-atomic](https://crates.io/crates/portable-atomic/1.15.0) | 1.15.0 | Apache-2.0 OR MIT | T0155, T0006 |
-| [portable-atomic-util](https://crates.io/crates/portable-atomic-util/0.2.8) | 0.2.8 | Apache-2.0 OR MIT | T0155, T0006 |
-| [portable-pty](https://crates.io/crates/portable-pty/0.9.0) | 0.9.0 | MIT | T0188 |
-| [postage](https://crates.io/crates/postage/0.5.0) | 0.5.0 | MIT | T0341 |
-| [postgres-native-tls](https://crates.io/crates/postgres-native-tls/0.5.3) | 0.5.3 | MIT OR Apache-2.0 | T0002, T0342 |
-| [postgres-protocol](https://crates.io/crates/postgres-protocol/0.6.13) | 0.6.13 | MIT OR Apache-2.0 | T0002, T0342 |
-| [postgres-types](https://crates.io/crates/postgres-types/0.2.15) | 0.2.15 | MIT OR Apache-2.0 | T0002, T0342 |
-| [potential_utf](https://crates.io/crates/potential_utf/0.1.6) | 0.1.6 | Unicode-3.0 | T0248 |
-| [powerfmt](https://crates.io/crates/powerfmt/0.2.1) | 0.2.1 | MIT OR Apache-2.0 | T0343, T0344 |
-| [ppv-lite86](https://crates.io/crates/ppv-lite86/0.2.21) | 0.2.21 | MIT OR Apache-2.0 | T0345, T0346 |
-| [prefix-trie](https://crates.io/crates/prefix-trie/0.8.4) | 0.8.4 | MIT OR Apache-2.0 | T0255, T0347 |
-| [presser](https://crates.io/crates/presser/0.3.1) | 0.3.1 | MIT OR Apache-2.0 | T0063, T0348 |
-| [pretty-hex](https://crates.io/crates/pretty-hex/0.4.2) | 0.4.2 | MIT | T0349 |
-| [prettyplease](https://crates.io/crates/prettyplease/0.2.37) | 0.2.37 | MIT OR Apache-2.0 | T0019, T0006 |
-| [primefield](https://crates.io/crates/primefield/0.14.0) | 0.14.0 | Apache-2.0 OR MIT | T0007, T0297 |
-| [primeorder](https://crates.io/crates/primeorder/0.14.0) | 0.14.0 | Apache-2.0 OR MIT | T0007, T0350 |
+| [pollster](https://crates.io/crates/pollster/0.2.5) | 0.2.5 | Apache-2.0/MIT | T0002, T0335 |
+| [pollster](https://crates.io/crates/pollster/0.4.0) | 0.4.0 | Apache-2.0/MIT | T0002, T0335 |
+| [poly1305](https://crates.io/crates/poly1305/0.9.1) | 0.9.1 | Apache-2.0 OR MIT | T0007, T0336 |
+| [polycool](https://crates.io/crates/polycool/0.4.0) | 0.4.0 | MIT OR Apache-2.0 | T0034, T0181 |
+| [polyval](https://crates.io/crates/polyval/0.7.3) | 0.7.3 | Apache-2.0 OR MIT | T0007, T0010 |
+| [portable-atomic](https://crates.io/crates/portable-atomic/1.15.0) | 1.15.0 | Apache-2.0 OR MIT | T0153, T0006 |
+| [portable-atomic-util](https://crates.io/crates/portable-atomic-util/0.2.8) | 0.2.8 | Apache-2.0 OR MIT | T0153, T0006 |
+| [portable-pty](https://crates.io/crates/portable-pty/0.9.0) | 0.9.0 | MIT | T0186 |
+| [postage](https://crates.io/crates/postage/0.5.0) | 0.5.0 | MIT | T0337 |
+| [postgres-native-tls](https://crates.io/crates/postgres-native-tls/0.5.3) | 0.5.3 | MIT OR Apache-2.0 | T0002, T0338 |
+| [postgres-protocol](https://crates.io/crates/postgres-protocol/0.6.13) | 0.6.13 | MIT OR Apache-2.0 | T0002, T0338 |
+| [postgres-types](https://crates.io/crates/postgres-types/0.2.15) | 0.2.15 | MIT OR Apache-2.0 | T0002, T0338 |
+| [potential_utf](https://crates.io/crates/potential_utf/0.1.6) | 0.1.6 | Unicode-3.0 | T0246 |
+| [powerfmt](https://crates.io/crates/powerfmt/0.2.1) | 0.2.1 | MIT OR Apache-2.0 | T0339, T0340 |
+| [ppv-lite86](https://crates.io/crates/ppv-lite86/0.2.21) | 0.2.21 | MIT OR Apache-2.0 | T0341, T0342 |
+| [prefix-trie](https://crates.io/crates/prefix-trie/0.8.4) | 0.8.4 | MIT OR Apache-2.0 | T0252, T0343 |
+| [presser](https://crates.io/crates/presser/0.3.1) | 0.3.1 | MIT OR Apache-2.0 | T0062, T0344 |
+| [pretty-hex](https://crates.io/crates/pretty-hex/0.4.2) | 0.4.2 | MIT | T0345 |
+| [prettyplease](https://crates.io/crates/prettyplease/0.2.37) | 0.2.37 | MIT OR Apache-2.0 | T0018, T0006 |
+| [primefield](https://crates.io/crates/primefield/0.14.0) | 0.14.0 | Apache-2.0 OR MIT | T0007, T0293 |
+| [primeorder](https://crates.io/crates/primeorder/0.14.0) | 0.14.0 | Apache-2.0 OR MIT | T0007, T0346 |
 | [proc-macro-crate](https://crates.io/crates/proc-macro-crate/3.5.0) | 3.5.0 | MIT OR Apache-2.0 | T0005, T0006 |
-| [proc-macro-error-attr2](https://crates.io/crates/proc-macro-error-attr2/2.0.0) | 2.0.0 | MIT OR Apache-2.0 | T0351, T0352 |
-| [proc-macro-error2](https://crates.io/crates/proc-macro-error2/2.0.1) | 2.0.1 | MIT OR Apache-2.0 | T0351, T0352 |
-| [proc-macro2](https://crates.io/crates/proc-macro2/1.0.107) | 1.0.107 | MIT OR Apache-2.0 | T0019, T0006 |
-| [prodash](https://crates.io/crates/prodash/31.0.1) | 31.0.1 | MIT | T0353 |
+| [proc-macro-error-attr2](https://crates.io/crates/proc-macro-error-attr2/2.0.0) | 2.0.0 | MIT OR Apache-2.0 | T0347, T0348 |
+| [proc-macro-error2](https://crates.io/crates/proc-macro-error2/2.0.1) | 2.0.1 | MIT OR Apache-2.0 | T0347, T0348 |
+| [proc-macro2](https://crates.io/crates/proc-macro2/1.0.107) | 1.0.107 | MIT OR Apache-2.0 | T0018, T0006 |
+| [prodash](https://crates.io/crates/prodash/31.0.1) | 31.0.1 | MIT | T0349 |
 | [profiling](https://crates.io/crates/profiling/1.0.18) | 1.0.18 | MIT OR Apache-2.0 | T0001 |
 | [profiling-procmacros](https://crates.io/crates/profiling-procmacros/1.0.18) | 1.0.18 | MIT OR Apache-2.0 | T0001 |
-| [proptest](https://crates.io/crates/proptest/1.12.0) | 1.12.0 | MIT OR Apache-2.0 | T0002, T0354 |
-| [proptest-macro](https://crates.io/crates/proptest-macro/0.6.0) | 0.6.0 | MIT OR Apache-2.0 | T0002, T0354 |
-| [pulp](https://crates.io/crates/pulp/0.22.3) | 0.22.3 | MIT | T0355 |
+| [proptest](https://crates.io/crates/proptest/1.12.0) | 1.12.0 | MIT OR Apache-2.0 | T0002, T0350 |
+| [proptest-macro](https://crates.io/crates/proptest-macro/0.6.0) | 0.6.0 | MIT OR Apache-2.0 | T0002, T0350 |
+| [pulp](https://crates.io/crates/pulp/0.22.3) | 0.22.3 | MIT | T0351 |
 | [pulp-wasm-simd-flag](https://crates.io/crates/pulp-wasm-simd-flag/0.1.1) | 0.1.1 | MIT | T0001 |
-| [pxfm](https://crates.io/crates/pxfm/0.1.30) | 0.1.30 | BSD-3-Clause OR Apache-2.0 | T0302, T0303 |
-| [qoi](https://crates.io/crates/qoi/0.4.1) | 0.4.1 | MIT/Apache-2.0 | T0063, T0356 |
-| [qrcode](https://crates.io/crates/qrcode/0.15.0) | 0.15.0 | MIT OR Apache-2.0 | T0035, T0357 |
-| [quick-error](https://crates.io/crates/quick-error/1.2.3) | 1.2.3 | MIT/Apache-2.0 | T0022, T0358 |
-| [quick-error](https://crates.io/crates/quick-error/2.0.1) | 2.0.1 | MIT/Apache-2.0 | T0022, T0358 |
-| [quick-xml](https://crates.io/crates/quick-xml/0.41.0) | 0.41.0 | MIT | T0359 |
-| [quick-xml](https://crates.io/crates/quick-xml/0.42.0) | 0.42.0 | MIT | T0359 |
-| [quote](https://crates.io/crates/quote/1.0.47) | 1.0.47 | MIT OR Apache-2.0 | T0019, T0006 |
+| [pxfm](https://crates.io/crates/pxfm/0.1.30) | 0.1.30 | BSD-3-Clause OR Apache-2.0 | T0298, T0299 |
+| [qoi](https://crates.io/crates/qoi/0.4.1) | 0.4.1 | MIT/Apache-2.0 | T0062, T0352 |
+| [qrcode](https://crates.io/crates/qrcode/0.15.0) | 0.15.0 | MIT OR Apache-2.0 | T0034, T0353 |
+| [quick-error](https://crates.io/crates/quick-error/1.2.3) | 1.2.3 | MIT/Apache-2.0 | T0021, T0354 |
+| [quick-error](https://crates.io/crates/quick-error/2.0.1) | 2.0.1 | MIT/Apache-2.0 | T0021, T0354 |
+| [quick-xml](https://crates.io/crates/quick-xml/0.41.0) | 0.41.0 | MIT | T0355 |
+| [quick-xml](https://crates.io/crates/quick-xml/0.42.0) | 0.42.0 | MIT | T0355 |
+| [quote](https://crates.io/crates/quote/1.0.47) | 1.0.47 | MIT OR Apache-2.0 | T0018, T0006 |
 | [r-efi](https://crates.io/crates/r-efi/5.3.0) | 5.3.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | T0001 |
-| [r-efi](https://crates.io/crates/r-efi/6.0.0) | 6.0.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | T0001 |
-| [radium](https://crates.io/crates/radium/0.7.0) | 0.7.0 | MIT | T0360 |
-| [rand](https://crates.io/crates/rand/0.10.3) | 0.10.3 | MIT OR Apache-2.0 | T0361, T0362, T0363 |
-| [rand](https://crates.io/crates/rand/0.8.8) | 0.8.8 | MIT OR Apache-2.0 | T0361, T0362, T0363 |
-| [rand](https://crates.io/crates/rand/0.9.5) | 0.9.5 | MIT OR Apache-2.0 | T0361, T0362, T0363 |
-| [rand_chacha](https://crates.io/crates/rand_chacha/0.3.1) | 0.3.1 | MIT OR Apache-2.0 | T0361, T0214, T0363 |
-| [rand_chacha](https://crates.io/crates/rand_chacha/0.9.0) | 0.9.0 | MIT OR Apache-2.0 | T0361, T0362, T0363 |
-| [rand_core](https://crates.io/crates/rand_core/0.10.1) | 0.10.1 | MIT OR Apache-2.0 | T0364, T0365, T0366 |
-| [rand_core](https://crates.io/crates/rand_core/0.6.4) | 0.6.4 | MIT OR Apache-2.0 | T0361, T0365, T0363 |
-| [rand_core](https://crates.io/crates/rand_core/0.9.5) | 0.9.5 | MIT OR Apache-2.0 | T0361, T0365, T0363 |
-| [rand_xorshift](https://crates.io/crates/rand_xorshift/0.5.0) | 0.5.0 | MIT OR Apache-2.0 | T0361, T0362, T0363 |
-| [range-alloc](https://crates.io/crates/range-alloc/0.1.5) | 0.1.5 | MIT OR Apache-2.0 | T0155, T0367 |
-| [rangemap](https://crates.io/crates/rangemap/1.8.0) | 1.8.0 | MIT/Apache-2.0 | T0368, T0369 |
-| [rav1e](https://crates.io/crates/rav1e/0.8.1) | 0.8.1 | BSD-2-Clause | T0370, T0371 |
-| [ravif](https://crates.io/crates/ravif/0.13.0) | 0.13.0 | BSD-3-Clause | T0372 |
-| [raw-cpuid](https://crates.io/crates/raw-cpuid/11.6.0) | 11.6.0 | MIT | T0373 |
-| [raw-window-handle](https://crates.io/crates/raw-window-handle/0.6.2) | 0.6.2 | MIT OR Apache-2.0 OR Zlib | T0155, T0374, T0375 |
-| [raw-window-metal](https://crates.io/crates/raw-window-metal/1.1.0) | 1.1.0 | MIT OR Apache-2.0 | T0035, T0156 |
-| [rayon](https://crates.io/crates/rayon/1.12.0) | 1.12.0 | MIT OR Apache-2.0 | T0002, T0269 |
-| [rayon-core](https://crates.io/crates/rayon-core/1.13.0) | 1.13.0 | MIT OR Apache-2.0 | T0002, T0269 |
-| [rcgen](https://crates.io/crates/rcgen/0.14.12) | 0.14.12 | MIT OR Apache-2.0 | T0376 |
-| [read-fonts](https://crates.io/crates/read-fonts/0.37.0) | 0.37.0 | MIT OR Apache-2.0 | T0199, T0200 |
-| [read-fonts](https://crates.io/crates/read-fonts/0.41.0) | 0.41.0 | MIT OR Apache-2.0 | T0201, T0202 |
-| [read-fonts](https://crates.io/crates/read-fonts/0.47.0) | 0.47.0 | MIT OR Apache-2.0 | T0201, T0202 |
-| [reborrow](https://crates.io/crates/reborrow/0.5.5) | 0.5.5 | MIT | T0017 |
-| [redis](https://crates.io/crates/redis/1.8.5) | 1.8.5 | BSD-3-Clause | T0377 |
-| [redox_syscall](https://crates.io/crates/redox_syscall/0.5.18) | 0.5.18 | MIT | T0378 |
-| [redox_users](https://crates.io/crates/redox_users/0.5.3) | 0.5.3 | MIT | T0379 |
-| [ref-cast](https://crates.io/crates/ref-cast/1.0.27) | 1.0.27 | MIT OR Apache-2.0 | T0019, T0006 |
-| [ref-cast-impl](https://crates.io/crates/ref-cast-impl/1.0.27) | 1.0.27 | MIT OR Apache-2.0 | T0019, T0006 |
-| [regex](https://crates.io/crates/regex/1.13.2) | 1.13.2 | MIT OR Apache-2.0 | T0002, T0066 |
-| [regex-automata](https://crates.io/crates/regex-automata/0.4.19) | 0.4.19 | MIT OR Apache-2.0 | T0002, T0066 |
-| [regex-syntax](https://crates.io/crates/regex-syntax/0.8.12) | 0.8.12 | MIT OR Apache-2.0 | T0002, T0066 |
-| [regress](https://crates.io/crates/regress/0.12.0) | 0.12.0 | MIT OR Apache-2.0 | T0380, T0381 |
-| [renderdoc-sys](https://crates.io/crates/renderdoc-sys/1.1.0) | 1.1.0 | MIT OR Apache-2.0 | T0002, T0382 |
-| [resolv-conf](https://crates.io/crates/resolv-conf/0.7.6) | 0.7.6 | MIT OR Apache-2.0 | T0022, T0383 |
-| [resvg](https://crates.io/crates/resvg/0.49.0) | 0.49.0 | Apache-2.0 OR MIT | T0155, T0384 |
-| [resvg](https://crates.io/crates/resvg/0.51.0) | 0.51.0 | Apache-2.0 OR MIT | T0155, T0384 |
-| [rfc6979](https://crates.io/crates/rfc6979/0.6.0) | 0.6.0 | Apache-2.0 OR MIT | T0157, T0158 |
-| [rgb](https://crates.io/crates/rgb/0.8.53) | 0.8.53 | MIT | T0385 |
-| [ring](https://crates.io/crates/ring/0.17.14) | 0.17.14 | Apache-2.0 AND ISC | T0077, T0075, T0076 |
-| [rmcp](https://crates.io/crates/rmcp/3.13.0) | 3.13.0 | Apache-2.0 | T0386 |
-| [rmcp-macros](https://crates.io/crates/rmcp-macros/3.13.0) | 3.13.0 | Apache-2.0 | T0386 |
-| [ropey](https://crates.io/crates/ropey/1.6.1) | 1.6.1 | MIT | T0387 |
-| [roxmltree](https://crates.io/crates/roxmltree/0.20.0) | 0.20.0 | MIT OR Apache-2.0 | T0002, T0388 |
-| [roxmltree](https://crates.io/crates/roxmltree/0.21.3) | 0.21.3 | MIT OR Apache-2.0 | T0002, T0388 |
+| [r-efi](https://crates.io/crates/r-efi/7.2.0) | 7.2.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | T0001 |
+| [radium](https://crates.io/crates/radium/0.7.0) | 0.7.0 | MIT | T0356 |
+| [rand](https://crates.io/crates/rand/0.10.3) | 0.10.3 | MIT OR Apache-2.0 | T0357, T0358, T0359 |
+| [rand](https://crates.io/crates/rand/0.8.8) | 0.8.8 | MIT OR Apache-2.0 | T0357, T0358, T0359 |
+| [rand](https://crates.io/crates/rand/0.9.5) | 0.9.5 | MIT OR Apache-2.0 | T0357, T0358, T0359 |
+| [rand_chacha](https://crates.io/crates/rand_chacha/0.3.1) | 0.3.1 | MIT OR Apache-2.0 | T0357, T0212, T0359 |
+| [rand_chacha](https://crates.io/crates/rand_chacha/0.9.0) | 0.9.0 | MIT OR Apache-2.0 | T0357, T0358, T0359 |
+| [rand_core](https://crates.io/crates/rand_core/0.10.1) | 0.10.1 | MIT OR Apache-2.0 | T0360, T0361, T0362 |
+| [rand_core](https://crates.io/crates/rand_core/0.6.4) | 0.6.4 | MIT OR Apache-2.0 | T0357, T0361, T0359 |
+| [rand_core](https://crates.io/crates/rand_core/0.9.5) | 0.9.5 | MIT OR Apache-2.0 | T0357, T0361, T0359 |
+| [rand_xorshift](https://crates.io/crates/rand_xorshift/0.5.0) | 0.5.0 | MIT OR Apache-2.0 | T0357, T0358, T0359 |
+| [range-alloc](https://crates.io/crates/range-alloc/0.1.5) | 0.1.5 | MIT OR Apache-2.0 | T0153, T0363 |
+| [rangemap](https://crates.io/crates/rangemap/1.8.0) | 1.8.0 | MIT/Apache-2.0 | T0364, T0365 |
+| [rav1e](https://crates.io/crates/rav1e/0.8.1) | 0.8.1 | BSD-2-Clause | T0366, T0367 |
+| [ravif](https://crates.io/crates/ravif/0.13.0) | 0.13.0 | BSD-3-Clause | T0368 |
+| [raw-cpuid](https://crates.io/crates/raw-cpuid/11.6.0) | 11.6.0 | MIT | T0369 |
+| [raw-window-handle](https://crates.io/crates/raw-window-handle/0.6.2) | 0.6.2 | MIT OR Apache-2.0 OR Zlib | T0153, T0370, T0371 |
+| [raw-window-metal](https://crates.io/crates/raw-window-metal/1.1.0) | 1.1.0 | MIT OR Apache-2.0 | T0034, T0154 |
+| [rayon](https://crates.io/crates/rayon/1.12.0) | 1.12.0 | MIT OR Apache-2.0 | T0002, T0266 |
+| [rayon-core](https://crates.io/crates/rayon-core/1.13.0) | 1.13.0 | MIT OR Apache-2.0 | T0002, T0266 |
+| [rcgen](https://crates.io/crates/rcgen/0.14.12) | 0.14.12 | MIT OR Apache-2.0 | T0372 |
+| [read-fonts](https://crates.io/crates/read-fonts/0.37.0) | 0.37.0 | MIT OR Apache-2.0 | T0197, T0198 |
+| [read-fonts](https://crates.io/crates/read-fonts/0.41.0) | 0.41.0 | MIT OR Apache-2.0 | T0199, T0200 |
+| [read-fonts](https://crates.io/crates/read-fonts/0.47.0) | 0.47.0 | MIT OR Apache-2.0 | T0199, T0200 |
+| [reborrow](https://crates.io/crates/reborrow/0.5.5) | 0.5.5 | MIT | T0016 |
+| [redis](https://crates.io/crates/redis/1.8.5) | 1.8.5 | BSD-3-Clause | T0373 |
+| [redox_syscall](https://crates.io/crates/redox_syscall/0.5.18) | 0.5.18 | MIT | T0374 |
+| [redox_users](https://crates.io/crates/redox_users/0.5.3) | 0.5.3 | MIT | T0375 |
+| [ref-cast](https://crates.io/crates/ref-cast/1.0.27) | 1.0.27 | MIT OR Apache-2.0 | T0018, T0006 |
+| [ref-cast-impl](https://crates.io/crates/ref-cast-impl/1.0.27) | 1.0.27 | MIT OR Apache-2.0 | T0018, T0006 |
+| [regex](https://crates.io/crates/regex/1.13.2) | 1.13.2 | MIT OR Apache-2.0 | T0002, T0065 |
+| [regex-automata](https://crates.io/crates/regex-automata/0.4.19) | 0.4.19 | MIT OR Apache-2.0 | T0002, T0065 |
+| [regex-syntax](https://crates.io/crates/regex-syntax/0.8.12) | 0.8.12 | MIT OR Apache-2.0 | T0002, T0065 |
+| [regress](https://crates.io/crates/regress/0.12.0) | 0.12.0 | MIT OR Apache-2.0 | T0376, T0377 |
+| [renderdoc-sys](https://crates.io/crates/renderdoc-sys/1.1.0) | 1.1.0 | MIT OR Apache-2.0 | T0002, T0378 |
+| [resolv-conf](https://crates.io/crates/resolv-conf/0.7.6) | 0.7.6 | MIT OR Apache-2.0 | T0021, T0379 |
+| [resvg](https://crates.io/crates/resvg/0.49.0) | 0.49.0 | Apache-2.0 OR MIT | T0153, T0380 |
+| [resvg](https://crates.io/crates/resvg/0.51.0) | 0.51.0 | Apache-2.0 OR MIT | T0153, T0380 |
+| [rfc6979](https://crates.io/crates/rfc6979/0.6.0) | 0.6.0 | Apache-2.0 OR MIT | T0155, T0156 |
+| [rgb](https://crates.io/crates/rgb/0.8.53) | 0.8.53 | MIT | T0381 |
+| [ring](https://crates.io/crates/ring/0.17.14) | 0.17.14 | Apache-2.0 AND ISC | T0076, T0074, T0075 |
+| [rmcp](https://crates.io/crates/rmcp/3.16.0) | 3.16.0 | Apache-2.0 | T0382 |
+| [rmcp-macros](https://crates.io/crates/rmcp-macros/3.16.0) | 3.16.0 | Apache-2.0 | T0382 |
+| [ropey](https://crates.io/crates/ropey/1.6.1) | 1.6.1 | MIT | T0383 |
+| [roxmltree](https://crates.io/crates/roxmltree/0.20.0) | 0.20.0 | MIT OR Apache-2.0 | T0002, T0384 |
+| [roxmltree](https://crates.io/crates/roxmltree/0.21.3) | 0.21.3 | MIT OR Apache-2.0 | T0002, T0384 |
 | [rsqlite-vfs](https://crates.io/crates/rsqlite-vfs/0.2.0) | 0.2.0 | MIT | T0001 |
-| [rusqlite](https://crates.io/crates/rusqlite/0.44.0) | 0.44.0 | MIT | T0273 |
-| [russh](https://crates.io/crates/russh/0.66.1) | 0.66.1 | Apache-2.0 | T0035 |
-| [russh-cryptovec](https://crates.io/crates/russh-cryptovec/0.66.0) | 0.66.0 | Apache-2.0 | T0035 |
-| [russh-util](https://crates.io/crates/russh-util/0.66.0) | 0.66.0 | Apache-2.0 | T0035 |
-| [rustc-demangle](https://crates.io/crates/rustc-demangle/0.1.28) | 0.1.28 | MIT/Apache-2.0 | T0002, T0057 |
+| [rusqlite](https://crates.io/crates/rusqlite/0.44.0) | 0.44.0 | MIT | T0270 |
+| [russh](https://crates.io/crates/russh/0.66.2) | 0.66.2 | Apache-2.0 | T0034 |
+| [russh-cryptovec](https://crates.io/crates/russh-cryptovec/0.66.2) | 0.66.2 | Apache-2.0 | T0034 |
+| [russh-util](https://crates.io/crates/russh-util/0.66.0) | 0.66.0 | Apache-2.0 | T0034 |
+| [rustc-demangle](https://crates.io/crates/rustc-demangle/0.1.28) | 0.1.28 | MIT/Apache-2.0 | T0002, T0056 |
 | [rustc-hash](https://crates.io/crates/rustc-hash/1.1.0) | 1.1.0 | Apache-2.0/MIT | T0002, T0006 |
-| [rustc-hash](https://crates.io/crates/rustc-hash/2.1.3) | 2.1.3 | Apache-2.0 OR MIT | T0019, T0006 |
-| [rustc_version](https://crates.io/crates/rustc_version/0.4.1) | 0.4.1 | MIT OR Apache-2.0 | T0002, T0049 |
-| [rustc_version_runtime](https://crates.io/crates/rustc_version_runtime/0.3.0) | 0.3.0 | MIT | T0389 |
-| [rusticata-macros](https://crates.io/crates/rusticata-macros/4.1.0) | 4.1.0 | MIT/Apache-2.0 | T0002, T0043 |
-| [rustix](https://crates.io/crates/rustix/1.1.6) | 1.1.6 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | T0390, T0002, T0275, T0006 |
-| [rustls](https://crates.io/crates/rustls/0.23.49) | 0.23.49 | Apache-2.0 OR ISC OR MIT | T0002, T0391, T0392 |
-| [rustls-native-certs](https://crates.io/crates/rustls-native-certs/0.8.5) | 0.8.5 | Apache-2.0 OR ISC OR MIT | T0393, T0002, T0391, T0392 |
-| [rustls-pki-types](https://crates.io/crates/rustls-pki-types/1.16.0) | 1.16.0 | MIT OR Apache-2.0 | T0394, T0395 |
-| [rustls-webpki](https://crates.io/crates/rustls-webpki/0.103.16) | 0.103.16 | ISC | T0396 |
-| [rustversion](https://crates.io/crates/rustversion/1.0.23) | 1.0.23 | MIT OR Apache-2.0 | T0019, T0006 |
-| [rusty-fork](https://crates.io/crates/rusty-fork/0.3.1) | 0.3.1 | MIT/Apache-2.0 | T0002, T0354 |
-| [ryu](https://crates.io/crates/ryu/1.0.23) | 1.0.23 | Apache-2.0 OR BSL-1.0 | T0019, T0397 |
-| [ryu-js](https://crates.io/crates/ryu-js/1.0.4) | 1.0.4 | Apache-2.0 OR BSL-1.0 | T0019, T0397 |
-| [salsa20](https://crates.io/crates/salsa20/0.11.0) | 0.11.0 | MIT OR Apache-2.0 | T0007, T0398 |
-| [same-file](https://crates.io/crates/same-file/1.0.6) | 1.0.6 | Unlicense/MIT | T0013, T0399, T0015 |
-| [saturating](https://crates.io/crates/saturating/0.1.0) | 0.1.0 | MIT | T0400 |
-| [schannel](https://crates.io/crates/schannel/0.1.30) | 0.1.30 | MIT | T0401 |
-| [schemars](https://crates.io/crates/schemars/1.2.3) | 1.2.3 | MIT | T0402 |
-| [schemars_derive](https://crates.io/crates/schemars_derive/1.2.3) | 1.2.3 | MIT | T0402 |
-| [scoped-tls](https://crates.io/crates/scoped-tls/1.0.1) | 1.0.1 | MIT/Apache-2.0 | T0002, T0057 |
-| [scopeguard](https://crates.io/crates/scopeguard/1.2.0) | 1.2.0 | MIT OR Apache-2.0 | T0002, T0403 |
-| [scroll](https://crates.io/crates/scroll/0.12.0) | 0.12.0 | MIT | T0404 |
-| [scroll_derive](https://crates.io/crates/scroll_derive/0.12.1) | 0.12.1 | MIT | T0048 |
+| [rustc-hash](https://crates.io/crates/rustc-hash/2.1.3) | 2.1.3 | Apache-2.0 OR MIT | T0018, T0006 |
+| [rustc_version](https://crates.io/crates/rustc_version/0.4.1) | 0.4.1 | MIT OR Apache-2.0 | T0002, T0048 |
+| [rustc_version_runtime](https://crates.io/crates/rustc_version_runtime/0.3.0) | 0.3.0 | MIT | T0385 |
+| [rusticata-macros](https://crates.io/crates/rusticata-macros/4.1.0) | 4.1.0 | MIT/Apache-2.0 | T0002, T0042 |
+| [rustix](https://crates.io/crates/rustix/1.1.6) | 1.1.6 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | T0386, T0002, T0272, T0006 |
+| [rustls](https://crates.io/crates/rustls/0.23.49) | 0.23.49 | Apache-2.0 OR ISC OR MIT | T0002, T0387, T0388 |
+| [rustls-native-certs](https://crates.io/crates/rustls-native-certs/0.8.5) | 0.8.5 | Apache-2.0 OR ISC OR MIT | T0389, T0002, T0387, T0388 |
+| [rustls-pki-types](https://crates.io/crates/rustls-pki-types/1.16.0) | 1.16.0 | MIT OR Apache-2.0 | T0390, T0391 |
+| [rustls-webpki](https://crates.io/crates/rustls-webpki/0.103.16) | 0.103.16 | ISC | T0392 |
+| [rustversion](https://crates.io/crates/rustversion/1.0.23) | 1.0.23 | MIT OR Apache-2.0 | T0018, T0006 |
+| [rusty-fork](https://crates.io/crates/rusty-fork/0.3.1) | 0.3.1 | MIT/Apache-2.0 | T0002, T0350 |
+| [ryu](https://crates.io/crates/ryu/1.0.23) | 1.0.23 | Apache-2.0 OR BSL-1.0 | T0018, T0393 |
+| [ryu-js](https://crates.io/crates/ryu-js/1.0.4) | 1.0.4 | Apache-2.0 OR BSL-1.0 | T0018, T0393 |
+| [salsa20](https://crates.io/crates/salsa20/0.11.0) | 0.11.0 | MIT OR Apache-2.0 | T0007, T0394 |
+| [same-file](https://crates.io/crates/same-file/1.0.6) | 1.0.6 | Unlicense/MIT | T0012, T0395, T0014 |
+| [saturating](https://crates.io/crates/saturating/0.1.0) | 0.1.0 | MIT | T0396 |
+| [schannel](https://crates.io/crates/schannel/0.1.30) | 0.1.30 | MIT | T0397 |
+| [schemars](https://crates.io/crates/schemars/1.2.3) | 1.2.3 | MIT | T0398 |
+| [schemars_derive](https://crates.io/crates/schemars_derive/1.2.3) | 1.2.3 | MIT | T0398 |
+| [scoped-tls](https://crates.io/crates/scoped-tls/1.0.1) | 1.0.1 | MIT/Apache-2.0 | T0002, T0056 |
+| [scopeguard](https://crates.io/crates/scopeguard/1.2.0) | 1.2.0 | MIT OR Apache-2.0 | T0002, T0399 |
+| [scroll](https://crates.io/crates/scroll/0.12.0) | 0.12.0 | MIT | T0400 |
+| [scroll_derive](https://crates.io/crates/scroll_derive/0.12.1) | 0.12.1 | MIT | T0047 |
 | [seahash](https://crates.io/crates/seahash/4.1.0) | 4.1.0 | MIT | T0001 |
-| [sec1](https://crates.io/crates/sec1/0.8.1) | 0.8.1 | Apache-2.0 OR MIT | T0007, T0128 |
-| [seccompiler](https://crates.io/crates/seccompiler/0.5.0) | 0.5.0 | Apache-2.0 OR BSD-3-Clause | T0035, T0405 |
-| [secrecy](https://crates.io/crates/secrecy/0.10.3) | 0.10.3 | Apache-2.0 OR MIT | T0035, T0406 |
-| [security-framework](https://crates.io/crates/security-framework/2.11.1) | 2.11.1 | MIT OR Apache-2.0 | T0002, T0407 |
-| [security-framework](https://crates.io/crates/security-framework/3.7.0) | 3.7.0 | MIT OR Apache-2.0 | T0002, T0407 |
-| [security-framework-sys](https://crates.io/crates/security-framework-sys/2.17.0) | 2.17.0 | MIT OR Apache-2.0 | T0002, T0407 |
-| [self_cell](https://crates.io/crates/self_cell/1.3.0) | 1.3.0 | Apache-2.0 OR GPL-2.0-only | T0035, T0408 |
-| [semver](https://crates.io/crates/semver/1.0.28) | 1.0.28 | MIT OR Apache-2.0 | T0019, T0006 |
-| [serde](https://crates.io/crates/serde/1.0.230) | 1.0.230 | MIT OR Apache-2.0 | T0019, T0006 |
-| [serde_bytes](https://crates.io/crates/serde_bytes/0.11.19) | 0.11.19 | MIT OR Apache-2.0 | T0019, T0006 |
-| [serde_core](https://crates.io/crates/serde_core/1.0.230) | 1.0.230 | MIT OR Apache-2.0 | T0019, T0006 |
-| [serde_derive](https://crates.io/crates/serde_derive/1.0.230) | 1.0.230 | MIT OR Apache-2.0 | T0019, T0006 |
-| [serde_derive_internals](https://crates.io/crates/serde_derive_internals/0.30.0) | 0.30.0 | MIT OR Apache-2.0 | T0019, T0006 |
-| [serde_json](https://crates.io/crates/serde_json/1.0.157) | 1.0.157 | MIT OR Apache-2.0 | T0019, T0006 |
-| [serde_repr](https://crates.io/crates/serde_repr/0.1.21) | 0.1.21 | MIT OR Apache-2.0 | T0019, T0006 |
-| [serde_spanned](https://crates.io/crates/serde_spanned/0.6.9) | 0.6.9 | MIT OR Apache-2.0 | T0022, T0023 |
-| [serde_spanned](https://crates.io/crates/serde_spanned/1.1.2) | 1.1.2 | MIT OR Apache-2.0 | T0101, T0023 |
-| [serde_urlencoded](https://crates.io/crates/serde_urlencoded/0.7.1) | 0.7.1 | MIT/Apache-2.0 | T0019, T0409 |
-| [serde_with](https://crates.io/crates/serde_with/3.24.0) | 3.24.0 | MIT OR Apache-2.0 | T0002, T0160 |
-| [serde_with_macros](https://crates.io/crates/serde_with_macros/3.24.0) | 3.24.0 | MIT OR Apache-2.0 | T0002, T0160 |
-| [serdect](https://crates.io/crates/serdect/0.4.3) | 0.4.3 | Apache-2.0 OR MIT | T0035, T0410 |
-| [serial2](https://crates.io/crates/serial2/0.2.39) | 0.2.39 | BSD-2-Clause OR Apache-2.0 | T0411, T0412 |
-| [sha1](https://crates.io/crates/sha1/0.10.7) | 0.10.7 | MIT OR Apache-2.0 | T0007, T0286 |
-| [sha1](https://crates.io/crates/sha1/0.11.0) | 0.11.0 | MIT OR Apache-2.0 | T0007, T0287 |
-| [sha1_smol](https://crates.io/crates/sha1_smol/1.0.1) | 1.0.1 | BSD-3-Clause | T0413 |
-| [sha1dc](https://crates.io/crates/sha1dc/0.1.5) | 0.1.5 | MIT OR Apache-2.0 | T0007, T0414 |
-| [sha2](https://crates.io/crates/sha2/0.10.9) | 0.10.9 | MIT OR Apache-2.0 | T0007, T0286 |
-| [sha2](https://crates.io/crates/sha2/0.11.3) | 0.11.3 | MIT OR Apache-2.0 | T0007, T0287 |
-| [sha3](https://crates.io/crates/sha3/0.12.0) | 0.12.0 | MIT OR Apache-2.0 | T0007, T0415 |
-| [shake](https://crates.io/crates/shake/0.1.0) | 0.1.0 | MIT OR Apache-2.0 | T0007, T0416 |
-| [shared_library](https://crates.io/crates/shared_library/0.1.9) | 0.1.9 | Apache-2.0/MIT | T0063, T0417 |
-| [shell-words](https://crates.io/crates/shell-words/1.1.1) | 1.1.1 | MIT/Apache-2.0 | T0418, T0419 |
-| [shlex](https://crates.io/crates/shlex/2.0.1) | 2.0.1 | MIT OR Apache-2.0 | T0420, T0421 |
-| [signal-hook-registry](https://crates.io/crates/signal-hook-registry/1.4.8) | 1.4.8 | MIT OR Apache-2.0 | T0002, T0422 |
-| [signature](https://crates.io/crates/signature/3.0.0) | 3.0.0 | Apache-2.0 OR MIT | T0007, T0158 |
-| [simd-adler32](https://crates.io/crates/simd-adler32/0.3.10) | 0.3.10 | MIT | T0423 |
+| [sec1](https://crates.io/crates/sec1/0.8.1) | 0.8.1 | Apache-2.0 OR MIT | T0007, T0126 |
+| [seccompiler](https://crates.io/crates/seccompiler/0.5.0) | 0.5.0 | Apache-2.0 OR BSD-3-Clause | T0034, T0401 |
+| [secrecy](https://crates.io/crates/secrecy/0.10.3) | 0.10.3 | Apache-2.0 OR MIT | T0034, T0402 |
+| [security-framework](https://crates.io/crates/security-framework/2.11.1) | 2.11.1 | MIT OR Apache-2.0 | T0002, T0403 |
+| [security-framework](https://crates.io/crates/security-framework/3.7.0) | 3.7.0 | MIT OR Apache-2.0 | T0002, T0403 |
+| [security-framework-sys](https://crates.io/crates/security-framework-sys/2.17.0) | 2.17.0 | MIT OR Apache-2.0 | T0002, T0403 |
+| [self_cell](https://crates.io/crates/self_cell/1.3.0) | 1.3.0 | Apache-2.0 OR GPL-2.0-only | T0034, T0404 |
+| [semver](https://crates.io/crates/semver/1.0.28) | 1.0.28 | MIT OR Apache-2.0 | T0018, T0006 |
+| [serde](https://crates.io/crates/serde/1.0.230) | 1.0.230 | MIT OR Apache-2.0 | T0018, T0006 |
+| [serde_bytes](https://crates.io/crates/serde_bytes/0.11.19) | 0.11.19 | MIT OR Apache-2.0 | T0018, T0006 |
+| [serde_core](https://crates.io/crates/serde_core/1.0.230) | 1.0.230 | MIT OR Apache-2.0 | T0018, T0006 |
+| [serde_derive](https://crates.io/crates/serde_derive/1.0.230) | 1.0.230 | MIT OR Apache-2.0 | T0018, T0006 |
+| [serde_derive_internals](https://crates.io/crates/serde_derive_internals/0.30.0) | 0.30.0 | MIT OR Apache-2.0 | T0018, T0006 |
+| [serde_json](https://crates.io/crates/serde_json/1.0.157) | 1.0.157 | MIT OR Apache-2.0 | T0018, T0006 |
+| [serde_repr](https://crates.io/crates/serde_repr/0.1.21) | 0.1.21 | MIT OR Apache-2.0 | T0018, T0006 |
+| [serde_spanned](https://crates.io/crates/serde_spanned/0.6.9) | 0.6.9 | MIT OR Apache-2.0 | T0021, T0022 |
+| [serde_spanned](https://crates.io/crates/serde_spanned/1.1.2) | 1.1.2 | MIT OR Apache-2.0 | T0099, T0022 |
+| [serde_urlencoded](https://crates.io/crates/serde_urlencoded/0.7.1) | 0.7.1 | MIT/Apache-2.0 | T0018, T0405 |
+| [serde_with](https://crates.io/crates/serde_with/3.24.0) | 3.24.0 | MIT OR Apache-2.0 | T0002, T0158 |
+| [serde_with_macros](https://crates.io/crates/serde_with_macros/3.24.0) | 3.24.0 | MIT OR Apache-2.0 | T0002, T0158 |
+| [serdect](https://crates.io/crates/serdect/0.4.3) | 0.4.3 | Apache-2.0 OR MIT | T0034, T0406 |
+| [serial2](https://crates.io/crates/serial2/0.2.39) | 0.2.39 | BSD-2-Clause OR Apache-2.0 | T0407, T0408 |
+| [sha1](https://crates.io/crates/sha1/0.10.7) | 0.10.7 | MIT OR Apache-2.0 | T0007, T0409 |
+| [sha1](https://crates.io/crates/sha1/0.11.0) | 0.11.0 | MIT OR Apache-2.0 | T0007, T0283 |
+| [sha1_smol](https://crates.io/crates/sha1_smol/1.0.1) | 1.0.1 | BSD-3-Clause | T0410 |
+| [sha1dc](https://crates.io/crates/sha1dc/0.1.5) | 0.1.5 | MIT OR Apache-2.0 | T0007, T0411 |
+| [sha2](https://crates.io/crates/sha2/0.10.9) | 0.10.9 | MIT OR Apache-2.0 | T0007, T0409 |
+| [sha2](https://crates.io/crates/sha2/0.11.3) | 0.11.3 | MIT OR Apache-2.0 | T0007, T0283 |
+| [sha3](https://crates.io/crates/sha3/0.12.0) | 0.12.0 | MIT OR Apache-2.0 | T0007, T0412 |
+| [shake](https://crates.io/crates/shake/0.1.0) | 0.1.0 | MIT OR Apache-2.0 | T0007, T0413 |
+| [shared_library](https://crates.io/crates/shared_library/0.1.9) | 0.1.9 | Apache-2.0/MIT | T0062, T0414 |
+| [shell-words](https://crates.io/crates/shell-words/1.1.1) | 1.1.1 | MIT/Apache-2.0 | T0415, T0416 |
+| [shlex](https://crates.io/crates/shlex/2.0.1) | 2.0.1 | MIT OR Apache-2.0 | T0417, T0418 |
+| [signal-hook-registry](https://crates.io/crates/signal-hook-registry/1.4.8) | 1.4.8 | MIT OR Apache-2.0 | T0002, T0419 |
+| [signature](https://crates.io/crates/signature/3.0.0) | 3.0.0 | Apache-2.0 OR MIT | T0007, T0156 |
+| [simd-adler32](https://crates.io/crates/simd-adler32/0.3.10) | 0.3.10 | MIT | T0420 |
 | [simd_cesu8](https://crates.io/crates/simd_cesu8/1.2.0) | 1.2.0 | Apache-2.0 OR MIT | T0002, T0006 |
 | [simd_helpers](https://crates.io/crates/simd_helpers/0.1.0) | 0.1.0 | MIT | T0001 |
-| [simdutf8](https://crates.io/crates/simdutf8/0.1.5) | 0.1.5 | MIT OR Apache-2.0 | T0155, T0228 |
+| [simdutf8](https://crates.io/crates/simdutf8/0.1.5) | 0.1.5 | MIT OR Apache-2.0 | T0153, T0226 |
 | [similar](https://crates.io/crates/similar/3.3.0) | 3.3.0 | Apache-2.0 | T0002 |
-| [simplecss](https://crates.io/crates/simplecss/0.2.2) | 0.2.2 | Apache-2.0 OR MIT | T0002, T0424 |
-| [siphasher](https://crates.io/crates/siphasher/1.0.4) | 1.0.4 | MIT OR Apache-2.0 | T0425, T0035, T0156 |
-| [skrifa](https://crates.io/crates/skrifa/0.40.0) | 0.40.0 | MIT OR Apache-2.0 | T0199, T0200 |
-| [skrifa](https://crates.io/crates/skrifa/0.44.0) | 0.44.0 | MIT OR Apache-2.0 | T0201, T0202 |
-| [skrifa](https://crates.io/crates/skrifa/0.50.0) | 0.50.0 | MIT OR Apache-2.0 | T0201, T0202 |
-| [slab](https://crates.io/crates/slab/0.4.12) | 0.4.12 | MIT | T0426 |
-| [slotmap](https://crates.io/crates/slotmap/1.1.1) | 1.1.1 | Zlib | T0427 |
+| [simplecss](https://crates.io/crates/simplecss/0.2.2) | 0.2.2 | Apache-2.0 OR MIT | T0002, T0421 |
+| [siphasher](https://crates.io/crates/siphasher/1.0.4) | 1.0.4 | MIT OR Apache-2.0 | T0422, T0034, T0154 |
+| [skrifa](https://crates.io/crates/skrifa/0.40.0) | 0.40.0 | MIT OR Apache-2.0 | T0197, T0198 |
+| [skrifa](https://crates.io/crates/skrifa/0.44.0) | 0.44.0 | MIT OR Apache-2.0 | T0199, T0200 |
+| [skrifa](https://crates.io/crates/skrifa/0.50.0) | 0.50.0 | MIT OR Apache-2.0 | T0199, T0200 |
+| [slab](https://crates.io/crates/slab/0.4.12) | 0.4.12 | MIT | T0423 |
+| [slotmap](https://crates.io/crates/slotmap/1.1.1) | 1.1.1 | Zlib | T0424 |
 | [small_btree](https://crates.io/crates/small_btree/0.1.0) | 0.1.0 | Unlicense OR MIT | T0001 |
-| [smallvec](https://crates.io/crates/smallvec/1.16.4) | 1.16.4 | MIT OR Apache-2.0 | T0002, T0428 |
-| [smawk](https://crates.io/crates/smawk/0.3.3) | 0.3.3 | MIT | T0429 |
+| [smallvec](https://crates.io/crates/smallvec/1.16.4) | 1.16.4 | MIT OR Apache-2.0 | T0002, T0425 |
+| [smawk](https://crates.io/crates/smawk/0.3.3) | 0.3.3 | MIT | T0426 |
 | [smol](https://crates.io/crates/smol/2.0.2) | 2.0.2 | Apache-2.0 OR MIT | T0002, T0006 |
 | [smol_str](https://crates.io/crates/smol_str/0.3.7) | 0.3.7 | MIT OR Apache-2.0 | T0002, T0006 |
-| [snow](https://crates.io/crates/snow/0.10.3) | 0.10.3 | Apache-2.0 OR MIT | T0362, T0430 |
-| [socket2](https://crates.io/crates/socket2/0.6.5) | 0.6.5 | MIT OR Apache-2.0 | T0002, T0057 |
-| [spin](https://crates.io/crates/spin/0.10.1) | 0.10.1 | MIT | T0431 |
-| [spin](https://crates.io/crates/spin/0.9.9) | 0.9.9 | MIT | T0431 |
-| [spirv](https://crates.io/crates/spirv/0.4.0+sdk-1.4.341.0) | 0.4.0+sdk-1.4.341.0 | Apache-2.0 | T0035 |
-| [spki](https://crates.io/crates/spki/0.8.1) | 0.8.1 | Apache-2.0 OR MIT | T0007, T0128 |
-| [sponge-cursor](https://crates.io/crates/sponge-cursor/0.1.0) | 0.1.0 | MIT OR Apache-2.0 | T0007, T0416 |
-| [sqlite-wasm-rs](https://crates.io/crates/sqlite-wasm-rs/0.7.1) | 0.7.1 | MIT | T0432 |
-| [sse-stream](https://crates.io/crates/sse-stream/0.2.6) | 0.2.6 | MIT OR Apache-2.0 | T0035, T0433 |
-| [ssh-cipher](https://crates.io/crates/ssh-cipher/0.4.0-rc.0) | 0.4.0-rc.0 | Apache-2.0 OR MIT | T0007, T0120 |
-| [ssh-encoding](https://crates.io/crates/ssh-encoding/0.4.0-rc.2) | 0.4.0-rc.2 | Apache-2.0 OR MIT | T0007, T0128 |
-| [ssh-key](https://crates.io/crates/ssh-key/0.7.0-rc.13) | 0.7.0-rc.13 | Apache-2.0 OR MIT | T0007, T0128 |
-| [stable_deref_trait](https://crates.io/crates/stable_deref_trait/1.2.1) | 1.2.1 | MIT OR Apache-2.0 | T0002, T0434 |
-| [static_assertions](https://crates.io/crates/static_assertions/1.1.0) | 1.1.0 | MIT OR Apache-2.0 | T0035, T0435 |
-| [str_indices](https://crates.io/crates/str_indices/0.4.4) | 0.4.4 | MIT OR Apache-2.0 | T0436, T0228 |
-| [streaming-iterator](https://crates.io/crates/streaming-iterator/0.1.9) | 0.1.9 | MIT OR Apache-2.0 | T0022, T0437 |
-| [strict-num](https://crates.io/crates/strict-num/0.1.1) | 0.1.1 | MIT | T0438 |
-| [string-interner](https://crates.io/crates/string-interner/0.19.0) | 0.19.0 | MIT/Apache-2.0 | T0439, T0440 |
-| [stringprep](https://crates.io/crates/stringprep/0.1.5) | 0.1.5 | MIT/Apache-2.0 | T0022, T0441 |
-| [strsim](https://crates.io/crates/strsim/0.10.0) | 0.10.0 | MIT | T0442 |
-| [strsim](https://crates.io/crates/strsim/0.11.1) | 0.11.1 | MIT | T0442 |
-| [strum](https://crates.io/crates/strum/0.27.2) | 0.27.2 | MIT | T0443 |
-| [strum](https://crates.io/crates/strum/0.28.0) | 0.28.0 | MIT | T0443 |
-| [strum_macros](https://crates.io/crates/strum_macros/0.27.2) | 0.27.2 | MIT | T0443 |
-| [strum_macros](https://crates.io/crates/strum_macros/0.28.0) | 0.28.0 | MIT | T0443 |
-| [subtle](https://crates.io/crates/subtle/2.6.1) | 2.6.1 | BSD-3-Clause | T0444 |
+| [snow](https://crates.io/crates/snow/0.10.3) | 0.10.3 | Apache-2.0 OR MIT | T0358, T0427 |
+| [socket2](https://crates.io/crates/socket2/0.6.5) | 0.6.5 | MIT OR Apache-2.0 | T0002, T0056 |
+| [spin](https://crates.io/crates/spin/0.10.1) | 0.10.1 | MIT | T0428 |
+| [spin](https://crates.io/crates/spin/0.9.9) | 0.9.9 | MIT | T0428 |
+| [spirv](https://crates.io/crates/spirv/0.4.0+sdk-1.4.341.0) | 0.4.0+sdk-1.4.341.0 | Apache-2.0 | T0034 |
+| [spki](https://crates.io/crates/spki/0.8.1) | 0.8.1 | Apache-2.0 OR MIT | T0007, T0126 |
+| [sponge-cursor](https://crates.io/crates/sponge-cursor/0.1.0) | 0.1.0 | MIT OR Apache-2.0 | T0007, T0413 |
+| [sqlite-wasm-rs](https://crates.io/crates/sqlite-wasm-rs/0.7.1) | 0.7.1 | MIT | T0429 |
+| [sse-stream](https://crates.io/crates/sse-stream/0.2.6) | 0.2.6 | MIT OR Apache-2.0 | T0034, T0430 |
+| [ssh-cipher](https://crates.io/crates/ssh-cipher/0.4.0) | 0.4.0 | Apache-2.0 OR MIT | T0007, T0118 |
+| [ssh-derive](https://crates.io/crates/ssh-derive/0.4.2) | 0.4.2 | Apache-2.0 OR MIT | T0007, T0431 |
+| [ssh-encoding](https://crates.io/crates/ssh-encoding/0.4.3) | 0.4.3 | Apache-2.0 OR MIT | T0007, T0126 |
+| [ssh-key](https://crates.io/crates/ssh-key/0.7.1) | 0.7.1 | Apache-2.0 OR MIT | T0007, T0126 |
+| [stable_deref_trait](https://crates.io/crates/stable_deref_trait/1.2.1) | 1.2.1 | MIT OR Apache-2.0 | T0002, T0432 |
+| [static_assertions](https://crates.io/crates/static_assertions/1.1.0) | 1.1.0 | MIT OR Apache-2.0 | T0034, T0433 |
+| [str_indices](https://crates.io/crates/str_indices/0.4.4) | 0.4.4 | MIT OR Apache-2.0 | T0434, T0226 |
+| [streaming-iterator](https://crates.io/crates/streaming-iterator/0.1.9) | 0.1.9 | MIT OR Apache-2.0 | T0021, T0435 |
+| [strict-num](https://crates.io/crates/strict-num/0.1.1) | 0.1.1 | MIT | T0436 |
+| [string-interner](https://crates.io/crates/string-interner/0.19.0) | 0.19.0 | MIT/Apache-2.0 | T0437, T0438 |
+| [stringprep](https://crates.io/crates/stringprep/0.1.5) | 0.1.5 | MIT/Apache-2.0 | T0021, T0439 |
+| [strsim](https://crates.io/crates/strsim/0.10.0) | 0.10.0 | MIT | T0440 |
+| [strsim](https://crates.io/crates/strsim/0.11.1) | 0.11.1 | MIT | T0440 |
+| [strum](https://crates.io/crates/strum/0.27.2) | 0.27.2 | MIT | T0441 |
+| [strum](https://crates.io/crates/strum/0.28.0) | 0.28.0 | MIT | T0441 |
+| [strum_macros](https://crates.io/crates/strum_macros/0.27.2) | 0.27.2 | MIT | T0441 |
+| [strum_macros](https://crates.io/crates/strum_macros/0.28.0) | 0.28.0 | MIT | T0441 |
+| [subtle](https://crates.io/crates/subtle/2.6.1) | 2.6.1 | BSD-3-Clause | T0442 |
 | [svg_fmt](https://crates.io/crates/svg_fmt/0.4.5) | 0.4.5 | MIT/Apache-2.0 | T0001 |
-| [svgtypes](https://crates.io/crates/svgtypes/0.16.2) | 0.16.2 | Apache-2.0 OR MIT | T0002, T0445 |
-| [swash](https://crates.io/crates/swash/0.2.10) | 0.2.10 | Apache-2.0 OR MIT | T0002, T0446 |
+| [svgtypes](https://crates.io/crates/svgtypes/0.16.2) | 0.16.2 | Apache-2.0 OR MIT | T0002, T0443 |
+| [swash](https://crates.io/crates/swash/0.2.10) | 0.2.10 | Apache-2.0 OR MIT | T0002, T0444 |
 | [syn](https://crates.io/crates/syn/1.0.109) | 1.0.109 | MIT OR Apache-2.0 | T0002, T0006 |
-| [syn](https://crates.io/crates/syn/2.0.119) | 2.0.119 | MIT OR Apache-2.0 | T0019, T0006 |
-| [syn](https://crates.io/crates/syn/3.0.10) | 3.0.10 | MIT OR Apache-2.0 | T0019, T0006 |
-| [synstructure](https://crates.io/crates/synstructure/0.13.2) | 0.13.2 | MIT | T0447 |
-| [synstructure](https://crates.io/crates/synstructure/0.14.0) | 0.14.0 | MIT | T0447 |
-| [sys-locale](https://crates.io/crates/sys-locale/0.3.2) | 0.3.2 | MIT OR Apache-2.0 | T0035, T0448 |
-| [sysinfo](https://crates.io/crates/sysinfo/0.31.4) | 0.31.4 | MIT | T0449 |
-| [sysinfo](https://crates.io/crates/sysinfo/0.38.4) | 0.38.4 | MIT | T0449 |
-| [system-configuration](https://crates.io/crates/system-configuration/0.7.0) | 0.7.0 | MIT OR Apache-2.0 | T0002, T0450 |
-| [system-configuration-sys](https://crates.io/crates/system-configuration-sys/0.6.0) | 0.6.0 | MIT OR Apache-2.0 | T0002, T0450 |
+| [syn](https://crates.io/crates/syn/2.0.119) | 2.0.119 | MIT OR Apache-2.0 | T0018, T0006 |
+| [syn](https://crates.io/crates/syn/3.0.10) | 3.0.10 | MIT OR Apache-2.0 | T0018, T0006 |
+| [synstructure](https://crates.io/crates/synstructure/0.13.2) | 0.13.2 | MIT | T0445 |
+| [synstructure](https://crates.io/crates/synstructure/0.14.0) | 0.14.0 | MIT | T0445 |
+| [sys-locale](https://crates.io/crates/sys-locale/0.3.2) | 0.3.2 | MIT OR Apache-2.0 | T0034, T0446 |
+| [sysinfo](https://crates.io/crates/sysinfo/0.31.4) | 0.31.4 | MIT | T0447 |
+| [sysinfo](https://crates.io/crates/sysinfo/0.38.4) | 0.38.4 | MIT | T0447 |
+| [system-configuration](https://crates.io/crates/system-configuration/0.7.0) | 0.7.0 | MIT OR Apache-2.0 | T0002, T0448 |
+| [system-configuration-sys](https://crates.io/crates/system-configuration-sys/0.6.0) | 0.6.0 | MIT OR Apache-2.0 | T0002, T0448 |
 | [taffy](https://crates.io/crates/taffy/0.16.1) | 0.16.1 | MIT | T0001 |
 | [tag_ptr](https://crates.io/crates/tag_ptr/0.1.0) | 0.1.0 | Unlicense OR MIT | T0001 |
-| [tagptr](https://crates.io/crates/tagptr/0.2.0) | 0.2.0 | MIT/Apache-2.0 | T0451, T0452 |
-| [take_mut](https://crates.io/crates/take_mut/0.2.2) | 0.2.2 | MIT | T0453 |
-| [tap](https://crates.io/crates/tap/1.0.1) | 1.0.1 | MIT | T0454 |
-| [tar](https://crates.io/crates/tar/0.4.46) | 0.4.46 | MIT OR Apache-2.0 | T0002, T0455 |
-| [target-lexicon](https://crates.io/crates/target-lexicon/0.13.6) | 0.13.6 | Apache-2.0 WITH LLVM-exception | T0275 |
-| [tauri-winrt-notification](https://crates.io/crates/tauri-winrt-notification/0.8.1) | 0.8.1 | MIT OR Apache-2.0 | T0456, T0155, T0457 |
-| [tempfile](https://crates.io/crates/tempfile/3.27.0) | 3.27.0 | MIT OR Apache-2.0 | T0002, T0458 |
-| [termcolor](https://crates.io/crates/termcolor/1.4.1) | 1.4.1 | Unlicense OR MIT | T0013, T0014, T0015 |
-| [textwrap](https://crates.io/crates/textwrap/0.16.4) | 0.16.4 | MIT | T0459 |
-| [thin-vec](https://crates.io/crates/thin-vec/0.2.21) | 0.2.21 | MIT OR Apache-2.0 | T0019, T0006 |
-| [thiserror](https://crates.io/crates/thiserror/1.0.69) | 1.0.69 | MIT OR Apache-2.0 | T0019, T0006 |
-| [thiserror](https://crates.io/crates/thiserror/2.0.21) | 2.0.21 | MIT OR Apache-2.0 | T0019, T0006 |
-| [thiserror-impl](https://crates.io/crates/thiserror-impl/1.0.69) | 1.0.69 | MIT OR Apache-2.0 | T0019, T0006 |
-| [thiserror-impl](https://crates.io/crates/thiserror-impl/2.0.21) | 2.0.21 | MIT OR Apache-2.0 | T0019, T0006 |
-| [tiberius](https://crates.io/crates/tiberius/0.13.0) | 0.13.0 | MIT/Apache-2.0 | T0460, T0461 |
+| [tagptr](https://crates.io/crates/tagptr/0.2.0) | 0.2.0 | MIT/Apache-2.0 | T0449, T0450 |
+| [take_mut](https://crates.io/crates/take_mut/0.2.2) | 0.2.2 | MIT | T0451 |
+| [tap](https://crates.io/crates/tap/1.0.1) | 1.0.1 | MIT | T0452 |
+| [tar](https://crates.io/crates/tar/0.4.47) | 0.4.47 | MIT OR Apache-2.0 | T0002, T0453 |
+| [target-lexicon](https://crates.io/crates/target-lexicon/0.13.6) | 0.13.6 | Apache-2.0 WITH LLVM-exception | T0272 |
+| [tauri-winrt-notification](https://crates.io/crates/tauri-winrt-notification/0.8.1) | 0.8.1 | MIT OR Apache-2.0 | T0454, T0153, T0455 |
+| [tempfile](https://crates.io/crates/tempfile/3.27.0) | 3.27.0 | MIT OR Apache-2.0 | T0002, T0456 |
+| [termcolor](https://crates.io/crates/termcolor/1.4.1) | 1.4.1 | Unlicense OR MIT | T0012, T0013, T0014 |
+| [textwrap](https://crates.io/crates/textwrap/0.16.4) | 0.16.4 | MIT | T0457 |
+| [thin-vec](https://crates.io/crates/thin-vec/0.2.21) | 0.2.21 | MIT OR Apache-2.0 | T0018, T0006 |
+| [thiserror](https://crates.io/crates/thiserror/1.0.69) | 1.0.69 | MIT OR Apache-2.0 | T0018, T0006 |
+| [thiserror](https://crates.io/crates/thiserror/2.0.21) | 2.0.21 | MIT OR Apache-2.0 | T0018, T0006 |
+| [thiserror-impl](https://crates.io/crates/thiserror-impl/1.0.69) | 1.0.69 | MIT OR Apache-2.0 | T0018, T0006 |
+| [thiserror-impl](https://crates.io/crates/thiserror-impl/2.0.21) | 2.0.21 | MIT OR Apache-2.0 | T0018, T0006 |
+| [tiberius](https://crates.io/crates/tiberius/0.13.0) | 0.13.0 | MIT/Apache-2.0 | T0458, T0459 |
 | [tiberius-macros](https://crates.io/crates/tiberius-macros/0.1.0) | 0.1.0 | MIT OR Apache-2.0 | T0001 |
-| [tiff](https://crates.io/crates/tiff/0.11.3) | 0.11.3 | MIT | T0462 |
-| [time](https://crates.io/crates/time/0.3.55) | 0.3.55 | MIT OR Apache-2.0 | T0155, T0463 |
-| [time-core](https://crates.io/crates/time-core/0.1.9) | 0.1.9 | MIT OR Apache-2.0 | T0155, T0463 |
-| [time-macros](https://crates.io/crates/time-macros/0.2.32) | 0.2.32 | MIT OR Apache-2.0 | T0155, T0463 |
-| [tiny-keccak](https://crates.io/crates/tiny-keccak/2.0.2) | 2.0.2 | CC0-1.0 | T0072 |
-| [tiny-skia](https://crates.io/crates/tiny-skia/0.12.0) | 0.12.0 | BSD-3-Clause | T0464 |
-| [tiny-skia-path](https://crates.io/crates/tiny-skia-path/0.12.0) | 0.12.0 | BSD-3-Clause | T0464 |
-| [tinystr](https://crates.io/crates/tinystr/0.8.5) | 0.8.5 | Unicode-3.0 | T0248 |
-| [tinytemplate](https://crates.io/crates/tinytemplate/1.2.1) | 1.2.1 | Apache-2.0 OR MIT | T0002, T0465 |
-| [tinyvec](https://crates.io/crates/tinyvec/1.13.3) | 1.13.3 | Zlib OR Apache-2.0 OR MIT | T0035, T0132, T0088 |
-| [tokio](https://crates.io/crates/tokio/1.54.2) | 1.54.2 | MIT | T0466 |
-| [tokio-macros](https://crates.io/crates/tokio-macros/2.7.2) | 2.7.2 | MIT | T0467 |
-| [tokio-native-tls](https://crates.io/crates/tokio-native-tls/0.3.1) | 0.3.1 | MIT | T0468 |
-| [tokio-postgres](https://crates.io/crates/tokio-postgres/0.7.19) | 0.7.19 | MIT OR Apache-2.0 | T0002, T0342 |
-| [tokio-rustls](https://crates.io/crates/tokio-rustls/0.26.6) | 0.26.6 | MIT OR Apache-2.0 | T0469, T0470 |
-| [tokio-stream](https://crates.io/crates/tokio-stream/0.1.19) | 0.1.19 | MIT | T0466 |
-| [tokio-tungstenite](https://crates.io/crates/tokio-tungstenite/0.30.0) | 0.30.0 | MIT | T0471 |
-| [tokio-util](https://crates.io/crates/tokio-util/0.7.20) | 0.7.20 | MIT | T0466 |
-| [toml](https://crates.io/crates/toml/0.8.23) | 0.8.23 | MIT OR Apache-2.0 | T0022, T0023 |
-| [toml](https://crates.io/crates/toml/1.1.8+spec-1.1.0) | 1.1.8+spec-1.1.0 | MIT OR Apache-2.0 | T0101, T0023 |
-| [toml_datetime](https://crates.io/crates/toml_datetime/0.6.11) | 0.6.11 | MIT OR Apache-2.0 | T0022, T0023 |
-| [toml_datetime](https://crates.io/crates/toml_datetime/1.1.2+spec-1.1.0) | 1.1.2+spec-1.1.0 | MIT OR Apache-2.0 | T0101, T0023 |
-| [toml_edit](https://crates.io/crates/toml_edit/0.22.27) | 0.22.27 | MIT OR Apache-2.0 | T0022, T0023 |
-| [toml_edit](https://crates.io/crates/toml_edit/0.25.17+spec-1.1.0) | 0.25.17+spec-1.1.0 | MIT OR Apache-2.0 | T0101, T0023 |
-| [toml_parser](https://crates.io/crates/toml_parser/1.1.5+spec-1.1.0) | 1.1.5+spec-1.1.0 | MIT OR Apache-2.0 | T0101, T0023 |
-| [toml_write](https://crates.io/crates/toml_write/0.1.2) | 0.1.2 | MIT OR Apache-2.0 | T0022, T0023 |
-| [toml_writer](https://crates.io/crates/toml_writer/1.1.3+spec-1.1.0) | 1.1.3+spec-1.1.0 | MIT OR Apache-2.0 | T0101, T0023 |
-| [tower-service](https://crates.io/crates/tower-service/0.3.3) | 0.3.3 | MIT | T0472 |
-| [tracing](https://crates.io/crates/tracing/0.1.44) | 0.1.44 | MIT | T0468 |
-| [tracing-attributes](https://crates.io/crates/tracing-attributes/0.1.31) | 0.1.31 | MIT | T0468 |
-| [tracing-core](https://crates.io/crates/tracing-core/0.1.36) | 0.1.36 | MIT | T0468 |
-| [tree-sitter](https://crates.io/crates/tree-sitter/0.26.13) | 0.26.13 | MIT | T0473 |
-| [tree-sitter-bash](https://crates.io/crates/tree-sitter-bash/0.25.1) | 0.25.1 | MIT | T0475 |
-| [tree-sitter-c](https://crates.io/crates/tree-sitter-c/0.24.2) | 0.24.2 | MIT | T0476 |
-| [tree-sitter-containerfile](https://crates.io/crates/tree-sitter-containerfile/0.9.2) | 0.9.2 | MIT | T0478, T0477 |
+| [tiff](https://crates.io/crates/tiff/0.11.3) | 0.11.3 | MIT | T0460 |
+| [time](https://crates.io/crates/time/0.3.55) | 0.3.55 | MIT OR Apache-2.0 | T0153, T0461 |
+| [time-core](https://crates.io/crates/time-core/0.1.9) | 0.1.9 | MIT OR Apache-2.0 | T0153, T0461 |
+| [time-macros](https://crates.io/crates/time-macros/0.2.32) | 0.2.32 | MIT OR Apache-2.0 | T0153, T0461 |
+| [tiny-keccak](https://crates.io/crates/tiny-keccak/2.0.2) | 2.0.2 | CC0-1.0 | T0071 |
+| [tiny-skia](https://crates.io/crates/tiny-skia/0.12.0) | 0.12.0 | BSD-3-Clause | T0462 |
+| [tiny-skia-path](https://crates.io/crates/tiny-skia-path/0.12.0) | 0.12.0 | BSD-3-Clause | T0462 |
+| [tinystr](https://crates.io/crates/tinystr/0.8.5) | 0.8.5 | Unicode-3.0 | T0246 |
+| [tinytemplate](https://crates.io/crates/tinytemplate/1.2.1) | 1.2.1 | Apache-2.0 OR MIT | T0002, T0463 |
+| [tinyvec](https://crates.io/crates/tinyvec/1.13.3) | 1.13.3 | Zlib OR Apache-2.0 OR MIT | T0034, T0130, T0087 |
+| [tokio](https://crates.io/crates/tokio/1.54.2) | 1.54.2 | MIT | T0464 |
+| [tokio-macros](https://crates.io/crates/tokio-macros/2.7.2) | 2.7.2 | MIT | T0465 |
+| [tokio-native-tls](https://crates.io/crates/tokio-native-tls/0.3.1) | 0.3.1 | MIT | T0466 |
+| [tokio-postgres](https://crates.io/crates/tokio-postgres/0.7.19) | 0.7.19 | MIT OR Apache-2.0 | T0002, T0338 |
+| [tokio-rustls](https://crates.io/crates/tokio-rustls/0.26.6) | 0.26.6 | MIT OR Apache-2.0 | T0467, T0468 |
+| [tokio-stream](https://crates.io/crates/tokio-stream/0.1.19) | 0.1.19 | MIT | T0464 |
+| [tokio-tungstenite](https://crates.io/crates/tokio-tungstenite/0.30.0) | 0.30.0 | MIT | T0469 |
+| [tokio-util](https://crates.io/crates/tokio-util/0.7.20) | 0.7.20 | MIT | T0464 |
+| [toml](https://crates.io/crates/toml/0.8.23) | 0.8.23 | MIT OR Apache-2.0 | T0021, T0022 |
+| [toml](https://crates.io/crates/toml/1.1.8+spec-1.1.0) | 1.1.8+spec-1.1.0 | MIT OR Apache-2.0 | T0099, T0022 |
+| [toml_datetime](https://crates.io/crates/toml_datetime/0.6.11) | 0.6.11 | MIT OR Apache-2.0 | T0021, T0022 |
+| [toml_datetime](https://crates.io/crates/toml_datetime/1.1.2+spec-1.1.0) | 1.1.2+spec-1.1.0 | MIT OR Apache-2.0 | T0099, T0022 |
+| [toml_edit](https://crates.io/crates/toml_edit/0.22.27) | 0.22.27 | MIT OR Apache-2.0 | T0021, T0022 |
+| [toml_edit](https://crates.io/crates/toml_edit/0.25.17+spec-1.1.0) | 0.25.17+spec-1.1.0 | MIT OR Apache-2.0 | T0099, T0022 |
+| [toml_parser](https://crates.io/crates/toml_parser/1.1.5+spec-1.1.0) | 1.1.5+spec-1.1.0 | MIT OR Apache-2.0 | T0099, T0022 |
+| [toml_write](https://crates.io/crates/toml_write/0.1.2) | 0.1.2 | MIT OR Apache-2.0 | T0021, T0022 |
+| [toml_writer](https://crates.io/crates/toml_writer/1.1.3+spec-1.1.0) | 1.1.3+spec-1.1.0 | MIT OR Apache-2.0 | T0099, T0022 |
+| [tower-service](https://crates.io/crates/tower-service/0.3.3) | 0.3.3 | MIT | T0470 |
+| [tracing](https://crates.io/crates/tracing/0.1.44) | 0.1.44 | MIT | T0466 |
+| [tracing-attributes](https://crates.io/crates/tracing-attributes/0.1.31) | 0.1.31 | MIT | T0466 |
+| [tracing-core](https://crates.io/crates/tracing-core/0.1.36) | 0.1.36 | MIT | T0466 |
+| [tree-sitter](https://crates.io/crates/tree-sitter/0.26.13) | 0.26.13 | MIT | T0471 |
+| [tree-sitter-bash](https://crates.io/crates/tree-sitter-bash/0.25.1) | 0.25.1 | MIT | T0473 |
+| [tree-sitter-c](https://crates.io/crates/tree-sitter-c/0.24.2) | 0.24.2 | MIT | T0474 |
+| [tree-sitter-containerfile](https://crates.io/crates/tree-sitter-containerfile/0.9.2) | 0.9.2 | MIT | T0476, T0475 |
 | [tree-sitter-cpp](https://crates.io/crates/tree-sitter-cpp/0.23.4) | 0.23.4 | MIT | T0001 |
-| [tree-sitter-css](https://crates.io/crates/tree-sitter-css/0.25.0) | 0.25.0 | MIT | T0473 |
-| [tree-sitter-go](https://crates.io/crates/tree-sitter-go/0.25.0) | 0.25.0 | MIT | T0476 |
+| [tree-sitter-css](https://crates.io/crates/tree-sitter-css/0.25.0) | 0.25.0 | MIT | T0471 |
+| [tree-sitter-go](https://crates.io/crates/tree-sitter-go/0.25.0) | 0.25.0 | MIT | T0474 |
 | [tree-sitter-groovy](https://crates.io/crates/tree-sitter-groovy/0.1.2) | 0.1.2 | MIT | T0001 |
 | [tree-sitter-html](https://crates.io/crates/tree-sitter-html/0.23.2) | 0.23.2 | MIT | T0001 |
 | [tree-sitter-java](https://crates.io/crates/tree-sitter-java/0.23.5) | 0.23.5 | MIT | T0001 |
-| [tree-sitter-javascript](https://crates.io/crates/tree-sitter-javascript/0.25.0) | 0.25.0 | MIT | T0476 |
+| [tree-sitter-javascript](https://crates.io/crates/tree-sitter-javascript/0.25.0) | 0.25.0 | MIT | T0474 |
 | [tree-sitter-json](https://crates.io/crates/tree-sitter-json/0.24.8) | 0.24.8 | MIT | T0001 |
 | [tree-sitter-kotlin-ng](https://crates.io/crates/tree-sitter-kotlin-ng/1.1.0) | 1.1.0 | MIT | T0001 |
-| [tree-sitter-language](https://crates.io/crates/tree-sitter-language/0.1.7) | 0.1.7 | MIT | T0473 |
+| [tree-sitter-language](https://crates.io/crates/tree-sitter-language/0.1.7) | 0.1.7 | MIT | T0471 |
 | [tree-sitter-less](https://crates.io/crates/tree-sitter-less/1.0.0) | 1.0.0 | MIT | T0001 |
 | [tree-sitter-lua](https://crates.io/crates/tree-sitter-lua/0.5.0) | 0.5.0 | MIT | T0001 |
 | [tree-sitter-md](https://crates.io/crates/tree-sitter-md/0.5.4) | 0.5.4 | MIT | T0001 |
-| [tree-sitter-php](https://crates.io/crates/tree-sitter-php/0.25.2) | 0.25.2 | MIT | T0479 |
-| [tree-sitter-python](https://crates.io/crates/tree-sitter-python/0.25.0) | 0.25.0 | MIT | T0480 |
-| [tree-sitter-r](https://crates.io/crates/tree-sitter-r/1.3.0) | 1.3.0 | MIT | T0481 |
+| [tree-sitter-php](https://crates.io/crates/tree-sitter-php/0.25.2) | 0.25.2 | MIT | T0477 |
+| [tree-sitter-python](https://crates.io/crates/tree-sitter-python/0.25.0) | 0.25.0 | MIT | T0478 |
+| [tree-sitter-r](https://crates.io/crates/tree-sitter-r/1.3.0) | 1.3.0 | MIT | T0479 |
 | [tree-sitter-ruby](https://crates.io/crates/tree-sitter-ruby/0.23.1) | 0.23.1 | MIT | T0001 |
-| [tree-sitter-rust](https://crates.io/crates/tree-sitter-rust/0.24.2) | 0.24.2 | MIT | T0482 |
-| [tree-sitter-scala](https://crates.io/crates/tree-sitter-scala/0.26.15) | 0.26.15 | MIT | T0483 |
+| [tree-sitter-rust](https://crates.io/crates/tree-sitter-rust/0.24.2) | 0.24.2 | MIT | T0480 |
+| [tree-sitter-scala](https://crates.io/crates/tree-sitter-scala/0.26.15) | 0.26.15 | MIT | T0481 |
 | [tree-sitter-scss](https://crates.io/crates/tree-sitter-scss/1.0.0) | 1.0.0 | MIT | T0001 |
-| [tree-sitter-sequel](https://crates.io/crates/tree-sitter-sequel/0.3.13) | 0.3.13 | MIT | T0484 |
-| [tree-sitter-swift](https://crates.io/crates/tree-sitter-swift/0.7.4) | 0.7.4 | MIT | T0485 |
+| [tree-sitter-sequel](https://crates.io/crates/tree-sitter-sequel/0.3.13) | 0.3.13 | MIT | T0482 |
+| [tree-sitter-swift](https://crates.io/crates/tree-sitter-swift/0.7.4) | 0.7.4 | MIT | T0483 |
 | [tree-sitter-toml-ng](https://crates.io/crates/tree-sitter-toml-ng/0.7.0) | 0.7.0 | MIT | T0001 |
 | [tree-sitter-typescript](https://crates.io/crates/tree-sitter-typescript/0.23.2) | 0.23.2 | MIT | T0001 |
 | [tree-sitter-xml](https://crates.io/crates/tree-sitter-xml/0.7.0) | 0.7.0 | MIT | T0001 |
-| [tree-sitter-yaml](https://crates.io/crates/tree-sitter-yaml/0.7.2) | 0.7.2 | MIT | T0486 |
-| [ttf-parser](https://crates.io/crates/ttf-parser/0.25.1) | 0.25.1 | MIT OR Apache-2.0 | T0002, T0445 |
-| [tungstenite](https://crates.io/crates/tungstenite/0.30.0) | 0.30.0 | MIT OR Apache-2.0 | T0002, T0487 |
-| [twox-hash](https://crates.io/crates/twox-hash/2.1.5) | 2.1.5 | MIT | T0488 |
-| [type-map](https://crates.io/crates/type-map/0.5.1) | 0.5.1 | MIT/Apache-2.0 | T0489, T0490 |
+| [tree-sitter-yaml](https://crates.io/crates/tree-sitter-yaml/0.7.2) | 0.7.2 | MIT | T0484 |
+| [ttf-parser](https://crates.io/crates/ttf-parser/0.25.1) | 0.25.1 | MIT OR Apache-2.0 | T0002, T0443 |
+| [tungstenite](https://crates.io/crates/tungstenite/0.30.0) | 0.30.0 | MIT OR Apache-2.0 | T0002, T0485 |
+| [twox-hash](https://crates.io/crates/twox-hash/2.1.5) | 2.1.5 | MIT | T0486 |
+| [type-map](https://crates.io/crates/type-map/0.5.1) | 0.5.1 | MIT/Apache-2.0 | T0487, T0488 |
 | [typed-builder](https://crates.io/crates/typed-builder/0.22.0) | 0.22.0 | MIT OR Apache-2.0 | T0002, T0006 |
 | [typed-builder-macro](https://crates.io/crates/typed-builder-macro/0.22.0) | 0.22.0 | MIT OR Apache-2.0 | T0002, T0006 |
-| [typenum](https://crates.io/crates/typenum/1.20.1) | 1.20.1 | MIT OR Apache-2.0 | T0493, T0491, T0492 |
-| [uds_windows](https://crates.io/crates/uds_windows/1.2.1) | 1.2.1 | MIT | T0494 |
-| [unarray](https://crates.io/crates/unarray/0.1.4) | 0.1.4 | MIT OR Apache-2.0 | T0035, T0495 |
+| [typenum](https://crates.io/crates/typenum/1.20.1) | 1.20.1 | MIT OR Apache-2.0 | T0491, T0489, T0490 |
+| [uds_windows](https://crates.io/crates/uds_windows/1.2.1) | 1.2.1 | MIT | T0492 |
+| [unarray](https://crates.io/crates/unarray/0.1.4) | 0.1.4 | MIT OR Apache-2.0 | T0034, T0493 |
 | [unic-langid](https://crates.io/crates/unic-langid/0.9.6) | 0.9.6 | MIT OR Apache-2.0 | T0002, T0006 |
 | [unic-langid-impl](https://crates.io/crates/unic-langid-impl/0.9.6) | 0.9.6 | MIT OR Apache-2.0 | T0002, T0006 |
-| [unicode-bidi](https://crates.io/crates/unicode-bidi/0.3.18) | 0.3.18 | MIT OR Apache-2.0 | T0496, T0002, T0219 |
-| [unicode-bom](https://crates.io/crates/unicode-bom/2.0.3) | 2.0.3 | Apache-2.0 | T0497 |
-| [unicode-general-category](https://crates.io/crates/unicode-general-category/1.1.0) | 1.1.0 | Apache-2.0 | T0022 |
-| [unicode-ident](https://crates.io/crates/unicode-ident/1.0.27) | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | T0019, T0006, T0498 |
-| [unicode-linebreak](https://crates.io/crates/unicode-linebreak/0.1.5) | 0.1.5 | Apache-2.0 | T0035 |
-| [unicode-normalization](https://crates.io/crates/unicode-normalization/0.1.26) | 0.1.26 | (MIT OR Apache-2.0) AND Unicode-3.0 | T0499, T0002, T0219, T0498 |
-| [unicode-properties](https://crates.io/crates/unicode-properties/0.1.3) | 0.1.3 | MIT/Apache-2.0 | T0499, T0002, T0219 |
-| [unicode-script](https://crates.io/crates/unicode-script/0.5.8) | 0.5.8 | MIT OR Apache-2.0 | T0500, T0024 |
-| [unicode-segmentation](https://crates.io/crates/unicode-segmentation/1.13.3) | 1.13.3 | MIT OR Apache-2.0 | T0499, T0002, T0219 |
-| [unicode-vo](https://crates.io/crates/unicode-vo/0.1.0) | 0.1.0 | MIT/Apache-2.0 | T0002, T0424 |
-| [unicode-width](https://crates.io/crates/unicode-width/0.2.3) | 0.2.3 | MIT OR Apache-2.0 | T0499, T0002, T0219 |
-| [uniffi](https://crates.io/crates/uniffi/0.33.0) | 0.33.0 | MPL-2.0 | T0094 |
-| [uniffi_bindgen](https://crates.io/crates/uniffi_bindgen/0.33.0) | 0.33.0 | MPL-2.0 | T0094 |
-| [uniffi_core](https://crates.io/crates/uniffi_core/0.33.0) | 0.33.0 | MPL-2.0 | T0094 |
-| [uniffi_internal_macros](https://crates.io/crates/uniffi_internal_macros/0.33.0) | 0.33.0 | MPL-2.0 | T0094 |
-| [uniffi_macros](https://crates.io/crates/uniffi_macros/0.33.0) | 0.33.0 | MPL-2.0 | T0094 |
-| [uniffi_meta](https://crates.io/crates/uniffi_meta/0.33.0) | 0.33.0 | MPL-2.0 | T0094 |
-| [uniffi_parse_rs](https://crates.io/crates/uniffi_parse_rs/0.33.0) | 0.33.0 | MPL-2.0 | T0094 |
-| [uniffi_pipeline](https://crates.io/crates/uniffi_pipeline/0.33.0) | 0.33.0 | MPL-2.0 | T0094 |
-| [uniffi_udl](https://crates.io/crates/uniffi_udl/0.33.0) | 0.33.0 | MPL-2.0 | T0094 |
-| [universal-hash](https://crates.io/crates/universal-hash/0.6.1) | 0.6.1 | MIT OR Apache-2.0 | T0007, T0501 |
-| [untrusted](https://crates.io/crates/untrusted/0.9.0) | 0.9.0 | ISC | T0502 |
-| [url](https://crates.io/crates/url/2.5.9) | 2.5.9 | MIT OR Apache-2.0 | T0002, T0138 |
-| [usvg](https://crates.io/crates/usvg/0.49.0) | 0.49.0 | Apache-2.0 OR MIT | T0155, T0384 |
-| [usvg](https://crates.io/crates/usvg/0.51.0) | 0.51.0 | Apache-2.0 OR MIT | T0155, T0384 |
-| [utf16_iter](https://crates.io/crates/utf16_iter/1.1.0) | 1.1.0 | Apache-2.0 OR MIT | T0503, T0035, T0164 |
-| [utf8_iter](https://crates.io/crates/utf8_iter/1.1.0) | 1.1.0 | Apache-2.0 OR MIT | T0504, T0035, T0164 |
-| [utf_types](https://crates.io/crates/utf_types/1.0.0) | 1.0.0 | Apache-2.0 OR MIT | T0505, T0035, T0164 |
-| [uuid](https://crates.io/crates/uuid/1.26.1) | 1.26.1 | Apache-2.0 OR MIT | T0002, T0506 |
-| [v_frame](https://crates.io/crates/v_frame/0.3.9) | 0.3.9 | BSD-2-Clause | T0507 |
-| [vcpkg](https://crates.io/crates/vcpkg/0.2.15) | 0.2.15 | MIT/Apache-2.0 | T0002, T0508 |
-| [version_check](https://crates.io/crates/version_check/0.9.5) | 0.9.5 | MIT/Apache-2.0 | T0002, T0509 |
-| [vswhom](https://crates.io/crates/vswhom/0.1.0) | 0.1.0 | MIT | T0510 |
-| [vswhom-sys](https://crates.io/crates/vswhom-sys/0.1.3) | 0.1.3 | MIT | T0510 |
-| [vte](https://crates.io/crates/vte/0.15.0) | 0.15.0 | Apache-2.0 OR MIT | T0019, T0511 |
-| [wait-timeout](https://crates.io/crates/wait-timeout/0.2.1) | 0.2.1 | MIT/Apache-2.0 | T0002, T0057 |
+| [unicode-bidi](https://crates.io/crates/unicode-bidi/0.3.18) | 0.3.18 | MIT OR Apache-2.0 | T0494, T0002, T0217 |
+| [unicode-bom](https://crates.io/crates/unicode-bom/2.0.3) | 2.0.3 | Apache-2.0 | T0495 |
+| [unicode-general-category](https://crates.io/crates/unicode-general-category/1.1.0) | 1.1.0 | Apache-2.0 | T0021 |
+| [unicode-ident](https://crates.io/crates/unicode-ident/1.0.27) | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | T0018, T0006, T0496 |
+| [unicode-linebreak](https://crates.io/crates/unicode-linebreak/0.1.5) | 0.1.5 | Apache-2.0 | T0034 |
+| [unicode-normalization](https://crates.io/crates/unicode-normalization/0.1.26) | 0.1.26 | (MIT OR Apache-2.0) AND Unicode-3.0 | T0497, T0002, T0217, T0496 |
+| [unicode-properties](https://crates.io/crates/unicode-properties/0.1.3) | 0.1.3 | MIT/Apache-2.0 | T0497, T0002, T0217 |
+| [unicode-script](https://crates.io/crates/unicode-script/0.5.8) | 0.5.8 | MIT OR Apache-2.0 | T0498, T0023 |
+| [unicode-segmentation](https://crates.io/crates/unicode-segmentation/1.13.3) | 1.13.3 | MIT OR Apache-2.0 | T0497, T0002, T0217 |
+| [unicode-vo](https://crates.io/crates/unicode-vo/0.1.0) | 0.1.0 | MIT/Apache-2.0 | T0002, T0421 |
+| [unicode-width](https://crates.io/crates/unicode-width/0.2.3) | 0.2.3 | MIT OR Apache-2.0 | T0497, T0002, T0217 |
+| [uniffi](https://crates.io/crates/uniffi/0.33.0) | 0.33.0 | MPL-2.0 | T0093 |
+| [uniffi_bindgen](https://crates.io/crates/uniffi_bindgen/0.33.0) | 0.33.0 | MPL-2.0 | T0093 |
+| [uniffi_core](https://crates.io/crates/uniffi_core/0.33.0) | 0.33.0 | MPL-2.0 | T0093 |
+| [uniffi_internal_macros](https://crates.io/crates/uniffi_internal_macros/0.33.0) | 0.33.0 | MPL-2.0 | T0093 |
+| [uniffi_macros](https://crates.io/crates/uniffi_macros/0.33.0) | 0.33.0 | MPL-2.0 | T0093 |
+| [uniffi_meta](https://crates.io/crates/uniffi_meta/0.33.0) | 0.33.0 | MPL-2.0 | T0093 |
+| [uniffi_parse_rs](https://crates.io/crates/uniffi_parse_rs/0.33.0) | 0.33.0 | MPL-2.0 | T0093 |
+| [uniffi_pipeline](https://crates.io/crates/uniffi_pipeline/0.33.0) | 0.33.0 | MPL-2.0 | T0093 |
+| [uniffi_udl](https://crates.io/crates/uniffi_udl/0.33.0) | 0.33.0 | MPL-2.0 | T0093 |
+| [universal-hash](https://crates.io/crates/universal-hash/0.6.1) | 0.6.1 | MIT OR Apache-2.0 | T0007, T0499 |
+| [untrusted](https://crates.io/crates/untrusted/0.9.0) | 0.9.0 | ISC | T0500 |
+| [url](https://crates.io/crates/url/2.5.9) | 2.5.9 | MIT OR Apache-2.0 | T0002, T0136 |
+| [usvg](https://crates.io/crates/usvg/0.49.0) | 0.49.0 | Apache-2.0 OR MIT | T0153, T0380 |
+| [usvg](https://crates.io/crates/usvg/0.51.0) | 0.51.0 | Apache-2.0 OR MIT | T0153, T0380 |
+| [utf16_iter](https://crates.io/crates/utf16_iter/1.1.0) | 1.1.0 | Apache-2.0 OR MIT | T0501, T0034, T0162 |
+| [utf8_iter](https://crates.io/crates/utf8_iter/1.1.0) | 1.1.0 | Apache-2.0 OR MIT | T0502, T0034, T0162 |
+| [utf_types](https://crates.io/crates/utf_types/1.0.0) | 1.0.0 | Apache-2.0 OR MIT | T0503, T0034, T0162 |
+| [uuid](https://crates.io/crates/uuid/1.26.1) | 1.26.1 | Apache-2.0 OR MIT | T0002, T0504 |
+| [v_frame](https://crates.io/crates/v_frame/0.3.9) | 0.3.9 | BSD-2-Clause | T0505 |
+| [vcpkg](https://crates.io/crates/vcpkg/0.2.15) | 0.2.15 | MIT/Apache-2.0 | T0002, T0506 |
+| [version_check](https://crates.io/crates/version_check/0.9.5) | 0.9.5 | MIT/Apache-2.0 | T0002, T0507 |
+| [vswhom](https://crates.io/crates/vswhom/0.1.0) | 0.1.0 | MIT | T0508 |
+| [vswhom-sys](https://crates.io/crates/vswhom-sys/0.1.3) | 0.1.3 | MIT | T0508 |
+| [vte](https://crates.io/crates/vte/0.15.0) | 0.15.0 | Apache-2.0 OR MIT | T0018, T0509 |
+| [wait-timeout](https://crates.io/crates/wait-timeout/0.2.1) | 0.2.1 | MIT/Apache-2.0 | T0002, T0056 |
 | [waker-fn](https://crates.io/crates/waker-fn/1.2.0) | 1.2.0 | Apache-2.0 OR MIT | T0002, T0006 |
-| [walkdir](https://crates.io/crates/walkdir/2.5.0) | 2.5.0 | Unlicense/MIT | T0013, T0014, T0015 |
-| [wasi](https://crates.io/crates/wasi/0.11.1+wasi-snapshot-preview1) | 0.11.1+wasi-snapshot-preview1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | T0002, T0275, T0006 |
-| [wasi](https://crates.io/crates/wasi/0.14.7+wasi-0.2.4) | 0.14.7+wasi-0.2.4 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | T0002, T0275, T0006 |
+| [walkdir](https://crates.io/crates/walkdir/2.5.0) | 2.5.0 | Unlicense/MIT | T0012, T0013, T0014 |
+| [wasi](https://crates.io/crates/wasi/0.11.1+wasi-snapshot-preview1) | 0.11.1+wasi-snapshot-preview1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | T0002, T0272, T0006 |
+| [wasi](https://crates.io/crates/wasi/0.14.7+wasi-0.2.4) | 0.14.7+wasi-0.2.4 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | T0002, T0272, T0006 |
 | [wasip2](https://crates.io/crates/wasip2/1.0.1+wasi-0.2.4) | 1.0.1+wasi-0.2.4 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | T0001 |
 | [wasite](https://crates.io/crates/wasite/1.0.2) | 1.0.2 | Apache-2.0 OR BSL-1.0 OR MIT | T0001 |
-| [wasm-bindgen](https://crates.io/crates/wasm-bindgen/0.2.130) | 0.2.130 | MIT OR Apache-2.0 | T0002, T0057 |
-| [wasm-bindgen-futures](https://crates.io/crates/wasm-bindgen-futures/0.4.80) | 0.4.80 | MIT OR Apache-2.0 | T0002, T0057 |
-| [wasm-bindgen-macro](https://crates.io/crates/wasm-bindgen-macro/0.2.130) | 0.2.130 | MIT OR Apache-2.0 | T0002, T0057 |
-| [wasm-bindgen-macro-support](https://crates.io/crates/wasm-bindgen-macro-support/0.2.130) | 0.2.130 | MIT OR Apache-2.0 | T0002, T0057 |
-| [wasm-bindgen-shared](https://crates.io/crates/wasm-bindgen-shared/0.2.130) | 0.2.130 | MIT OR Apache-2.0 | T0002, T0057 |
-| [wasm-encoder](https://crates.io/crates/wasm-encoder/0.264.0) | 0.264.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | T0002, T0275, T0006 |
+| [wasm-bindgen](https://crates.io/crates/wasm-bindgen/0.2.130) | 0.2.130 | MIT OR Apache-2.0 | T0002, T0056 |
+| [wasm-bindgen-futures](https://crates.io/crates/wasm-bindgen-futures/0.4.80) | 0.4.80 | MIT OR Apache-2.0 | T0002, T0056 |
+| [wasm-bindgen-macro](https://crates.io/crates/wasm-bindgen-macro/0.2.130) | 0.2.130 | MIT OR Apache-2.0 | T0002, T0056 |
+| [wasm-bindgen-macro-support](https://crates.io/crates/wasm-bindgen-macro-support/0.2.130) | 0.2.130 | MIT OR Apache-2.0 | T0002, T0056 |
+| [wasm-bindgen-shared](https://crates.io/crates/wasm-bindgen-shared/0.2.130) | 0.2.130 | MIT OR Apache-2.0 | T0002, T0056 |
+| [wasm-encoder](https://crates.io/crates/wasm-encoder/0.264.0) | 0.264.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | T0002, T0272, T0006 |
 | [wasmi](https://crates.io/crates/wasmi/2.0.6) | 2.0.6 | MIT/Apache-2.0 | T0001 |
 | [wasmi_collections](https://crates.io/crates/wasmi_collections/2.0.6) | 2.0.6 | MIT/Apache-2.0 | T0001 |
 | [wasmi_core](https://crates.io/crates/wasmi_core/2.0.6) | 2.0.6 | MIT/Apache-2.0 | T0001 |
 | [wasmi_ir](https://crates.io/crates/wasmi_ir/2.0.6) | 2.0.6 | MIT/Apache-2.0 | T0001 |
 | [wasmparser](https://crates.io/crates/wasmparser/0.228.0) | 0.228.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | T0001 |
-| [wasmparser](https://crates.io/crates/wasmparser/0.264.0) | 0.264.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | T0002, T0275, T0006 |
-| [wast](https://crates.io/crates/wast/264.0.0) | 264.0.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | T0002, T0275, T0006 |
-| [wat](https://crates.io/crates/wat/1.264.0) | 1.264.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | T0002, T0275, T0006 |
-| [wayland-backend](https://crates.io/crates/wayland-backend/0.3.17) | 0.3.17 | MIT | T0512 |
-| [wayland-client](https://crates.io/crates/wayland-client/0.31.15) | 0.31.15 | MIT | T0512 |
-| [wayland-cursor](https://crates.io/crates/wayland-cursor/0.31.14) | 0.31.14 | MIT | T0512 |
-| [wayland-protocols](https://crates.io/crates/wayland-protocols/0.32.12) | 0.32.12 | MIT | T0512 |
-| [wayland-protocols-plasma](https://crates.io/crates/wayland-protocols-plasma/0.3.12) | 0.3.12 | MIT | T0512 |
-| [wayland-protocols-wlr](https://crates.io/crates/wayland-protocols-wlr/0.3.12) | 0.3.12 | MIT | T0512 |
-| [wayland-scanner](https://crates.io/crates/wayland-scanner/0.31.11) | 0.31.11 | MIT | T0512 |
-| [wayland-sys](https://crates.io/crates/wayland-sys/0.31.11) | 0.31.11 | MIT | T0512 |
-| [web-sys](https://crates.io/crates/web-sys/0.3.107) | 0.3.107 | MIT OR Apache-2.0 | T0002, T0057 |
-| [web-time](https://crates.io/crates/web-time/1.1.0) | 1.1.0 | MIT OR Apache-2.0 | T0513, T0514 |
-| [webpki-roots](https://crates.io/crates/webpki-roots/1.0.11) | 1.0.11 | CDLA-Permissive-2.0 | T0515 |
-| [weedle2](https://crates.io/crates/weedle2/5.0.0) | 5.0.0 | MIT | T0516 |
-| [weezl](https://crates.io/crates/weezl/0.1.12) | 0.1.12 | MIT OR Apache-2.0 | T0002, T0517 |
-| [wgpu](https://crates.io/crates/wgpu/31.0.1) | 31.0.1 | MIT OR Apache-2.0 | T0155, T0305 |
-| [wgpu-core](https://crates.io/crates/wgpu-core/31.0.1) | 31.0.1 | MIT OR Apache-2.0 | T0155, T0305 |
-| [wgpu-core-deps-apple](https://crates.io/crates/wgpu-core-deps-apple/31.0.1) | 31.0.1 | MIT OR Apache-2.0 | T0155, T0305 |
-| [wgpu-core-deps-emscripten](https://crates.io/crates/wgpu-core-deps-emscripten/31.0.1) | 31.0.1 | MIT OR Apache-2.0 | T0155, T0305 |
-| [wgpu-core-deps-linux-android-bsd](https://crates.io/crates/wgpu-core-deps-linux-android-bsd/31.0.1) | 31.0.1 | MIT OR Apache-2.0 | T0155, T0305 |
-| [wgpu-core-deps-wasm](https://crates.io/crates/wgpu-core-deps-wasm/31.0.1) | 31.0.1 | MIT OR Apache-2.0 | T0155, T0305 |
-| [wgpu-core-deps-windows](https://crates.io/crates/wgpu-core-deps-windows/31.0.1) | 31.0.1 | MIT OR Apache-2.0 | T0155, T0305 |
-| [wgpu-hal](https://crates.io/crates/wgpu-hal/31.0.1) | 31.0.1 | MIT OR Apache-2.0 | T0155, T0305 |
-| [wgpu-naga-bridge](https://crates.io/crates/wgpu-naga-bridge/31.0.1) | 31.0.1 | MIT OR Apache-2.0 | T0155, T0305 |
-| [wgpu-sync](https://crates.io/crates/wgpu-sync/31.0.1) | 31.0.1 | MIT OR Apache-2.0 | T0155, T0305 |
-| [wgpu-types](https://crates.io/crates/wgpu-types/31.0.1) | 31.0.1 | MIT OR Apache-2.0 | T0155, T0305 |
-| [which](https://crates.io/crates/which/8.0.7) | 8.0.7 | MIT | T0518 |
-| [whoami](https://crates.io/crates/whoami/2.1.3) | 2.1.3 | Apache-2.0 OR BSL-1.0 OR MIT | T0019, T0397, T0228 |
-| [widestring](https://crates.io/crates/widestring/1.2.1) | 1.2.1 | MIT OR Apache-2.0 | T0155, T0228 |
-| [winapi](https://crates.io/crates/winapi/0.3.9) | 0.3.9 | MIT/Apache-2.0 | T0022, T0519 |
+| [wasmparser](https://crates.io/crates/wasmparser/0.264.0) | 0.264.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | T0002, T0272, T0006 |
+| [wast](https://crates.io/crates/wast/264.0.0) | 264.0.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | T0002, T0272, T0006 |
+| [wat](https://crates.io/crates/wat/1.264.0) | 1.264.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | T0002, T0272, T0006 |
+| [wayland-backend](https://crates.io/crates/wayland-backend/0.3.17) | 0.3.17 | MIT | T0510 |
+| [wayland-client](https://crates.io/crates/wayland-client/0.31.15) | 0.31.15 | MIT | T0510 |
+| [wayland-cursor](https://crates.io/crates/wayland-cursor/0.31.14) | 0.31.14 | MIT | T0510 |
+| [wayland-protocols](https://crates.io/crates/wayland-protocols/0.32.12) | 0.32.12 | MIT | T0510 |
+| [wayland-protocols-plasma](https://crates.io/crates/wayland-protocols-plasma/0.3.12) | 0.3.12 | MIT | T0510 |
+| [wayland-protocols-wlr](https://crates.io/crates/wayland-protocols-wlr/0.3.12) | 0.3.12 | MIT | T0510 |
+| [wayland-scanner](https://crates.io/crates/wayland-scanner/0.31.11) | 0.31.11 | MIT | T0510 |
+| [wayland-sys](https://crates.io/crates/wayland-sys/0.31.11) | 0.31.11 | MIT | T0510 |
+| [web-sys](https://crates.io/crates/web-sys/0.3.107) | 0.3.107 | MIT OR Apache-2.0 | T0002, T0056 |
+| [web-time](https://crates.io/crates/web-time/1.1.0) | 1.1.0 | MIT OR Apache-2.0 | T0511, T0512 |
+| [webpki-roots](https://crates.io/crates/webpki-roots/1.0.11) | 1.0.11 | CDLA-Permissive-2.0 | T0513 |
+| [weedle2](https://crates.io/crates/weedle2/5.0.0) | 5.0.0 | MIT | T0514 |
+| [weezl](https://crates.io/crates/weezl/0.1.12) | 0.1.12 | MIT OR Apache-2.0 | T0002, T0515 |
+| [wgpu](https://crates.io/crates/wgpu/31.0.1) | 31.0.1 | MIT OR Apache-2.0 | T0153, T0301 |
+| [wgpu-core](https://crates.io/crates/wgpu-core/31.0.1) | 31.0.1 | MIT OR Apache-2.0 | T0153, T0301 |
+| [wgpu-core-deps-apple](https://crates.io/crates/wgpu-core-deps-apple/31.0.1) | 31.0.1 | MIT OR Apache-2.0 | T0153, T0301 |
+| [wgpu-core-deps-emscripten](https://crates.io/crates/wgpu-core-deps-emscripten/31.0.1) | 31.0.1 | MIT OR Apache-2.0 | T0153, T0301 |
+| [wgpu-core-deps-linux-android-bsd](https://crates.io/crates/wgpu-core-deps-linux-android-bsd/31.0.1) | 31.0.1 | MIT OR Apache-2.0 | T0153, T0301 |
+| [wgpu-core-deps-wasm](https://crates.io/crates/wgpu-core-deps-wasm/31.0.1) | 31.0.1 | MIT OR Apache-2.0 | T0153, T0301 |
+| [wgpu-core-deps-windows](https://crates.io/crates/wgpu-core-deps-windows/31.0.1) | 31.0.1 | MIT OR Apache-2.0 | T0153, T0301 |
+| [wgpu-hal](https://crates.io/crates/wgpu-hal/31.0.1) | 31.0.1 | MIT OR Apache-2.0 | T0153, T0301 |
+| [wgpu-naga-bridge](https://crates.io/crates/wgpu-naga-bridge/31.0.1) | 31.0.1 | MIT OR Apache-2.0 | T0153, T0301 |
+| [wgpu-sync](https://crates.io/crates/wgpu-sync/31.0.1) | 31.0.1 | MIT OR Apache-2.0 | T0153, T0301 |
+| [wgpu-types](https://crates.io/crates/wgpu-types/31.0.1) | 31.0.1 | MIT OR Apache-2.0 | T0153, T0301 |
+| [which](https://crates.io/crates/which/8.0.7) | 8.0.7 | MIT | T0516 |
+| [whoami](https://crates.io/crates/whoami/2.1.3) | 2.1.3 | Apache-2.0 OR BSL-1.0 OR MIT | T0018, T0393, T0226 |
+| [widestring](https://crates.io/crates/widestring/1.2.1) | 1.2.1 | MIT OR Apache-2.0 | T0153, T0226 |
+| [winapi](https://crates.io/crates/winapi/0.3.9) | 0.3.9 | MIT/Apache-2.0 | T0021, T0517 |
 | [winapi-i686-pc-windows-gnu](https://crates.io/crates/winapi-i686-pc-windows-gnu/0.4.0) | 0.4.0 | MIT/Apache-2.0 | T0001 |
-| [winapi-util](https://crates.io/crates/winapi-util/0.1.11) | 0.1.11 | Unlicense OR MIT | T0013, T0399, T0015 |
+| [winapi-util](https://crates.io/crates/winapi-util/0.1.11) | 0.1.11 | Unlicense OR MIT | T0012, T0395, T0014 |
 | [winapi-x86_64-pc-windows-gnu](https://crates.io/crates/winapi-x86_64-pc-windows-gnu/0.4.0) | 0.4.0 | MIT/Apache-2.0 | T0001 |
-| [windows](https://crates.io/crates/windows/0.57.0) | 0.57.0 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows](https://crates.io/crates/windows/0.61.3) | 0.61.3 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows](https://crates.io/crates/windows/0.62.2) | 0.62.2 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows-capture](https://crates.io/crates/windows-capture/1.5.0) | 1.5.0 | MIT | T0522 |
-| [windows-collections](https://crates.io/crates/windows-collections/0.2.0) | 0.2.0 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows-collections](https://crates.io/crates/windows-collections/0.3.2) | 0.3.2 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows-core](https://crates.io/crates/windows-core/0.57.0) | 0.57.0 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows-core](https://crates.io/crates/windows-core/0.61.2) | 0.61.2 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows-core](https://crates.io/crates/windows-core/0.62.2) | 0.62.2 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows-future](https://crates.io/crates/windows-future/0.2.1) | 0.2.1 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows-future](https://crates.io/crates/windows-future/0.3.2) | 0.3.2 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows-implement](https://crates.io/crates/windows-implement/0.57.0) | 0.57.0 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows-implement](https://crates.io/crates/windows-implement/0.60.2) | 0.60.2 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows-interface](https://crates.io/crates/windows-interface/0.57.0) | 0.57.0 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows-interface](https://crates.io/crates/windows-interface/0.59.3) | 0.59.3 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows-link](https://crates.io/crates/windows-link/0.1.3) | 0.1.3 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows-link](https://crates.io/crates/windows-link/0.101.0) | 0.101.0 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows-link](https://crates.io/crates/windows-link/0.2.1) | 0.2.1 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows-numerics](https://crates.io/crates/windows-numerics/0.2.0) | 0.2.0 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows-numerics](https://crates.io/crates/windows-numerics/0.3.1) | 0.3.1 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows-registry](https://crates.io/crates/windows-registry/0.6.1) | 0.6.1 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows-result](https://crates.io/crates/windows-result/0.1.2) | 0.1.2 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows-result](https://crates.io/crates/windows-result/0.3.4) | 0.3.4 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows-result](https://crates.io/crates/windows-result/0.4.1) | 0.4.1 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows-strings](https://crates.io/crates/windows-strings/0.4.2) | 0.4.2 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows-strings](https://crates.io/crates/windows-strings/0.5.1) | 0.5.1 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows-sys](https://crates.io/crates/windows-sys/0.101.0) | 0.101.0 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows-sys](https://crates.io/crates/windows-sys/0.52.0) | 0.52.0 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows-sys](https://crates.io/crates/windows-sys/0.60.2) | 0.60.2 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows-sys](https://crates.io/crates/windows-sys/0.61.2) | 0.61.2 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows-targets](https://crates.io/crates/windows-targets/0.52.6) | 0.52.6 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows-targets](https://crates.io/crates/windows-targets/0.53.5) | 0.53.5 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows-threading](https://crates.io/crates/windows-threading/0.1.0) | 0.1.0 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows-threading](https://crates.io/crates/windows-threading/0.2.1) | 0.2.1 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows-version](https://crates.io/crates/windows-version/0.1.7) | 0.1.7 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows_aarch64_gnullvm](https://crates.io/crates/windows_aarch64_gnullvm/0.52.6) | 0.52.6 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows_aarch64_gnullvm](https://crates.io/crates/windows_aarch64_gnullvm/0.53.1) | 0.53.1 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows_aarch64_msvc](https://crates.io/crates/windows_aarch64_msvc/0.52.6) | 0.52.6 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows_aarch64_msvc](https://crates.io/crates/windows_aarch64_msvc/0.53.1) | 0.53.1 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows_i686_gnu](https://crates.io/crates/windows_i686_gnu/0.52.6) | 0.52.6 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows_i686_gnu](https://crates.io/crates/windows_i686_gnu/0.53.1) | 0.53.1 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows_i686_gnullvm](https://crates.io/crates/windows_i686_gnullvm/0.52.6) | 0.52.6 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows_i686_gnullvm](https://crates.io/crates/windows_i686_gnullvm/0.53.1) | 0.53.1 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows_i686_msvc](https://crates.io/crates/windows_i686_msvc/0.52.6) | 0.52.6 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows_i686_msvc](https://crates.io/crates/windows_i686_msvc/0.53.1) | 0.53.1 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows_x86_64_gnu](https://crates.io/crates/windows_x86_64_gnu/0.52.6) | 0.52.6 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows_x86_64_gnu](https://crates.io/crates/windows_x86_64_gnu/0.53.1) | 0.53.1 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows_x86_64_gnullvm](https://crates.io/crates/windows_x86_64_gnullvm/0.52.6) | 0.52.6 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows_x86_64_gnullvm](https://crates.io/crates/windows_x86_64_gnullvm/0.53.1) | 0.53.1 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows_x86_64_msvc](https://crates.io/crates/windows_x86_64_msvc/0.52.6) | 0.52.6 | MIT OR Apache-2.0 | T0520, T0521 |
-| [windows_x86_64_msvc](https://crates.io/crates/windows_x86_64_msvc/0.53.1) | 0.53.1 | MIT OR Apache-2.0 | T0520, T0521 |
-| [winnow](https://crates.io/crates/winnow/0.7.15) | 0.7.15 | MIT | T0523 |
-| [winnow](https://crates.io/crates/winnow/1.0.4) | 1.0.4 | MIT | T0523 |
-| [winreg](https://crates.io/crates/winreg/0.10.1) | 0.10.1 | MIT | T0524 |
-| [winreg](https://crates.io/crates/winreg/0.56.0) | 0.56.0 | MIT | T0524 |
-| [wio](https://crates.io/crates/wio/0.2.2) | 0.2.2 | MIT/Apache-2.0 | T0022, T0525 |
-| [wit-bindgen](https://crates.io/crates/wit-bindgen/0.46.0) | 0.46.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | T0002, T0275, T0006 |
-| [wnaf](https://crates.io/crates/wnaf/0.14.1) | 0.14.1 | Apache-2.0 OR MIT | T0007, T0526 |
-| [write16](https://crates.io/crates/write16/1.0.0) | 1.0.0 | Apache-2.0 OR MIT | T0505, T0035, T0164 |
-| [writeable](https://crates.io/crates/writeable/0.6.4) | 0.6.4 | Unicode-3.0 | T0248 |
-| [wyz](https://crates.io/crates/wyz/0.5.1) | 0.5.1 | MIT | T0068 |
+| [windows](https://crates.io/crates/windows/0.57.0) | 0.57.0 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows](https://crates.io/crates/windows/0.61.3) | 0.61.3 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows](https://crates.io/crates/windows/0.62.2) | 0.62.2 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows-capture](https://crates.io/crates/windows-capture/1.5.0) | 1.5.0 | MIT | T0520 |
+| [windows-collections](https://crates.io/crates/windows-collections/0.2.0) | 0.2.0 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows-collections](https://crates.io/crates/windows-collections/0.3.2) | 0.3.2 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows-core](https://crates.io/crates/windows-core/0.57.0) | 0.57.0 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows-core](https://crates.io/crates/windows-core/0.61.2) | 0.61.2 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows-core](https://crates.io/crates/windows-core/0.62.2) | 0.62.2 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows-future](https://crates.io/crates/windows-future/0.2.1) | 0.2.1 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows-future](https://crates.io/crates/windows-future/0.3.2) | 0.3.2 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows-implement](https://crates.io/crates/windows-implement/0.57.0) | 0.57.0 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows-implement](https://crates.io/crates/windows-implement/0.60.2) | 0.60.2 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows-interface](https://crates.io/crates/windows-interface/0.57.0) | 0.57.0 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows-interface](https://crates.io/crates/windows-interface/0.59.3) | 0.59.3 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows-link](https://crates.io/crates/windows-link/0.1.3) | 0.1.3 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows-link](https://crates.io/crates/windows-link/0.101.0) | 0.101.0 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows-link](https://crates.io/crates/windows-link/0.2.1) | 0.2.1 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows-numerics](https://crates.io/crates/windows-numerics/0.2.0) | 0.2.0 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows-numerics](https://crates.io/crates/windows-numerics/0.3.1) | 0.3.1 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows-registry](https://crates.io/crates/windows-registry/0.6.1) | 0.6.1 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows-result](https://crates.io/crates/windows-result/0.1.2) | 0.1.2 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows-result](https://crates.io/crates/windows-result/0.3.4) | 0.3.4 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows-result](https://crates.io/crates/windows-result/0.4.1) | 0.4.1 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows-strings](https://crates.io/crates/windows-strings/0.4.2) | 0.4.2 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows-strings](https://crates.io/crates/windows-strings/0.5.1) | 0.5.1 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows-sys](https://crates.io/crates/windows-sys/0.101.0) | 0.101.0 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows-sys](https://crates.io/crates/windows-sys/0.52.0) | 0.52.0 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows-sys](https://crates.io/crates/windows-sys/0.60.2) | 0.60.2 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows-sys](https://crates.io/crates/windows-sys/0.61.2) | 0.61.2 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows-targets](https://crates.io/crates/windows-targets/0.52.6) | 0.52.6 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows-targets](https://crates.io/crates/windows-targets/0.53.5) | 0.53.5 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows-threading](https://crates.io/crates/windows-threading/0.1.0) | 0.1.0 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows-threading](https://crates.io/crates/windows-threading/0.2.1) | 0.2.1 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows-version](https://crates.io/crates/windows-version/0.1.7) | 0.1.7 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows_aarch64_gnullvm](https://crates.io/crates/windows_aarch64_gnullvm/0.52.6) | 0.52.6 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows_aarch64_gnullvm](https://crates.io/crates/windows_aarch64_gnullvm/0.53.1) | 0.53.1 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows_aarch64_msvc](https://crates.io/crates/windows_aarch64_msvc/0.52.6) | 0.52.6 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows_aarch64_msvc](https://crates.io/crates/windows_aarch64_msvc/0.53.1) | 0.53.1 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows_i686_gnu](https://crates.io/crates/windows_i686_gnu/0.52.6) | 0.52.6 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows_i686_gnu](https://crates.io/crates/windows_i686_gnu/0.53.1) | 0.53.1 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows_i686_gnullvm](https://crates.io/crates/windows_i686_gnullvm/0.52.6) | 0.52.6 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows_i686_gnullvm](https://crates.io/crates/windows_i686_gnullvm/0.53.1) | 0.53.1 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows_i686_msvc](https://crates.io/crates/windows_i686_msvc/0.52.6) | 0.52.6 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows_i686_msvc](https://crates.io/crates/windows_i686_msvc/0.53.1) | 0.53.1 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows_x86_64_gnu](https://crates.io/crates/windows_x86_64_gnu/0.52.6) | 0.52.6 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows_x86_64_gnu](https://crates.io/crates/windows_x86_64_gnu/0.53.1) | 0.53.1 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows_x86_64_gnullvm](https://crates.io/crates/windows_x86_64_gnullvm/0.52.6) | 0.52.6 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows_x86_64_gnullvm](https://crates.io/crates/windows_x86_64_gnullvm/0.53.1) | 0.53.1 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows_x86_64_msvc](https://crates.io/crates/windows_x86_64_msvc/0.52.6) | 0.52.6 | MIT OR Apache-2.0 | T0518, T0519 |
+| [windows_x86_64_msvc](https://crates.io/crates/windows_x86_64_msvc/0.53.1) | 0.53.1 | MIT OR Apache-2.0 | T0518, T0519 |
+| [winnow](https://crates.io/crates/winnow/0.7.15) | 0.7.15 | MIT | T0521 |
+| [winnow](https://crates.io/crates/winnow/1.0.4) | 1.0.4 | MIT | T0521 |
+| [winreg](https://crates.io/crates/winreg/0.10.1) | 0.10.1 | MIT | T0522 |
+| [winreg](https://crates.io/crates/winreg/0.56.0) | 0.56.0 | MIT | T0522 |
+| [wio](https://crates.io/crates/wio/0.2.2) | 0.2.2 | MIT/Apache-2.0 | T0021, T0523 |
+| [wit-bindgen](https://crates.io/crates/wit-bindgen/0.46.0) | 0.46.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | T0002, T0272, T0006 |
+| [wnaf](https://crates.io/crates/wnaf/0.14.1) | 0.14.1 | Apache-2.0 OR MIT | T0007, T0524 |
+| [write16](https://crates.io/crates/write16/1.0.0) | 1.0.0 | Apache-2.0 OR MIT | T0503, T0034, T0162 |
+| [writeable](https://crates.io/crates/writeable/0.6.4) | 0.6.4 | Unicode-3.0 | T0246 |
+| [wyz](https://crates.io/crates/wyz/0.5.1) | 0.5.1 | MIT | T0067 |
 | [x11](https://crates.io/crates/x11/2.21.0) | 2.21.0 | MIT | T0006 |
-| [x11rb](https://crates.io/crates/x11rb/0.13.2) | 0.13.2 | MIT OR Apache-2.0 | T0035, T0527 |
-| [x11rb](https://crates.io/crates/x11rb/0.14.0) | 0.14.0 | MIT OR Apache-2.0 | T0035, T0527 |
-| [x11rb-protocol](https://crates.io/crates/x11rb-protocol/0.13.2) | 0.13.2 | MIT OR Apache-2.0 | T0035, T0527 |
-| [x11rb-protocol](https://crates.io/crates/x11rb-protocol/0.14.0) | 0.14.0 | MIT OR Apache-2.0 | T0035, T0527 |
-| [x509-parser](https://crates.io/crates/x509-parser/0.18.1) | 0.18.1 | MIT OR Apache-2.0 | T0002, T0043 |
-| [xattr](https://crates.io/crates/xattr/1.7.0) | 1.7.0 | MIT OR Apache-2.0 | T0002, T0458 |
-| [xcb](https://crates.io/crates/xcb/1.7.1) | 1.7.1 | MIT | T0528 |
-| [xcursor](https://crates.io/crates/xcursor/0.3.11) | 0.3.11 | MIT | T0529 |
-| [xkbcommon](https://crates.io/crates/xkbcommon/0.8.0) | 0.8.0 | MIT | T0530 |
-| [xkeysym](https://crates.io/crates/xkeysym/0.2.1) | 0.2.1 | MIT OR Apache-2.0 OR Zlib | T0531, T0532, T0533 |
-| [xml-rs](https://crates.io/crates/xml-rs/0.8.29) | 0.8.29 | MIT | T0534 |
-| [xmlwriter](https://crates.io/crates/xmlwriter/0.1.0) | 0.1.0 | MIT | T0535 |
-| [xxhash-rust](https://crates.io/crates/xxhash-rust/0.8.19) | 0.8.19 | BSL-1.0 | T0397 |
-| [y4m](https://crates.io/crates/y4m/0.8.0) | 0.8.0 | MIT | T0536 |
-| [yasna](https://crates.io/crates/yasna/0.6.0) | 0.6.0 | MIT OR Apache-2.0 | T0002, T0537 |
-| [yazi](https://crates.io/crates/yazi/0.2.1) | 0.2.1 | Apache-2.0 OR MIT | T0002, T0538 |
-| [yeslogic-fontconfig-sys](https://crates.io/crates/yeslogic-fontconfig-sys/6.0.1) | 6.0.1 | MIT | T0539 |
-| [yoke](https://crates.io/crates/yoke/0.8.4) | 0.8.4 | Unicode-3.0 | T0248 |
-| [yoke-derive](https://crates.io/crates/yoke-derive/0.8.4) | 0.8.4 | Unicode-3.0 | T0248 |
-| [zbus](https://crates.io/crates/zbus/5.13.2) | 5.13.2 | MIT | T0540 |
-| [zbus](https://crates.io/crates/zbus/6.6.0) | 6.6.0 | MIT | T0540 |
+| [x11rb](https://crates.io/crates/x11rb/0.13.2) | 0.13.2 | MIT OR Apache-2.0 | T0034, T0525 |
+| [x11rb](https://crates.io/crates/x11rb/0.14.0) | 0.14.0 | MIT OR Apache-2.0 | T0034, T0525 |
+| [x11rb-protocol](https://crates.io/crates/x11rb-protocol/0.13.2) | 0.13.2 | MIT OR Apache-2.0 | T0034, T0525 |
+| [x11rb-protocol](https://crates.io/crates/x11rb-protocol/0.14.0) | 0.14.0 | MIT OR Apache-2.0 | T0034, T0525 |
+| [x509-parser](https://crates.io/crates/x509-parser/0.18.1) | 0.18.1 | MIT OR Apache-2.0 | T0002, T0042 |
+| [xattr](https://crates.io/crates/xattr/1.7.0) | 1.7.0 | MIT OR Apache-2.0 | T0002, T0456 |
+| [xcb](https://crates.io/crates/xcb/1.7.1) | 1.7.1 | MIT | T0526 |
+| [xcursor](https://crates.io/crates/xcursor/0.3.11) | 0.3.11 | MIT | T0527 |
+| [xkbcommon](https://crates.io/crates/xkbcommon/0.8.0) | 0.8.0 | MIT | T0528 |
+| [xkeysym](https://crates.io/crates/xkeysym/0.2.1) | 0.2.1 | MIT OR Apache-2.0 OR Zlib | T0529, T0530, T0531 |
+| [xml-rs](https://crates.io/crates/xml-rs/0.8.29) | 0.8.29 | MIT | T0532 |
+| [xmlwriter](https://crates.io/crates/xmlwriter/0.1.0) | 0.1.0 | MIT | T0533 |
+| [xxhash-rust](https://crates.io/crates/xxhash-rust/0.8.19) | 0.8.19 | BSL-1.0 | T0393 |
+| [y4m](https://crates.io/crates/y4m/0.8.0) | 0.8.0 | MIT | T0534 |
+| [yasna](https://crates.io/crates/yasna/0.6.0) | 0.6.0 | MIT OR Apache-2.0 | T0002, T0535 |
+| [yazi](https://crates.io/crates/yazi/0.2.1) | 0.2.1 | Apache-2.0 OR MIT | T0002, T0536 |
+| [yeslogic-fontconfig-sys](https://crates.io/crates/yeslogic-fontconfig-sys/6.0.1) | 6.0.1 | MIT | T0537 |
+| [yoke](https://crates.io/crates/yoke/0.8.4) | 0.8.4 | Unicode-3.0 | T0246 |
+| [yoke-derive](https://crates.io/crates/yoke-derive/0.8.4) | 0.8.4 | Unicode-3.0 | T0246 |
+| [zbus](https://crates.io/crates/zbus/5.13.2) | 5.13.2 | MIT | T0538 |
+| [zbus](https://crates.io/crates/zbus/6.9.0) | 6.9.0 | MIT | T0538 |
 | [zbus-lockstep](https://crates.io/crates/zbus-lockstep/0.5.2) | 0.5.2 | MIT | T0006 |
 | [zbus-lockstep-macros](https://crates.io/crates/zbus-lockstep-macros/0.5.2) | 0.5.2 | MIT | T0006 |
-| [zbus_macros](https://crates.io/crates/zbus_macros/5.13.2) | 5.13.2 | MIT | T0540 |
-| [zbus_macros](https://crates.io/crates/zbus_macros/6.8.0) | 6.8.0 | MIT | T0540 |
-| [zbus_names](https://crates.io/crates/zbus_names/4.3.5) | 4.3.5 | MIT | T0540 |
-| [zbus_utils](https://crates.io/crates/zbus_utils/6.2.0) | 6.2.0 | MIT | T0540 |
-| [zbus_xml](https://crates.io/crates/zbus_xml/5.2.1) | 5.2.1 | MIT | T0540 |
-| [zcheapstr](https://crates.io/crates/zcheapstr/1.4.0) | 1.4.0 | MIT | T0541 |
+| [zbus_macros](https://crates.io/crates/zbus_macros/5.13.2) | 5.13.2 | MIT | T0538 |
+| [zbus_macros](https://crates.io/crates/zbus_macros/6.9.0) | 6.9.0 | MIT | T0538 |
+| [zbus_names](https://crates.io/crates/zbus_names/4.3.5) | 4.3.5 | MIT | T0538 |
+| [zbus_utils](https://crates.io/crates/zbus_utils/6.2.0) | 6.2.0 | MIT | T0538 |
+| [zbus_xml](https://crates.io/crates/zbus_xml/5.2.1) | 5.2.1 | MIT | T0538 |
+| [zcheapstr](https://crates.io/crates/zcheapstr/1.4.0) | 1.4.0 | MIT | T0539 |
 | [zed-font-kit](https://crates.io/crates/zed-font-kit/0.3.0) | 0.3.0 | MIT OR Apache-2.0 | T0002, T0006 |
-| [zed-scap](https://crates.io/crates/zed-scap/0.3.0) | 0.3.0 | MIT | T0542 |
-| [zed-xim](https://crates.io/crates/zed-xim/0.3.0) | 0.3.0 | MIT | T0543 |
+| [zed-scap](https://crates.io/crates/zed-scap/0.3.0) | 0.3.0 | MIT | T0540 |
+| [zed-xim](https://crates.io/crates/zed-xim/0.3.0) | 0.3.0 | MIT | T0541 |
 | [zed-xim-ctext](https://crates.io/crates/zed-xim-ctext/0.3.0) | 0.3.0 | MIT | T0001 |
 | [zed-xim-parser](https://crates.io/crates/zed-xim-parser/0.3.0) | 0.3.0 | MIT | T0001 |
-| [zeno](https://crates.io/crates/zeno/0.3.3) | 0.3.3 | Apache-2.0 OR MIT | T0002, T0446 |
-| [zerocopy](https://crates.io/crates/zerocopy/0.8.63) | 0.8.63 | BSD-2-Clause OR Apache-2.0 OR MIT | T0544, T0545, T0546 |
-| [zerocopy-derive](https://crates.io/crates/zerocopy-derive/0.8.63) | 0.8.63 | BSD-2-Clause OR Apache-2.0 OR MIT | T0544, T0545, T0546 |
-| [zerofrom](https://crates.io/crates/zerofrom/0.1.8) | 0.1.8 | Unicode-3.0 | T0248 |
-| [zerofrom-derive](https://crates.io/crates/zerofrom-derive/0.1.8) | 0.1.8 | Unicode-3.0 | T0248 |
-| [zeroize](https://crates.io/crates/zeroize/1.9.2) | 1.9.2 | Apache-2.0 OR MIT | T0035, T0259 |
-| [zeroize_derive](https://crates.io/crates/zeroize_derive/1.5.0) | 1.5.0 | Apache-2.0 OR MIT | T0035, T0011 |
-| [zerotrie](https://crates.io/crates/zerotrie/0.2.5) | 0.2.5 | Unicode-3.0 | T0248 |
-| [zerovec](https://crates.io/crates/zerovec/0.11.9) | 0.11.9 | Unicode-3.0 | T0248 |
-| [zerovec-derive](https://crates.io/crates/zerovec-derive/0.11.7) | 0.11.7 | Unicode-3.0 | T0248 |
-| [zgvariant](https://crates.io/crates/zgvariant/2.0.0) | 2.0.0 | MIT | T0547 |
-| [zgvariant_derive](https://crates.io/crates/zgvariant_derive/2.0.0) | 2.0.0 | MIT | T0547 |
-| [zlib-rs](https://crates.io/crates/zlib-rs/0.6.8) | 0.6.8 | Zlib | T0548 |
+| [zeno](https://crates.io/crates/zeno/0.3.3) | 0.3.3 | Apache-2.0 OR MIT | T0002, T0444 |
+| [zerocopy](https://crates.io/crates/zerocopy/0.8.63) | 0.8.63 | BSD-2-Clause OR Apache-2.0 OR MIT | T0542, T0543, T0544 |
+| [zerocopy-derive](https://crates.io/crates/zerocopy-derive/0.8.63) | 0.8.63 | BSD-2-Clause OR Apache-2.0 OR MIT | T0542, T0543, T0544 |
+| [zerofrom](https://crates.io/crates/zerofrom/0.1.8) | 0.1.8 | Unicode-3.0 | T0246 |
+| [zerofrom-derive](https://crates.io/crates/zerofrom-derive/0.1.8) | 0.1.8 | Unicode-3.0 | T0246 |
+| [zeroize](https://crates.io/crates/zeroize/1.9.2) | 1.9.2 | Apache-2.0 OR MIT | T0034, T0256 |
+| [zeroize_derive](https://crates.io/crates/zeroize_derive/1.5.0) | 1.5.0 | Apache-2.0 OR MIT | T0034, T0010 |
+| [zerotrie](https://crates.io/crates/zerotrie/0.2.5) | 0.2.5 | Unicode-3.0 | T0246 |
+| [zerovec](https://crates.io/crates/zerovec/0.11.9) | 0.11.9 | Unicode-3.0 | T0246 |
+| [zerovec-derive](https://crates.io/crates/zerovec-derive/0.11.7) | 0.11.7 | Unicode-3.0 | T0246 |
+| [zgvariant](https://crates.io/crates/zgvariant/2.0.0) | 2.0.0 | MIT | T0545 |
+| [zgvariant_derive](https://crates.io/crates/zgvariant_derive/2.0.0) | 2.0.0 | MIT | T0545 |
+| [zlib-rs](https://crates.io/crates/zlib-rs/0.6.8) | 0.6.8 | Zlib | T0546 |
 | [zmij](https://crates.io/crates/zmij/1.0.23) | 1.0.23 | MIT | T0006 |
-| [zruntime](https://crates.io/crates/zruntime/0.2.4) | 0.2.4 | MIT | T0549 |
-| [zune-core](https://crates.io/crates/zune-core/0.5.3) | 0.5.3 | MIT OR Apache-2.0 OR Zlib | T0035, T0550, T0551 |
+| [zocket](https://crates.io/crates/zocket/0.2.2) | 0.2.2 | MIT | T0547 |
+| [zoter](https://crates.io/crates/zoter/0.3.0) | 0.3.0 | MIT | T0548 |
+| [zruntime](https://crates.io/crates/zruntime/0.2.5) | 0.2.5 | MIT | T0549 |
+| [zune-core](https://crates.io/crates/zune-core/0.5.3) | 0.5.3 | MIT OR Apache-2.0 OR Zlib | T0034, T0550, T0551 |
 | [zune-inflate](https://crates.io/crates/zune-inflate/0.2.54) | 0.2.54 | MIT OR Apache-2.0 OR Zlib | T0001 |
-| [zune-jpeg](https://crates.io/crates/zune-jpeg/0.5.15) | 0.5.15 | MIT OR Apache-2.0 OR Zlib | T0035, T0550, T0551 |
-| [zvariant](https://crates.io/crates/zvariant/5.15.1) | 5.15.1 | MIT | T0540 |
-| [zvariant_derive](https://crates.io/crates/zvariant_derive/5.15.1) | 5.15.1 | MIT | T0540 |
+| [zune-jpeg](https://crates.io/crates/zune-jpeg/0.5.15) | 0.5.15 | MIT OR Apache-2.0 OR Zlib | T0034, T0550, T0551 |
+| [zvariant](https://crates.io/crates/zvariant/5.15.1) | 5.15.1 | MIT | T0538 |
+| [zvariant_derive](https://crates.io/crates/zvariant_derive/5.15.1) | 5.15.1 | MIT | T0538 |
 | [zvariant_utils](https://crates.io/crates/zvariant_utils/3.3.0) | 3.3.0 | MIT | T0006 |
 | [zvariant_utils](https://crates.io/crates/zvariant_utils/4.2.0) | 4.2.0 | MIT | T0006 |
 
@@ -1335,10 +1325,10 @@ its copyright holders are the authors its manifest names:
 - profiling-procmacros 1.0.18 (MIT): Philip Degarmo
 - pulp-wasm-simd-flag 0.1.1 (MIT): sarah quiñones
 - r-efi 5.3.0 (MIT): the r-efi authors
-- r-efi 6.0.0 (MIT): the r-efi authors
+- r-efi 7.2.0 (MIT): the r-efi authors
 - rsqlite-vfs 0.2.0 (MIT): the rsqlite-vfs authors
-- russh 0.66.1 (Apache-2.0): Pierre-Étienne Meunier
-- russh-cryptovec 0.66.0 (Apache-2.0): Pierre-Étienne Meunier, Eugeny <e@ajenti.org
+- russh 0.66.2 (Apache-2.0): Pierre-Étienne Meunier
+- russh-cryptovec 0.66.2 (Apache-2.0): Pierre-Étienne Meunier, Eugeny <e@ajenti.org
 - russh-util 0.66.0 (Apache-2.0): the russh-util authors
 - seahash 4.1.0 (MIT): ticki, Tom Almeida
 - simd_helpers 0.1.0 (MIT): Luca Barbato
@@ -1386,7 +1376,7 @@ its copyright holders are the authors its manifest names:
 
 ### T0001
 
-Used by: accesskit 0.24.1 (no licence file in the package); accesskit 0.25.2 (no licence file in the package); accesskit_atspi_common 0.19.1 (no licence file in the package); accesskit_consumer 0.38.0 (no licence file in the package); accesskit_macos 0.26.3 (no licence file in the package); accesskit_unix 0.22.1 (no licence file in the package); accesskit_windows 0.34.0 (no licence file in the package); anes 0.1.6 (no licence file in the package); asn1-rs-impl 0.2.0 (no licence file in the package); block2 0.5.1 (no licence file in the package); block2 0.6.2 (no licence file in the package); boa_ast 0.22.0 (no licence file in the package); boa_engine 0.22.0 (no licence file in the package); boa_gc 0.22.0 (no licence file in the package); boa_interner 0.22.0 (no licence file in the package); boa_macros 0.22.0 (no licence file in the package); boa_parser 0.22.0 (no licence file in the package); boa_string 0.22.0 (no licence file in the package); crabgrind 0.4.0 (no licence file in the package); defmt 0.3.101 (no licence file in the package); delegate 0.13.5 (no licence file in the package); dispatch2 0.3.1 (no licence file in the package); duckdb 1.20001.0 (no licence file in the package); fluent-langneg 0.13.1 (no licence file in the package); harfrust 0.5.2 (no licence file in the package); intl_pluralrules 7.0.2 (no licence file in the package); jni 0.22.4 (no licence file in the package); jni-macros 0.22.4 (no licence file in the package); jni-sys-macros 0.4.1 (no licence file in the package); keyed_priority_queue 0.4.2 (no licence file in the package); linux-keyutils 0.2.5 (no licence file in the package); lyon_geom 1.0.20 (no licence file in the package); lyon_path 1.0.19 (no licence file in the package); mac-notification-sys 0.6.16 (no licence file in the package); ndk-context 0.1.1 (no licence file in the package); ndk-sys 0.6.0+11769913 (no licence file in the package); objc-sys 0.3.5 (no licence file in the package); objc2 0.5.3 (no licence file in the package); objc2 0.6.5 (no licence file in the package); objc2-app-kit 0.2.2 (no licence file in the package); objc2-app-kit 0.3.2 (no licence file in the package); objc2-core-data 0.2.2 (no licence file in the package); objc2-core-foundation 0.3.2 (no licence file in the package); objc2-core-graphics 0.3.2 (no licence file in the package); objc2-core-image 0.2.2 (no licence file in the package); objc2-core-text 0.3.2 (no licence file in the package); objc2-core-video 0.3.2 (no licence file in the package); objc2-encode 4.1.0 (no licence file in the package); objc2-foundation 0.2.2 (no licence file in the package); objc2-foundation 0.3.2 (no licence file in the package); objc2-io-kit 0.3.2 (no licence file in the package); objc2-io-surface 0.3.2 (no licence file in the package); objc2-local-authentication 0.3.2 (no licence file in the package); objc2-metal 0.2.2 (no licence file in the package); objc2-metal 0.3.2 (no licence file in the package); objc2-quartz-core 0.2.2 (no licence file in the package); objc2-quartz-core 0.3.2 (no licence file in the package); objc2-security 0.3.2 (no licence file in the package); objc2-system-configuration 0.3.2 (no licence file in the package); objc2-ui-kit 0.3.2 (no licence file in the package); objc2-uniform-type-identifiers 0.3.2 (no licence file in the package); objc2-user-notifications 0.3.2 (no licence file in the package); pathfinder_geometry 0.5.1 (no licence file in the package); pathfinder_simd 0.5.6 (no licence file in the package); perf-event-open-sys2 5.0.6 (no licence file in the package); perf-event2 0.7.4 (no licence file in the package); profiling 1.0.18 (no licence file in the package); profiling-procmacros 1.0.18 (no licence file in the package); pulp-wasm-simd-flag 0.1.1 (no licence file in the package); r-efi 5.3.0 (no licence file in the package); r-efi 6.0.0 (no licence file in the package); rsqlite-vfs 0.2.0 (no licence file in the package); seahash 4.1.0 (no licence file in the package); simd_helpers 0.1.0 (no licence file in the package); small_btree 0.1.0 (no licence file in the package); standard text of the MIT License; svg_fmt 0.4.5 (no licence file in the package); taffy 0.16.1 (no licence file in the package); tag_ptr 0.1.0 (no licence file in the package); tiberius-macros 0.1.0 (no licence file in the package); tree-sitter-cpp 0.23.4 (no licence file in the package); tree-sitter-groovy 0.1.2 (no licence file in the package); tree-sitter-html 0.23.2 (no licence file in the package); tree-sitter-java 0.23.5 (no licence file in the package); tree-sitter-json 0.24.8 (no licence file in the package); tree-sitter-kotlin-ng 1.1.0 (no licence file in the package); tree-sitter-less 1.0.0 (no licence file in the package); tree-sitter-lua 0.5.0 (no licence file in the package); tree-sitter-md 0.5.4 (no licence file in the package); tree-sitter-ruby 0.23.1 (no licence file in the package); tree-sitter-scss 1.0.0 (no licence file in the package); tree-sitter-toml-ng 0.7.0 (no licence file in the package); tree-sitter-typescript 0.23.2 (no licence file in the package); tree-sitter-xml 0.7.0 (no licence file in the package); wasip2 1.0.1+wasi-0.2.4 (no licence file in the package); wasite 1.0.2 (no licence file in the package); wasmi 2.0.6 (no licence file in the package); wasmi_collections 2.0.6 (no licence file in the package); wasmi_core 2.0.6 (no licence file in the package); wasmi_ir 2.0.6 (no licence file in the package); wasmparser 0.228.0 (no licence file in the package); winapi-i686-pc-windows-gnu 0.4.0 (no licence file in the package); winapi-x86_64-pc-windows-gnu 0.4.0 (no licence file in the package); zed-xim-ctext 0.3.0 (no licence file in the package); zed-xim-parser 0.3.0 (no licence file in the package); zune-inflate 0.2.54 (no licence file in the package).
+Used by: accesskit 0.24.1 (no licence file in the package); accesskit 0.25.2 (no licence file in the package); accesskit_atspi_common 0.19.1 (no licence file in the package); accesskit_consumer 0.38.0 (no licence file in the package); accesskit_macos 0.26.3 (no licence file in the package); accesskit_unix 0.22.1 (no licence file in the package); accesskit_windows 0.34.0 (no licence file in the package); anes 0.1.6 (no licence file in the package); asn1-rs-impl 0.2.0 (no licence file in the package); block2 0.5.1 (no licence file in the package); block2 0.6.2 (no licence file in the package); boa_ast 0.22.0 (no licence file in the package); boa_engine 0.22.0 (no licence file in the package); boa_gc 0.22.0 (no licence file in the package); boa_interner 0.22.0 (no licence file in the package); boa_macros 0.22.0 (no licence file in the package); boa_parser 0.22.0 (no licence file in the package); boa_string 0.22.0 (no licence file in the package); crabgrind 0.4.0 (no licence file in the package); defmt 0.3.101 (no licence file in the package); delegate 0.13.5 (no licence file in the package); dispatch2 0.3.1 (no licence file in the package); duckdb 1.20001.0 (no licence file in the package); fluent-langneg 0.13.1 (no licence file in the package); harfrust 0.5.2 (no licence file in the package); intl_pluralrules 7.0.2 (no licence file in the package); jni 0.22.4 (no licence file in the package); jni-macros 0.22.4 (no licence file in the package); jni-sys-macros 0.4.1 (no licence file in the package); keyed_priority_queue 0.4.2 (no licence file in the package); linux-keyutils 0.2.5 (no licence file in the package); lyon_geom 1.0.20 (no licence file in the package); lyon_path 1.0.19 (no licence file in the package); mac-notification-sys 0.6.16 (no licence file in the package); ndk-context 0.1.1 (no licence file in the package); ndk-sys 0.6.0+11769913 (no licence file in the package); objc-sys 0.3.5 (no licence file in the package); objc2 0.5.3 (no licence file in the package); objc2 0.6.5 (no licence file in the package); objc2-app-kit 0.2.2 (no licence file in the package); objc2-app-kit 0.3.2 (no licence file in the package); objc2-core-data 0.2.2 (no licence file in the package); objc2-core-foundation 0.3.2 (no licence file in the package); objc2-core-graphics 0.3.2 (no licence file in the package); objc2-core-image 0.2.2 (no licence file in the package); objc2-core-text 0.3.2 (no licence file in the package); objc2-core-video 0.3.2 (no licence file in the package); objc2-encode 4.1.0 (no licence file in the package); objc2-foundation 0.2.2 (no licence file in the package); objc2-foundation 0.3.2 (no licence file in the package); objc2-io-kit 0.3.2 (no licence file in the package); objc2-io-surface 0.3.2 (no licence file in the package); objc2-local-authentication 0.3.2 (no licence file in the package); objc2-metal 0.2.2 (no licence file in the package); objc2-metal 0.3.2 (no licence file in the package); objc2-quartz-core 0.2.2 (no licence file in the package); objc2-quartz-core 0.3.2 (no licence file in the package); objc2-security 0.3.2 (no licence file in the package); objc2-system-configuration 0.3.2 (no licence file in the package); objc2-ui-kit 0.3.2 (no licence file in the package); objc2-uniform-type-identifiers 0.3.2 (no licence file in the package); objc2-user-notifications 0.3.2 (no licence file in the package); pathfinder_geometry 0.5.1 (no licence file in the package); pathfinder_simd 0.5.6 (no licence file in the package); perf-event-open-sys2 5.0.6 (no licence file in the package); perf-event2 0.7.4 (no licence file in the package); profiling 1.0.18 (no licence file in the package); profiling-procmacros 1.0.18 (no licence file in the package); pulp-wasm-simd-flag 0.1.1 (no licence file in the package); r-efi 5.3.0 (no licence file in the package); r-efi 7.2.0 (no licence file in the package); rsqlite-vfs 0.2.0 (no licence file in the package); seahash 4.1.0 (no licence file in the package); simd_helpers 0.1.0 (no licence file in the package); small_btree 0.1.0 (no licence file in the package); standard text of the MIT License; svg_fmt 0.4.5 (no licence file in the package); taffy 0.16.1 (no licence file in the package); tag_ptr 0.1.0 (no licence file in the package); tiberius-macros 0.1.0 (no licence file in the package); tree-sitter-cpp 0.23.4 (no licence file in the package); tree-sitter-groovy 0.1.2 (no licence file in the package); tree-sitter-html 0.23.2 (no licence file in the package); tree-sitter-java 0.23.5 (no licence file in the package); tree-sitter-json 0.24.8 (no licence file in the package); tree-sitter-kotlin-ng 1.1.0 (no licence file in the package); tree-sitter-less 1.0.0 (no licence file in the package); tree-sitter-lua 0.5.0 (no licence file in the package); tree-sitter-md 0.5.4 (no licence file in the package); tree-sitter-ruby 0.23.1 (no licence file in the package); tree-sitter-scss 1.0.0 (no licence file in the package); tree-sitter-toml-ng 0.7.0 (no licence file in the package); tree-sitter-typescript 0.23.2 (no licence file in the package); tree-sitter-xml 0.7.0 (no licence file in the package); wasip2 1.0.1+wasi-0.2.4 (no licence file in the package); wasite 1.0.2 (no licence file in the package); wasmi 2.0.6 (no licence file in the package); wasmi_collections 2.0.6 (no licence file in the package); wasmi_core 2.0.6 (no licence file in the package); wasmi_ir 2.0.6 (no licence file in the package); wasmparser 0.228.0 (no licence file in the package); winapi-i686-pc-windows-gnu 0.4.0 (no licence file in the package); winapi-x86_64-pc-windows-gnu 0.4.0 (no licence file in the package); zed-xim-ctext 0.3.0 (no licence file in the package); zed-xim-parser 0.3.0 (no licence file in the package); zune-inflate 0.2.54 (no licence file in the package).
 
 ```text
 MIT License
@@ -1414,7 +1404,7 @@ SOFTWARE.
 
 ### T0002
 
-Used by: addr2line 0.27.1 (`LICENSE-APACHE`); ahash 0.8.12 (`LICENSE-APACHE`); aligned 0.4.3 (`LICENSE-APACHE`); arbitrary 1.5.0 (`LICENSE-APACHE`); arc-swap 1.9.3 (`LICENSE-APACHE`); arrayvec 0.7.8 (`LICENSE-APACHE`); as-slice 0.2.1 (`LICENSE-APACHE`); asn1-rs 0.7.2 (`LICENSE-APACHE`); asn1-rs-derive 0.6.0 (`LICENSE-APACHE`); async-channel 2.5.0 (`LICENSE-APACHE`); async-executor 1.14.1 (`LICENSE-APACHE`); async-fs 2.2.0 (`LICENSE-APACHE`); async-io 2.6.0 (`LICENSE-APACHE`); async-lock 3.4.2 (`LICENSE-APACHE`); async-net 2.0.0 (`LICENSE-APACHE`); async-process 2.5.0 (`LICENSE-APACHE`); async-recursion 1.2.0 (`LICENSE-APACHE`); async-signal 0.2.14 (`LICENSE-APACHE`); async-task 4.8.0 (`LICENSE-APACHE`); atomic 0.5.3 (`LICENSE-APACHE`); atomic-waker 1.1.2 (`LICENSE-APACHE`); autocfg 1.5.1 (`LICENSE-APACHE`); backtrace 0.3.77 (`LICENSE-APACHE`); base64 0.22.1 (`LICENSE-APACHE`); base64 0.23.1 (`LICENSE-APACHE`); bitflags 1.3.2 (`LICENSE-APACHE`); bitflags 2.13.2 (`LICENSE-APACHE`); bitstream-io 4.10.0 (`LICENSE-APACHE`); blocking 1.7.0 (`LICENSE-APACHE`); bstr 1.13.1 (`LICENSE-APACHE`); btoi 0.5.0 (`LICENSE-APACHE`); bumpalo 3.20.3 (`LICENSE-APACHE`); c-enum 0.2.3 (`LICENSE-APACHE`); camino 1.2.6 (`LICENSE-APACHE`); cast 0.3.0 (`LICENSE-APACHE`); cc 1.2.67 (`LICENSE-APACHE`); cexpr 0.6.0 (`LICENSE-APACHE`); cfg-if 1.0.5 (`LICENSE-APACHE`); concurrent-queue 2.5.0 (`LICENSE-APACHE`); const-random 0.1.18 (`LICENSE-APACHE`); const-random-macro 0.1.16 (`LICENSE-APACHE`); core-foundation 0.10.0 (`LICENSE-APACHE`); core-foundation 0.9.4 (`LICENSE-APACHE`); core-foundation-sys 0.8.7 (`LICENSE-APACHE`); core-graphics 0.24.0 (`LICENSE-APACHE`); core-graphics-types 0.2.0 (`LICENSE-APACHE`); core-text 21.0.0 (`LICENSE-APACHE`); core_detect 1.0.0 (`LICENSE-APACHE`); criterion 0.8.2 (`LICENSE-APACHE`); criterion-plot 0.8.2 (`LICENSE-APACHE`); critical-section 1.2.0 (`LICENSE-APACHE`); crossbeam-channel 0.5.17 (`LICENSE-APACHE`); crossbeam-deque 0.8.8 (`LICENSE-APACHE`); crossbeam-epoch 0.9.21 (`LICENSE-APACHE`); crossbeam-queue 0.3.14 (`LICENSE-APACHE`); crossbeam-utils 0.8.23 (`LICENSE-APACHE`); curve25519-dalek-derive 0.1.1 (`LICENSE-APACHE`); data-url 0.3.2 (`LICENSE-APACHE`); der-parser 10.0.0 (`LICENSE-APACHE`); derive-syn-parse 0.2.0 (`LICENSE-APACHE`); displaydoc 0.2.7 (`LICENSE-APACHE`); either 1.19.0 (`LICENSE-APACHE`); equivalent 1.0.3 (`LICENSE-APACHE`); errno 0.3.14 (`LICENSE-APACHE`); euclid 0.22.14 (`LICENSE-APACHE`); event-listener 5.4.2 (`LICENSE-APACHE`); event-listener-strategy 0.5.4 (`LICENSE-APACHE`); fastrand 2.5.0 (`LICENSE-APACHE`); ff 0.14.0 (`LICENSE-APACHE`); filetime 0.2.29 (`LICENSE-APACHE`); find-msvc-tools 0.1.15 (`LICENSE-APACHE`); fixedbitset 0.5.9 (`LICENSE-APACHE`); flate2 1.1.11 (`LICENSE-APACHE`); fnv 1.0.7 (`LICENSE-APACHE`); form_urlencoded 1.2.3 (`LICENSE-APACHE`); fs-err 3.3.2 (`LICENSE-APACHE`); futures-lite 2.7.0 (`LICENSE-APACHE`); futures-timer 3.0.4 (`LICENSE-APACHE`); gethostname 1.1.0 (`LICENSE`); gif 0.14.2 (`LICENSE-APACHE`); gimli 0.34.0 (`LICENSE-APACHE`); gix-imara-diff 0.3.4 (`LICENSE`); glob 0.3.4 (`LICENSE-APACHE`); glow 0.18.0 (`LICENSE-APACHE`); group 0.14.0 (`LICENSE-APACHE`); hash32 0.3.1 (`LICENSE-APACHE`); hashbrown 0.14.5 (`LICENSE-APACHE`); hashbrown 0.15.5 (`LICENSE-APACHE`); hashbrown 0.16.1 (`LICENSE-APACHE`); hashbrown 0.17.1 (`LICENSE-APACHE`); heapless 0.8.0 (`LICENSE-APACHE`); heapless 0.9.4 (`LICENSE-APACHE`); heck 0.4.1 (`LICENSE-APACHE`); heck 0.5.0 (`LICENSE-APACHE`); hermit-abi 0.5.3 (`LICENSE-APACHE`); httparse 1.10.1 (`LICENSE-APACHE`); idna 1.1.0 (`LICENSE-APACHE`); idna_adapter 1.2.1 (`LICENSE-APACHE`); indexmap 2.14.2 (`LICENSE-APACHE`); intrusive-collections 0.10.3 (`LICENSE-APACHE`); ipconfig 0.3.4 (`LICENSE-APACHE`); itertools 0.13.0 (`LICENSE-APACHE`); itertools 0.14.0 (`LICENSE-APACHE`); itertools 0.15.0 (`LICENSE-APACHE`); jobserver 0.1.35 (`LICENSE-APACHE`); js-sys 0.3.107 (`LICENSE-APACHE`); khronos-egl 6.0.0 (`LICENSE-APACHE`); lazy_static 1.5.1 (`LICENSE-APACHE`); leb128fmt 0.1.0 (`LICENSE-APACHE`); libfuzzer-sys 0.4.13 (`LICENSE-APACHE`); linux-raw-sys 0.12.1 (`LICENSE-APACHE`); lock_api 0.4.14 (`LICENSE-APACHE`); log 0.4.35 (`LICENSE-APACHE`); mysql_async 0.37.1 (`LICENSE-APACHE`); mysql_common 0.37.3 (`LICENSE-APACHE`); num 0.4.3 (`LICENSE-APACHE`); num-bigint 0.4.8 (`LICENSE-APACHE`); num-bigint 0.5.1 (`LICENSE-APACHE`); num-bigint-dig 0.8.6 (`LICENSE-APACHE`); num-bigint-dig 0.9.1 (`LICENSE-APACHE`); num-complex 0.4.6 (`LICENSE-APACHE`); num-derive 0.4.2 (`LICENSE-APACHE`); num-integer 0.1.47 (`LICENSE-APACHE`); num-iter 0.1.46 (`LICENSE-APACHE`); num-rational 0.4.2 (`LICENSE-APACHE`); num-traits 0.2.19 (`LICENSE-APACHE`); num_cpus 1.17.0 (`LICENSE-APACHE`); object 0.40.0 (`LICENSE-APACHE`); oid-registry 0.8.1 (`LICENSE-APACHE`); once_cell 1.21.4 (`LICENSE-APACHE`); openssl-probe 0.2.2 (`LICENSE-APACHE`); openssl-src 300.6.1+3.6.3 (`LICENSE-APACHE`); ordered-stream 0.2.0 (`LICENSE-APACHE`); page_size 0.6.0 (`LICENSE-APACHE`); parking 2.2.1 (`LICENSE-APACHE`); parking_lot 0.12.5 (`LICENSE-APACHE`); parking_lot_core 0.9.12 (`LICENSE-APACHE`); percent-encoding 2.3.2 (`LICENSE-APACHE`); perf-event-data 0.1.8 (`LICENSE-APACHE`); piper 0.2.5 (`LICENSE-APACHE`); pkg-config 0.3.34 (`LICENSE-APACHE`); plain 0.2.3 (`LICENSE-APACHE`); png 0.18.1 (`LICENSE-APACHE`); polling 3.11.0 (`LICENSE-APACHE`); pollster 0.2.5 (`LICENSE-APACHE`); pollster 0.4.0 (`LICENSE-APACHE`); postgres-native-tls 0.5.3 (`LICENSE-APACHE`); postgres-protocol 0.6.13 (`LICENSE-APACHE`); postgres-types 0.2.15 (`LICENSE-APACHE`); proptest 1.12.0 (`LICENSE-APACHE`); proptest-macro 0.6.0 (`LICENSE-APACHE`); rayon 1.12.0 (`LICENSE-APACHE`); rayon-core 1.13.0 (`LICENSE-APACHE`); regex 1.13.2 (`LICENSE-APACHE`); regex-automata 0.4.19 (`LICENSE-APACHE`); regex-syntax 0.8.12 (`LICENSE-APACHE`); renderdoc-sys 1.1.0 (`LICENSE-APACHE`); roxmltree 0.20.0 (`LICENSE-APACHE`); roxmltree 0.21.3 (`LICENSE-APACHE`); rustc-demangle 0.1.28 (`LICENSE-APACHE`); rustc-hash 1.1.0 (`LICENSE-APACHE`); rustc_version 0.4.1 (`LICENSE-APACHE`); rusticata-macros 4.1.0 (`LICENSE-APACHE`); rustix 1.1.6 (`LICENSE-APACHE`); rustls 0.23.49 (`LICENSE-APACHE`); rustls-native-certs 0.8.5 (`LICENSE-APACHE`); rusty-fork 0.3.1 (`LICENSE-APACHE`); scoped-tls 1.0.1 (`LICENSE-APACHE`); scopeguard 1.2.0 (`LICENSE-APACHE`); security-framework 2.11.1 (`LICENSE-APACHE`); security-framework 3.7.0 (`LICENSE-APACHE`); security-framework-sys 2.17.0 (`LICENSE-APACHE`); serde_with 3.24.0 (`LICENSE-APACHE`); serde_with_macros 3.24.0 (`LICENSE-APACHE`); signal-hook-registry 1.4.8 (`LICENSE-APACHE`); simd_cesu8 1.2.0 (`LICENSE-APACHE`); similar 3.3.0 (`LICENSE`); simplecss 0.2.2 (`LICENSE-APACHE`); smallvec 1.16.4 (`LICENSE-APACHE`); smol 2.0.2 (`LICENSE-APACHE`); smol_str 0.3.7 (`LICENSE-APACHE`); socket2 0.6.5 (`LICENSE-APACHE`); stable_deref_trait 1.2.1 (`LICENSE-APACHE`); svgtypes 0.16.2 (`LICENSE-APACHE`); swash 0.2.10 (`LICENSE-APACHE`); syn 1.0.109 (`LICENSE-APACHE`); system-configuration 0.7.0 (`LICENSE-APACHE`); system-configuration-sys 0.6.0 (`LICENSE-APACHE`); tar 0.4.46 (`LICENSE-APACHE`); tempfile 3.27.0 (`LICENSE-APACHE`); tinytemplate 1.2.1 (`LICENSE-APACHE`); tokio-postgres 0.7.19 (`LICENSE-APACHE`); ttf-parser 0.25.1 (`LICENSE-APACHE`); tungstenite 0.30.0 (`LICENSE-APACHE`); typed-builder 0.22.0 (`LICENSE-APACHE`); typed-builder-macro 0.22.0 (`LICENSE-APACHE`); unic-langid 0.9.6 (`LICENSE-APACHE`); unic-langid-impl 0.9.6 (`LICENSE-APACHE`); unicode-bidi 0.3.18 (`LICENSE-APACHE`); unicode-normalization 0.1.26 (`LICENSE-APACHE`); unicode-properties 0.1.3 (`LICENSE-APACHE`); unicode-segmentation 1.13.3 (`LICENSE-APACHE`); unicode-vo 0.1.0 (`LICENSE-APACHE`); unicode-width 0.2.3 (`LICENSE-APACHE`); url 2.5.9 (`LICENSE-APACHE`); uuid 1.26.1 (`LICENSE-APACHE`); vcpkg 0.2.15 (`LICENSE-APACHE`); version_check 0.9.5 (`LICENSE-APACHE`); wait-timeout 0.2.1 (`LICENSE-APACHE`); waker-fn 1.2.0 (`LICENSE-APACHE`); wasi 0.11.1+wasi-snapshot-preview1 (`LICENSE-APACHE`); wasi 0.14.7+wasi-0.2.4 (`LICENSE-APACHE`); wasm-bindgen 0.2.130 (`LICENSE-APACHE`); wasm-bindgen-futures 0.4.80 (`LICENSE-APACHE`); wasm-bindgen-macro 0.2.130 (`LICENSE-APACHE`); wasm-bindgen-macro-support 0.2.130 (`LICENSE-APACHE`); wasm-bindgen-shared 0.2.130 (`LICENSE-APACHE`); wasm-encoder 0.264.0 (`LICENSE-APACHE`); wasmparser 0.264.0 (`LICENSE-APACHE`); wast 264.0.0 (`LICENSE-APACHE`); wat 1.264.0 (`LICENSE-APACHE`); web-sys 0.3.107 (`LICENSE-APACHE`); weezl 0.1.12 (`LICENSE-APACHE`); wit-bindgen 0.46.0 (`LICENSE-APACHE`); x509-parser 0.18.1 (`LICENSE-APACHE`); xattr 1.7.0 (`LICENSE-APACHE`); yasna 0.6.0 (`LICENSE-APACHE`); yazi 0.2.1 (`LICENSE-APACHE`); zed-font-kit 0.3.0 (`LICENSE-APACHE`); zeno 0.3.3 (`LICENSE-APACHE`).
+Used by: addr2line 0.27.1 (`LICENSE-APACHE`); ahash 0.8.12 (`LICENSE-APACHE`); aligned 0.4.3 (`LICENSE-APACHE`); arbitrary 1.5.0 (`LICENSE-APACHE`); arc-swap 1.9.3 (`LICENSE-APACHE`); arrayvec 0.7.8 (`LICENSE-APACHE`); as-slice 0.2.1 (`LICENSE-APACHE`); asn1-rs 0.7.2 (`LICENSE-APACHE`); asn1-rs-derive 0.6.0 (`LICENSE-APACHE`); async-channel 2.5.0 (`LICENSE-APACHE`); async-executor 1.14.1 (`LICENSE-APACHE`); async-fs 2.2.0 (`LICENSE-APACHE`); async-io 2.6.0 (`LICENSE-APACHE`); async-lock 3.4.2 (`LICENSE-APACHE`); async-net 2.0.0 (`LICENSE-APACHE`); async-process 2.5.0 (`LICENSE-APACHE`); async-recursion 1.2.0 (`LICENSE-APACHE`); async-signal 0.2.14 (`LICENSE-APACHE`); async-task 4.8.0 (`LICENSE-APACHE`); atomic 0.5.3 (`LICENSE-APACHE`); atomic-waker 1.1.2 (`LICENSE-APACHE`); autocfg 1.5.1 (`LICENSE-APACHE`); backtrace 0.3.77 (`LICENSE-APACHE`); base64 0.22.1 (`LICENSE-APACHE`); base64 0.23.1 (`LICENSE-APACHE`); bitflags 1.3.2 (`LICENSE-APACHE`); bitflags 2.13.2 (`LICENSE-APACHE`); bitstream-io 4.10.0 (`LICENSE-APACHE`); blocking 1.7.0 (`LICENSE-APACHE`); bstr 1.13.1 (`LICENSE-APACHE`); btoi 0.5.0 (`LICENSE-APACHE`); bumpalo 3.20.3 (`LICENSE-APACHE`); c-enum 0.2.3 (`LICENSE-APACHE`); camino 1.2.6 (`LICENSE-APACHE`); cast 0.3.0 (`LICENSE-APACHE`); cc 1.2.67 (`LICENSE-APACHE`); cexpr 0.6.0 (`LICENSE-APACHE`); cfg-if 1.0.5 (`LICENSE-APACHE`); concurrent-queue 2.5.0 (`LICENSE-APACHE`); const-random 0.1.18 (`LICENSE-APACHE`); const-random-macro 0.1.16 (`LICENSE-APACHE`); core-foundation 0.10.0 (`LICENSE-APACHE`); core-foundation 0.9.4 (`LICENSE-APACHE`); core-foundation-sys 0.8.7 (`LICENSE-APACHE`); core-graphics 0.24.0 (`LICENSE-APACHE`); core-graphics-types 0.2.0 (`LICENSE-APACHE`); core-text 21.0.0 (`LICENSE-APACHE`); core_detect 1.0.0 (`LICENSE-APACHE`); criterion 0.8.2 (`LICENSE-APACHE`); criterion-plot 0.8.2 (`LICENSE-APACHE`); critical-section 1.2.0 (`LICENSE-APACHE`); crossbeam-channel 0.5.17 (`LICENSE-APACHE`); crossbeam-deque 0.8.8 (`LICENSE-APACHE`); crossbeam-epoch 0.9.21 (`LICENSE-APACHE`); crossbeam-queue 0.3.14 (`LICENSE-APACHE`); crossbeam-utils 0.8.23 (`LICENSE-APACHE`); curve25519-dalek-derive 0.1.1 (`LICENSE-APACHE`); data-url 0.3.2 (`LICENSE-APACHE`); der-parser 10.0.0 (`LICENSE-APACHE`); derive-syn-parse 0.2.0 (`LICENSE-APACHE`); displaydoc 0.2.7 (`LICENSE-APACHE`); either 1.19.0 (`LICENSE-APACHE`); equivalent 1.0.3 (`LICENSE-APACHE`); errno 0.3.14 (`LICENSE-APACHE`); euclid 0.22.14 (`LICENSE-APACHE`); event-listener 5.4.2 (`LICENSE-APACHE`); event-listener-strategy 0.5.4 (`LICENSE-APACHE`); fastrand 2.5.0 (`LICENSE-APACHE`); ff 0.14.0 (`LICENSE-APACHE`); filetime 0.2.29 (`LICENSE-APACHE`); find-msvc-tools 0.1.15 (`LICENSE-APACHE`); fixedbitset 0.5.9 (`LICENSE-APACHE`); flate2 1.1.11 (`LICENSE-APACHE`); fnv 1.0.7 (`LICENSE-APACHE`); form_urlencoded 1.2.3 (`LICENSE-APACHE`); fs-err 3.3.2 (`LICENSE-APACHE`); futures-lite 2.7.0 (`LICENSE-APACHE`); futures-timer 3.0.4 (`LICENSE-APACHE`); gethostname 1.1.0 (`LICENSE`); gif 0.14.2 (`LICENSE-APACHE`); gimli 0.34.0 (`LICENSE-APACHE`); gix-imara-diff 0.3.4 (`LICENSE`); glob 0.3.4 (`LICENSE-APACHE`); glow 0.18.0 (`LICENSE-APACHE`); group 0.14.0 (`LICENSE-APACHE`); hash32 0.3.1 (`LICENSE-APACHE`); hashbrown 0.14.5 (`LICENSE-APACHE`); hashbrown 0.15.5 (`LICENSE-APACHE`); hashbrown 0.16.1 (`LICENSE-APACHE`); hashbrown 0.17.1 (`LICENSE-APACHE`); heapless 0.8.0 (`LICENSE-APACHE`); heapless 0.9.4 (`LICENSE-APACHE`); heck 0.4.1 (`LICENSE-APACHE`); heck 0.5.0 (`LICENSE-APACHE`); hermit-abi 0.5.3 (`LICENSE-APACHE`); httparse 1.10.1 (`LICENSE-APACHE`); idna 1.1.0 (`LICENSE-APACHE`); idna_adapter 1.2.1 (`LICENSE-APACHE`); indexmap 2.14.2 (`LICENSE-APACHE`); intrusive-collections 0.10.3 (`LICENSE-APACHE`); ipconfig 0.3.4 (`LICENSE-APACHE`); itertools 0.13.0 (`LICENSE-APACHE`); itertools 0.14.0 (`LICENSE-APACHE`); itertools 0.15.0 (`LICENSE-APACHE`); jobserver 0.1.35 (`LICENSE-APACHE`); js-sys 0.3.107 (`LICENSE-APACHE`); khronos-egl 6.0.0 (`LICENSE-APACHE`); lazy_static 1.5.1 (`LICENSE-APACHE`); leb128fmt 0.1.0 (`LICENSE-APACHE`); libfuzzer-sys 0.4.13 (`LICENSE-APACHE`); linux-raw-sys 0.12.1 (`LICENSE-APACHE`); lock_api 0.4.14 (`LICENSE-APACHE`); log 0.4.35 (`LICENSE-APACHE`); mysql_async 0.37.1 (`LICENSE-APACHE`); mysql_common 0.37.3 (`LICENSE-APACHE`); num 0.4.3 (`LICENSE-APACHE`); num-bigint 0.4.8 (`LICENSE-APACHE`); num-bigint 0.5.1 (`LICENSE-APACHE`); num-bigint-dig 0.9.1 (`LICENSE-APACHE`); num-complex 0.4.6 (`LICENSE-APACHE`); num-derive 0.4.2 (`LICENSE-APACHE`); num-integer 0.1.47 (`LICENSE-APACHE`); num-iter 0.1.46 (`LICENSE-APACHE`); num-rational 0.4.2 (`LICENSE-APACHE`); num-traits 0.2.19 (`LICENSE-APACHE`); num_cpus 1.17.0 (`LICENSE-APACHE`); object 0.40.0 (`LICENSE-APACHE`); oid-registry 0.8.1 (`LICENSE-APACHE`); once_cell 1.21.4 (`LICENSE-APACHE`); openssl-probe 0.2.2 (`LICENSE-APACHE`); openssl-src 300.6.1+3.6.3 (`LICENSE-APACHE`); ordered-stream 0.2.0 (`LICENSE-APACHE`); page_size 0.6.0 (`LICENSE-APACHE`); parking 2.2.1 (`LICENSE-APACHE`); parking_lot 0.12.5 (`LICENSE-APACHE`); parking_lot_core 0.9.12 (`LICENSE-APACHE`); percent-encoding 2.3.2 (`LICENSE-APACHE`); perf-event-data 0.1.8 (`LICENSE-APACHE`); piper 0.2.5 (`LICENSE-APACHE`); pkg-config 0.3.34 (`LICENSE-APACHE`); plain 0.2.3 (`LICENSE-APACHE`); png 0.18.1 (`LICENSE-APACHE`); polling 3.11.0 (`LICENSE-APACHE`); pollster 0.2.5 (`LICENSE-APACHE`); pollster 0.4.0 (`LICENSE-APACHE`); postgres-native-tls 0.5.3 (`LICENSE-APACHE`); postgres-protocol 0.6.13 (`LICENSE-APACHE`); postgres-types 0.2.15 (`LICENSE-APACHE`); proptest 1.12.0 (`LICENSE-APACHE`); proptest-macro 0.6.0 (`LICENSE-APACHE`); rayon 1.12.0 (`LICENSE-APACHE`); rayon-core 1.13.0 (`LICENSE-APACHE`); regex 1.13.2 (`LICENSE-APACHE`); regex-automata 0.4.19 (`LICENSE-APACHE`); regex-syntax 0.8.12 (`LICENSE-APACHE`); renderdoc-sys 1.1.0 (`LICENSE-APACHE`); roxmltree 0.20.0 (`LICENSE-APACHE`); roxmltree 0.21.3 (`LICENSE-APACHE`); rustc-demangle 0.1.28 (`LICENSE-APACHE`); rustc-hash 1.1.0 (`LICENSE-APACHE`); rustc_version 0.4.1 (`LICENSE-APACHE`); rusticata-macros 4.1.0 (`LICENSE-APACHE`); rustix 1.1.6 (`LICENSE-APACHE`); rustls 0.23.49 (`LICENSE-APACHE`); rustls-native-certs 0.8.5 (`LICENSE-APACHE`); rusty-fork 0.3.1 (`LICENSE-APACHE`); scoped-tls 1.0.1 (`LICENSE-APACHE`); scopeguard 1.2.0 (`LICENSE-APACHE`); security-framework 2.11.1 (`LICENSE-APACHE`); security-framework 3.7.0 (`LICENSE-APACHE`); security-framework-sys 2.17.0 (`LICENSE-APACHE`); serde_with 3.24.0 (`LICENSE-APACHE`); serde_with_macros 3.24.0 (`LICENSE-APACHE`); signal-hook-registry 1.4.8 (`LICENSE-APACHE`); simd_cesu8 1.2.0 (`LICENSE-APACHE`); similar 3.3.0 (`LICENSE`); simplecss 0.2.2 (`LICENSE-APACHE`); smallvec 1.16.4 (`LICENSE-APACHE`); smol 2.0.2 (`LICENSE-APACHE`); smol_str 0.3.7 (`LICENSE-APACHE`); socket2 0.6.5 (`LICENSE-APACHE`); stable_deref_trait 1.2.1 (`LICENSE-APACHE`); svgtypes 0.16.2 (`LICENSE-APACHE`); swash 0.2.10 (`LICENSE-APACHE`); syn 1.0.109 (`LICENSE-APACHE`); system-configuration 0.7.0 (`LICENSE-APACHE`); system-configuration-sys 0.6.0 (`LICENSE-APACHE`); tar 0.4.47 (`LICENSE-APACHE`); tempfile 3.27.0 (`LICENSE-APACHE`); tinytemplate 1.2.1 (`LICENSE-APACHE`); tokio-postgres 0.7.19 (`LICENSE-APACHE`); ttf-parser 0.25.1 (`LICENSE-APACHE`); tungstenite 0.30.0 (`LICENSE-APACHE`); typed-builder 0.22.0 (`LICENSE-APACHE`); typed-builder-macro 0.22.0 (`LICENSE-APACHE`); unic-langid 0.9.6 (`LICENSE-APACHE`); unic-langid-impl 0.9.6 (`LICENSE-APACHE`); unicode-bidi 0.3.18 (`LICENSE-APACHE`); unicode-normalization 0.1.26 (`LICENSE-APACHE`); unicode-properties 0.1.3 (`LICENSE-APACHE`); unicode-segmentation 1.13.3 (`LICENSE-APACHE`); unicode-vo 0.1.0 (`LICENSE-APACHE`); unicode-width 0.2.3 (`LICENSE-APACHE`); url 2.5.9 (`LICENSE-APACHE`); uuid 1.26.1 (`LICENSE-APACHE`); vcpkg 0.2.15 (`LICENSE-APACHE`); version_check 0.9.5 (`LICENSE-APACHE`); wait-timeout 0.2.1 (`LICENSE-APACHE`); waker-fn 1.2.0 (`LICENSE-APACHE`); wasi 0.11.1+wasi-snapshot-preview1 (`LICENSE-APACHE`); wasi 0.14.7+wasi-0.2.4 (`LICENSE-APACHE`); wasm-bindgen 0.2.130 (`LICENSE-APACHE`); wasm-bindgen-futures 0.4.80 (`LICENSE-APACHE`); wasm-bindgen-macro 0.2.130 (`LICENSE-APACHE`); wasm-bindgen-macro-support 0.2.130 (`LICENSE-APACHE`); wasm-bindgen-shared 0.2.130 (`LICENSE-APACHE`); wasm-encoder 0.264.0 (`LICENSE-APACHE`); wasmparser 0.264.0 (`LICENSE-APACHE`); wast 264.0.0 (`LICENSE-APACHE`); wat 1.264.0 (`LICENSE-APACHE`); web-sys 0.3.107 (`LICENSE-APACHE`); weezl 0.1.12 (`LICENSE-APACHE`); wit-bindgen 0.46.0 (`LICENSE-APACHE`); x509-parser 0.18.1 (`LICENSE-APACHE`); xattr 1.7.0 (`LICENSE-APACHE`); yasna 0.6.0 (`LICENSE-APACHE`); yazi 0.2.1 (`LICENSE-APACHE`); zed-font-kit 0.3.0 (`LICENSE-APACHE`); zeno 0.3.3 (`LICENSE-APACHE`).
 
 ```text
                               Apache License
@@ -1911,7 +1901,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### T0007
 
-Used by: aead 0.6.1 (`LICENSE-APACHE`); aes 0.8.4 (`LICENSE-APACHE`); aes 0.9.4 (`LICENSE-APACHE`); aes-gcm 0.11.1 (`LICENSE-APACHE`); base16ct 1.0.0 (`LICENSE-APACHE`); base64ct 1.8.3 (`LICENSE-APACHE`); blake2 0.11.0 (`LICENSE-APACHE`); block-buffer 0.10.4 (`LICENSE-APACHE`); block-buffer 0.12.1 (`LICENSE-APACHE`); block-padding 0.3.3 (`LICENSE-APACHE`); block-padding 0.4.2 (`LICENSE-APACHE`); cbc 0.1.2 (`LICENSE-APACHE`); cbc 0.2.1 (`LICENSE-APACHE`); chacha20 0.10.2 (`LICENSE-APACHE`); chacha20poly1305 0.11.0 (`LICENSE-APACHE`); cipher 0.4.4 (`LICENSE-APACHE`); cipher 0.5.2 (`LICENSE-APACHE`); const-oid 0.10.2 (`LICENSE-APACHE`); cpubits 0.1.1 (`LICENSE-APACHE`); cpufeatures 0.2.17 (`LICENSE-APACHE`); cpufeatures 0.3.1 (`LICENSE-APACHE`); crypto-bigint 0.7.11 (`LICENSE-APACHE`); crypto-common 0.1.7 (`LICENSE-APACHE`); crypto-common 0.2.2 (`LICENSE-APACHE`); ctr 0.10.1 (`LICENSE-APACHE`); der 0.8.3 (`LICENSE-APACHE`); digest 0.10.7 (`LICENSE-APACHE`); digest 0.11.3 (`LICENSE-APACHE`); elliptic-curve 0.14.3 (`LICENSE-APACHE`); ghash 0.6.0 (`LICENSE-APACHE`); hex-literal 1.1.0 (`LICENSE-APACHE`); hkdf 0.12.4 (`LICENSE-APACHE`); hkdf 0.13.0 (`LICENSE-APACHE`); hmac 0.12.1 (`LICENSE-APACHE`); hmac 0.13.0 (`LICENSE-APACHE`); hybrid-array 0.4.15 (`LICENSE-APACHE`); inout 0.1.4 (`LICENSE-APACHE`); inout 0.2.6 (`LICENSE-APACHE`); keccak 0.2.2 (`LICENSE-APACHE`); md-5 0.10.6 (`LICENSE-APACHE`); md-5 0.11.0 (`LICENSE-APACHE`); ml-kem 0.3.7 (`LICENSE-APACHE`); module-lattice 0.2.7 (`LICENSE-APACHE`); p256 0.14.0 (`LICENSE-APACHE`); p384 0.14.0 (`LICENSE-APACHE`); p521 0.14.1 (`LICENSE-APACHE`); pbkdf2 0.12.2 (`LICENSE-APACHE`); pbkdf2 0.13.0 (`LICENSE-APACHE`); pem-rfc7468 1.0.0 (`LICENSE-APACHE`); pkcs8 0.11.0 (`LICENSE-APACHE`); poly1305 0.9.1 (`LICENSE-APACHE`); polyval 0.7.3 (`LICENSE-APACHE`); primefield 0.14.0 (`LICENSE-APACHE`); primeorder 0.14.0 (`LICENSE-APACHE`); salsa20 0.11.0 (`LICENSE-APACHE`); sec1 0.8.1 (`LICENSE-APACHE`); sha1 0.10.7 (`LICENSE-APACHE`); sha1 0.11.0 (`LICENSE-APACHE`); sha1dc 0.1.5 (`LICENSE-APACHE`); sha2 0.10.9 (`LICENSE-APACHE`); sha2 0.11.3 (`LICENSE-APACHE`); sha3 0.12.0 (`LICENSE-APACHE`); shake 0.1.0 (`LICENSE-APACHE`); signature 3.0.0 (`LICENSE-APACHE`); spki 0.8.1 (`LICENSE-APACHE`); sponge-cursor 0.1.0 (`LICENSE-APACHE`); ssh-cipher 0.4.0-rc.0 (`LICENSE-APACHE`); ssh-encoding 0.4.0-rc.2 (`LICENSE-APACHE`); ssh-key 0.7.0-rc.13 (`LICENSE-APACHE`); universal-hash 0.6.1 (`LICENSE-APACHE`); wnaf 0.14.1 (`LICENSE-APACHE`).
+Used by: aead 0.6.1 (`LICENSE-APACHE`); aes 0.9.4 (`LICENSE-APACHE`); aes-gcm 0.11.1 (`LICENSE-APACHE`); base16ct 1.0.0 (`LICENSE-APACHE`); base64ct 1.8.3 (`LICENSE-APACHE`); blake2 0.11.0 (`LICENSE-APACHE`); block-buffer 0.10.4 (`LICENSE-APACHE`); block-buffer 0.12.1 (`LICENSE-APACHE`); block-padding 0.4.2 (`LICENSE-APACHE`); cbc 0.2.1 (`LICENSE-APACHE`); chacha20 0.10.2 (`LICENSE-APACHE`); chacha20poly1305 0.11.0 (`LICENSE-APACHE`); cipher 0.5.2 (`LICENSE-APACHE`); const-oid 0.10.2 (`LICENSE-APACHE`); cpubits 0.1.1 (`LICENSE-APACHE`); cpufeatures 0.2.17 (`LICENSE-APACHE`); cpufeatures 0.3.2 (`LICENSE-APACHE`); crypto-bigint 0.7.11 (`LICENSE-APACHE`); crypto-common 0.1.7 (`LICENSE-APACHE`); crypto-common 0.2.2 (`LICENSE-APACHE`); ctr 0.10.1 (`LICENSE-APACHE`); der 0.8.3 (`LICENSE-APACHE`); digest 0.10.7 (`LICENSE-APACHE`); digest 0.11.3 (`LICENSE-APACHE`); elliptic-curve 0.14.3 (`LICENSE-APACHE`); ghash 0.6.0 (`LICENSE-APACHE`); hex-literal 1.1.0 (`LICENSE-APACHE`); hkdf 0.13.0 (`LICENSE-APACHE`); hmac 0.13.0 (`LICENSE-APACHE`); hybrid-array 0.4.15 (`LICENSE-APACHE`); inout 0.2.6 (`LICENSE-APACHE`); keccak 0.2.4 (`LICENSE-APACHE`); md-5 0.11.0 (`LICENSE-APACHE`); ml-kem 0.3.8 (`LICENSE-APACHE`); module-lattice 0.2.7 (`LICENSE-APACHE`); p256 0.14.0 (`LICENSE-APACHE`); p384 0.14.0 (`LICENSE-APACHE`); p521 0.14.1 (`LICENSE-APACHE`); pbkdf2 0.13.0 (`LICENSE-APACHE`); pem-rfc7468 1.0.0 (`LICENSE-APACHE`); pkcs8 0.11.0 (`LICENSE-APACHE`); poly1305 0.9.1 (`LICENSE-APACHE`); polyval 0.7.3 (`LICENSE-APACHE`); primefield 0.14.0 (`LICENSE-APACHE`); primeorder 0.14.0 (`LICENSE-APACHE`); salsa20 0.11.0 (`LICENSE-APACHE`); sec1 0.8.1 (`LICENSE-APACHE`); sha1 0.10.7 (`LICENSE-APACHE`); sha1 0.11.0 (`LICENSE-APACHE`); sha1dc 0.1.5 (`LICENSE-APACHE`); sha2 0.10.9 (`LICENSE-APACHE`); sha2 0.11.3 (`LICENSE-APACHE`); sha3 0.12.0 (`LICENSE-APACHE`); shake 0.1.0 (`LICENSE-APACHE`); signature 3.0.0 (`LICENSE-APACHE`); spki 0.8.1 (`LICENSE-APACHE`); sponge-cursor 0.1.0 (`LICENSE-APACHE`); ssh-cipher 0.4.0 (`LICENSE-APACHE`); ssh-derive 0.4.2 (`LICENSE-APACHE`); ssh-encoding 0.4.3 (`LICENSE-APACHE`); ssh-key 0.7.1 (`LICENSE-APACHE`); universal-hash 0.6.1 (`LICENSE-APACHE`); wnaf 0.14.1 (`LICENSE-APACHE`).
 
 ```text
                               Apache License
@@ -2152,38 +2142,6 @@ DEALINGS IN THE SOFTWARE.
 
 ### T0009
 
-Used by: aes 0.8.4 (`LICENSE-MIT`).
-
-```text
-Copyright (c) 2018 Artyom Pavlov
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-```
-
-### T0010
-
 Used by: aes 0.9.4 (`LICENSE-MIT`).
 
 ```text
@@ -2215,7 +2173,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0011
+### T0010
 
 Used by: aes-gcm 0.11.1 (`LICENSE-MIT`); chacha20 0.10.2 (`LICENSE-MIT`); chacha20poly1305 0.11.0 (`LICENSE-MIT`); ghash 0.6.0 (`LICENSE-MIT`); polyval 0.7.3 (`LICENSE-MIT`); zeroize_derive 1.5.0 (`LICENSE-MIT`).
 
@@ -2247,7 +2205,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0012
+### T0011
 
 Used by: ahash 0.8.12 (`LICENSE-MIT`).
 
@@ -2279,7 +2237,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0013
+### T0012
 
 Used by: aho-corasick 1.1.5 (`COPYING`); byteorder 1.5.0 (`COPYING`); globset 0.4.22 (`COPYING`); ignore 0.4.35 (`COPYING`); jiff 0.2.38 (`COPYING`); jiff 1.1.1 (`COPYING`); jiff-core 0.1.1 (`COPYING`); jiff-core 1.1.1 (`COPYING`); jiff-static 0.2.38 (`COPYING`); jiff-static 1.1.1 (`COPYING`); jiff-tzdb 0.1.9 (`COPYING`); jiff-tzdb 1.0.0 (`COPYING`); jiff-tzdb-platform 0.1.3 (`COPYING`); jiff-tzdb-platform 1.0.0 (`COPYING`); memchr 2.8.3 (`COPYING`); same-file 1.0.6 (`COPYING`); termcolor 1.4.1 (`COPYING`); walkdir 2.5.0 (`COPYING`); winapi-util 0.1.11 (`COPYING`).
 
@@ -2289,7 +2247,7 @@ This project is dual-licensed under the Unlicense and MIT licenses.
 You may use this code under the terms of either license.
 ```
 
-### T0014
+### T0013
 
 Used by: aho-corasick 1.1.5 (`LICENSE-MIT`); byteorder 1.5.0 (`LICENSE-MIT`); byteorder-lite 0.1.0 (`LICENSE-MIT`); globset 0.4.22 (`LICENSE-MIT`); ignore 0.4.35 (`LICENSE-MIT`); jiff 0.2.38 (`LICENSE-MIT`); jiff 1.1.1 (`LICENSE-MIT`); jiff-core 0.1.1 (`LICENSE-MIT`); jiff-core 1.1.1 (`LICENSE-MIT`); jiff-static 0.2.38 (`LICENSE-MIT`); jiff-static 1.1.1 (`LICENSE-MIT`); jiff-tzdb 0.1.9 (`LICENSE-MIT`); jiff-tzdb 1.0.0 (`LICENSE-MIT`); jiff-tzdb-platform 0.1.3 (`LICENSE-MIT`); jiff-tzdb-platform 1.0.0 (`LICENSE-MIT`); memchr 2.8.3 (`LICENSE-MIT`); termcolor 1.4.1 (`LICENSE-MIT`); walkdir 2.5.0 (`LICENSE-MIT`).
 
@@ -2317,7 +2275,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### T0015
+### T0014
 
 Used by: aho-corasick 1.1.5 (`UNLICENSE`); byteorder 1.5.0 (`UNLICENSE`); byteorder-lite 0.1.0 (`UNLICENSE`); globset 0.4.22 (`UNLICENSE`); ignore 0.4.35 (`UNLICENSE`); jiff 0.2.38 (`UNLICENSE`); jiff 1.1.1 (`UNLICENSE`); jiff-core 0.1.1 (`UNLICENSE`); jiff-core 1.1.1 (`UNLICENSE`); jiff-static 0.2.38 (`UNLICENSE`); jiff-static 1.1.1 (`UNLICENSE`); jiff-tzdb 0.1.9 (`UNLICENSE`); jiff-tzdb 1.0.0 (`UNLICENSE`); jiff-tzdb-platform 0.1.3 (`UNLICENSE`); jiff-tzdb-platform 1.0.0 (`UNLICENSE`); memchr 2.8.3 (`UNLICENSE`); same-file 1.0.6 (`UNLICENSE`); termcolor 1.4.1 (`UNLICENSE`); walkdir 2.5.0 (`UNLICENSE`); winapi-util 0.1.11 (`UNLICENSE`).
 
@@ -2348,7 +2306,7 @@ OTHER DEALINGS IN THE SOFTWARE.
 For more information, please refer to <http://unlicense.org/>
 ```
 
-### T0016
+### T0015
 
 Used by: aligned 0.4.3 (`LICENSE-MIT`); heapless 0.8.0 (`LICENSE-MIT`); heapless 0.9.4 (`LICENSE-MIT`).
 
@@ -2380,7 +2338,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0017
+### T0016
 
 Used by: aligned-vec 0.6.4 (`LICENSE`); reborrow 0.5.5 (`LICENSE`).
 
@@ -2408,7 +2366,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0018
+### T0017
 
 Used by: alloca 0.4.0 (`LICENSE`).
 
@@ -2436,9 +2394,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0019
+### T0018
 
-Used by: allocator-api2 0.2.21 (`LICENSE-APACHE`); anyhow 1.0.104 (`LICENSE-APACHE`); async-trait 0.1.92 (`LICENSE-APACHE`); basic-toml 0.1.10 (`LICENSE-APACHE`); constant_time_eq 0.6.2 (`LICENSE-APACHE`); dyn-clone 1.0.20 (`LICENSE-APACHE`); enumn 0.1.14 (`LICENSE-APACHE`); inventory 0.3.25 (`LICENSE-APACHE`); itoa 1.0.18 (`LICENSE-APACHE`); libc 0.2.189 (`LICENSE-APACHE`); litrs 1.1.0 (`LICENSE-APACHE`); mach2 0.6.0 (`LICENSE-APACHE`); num_enum 0.7.6 (`LICENSE-APACHE`); num_enum_derive 0.7.6 (`LICENSE-APACHE`); oneshot 0.2.1 (`LICENSE-APACHE`); paste 1.0.15 (`LICENSE-APACHE`); pastey 0.1.1 (`LICENSE-APACHE`); pastey 0.2.3 (`LICENSE-APACHE`); prettyplease 0.2.37 (`LICENSE-APACHE`); proc-macro2 1.0.107 (`LICENSE-APACHE`); quote 1.0.47 (`LICENSE-APACHE`); ref-cast 1.0.27 (`LICENSE-APACHE`); ref-cast-impl 1.0.27 (`LICENSE-APACHE`); rustc-hash 2.1.3 (`LICENSE-APACHE`); rustversion 1.0.23 (`LICENSE-APACHE`); ryu 1.0.23 (`LICENSE-APACHE`); ryu-js 1.0.4 (`LICENSE-APACHE`); semver 1.0.28 (`LICENSE-APACHE`); serde 1.0.230 (`LICENSE-APACHE`); serde_bytes 0.11.19 (`LICENSE-APACHE`); serde_core 1.0.230 (`LICENSE-APACHE`); serde_derive 1.0.230 (`LICENSE-APACHE`); serde_derive_internals 0.30.0 (`LICENSE-APACHE`); serde_json 1.0.157 (`LICENSE-APACHE`); serde_repr 0.1.21 (`LICENSE-APACHE`); serde_urlencoded 0.7.1 (`LICENSE-APACHE`); syn 2.0.119 (`LICENSE-APACHE`); syn 3.0.10 (`LICENSE-APACHE`); thin-vec 0.2.21 (`LICENSE-APACHE`); thiserror 1.0.69 (`LICENSE-APACHE`); thiserror 2.0.21 (`LICENSE-APACHE`); thiserror-impl 1.0.69 (`LICENSE-APACHE`); thiserror-impl 2.0.21 (`LICENSE-APACHE`); unicode-ident 1.0.27 (`LICENSE-APACHE`); vte 0.15.0 (`LICENSE-APACHE`); whoami 2.1.3 (`LICENSE_APACHE`).
+Used by: allocator-api2 0.2.21 (`LICENSE-APACHE`); anyhow 1.0.104 (`LICENSE-APACHE`); async-trait 0.1.92 (`LICENSE-APACHE`); basic-toml 0.1.10 (`LICENSE-APACHE`); constant_time_eq 0.6.2 (`LICENSE-APACHE`); dyn-clone 1.0.20 (`LICENSE-APACHE`); enumn 0.1.14 (`LICENSE-APACHE`); inventory 0.3.25 (`LICENSE-APACHE`); itoa 1.0.18 (`LICENSE-APACHE`); libc 0.2.192 (`LICENSE-APACHE`); litrs 1.1.0 (`LICENSE-APACHE`); mach2 0.6.0 (`LICENSE-APACHE`); num_enum 0.7.6 (`LICENSE-APACHE`); num_enum_derive 0.7.6 (`LICENSE-APACHE`); oneshot 0.2.1 (`LICENSE-APACHE`); paste 1.0.15 (`LICENSE-APACHE`); pastey 0.1.1 (`LICENSE-APACHE`); pastey 0.2.3 (`LICENSE-APACHE`); prettyplease 0.2.37 (`LICENSE-APACHE`); proc-macro2 1.0.107 (`LICENSE-APACHE`); quote 1.0.47 (`LICENSE-APACHE`); ref-cast 1.0.27 (`LICENSE-APACHE`); ref-cast-impl 1.0.27 (`LICENSE-APACHE`); rustc-hash 2.1.3 (`LICENSE-APACHE`); rustversion 1.0.23 (`LICENSE-APACHE`); ryu 1.0.23 (`LICENSE-APACHE`); ryu-js 1.0.4 (`LICENSE-APACHE`); semver 1.0.28 (`LICENSE-APACHE`); serde 1.0.230 (`LICENSE-APACHE`); serde_bytes 0.11.19 (`LICENSE-APACHE`); serde_core 1.0.230 (`LICENSE-APACHE`); serde_derive 1.0.230 (`LICENSE-APACHE`); serde_derive_internals 0.30.0 (`LICENSE-APACHE`); serde_json 1.0.157 (`LICENSE-APACHE`); serde_repr 0.1.21 (`LICENSE-APACHE`); serde_urlencoded 0.7.1 (`LICENSE-APACHE`); syn 2.0.119 (`LICENSE-APACHE`); syn 3.0.10 (`LICENSE-APACHE`); thin-vec 0.2.21 (`LICENSE-APACHE`); thiserror 1.0.69 (`LICENSE-APACHE`); thiserror 2.0.21 (`LICENSE-APACHE`); thiserror-impl 1.0.69 (`LICENSE-APACHE`); thiserror-impl 2.0.21 (`LICENSE-APACHE`); unicode-ident 1.0.27 (`LICENSE-APACHE`); vte 0.15.0 (`LICENSE-APACHE`); whoami 2.1.3 (`LICENSE_APACHE`).
 
 ```text
                               Apache License
@@ -2619,7 +2577,7 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
 END OF TERMS AND CONDITIONS
 ```
 
-### T0020
+### T0019
 
 Used by: android_system_properties 0.1.6 (`LICENSE-APACHE`).
 
@@ -2639,7 +2597,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### T0021
+### T0020
 
 Used by: android_system_properties 0.1.6 (`LICENSE-MIT`).
 
@@ -2666,7 +2624,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### T0022
+### T0021
 
 Used by: anstyle 1.0.14 (`LICENSE-APACHE`); bit_field 0.10.3 (`LICENSE-APACHE`); crc32fast 1.5.3 (`LICENSE-APACHE`); fallible-iterator 0.2.0 (`LICENSE-APACHE`); fallible-iterator 0.3.0 (`LICENSE-APACHE`); fallible-streaming-iterator 0.1.9 (`LICENSE-APACHE`); float-ord 0.3.2 (`LICENSE-APACHE`); foreign-types 0.3.2 (`LICENSE-APACHE`); foreign-types 0.5.0 (`LICENSE-APACHE`); foreign-types-macros 0.2.4 (`LICENSE-APACHE`); foreign-types-shared 0.1.1 (`LICENSE-APACHE`); foreign-types-shared 0.3.1 (`LICENSE-APACHE`); hex 0.4.3 (`LICENSE-APACHE`); jni-sys 0.3.1 (`LICENSE-APACHE`); jni-sys 0.4.1 (`LICENSE-APACHE`); native-tls 0.2.18 (`LICENSE-APACHE`); no_std_io2 0.9.4 (`LICENSE-APACHE`); notify-rust 4.19.1 (`LICENSE-Apache`); openssl 0.10.82 (`LICENSE-APACHE`); openssl-macros 0.1.1 (`LICENSE-APACHE`); quick-error 1.2.3 (`LICENSE-APACHE`); quick-error 2.0.1 (`LICENSE-APACHE`); resolv-conf 0.7.6 (`LICENSE-APACHE`); serde_spanned 0.6.9 (`LICENSE-APACHE`); streaming-iterator 0.1.9 (`LICENSE-APACHE`); stringprep 0.1.5 (`LICENSE-APACHE`); toml 0.8.23 (`LICENSE-APACHE`); toml_datetime 0.6.11 (`LICENSE-APACHE`); toml_edit 0.22.27 (`LICENSE-APACHE`); toml_write 0.1.2 (`LICENSE-APACHE`); unicode-general-category 1.1.0 (`LICENSE`); winapi 0.3.9 (`LICENSE-APACHE`); wio 0.2.2 (`LICENSE-APACHE`).
 
@@ -2874,7 +2832,7 @@ Used by: anstyle 1.0.14 (`LICENSE-APACHE`); bit_field 0.10.3 (`LICENSE-APACHE`);
    limitations under the License.
 ```
 
-### T0023
+### T0022
 
 Used by: anstyle 1.0.14 (`LICENSE-MIT`); clap 4.6.7 (`LICENSE-MIT`); clap_builder 4.6.7 (`LICENSE-MIT`); clap_derive 4.6.7 (`LICENSE-MIT`); clap_lex 1.1.1 (`LICENSE-MIT`); serde_spanned 0.6.9 (`LICENSE-MIT`); serde_spanned 1.1.2 (`LICENSE-MIT`); toml 0.8.23 (`LICENSE-MIT`); toml 1.1.8+spec-1.1.0 (`LICENSE-MIT`); toml_datetime 0.6.11 (`LICENSE-MIT`); toml_datetime 1.1.2+spec-1.1.0 (`LICENSE-MIT`); toml_edit 0.22.27 (`LICENSE-MIT`); toml_edit 0.25.17+spec-1.1.0 (`LICENSE-MIT`); toml_parser 1.1.5+spec-1.1.0 (`LICENSE-MIT`); toml_write 0.1.2 (`LICENSE-MIT`); toml_writer 1.1.3+spec-1.1.0 (`LICENSE-MIT`).
 
@@ -2900,7 +2858,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0024
+### T0023
 
 Used by: arbitrary 1.5.0 (`LICENSE-MIT`); unicode-script 0.5.8 (`LICENSE-MIT`).
 
@@ -2934,7 +2892,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0025
+### T0024
 
 Used by: arc-swap 1.9.3 (`LICENSE-MIT`).
 
@@ -2966,7 +2924,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0026
+### T0025
 
 Used by: arcstr 1.2.0 (`LICENSE-APACHE`).
 
@@ -3174,7 +3132,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### T0027
+### T0026
 
 Used by: arcstr 1.2.0 (`LICENSE-MIT`).
 
@@ -3206,7 +3164,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0028
+### T0027
 
 Used by: arcstr 1.2.0 (`LICENSE-ZLIB`).
 
@@ -3232,7 +3190,7 @@ the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 ```
 
-### T0029
+### T0028
 
 Used by: arg_enum_proc_macro 0.3.4 (`LICENSE`); interpolate_name 0.2.4 (`LICENSE`).
 
@@ -3260,7 +3218,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0030
+### T0029
 
 Used by: arrayref 0.3.9 (`LICENSE`).
 
@@ -3293,7 +3251,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### T0031
+### T0030
 
 Used by: arrayvec 0.7.8 (`LICENSE-MIT`).
 
@@ -3325,7 +3283,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0032
+### T0031
 
 Used by: arrow 60.1.0 (`LICENSE.txt`); arrow-arith 60.1.0 (`LICENSE.txt`); arrow-array 60.1.0 (`LICENSE.txt`); arrow-buffer 60.1.0 (`LICENSE.txt`); arrow-cast 60.1.0 (`LICENSE.txt`); arrow-cmp 60.1.0 (`LICENSE.txt`); arrow-data 60.1.0 (`LICENSE.txt`); arrow-ord 60.1.0 (`LICENSE.txt`); arrow-row 60.1.0 (`LICENSE.txt`); arrow-schema 60.1.0 (`LICENSE.txt`); arrow-select 60.1.0 (`LICENSE.txt`); arrow-string 60.1.0 (`LICENSE.txt`).
 
@@ -3540,7 +3498,7 @@ This file is derived from the chronoutil crate. The full MIT license
 text is in arrow-array/LICENSE-MIT.
 ```
 
-### T0033
+### T0032
 
 Used by: arrow 60.1.0 (`NOTICE.txt`); arrow-arith 60.1.0 (`NOTICE.txt`); arrow-array 60.1.0 (`NOTICE.txt`); arrow-buffer 60.1.0 (`NOTICE.txt`); arrow-cast 60.1.0 (`NOTICE.txt`); arrow-cmp 60.1.0 (`NOTICE.txt`); arrow-data 60.1.0 (`NOTICE.txt`); arrow-ord 60.1.0 (`NOTICE.txt`); arrow-row 60.1.0 (`NOTICE.txt`); arrow-schema 60.1.0 (`NOTICE.txt`); arrow-select 60.1.0 (`NOTICE.txt`); arrow-string 60.1.0 (`NOTICE.txt`).
 
@@ -3560,7 +3518,7 @@ This product includes software from the compact-thrift project (Apache 2.0)
  * https://github.com/jhorstmann/compact-thrift
 ```
 
-### T0034
+### T0033
 
 Used by: arrow-array 60.1.0 (`LICENSE-MIT`).
 
@@ -3588,9 +3546,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0035
+### T0034
 
-Used by: as-raw-xcb-connection 1.0.1 (`LICENSE-APACHE`); ciborium 0.2.2 (`LICENSE`); ciborium-io 0.2.2 (`LICENSE`); ciborium-ll 0.2.2 (`LICENSE`); clang-sys 1.9.1 (`LICENSE.txt`); cmov 0.5.4 (`LICENSE-APACHE`); codespan-reporting 0.13.1 (`LICENSE`); core-models 0.0.7 (no licence file in the package); ctutils 0.4.8 (`LICENSE-APACHE`); derive-where 1.7.0 (`LICENSE-APACHE`); encoding_rs 0.8.35 (`LICENSE-APACHE`); gl_generator 0.14.0 (no licence file in the package); hax-lib 0.3.7 (no licence file in the package); hax-lib-macros 0.3.7 (no licence file in the package); hax-lib-macros-types 0.3.7 (no licence file in the package); imgref 1.12.3 (`LICENSE-APACHE`); khronos_api 3.1.0 (no licence file in the package); kurbo 0.13.1 (`LICENSE-APACHE`); libcrux-intrinsics 0.0.11 (no licence file in the package); libcrux-ml-kem 0.0.13 (no licence file in the package); libcrux-platform 0.0.5 (no licence file in the package); libcrux-secrets 0.0.9 (no licence file in the package); libcrux-sha3 0.0.13 (no licence file in the package); libcrux-traits 0.0.11 (no licence file in the package); mongocrypt 0.4.0 (no licence file in the package); mongocrypt-sys 0.1.6+1.18.2 (no licence file in the package); mongodb 3.10.2 (no licence file in the package); mongodb-internal-macros 3.10.2 (no licence file in the package); ntapi 0.4.3 (`LICENSE-APACHE`); odpic-sys 0.1.1 (no licence file in the package); oracle 0.6.3 (no licence file in the package); oracle_procmacro 0.1.2 (no licence file in the package); pageant 0.2.5 (no licence file in the package); polycool 0.4.0 (`LICENSE-APACHE`); qrcode 0.15.0 (`LICENSE-APACHE.txt`); raw-window-metal 1.1.0 (`LICENSE-APACHE`); russh 0.66.1 (no licence file in the package); russh-cryptovec 0.66.0 (no licence file in the package); russh-util 0.66.0 (no licence file in the package); seccompiler 0.5.0 (`LICENSE-APACHE`); secrecy 0.10.3 (`LICENSE-APACHE`); self_cell 1.3.0 (`LICENSE-APACHE`); serdect 0.4.3 (`LICENSE-APACHE`); siphasher 1.0.4 (`LICENSE-APACHE`); spirv 0.4.0+sdk-1.4.341.0 (no licence file in the package); sse-stream 0.2.6 (`LICENSE-APACHE`); standard text of the Apache License 2.0 (`LICENSES/Apache-2.0.txt`); static_assertions 1.1.0 (`LICENSE-APACHE`); sys-locale 0.3.2 (`LICENSE-APACHE`); tinyvec 1.13.3 (`LICENSE-APACHE.md`); unarray 0.1.4 (`LICENSE-APACHE`); unicode-linebreak 0.1.5 (`LICENSE`); utf16_iter 1.1.0 (`LICENSE-APACHE`); utf8_iter 1.1.0 (`LICENSE-APACHE`); utf_types 1.0.0 (`LICENSE-APACHE`); write16 1.0.0 (`LICENSE-APACHE`); x11rb 0.13.2 (`LICENSE-APACHE`); x11rb 0.14.0 (`LICENSE-APACHE`); x11rb-protocol 0.13.2 (`LICENSE-APACHE`); x11rb-protocol 0.14.0 (`LICENSE-APACHE`); zeroize 1.9.2 (`LICENSE-APACHE`); zeroize_derive 1.5.0 (`LICENSE-APACHE`); zune-core 0.5.3 (`LICENSE-APACHE`); zune-jpeg 0.5.15 (`LICENSE-APACHE`).
+Used by: as-raw-xcb-connection 1.0.1 (`LICENSE-APACHE`); ciborium 0.2.2 (`LICENSE`); ciborium-io 0.2.2 (`LICENSE`); ciborium-ll 0.2.2 (`LICENSE`); clang-sys 1.9.1 (`LICENSE.txt`); cmov 0.5.4 (`LICENSE-APACHE`); codespan-reporting 0.13.1 (`LICENSE`); core-models 0.0.7 (no licence file in the package); ctutils 0.4.8 (`LICENSE-APACHE`); derive-where 1.7.0 (`LICENSE-APACHE`); encoding_rs 0.8.35 (`LICENSE-APACHE`); gl_generator 0.14.0 (no licence file in the package); hax-lib 0.3.7 (no licence file in the package); hax-lib-macros 0.3.7 (no licence file in the package); hax-lib-macros-types 0.3.7 (no licence file in the package); imgref 1.12.3 (`LICENSE-APACHE`); khronos_api 3.1.0 (no licence file in the package); kurbo 0.13.1 (`LICENSE-APACHE`); libcrux-intrinsics 0.0.11 (no licence file in the package); libcrux-ml-kem 0.0.13 (no licence file in the package); libcrux-platform 0.0.5 (no licence file in the package); libcrux-secrets 0.0.9 (no licence file in the package); libcrux-sha3 0.0.13 (no licence file in the package); libcrux-traits 0.0.11 (no licence file in the package); mongocrypt 0.4.0 (no licence file in the package); mongocrypt-sys 0.1.6+1.18.2 (no licence file in the package); mongodb 3.10.2 (no licence file in the package); mongodb-internal-macros 3.10.2 (no licence file in the package); ntapi 0.4.3 (`LICENSE-APACHE`); odpic-sys 0.1.1 (no licence file in the package); oracle 0.6.3 (no licence file in the package); oracle_procmacro 0.1.2 (no licence file in the package); pageant 0.2.5 (no licence file in the package); polycool 0.4.0 (`LICENSE-APACHE`); qrcode 0.15.0 (`LICENSE-APACHE.txt`); raw-window-metal 1.1.0 (`LICENSE-APACHE`); russh 0.66.2 (no licence file in the package); russh-cryptovec 0.66.2 (no licence file in the package); russh-util 0.66.0 (no licence file in the package); seccompiler 0.5.0 (`LICENSE-APACHE`); secrecy 0.10.3 (`LICENSE-APACHE`); self_cell 1.3.0 (`LICENSE-APACHE`); serdect 0.4.3 (`LICENSE-APACHE`); siphasher 1.0.4 (`LICENSE-APACHE`); spirv 0.4.0+sdk-1.4.341.0 (no licence file in the package); sse-stream 0.2.6 (`LICENSE-APACHE`); standard text of the Apache License 2.0 (`LICENSES/Apache-2.0.txt`); static_assertions 1.1.0 (`LICENSE-APACHE`); sys-locale 0.3.2 (`LICENSE-APACHE`); tinyvec 1.13.3 (`LICENSE-APACHE.md`); unarray 0.1.4 (`LICENSE-APACHE`); unicode-linebreak 0.1.5 (`LICENSE`); utf16_iter 1.1.0 (`LICENSE-APACHE`); utf8_iter 1.1.0 (`LICENSE-APACHE`); utf_types 1.0.0 (`LICENSE-APACHE`); write16 1.0.0 (`LICENSE-APACHE`); x11rb 0.13.2 (`LICENSE-APACHE`); x11rb 0.14.0 (`LICENSE-APACHE`); x11rb-protocol 0.13.2 (`LICENSE-APACHE`); x11rb-protocol 0.14.0 (`LICENSE-APACHE`); zeroize 1.9.2 (`LICENSE-APACHE`); zeroize_derive 1.5.0 (`LICENSE-APACHE`); zune-core 0.5.3 (`LICENSE-APACHE`); zune-jpeg 0.5.15 (`LICENSE-APACHE`).
 
 ```text
                                  Apache License
@@ -3796,7 +3754,7 @@ Used by: as-raw-xcb-connection 1.0.1 (`LICENSE-APACHE`); ciborium 0.2.2 (`LICENS
    limitations under the License.
 ```
 
-### T0036
+### T0035
 
 Used by: as-raw-xcb-connection 1.0.1 (`LICENSE-MIT`).
 
@@ -3828,7 +3786,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0037
+### T0036
 
 Used by: as-slice 0.2.1 (`LICENSE-MIT`); hash32 0.3.1 (`LICENSE-MIT`).
 
@@ -3860,7 +3818,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0038
+### T0037
 
 Used by: ash 0.38.0+1.3.281 (`LICENSE-APACHE`).
 
@@ -3934,7 +3892,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### T0039
+### T0038
 
 Used by: ash 0.38.0+1.3.281 (`LICENSE-MIT`).
 
@@ -3966,9 +3924,9 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0040
+### T0039
 
-Used by: ashpd 0.12.3 (`LICENSE`); ashpd 0.13.13 (`LICENSE`); ashpd 0.14.3 (`LICENSE`).
+Used by: ashpd 0.14.3 (`LICENSE`).
 
 ```text
 MIT License
@@ -3994,7 +3952,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0041
+### T0040
 
 Used by: askama 0.16.1 (`LICENSE-APACHE`); askama_derive 0.16.1 (`LICENSE-APACHE`); askama_macros 0.16.1 (`LICENSE-APACHE`); askama_parser 0.16.1 (`LICENSE-APACHE`).
 
@@ -4202,7 +4160,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### T0042
+### T0041
 
 Used by: askama 0.16.1 (`LICENSE-MIT`); askama_derive 0.16.1 (`LICENSE-MIT`); askama_macros 0.16.1 (`LICENSE-MIT`); askama_parser 0.16.1 (`LICENSE-MIT`).
 
@@ -4234,7 +4192,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0043
+### T0042
 
 Used by: asn1-rs 0.7.2 (`LICENSE-MIT`); asn1-rs-derive 0.6.0 (`LICENSE-MIT`); der-parser 10.0.0 (`LICENSE-MIT`); oid-registry 0.8.1 (`LICENSE-MIT`); rusticata-macros 4.1.0 (`LICENSE-MIT`); x509-parser 0.18.1 (`LICENSE-MIT`).
 
@@ -4266,7 +4224,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0044
+### T0043
 
 Used by: async-broadcast 0.7.2 (`LICENSE-APACHE`); connection-string 0.2.0 (`LICENSE-APACHE`); futures-concurrency 7.7.1 (`LICENSE-APACHE`).
 
@@ -4463,7 +4421,7 @@ Used by: async-broadcast 0.7.2 (`LICENSE-APACHE`); connection-string 0.2.0 (`LIC
    limitations under the License.
 ```
 
-### T0045
+### T0044
 
 Used by: async-broadcast 0.7.2 (`LICENSE-MIT`); connection-string 0.2.0 (`LICENSE-MIT`); futures-concurrency 7.7.1 (`LICENSE-MIT`).
 
@@ -4491,7 +4449,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0046
+### T0045
 
 Used by: async-native-tls 0.6.0 (`LICENSE-APACHE`).
 
@@ -4699,7 +4657,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### T0047
+### T0046
 
 Used by: asynchronous-codec 0.7.0 (`LICENSE`).
 
@@ -4728,7 +4686,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0048
+### T0047
 
 Used by: atoi 3.1.1 (`LICENSE`); scroll_derive 0.12.1 (`LICENSE`).
 
@@ -4756,7 +4714,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0049
+### T0048
 
 Used by: atomic 0.5.3 (`LICENSE-MIT`); lock_api 0.4.14 (`LICENSE-MIT`); parking_lot 0.12.5 (`LICENSE-MIT`); parking_lot_core 0.9.12 (`LICENSE-MIT`); rustc_version 0.4.1 (`LICENSE-MIT`).
 
@@ -4788,7 +4746,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0050
+### T0049
 
 Used by: atomic-waker 1.1.2 (`LICENSE-THIRD-PARTY`); futures-lite 2.7.0 (`LICENSE-THIRD-PARTY`).
 
@@ -4840,7 +4798,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0051
+### T0050
 
 Used by: atspi 0.29.0 (`LICENSE-APACHE2.txt`); atspi-common 0.13.0 (`LICENSE-APACHE2.txt`); atspi-proxies 0.13.0 (`LICENSE-APACHE2.txt`).
 
@@ -5048,7 +5006,7 @@ Apache License
    limitations under the License.
 ```
 
-### T0052
+### T0051
 
 Used by: atspi 0.29.0 (`LICENSE-MIT.txt`); atspi-common 0.13.0 (`LICENSE-MIT.txt`); atspi-proxies 0.13.0 (`LICENSE-MIT.txt`).
 
@@ -5074,7 +5032,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### T0053
+### T0052
 
 Used by: autocfg 1.5.1 (`LICENSE-MIT`).
 
@@ -5106,7 +5064,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0054
+### T0053
 
 Used by: av-scenechange 0.14.1 (`LICENSE`).
 
@@ -5134,7 +5092,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0055
+### T0054
 
 Used by: av1-grain 0.2.5 (`LICENSE`).
 
@@ -5166,7 +5124,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### T0056
+### T0055
 
 Used by: avif-serialize 0.8.9 (`LICENSE`).
 
@@ -5202,7 +5160,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### T0057
+### T0056
 
 Used by: backtrace 0.3.77 (`LICENSE-MIT`); cc 1.2.67 (`LICENSE-MIT`); cfg-if 1.0.5 (`LICENSE-MIT`); filetime 0.2.29 (`LICENSE-MIT`); find-msvc-tools 0.1.15 (`LICENSE-MIT`); futures-timer 3.0.4 (`LICENSE-MIT`); jobserver 0.1.35 (`LICENSE-MIT`); js-sys 0.3.107 (`LICENSE-MIT`); openssl-probe 0.2.2 (`LICENSE-MIT`); openssl-src 300.6.1+3.6.3 (`LICENSE-MIT`); openssl-sys 0.9.118 (`LICENSE-MIT`); pkg-config 0.3.34 (`LICENSE-MIT`); rustc-demangle 0.1.28 (`LICENSE-MIT`); scoped-tls 1.0.1 (`LICENSE-MIT`); socket2 0.6.5 (`LICENSE-MIT`); wait-timeout 0.2.1 (`LICENSE-MIT`); wasm-bindgen 0.2.130 (`LICENSE-MIT`); wasm-bindgen-futures 0.4.80 (`LICENSE-MIT`); wasm-bindgen-macro 0.2.130 (`LICENSE-MIT`); wasm-bindgen-macro-support 0.2.130 (`LICENSE-MIT`); wasm-bindgen-shared 0.2.130 (`LICENSE-MIT`); web-sys 0.3.107 (`LICENSE-MIT`).
 
@@ -5234,7 +5192,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0058
+### T0057
 
 Used by: base16ct 1.0.0 (`LICENSE-MIT`).
 
@@ -5267,7 +5225,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0059
+### T0058
 
 Used by: base64 0.22.1 (`LICENSE-MIT`).
 
@@ -5295,7 +5253,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### T0060
+### T0059
 
 Used by: base64 0.23.1 (`LICENSE-MIT`).
 
@@ -5323,7 +5281,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### T0061
+### T0060
 
 Used by: base64ct 1.8.3 (`LICENSE-MIT`).
 
@@ -5356,7 +5314,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0062
+### T0061
 
 Used by: bindgen 0.73.2 (`LICENSE`).
 
@@ -5392,7 +5350,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### T0063
+### T0062
 
 Used by: bit-set 0.11.1 (`LICENSE-APACHE`); bit-vec 0.10.2 (`LICENSE-APACHE`); bit-vec 0.9.1 (`LICENSE-APACHE`); defmt 1.2.0 (`LICENSE-APACHE`); defmt-macros 1.2.0 (`LICENSE-APACHE`); defmt-parser 1.1.0 (`LICENSE-APACHE`); downcast-rs 1.2.1 (`LICENSE-APACHE`); hashlink 0.10.0 (`LICENSE-APACHE`); hashlink 0.12.2 (`LICENSE-APACHE`); lexical-core 1.0.6 (`LICENSE-APACHE`); lexical-parse-float 1.0.6 (`LICENSE-APACHE`); lexical-parse-integer 1.0.6 (`LICENSE-APACHE`); lexical-util 1.0.7 (`LICENSE-APACHE`); lexical-write-float 1.0.6 (`LICENSE-APACHE`); lexical-write-integer 1.0.6 (`LICENSE-APACHE`); minimal-lexical 0.2.1 (`LICENSE-APACHE`); presser 0.3.1 (`LICENSE-APACHE`); qoi 0.4.1 (`LICENSE-APACHE`); shared_library 0.1.9 (`LICENSE-APACHE`).
 
@@ -5600,7 +5558,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### T0064
+### T0063
 
 Used by: bit-set 0.11.1 (`LICENSE-MIT`); bit-vec 0.10.2 (`LICENSE-MIT`); bit-vec 0.9.1 (`LICENSE-MIT`).
 
@@ -5632,7 +5590,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0065
+### T0064
 
 Used by: bit_field 0.10.3 (`LICENSE-MIT`).
 
@@ -5660,9 +5618,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0066
+### T0065
 
-Used by: bitflags 1.3.2 (`LICENSE-MIT`); bitflags 2.13.2 (`LICENSE-MIT`); glob 0.3.4 (`LICENSE-MIT`); log 0.4.35 (`LICENSE-MIT`); num 0.4.3 (`LICENSE-MIT`); num-bigint 0.4.8 (`LICENSE-MIT`); num-bigint 0.5.1 (`LICENSE-MIT`); num-bigint-dig 0.8.6 (`LICENSE-MIT`); num-bigint-dig 0.9.1 (`LICENSE-MIT`); num-complex 0.4.6 (`LICENSE-MIT`); num-derive 0.4.2 (`LICENSE-MIT`); num-integer 0.1.47 (`LICENSE-MIT`); num-iter 0.1.46 (`LICENSE-MIT`); num-rational 0.4.2 (`LICENSE-MIT`); num-traits 0.2.19 (`LICENSE-MIT`); page_size 0.6.0 (`LICENSE-MIT`); regex 1.13.2 (`LICENSE-MIT`); regex-automata 0.4.19 (`LICENSE-MIT`); regex-syntax 0.8.12 (`LICENSE-MIT`).
+Used by: bitflags 1.3.2 (`LICENSE-MIT`); bitflags 2.13.2 (`LICENSE-MIT`); glob 0.3.4 (`LICENSE-MIT`); log 0.4.35 (`LICENSE-MIT`); num 0.4.3 (`LICENSE-MIT`); num-bigint 0.4.8 (`LICENSE-MIT`); num-bigint 0.5.1 (`LICENSE-MIT`); num-bigint-dig 0.9.1 (`LICENSE-MIT`); num-complex 0.4.6 (`LICENSE-MIT`); num-derive 0.4.2 (`LICENSE-MIT`); num-integer 0.1.47 (`LICENSE-MIT`); num-iter 0.1.46 (`LICENSE-MIT`); num-rational 0.4.2 (`LICENSE-MIT`); num-traits 0.2.19 (`LICENSE-MIT`); page_size 0.6.0 (`LICENSE-MIT`); regex 1.13.2 (`LICENSE-MIT`); regex-automata 0.4.19 (`LICENSE-MIT`); regex-syntax 0.8.12 (`LICENSE-MIT`).
 
 ```text
 Copyright (c) 2014 The Rust Project Developers
@@ -5692,7 +5650,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0067
+### T0066
 
 Used by: bitstream-io 4.10.0 (`LICENSE-MIT`).
 
@@ -5724,7 +5682,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0068
+### T0067
 
 Used by: bitvec 1.1.1 (`LICENSE.txt`); wyz 0.5.1 (`LICENSE.txt`).
 
@@ -5752,7 +5710,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0069
+### T0068
 
 Used by: blake2 0.11.0 (`LICENSE-MIT`).
 
@@ -5786,7 +5744,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0070
+### T0069
 
 Used by: blake3 1.8.9 (`LICENSE_A2`).
 
@@ -5994,7 +5952,7 @@ Used by: blake3 1.8.9 (`LICENSE_A2`).
    limitations under the License.
 ```
 
-### T0071
+### T0070
 
 Used by: blake3 1.8.9 (`LICENSE_A2LLVM`).
 
@@ -6219,7 +6177,7 @@ the License, but only in their entirety and only with respect to the Combined
 Software.
 ```
 
-### T0072
+### T0071
 
 Used by: blake3 1.8.9 (`LICENSE_CC0`); constant_time_eq 0.6.2 (`LICENSE-CC0`); dunce 1.0.5 (`LICENSE`); imgref 1.12.3 (`LICENSE-CC0`); tiny-keccak 2.0.2 (`LICENSE`).
 
@@ -6347,9 +6305,9 @@ express Statement of Purpose.
     this CC0 or use of the Work.
 ```
 
-### T0073
+### T0072
 
-Used by: block-buffer 0.10.4 (`LICENSE-MIT`); block-padding 0.3.3 (`LICENSE-MIT`).
+Used by: block-buffer 0.10.4 (`LICENSE-MIT`).
 
 ```text
 Copyright (c) 2018-2019 The RustCrypto Project Developers
@@ -6379,7 +6337,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0074
+### T0073
 
 Used by: block-buffer 0.12.1 (`LICENSE-MIT`); block-padding 0.4.2 (`LICENSE-MIT`).
 
@@ -6411,7 +6369,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0075
+### T0074
 
 Used by: BoringSSL and fiat-crypto code inside ring, in ring 0.17.14 (`LICENSE-BoringSSL`); ring 0.17.14 (`LICENSE-BoringSSL`).
 
@@ -6689,7 +6647,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### T0076
+### T0075
 
 Used by: BoringSSL and fiat-crypto code inside ring, in ring 0.17.14 (`LICENSE-other-bits`); ring 0.17.14 (`LICENSE-other-bits`).
 
@@ -6709,7 +6667,7 @@ OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
 CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
-### T0077
+### T0076
 
 Used by: BoringSSL and fiat-crypto code inside ring, in ring 0.17.14 (`LICENSE`); ring 0.17.14 (`LICENSE`).
 
@@ -6725,7 +6683,7 @@ See src/polyfill/once_cell/LICENSE-APACHE and src/polyfill/once_cell/LICENSE-MIT
 for the license to code that was sourced from the once_cell project.
 ```
 
-### T0078
+### T0077
 
 Used by: BoringSSL and fiat-crypto code inside ring, in ring 0.17.14 (`third_party/fiat/LICENSE`); fiat-crypto 0.3.0 (`LICENSE-APACHE`).
 
@@ -6747,7 +6705,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### T0079
+### T0078
 
 Used by: borsh 1.9.0 (`LICENSE-APACHE`); borsh-derive 1.9.0 (`LICENSE-APACHE`).
 
@@ -6955,7 +6913,7 @@ Used by: borsh 1.9.0 (`LICENSE-APACHE`); borsh-derive 1.9.0 (`LICENSE-APACHE`).
    limitations under the License.
 ```
 
-### T0080
+### T0079
 
 Used by: bson 2.15.0 (`LICENSE`).
 
@@ -6982,7 +6940,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### T0081
+### T0080
 
 Used by: bstr 1.13.1 (`COPYING`).
 
@@ -6997,7 +6955,7 @@ This project is licensed under either of
 at your option.
 ```
 
-### T0082
+### T0081
 
 Used by: bstr 1.13.1 (`LICENSE-MIT`).
 
@@ -7025,7 +6983,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### T0083
+### T0082
 
 Used by: btoi 0.5.0 (`LICENSE-MIT`).
 
@@ -7057,7 +7015,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0084
+### T0083
 
 Used by: built 0.8.0 (`LICENSE`).
 
@@ -7085,7 +7043,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0085
+### T0084
 
 Used by: bumpalo 3.20.3 (`LICENSE-MIT`).
 
@@ -7117,7 +7075,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0086
+### T0085
 
 Used by: bytemuck 1.25.2 (`LICENSE-APACHE`); bytemuck_derive 1.12.1 (`LICENSE-APACHE`).
 
@@ -7185,7 +7143,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### T0087
+### T0086
 
 Used by: bytemuck 1.25.2 (`LICENSE-MIT`); bytemuck_derive 1.12.1 (`LICENSE-MIT`).
 
@@ -7201,7 +7159,7 @@ The above copyright notice and this permission notice (including the next paragr
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### T0088
+### T0087
 
 Used by: bytemuck 1.25.2 (`LICENSE-ZLIB`); bytemuck_derive 1.12.1 (`LICENSE-ZLIB`); tinyvec 1.13.3 (`LICENSE-ZLIB.md`).
 
@@ -7219,7 +7177,7 @@ Permission is granted to anyone to use this software for any purpose, including 
 3. This notice may not be removed or altered from any source distribution.
 ```
 
-### T0089
+### T0088
 
 Used by: bytes 1.12.2 (`LICENSE`).
 
@@ -7251,7 +7209,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0090
+### T0089
 
 Used by: calloop 0.14.5 (`LICENSE.txt`).
 
@@ -7277,7 +7235,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### T0091
+### T0090
 
 Used by: calloop-wayland-source 0.4.2 (`LICENSE.txt`).
 
@@ -7303,7 +7261,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### T0092
+### T0091
 
 Used by: cast 0.3.0 (`LICENSE-MIT`).
 
@@ -7335,9 +7293,9 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0093
+### T0092
 
-Used by: cbc 0.1.2 (`LICENSE-MIT`); cbc 0.2.1 (`LICENSE-MIT`); ctr 0.10.1 (`LICENSE-MIT`).
+Used by: cbc 0.2.1 (`LICENSE-MIT`); ctr 0.10.1 (`LICENSE-MIT`).
 
 ```text
 Copyright (c) 2018-2022 RustCrypto Developers
@@ -7368,7 +7326,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0094
+### T0093
 
 Used by: cbindgen 0.28.0 (`LICENSE`); dwrote 0.11.5 (no licence file in the package); uniffi 0.33.0 (no licence file in the package); uniffi_bindgen 0.33.0 (no licence file in the package); uniffi_core 0.33.0 (no licence file in the package); uniffi_internal_macros 0.33.0 (no licence file in the package); uniffi_macros 0.33.0 (no licence file in the package); uniffi_meta 0.33.0 (no licence file in the package); uniffi_parse_rs 0.33.0 (no licence file in the package); uniffi_pipeline 0.33.0 (no licence file in the package); uniffi_udl 0.33.0 (no licence file in the package).
 
@@ -7748,7 +7706,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   defined by the Mozilla Public License, v. 2.0.
 ```
 
-### T0095
+### T0094
 
 Used by: cexpr 0.6.0 (`LICENSE-MIT`).
 
@@ -7780,7 +7738,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0096
+### T0095
 
 Used by: cfg_aliases 0.1.1 (`LICENSE`); cfg_aliases 0.2.2 (`LICENSE`).
 
@@ -7796,7 +7754,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### T0097
+### T0096
 
 Used by: cfg_aliases 0.1.1 (`NOTICES.md`); cfg_aliases 0.2.2 (`NOTICES.md`).
 
@@ -7829,7 +7787,7 @@ The `cfg_aliases!` macro uses a lot of the code from [`tectonic_cfg_support::tar
 ---
 ```
 
-### T0098
+### T0097
 
 Used by: chrono 0.4.46 (`LICENSE.txt`).
 
@@ -8075,39 +8033,7 @@ limitations under the License.
 ~~~~
 ```
 
-### T0099
-
-Used by: cipher 0.4.4 (`LICENSE-MIT`).
-
-```text
-Copyright (c) 2016-2020 RustCrypto Developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-```
-
-### T0100
+### T0098
 
 Used by: cipher 0.5.2 (`LICENSE-MIT`).
 
@@ -8139,7 +8065,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0101
+### T0099
 
 Used by: clap 4.6.7 (`LICENSE-APACHE`); clap_builder 4.6.7 (`LICENSE-APACHE`); clap_derive 4.6.7 (`LICENSE-APACHE`); clap_lex 1.1.1 (`LICENSE-APACHE`); serde_spanned 1.1.2 (`LICENSE-APACHE`); toml 1.1.8+spec-1.1.0 (`LICENSE-APACHE`); toml_datetime 1.1.2+spec-1.1.0 (`LICENSE-APACHE`); toml_edit 0.25.17+spec-1.1.0 (`LICENSE-APACHE`); toml_parser 1.1.5+spec-1.1.0 (`LICENSE-APACHE`); toml_writer 1.1.3+spec-1.1.0 (`LICENSE-APACHE`).
 
@@ -8347,7 +8273,7 @@ Used by: clap 4.6.7 (`LICENSE-APACHE`); clap_builder 4.6.7 (`LICENSE-APACHE`); c
    limitations under the License.
 ```
 
-### T0102
+### T0100
 
 Used by: clru 0.6.3 (`LICENSE`).
 
@@ -8373,7 +8299,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0103
+### T0101
 
 Used by: cmov 0.5.4 (`LICENSE-MIT`); hybrid-array 0.4.15 (`LICENSE-MIT`).
 
@@ -8405,7 +8331,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0104
+### T0102
 
 Used by: color_quant 1.1.0 (`LICENSE`).
 
@@ -8433,7 +8359,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0105
+### T0103
 
 Used by: combine 4.6.9 (`LICENSE`).
 
@@ -8461,7 +8387,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### T0106
+### T0104
 
 Used by: comfy-table 8.0.0 (`LICENSE`).
 
@@ -8489,7 +8415,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0107
+### T0105
 
 Used by: console_error_panic_hook 0.1.7 (`LICENSE-APACHE`).
 
@@ -8697,7 +8623,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### T0108
+### T0106
 
 Used by: console_error_panic_hook 0.1.7 (`LICENSE-MIT`).
 
@@ -8729,9 +8655,9 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0109
+### T0107
 
-Used by: const-oid 0.10.2 (`LICENSE-MIT`); cpufeatures 0.3.1 (`LICENSE-MIT`); der 0.8.3 (`LICENSE-MIT`); pkcs8 0.11.0 (`LICENSE-MIT`).
+Used by: const-oid 0.10.2 (`LICENSE-MIT`); cpufeatures 0.3.2 (`LICENSE-MIT`); der 0.8.3 (`LICENSE-MIT`); pkcs8 0.11.0 (`LICENSE-MIT`).
 
 ```text
 Copyright (c) 2020-2026 The RustCrypto Project Developers
@@ -8761,7 +8687,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0110
+### T0108
 
 Used by: const-random 0.1.18 (`LICENSE-MIT`); const-random-macro 0.1.16 (`LICENSE-MIT`); hashbrown 0.14.5 (`LICENSE-MIT`); hashbrown 0.15.5 (`LICENSE-MIT`); hashbrown 0.16.1 (`LICENSE-MIT`); hashbrown 0.17.1 (`LICENSE-MIT`); intrusive-collections 0.10.3 (`LICENSE-MIT`).
 
@@ -8793,7 +8719,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0111
+### T0109
 
 Used by: constant_time_eq 0.6.2 (`LICENSE-MIT0`).
 
@@ -8814,7 +8740,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### T0112
+### T0110
 
 Used by: convert_case 0.10.0 (`LICENSE`); convert_case 0.11.0 (`LICENSE`).
 
@@ -8842,7 +8768,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0113
+### T0111
 
 Used by: core-foundation 0.10.0 (`LICENSE-MIT`); core-foundation 0.9.4 (`LICENSE-MIT`); core-foundation-sys 0.8.7 (`LICENSE-MIT`); core-graphics 0.24.0 (`LICENSE-MIT`); core-graphics-types 0.2.0 (`LICENSE-MIT`); core-text 21.0.0 (`LICENSE-MIT`); euclid 0.22.14 (`LICENSE-MIT`).
 
@@ -8874,7 +8800,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0114
+### T0112
 
 Used by: core-graphics 0.24.0 (`COPYRIGHT`); core-text 21.0.0 (`COPYRIGHT`); euclid 0.22.14 (`COPYRIGHT`).
 
@@ -8886,7 +8812,7 @@ option. All files in the project carrying such notice may not be
 copied, modified, or distributed except according to those terms.
 ```
 
-### T0115
+### T0113
 
 Used by: core_detect 1.0.0 (`LICENSE-MIT`).
 
@@ -8918,7 +8844,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0116
+### T0114
 
 Used by: core_maths 0.1.1 (`LICENSE`).
 
@@ -8946,7 +8872,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0117
+### T0115
 
 Used by: cosmic-text 0.19.0 (`LICENSE-APACHE`).
 
@@ -9154,7 +9080,7 @@ Used by: cosmic-text 0.19.0 (`LICENSE-APACHE`).
    limitations under the License.
 ```
 
-### T0118
+### T0116
 
 Used by: cosmic-text 0.19.0 (`LICENSE-MIT`).
 
@@ -9182,7 +9108,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0119
+### T0117
 
 Used by: cow-utils 0.1.3 (`LICENSE`).
 
@@ -9210,9 +9136,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0120
+### T0118
 
-Used by: cpubits 0.1.1 (`LICENSE-MIT`); ssh-cipher 0.4.0-rc.0 (`LICENSE-MIT`).
+Used by: cpubits 0.1.1 (`LICENSE-MIT`); ssh-cipher 0.4.0 (`LICENSE-MIT`).
 
 ```text
 Copyright (c) 2023-2026 The RustCrypto Project Developers
@@ -9242,7 +9168,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0121
+### T0119
 
 Used by: cpufeatures 0.2.17 (`LICENSE-MIT`).
 
@@ -9274,7 +9200,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0122
+### T0120
 
 Used by: crc32fast 1.5.3 (`LICENSE-MIT`).
 
@@ -9302,7 +9228,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0123
+### T0121
 
 Used by: criterion 0.8.2 (`LICENSE-MIT`); criterion-plot 0.8.2 (`LICENSE-MIT`).
 
@@ -9334,7 +9260,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0124
+### T0122
 
 Used by: critical-section 1.2.0 (`LICENSE-MIT`).
 
@@ -9366,7 +9292,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0125
+### T0123
 
 Used by: crossbeam-channel 0.5.17 (`LICENSE-MIT`); crossbeam-deque 0.8.8 (`LICENSE-MIT`); crossbeam-epoch 0.9.21 (`LICENSE-MIT`); crossbeam-queue 0.3.14 (`LICENSE-MIT`); crossbeam-utils 0.8.23 (`LICENSE-MIT`).
 
@@ -9400,7 +9326,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0126
+### T0124
 
 Used by: crossbeam-channel 0.5.17 (`LICENSE-THIRD-PARTY`).
 
@@ -10000,7 +9926,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### T0127
+### T0125
 
 Used by: crunchy 0.2.4 (`LICENSE`).
 
@@ -10028,9 +9954,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0128
+### T0126
 
-Used by: crypto-bigint 0.7.11 (`LICENSE-MIT`); sec1 0.8.1 (`LICENSE-MIT`); spki 0.8.1 (`LICENSE-MIT`); ssh-encoding 0.4.0-rc.2 (`LICENSE-MIT`); ssh-key 0.7.0-rc.13 (`LICENSE-MIT`).
+Used by: crypto-bigint 0.7.11 (`LICENSE-MIT`); sec1 0.8.1 (`LICENSE-MIT`); spki 0.8.1 (`LICENSE-MIT`); ssh-encoding 0.4.3 (`LICENSE-MIT`); ssh-key 0.7.1 (`LICENSE-MIT`).
 
 ```text
 Copyright (c) 2021-2026 The RustCrypto Project Developers
@@ -10060,7 +9986,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0129
+### T0127
 
 Used by: crypto-common 0.1.7 (`LICENSE-MIT`).
 
@@ -10092,7 +10018,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0130
+### T0128
 
 Used by: crypto-common 0.2.2 (`LICENSE-MIT`); kem 0.3.0 (`LICENSE-MIT`).
 
@@ -10124,7 +10050,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0131
+### T0129
 
 Used by: ctor 1.0.15 (`LICENSE-APACHE`); link-section 0.19.5 (`LICENSE-APACHE`); linktime-proc-macro 0.2.3 (`LICENSE-APACHE`).
 
@@ -10332,7 +10258,7 @@ Apache License
    limitations under the License.
 ```
 
-### T0132
+### T0130
 
 Used by: ctor 1.0.15 (`LICENSE-MIT`); link-section 0.19.5 (`LICENSE-MIT`); linktime-proc-macro 0.2.3 (`LICENSE-MIT`); tinyvec 1.13.3 (`LICENSE-MIT.md`).
 
@@ -10344,7 +10270,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### T0133
+### T0131
 
 Used by: ctutils 0.4.8 (`LICENSE-MIT`).
 
@@ -10376,7 +10302,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0134
+### T0132
 
 Used by: curve25519-dalek 5.1.0 (`LICENSE`).
 
@@ -10413,7 +10339,7 @@ NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### T0135
+### T0133
 
 Used by: darling 0.13.4 (`LICENSE`); darling 0.24.1 (`LICENSE`); darling_core 0.13.4 (`LICENSE`); darling_core 0.24.1 (`LICENSE`); darling_macro 0.13.4 (`LICENSE`); darling_macro 0.24.1 (`LICENSE`).
 
@@ -10441,7 +10367,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0136
+### T0134
 
 Used by: dashmap 6.2.1 (`LICENSE`).
 
@@ -10469,7 +10395,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0137
+### T0135
 
 Used by: data-encoding 2.11.1 (`LICENSE`).
 
@@ -10498,7 +10424,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0138
+### T0136
 
 Used by: data-url 0.3.2 (`LICENSE-MIT`); idna 1.1.0 (`LICENSE-MIT`); percent-encoding 2.3.2 (`LICENSE-MIT`); url 2.5.9 (`LICENSE-MIT`).
 
@@ -10530,7 +10456,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0139
+### T0137
 
 Used by: defmt 1.2.0 (`LICENSE-MIT`); defmt-macros 1.2.0 (`LICENSE-MIT`); defmt-parser 1.1.0 (`LICENSE-MIT`).
 
@@ -10562,7 +10488,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0140
+### T0138
 
 Used by: deranged 0.5.9 (`LICENSE-Apache`).
 
@@ -10770,7 +10696,7 @@ Used by: deranged 0.5.9 (`LICENSE-Apache`).
    limitations under the License.
 ```
 
-### T0141
+### T0139
 
 Used by: deranged 0.5.9 (`LICENSE-MIT`).
 
@@ -10796,7 +10722,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0142
+### T0140
 
 Used by: derive-where 1.7.0 (`LICENSE-MIT`).
 
@@ -10824,7 +10750,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0143
+### T0141
 
 Used by: derive_more 2.1.1 (`LICENSE`); derive_more-impl 2.1.1 (`LICENSE`).
 
@@ -10852,7 +10778,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0144
+### T0142
 
 Used by: des 0.9.0 (`LICENSE-APACHE`).
 
@@ -11060,7 +10986,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### T0145
+### T0143
 
 Used by: des 0.9.0 (`LICENSE-MIT`).
 
@@ -11093,9 +11019,9 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0146
+### T0144
 
-Used by: digest 0.10.7 (`LICENSE-MIT`); hmac 0.12.1 (`LICENSE-MIT`); hmac 0.13.0 (`LICENSE-MIT`).
+Used by: digest 0.10.7 (`LICENSE-MIT`); hmac 0.13.0 (`LICENSE-MIT`).
 
 ```text
 Copyright (c) 2017 Artyom Pavlov
@@ -11125,7 +11051,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0147
+### T0145
 
 Used by: digest 0.11.3 (`LICENSE-MIT`).
 
@@ -11158,7 +11084,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0148
+### T0146
 
 Used by: dirs 6.0.0 (`LICENSE-APACHE`); dirs-sys 0.5.0 (`LICENSE-APACHE`).
 
@@ -11339,7 +11265,7 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
    of your accepting any such warranty or additional liability.
 ```
 
-### T0149
+### T0147
 
 Used by: dirs 6.0.0 (`LICENSE-MIT`); dirs-sys 0.5.0 (`LICENSE-MIT`).
 
@@ -11365,7 +11291,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0150
+### T0148
 
 Used by: dlib 0.5.3 (`LICENSE.txt`).
 
@@ -11391,7 +11317,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### T0151
+### T0149
 
 Used by: document-features 0.2.12 (`LICENSE-APACHE`).
 
@@ -11471,7 +11397,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### T0152
+### T0150
 
 Used by: document-features 0.2.12 (`LICENSE-MIT`).
 
@@ -11497,7 +11423,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0153
+### T0151
 
 Used by: downcast-rs 1.2.1 (`LICENSE-MIT`).
 
@@ -11529,7 +11455,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0154
+### T0152
 
 Used by: DuckDB, in libduckdb-sys 1.20001.0 (`LICENSE`); libduckdb-sys 1.20001.0 (`LICENSE`).
 
@@ -11543,7 +11469,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### T0155
+### T0153
 
 Used by: dynify 0.1.2 (`LICENSE-APACHE`); dynify-macros 0.1.2 (`LICENSE-APACHE`); fdeflate 0.3.7 (`LICENSE-APACHE`); fearless_simd 1.3.0 (`LICENSE-APACHE`); filtra 0.1.1 (`LICENSE-APACHE`); filtra_core 0.1.1 (`LICENSE-APACHE`); filtra_kernels 0.1.1 (`LICENSE-APACHE`); filtra_types 0.1.1 (`LICENSE-APACHE`); gix 0.90.0 (`LICENSE-APACHE`); gix-actor 0.44.1 (`LICENSE-APACHE`); gix-attributes 0.37.1 (`LICENSE-APACHE`); gix-bitmap 0.6.2 (`LICENSE-APACHE`); gix-blame 0.20.0 (`LICENSE-APACHE`); gix-chunk 0.10.2 (`LICENSE-APACHE`); gix-command 0.12.2 (`LICENSE-APACHE`); gix-commitgraph 0.42.0 (`LICENSE-APACHE`); gix-config 0.62.2 (`LICENSE-APACHE`); gix-config-value 0.21.2 (`LICENSE-APACHE`); gix-date 0.18.1 (`LICENSE-APACHE`); gix-diff 0.70.0 (`LICENSE-APACHE`); gix-dir 0.32.0 (`LICENSE-APACHE`); gix-discover 0.57.1 (`LICENSE-APACHE`); gix-error 0.5.3 (`LICENSE-APACHE`); gix-filter 0.36.1 (`LICENSE-APACHE`); gix-fs 0.24.1 (`LICENSE-APACHE`); gix-glob 0.29.1 (`LICENSE-APACHE`); gix-hash 0.28.1 (`LICENSE-APACHE`); gix-hashtable 0.18.1 (`LICENSE-APACHE`); gix-ignore 0.24.1 (`LICENSE-APACHE`); gix-index 0.58.0 (`LICENSE-APACHE`); gix-lock 26.0.1 (`LICENSE-APACHE`); gix-macros 0.2.2 (`LICENSE-APACHE`); gix-merge 0.23.0 (`LICENSE-APACHE`); gix-note 0.3.1 (`LICENSE-APACHE`); gix-object 0.66.1 (`LICENSE-APACHE`); gix-odb 0.87.0 (`LICENSE-APACHE`); gix-pack 0.77.0 (`LICENSE-APACHE`); gix-packetline 0.24.1 (`LICENSE-APACHE`); gix-parallel 0.50.1 (`LICENSE-APACHE`); gix-path 0.14.2 (`LICENSE-APACHE`); gix-pathspec 0.22.1 (`LICENSE-APACHE`); gix-protocol 0.68.0 (`LICENSE-APACHE`); gix-quote 0.10.2 (`LICENSE-APACHE`); gix-ref 0.69.1 (`LICENSE-APACHE`); gix-refspec 0.47.1 (`LICENSE-APACHE`); gix-revision 0.52.0 (`LICENSE-APACHE`); gix-revwalk 0.38.0 (`LICENSE-APACHE`); gix-sec 0.16.1 (`LICENSE-APACHE`); gix-shallow 0.15.1 (`LICENSE-APACHE`); gix-status 0.37.0 (`LICENSE-APACHE`); gix-submodule 0.36.1 (`LICENSE-APACHE`); gix-tempfile 26.0.1 (`LICENSE-APACHE`); gix-trace 0.3.2 (`LICENSE-APACHE`); gix-transport 0.62.0 (`LICENSE-APACHE`); gix-traverse 0.64.0 (`LICENSE-APACHE`); gix-url 0.40.1 (`LICENSE-APACHE`); gix-utils 0.5.3 (`LICENSE-APACHE`); gix-validate 0.13.2 (`LICENSE-APACHE`); gix-worktree 0.59.0 (`LICENSE-APACHE`); gix-worktree-stream 0.39.0 (`LICENSE-APACHE`); gix-zlib 0.4.1 (`LICENSE-APACHE`); half 2.7.1 (`LICENSE-APACHE`); image 0.25.10 (`LICENSE-APACHE`); image-webp 0.2.4 (`LICENSE-APACHE`); linebender_resource_handle 0.1.1 (`LICENSE-APACHE`); miniz_oxide 0.8.9 (`LICENSE-APACHE.md`); miniz_oxide 0.9.1 (`LICENSE-APACHE.md`); naga 31.0.1 (`LICENSE.APACHE`); naga-types 31.0.1 (`LICENSE.APACHE`); num-conv 0.2.2 (`LICENSE-Apache`); pin-project 1.1.13 (`LICENSE-APACHE`); pin-project-internal 1.1.13 (`LICENSE-APACHE`); pin-project-lite 0.2.17 (`LICENSE-APACHE`); portable-atomic 1.15.0 (`LICENSE-APACHE`); portable-atomic-util 0.2.8 (`LICENSE-APACHE`); range-alloc 0.1.5 (`LICENSE.APACHE`); raw-window-handle 0.6.2 (`LICENSE-APACHE.md`); resvg 0.49.0 (`LICENSE-APACHE`); resvg 0.51.0 (`LICENSE-APACHE`); simdutf8 0.1.5 (`LICENSE-Apache`); tauri-winrt-notification 0.8.1 (`LICENSE_APACHE-2.0`); time 0.3.55 (`LICENSE-Apache`); time-core 0.1.9 (`LICENSE-Apache`); time-macros 0.2.32 (`LICENSE-Apache`); usvg 0.49.0 (`LICENSE-APACHE`); usvg 0.51.0 (`LICENSE-APACHE`); wgpu 31.0.1 (`LICENSE.APACHE`); wgpu-core 31.0.1 (`LICENSE.APACHE`); wgpu-core-deps-apple 31.0.1 (`LICENSE.APACHE`); wgpu-core-deps-emscripten 31.0.1 (`LICENSE.APACHE`); wgpu-core-deps-linux-android-bsd 31.0.1 (`LICENSE.APACHE`); wgpu-core-deps-wasm 31.0.1 (`LICENSE.APACHE`); wgpu-core-deps-windows 31.0.1 (`LICENSE.APACHE`); wgpu-hal 31.0.1 (`LICENSE.APACHE`); wgpu-naga-bridge 31.0.1 (`LICENSE.APACHE`); wgpu-sync 31.0.1 (`LICENSE.APACHE`); wgpu-types 31.0.1 (`LICENSE.APACHE`); widestring 1.2.1 (`LICENSE-APACHE`).
 
@@ -11726,7 +11652,7 @@ Used by: dynify 0.1.2 (`LICENSE-APACHE`); dynify-macros 0.1.2 (`LICENSE-APACHE`)
    END OF TERMS AND CONDITIONS
 ```
 
-### T0156
+### T0154
 
 Used by: dynify 0.1.2 (`LICENSE-MIT`); dynify-macros 0.1.2 (`LICENSE-MIT`); gix 0.90.0 (`LICENSE-MIT`); gix-actor 0.44.1 (`LICENSE-MIT`); gix-attributes 0.37.1 (`LICENSE-MIT`); gix-bitmap 0.6.2 (`LICENSE-MIT`); gix-blame 0.20.0 (`LICENSE-MIT`); gix-chunk 0.10.2 (`LICENSE-MIT`); gix-command 0.12.2 (`LICENSE-MIT`); gix-commitgraph 0.42.0 (`LICENSE-MIT`); gix-config 0.62.2 (`LICENSE-MIT`); gix-config-value 0.21.2 (`LICENSE-MIT`); gix-date 0.18.1 (`LICENSE-MIT`); gix-diff 0.70.0 (`LICENSE-MIT`); gix-dir 0.32.0 (`LICENSE-MIT`); gix-discover 0.57.1 (`LICENSE-MIT`); gix-error 0.5.3 (`LICENSE-MIT`); gix-filter 0.36.1 (`LICENSE-MIT`); gix-fs 0.24.1 (`LICENSE-MIT`); gix-glob 0.29.1 (`LICENSE-MIT`); gix-hash 0.28.1 (`LICENSE-MIT`); gix-hashtable 0.18.1 (`LICENSE-MIT`); gix-ignore 0.24.1 (`LICENSE-MIT`); gix-index 0.58.0 (`LICENSE-MIT`); gix-lock 26.0.1 (`LICENSE-MIT`); gix-macros 0.2.2 (`LICENSE-MIT`); gix-merge 0.23.0 (`LICENSE-MIT`); gix-note 0.3.1 (`LICENSE-MIT`); gix-object 0.66.1 (`LICENSE-MIT`); gix-odb 0.87.0 (`LICENSE-MIT`); gix-pack 0.77.0 (`LICENSE-MIT`); gix-packetline 0.24.1 (`LICENSE-MIT`); gix-parallel 0.50.1 (`LICENSE-MIT`); gix-path 0.14.2 (`LICENSE-MIT`); gix-pathspec 0.22.1 (`LICENSE-MIT`); gix-protocol 0.68.0 (`LICENSE-MIT`); gix-quote 0.10.2 (`LICENSE-MIT`); gix-ref 0.69.1 (`LICENSE-MIT`); gix-refspec 0.47.1 (`LICENSE-MIT`); gix-revision 0.52.0 (`LICENSE-MIT`); gix-revwalk 0.38.0 (`LICENSE-MIT`); gix-sec 0.16.1 (`LICENSE-MIT`); gix-shallow 0.15.1 (`LICENSE-MIT`); gix-status 0.37.0 (`LICENSE-MIT`); gix-submodule 0.36.1 (`LICENSE-MIT`); gix-tempfile 26.0.1 (`LICENSE-MIT`); gix-trace 0.3.2 (`LICENSE-MIT`); gix-transport 0.62.0 (`LICENSE-MIT`); gix-traverse 0.64.0 (`LICENSE-MIT`); gix-url 0.40.1 (`LICENSE-MIT`); gix-utils 0.5.3 (`LICENSE-MIT`); gix-validate 0.13.2 (`LICENSE-MIT`); gix-worktree 0.59.0 (`LICENSE-MIT`); gix-worktree-stream 0.39.0 (`LICENSE-MIT`); gix-zlib 0.4.1 (`LICENSE-MIT`); raw-window-metal 1.1.0 (`LICENSE-MIT`); siphasher 1.0.4 (`LICENSE-MIT`).
 
@@ -11750,7 +11676,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0157
+### T0155
 
 Used by: ecdsa 0.17.1 (`LICENSE-APACHE`); ed25519 3.0.0 (`LICENSE-APACHE`); rfc6979 0.6.0 (`LICENSE-APACHE`).
 
@@ -11958,7 +11884,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### T0158
+### T0156
 
 Used by: ecdsa 0.17.1 (`LICENSE-MIT`); ed25519 3.0.0 (`LICENSE-MIT`); rfc6979 0.6.0 (`LICENSE-MIT`); signature 3.0.0 (`LICENSE-MIT`).
 
@@ -11990,7 +11916,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0159
+### T0157
 
 Used by: ed25519-dalek 3.0.0 (`LICENSE`).
 
@@ -12025,7 +11951,7 @@ NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### T0160
+### T0158
 
 Used by: either 1.19.0 (`LICENSE-MIT`); itertools 0.13.0 (`LICENSE-MIT`); itertools 0.14.0 (`LICENSE-MIT`); itertools 0.15.0 (`LICENSE-MIT`); serde_with 3.24.0 (`LICENSE-MIT`); serde_with_macros 3.24.0 (`LICENSE-MIT`).
 
@@ -12057,7 +11983,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0161
+### T0159
 
 Used by: elliptic-curve 0.14.3 (`LICENSE-MIT`); p256 0.14.0 (`LICENSE-MIT`); p521 0.14.1 (`LICENSE-MIT`).
 
@@ -12089,7 +12015,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0162
+### T0160
 
 Used by: embed-resource 3.0.12 (`LICENSE`).
 
@@ -12117,7 +12043,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0163
+### T0161
 
 Used by: encoding_rs 0.8.35 (`COPYRIGHT`).
 
@@ -12141,7 +12067,7 @@ Test code within encoding_rs is dedicated to the Public Domain when so
 designated (see the individual files for PD/CC0-dedicated sections).
 ```
 
-### T0164
+### T0162
 
 Used by: encoding_rs 0.8.35 (`LICENSE-MIT`); utf16_iter 1.1.0 (`LICENSE-MIT`); utf8_iter 1.1.0 (`LICENSE-MIT`); utf_types 1.0.0 (`LICENSE-MIT`); write16 1.0.0 (`LICENSE-MIT`).
 
@@ -12173,7 +12099,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0165
+### T0163
 
 Used by: encoding_rs 0.8.35 (`LICENSE-WHATWG`).
 
@@ -12206,7 +12132,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### T0166
+### T0164
 
 Used by: enum_dispatch 0.3.13 (`LICENSE`).
 
@@ -12234,7 +12160,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0167
+### T0165
 
 Used by: enumflags2 0.7.12 (`LICENSE-APACHE`).
 
@@ -12309,7 +12235,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### T0168
+### T0166
 
 Used by: enumflags2 0.7.12 (`LICENSE-MIT`).
 
@@ -12341,7 +12267,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0169
+### T0167
 
 Used by: enumflags2_derive 0.7.12 (`LICENSE-APACHE`).
 
@@ -12416,7 +12342,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### T0170
+### T0168
 
 Used by: enumflags2_derive 0.7.12 (`LICENSE-MIT`).
 
@@ -12448,7 +12374,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0171
+### T0169
 
 Used by: equator 0.4.2 (`LICENSE`); equator-macro 0.4.2 (`LICENSE`).
 
@@ -12476,7 +12402,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0172
+### T0170
 
 Used by: equivalent 1.0.3 (`LICENSE-MIT`).
 
@@ -12508,7 +12434,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0173
+### T0171
 
 Used by: errno 0.3.14 (`LICENSE-MIT`).
 
@@ -12540,7 +12466,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0174
+### T0172
 
 Used by: etagere 0.2.15 (`LICENSE-APACHE`).
 
@@ -12560,7 +12486,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### T0175
+### T0173
 
 Used by: etagere 0.2.15 (`LICENSE-MIT`).
 
@@ -12587,7 +12513,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### T0176
+### T0174
 
 Used by: exr 1.74.2 (`LICENSE.md`).
 
@@ -12627,7 +12553,7 @@ Redistribution and use in source and binary forms, with or without modification,
 THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### T0177
+### T0175
 
 Used by: fallible-iterator 0.2.0 (`LICENSE-MIT`); fallible-iterator 0.3.0 (`LICENSE-MIT`).
 
@@ -12653,7 +12579,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0178
+### T0176
 
 Used by: fallible-streaming-iterator 0.1.9 (`LICENSE-MIT`).
 
@@ -12679,7 +12605,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0179
+### T0177
 
 Used by: fast-float2 0.2.4 (`LICENSE-APACHE`).
 
@@ -12887,7 +12813,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### T0180
+### T0178
 
 Used by: faster-hex 0.10.1 (`LICENSE`).
 
@@ -12915,7 +12841,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0181
+### T0179
 
 Used by: fax 0.2.7 (`LICENSE`).
 
@@ -12929,7 +12855,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### T0182
+### T0180
 
 Used by: fdeflate 0.3.7 (`LICENSE-MIT`); image 0.25.10 (`LICENSE-MIT`); image-webp 0.2.4 (`LICENSE-MIT`).
 
@@ -12961,7 +12887,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0183
+### T0181
 
 Used by: fearless_simd 1.3.0 (`LICENSE-MIT`); kurbo 0.13.1 (`LICENSE-MIT`); polycool 0.4.0 (`LICENSE-MIT`).
 
@@ -12993,7 +12919,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0184
+### T0182
 
 Used by: ff 0.14.0 (`LICENSE-MIT`).
 
@@ -13021,7 +12947,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### T0185
+### T0183
 
 Used by: fiat-crypto 0.3.0 (`COPYRIGHT`).
 
@@ -13035,7 +12961,7 @@ the BSD 1-Clause License <LICENSE-BSD-1> or
 <https://spdx.org/licenses/BSD-1-Clause.html>, at your option.
 ```
 
-### T0186
+### T0184
 
 Used by: fiat-crypto 0.3.0 (`LICENSE-BSD-1`).
 
@@ -13065,7 +12991,7 @@ NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### T0187
+### T0185
 
 Used by: fiat-crypto 0.3.0 (`LICENSE-MIT`).
 
@@ -13093,7 +13019,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0188
+### T0186
 
 Used by: filedescriptor 0.8.3 (`LICENSE.md`); portable-pty 0.9.0 (`LICENSE.md`).
 
@@ -13121,7 +13047,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0189
+### T0187
 
 Used by: filtra 0.1.1 (`LICENSE-MIT`); filtra_core 0.1.1 (`LICENSE-MIT`); filtra_kernels 0.1.1 (`LICENSE-MIT`); filtra_types 0.1.1 (`LICENSE-MIT`).
 
@@ -13153,7 +13079,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0190
+### T0188
 
 Used by: fixedbitset 0.5.9 (`LICENSE-MIT`).
 
@@ -13185,7 +13111,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0191
+### T0189
 
 Used by: flate2 1.1.11 (`LICENSE-MIT`).
 
@@ -13217,7 +13143,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0192
+### T0190
 
 Used by: float-cmp 0.9.0 (`LICENSE`).
 
@@ -13243,7 +13169,7 @@ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
 IN THE SOFTWARE.
 ```
 
-### T0193
+### T0191
 
 Used by: float-ord 0.3.2 (`LICENSE-MIT`).
 
@@ -13269,7 +13195,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0194
+### T0192
 
 Used by: fluent-bundle 0.16.0 (`LICENSE-APACHE`); fluent-syntax 0.12.0 (`LICENSE-APACHE`); intl-memoizer 0.5.3 (`LICENSE-APACHE`).
 
@@ -13477,7 +13403,7 @@ Used by: fluent-bundle 0.16.0 (`LICENSE-APACHE`); fluent-syntax 0.12.0 (`LICENSE
    limitations under the License.
 ```
 
-### T0195
+### T0193
 
 Used by: fluent-bundle 0.16.0 (`LICENSE-MIT`); fluent-syntax 0.12.0 (`LICENSE-MIT`); intl-memoizer 0.5.3 (`LICENSE-MIT`).
 
@@ -13503,7 +13429,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0196
+### T0194
 
 Used by: flume 0.12.0 (`LICENSE-APACHE`).
 
@@ -13711,7 +13637,7 @@ Used by: flume 0.12.0 (`LICENSE-APACHE`).
    limitations under the License.
 ```
 
-### T0197
+### T0195
 
 Used by: fnv 1.0.7 (`LICENSE-MIT`).
 
@@ -13743,7 +13669,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0198
+### T0196
 
 Used by: foldhash 0.1.5 (`LICENSE`); foldhash 0.2.0 (`LICENSE`).
 
@@ -13769,7 +13695,7 @@ the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 ```
 
-### T0199
+### T0197
 
 Used by: font-types 0.11.3 (`LICENSE-APACHE`); read-fonts 0.37.0 (`LICENSE-APACHE`); skrifa 0.40.0 (`LICENSE-APACHE`).
 
@@ -13843,7 +13769,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### T0200
+### T0198
 
 Used by: font-types 0.11.3 (`LICENSE-MIT`); read-fonts 0.37.0 (`LICENSE-MIT`); skrifa 0.40.0 (`LICENSE-MIT`).
 
@@ -13875,7 +13801,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0201
+### T0199
 
 Used by: font-types 0.12.7 (`LICENSE-APACHE`); read-fonts 0.41.0 (`LICENSE-APACHE`); read-fonts 0.47.0 (`LICENSE-APACHE`); skrifa 0.44.0 (`LICENSE-APACHE`); skrifa 0.50.0 (`LICENSE-APACHE`).
 
@@ -13949,7 +13875,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### T0202
+### T0200
 
 Used by: font-types 0.12.7 (`LICENSE-MIT`); read-fonts 0.41.0 (`LICENSE-MIT`); read-fonts 0.47.0 (`LICENSE-MIT`); skrifa 0.44.0 (`LICENSE-MIT`); skrifa 0.50.0 (`LICENSE-MIT`).
 
@@ -13981,7 +13907,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0203
+### T0201
 
 Used by: fontconfig-parser 0.5.8 (`LICENSE`).
 
@@ -14009,7 +13935,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0204
+### T0202
 
 Used by: fontdb 0.23.0 (`LICENSE`); fontdb 0.24.0 (`LICENSE`).
 
@@ -14037,7 +13963,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0205
+### T0203
 
 Used by: foreign-types 0.3.2 (`LICENSE-MIT`); foreign-types 0.5.0 (`LICENSE-MIT`); foreign-types-macros 0.2.4 (`LICENSE-MIT`); foreign-types-shared 0.1.1 (`LICENSE-MIT`); foreign-types-shared 0.3.1 (`LICENSE-MIT`).
 
@@ -14063,7 +13989,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0206
+### T0204
 
 Used by: form_urlencoded 1.2.3 (`LICENSE-MIT`).
 
@@ -14095,7 +14021,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0207
+### T0205
 
 Used by: FreeType, in freetype-sys 0.20.1 (`freetype2/docs/FTL.TXT`).
 
@@ -14271,7 +14197,7 @@ Legal Terms
 --- end of FTL.TXT ---
 ```
 
-### T0208
+### T0206
 
 Used by: FreeType, in freetype-sys 0.20.1 (`freetype2/LICENSE.TXT`).
 
@@ -14324,7 +14250,7 @@ builds) is in the public domain.
 --- end of LICENSE.TXT ---
 ```
 
-### T0209
+### T0207
 
 Used by: freetype-sys 0.20.1 (`LICENSE`).
 
@@ -14352,7 +14278,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0210
+### T0208
 
 Used by: funty 2.0.0 (`LICENSE.txt`).
 
@@ -14380,7 +14306,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0211
+### T0209
 
 Used by: futures 0.3.34 (`LICENSE-APACHE`); futures-channel 0.3.34 (`LICENSE-APACHE`); futures-core 0.3.34 (`LICENSE-APACHE`); futures-executor 0.3.34 (`LICENSE-APACHE`); futures-io 0.3.34 (`LICENSE-APACHE`); futures-macro 0.3.34 (`LICENSE-APACHE`); futures-sink 0.3.34 (`LICENSE-APACHE`); futures-task 0.3.34 (`LICENSE-APACHE`); futures-util 0.3.34 (`LICENSE-APACHE`).
 
@@ -14589,7 +14515,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### T0212
+### T0210
 
 Used by: futures 0.3.34 (`LICENSE-MIT`); futures-channel 0.3.34 (`LICENSE-MIT`); futures-core 0.3.34 (`LICENSE-MIT`); futures-executor 0.3.34 (`LICENSE-MIT`); futures-io 0.3.34 (`LICENSE-MIT`); futures-macro 0.3.34 (`LICENSE-MIT`); futures-sink 0.3.34 (`LICENSE-MIT`); futures-task 0.3.34 (`LICENSE-MIT`); futures-util 0.3.34 (`LICENSE-MIT`).
 
@@ -14622,7 +14548,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0213
+### T0211
 
 Used by: generic-array 0.14.7 (`LICENSE`).
 
@@ -14650,9 +14576,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0214
+### T0212
 
-Used by: getrandom 0.2.17 (`LICENSE-APACHE`); getrandom 0.3.4 (`LICENSE-APACHE`); getrandom 0.4.3 (`LICENSE-APACHE`); rand_chacha 0.3.1 (`LICENSE-APACHE`).
+Used by: getrandom 0.2.17 (`LICENSE-APACHE`); getrandom 0.3.4 (`LICENSE-APACHE`); getrandom 0.4.4 (`LICENSE-APACHE`); rand_chacha 0.3.1 (`LICENSE-APACHE`).
 
 ```text
                               Apache License
@@ -14858,7 +14784,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### T0215
+### T0213
 
 Used by: getrandom 0.2.17 (`LICENSE-MIT`).
 
@@ -14891,7 +14817,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0216
+### T0214
 
 Used by: getrandom 0.3.4 (`LICENSE-MIT`).
 
@@ -14924,9 +14850,9 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0217
+### T0215
 
-Used by: getrandom 0.4.3 (`LICENSE-MIT`).
+Used by: getrandom 0.4.4 (`LICENSE-MIT`).
 
 ```text
 Copyright (c) 2018-2026 The rust-random Project Developers
@@ -14957,7 +14883,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0218
+### T0216
 
 Used by: gif 0.14.2 (`LICENSE-MIT`).
 
@@ -14985,7 +14911,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0219
+### T0217
 
 Used by: gimli 0.34.0 (`LICENSE-MIT`); heck 0.4.1 (`LICENSE-MIT`); heck 0.5.0 (`LICENSE-MIT`); unicode-bidi 0.3.18 (`LICENSE-MIT`); unicode-normalization 0.1.26 (`LICENSE-MIT`); unicode-properties 0.1.3 (`LICENSE-MIT`); unicode-segmentation 1.13.3 (`LICENSE-MIT`); unicode-width 0.2.3 (`LICENSE-MIT`).
 
@@ -15017,7 +14943,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0220
+### T0218
 
 Used by: gix-trace 0.3.2 (`LICENSE-MIT-tracing-forest`).
 
@@ -15047,7 +14973,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### T0221
+### T0219
 
 Used by: glow 0.18.0 (`LICENSE-ZLIB`).
 
@@ -15069,7 +14995,7 @@ freely, subject to the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 ```
 
-### T0222
+### T0220
 
 Used by: glutin_wgl_sys 0.6.1 (`LICENSE`).
 
@@ -15277,7 +15203,7 @@ Apache License
    limitations under the License.
 ```
 
-### T0223
+### T0221
 
 Used by: goblin 0.8.2 (`LICENSE`).
 
@@ -15305,7 +15231,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0224
+### T0222
 
 Used by: gpu-allocator 0.28.0 (`LICENSE-APACHE`).
 
@@ -15513,7 +15439,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### T0225
+### T0223
 
 Used by: gpu-allocator 0.28.0 (`LICENSE-MIT`).
 
@@ -15527,7 +15453,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### T0226
+### T0224
 
 Used by: gpui 0.3.0 (`LICENSE-APACHE`); gpui-macros 0.3.0 (`LICENSE-APACHE`); gpui_bench_metrics 0.3.0 (`LICENSE-APACHE`); gpui_derive_refineable 0.3.0 (`LICENSE-APACHE`); gpui_http_client 0.3.0 (`LICENSE-APACHE`); gpui_platform 0.3.0 (`LICENSE-APACHE`); gpui_platform_apple 0.3.0 (`LICENSE-APACHE`); gpui_platform_ios 0.3.0 (`LICENSE-APACHE`); gpui_platform_linux 0.3.0 (`LICENSE-APACHE`); gpui_platform_macos 0.3.0 (`LICENSE-APACHE`); gpui_platform_web 0.3.0 (`LICENSE-APACHE`); gpui_platform_windows 0.3.0 (`LICENSE-APACHE`); gpui_refineable 0.3.0 (`LICENSE-APACHE`); gpui_renderer_d3d11 0.3.0 (`LICENSE-APACHE`); gpui_renderer_wgpu 0.3.0 (`LICENSE-APACHE`); gpui_scheduler 0.3.0 (`LICENSE-APACHE`); gpui_shared_string 0.3.0 (`LICENSE-APACHE`); gpui_sum_tree 0.3.0 (`LICENSE-APACHE`); gpui_util 0.3.0 (`LICENSE-APACHE`).
 
@@ -15756,7 +15682,7 @@ Apache License
    END OF TERMS AND CONDITIONS
 ```
 
-### T0227
+### T0225
 
 Used by: group 0.14.0 (`COPYRIGHT`).
 
@@ -15777,7 +15703,7 @@ license, shall be dual licensed as above, without any additional terms or
 conditions.
 ```
 
-### T0228
+### T0226
 
 Used by: half 2.7.1 (`LICENSE-MIT`); ident_case 1.0.1 (`LICENSE`); linebender_resource_handle 0.1.1 (`LICENSE-MIT`); simdutf8 0.1.5 (`LICENSE-MIT`); str_indices 0.4.4 (`LICENSE-MIT`); whoami 2.1.3 (`LICENSE_MIT`); widestring 1.2.1 (`LICENSE-MIT`).
 
@@ -15803,7 +15729,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0229
+### T0227
 
 Used by: harfrust 0.12.0 (`LICENSE`); harfrust 0.16.2 (`LICENSE`).
 
@@ -15832,7 +15758,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0230
+### T0228
 
 Used by: harfrust 0.16.2 (`LICENSE-UNICODE`).
 
@@ -15878,7 +15804,7 @@ dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 ```
 
-### T0231
+### T0229
 
 Used by: hashlink 0.10.0 (`LICENSE-MIT`); hashlink 0.12.2 (`LICENSE-MIT`).
 
@@ -15911,7 +15837,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0232
+### T0230
 
 Used by: hax-lib 0.4.2 (`LICENSE`); hax-lib-macros 0.4.2 (`LICENSE`); hax-lib-macros-types 0.4.2 (`LICENSE`).
 
@@ -16108,7 +16034,7 @@ Used by: hax-lib 0.4.2 (`LICENSE`); hax-lib-macros 0.4.2 (`LICENSE`); hax-lib-ma
    limitations under the License.
 ```
 
-### T0233
+### T0231
 
 Used by: hex 0.4.3 (`LICENSE-MIT`).
 
@@ -16135,7 +16061,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0234
+### T0232
 
 Used by: hex-literal 1.1.0 (`LICENSE-MIT`).
 
@@ -16168,7 +16094,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0235
+### T0233
 
 Used by: hickory-net 0.26.3 (`LICENSE-APACHE`); hickory-proto 0.26.3 (`LICENSE-APACHE`); hickory-resolver 0.26.3 (`LICENSE-APACHE`).
 
@@ -16376,7 +16302,7 @@ Used by: hickory-net 0.26.3 (`LICENSE-APACHE`); hickory-proto 0.26.3 (`LICENSE-A
    limitations under the License.
 ```
 
-### T0236
+### T0234
 
 Used by: hickory-net 0.26.3 (`LICENSE-MIT`); hickory-proto 0.26.3 (`LICENSE-MIT`); hickory-resolver 0.26.3 (`LICENSE-MIT`).
 
@@ -16403,9 +16329,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0237
+### T0235
 
-Used by: hkdf 0.12.4 (`LICENSE-MIT`); hkdf 0.13.0 (`LICENSE-MIT`).
+Used by: hkdf 0.13.0 (`LICENSE-MIT`).
 
 ```text
 Copyright (c) 2015-2018 Vlad Filippov
@@ -16436,7 +16362,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0238
+### T0236
 
 Used by: http 1.5.0 (`LICENSE-APACHE`).
 
@@ -16644,7 +16570,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### T0239
+### T0237
 
 Used by: http 1.5.0 (`LICENSE-MIT`).
 
@@ -16676,7 +16602,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0240
+### T0238
 
 Used by: http-body 1.1.0 (`LICENSE`); http-body-util 0.1.5 (`LICENSE`).
 
@@ -16708,7 +16634,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0241
+### T0239
 
 Used by: httparse 1.10.1 (`LICENSE-MIT`); num_cpus 1.17.0 (`LICENSE-MIT`).
 
@@ -16734,7 +16660,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### T0242
+### T0240
 
 Used by: httpdate 1.0.3 (`LICENSE-APACHE`).
 
@@ -16942,7 +16868,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### T0243
+### T0241
 
 Used by: httpdate 1.0.3 (`LICENSE-MIT`).
 
@@ -16968,7 +16894,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### T0244
+### T0242
 
 Used by: hyper 1.13.1 (`LICENSE`).
 
@@ -16994,7 +16920,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### T0245
+### T0243
 
 Used by: hyper-util 0.1.22 (`LICENSE`).
 
@@ -17020,7 +16946,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### T0246
+### T0244
 
 Used by: iana-time-zone 0.1.65 (`LICENSE-APACHE`); iana-time-zone-haiku 0.1.2 (`LICENSE-APACHE`).
 
@@ -17228,7 +17154,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### T0247
+### T0245
 
 Used by: iana-time-zone 0.1.65 (`LICENSE-MIT`); iana-time-zone-haiku 0.1.2 (`LICENSE-MIT`).
 
@@ -17260,7 +17186,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0248
+### T0246
 
 Used by: icu_collections 2.3.0 (`LICENSE`); icu_locale_core 2.4.0 (`LICENSE`); icu_locale_fallback 2.3.0 (`LICENSE`); icu_locale_fallback_data 2.3.0 (`LICENSE`); icu_normalizer 2.3.0 (`LICENSE`); icu_normalizer_data 2.3.0 (`LICENSE`); icu_properties 2.3.0 (`LICENSE`); icu_properties_data 2.3.0 (`LICENSE`); icu_provider 2.4.0 (`LICENSE`); icu_segmenter 2.3.0 (`LICENSE`); icu_segmenter_data 2.3.0 (`LICENSE`); litemap 0.8.3 (`LICENSE`); potential_utf 0.1.6 (`LICENSE`); tinystr 0.8.5 (`LICENSE`); writeable 0.6.4 (`LICENSE`); yoke 0.8.4 (`LICENSE`); yoke-derive 0.8.4 (`LICENSE`); zerofrom 0.1.8 (`LICENSE`); zerofrom-derive 0.1.8 (`LICENSE`); zerotrie 0.2.5 (`LICENSE`); zerovec 0.11.9 (`LICENSE`); zerovec-derive 0.11.7 (`LICENSE`).
 
@@ -17313,7 +17239,7 @@ Portions of ICU4X may have been adapted from ICU4C and/or ICU4J.
 ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation and others.
 ```
 
-### T0249
+### T0247
 
 Used by: idna_adapter 1.2.1 (`LICENSE-MIT`).
 
@@ -17345,7 +17271,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0250
+### T0248
 
 Used by: imagesize 0.15.0 (`LICENSE`).
 
@@ -17373,7 +17299,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0251
+### T0249
 
 Used by: indexmap 2.14.2 (`LICENSE-MIT`).
 
@@ -17405,40 +17331,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0252
-
-Used by: inout 0.1.4 (`LICENSE-MIT`).
-
-```text
-Copyright (c) 2022 The RustCrypto Project Developers
-Copyright (c) 2022 Artyom Pavlov
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-```
-
-### T0253
+### T0250
 
 Used by: inout 0.2.6 (`LICENSE-MIT`).
 
@@ -17471,7 +17364,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0254
+### T0251
 
 Used by: ipconfig 0.3.4 (`LICENSE-MIT`).
 
@@ -17503,7 +17396,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0255
+### T0252
 
 Used by: ipnet 2.12.2 (`LICENSE-APACHE`); prefix-trie 0.8.4 (`LICENSE-APACHE`).
 
@@ -17711,7 +17604,7 @@ Used by: ipnet 2.12.2 (`LICENSE-APACHE`); prefix-trie 0.8.4 (`LICENSE-APACHE`).
    limitations under the License.
 ```
 
-### T0256
+### T0253
 
 Used by: ipnet 2.12.2 (`LICENSE-MIT`).
 
@@ -17725,7 +17618,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### T0257
+### T0254
 
 Used by: is-docker 0.2.0 (`LICENSE`); is-wsl 0.4.0 (`LICENSE`).
 
@@ -17753,7 +17646,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0258
+### T0255
 
 Used by: jni-sys 0.3.1 (`LICENSE-MIT`); jni-sys 0.4.1 (`LICENSE-MIT`).
 
@@ -17779,9 +17672,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0259
+### T0256
 
-Used by: keccak 0.2.2 (`LICENSE-MIT`); zeroize 1.9.2 (`LICENSE-MIT`).
+Used by: keccak 0.2.4 (`LICENSE-MIT`); zeroize 1.9.2 (`LICENSE-MIT`).
 
 ```text
 Copyright (c) 2018-2026 The RustCrypto Project Developers
@@ -17811,7 +17704,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0260
+### T0257
 
 Used by: kem 0.3.0 (`LICENSE-APACHE`).
 
@@ -17831,7 +17724,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### T0261
+### T0258
 
 Used by: keyring 3.6.3 (`LICENSE-APACHE`).
 
@@ -18039,7 +17932,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### T0262
+### T0259
 
 Used by: keyring 3.6.3 (`LICENSE-MIT`).
 
@@ -18071,7 +17964,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0263
+### T0260
 
 Used by: landlock 0.4.8 (`COPYRIGHT`).
 
@@ -18085,7 +17978,7 @@ option. All files in the project carrying such notice may not be
 copied, modified, or distributed except according to those terms.
 ```
 
-### T0264
+### T0261
 
 Used by: landlock 0.4.8 (`LICENSE-APACHE`).
 
@@ -18293,7 +18186,7 @@ Used by: landlock 0.4.8 (`LICENSE-APACHE`).
    limitations under the License.
 ```
 
-### T0265
+### T0262
 
 Used by: landlock 0.4.8 (`LICENSE-MIT`).
 
@@ -18327,7 +18220,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0266
+### T0263
 
 Used by: lebe 0.5.3 (`LICENSE-BSD-3-Clause`).
 
@@ -18360,7 +18253,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE
 USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### T0267
+### T0264
 
 Used by: lexical-core 1.0.6 (`LICENSE.md`); lexical-parse-float 1.0.6 (`LICENSE.md`); lexical-parse-integer 1.0.6 (`LICENSE.md`); lexical-write-float 1.0.6 (`LICENSE.md`); lexical-write-integer 1.0.6 (`LICENSE.md`).
 
@@ -18704,9 +18597,9 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### T0268
+### T0265
 
-Used by: libc 0.2.189 (`LICENSE-MIT`).
+Used by: libc 0.2.192 (`LICENSE-MIT`).
 
 ```text
 Copyright (c) The Rust Project Developers
@@ -18736,7 +18629,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0269
+### T0266
 
 Used by: libfuzzer-sys 0.4.13 (`LICENSE-MIT`); rayon 1.12.0 (`LICENSE-MIT`); rayon-core 1.13.0 (`LICENSE-MIT`).
 
@@ -18768,7 +18661,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0270
+### T0267
 
 Used by: libloading 0.8.9 (`LICENSE`).
 
@@ -18787,7 +18680,7 @@ NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE US
 THIS SOFTWARE.
 ```
 
-### T0271
+### T0268
 
 Used by: libm 0.2.16 (`LICENSE.txt`).
 
@@ -19052,7 +18945,7 @@ have been licensed under extremely permissive terms.
 Copyright notices are retained in src/* files where relevant.
 ```
 
-### T0272
+### T0269
 
 Used by: libredox 0.1.25 (`LICENSE`).
 
@@ -19080,7 +18973,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0273
+### T0270
 
 Used by: libsqlite3-sys 0.41.0 (`LICENSE`); rusqlite 0.44.0 (`LICENSE`).
 
@@ -19106,7 +18999,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### T0274
+### T0271
 
 Used by: linux-raw-sys 0.12.1 (`COPYRIGHT`).
 
@@ -19142,7 +19035,7 @@ is licensed under:
 at your option.
 ```
 
-### T0275
+### T0272
 
 Used by: linux-raw-sys 0.12.1 (`LICENSE-Apache-2.0_WITH_LLVM-exception`); rustix 1.1.6 (`LICENSE-Apache-2.0_WITH_LLVM-exception`); target-lexicon 0.13.6 (`LICENSE`); wasi 0.11.1+wasi-snapshot-preview1 (`LICENSE-Apache-2.0_WITH_LLVM-exception`); wasi 0.14.7+wasi-0.2.4 (`LICENSE-Apache-2.0_WITH_LLVM-exception`); wasm-encoder 0.264.0 (`LICENSE-Apache-2.0_WITH_LLVM-exception`); wasmparser 0.264.0 (`LICENSE-Apache-2.0_WITH_LLVM-exception`); wast 264.0.0 (`LICENSE-Apache-2.0_WITH_LLVM-exception`); wat 1.264.0 (`LICENSE-Apache-2.0_WITH_LLVM-exception`); wit-bindgen 0.46.0 (`LICENSE-Apache-2.0_WITH_LLVM-exception`).
 
@@ -19367,7 +19260,7 @@ the License, but only in their entirety and only with respect to the Combined
 Software.
 ```
 
-### T0276
+### T0273
 
 Used by: litrs 1.1.0 (`LICENSE-MIT`).
 
@@ -19399,7 +19292,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0277
+### T0274
 
 Used by: loop9 0.1.5 (`LICENSE`).
 
@@ -19413,7 +19306,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### T0278
+### T0275
 
 Used by: lru 0.18.5 (`LICENSE`).
 
@@ -19441,7 +19334,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0279
+### T0276
 
 Used by: mach2 0.6.0 (`LICENSE-BSD`).
 
@@ -19471,7 +19364,7 @@ ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### T0280
+### T0277
 
 Used by: mach2 0.6.0 (`LICENSE-MIT`).
 
@@ -19503,7 +19396,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0281
+### T0278
 
 Used by: macro_magic 0.5.1 (`LICENSE`); macro_magic_core 0.5.1 (`LICENSE`); macro_magic_core_macros 0.5.1 (`LICENSE`); macro_magic_macros 0.5.1 (`LICENSE`).
 
@@ -19526,7 +19419,7 @@ DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### T0282
+### T0279
 
 Used by: macro_rules_attribute 0.2.3 (`LICENSE-APACHE`); macro_rules_attribute-proc_macro 0.2.3 (`LICENSE-APACHE`).
 
@@ -19734,7 +19627,7 @@ Used by: macro_rules_attribute 0.2.3 (`LICENSE-APACHE`); macro_rules_attribute-p
    limitations under the License.
 ```
 
-### T0283
+### T0280
 
 Used by: macro_rules_attribute 0.2.3 (`LICENSE-MIT`); macro_rules_attribute-proc_macro 0.2.3 (`LICENSE-MIT`).
 
@@ -19762,7 +19655,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0284
+### T0281
 
 Used by: macro_rules_attribute 0.2.3 (`LICENSE-ZLIB`); macro_rules_attribute-proc_macro 0.2.3 (`LICENSE-ZLIB`).
 
@@ -19788,7 +19681,7 @@ freely, subject to the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 ```
 
-### T0285
+### T0282
 
 Used by: maybe-rayon 0.1.1 (`LICENSE`).
 
@@ -19816,41 +19709,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0286
-
-Used by: md-5 0.10.6 (`LICENSE-MIT`); sha1 0.10.7 (`LICENSE-MIT`); sha2 0.10.9 (`LICENSE-MIT`).
-
-```text
-Copyright (c) 2006-2009 Graydon Hoare
-Copyright (c) 2009-2013 Mozilla Foundation
-Copyright (c) 2016 Artyom Pavlov
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-```
-
-### T0287
+### T0283
 
 Used by: md-5 0.11.0 (`LICENSE-MIT`); sha1 0.11.0 (`LICENSE-MIT`); sha2 0.11.3 (`LICENSE-MIT`).
 
@@ -19885,7 +19744,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0288
+### T0284
 
 Used by: memmap2 0.9.12 (`LICENSE-APACHE`).
 
@@ -20093,7 +19952,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### T0289
+### T0285
 
 Used by: memmap2 0.9.12 (`LICENSE-MIT`).
 
@@ -20126,7 +19985,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0290
+### T0286
 
 Used by: memoffset 0.9.1 (`LICENSE`).
 
@@ -20152,7 +20011,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0291
+### T0287
 
 Used by: minimal-lexical 0.2.1 (`LICENSE.md`).
 
@@ -20196,7 +20055,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### T0292
+### T0288
 
 Used by: miniz_oxide 0.8.9 (`LICENSE-MIT.md`); miniz_oxide 0.9.1 (`LICENSE-MIT.md`).
 
@@ -20227,7 +20086,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0293
+### T0289
 
 Used by: miniz_oxide 0.8.9 (`LICENSE-ZLIB.md`); miniz_oxide 0.9.1 (`LICENSE-ZLIB.md`).
 
@@ -20248,7 +20107,7 @@ Permission is granted to anyone to use this software for any purpose, including 
 3. This notice may not be removed or altered from any source distribution.
 ```
 
-### T0294
+### T0290
 
 Used by: miniz_oxide 0.8.9 (`LICENSE`); miniz_oxide 0.9.1 (`LICENSE`).
 
@@ -20280,7 +20139,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0295
+### T0291
 
 Used by: mio 1.2.4 (`LICENSE`).
 
@@ -20306,7 +20165,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### T0296
+### T0292
 
 Used by: ml-dsa 0.1.3 (`LICENSE-APACHE`).
 
@@ -20514,7 +20373,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### T0297
+### T0293
 
 Used by: ml-dsa 0.1.3 (`LICENSE-MIT`); primefield 0.14.0 (`LICENSE-MIT`).
 
@@ -20546,9 +20405,9 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0298
+### T0294
 
-Used by: ml-kem 0.3.7 (`LICENSE-MIT`); module-lattice 0.2.7 (`LICENSE-MIT`).
+Used by: ml-kem 0.3.8 (`LICENSE-MIT`); module-lattice 0.2.7 (`LICENSE-MIT`).
 
 ```text
 Copyright (c) 2024-2026 RustCrypto Developers
@@ -20572,7 +20431,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0299
+### T0295
 
 Used by: moka 0.12.16 (`LICENSE-APACHE`).
 
@@ -20780,7 +20639,7 @@ Used by: moka 0.12.16 (`LICENSE-APACHE`).
    limitations under the License.
 ```
 
-### T0300
+### T0296
 
 Used by: moka 0.12.16 (`LICENSE-MIT`).
 
@@ -20808,7 +20667,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0301
+### T0297
 
 Used by: moka 0.12.16 (`NOTICE`).
 
@@ -20829,7 +20688,7 @@ These files were ported from the Java Caffeine library and are not dual-licensed
 Please refer to the LICENSE-APACHE file for more details on the Apache License 2.0.
 ```
 
-### T0302
+### T0298
 
 Used by: moxcms 0.8.1 (`LICENSE-APACHE.md`); pxfm 0.1.30 (`LICENSE-APACHE.md`).
 
@@ -21037,7 +20896,7 @@ Used by: moxcms 0.8.1 (`LICENSE-APACHE.md`); pxfm 0.1.30 (`LICENSE-APACHE.md`).
    limitations under the License.
 ```
 
-### T0303
+### T0299
 
 Used by: moxcms 0.8.1 (`LICENSE.md`); pxfm 0.1.30 (`LICENSE.md`).
 
@@ -21070,7 +20929,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### T0304
+### T0300
 
 Used by: mysql_async 0.37.1 (`LICENSE-MIT`); mysql_common 0.37.3 (`LICENSE-MIT`).
 
@@ -21102,7 +20961,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0305
+### T0301
 
 Used by: naga 31.0.1 (`LICENSE.MIT`); naga-types 31.0.1 (`LICENSE.MIT`); wgpu 31.0.1 (`LICENSE.MIT`); wgpu-core 31.0.1 (`LICENSE.MIT`); wgpu-core-deps-apple 31.0.1 (`LICENSE.MIT`); wgpu-core-deps-emscripten 31.0.1 (`LICENSE.MIT`); wgpu-core-deps-linux-android-bsd 31.0.1 (`LICENSE.MIT`); wgpu-core-deps-wasm 31.0.1 (`LICENSE.MIT`); wgpu-core-deps-windows 31.0.1 (`LICENSE.MIT`); wgpu-hal 31.0.1 (`LICENSE.MIT`); wgpu-naga-bridge 31.0.1 (`LICENSE.MIT`); wgpu-sync 31.0.1 (`LICENSE.MIT`); wgpu-types 31.0.1 (`LICENSE.MIT`).
 
@@ -21130,7 +20989,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0306
+### T0302
 
 Used by: native-tls 0.2.18 (`LICENSE-MIT`).
 
@@ -21156,7 +21015,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0307
+### T0303
 
 Used by: new_debug_unreachable 1.0.6 (`LICENSE-MIT`); ordered-float 5.4.0 (`LICENSE-MIT`).
 
@@ -21188,7 +21047,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0308
+### T0304
 
 Used by: nix 0.28.0 (`LICENSE`); nix 0.31.4 (`LICENSE`); nix 0.32.0 (`LICENSE`).
 
@@ -21216,7 +21075,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### T0309
+### T0305
 
 Used by: no_std_io2 0.9.4 (`LICENSE-MIT`).
 
@@ -21242,7 +21101,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0310
+### T0306
 
 Used by: nom 7.1.3 (`LICENSE`); nom 8.0.0 (`LICENSE`).
 
@@ -21269,7 +21128,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### T0311
+### T0307
 
 Used by: nonempty 0.12.0 (`LICENSE`).
 
@@ -21295,7 +21154,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0312
+### T0308
 
 Used by: noop_proc_macro 0.3.0 (`LICENSE`).
 
@@ -21323,7 +21182,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0313
+### T0309
 
 Used by: notify-rust 4.19.1 (`LICENSE-MIT`).
 
@@ -21351,7 +21210,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0314
+### T0310
 
 Used by: ntapi 0.4.3 (`LICENSE-MIT`).
 
@@ -21375,7 +21234,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0315
+### T0311
 
 Used by: num-conv 0.2.2 (`LICENSE-MIT`).
 
@@ -21401,7 +21260,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0316
+### T0312
 
 Used by: num_enum 0.7.6 (`LICENSE-BSD`); num_enum_derive 0.7.6 (`LICENSE-BSD`).
 
@@ -21435,7 +21294,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### T0317
+### T0313
 
 Used by: num_threads 0.1.8 (`LICENSE-Apache`).
 
@@ -21643,7 +21502,7 @@ Used by: num_threads 0.1.8 (`LICENSE-Apache`).
    limitations under the License.
 ```
 
-### T0318
+### T0314
 
 Used by: num_threads 0.1.8 (`LICENSE-MIT`).
 
@@ -21669,7 +21528,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0319
+### T0315
 
 Used by: object 0.40.0 (`LICENSE-MIT`).
 
@@ -21701,7 +21560,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0320
+### T0316
 
 Used by: ODPI-C, in odpic-sys 0.1.1 (`odpi/LICENSE.txt`).
 
@@ -21925,7 +21784,7 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
 END OF TERMS AND CONDITIONS
 ```
 
-### T0321
+### T0317
 
 Used by: ODPI-C, in odpic-sys 0.1.1 (`odpi/NOTICE.txt`).
 
@@ -21933,9 +21792,9 @@ Used by: ODPI-C, in odpic-sys 0.1.1 (`odpi/NOTICE.txt`).
 Copyright (c) 2016, 2023, Oracle and/or its affiliates.
 ```
 
-### T0322
+### T0318
 
-Used by: oo7 0.5.0 (`LICENSE`); oo7 0.7.3 (`LICENSE`).
+Used by: oo7 0.7.3 (`LICENSE`).
 
 ```text
 MIT License
@@ -21961,7 +21820,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0323
+### T0319
 
 Used by: oorandom 11.1.5 (`LICENSE-MIT`).
 
@@ -21989,7 +21848,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0324
+### T0320
 
 Used by: open 5.4.5 (`LICENSE.md`).
 
@@ -22021,7 +21880,7 @@ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### T0325
+### T0321
 
 Used by: openssl 0.10.82 (`LICENSE`).
 
@@ -22043,7 +21902,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### T0326
+### T0322
 
 Used by: OpenSSL, in openssl-src 300.6.1+3.6.3 (`openssl/LICENSE.txt`).
 
@@ -22226,7 +22085,7 @@ Used by: OpenSSL, in openssl-src 300.6.1+3.6.3 (`openssl/LICENSE.txt`).
    END OF TERMS AND CONDITIONS
 ```
 
-### T0327
+### T0323
 
 Used by: openssl-macros 0.1.1 (`LICENSE-MIT`).
 
@@ -22252,7 +22111,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0328
+### T0324
 
 Used by: option-ext 0.2.0 (`LICENSE.txt`).
 
@@ -22632,7 +22491,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   defined by the Mozilla Public License, v. 2.0.
 ```
 
-### T0329
+### T0325
 
 Used by: p384 0.14.0 (`LICENSE-MIT`).
 
@@ -22664,7 +22523,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0330
+### T0326
 
 Used by: parking 2.2.1 (`LICENSE-THIRD-PARTY`).
 
@@ -22680,9 +22539,9 @@ option. All files in the project carrying such notice may not be
 copied, modified, or distributed except according to those terms.
 ```
 
-### T0331
+### T0327
 
-Used by: pbkdf2 0.12.2 (`LICENSE-MIT`); pbkdf2 0.13.0 (`LICENSE-MIT`).
+Used by: pbkdf2 0.13.0 (`LICENSE-MIT`).
 
 ```text
 Copyright (c) 2017 Artyom Pavlov
@@ -22713,7 +22572,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0332
+### T0328
 
 Used by: pem 3.0.6 (`LICENSE.md`); pem 4.0.0 (`LICENSE.md`).
 
@@ -22741,7 +22600,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0333
+### T0329
 
 Used by: pem-rfc7468 1.0.0 (`LICENSE-MIT`).
 
@@ -22773,7 +22632,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0334
+### T0330
 
 Used by: phf 0.13.1 (`LICENSE`); phf 0.14.0 (`LICENSE`); phf_generator 0.13.1 (`LICENSE`); phf_generator 0.14.0 (`LICENSE`); phf_macros 0.13.1 (`LICENSE`); phf_macros 0.14.0 (`LICENSE`); phf_shared 0.13.1 (`LICENSE`); phf_shared 0.14.0 (`LICENSE`).
 
@@ -22800,7 +22659,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### T0335
+### T0331
 
 Used by: pico-args 0.5.0 (`LICENSE`).
 
@@ -22826,7 +22685,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### T0336
+### T0332
 
 Used by: plain 0.2.3 (`LICENSE-MIT`).
 
@@ -22858,7 +22717,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0337
+### T0333
 
 Used by: plotters 0.3.7 (`LICENSE`); plotters-backend 0.3.7 (`LICENSE`); plotters-svg 0.3.7 (`LICENSE`).
 
@@ -22866,7 +22725,7 @@ Used by: plotters 0.3.7 (`LICENSE`); plotters-backend 0.3.7 (`LICENSE`); plotter
 ../LICENSE
 ```
 
-### T0338
+### T0334
 
 Used by: png 0.18.1 (`LICENSE-MIT`).
 
@@ -22898,7 +22757,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0339
+### T0335
 
 Used by: pollster 0.2.5 (`LICENSE-MIT`); pollster 0.4.0 (`LICENSE-MIT`).
 
@@ -22930,7 +22789,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0340
+### T0336
 
 Used by: poly1305 0.9.1 (`LICENSE-MIT`).
 
@@ -22962,7 +22821,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0341
+### T0337
 
 Used by: postage 0.5.0 (`LICENSE`).
 
@@ -22990,7 +22849,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0342
+### T0338
 
 Used by: postgres-native-tls 0.5.3 (`LICENSE-MIT`); postgres-protocol 0.6.13 (`LICENSE-MIT`); postgres-types 0.2.15 (`LICENSE-MIT`); tokio-postgres 0.7.19 (`LICENSE-MIT`).
 
@@ -23018,7 +22877,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0343
+### T0339
 
 Used by: powerfmt 0.2.1 (`LICENSE-Apache`).
 
@@ -23226,7 +23085,7 @@ Used by: powerfmt 0.2.1 (`LICENSE-Apache`).
    limitations under the License.
 ```
 
-### T0344
+### T0340
 
 Used by: powerfmt 0.2.1 (`LICENSE-MIT`).
 
@@ -23252,7 +23111,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0345
+### T0341
 
 Used by: ppv-lite86 0.2.21 (`LICENSE-APACHE`).
 
@@ -23460,7 +23319,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### T0346
+### T0342
 
 Used by: ppv-lite86 0.2.21 (`LICENSE-MIT`).
 
@@ -23492,7 +23351,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0347
+### T0343
 
 Used by: prefix-trie 0.8.4 (`LICENSE-MIT`).
 
@@ -23506,7 +23365,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### T0348
+### T0344
 
 Used by: presser 0.3.1 (`LICENSE-MIT`).
 
@@ -23538,7 +23397,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0349
+### T0345
 
 Used by: pretty-hex 0.4.2 (`LICENSE`).
 
@@ -23566,7 +23425,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0350
+### T0346
 
 Used by: primeorder 0.14.0 (`LICENSE-MIT`).
 
@@ -23598,7 +23457,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0351
+### T0347
 
 Used by: proc-macro-error-attr2 2.0.0 (`LICENSE-APACHE`); proc-macro-error2 2.0.1 (`LICENSE-APACHE`).
 
@@ -23806,7 +23665,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### T0352
+### T0348
 
 Used by: proc-macro-error-attr2 2.0.0 (`LICENSE-MIT`); proc-macro-error2 2.0.1 (`LICENSE-MIT`).
 
@@ -23834,7 +23693,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0353
+### T0349
 
 Used by: prodash 31.0.1 (`LICENSE.md`).
 
@@ -23866,7 +23725,7 @@ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### T0354
+### T0350
 
 Used by: proptest 1.12.0 (`LICENSE-MIT`); proptest-macro 0.6.0 (`LICENSE-MIT`); rusty-fork 0.3.1 (`LICENSE-MIT`).
 
@@ -23898,7 +23757,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0355
+### T0351
 
 Used by: pulp 0.22.3 (`LICENSE`).
 
@@ -23926,7 +23785,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0356
+### T0352
 
 Used by: qoi 0.4.1 (`LICENSE-MIT`).
 
@@ -23958,7 +23817,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0357
+### T0353
 
 Used by: qrcode 0.15.0 (`LICENSE-MIT.txt`).
 
@@ -23983,7 +23842,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### T0358
+### T0354
 
 Used by: quick-error 1.2.3 (`LICENSE-MIT`); quick-error 2.0.1 (`LICENSE-MIT`).
 
@@ -24009,7 +23868,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0359
+### T0355
 
 Used by: quick-xml 0.41.0 (`LICENSE-MIT.md`); quick-xml 0.42.0 (`LICENSE-MIT.md`).
 
@@ -24039,7 +23898,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### T0360
+### T0356
 
 Used by: radium 0.7.0 (`LICENSE.txt`).
 
@@ -24067,7 +23926,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0361
+### T0357
 
 Used by: rand 0.10.3 (`COPYRIGHT`); rand 0.8.8 (`COPYRIGHT`); rand 0.9.5 (`COPYRIGHT`); rand_chacha 0.3.1 (`COPYRIGHT`); rand_chacha 0.9.0 (`COPYRIGHT`); rand_core 0.6.4 (`COPYRIGHT`); rand_core 0.9.5 (`COPYRIGHT`); rand_xorshift 0.5.0 (`COPYRIGHT`).
 
@@ -24086,7 +23945,7 @@ The Rand project includes code from the Rust project
 published under these same licenses.
 ```
 
-### T0362
+### T0358
 
 Used by: rand 0.10.3 (`LICENSE-APACHE`); rand 0.8.8 (`LICENSE-APACHE`); rand 0.9.5 (`LICENSE-APACHE`); rand_chacha 0.9.0 (`LICENSE-APACHE`); rand_xorshift 0.5.0 (`LICENSE-APACHE`); snow 0.10.3 (`LICENSE-APACHE`).
 
@@ -24269,7 +24128,7 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
 END OF TERMS AND CONDITIONS
 ```
 
-### T0363
+### T0359
 
 Used by: rand 0.10.3 (`LICENSE-MIT`); rand 0.8.8 (`LICENSE-MIT`); rand 0.9.5 (`LICENSE-MIT`); rand_chacha 0.3.1 (`LICENSE-MIT`); rand_chacha 0.9.0 (`LICENSE-MIT`); rand_core 0.6.4 (`LICENSE-MIT`); rand_core 0.9.5 (`LICENSE-MIT`); rand_xorshift 0.5.0 (`LICENSE-MIT`).
 
@@ -24302,7 +24161,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0364
+### T0360
 
 Used by: rand_core 0.10.1 (`COPYRIGHT`).
 
@@ -24318,7 +24177,7 @@ licensed under the Apache License, Version 2.0 <LICENSE-APACHE> or
 <LICENSE-MIT> or <http://opensource.org/licenses/MIT>, at your option.
 ```
 
-### T0365
+### T0361
 
 Used by: rand_core 0.10.1 (`LICENSE-APACHE`); rand_core 0.6.4 (`LICENSE-APACHE`); rand_core 0.9.5 (`LICENSE-APACHE`).
 
@@ -24512,7 +24371,7 @@ APPENDIX: How to apply the Apache License to your work.
    identification within third-party archives.
 ```
 
-### T0366
+### T0362
 
 Used by: rand_core 0.10.1 (`LICENSE-MIT`).
 
@@ -24544,7 +24403,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0367
+### T0363
 
 Used by: range-alloc 0.1.5 (`LICENSE.MIT`).
 
@@ -24572,7 +24431,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0368
+### T0364
 
 Used by: rangemap 1.8.0 (`LICENSE-APACHE`).
 
@@ -24769,7 +24628,7 @@ Used by: rangemap 1.8.0 (`LICENSE-APACHE`).
    limitations under the License.
 ```
 
-### T0369
+### T0365
 
 Used by: rangemap 1.8.0 (`LICENSE-MIT`).
 
@@ -24783,7 +24642,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### T0370
+### T0366
 
 Used by: rav1e 0.8.1 (`LICENSE`).
 
@@ -24815,7 +24674,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### T0371
+### T0367
 
 Used by: rav1e 0.8.1 (`PATENTS`).
 
@@ -24929,7 +24788,7 @@ Alliance for Open Media Patent License 1.0
       License was issued.
 ```
 
-### T0372
+### T0368
 
 Used by: ravif 0.13.0 (`LICENSE`).
 
@@ -24965,7 +24824,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### T0373
+### T0369
 
 Used by: raw-cpuid 11.6.0 (`LICENSE.md`).
 
@@ -24993,7 +24852,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### T0374
+### T0370
 
 Used by: raw-window-handle 0.6.2 (`LICENSE-MIT.md`).
 
@@ -25021,7 +24880,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0375
+### T0371
 
 Used by: raw-window-handle 0.6.2 (`LICENSE-ZLIB.md`).
 
@@ -25039,7 +24898,7 @@ Permission is granted to anyone to use this software for any purpose, including 
 3. This notice may not be removed or altered from any source distribution.
 ```
 
-### T0376
+### T0372
 
 Used by: rcgen 0.14.12 (`LICENSE`).
 
@@ -25260,7 +25119,7 @@ Apache License, version 2.0
    END OF TERMS AND CONDITIONS
 ```
 
-### T0377
+### T0373
 
 Used by: redis 1.8.5 (`LICENSE`).
 
@@ -25300,7 +25159,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### T0378
+### T0374
 
 Used by: redox_syscall 0.5.18 (`LICENSE`).
 
@@ -25329,7 +25188,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### T0379
+### T0375
 
 Used by: redox_users 0.5.3 (`LICENSE`).
 
@@ -25357,7 +25216,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0380
+### T0376
 
 Used by: regress 0.12.0 (`LICENSE-APACHE`).
 
@@ -25565,7 +25424,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### T0381
+### T0377
 
 Used by: regress 0.12.0 (`LICENSE-MIT`).
 
@@ -25593,7 +25452,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0382
+### T0378
 
 Used by: renderdoc-sys 1.1.0 (`LICENSE-MIT`).
 
@@ -25625,7 +25484,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0383
+### T0379
 
 Used by: resolv-conf 0.7.6 (`LICENSE-MIT`).
 
@@ -25651,7 +25510,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0384
+### T0380
 
 Used by: resvg 0.49.0 (`LICENSE-MIT`); resvg 0.51.0 (`LICENSE-MIT`); usvg 0.49.0 (`LICENSE-MIT`); usvg 0.51.0 (`LICENSE-MIT`).
 
@@ -25683,7 +25542,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0385
+### T0381
 
 Used by: rgb 0.8.53 (`LICENSE`).
 
@@ -25711,9 +25570,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0386
+### T0382
 
-Used by: rmcp 3.13.0 (`LICENSE`); rmcp-macros 3.13.0 (`LICENSE`).
+Used by: rmcp 3.16.0 (`LICENSE`); rmcp-macros 3.16.0 (`LICENSE`).
 
 ```text
 The MCP project is undergoing a licensing transition from the MIT License to the Apache License, Version 2.0 ("Apache-2.0"). All new code and specification contributions to the project are licensed under Apache-2.0. Documentation contributions (excluding specifications) are licensed under CC-BY-4.0.
@@ -25934,7 +25793,7 @@ CC-BY-4.0. See https://creativecommons.org/licenses/by/4.0/legalcode for
 the full license text.
 ```
 
-### T0387
+### T0383
 
 Used by: ropey 1.6.1 (`LICENSE.md`).
 
@@ -25960,7 +25819,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0388
+### T0384
 
 Used by: roxmltree 0.20.0 (`LICENSE-MIT`); roxmltree 0.21.3 (`LICENSE-MIT`).
 
@@ -25988,7 +25847,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0389
+### T0385
 
 Used by: rustc_version_runtime 0.3.0 (`LICENSE`).
 
@@ -26016,7 +25875,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0390
+### T0386
 
 Used by: rustix 1.1.6 (`COPYRIGHT`).
 
@@ -26052,7 +25911,7 @@ is licensed under:
 at your option.
 ```
 
-### T0391
+### T0387
 
 Used by: rustls 0.23.49 (`LICENSE-ISC`); rustls-native-certs 0.8.5 (`LICENSE-ISC`).
 
@@ -26074,7 +25933,7 @@ ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 ```
 
-### T0392
+### T0388
 
 Used by: rustls 0.23.49 (`LICENSE-MIT`); rustls-native-certs 0.8.5 (`LICENSE-MIT`).
 
@@ -26106,7 +25965,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0393
+### T0389
 
 Used by: rustls-native-certs 0.8.5 (`LICENSE`).
 
@@ -26122,7 +25981,7 @@ respectively.  You may use this software under the terms of any
 of these licenses, at your option.
 ```
 
-### T0394
+### T0390
 
 Used by: rustls-pki-types 1.16.0 (`LICENSE-APACHE`).
 
@@ -26330,7 +26189,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### T0395
+### T0391
 
 Used by: rustls-pki-types 1.16.0 (`LICENSE-MIT`).
 
@@ -26362,7 +26221,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0396
+### T0392
 
 Used by: rustls-webpki 0.103.16 (`LICENSE`).
 
@@ -26388,7 +26247,7 @@ The files under third-party/chromium are licensed as described in
 third-party/chromium/LICENSE.
 ```
 
-### T0397
+### T0393
 
 Used by: ryu 1.0.23 (`LICENSE-BOOST`); ryu-js 1.0.4 (`LICENSE-BOOST`); whoami 2.1.3 (`LICENSE_BOOST`); xxhash-rust 0.8.19 (`LICENSE`).
 
@@ -26418,7 +26277,7 @@ ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0398
+### T0394
 
 Used by: salsa20 0.11.0 (`LICENSE-MIT`).
 
@@ -26451,7 +26310,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0399
+### T0395
 
 Used by: same-file 1.0.6 (`LICENSE-MIT`); winapi-util 0.1.11 (`LICENSE-MIT`).
 
@@ -26479,7 +26338,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### T0400
+### T0396
 
 Used by: saturating 0.1.0 (`LICENSE`).
 
@@ -26507,7 +26366,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0401
+### T0397
 
 Used by: schannel 0.1.30 (`LICENSE.md`).
 
@@ -26521,7 +26380,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### T0402
+### T0398
 
 Used by: schemars 1.2.3 (`LICENSE`); schemars_derive 1.2.3 (`LICENSE`).
 
@@ -26549,7 +26408,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0403
+### T0399
 
 Used by: scopeguard 1.2.0 (`LICENSE-MIT`).
 
@@ -26581,7 +26440,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0404
+### T0400
 
 Used by: scroll 0.12.0 (`LICENSE`).
 
@@ -26609,7 +26468,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0405
+### T0401
 
 Used by: seccompiler 0.5.0 (`LICENSE-BSD-3-Clause`).
 
@@ -26642,7 +26501,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### T0406
+### T0402
 
 Used by: secrecy 0.10.3 (`LICENSE-MIT`).
 
@@ -26670,7 +26529,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0407
+### T0403
 
 Used by: security-framework 2.11.1 (`LICENSE-MIT`); security-framework 3.7.0 (`LICENSE-MIT`); security-framework-sys 2.17.0 (`LICENSE-MIT`).
 
@@ -26697,7 +26556,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### T0408
+### T0404
 
 Used by: self_cell 1.3.0 (`LICENSE-GPLv2`).
 
@@ -27043,7 +26902,7 @@ library.  If this is what you want to do, use the GNU Lesser General
 Public License instead of this License.
 ```
 
-### T0409
+### T0405
 
 Used by: serde_urlencoded 0.7.1 (`LICENSE-MIT`).
 
@@ -27075,7 +26934,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0410
+### T0406
 
 Used by: serdect 0.4.3 (`LICENSE-MIT`).
 
@@ -27103,7 +26962,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0411
+### T0407
 
 Used by: serial2 0.2.39 (`LICENSE-APACHE`).
 
@@ -27123,7 +26982,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### T0412
+### T0408
 
 Used by: serial2 0.2.39 (`LICENSE-BSD`).
 
@@ -27154,7 +27013,41 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### T0413
+### T0409
+
+Used by: sha1 0.10.7 (`LICENSE-MIT`); sha2 0.10.9 (`LICENSE-MIT`).
+
+```text
+Copyright (c) 2006-2009 Graydon Hoare
+Copyright (c) 2009-2013 Mozilla Foundation
+Copyright (c) 2016 Artyom Pavlov
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+```
+
+### T0410
 
 Used by: sha1_smol 1.0.1 (`LICENSE`).
 
@@ -27221,7 +27114,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0414
+### T0411
 
 Used by: sha1dc 0.1.5 (`LICENSE-MIT`).
 
@@ -27256,7 +27149,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0415
+### T0412
 
 Used by: sha3 0.12.0 (`LICENSE-MIT`).
 
@@ -27292,7 +27185,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0416
+### T0413
 
 Used by: shake 0.1.0 (`LICENSE-MIT`); sponge-cursor 0.1.0 (`LICENSE-MIT`).
 
@@ -27324,7 +27217,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0417
+### T0414
 
 Used by: shared_library 0.1.9 (`LICENSE-MIT`).
 
@@ -27356,7 +27249,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0418
+### T0415
 
 Used by: shell-words 1.1.1 (`LICENSE-APACHE`).
 
@@ -27564,7 +27457,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### T0419
+### T0416
 
 Used by: shell-words 1.1.1 (`LICENSE-MIT`).
 
@@ -27596,7 +27489,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0420
+### T0417
 
 Used by: shlex 2.0.1 (`LICENSE-APACHE`).
 
@@ -27616,7 +27509,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### T0421
+### T0418
 
 Used by: shlex 2.0.1 (`LICENSE-MIT`).
 
@@ -27644,7 +27537,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### T0422
+### T0419
 
 Used by: signal-hook-registry 1.4.8 (`LICENSE-MIT`).
 
@@ -27676,7 +27569,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0423
+### T0420
 
 Used by: simd-adler32 0.3.10 (`LICENSE.md`).
 
@@ -27704,7 +27597,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0424
+### T0421
 
 Used by: simplecss 0.2.2 (`LICENSE-MIT`); unicode-vo 0.1.0 (`LICENSE-MIT`).
 
@@ -27732,7 +27625,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0425
+### T0422
 
 Used by: siphasher 1.0.4 (`COPYING`).
 
@@ -27746,7 +27639,7 @@ http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
 option.
 ```
 
-### T0426
+### T0423
 
 Used by: slab 0.4.12 (`LICENSE`).
 
@@ -27778,7 +27671,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0427
+### T0424
 
 Used by: slotmap 1.1.1 (`LICENSE`).
 
@@ -27804,7 +27697,7 @@ the following restrictions:
  3. This notice may not be removed or altered from any source distribution.
 ```
 
-### T0428
+### T0425
 
 Used by: smallvec 1.16.4 (`LICENSE-MIT`).
 
@@ -27836,7 +27729,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0429
+### T0426
 
 Used by: smawk 0.3.3 (`LICENSE`).
 
@@ -27864,7 +27757,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0430
+### T0427
 
 Used by: snow 0.10.3 (`LICENSE-MIT`).
 
@@ -27892,7 +27785,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0431
+### T0428
 
 Used by: spin 0.10.1 (`LICENSE`); spin 0.9.9 (`LICENSE`).
 
@@ -27920,7 +27813,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0432
+### T0429
 
 Used by: sqlite-wasm-rs 0.7.1 (`LICENSE`).
 
@@ -27948,7 +27841,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0433
+### T0430
 
 Used by: sse-stream 0.2.6 (`LICENSE-MIT`).
 
@@ -27976,7 +27869,39 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0434
+### T0431
+
+Used by: ssh-derive 0.4.2 (`LICENSE-MIT`).
+
+```text
+Copyright (c) 2024-2026 The RustCrypto Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+```
+
+### T0432
 
 Used by: stable_deref_trait 1.2.1 (`LICENSE-MIT`).
 
@@ -28008,7 +27933,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0435
+### T0433
 
 Used by: static_assertions 1.1.0 (`LICENSE-MIT`).
 
@@ -28036,7 +27961,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0436
+### T0434
 
 Used by: str_indices 0.4.4 (`LICENSE-APACHE`).
 
@@ -28244,7 +28169,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### T0437
+### T0435
 
 Used by: streaming-iterator 0.1.9 (`LICENSE-MIT`).
 
@@ -28270,7 +28195,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0438
+### T0436
 
 Used by: strict-num 0.1.1 (`LICENSE`).
 
@@ -28296,7 +28221,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### T0439
+### T0437
 
 Used by: string-interner 0.19.0 (`LICENSE-APACHE`).
 
@@ -28318,7 +28243,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### T0440
+### T0438
 
 Used by: string-interner 0.19.0 (`LICENSE-MIT`).
 
@@ -28346,7 +28271,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0441
+### T0439
 
 Used by: stringprep 0.1.5 (`LICENSE-MIT`).
 
@@ -28372,7 +28297,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0442
+### T0440
 
 Used by: strsim 0.10.0 (`LICENSE`); strsim 0.11.1 (`LICENSE`).
 
@@ -28402,7 +28327,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0443
+### T0441
 
 Used by: strum 0.27.2 (`LICENSE`); strum 0.28.0 (`LICENSE`); strum_macros 0.27.2 (`LICENSE`); strum_macros 0.28.0 (`LICENSE`).
 
@@ -28430,7 +28355,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0444
+### T0442
 
 Used by: subtle 2.6.1 (`LICENSE`).
 
@@ -28466,7 +28391,7 @@ NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### T0445
+### T0443
 
 Used by: svgtypes 0.16.2 (`LICENSE-MIT`); ttf-parser 0.25.1 (`LICENSE-MIT`).
 
@@ -28492,7 +28417,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### T0446
+### T0444
 
 Used by: swash 0.2.10 (`LICENSE-MIT`); zeno 0.3.3 (`LICENSE-MIT`).
 
@@ -28524,7 +28449,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0447
+### T0445
 
 Used by: synstructure 0.13.2 (`LICENSE`); synstructure 0.14.0 (`LICENSE`).
 
@@ -28538,7 +28463,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### T0448
+### T0446
 
 Used by: sys-locale 0.3.2 (`LICENSE-MIT`).
 
@@ -28566,7 +28491,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0449
+### T0447
 
 Used by: sysinfo 0.31.4 (`LICENSE`); sysinfo 0.38.4 (`LICENSE`).
 
@@ -28594,7 +28519,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0450
+### T0448
 
 Used by: system-configuration 0.7.0 (`LICENSE-MIT`); system-configuration-sys 0.6.0 (`LICENSE-MIT`).
 
@@ -28626,7 +28551,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0451
+### T0449
 
 Used by: tagptr 0.2.0 (`LICENSE-APACHE`).
 
@@ -28646,7 +28571,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### T0452
+### T0450
 
 Used by: tagptr 0.2.0 (`LICENSE-MIT`).
 
@@ -28674,7 +28599,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0453
+### T0451
 
 Used by: take_mut 0.2.2 (`LICENSE`).
 
@@ -28702,7 +28627,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0454
+### T0452
 
 Used by: tap 1.0.1 (`LICENSE.txt`).
 
@@ -28730,9 +28655,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0455
+### T0453
 
-Used by: tar 0.4.46 (`LICENSE-MIT`).
+Used by: tar 0.4.47 (`LICENSE-MIT`).
 
 ```text
 Copyright (c) The tar-rs Project Contributors
@@ -28762,7 +28687,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0456
+### T0454
 
 Used by: tauri-winrt-notification 0.8.1 (`LICENSE.spdx`).
 
@@ -28788,7 +28713,7 @@ PackageDownloadLocation: git+ssh://github.com/tauri-apps/winrt-notification.git
 Creator: Person: Daniel Thompson-Yvetot
 ```
 
-### T0457
+### T0455
 
 Used by: tauri-winrt-notification 0.8.1 (`LICENSE_MIT`).
 
@@ -28816,7 +28741,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0458
+### T0456
 
 Used by: tempfile 3.27.0 (`LICENSE-MIT`); xattr 1.7.0 (`LICENSE-MIT`).
 
@@ -28848,7 +28773,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0459
+### T0457
 
 Used by: textwrap 0.16.4 (`LICENSE`).
 
@@ -28876,7 +28801,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0460
+### T0458
 
 Used by: tiberius 0.13.0 (`LICENSE-APACHE.txt`).
 
@@ -29084,7 +29009,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### T0461
+### T0459
 
 Used by: tiberius 0.13.0 (`LICENSE-MIT.txt`).
 
@@ -29116,7 +29041,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0462
+### T0460
 
 Used by: tiff 0.11.3 (`LICENSE`).
 
@@ -29144,7 +29069,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0463
+### T0461
 
 Used by: time 0.3.55 (`LICENSE-MIT`); time-core 0.1.9 (`LICENSE-MIT`); time-macros 0.2.32 (`LICENSE-MIT`).
 
@@ -29170,7 +29095,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0464
+### T0462
 
 Used by: tiny-skia 0.12.0 (`LICENSE`); tiny-skia-path 0.12.0 (`LICENSE`).
 
@@ -29207,7 +29132,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### T0465
+### T0463
 
 Used by: tinytemplate 1.2.1 (`LICENSE-MIT`).
 
@@ -29239,7 +29164,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0466
+### T0464
 
 Used by: tokio 1.54.2 (`LICENSE`); tokio-stream 0.1.19 (`LICENSE`); tokio-util 0.7.20 (`LICENSE`).
 
@@ -29267,7 +29192,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0467
+### T0465
 
 Used by: tokio-macros 2.7.2 (`LICENSE`).
 
@@ -29296,7 +29221,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0468
+### T0466
 
 Used by: tokio-native-tls 0.3.1 (`LICENSE`); tracing 0.1.44 (`LICENSE`); tracing-attributes 0.1.31 (`LICENSE`); tracing-core 0.1.36 (`LICENSE`).
 
@@ -29328,7 +29253,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0469
+### T0467
 
 Used by: tokio-rustls 0.26.6 (`LICENSE-APACHE`).
 
@@ -29536,7 +29461,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### T0470
+### T0468
 
 Used by: tokio-rustls 0.26.6 (`LICENSE-MIT`).
 
@@ -29568,7 +29493,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0471
+### T0469
 
 Used by: tokio-tungstenite 0.30.0 (`LICENSE`).
 
@@ -29595,7 +29520,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### T0472
+### T0470
 
 Used by: tower-service 0.3.3 (`LICENSE`).
 
@@ -29627,7 +29552,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0473
+### T0471
 
 Used by: tree-sitter 0.26.13 (`LICENSE`); tree-sitter runtime with ICU Unicode headers, in tree-sitter 0.26.13 (`LICENSE`); tree-sitter-css 0.25.0 (`LICENSE`); tree-sitter-language 0.1.7 (`LICENSE`).
 
@@ -29655,7 +29580,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0474
+### T0472
 
 Used by: tree-sitter runtime with ICU Unicode headers, in tree-sitter 0.26.13 (`src/unicode/LICENSE`).
 
@@ -30076,7 +30001,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### T0475
+### T0473
 
 Used by: tree-sitter-bash 0.25.1 (`LICENSE`).
 
@@ -30104,7 +30029,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0476
+### T0474
 
 Used by: tree-sitter-c 0.24.2 (`LICENSE`); tree-sitter-go 0.25.0 (`LICENSE`); tree-sitter-javascript 0.25.0 (`LICENSE`).
 
@@ -30132,7 +30057,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0477
+### T0475
 
 Used by: tree-sitter-containerfile 0.9.2 (`LICENSE-MIT-CamdenCheek`).
 
@@ -30160,7 +30085,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0478
+### T0476
 
 Used by: tree-sitter-containerfile 0.9.2 (`LICENSE`).
 
@@ -30188,7 +30113,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0479
+### T0477
 
 Used by: tree-sitter-php 0.25.2 (`LICENSE`).
 
@@ -30217,7 +30142,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0480
+### T0478
 
 Used by: tree-sitter-python 0.25.0 (`LICENSE`).
 
@@ -30245,7 +30170,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0481
+### T0479
 
 Used by: tree-sitter-r 1.3.0 (`LICENSE`).
 
@@ -30261,7 +30186,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### T0482
+### T0480
 
 Used by: tree-sitter-rust 0.24.2 (`LICENSE`).
 
@@ -30289,7 +30214,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0483
+### T0481
 
 Used by: tree-sitter-scala 0.26.15 (`LICENSE`).
 
@@ -30317,7 +30242,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0484
+### T0482
 
 Used by: tree-sitter-sequel 0.3.13 (`LICENSE`).
 
@@ -30345,7 +30270,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0485
+### T0483
 
 Used by: tree-sitter-swift 0.7.4 (`LICENSE`).
 
@@ -30373,7 +30298,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0486
+### T0484
 
 Used by: tree-sitter-yaml 0.7.2 (`LICENSE`).
 
@@ -30400,7 +30325,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0487
+### T0485
 
 Used by: tungstenite 0.30.0 (`LICENSE-MIT`).
 
@@ -30427,7 +30352,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### T0488
+### T0486
 
 Used by: twox-hash 2.1.5 (`LICENSE.txt`).
 
@@ -30455,7 +30380,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0489
+### T0487
 
 Used by: type-map 0.5.1 (`LICENSE-APACHE`).
 
@@ -30867,7 +30792,7 @@ limitations under the License.
    limitations under the License.
 ```
 
-### T0490
+### T0488
 
 Used by: type-map 0.5.1 (`LICENSE-MIT`).
 
@@ -30953,7 +30878,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0491
+### T0489
 
 Used by: typenum 1.20.1 (`LICENSE-APACHE`).
 
@@ -31161,7 +31086,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### T0492
+### T0490
 
 Used by: typenum 1.20.1 (`LICENSE-MIT`).
 
@@ -31189,7 +31114,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0493
+### T0491
 
 Used by: typenum 1.20.1 (`LICENSE`).
 
@@ -31197,7 +31122,7 @@ Used by: typenum 1.20.1 (`LICENSE`).
 MIT OR Apache-2.0
 ```
 
-### T0494
+### T0492
 
 Used by: uds_windows 1.2.1 (`LICENSE`).
 
@@ -31225,7 +31150,7 @@ Used by: uds_windows 1.2.1 (`LICENSE`).
     SOFTWARE
 ```
 
-### T0495
+### T0493
 
 Used by: unarray 0.1.4 (`LICENSE-MIT`).
 
@@ -31253,7 +31178,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0496
+### T0494
 
 Used by: unicode-bidi 0.3.18 (`COPYRIGHT`).
 
@@ -31268,7 +31193,7 @@ carrying such notice may not be copied, modified, or distributed except
 according to those terms.
 ```
 
-### T0497
+### T0495
 
 Used by: unicode-bom 2.0.3 (`LICENSE`).
 
@@ -31476,7 +31401,7 @@ Apache License
    limitations under the License.
 ```
 
-### T0498
+### T0496
 
 Used by: unicode-ident 1.0.27 (`LICENSE-UNICODE`); unicode-normalization 0.1.26 (`LICENSE-UNICODE`).
 
@@ -31522,7 +31447,7 @@ dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 ```
 
-### T0499
+### T0497
 
 Used by: unicode-normalization 0.1.26 (`COPYRIGHT`); unicode-properties 0.1.3 (`COPYRIGHT`); unicode-segmentation 1.13.3 (`COPYRIGHT`); unicode-width 0.2.3 (`COPYRIGHT`).
 
@@ -31536,7 +31461,7 @@ notice may not be copied, modified, or distributed except
 according to those terms.
 ```
 
-### T0500
+### T0498
 
 Used by: unicode-script 0.5.8 (`LICENSE-APACHE`).
 
@@ -31744,7 +31669,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### T0501
+### T0499
 
 Used by: universal-hash 0.6.1 (`LICENSE-MIT`).
 
@@ -31776,7 +31701,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0502
+### T0500
 
 Used by: untrusted 0.9.0 (`LICENSE.txt`).
 
@@ -31796,7 +31721,7 @@ Used by: untrusted 0.9.0 (`LICENSE.txt`).
 // OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
-### T0503
+### T0501
 
 Used by: utf16_iter 1.1.0 (`COPYRIGHT`).
 
@@ -31845,7 +31770,7 @@ licensed under the Apache License, Version 2.0 <LICENSE-APACHE> or
 <LICENSE-MIT> or <http://opensource.org/licenses/MIT>, at your option.
 ```
 
-### T0504
+### T0502
 
 Used by: utf8_iter 1.1.0 (`COPYRIGHT`).
 
@@ -31894,7 +31819,7 @@ licensed under the Apache License, Version 2.0 <LICENSE-APACHE> or
 <LICENSE-MIT> or <http://opensource.org/licenses/MIT>, at your option.
 ```
 
-### T0505
+### T0503
 
 Used by: utf_types 1.0.0 (`COPYRIGHT`); write16 1.0.0 (`COPYRIGHT`).
 
@@ -31921,7 +31846,7 @@ Test code is dedicated to the Public Domain when so designated (see
 the individual files for PD/CC0-dedicated sections).
 ```
 
-### T0506
+### T0504
 
 Used by: uuid 1.26.1 (`LICENSE-MIT`).
 
@@ -31954,7 +31879,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0507
+### T0505
 
 Used by: v_frame 0.3.9 (`LICENSE`).
 
@@ -31986,7 +31911,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### T0508
+### T0506
 
 Used by: vcpkg 0.2.15 (`LICENSE-MIT`).
 
@@ -32018,7 +31943,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0509
+### T0507
 
 Used by: version_check 0.9.5 (`LICENSE-MIT`).
 
@@ -32044,7 +31969,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### T0510
+### T0508
 
 Used by: vswhom 0.1.0 (`LICENSE`); vswhom-sys 0.1.3 (`LICENSE`).
 
@@ -32072,7 +31997,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0511
+### T0509
 
 Used by: vte 0.15.0 (`LICENSE-MIT`).
 
@@ -32104,7 +32029,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0512
+### T0510
 
 Used by: wayland-backend 0.3.17 (`LICENSE.txt`); wayland-client 0.31.15 (`LICENSE.txt`); wayland-cursor 0.31.14 (`LICENSE.txt`); wayland-protocols 0.32.12 (`LICENSE.txt`); wayland-protocols-plasma 0.3.12 (`LICENSE.txt`); wayland-protocols-wlr 0.3.12 (`LICENSE.txt`); wayland-scanner 0.31.11 (`LICENSE.txt`); wayland-sys 0.31.11 (`LICENSE.txt`).
 
@@ -32130,7 +32055,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### T0513
+### T0511
 
 Used by: web-time 1.1.0 (`LICENSE-APACHE`).
 
@@ -32338,7 +32263,7 @@ Used by: web-time 1.1.0 (`LICENSE-APACHE`).
    limitations under the License.
 ```
 
-### T0514
+### T0512
 
 Used by: web-time 1.1.0 (`LICENSE-MIT`).
 
@@ -32366,7 +32291,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0515
+### T0513
 
 Used by: webpki-roots 1.0.11 (`LICENSE`).
 
@@ -32434,7 +32359,7 @@ of Data, including for example machine learning models and models'
 insights.
 ```
 
-### T0516
+### T0514
 
 Used by: weedle2 5.0.0 (`LICENSE.md`).
 
@@ -32457,7 +32382,7 @@ CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFT
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0517
+### T0515
 
 Used by: weezl 0.1.12 (`LICENSE-MIT`).
 
@@ -32485,7 +32410,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0518
+### T0516
 
 Used by: which 8.0.7 (`LICENSE.txt`).
 
@@ -32511,7 +32436,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### T0519
+### T0517
 
 Used by: winapi 0.3.9 (`LICENSE-MIT`).
 
@@ -32537,7 +32462,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0520
+### T0518
 
 Used by: windows 0.57.0 (`license-apache-2.0`); windows 0.61.3 (`license-apache-2.0`); windows 0.62.2 (`license-apache-2.0`); windows-collections 0.2.0 (`license-apache-2.0`); windows-collections 0.3.2 (`license-apache-2.0`); windows-core 0.57.0 (`license-apache-2.0`); windows-core 0.61.2 (`license-apache-2.0`); windows-core 0.62.2 (`license-apache-2.0`); windows-future 0.2.1 (`license-apache-2.0`); windows-future 0.3.2 (`license-apache-2.0`); windows-implement 0.57.0 (`license-apache-2.0`); windows-implement 0.60.2 (`license-apache-2.0`); windows-interface 0.57.0 (`license-apache-2.0`); windows-interface 0.59.3 (`license-apache-2.0`); windows-link 0.1.3 (`license-apache-2.0`); windows-link 0.101.0 (`license-apache-2.0`); windows-link 0.2.1 (`license-apache-2.0`); windows-numerics 0.2.0 (`license-apache-2.0`); windows-numerics 0.3.1 (`license-apache-2.0`); windows-registry 0.6.1 (`license-apache-2.0`); windows-result 0.1.2 (`license-apache-2.0`); windows-result 0.3.4 (`license-apache-2.0`); windows-result 0.4.1 (`license-apache-2.0`); windows-strings 0.4.2 (`license-apache-2.0`); windows-strings 0.5.1 (`license-apache-2.0`); windows-sys 0.101.0 (`license-apache-2.0`); windows-sys 0.52.0 (`license-apache-2.0`); windows-sys 0.60.2 (`license-apache-2.0`); windows-sys 0.61.2 (`license-apache-2.0`); windows-targets 0.52.6 (`license-apache-2.0`); windows-targets 0.53.5 (`license-apache-2.0`); windows-threading 0.1.0 (`license-apache-2.0`); windows-threading 0.2.1 (`license-apache-2.0`); windows-version 0.1.7 (`license-apache-2.0`); windows_aarch64_gnullvm 0.52.6 (`license-apache-2.0`); windows_aarch64_gnullvm 0.53.1 (`license-apache-2.0`); windows_aarch64_msvc 0.52.6 (`license-apache-2.0`); windows_aarch64_msvc 0.53.1 (`license-apache-2.0`); windows_i686_gnu 0.52.6 (`license-apache-2.0`); windows_i686_gnu 0.53.1 (`license-apache-2.0`); windows_i686_gnullvm 0.52.6 (`license-apache-2.0`); windows_i686_gnullvm 0.53.1 (`license-apache-2.0`); windows_i686_msvc 0.52.6 (`license-apache-2.0`); windows_i686_msvc 0.53.1 (`license-apache-2.0`); windows_x86_64_gnu 0.52.6 (`license-apache-2.0`); windows_x86_64_gnu 0.53.1 (`license-apache-2.0`); windows_x86_64_gnullvm 0.52.6 (`license-apache-2.0`); windows_x86_64_gnullvm 0.53.1 (`license-apache-2.0`); windows_x86_64_msvc 0.52.6 (`license-apache-2.0`); windows_x86_64_msvc 0.53.1 (`license-apache-2.0`).
 
@@ -32745,7 +32670,7 @@ Used by: windows 0.57.0 (`license-apache-2.0`); windows 0.61.3 (`license-apache-
    limitations under the License.
 ```
 
-### T0521
+### T0519
 
 Used by: windows 0.57.0 (`license-mit`); windows 0.61.3 (`license-mit`); windows 0.62.2 (`license-mit`); windows-collections 0.2.0 (`license-mit`); windows-collections 0.3.2 (`license-mit`); windows-core 0.57.0 (`license-mit`); windows-core 0.61.2 (`license-mit`); windows-core 0.62.2 (`license-mit`); windows-future 0.2.1 (`license-mit`); windows-future 0.3.2 (`license-mit`); windows-implement 0.57.0 (`license-mit`); windows-implement 0.60.2 (`license-mit`); windows-interface 0.57.0 (`license-mit`); windows-interface 0.59.3 (`license-mit`); windows-link 0.1.3 (`license-mit`); windows-link 0.101.0 (`license-mit`); windows-link 0.2.1 (`license-mit`); windows-numerics 0.2.0 (`license-mit`); windows-numerics 0.3.1 (`license-mit`); windows-registry 0.6.1 (`license-mit`); windows-result 0.1.2 (`license-mit`); windows-result 0.3.4 (`license-mit`); windows-result 0.4.1 (`license-mit`); windows-strings 0.4.2 (`license-mit`); windows-strings 0.5.1 (`license-mit`); windows-sys 0.101.0 (`license-mit`); windows-sys 0.52.0 (`license-mit`); windows-sys 0.60.2 (`license-mit`); windows-sys 0.61.2 (`license-mit`); windows-targets 0.52.6 (`license-mit`); windows-targets 0.53.5 (`license-mit`); windows-threading 0.1.0 (`license-mit`); windows-threading 0.2.1 (`license-mit`); windows-version 0.1.7 (`license-mit`); windows_aarch64_gnullvm 0.52.6 (`license-mit`); windows_aarch64_gnullvm 0.53.1 (`license-mit`); windows_aarch64_msvc 0.52.6 (`license-mit`); windows_aarch64_msvc 0.53.1 (`license-mit`); windows_i686_gnu 0.52.6 (`license-mit`); windows_i686_gnu 0.53.1 (`license-mit`); windows_i686_gnullvm 0.52.6 (`license-mit`); windows_i686_gnullvm 0.53.1 (`license-mit`); windows_i686_msvc 0.52.6 (`license-mit`); windows_i686_msvc 0.53.1 (`license-mit`); windows_x86_64_gnu 0.52.6 (`license-mit`); windows_x86_64_gnu 0.53.1 (`license-mit`); windows_x86_64_gnullvm 0.52.6 (`license-mit`); windows_x86_64_gnullvm 0.53.1 (`license-mit`); windows_x86_64_msvc 0.52.6 (`license-mit`); windows_x86_64_msvc 0.53.1 (`license-mit`).
 
@@ -32773,7 +32698,7 @@ Used by: windows 0.57.0 (`license-mit`); windows 0.61.3 (`license-mit`); windows
     SOFTWARE
 ```
 
-### T0522
+### T0520
 
 Used by: windows-capture 1.5.0 (`LICENCE`).
 
@@ -32801,7 +32726,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0523
+### T0521
 
 Used by: winnow 0.7.15 (`LICENSE-MIT`); winnow 1.0.4 (`LICENSE-MIT`).
 
@@ -32826,7 +32751,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### T0524
+### T0522
 
 Used by: winreg 0.10.1 (`LICENSE`); winreg 0.56.0 (`LICENSE`).
 
@@ -32852,7 +32777,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### T0525
+### T0523
 
 Used by: wio 0.2.2 (`LICENSE-MIT`).
 
@@ -32878,7 +32803,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0526
+### T0524
 
 Used by: wnaf 0.14.1 (`LICENSE-MIT`).
 
@@ -32911,7 +32836,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0527
+### T0525
 
 Used by: x11rb 0.13.2 (`LICENSE-MIT`); x11rb 0.14.0 (`LICENSE-MIT`); x11rb-protocol 0.13.2 (`LICENSE-MIT`); x11rb-protocol 0.14.0 (`LICENSE-MIT`).
 
@@ -32943,7 +32868,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0528
+### T0526
 
 Used by: xcb 1.7.1 (`LICENSE`).
 
@@ -32976,7 +32901,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0529
+### T0527
 
 Used by: xcursor 0.3.11 (`LICENSE`).
 
@@ -33004,7 +32929,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0530
+### T0528
 
 Used by: xkbcommon 0.8.0 (`LICENSE`).
 
@@ -33036,7 +32961,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0531
+### T0529
 
 Used by: xkeysym 0.2.1 (`LICENSE-APACHE`).
 
@@ -33244,7 +33169,7 @@ Used by: xkeysym 0.2.1 (`LICENSE-APACHE`).
    limitations under the License.
 ```
 
-### T0532
+### T0530
 
 Used by: xkeysym 0.2.1 (`LICENSE-MIT`).
 
@@ -33270,7 +33195,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0533
+### T0531
 
 Used by: xkeysym 0.2.1 (`LICENSE-ZLIB`).
 
@@ -33288,7 +33213,7 @@ Permission is granted to anyone to use this software for any purpose, including 
 3. This notice may not be removed or altered from any source distribution.
 ```
 
-### T0534
+### T0532
 
 Used by: xml-rs 0.8.29 (`LICENSE`).
 
@@ -33316,7 +33241,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0535
+### T0533
 
 Used by: xmlwriter 0.1.0 (`LICENSE`).
 
@@ -33344,7 +33269,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0536
+### T0534
 
 Used by: y4m 0.8.0 (`LICENSE`).
 
@@ -33373,7 +33298,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0537
+### T0535
 
 Used by: yasna 0.6.0 (`LICENSE-MIT`).
 
@@ -33387,7 +33312,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### T0538
+### T0536
 
 Used by: yazi 0.2.1 (`LICENSE-MIT`).
 
@@ -33413,7 +33338,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### T0539
+### T0537
 
 Used by: yeslogic-fontconfig-sys 6.0.1 (`LICENSE`).
 
@@ -33444,9 +33369,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0540
+### T0538
 
-Used by: zbus 5.13.2 (`LICENSE`); zbus 6.6.0 (`LICENSE`); zbus_macros 5.13.2 (`LICENSE`); zbus_macros 6.8.0 (`LICENSE`); zbus_names 4.3.5 (`LICENSE`); zbus_utils 6.2.0 (`LICENSE`); zbus_xml 5.2.1 (`LICENSE`); zvariant 5.15.1 (`LICENSE`); zvariant_derive 5.15.1 (`LICENSE`).
+Used by: zbus 5.13.2 (`LICENSE`); zbus 6.9.0 (`LICENSE`); zbus_macros 5.13.2 (`LICENSE`); zbus_macros 6.9.0 (`LICENSE`); zbus_names 4.3.5 (`LICENSE`); zbus_utils 6.2.0 (`LICENSE`); zbus_xml 5.2.1 (`LICENSE`); zvariant 5.15.1 (`LICENSE`); zvariant_derive 5.15.1 (`LICENSE`).
 
 ```text
 Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
@@ -33476,7 +33401,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0541
+### T0539
 
 Used by: zcheapstr 1.4.0 (`LICENSE`).
 
@@ -33508,7 +33433,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0542
+### T0540
 
 Used by: zed-scap 0.3.0 (`LICENSE`).
 
@@ -33537,7 +33462,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0543
+### T0541
 
 Used by: zed-xim 0.3.0 (`LICENSE`).
 
@@ -33565,7 +33490,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### T0544
+### T0542
 
 Used by: zerocopy 0.8.63 (`LICENSE-APACHE`); zerocopy-derive 0.8.63 (`LICENSE-APACHE`).
 
@@ -33773,7 +33698,7 @@ Used by: zerocopy 0.8.63 (`LICENSE-APACHE`); zerocopy-derive 0.8.63 (`LICENSE-AP
    limitations under the License.
 ```
 
-### T0545
+### T0543
 
 Used by: zerocopy 0.8.63 (`LICENSE-BSD`); zerocopy-derive 0.8.63 (`LICENSE-BSD`).
 
@@ -33804,7 +33729,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### T0546
+### T0544
 
 Used by: zerocopy 0.8.63 (`LICENSE-MIT`); zerocopy-derive 0.8.63 (`LICENSE-MIT`).
 
@@ -33836,7 +33761,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0547
+### T0545
 
 Used by: zgvariant 2.0.0 (`LICENSE`); zgvariant_derive 2.0.0 (`LICENSE`).
 
@@ -33868,7 +33793,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### T0548
+### T0546
 
 Used by: zlib-rs 0.6.8 (`LICENSE`).
 
@@ -33894,9 +33819,73 @@ freely, subject to the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 ```
 
+### T0547
+
+Used by: zocket 0.2.2 (`LICENSE`).
+
+```text
+Copyright (c) 2026 Zeeshan Ali Khan & zocket contributors
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+```
+
+### T0548
+
+Used by: zoter 0.3.0 (`LICENSE`).
+
+```text
+Copyright (c) 2026 Zeeshan Ali Khan & zoter contributors
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+```
+
 ### T0549
 
-Used by: zruntime 0.2.4 (`LICENSE`).
+Used by: zruntime 0.2.5 (`LICENSE`).
 
 ```text
 Copyright (c) 2026 Zeeshan Ali Khan & zruntime contributors

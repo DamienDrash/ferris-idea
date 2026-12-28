@@ -57,6 +57,18 @@ pub fn first_match(
         .copied()
 }
 
+/// The widest a question gets; a longer sentence goes on in a further line.
+const QUESTION_WIDTH: f32 = 720.;
+
+/// The colour of the line above the rows: a question's sentence is text, a heading is dimmed
+/// (`SPEC-0061` v29 behaviour 78).
+pub fn title_colour(p: &Palette, question: bool) -> ferris_idea_ui::theme::Rgba {
+    match question {
+        true => crate::button_names::readable(&[p.ui_text], p.island.rgb),
+        false => p.ui_dim,
+    }
+}
+
 /// What the popup asks the workbench to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChoiceEvent {
@@ -71,6 +83,8 @@ pub enum ChoiceEvent {
 /// The popup.
 pub struct ChoiceView {
     title: String,
+    /// Whether the title is the sentence of a question, not a heading.
+    question: bool,
     items: Vec<String>,
     /// Icon keys per item, empty for a popup without icons (`SPEC-0059` v7 behaviour 14).
     icons: Vec<&'static str>,
@@ -130,6 +144,7 @@ impl ChoiceView {
     pub fn new(title: String, items: Vec<String>, cx: &mut Context<Self>) -> Self {
         Self {
             title,
+            question: false,
             items,
             icons: Vec::new(),
             limit: None,
@@ -169,6 +184,19 @@ impl ChoiceView {
             .collect();
         self.width = content_width(&self.title, &rows, max);
         self.details = details;
+    }
+
+    /// Makes the title the sentence of a question: as readable and as wide as it needs. Hidden
+    /// characters of the names in it are shown as codes.
+    pub fn set_question(&mut self) {
+        self.question = true;
+        self.title = crate::trust_model::coded(&self.title);
+        self.set_details(Vec::new(), QUESTION_WIDTH);
+    }
+
+    /// Whether the popup asks a question.
+    pub fn is_question(&self) -> bool {
+        self.question
     }
 
     /// The dimmed details of the rows; empty for a popup without.
@@ -530,8 +558,12 @@ impl Render for ChoiceView {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_xs()
-                    .text_color(c(p.ui_dim))
-                    .child(self.title.clone())
+                    .text_color(c(title_colour(p, self.question)))
+                    .child(
+                        div()
+                            .when(self.question, |d| d.flex_1().min_w_0().whitespace_normal())
+                            .child(self.title.clone()),
+                    )
                     // The typed text, and how many checked rows it hides.
                     .when_some(typed, |d, text| {
                         d.child(div().text_color(c(p.ui_text)).child(text))
@@ -661,6 +693,23 @@ mod tests {
         assert_eq!(content_width("Usages", &[(label, detail)], 400.), 400.);
         let title = "x".repeat(100);
         assert!(content_width(&title, &[], 2000.) > 100. * 7.);
+    }
+
+    /// SPEC-0061 AK-54.
+    #[test]
+    fn a_question_reads_as_text_in_every_theme() {
+        use ferris_idea_ui::theme::{ThemeId, contrast, over};
+        for id in ThemeId::ALL {
+            let p = Palette::bundled(id);
+            let colour = title_colour(&p, true);
+            let ratio = contrast(over(colour.rgb, colour.alpha, p.island.rgb), p.island.rgb);
+            assert!(ratio >= crate::palette::TEXT_CONTRAST, "{id:?}: {ratio}");
+            assert_eq!(
+                title_colour(&p, false),
+                p.ui_dim,
+                "a heading stays as it is"
+            );
+        }
     }
 
     /// SPEC-0004 v6 AK-11: the row whose label is the typed text, ignoring case, wins over rows

@@ -1,8 +1,11 @@
 # SPEC-0366: Command line by domain and verb, and the SDK
 
-- **Version:** 2 · **Date:** 2026-12-07 (v1: ROADMAP M11.4, wave 1 of M10–M20; v2: timeouts,
-  cancellation, concurrent and async calls, typed calls for the main verbs, shell completion, the
-  crate `ferris-idea` on crates.io, wave 2)
+- **Version:** 7 · **Date:** 2026-12-27 (v7: the cleaner holds for every command, and JSON at a
+  terminal names what draws nothing, behaviour 21; v6: tests and database rows drawn; v5: the Git
+  log drawn with its graph; v4: usages drawn for people, a linear mode, ROADMAP M33.6; v3: foreign
+  text is cleaned before it reaches a terminal, ROADMAP M33.6, ADR-0047; v1: ROADMAP M11.4, wave 1
+  of M10–M20; v2: timeouts, cancellation, concurrent and async calls, typed calls for the main
+  verbs, shell completion, the crate `ferris-idea` on crates.io, wave 2)
 - **Sources:** `GEN` (command lines generated from an API description, as cloud and container
   command-line tools build `<group> <verb> --option value` from their API schemas; `--json` for
   scripts; exit statuses a script can branch on; client libraries that start a tool's server
@@ -15,7 +18,15 @@
   the project owner) and of 2026-12-04 ~17:00 (secure the name `ferris-idea` on crates.io with a
   functional crate, no placeholder). v2: `STD` MCP 2025-06-18 `notifications/cancelled`;
   `GEN` completion scripts of bash, zsh and fish generated from a command description; Rust
-  `std::future::Future` and `Waker` (no executor named). No observation of the reference: the reference has no command line per
+  `std::future::Future` and `Waker` (no executor named). v3: `STD` ECMA-48 (control functions and
+  sequences), the Unicode Character Database (format and default-ignorable characters), Unicode
+  Technical Report 36 (bidirectional text spoofing); ADR-0047 condition "one common cleaner".
+  v4: `GEN` (answers cut to the width of a terminal, `COLUMNS`),
+  `STD` ECMA-48 SGR 30–37 (the terminal's own colors), the conventions `NO_COLOR` and `TERM=dumb`;
+  ADR-0047 decision 2 and conditions. v5: `GEN` (line graphs of commits as text), SPEC-0086 v3
+  behaviour 8 (the lanes of the graph). v6: `GEN` (tables cut to the width of a terminal, one list
+  per row when they do not fit), SPEC-0045 (test reports).
+  No observation of the reference: the reference has no command line per
   operation and no SDK.
 - **Feature matrix rows:** none (ROADMAP M11.4; AI-native phase after GO-5 of 2026-11-24).
 
@@ -41,9 +52,10 @@ call from the shell has exactly the rights of the same call from an agent.
    list, and anything else (an object, a choice by `$ref`, a schema without a type) takes JSON, or
    the word as text when it is no JSON. There are no positional arguments. [GEN, STD]
 3. **Common options.** Every verb takes `--project <directory>` (the project folder; the current
-   folder when left out), `--json`, `--input <json>` (all arguments as one JSON object; options
-   given beside it win) and `--help`/`-h`. A property named like a common option (`project`,
-   `json`, `input`, `help`) is given only through `--input`, and the verb's help says so. [GEN]
+   folder when left out), `--json`, `--linear` (v4, behaviour 25), `--input <json>` (all arguments
+   as one JSON object; options given beside it win) and `--help`/`-h`. A property named like a
+   common option (`project`, `json`, `linear`, `input`, `help`) is given only through `--input`, and
+   the verb's help says so. [GEN]
 4. **Checked before the call.** An unknown option, a value of the wrong kind, a missing value, a
    positional word, a `--input` that is no JSON object and a missing required property are
    refused before any server starts, naming what is wrong and pointing at the verb's help. [GEN]
@@ -155,6 +167,81 @@ call from the shell has exactly the rights of the same call from an agent.
     because the workspace's own package `ferris-idea` is the program and stays unpublished. The
     rules of behaviour 13 hold for it. [Decision of 2026-12-04 ~17:00]
 
+### Foreign text at a terminal (v3)
+20. **One cleaner.** Text of agents, files, programs, Git and databases passes one function before
+    a terminal gets it, `ferris_idea_core::terminal_text::clean`; the window's system check and
+    the terminal companion use the same list of characters that draw nothing. The cleaned text
+    holds no character that commands a terminal or changes how the text around it is drawn:
+    - escape sequences (ECMA-48, introduced by ESC or by one C1 character) go. A string sequence
+      (OSC, DCS, SOS, PM, APC) goes with its content when it ends in the same line; one without
+      an end loses only its introducer, so that it cannot swallow what follows;
+    - control characters except tab and line break, bidirectional controls, line and paragraph
+      separators, tag characters and every other character that draws nothing go;
+    - where something went, one `U+FFFD` stands for the whole run, so a name that hides something
+      never looks like a clean one. Without a mark go what programs and people use every day:
+      sequences that only set color and style, erase the rest of a line or choose the ASCII
+      character set, the joiners `U+200C` and `U+200D`, and the variation selectors
+      `U+FE00`–`U+FE0F`;
+    - a carriage return is a line break, so nothing overwrites the text before it;
+    - a line of more than 4000 characters is cut and says how many more it has.
+    Every other character, letters of every script among them, stays as it is. [STD, GEN]
+21. **Where it applies.** Everything a command prints for people passes the cleaner when the
+    stream it goes to (standard output for the answer, standard error for errors and notes) is a
+    terminal. That is `ferris-idea <domain> <verb>` and, since v7, also `open`, `open --print`,
+    `trust`, `call`, `quit`, `serve`, `device`, `agent-bench` and `drive`. **v7:** What
+    the commands added here say is one line per message: a line break inside a name, a value or an
+    error is shown as `↵`, as in behaviour 23; only help texts, outlines and the picture of a
+    pairing link have lines of their own. The questions of `serve --pair` show the name of a
+    device in quotes, shortened to 60 characters. JSON (`--json`, the answer of `call`, the report
+    of `agent-bench`, the answers of `device`) is not cleaned,
+    because that would change its values. At a terminal, `U+007F`–`U+009F` and every character of
+    behaviour 20 that draws nothing are written in it as `\uXXXX`, above `U+FFFF` as a surrogate
+    pair, so it stays the same JSON value. A stream that goes into a file or a pipe is byte for
+    byte what it was in v2, JSON too. Rights, safe mode, refusals and exit statuses are not
+    touched. [ADR-0047]
+
+### Drawn answers (v4)
+22. **When.** The capabilities of behaviour 24 have a view for people. It is used only when standard
+    output is a terminal and `--json` is not given. In every other case, for every other
+    capability, and for an answer whose shape the view does not know, the output is the one of
+    behaviours 6, 20 and 21; a file, a pipe and `--json` get the bytes they got in v3. A view
+    changes nothing about the call: arguments, rights, project trust, refusals, errors and exit
+    statuses are the same. It says nothing the answer does not hold. [ADR-0047]
+23. **Look.** A head line names what is shown, of what, and the count at the right, over a rule;
+    there are no boxes and nothing moves or is drawn twice. Colors are the terminal's own (SGR
+    31–36, bold, underline), so its scheme rules; text to be read is never dim, and a state is
+    always a word beside its sign. `NO_COLOR` with a value leaves the styles out and nothing else.
+    Lines are fitted to the terminal, to at most 120 and at least 40 columns; notes are sentences
+    the terminal wraps, as it does messages, the output of programs and values shown whole; tables
+    take the whole width. The width is the terminal's, else `COLUMNS`, else 80; wide characters
+    count twice. All foreign text passes the cleaner of behaviour 20, a line break inside a value is
+    shown as `↵`. [STD, GEN]
+24. **Views.**
+    - `code find-usages`: the name, the counts of usages, files and mentions in comments, where
+      it is defined, then per file its path with its count and per usage the line (from 1), the
+      text with the name marked, and at the right what the usage does and in which method or
+      class. A text that is too long is cut so that the name stays in sight.
+    - `git log` (v5): per commit the graph, the short id, the summary, the author and the day in the
+      person's time zone, from 100 columns on also the time. Lanes part and join in rows of their
+      own; a line that only crosses another keeps its `│`. More lanes than an eighth of the width
+      end in `…`. A log filtered by author, time, path or text shows dots without lines, because
+      commits are missing between them. In the linear mode a merge is called one.
+    - `execution run-configuration` with a real run and `execution parse-test-report` (v6): the
+      counts of failed, wrong, skipped and passed tests and the time; then the tests, the failed
+      ones first, each with its state, name, class or file and time, and under a test that did not
+      pass its message and up to 20 lines of details. A step without a report, or one that failed
+      although no test did, shows how it ended and its output. A dry run has no view.
+    - `database run-sql` and `database read-table-data` (v6): the number of rows, also of how many
+      when there are more, and the rows under their column names, numbers below each other, SQL
+      `NULL` as `<null>`. When the table is too wide, its widest columns are cut with `…` down to
+      8 columns and a last line says so; when it still does not fit, every row is a list of names
+      and values. Counts of changed rows, errors with their SQLSTATE, notices and statements that
+      were not run are sentences; so is what a script needs that was not applied.
+25. **Linear mode.** With `--linear`, with `FERRIS_IDEA_LINEAR` set to anything but `0`, or with
+    `TERM=dumb`, a view prints plain sentences from top to bottom, one line per usage, commit, test
+    or row, without color, signs, rules, columns or a graph, for screen readers and terminals that
+    cannot draw. The option changes nothing where no view is used. [ADR-0047 decision 7]
+
 ## Acceptance criteria
 - **AK-1** Given the registry, then every capability is exactly one verb of its domain, every
   verb finds its capability, and every domain's `--help` lists exactly its verbs with their
@@ -205,6 +292,43 @@ call from the shell has exactly the rights of the same call from an agent.
   only dependency is `ferris-idea-sdk` of its own version, which equals the SDK's version, with
   the metadata of behaviour 13; its source builds against the SDK of the workspace and names the
   SDK's client. (behaviour 19)
+- **AK-16** (v3) Given texts with sequences of every kind, ended and unended, with 7-bit and C1
+  introducers, with bidirectional, invisible and tag characters, carriage returns and a line of
+  5000 characters, when they are cleaned, then none of these is left, one mark stands per run,
+  colors, joiners and variation selectors leave none, text behind an unended sequence stays
+  readable, and text without any of them is unchanged; cleaning twice changes nothing more. A
+  text of a million introducers is cleaned in linear time. (behaviour 20)
+- **AK-17** (v3) Given a file whose name and text set the terminal's title, turn text around and
+  hide it, when its verbs run at a terminal, then the title stays, the text is readable with its
+  marks, and an error that names the file does no more. (v7) The same holds, on one line, for a folder's name in
+  `open`, `trust status`, `trust add`, `trust list` and `quit`, for the text of a file in
+  `open --print`, for the errors of `call`, `agent-bench`, `serve`, `device` and `drive` and for a
+  device's name in the questions of `serve --pair`; the JSON of
+  `call` and of `--json` holds no such character at a terminal and is the same value; in a pipe
+  the answers hold the text as it is. (behaviours 20, 21)
+- **AK-18** (v4) Given an answer of `code.find_usages`, when it is drawn, then it equals the golden
+  text at 60 columns, and only whole words are marked. (behaviour 24)
+- **AK-19** (v4) Given every view, with plain and with hostile text, at 40, 80, 120 and 200 columns,
+  then no line is too wide, the text without its styles equals the text without color, the styles
+  are the terminal's own, and nothing but clean text is left; linear output holds no sign, rule,
+  column or style; an answer of another shape has no view. (behaviours 20, 22, 23, 25)
+- **AK-20** (v4) Given the variables `NO_COLOR`, `TERM`, `COLUMNS` and `FERRIS_IDEA_LINEAR` and the
+  option, then color, width and mode follow behaviours 23 and 25.
+- **AK-21** (v4) Given a project, when a verb with a view runs into a pipe and into a file, then the
+  bytes equal the indented JSON `ferris-idea call` prints for the same call, and with `--json`,
+  at a terminal too, they are the one line of behaviour 6; at a terminal of 80 and of 120
+  columns the view stands, with `TERM=dumb` its sentences. (behaviours 22, 25)
+- **AK-22** (v5) Given a history with a merge, when it is drawn, then the lanes part and join as
+  the golden text shows, crossing lines are not joined, and a filtered log has no lines; a
+  message with escape sequences commands nothing. (behaviours 20, 24)
+- **AK-23** (v6) Given a report with passed, failed and skipped tests, when it is drawn, then it
+  equals the golden text at 70 columns; a failed step without a report, and one whose report
+  blames no test, shows its output; a dry run has no view. (behaviour 24)
+- **AK-24** (v6) Given results with rows, a count and an error, when they are drawn, then they equal
+  the golden text at 60 columns; a value too long is cut and that is said, twelve wide columns
+  become a list per row, a script that was not applied says what it needs. (behaviour 24)
+- **AK-25** (v6) Given a SQLite connection and a test report, then AK-21 holds for them, and without
+  the person's right a terminal gets the refusal a pipe gets. (behaviours 20, 22)
 
 ## Out of scope
 - Publishing the crates: a release step after the merge, with the project owner's token

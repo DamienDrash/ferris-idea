@@ -241,7 +241,8 @@ class Finalize(unittest.TestCase):
         v = "1.2.3"
         names = [f"FerrisIDEA-{v}-macos-arm64.dmg", f"FerrisIDEA-{v}-macos-arm64.dmg.sha256",
                  f"ferris-idea_{v}_amd64-unsigned.deb", f"ferris-idea_{v}_arm64-unsigned.deb",
-                 f"ferris-idea-mcp-{v}.mcpb", f"ferris-idea-mcp-{v}.mcpb.sha256", f"ferris-idea-{v}.intoto.jsonl"]
+                 f"ferris-idea-mcp-{v}.mcpb", f"ferris-idea-mcp-{v}.mcpb.sha256", f"ferris-idea-{v}.intoto.jsonl",
+                 f"ferris-idea-mcp-{v}.mcpb.macos-check.json"]
         for a in ("x86_64", "aarch64"):
             names += [f"ferris-idea-{v}-linux-{a}-unsigned.tar.gz", f"ferris-idea-serve-{v}-linux-{a}-unsigned.tar.gz",
                       f"ferris-idea-{v}-{a}-unsigned.AppImage", f"ferris-idea-{v}-{a}-unsigned.AppImage.zsync",
@@ -270,6 +271,16 @@ class Finalize(unittest.TestCase):
         code, out = self.expected(self.files(("x86_64.dmg", "x86_64.dmg.sha256"), ("arm64.dmg", "arm64.dmg.sha256")))
         self.assertEqual(code, 1)
         self.assertIn("missing on the draft: FerrisIDEA-1.2.3-macos-arm64.dmg", out)
+
+    def test_the_result_of_the_check_on_a_mac_is_required(self):
+        result = "ferris-idea-mcp-1.2.3.mcpb.macos-check.json"
+        code, out = self.expected(self.files() - {result})
+        self.assertEqual((code, out.strip()), (1, f"::error::missing on the draft: {result}"))
+        self.assertIn('mac_check.py verify "$bundle.macos-check.json" "$bundle" "$VERSION"',
+                      step("The MCP Bundle passed its checks on a Mac"))
+
+    def test_no_job_of_a_release_waits_for_a_hosted_mac(self):
+        self.assertNotRegex(WORKFLOW.read_text(encoding="utf-8"), r"(runner|runs-on): *macos")
 
     def test_a_checksum_names_its_own_dmg(self):
         for named, code in (("x86_64", 0), ("arm64", 1)):

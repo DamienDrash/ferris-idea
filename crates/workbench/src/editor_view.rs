@@ -417,6 +417,8 @@ mod line_authors;
 pub use line_authors::line_author_id;
 #[path = "editor_gutter_focus.rs"]
 mod gutter_focus;
+#[path = "editor_text_pointer.rs"]
+mod text_pointer;
 #[path = "editor_wrap.rs"]
 mod wrap;
 
@@ -839,6 +841,9 @@ pub struct EditorView {
     fold_arrows_on_hover: bool,
     /// The pointer is over the editor.
     pointer_inside: bool,
+    /// The name under the pointer while the modifier of a jump is held (`SPEC-0061` v32
+    /// behaviour 80).
+    jump_name: Option<Range<usize>>,
     /// The first keystroke of a shortcut of two, waiting for the second (`SPEC-0083` v8
     /// behaviour 23).
     first_stroke: Option<Keystroke>,
@@ -1034,6 +1039,7 @@ impl EditorView {
             fold_regions: (u64::MAX, Outline::default()),
             fold_arrows_on_hover: true,
             pointer_inside: false,
+            jump_name: None,
             first_stroke: None,
             saves: 0,
             editorconfig: Default::default(),
@@ -5458,13 +5464,14 @@ impl EditorView {
     fn on_modifiers(
         &mut self,
         event: &gpui::ModifiersChangedEvent,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) {
         if self.field {
             return;
         }
         let m = &event.modifiers;
+        self.track_jump_name(window.mouse_position(), m, cx);
         let none = !(m.alt || m.control || m.shift || m.platform || m.function);
         self.caret_gesture.modifiers(
             crate::caret_gesture::modifier_alone(m),
@@ -5858,6 +5865,7 @@ impl EditorView {
         if event.pressed_button.is_none() && !self.field {
             self.track_problem_hover(event.position, cx);
             self.track_doc_hover(event.position, cx);
+            self.track_jump_name(event.position, &event.modifiers, cx);
         }
         let button = if self.column_drag.is_some() {
             self.column_button
@@ -6076,6 +6084,7 @@ impl EditorView {
                 .right_0()
                 .h(px(line_height()))
                 .overflow_hidden()
+                .cursor_default()
                 .bg(c(p.popup))
                 .border_b_1()
                 .border_color(c(p.popup_border))
@@ -7927,10 +7936,13 @@ impl Render for EditorView {
                             if this.gutter_moved {
                                 cx.notify();
                             }
-                            frame
+                            (frame, this.pointer_hitboxes(window))
                         })
                     },
-                    move |bounds, frame, window, cx| {
+                    move |bounds, (frame, pointers), window, cx| {
+                        for (part, style) in &pointers {
+                            crate::text_pointer::over(window, part, *style);
+                        }
                         let focused = focus.is_focused(window);
                         paint(frame, focused, window, cx);
                         input_entity.update(cx, |this, cx| this.painted(cx));

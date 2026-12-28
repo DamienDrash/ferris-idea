@@ -51,11 +51,32 @@ rustup component add rust-analyzer --toolchain nightly-aarch64-apple-darwin
   usages, call hierarchy, rename across files, inspections and quick fixes from rust-analyzer.
 - **Reformat Code** (<kbd>⌥</kbd><kbd>⌘</kbd><kbd>L</kbd>, <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>L</kbd>) formats with rustfmt through
   rust-analyzer. A selection is formatted as part of the whole file.
+- **Code › Generate…** (<kbd>⌘</kbd><kbd>N</kbd>, <kbd>Alt</kbd><kbd>Insert</kbd>), also in the editor's context menu: with the
+  caret in a struct with named fields, `new`, getters or setters for the fields you check. It works
+  without rust-analyzer. A field you leave out of `new` is filled with `Default::default()`.
 - Wrong types and missing modules are marked while you type; the errors and warnings of
   `cargo check` follow each time you save.
 - **Not available:** the type hierarchy, because rust-analyzer does not offer one.
 
-Without the server, a Rust file still has highlighting, its structure and text search.
+Without the server, a Rust file still has highlighting, its structure, Generate and text
+search, and Optimize Imports sorts.
+
+## Optimize imports
+
+**Code › Optimize Imports** (<kbd>⌃</kbd><kbd>⌥</kbd><kbd>O</kbd>, <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>O</kbd>) sorts the `use`
+declarations of each block in the order rustfmt has for your edition and removes duplicates. It
+leaves re-exports, glob imports and imports with an attribute or comment where they are.
+
+Unused imports are removed when all of this holds:
+
+- The file is saved and belongs to a Cargo project you trust.
+- `cargo check`, run by rust-analyzer for this text, finishes without compiler errors and calls the
+  import unused.
+- No code that check may have skipped can need the import: tests, code behind `cfg`, macros of the
+  project, and modules below the file.
+
+Otherwise the import stays, and the status bar names it with the reason. For example, a trait that
+only your `#[cfg(test)]` module uses is unused in the library build but stays.
 
 ## Run and test
 
@@ -103,8 +124,8 @@ Only the plain `cargo build` is followed: `--release`, `-p`, `--target` and simi
 
 ## Shortcuts
 
-<ShortcutFinder ids={['RunClass', 'DebugClass', 'ToggleLineBreakpoint', 'ReformatCode', 'GotoImplementation']} />
+<ShortcutFinder ids={['RunClass', 'DebugClass', 'ToggleLineBreakpoint', 'Generate', 'ReformatCode', 'OptimizeImports', 'GotoImplementation']} />
 
 ## For agents
 
-<ToolExplorer names={['language_servers', 'run_markers', 'run_command', 'format_file', 'debug_start']} />
+<ToolExplorer names={['language_servers', 'run_markers', 'run_command', 'format_file', 'optimize_imports', 'generate_choices', 'generate_code', 'debug_start']} />

@@ -1,4 +1,4 @@
-<!-- translation-of: README.md blob: 8dfd6522f0cf17a53654f534fc5abbda9b70d45a review: needed -->
+<!-- translation-of: README.md blob: 6ef5dd52c4d28540015e9c1320333294e25f2635 review: needed -->
 <!-- Ce fichier est une traduction française de README.md. En cas de divergence, la version anglaise fait foi. -->
 <p align="center">
   <picture>
@@ -114,16 +114,17 @@ commande d'installation de celui qui manque.
 
 <a id="whats-new"></a><a id="whats-new-in-15"></a>
 
-## Nouveautés de la 1.17
+## Nouveautés de la 1.18
 
-Publiée le 2026-12-28. **Mettez à jour si vous utilisez une version antérieure :** elle comble des failles
-de sécurité.
+Publiée le 2026-12-29. **Mettez à jour si vous utilisez une version antérieure :** elle corrige un défaut rare qui
+pouvait faire perdre des modifications lors d'un commit ou d'un changement de branche.
 
-- Rien de ce que vous tapez n'est écrasé sans question : enregistrer par-dessus un fichier modifié par un autre
-  programme, changer de branche, fusionner et réinitialiser demandent d'abord.
-- Les barres latérales et la barre d'outils affichent le nom de leurs boutons, et une touche mène d'une zone de la fenêtre à la suivante.
-- L'historique local liste les fichiers supprimés d'un dossier et les restaure.
-- Les utilisations, le journal Git, les résultats de tests et les lignes d'une base de données sont lisibles dans un terminal.
+- Une modification faite dans la seconde qui suit l'indexation n'est plus ignorée, et ce qu'un autre programme
+  indexe pendant un commit ou un changement de branche reste dans l'index.
+- En Rust, Generate… écrit `new`, les getters et les setters, et Optimize Imports trie les imports et retire ceux
+  qui sont inutilisés lorsqu'un `cargo check` récent le prouve.
+- Les menus s'ouvrent juste sous leurs boutons, et un second clic les ferme.
+- La souris prend le curseur de texte au-dessus du texte, et la fenêtre des branches montre les noms longs.
 
 En clair : [What's new](https://damiendrash.github.io/ferris-idea/whats-new/) (en anglais). Toutes les
 modifications : [CHANGELOG.md](CHANGELOG.md) (en anglais).
@@ -226,7 +227,7 @@ modifie quelque chose laisse une ligne dans un journal local.
 > son modèle.
 > [Toutes les limites connues](https://damiendrash.github.io/ferris-idea/explanation/security-and-privacy/#known-limits) (en anglais)
 
-Ferris IDEA offre 507 outils MCP. Comptés avec la v1.17.0 le 2026-12-28. Un nombre ne dit rien de la
+Ferris IDEA offre 507 outils MCP. Comptés avec la v1.18.0 le 2026-12-29. Un nombre ne dit rien de la
 profondeur : [tous les outils avec leurs droits](https://damiendrash.github.io/ferris-idea/reference/mcp-tools/) (en anglais).
 
 ## L'utiliser, ou pas encore

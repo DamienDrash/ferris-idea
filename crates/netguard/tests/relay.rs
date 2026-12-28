@@ -3,12 +3,13 @@
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use ferris_idea_netguard::relay::hub::{Record, Relay};
+use ferris_idea_netguard::relay::hub::{ASKED, Record, Relay};
 use ferris_idea_netguard::relay::pass::{Grant, Held};
 use ferris_idea_netguard::relay::provider::Upstream;
 use ferris_idea_operations::ai_use::AiUse;
@@ -52,6 +53,16 @@ struct World {
 
 /// A relay whose provider has a certificate for `name` and answers each request with `answer`.
 fn world(ai: AiMode, name: &str, answer: impl Fn(&mut Tls) + Send + Sync + 'static) -> World {
+    world_with(ai, name, |_, _| true, answer)
+}
+
+/// [`world`] whose log `takes` each record or not, and sees the folder of the ledger at that moment.
+fn world_with(
+    ai: AiMode,
+    name: &str,
+    takes: impl Fn(&Record, &Path) -> bool + Send + Sync + 'static,
+    answer: impl Fn(&mut Tls) + Send + Sync + 'static,
+) -> World {
     #[allow(deprecated)]
     let ring = Arc::new(rustls::crypto::ring::default_provider());
     let versions = [&rustls::version::TLS13];
@@ -106,11 +117,18 @@ fn world(ai: AiMode, name: &str, answer: impl Fn(&mut Tls) + Send + Sync + 'stat
     });
     let records: Arc<Mutex<Vec<Record>>> = Arc::default();
     let kept = Arc::clone(&records);
+    let ledger = dir.path().to_owned();
     let relay = Relay::new(
         org(ai),
         paid,
         Upstream::through(Arc::new(client), connect),
-        Arc::new(move |r| kept.lock().unwrap().push(r.clone())),
+        Arc::new(move |r| {
+            let taken = takes(r, &ledger);
+            if taken {
+                kept.lock().unwrap().push(r.clone());
+            }
+            taken
+        }),
     );
     let relay = relay.unwrap();
     if !is_capped {
@@ -169,10 +187,18 @@ impl World {
         answer
     }
 
+    /// The outcomes that were recorded.
+    fn outcomes(&self) -> Vec<Record> {
+        let all = self.records.lock().unwrap().clone();
+        all.into_iter().filter(|r| r.code != ASKED).collect()
+    }
+
+    /// The last outcome, which is then forgotten.
     fn record(&self) -> Record {
         let until = Instant::now() + WAIT;
         loop {
-            if let Some(last) = self.records.lock().unwrap().pop() {
+            if let Some(last) = self.outcomes().pop() {
+                self.records.lock().unwrap().clear();
                 return last;
             }
             assert!(Instant::now() < until, "no record");
@@ -414,10 +440,10 @@ fn requests_at_the_same_time_do_not_pass_the_cap() {
     let mut agents: Vec<_> = (0..8).map(|_| w.send(&request)).collect();
     let refused = |n: usize| {
         let until = Instant::now() + WAIT;
-        while w.records.lock().unwrap().len() < n && Instant::now() < until {
+        while w.outcomes().len() < n && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(5));
         }
-        w.records.lock().unwrap().clone()
+        w.outcomes()
     };
     let early = refused(5);
     assert_eq!(early.len(), 5);
@@ -454,6 +480,66 @@ fn requests_at_the_same_time_do_not_pass_the_cap() {
         answer.contains("ai_cap: the organisation's cap has 0 units left"),
         "{answer}"
     );
+}
+
+/// Behaviours 68e, 68h: whoever gets the request, a refusal or the end of an answer finds the record of it in the log
+/// and its cost in the ledger, however slow the log is.
+#[test]
+fn a_request_is_recorded_before_it_leaves_and_its_outcome_before_it_is_answered() {
+    let estimate = BODY.len() as u64 + 100 + 2_000;
+    let log: Arc<Mutex<Vec<String>>> = Arc::default();
+    let (writes, reads) = (Arc::clone(&log), Arc::clone(&log));
+    let takes = move |r: &Record, ledger: &Path| {
+        std::thread::sleep(Duration::from_millis(100));
+        let used = AiUse::open(ledger).unwrap().used("ann");
+        let line = format!("{} {} {} of {used}", r.code, r.status, r.units);
+        writes.lock().unwrap().push(line);
+        true
+    };
+    let (tx, at_provider) = channel();
+    let w = world_with(capped(1_000_000), PROVIDER, takes, move |tls| {
+        tx.send(reads.lock().unwrap().clone()).unwrap();
+        tls.write_all(whole("200 OK", "", USED).as_bytes()).unwrap();
+    });
+    let held = w.agent();
+    let answer = w.ask(&post(&held, "", BODY));
+    let at_end = log.lock().unwrap().clone();
+    assert!(answer.ends_with("\r\n0\r\n\r\n"), "{answer}");
+    let asked = format!("asked 0 {estimate} of {estimate}");
+    assert_eq!(
+        at_provider.recv_timeout(WAIT).unwrap(),
+        [asked.as_str()],
+        "when the provider had the request"
+    );
+    assert_eq!(at_end, [asked.as_str(), " 200 25 of 25"]);
+
+    // What never leaves has only its outcome, before the first byte of the refusal.
+    let other = post(&held, "", BODY).replace("/v1/messages", "/v1/files");
+    let mut first = [0u8; 1];
+    w.send(&other).read_exact(&mut first).unwrap();
+    assert_eq!(log.lock().unwrap()[2..], ["ai_relay 404 0 of 25"]);
+}
+
+/// Behaviour 68h: without its first record a request does not leave and costs nothing; without the one of its
+/// outcome the answer does not end like a whole one.
+#[test]
+fn a_request_that_cannot_be_recorded_does_not_leave_or_end_whole() {
+    let answers = || says(whole("200 OK", "", USED));
+    let w = world_with(capped(1_000_000), PROVIDER, |_, _| false, answers());
+    let held = w.agent();
+    let answer = w.ask(&post(&held, "", BODY));
+    assert!(answer.starts_with("HTTP/1.1 503 "), "{answer}");
+    assert!(answer.contains("ai_relay: "), "{answer}");
+    assert!(w.asked.try_recv().is_err(), "it left");
+    assert_eq!(AiUse::open(w.dir.path()).unwrap().used("ann"), 0);
+
+    let first = |r: &Record, _: &Path| r.code == ASKED;
+    let w = world_with(capped(1_000_000), PROVIDER, first, answers());
+    let held = w.agent();
+    let answer = w.ask(&post(&held, "", BODY));
+    assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
+    assert!(!answer.ends_with("0\r\n\r\n"), "it looks whole: {answer}");
+    assert_eq!(AiUse::open(w.dir.path()).unwrap().used("ann"), 25);
 }
 
 /// Behaviours 13, 14, 16: nothing is issued with AI off, for a provider that is not allowed, or

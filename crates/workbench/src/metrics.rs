@@ -130,6 +130,25 @@ pub fn menu_frame() -> Div {
         .shadow_lg()
 }
 
+/// `menu` right under the button it is a child of, or of the box that holds only the button: from the
+/// button's left edge to the right, with `right` from its right edge to the left (`SPEC-0061` v32
+/// behaviour 81). Where a child without a place of its own lies depends on the box around it: below
+/// the button in a block, in the middle of a centred row. So the place is said here, and once.
+pub fn under_button(right: bool, menu: impl IntoElement) -> Div {
+    let anchor = match right {
+        true => gpui::Anchor::TopRight,
+        false => gpui::Anchor::TopLeft,
+    };
+    let corner = div().absolute().top(gpui::relative(1.)).size_0();
+    let corner = match right {
+        true => corner.right_0(),
+        false => corner.left_0(),
+    };
+    corner.child(gpui::deferred(
+        gpui::anchored().anchor(anchor).snap_to_window().child(menu),
+    ))
+}
+
 /// One menu item; `selected` draws the selection.
 pub fn menu_item(id: impl Into<ElementId>, selected: bool) -> Stateful<Div> {
     let p = Palette::current();
@@ -183,6 +202,8 @@ pub fn field_frame() -> Div {
         // A long text stays inside the field (`SPEC-0108` v6 behaviour 15).
         .min_w_0()
         .overflow_hidden()
+        // Beside the text too (SPEC-0061 v32 behaviour 80).
+        .cursor_text()
         .rounded(px(CONTROL_CORNER))
         .border_1()
         .border_color(c(p.separator))

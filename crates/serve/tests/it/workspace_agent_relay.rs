@@ -249,8 +249,13 @@ fn the_key_reaches_the_provider_and_nothing_else() {
     assert!(said.contains("ai_provider: "), "{said}");
     provider.heard_nothing();
 
-    let recorded = || t.a.log().contains("| ai.request | shop: agent ");
-    t.a.until("the request is recorded", recorded);
+    // Behaviour 68h: whoever has the whole answer finds both events; one for another provider is counted only.
+    let log = t.a.log();
+    let events = log
+        .lines()
+        .filter(|l| l.contains("| ai.request | shop: agent "));
+    let outcomes: Vec<_> = events.filter_map(|l| l.rsplit(" | ").next()).collect();
+    assert_eq!(outcomes, ["asked", "200"], "{log}");
     let arguments = std::fs::read_to_string(t.a.root.join("said")).unwrap();
     let engine = t.a.s.engine.bodies().join("\n");
     assert!(engine.contains("agent-run"), "the start is among them");
@@ -446,7 +451,8 @@ fn a_cap_holds_over_all_agents() {
     provider.broken.recv_timeout(WAIT).unwrap();
     is_refused(&second_way, &large);
     passes(&small);
-    let recorded = || t.a.log().matches("| ai.request | ").count() >= 7;
+    // Seven outcomes, and before three of them that the request left.
+    let recorded = || t.a.log().matches("| ai.request | ").count() >= 10;
     t.a.until("every request is recorded", recorded);
     let used = AiUse::open(&t.a.root.join("data/usage/ai")).unwrap();
     let used = used.used("device:Ada");

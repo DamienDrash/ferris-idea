@@ -4,6 +4,10 @@
 # winget on Windows. A manager whose manifest the current release does not have is skipped
 # (docs/PACKAGING.md). Rules as for ci.yml: GitHub-hosted runners, no secrets, read-only token,
 # every `uses:` pinned to a full commit id with its release tag in a comment.
+#
+# Hosted Macs are scarce, so nothing waits for one: the cask's job shows its result on a pull request
+# without failing the run, and is left out on a push to main. It runs on main once a day (alone) and
+# by hand; there a red cask check fails the run, and the daily one fails too when no Mac came.
 name: Packages
 
 on:
@@ -28,6 +32,8 @@ on:
       - "packaging/winget/**"
       - "scripts/packaging/**"
       - ".github/workflows/packages.yml"
+  schedule:
+    - cron: "47 3 * * *"
   workflow_dispatch:
 
 permissions:
@@ -50,10 +56,13 @@ jobs:
           persist-credentials: false
       - run: python3 -I scripts/packaging/generate_test.py
       - id: which
+        env:
+          EVENT: ${{ github.event_name }}
         run: |
           has() { if [ -e "$2" ]; then echo "$1=true"; else echo "$1=false"; fi; }
           {
             has cask packaging/homebrew/Casks/ferris-idea.rb
+            [ "$EVENT" != schedule ] || exit 0 # the daily run is for the cask
             has aur packaging/aur/PKGBUILD
             has flatpak packaging/flatpak/io.github.DamienDrash.FerrisIDEA.json
             has scoop packaging/scoop/ferris-idea.json
@@ -64,7 +73,8 @@ jobs:
   cask:
     name: Homebrew cask
     needs: manifests
-    if: needs.manifests.outputs.cask == 'true'
+    if: needs.manifests.outputs.cask == 'true' && github.event_name != 'push'
+    continue-on-error: ${{ github.event_name == 'pull_request' }}
     runs-on: macos-latest
     timeout-minutes: 30
     env:
@@ -96,6 +106,18 @@ jobs:
           grep -q "^ferris-idea $want" version.txt
           brew uninstall --cask --zap local/test/ferris-idea
           test ! -e /Applications/FerrisIDEA.app
+
+  # A job that never got a Mac ends as cancelled, not as failed: this makes the daily run red then too.
+  daily-cask:
+    name: The daily cask check ran
+    needs: [manifests, cask]
+    if: ${{ always() && github.event_name == 'schedule' && needs.manifests.outputs.cask == 'true' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          RESULT: ${{ needs.cask.result }}
+        run: |
+          [ "$RESULT" = success ] || { echo "::error::the daily cask check ended as: $RESULT"; exit 1; }
 
   aur:
     name: AUR (ferris-idea-bin, x86_64)

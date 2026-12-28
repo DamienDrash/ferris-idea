@@ -1,6 +1,7 @@
 # SPEC-0386: Operations — self-host configuration, full export, compute budgets, AI per organisation, provider control plane
 
-- **Version:** 3.28 · **Date:** 2026-12-26 (v3.28: what of AK-31 runs in a real browser and what through a protocol
+- **Version:** 3.29 · **Date:** 2026-12-28 (v3.29: an agent's AI request is recorded before it leaves, and its outcome
+  before the agent has the whole answer, behaviour 68h, AK-30; v3.28: what of AK-31 runs in a real browser and what through a protocol
   client, accepted by the Project Owner; v3.27: what a cap lets through has a number of its own, and what the server
   proves of the relay with running agents, behaviours 68e, 68j, AK-30; v3.26: what the agent host in a workspace does with the server's agents, and how a
   person answers one there, behaviours 67a, 67b, 67h, 67i, AK-35; v3.25: an agent's definition says where in its arguments the relay's
@@ -822,6 +823,13 @@ container of one project, started as SPEC-0371 and SPEC-0387 say. The **inner ba
     workspace ends. Requests without a valid credential, and those over the limits of behaviour 68d, are what a program inside
     can send without end: they count as dropped messages and are recorded once a minute with their number (behaviour
     73). [rule 12]
+    **v3.29:** *Before, not after,* as in behaviour 73. A request that is about to leave has a first event with the outcome
+    `asked` and the units charged ahead, written before its first byte goes to the provider; when it cannot be written, nothing
+    leaves and the answer is `503 ai_relay: …`, if the agent, which ends with it (67i), still takes one. What the relay refuses by itself has only its outcome. The event of the outcome is
+    written, and under `capped` the charge replaced (68e), before the agent gets the refusal or the end of the answer. When it
+    cannot be written, an answer already passed on ends like a broken one. So `asked` without an outcome after it means that
+    the server ended meanwhile, or could not write; the estimate stays charged when the server ended. A charge that cannot be replaced
+    is said in the server's output. Before, both came after the answer, and a crash between them left no trace of the request.
 68i. **v3.22: The key of a person.** `ai.key` `{provider, key}` (right `agents`) hands a key to the server, and with
     `key: null` takes it back; it needs `own_key`, an allowed provider, and a person who is signed in on this server and may run
     something; a guest of the room is refused. The record names the provider and never the key, and no answer
@@ -1202,6 +1210,9 @@ container of one project, started as SPEC-0371 and SPEC-0387 say. The **inner ba
   one agent is refused on the way of another, for another provider, and once its person's sign-in ended while its way is still open;
   when an agent ends, its running answer ends too and that of another agent goes on. With `capped` agents need no key of a
   person, all of them share the cap, also while a request is under way, and what cannot be estimated never leaves.
+  **v3.29, with a slow log and with one that cannot be written:** the provider gets a request only after its `asked` is written; a
+  refusal and the end of an answer come only after the outcome is written and the charge replaced; without the first event
+  nothing leaves and nothing is charged, and without the second the answer does not end whole (behaviour 68h).
 - **AK-35** v3.23, unit and fake engine: `[[agents]]` with each wrong key or value is a problem of the file; (v3.25) `{relay}`
   becomes the relay's address in the arguments and nowhere else; a start
   without a call under way, a second one in the same call, one for another agent and one with a further field make nothing;

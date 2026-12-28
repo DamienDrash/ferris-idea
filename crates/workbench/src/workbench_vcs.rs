@@ -316,7 +316,7 @@ impl WorkbenchView {
         let view = cx.new(|cx| {
             crate::ChoiceView::new("Rollback: check the files".into(), items, cx)
                 .with_checks(checked, headings)
-                .with_none_allowed()
+                .with_none_ignored()
                 .with_effects(&[crate::semantics::Effect::VcsWrite])
         });
         self.jvm_popup_place = super::JvmPopupPlace::Top;

@@ -22,6 +22,7 @@ has these files, the Android APK, the iPhone app and the Windows preview only wh
 | `ferris-idea-<v>-linux-<arch>-unsigned.sha256` | — | the same, one list per architecture | none |
 | `ferris-idea-<v>-windows-x86_64-unsigned.zip`, `ferris-idea-<v>-windows-x86_64-unsigned.sha256` and `ferris-idea-<v>-windows.intoto.jsonl` | Windows 11 on x64, a preview (since v1.16.0) | the Release workflow: `scripts/release-windows.ps1` | none; the third file is the provenance attestation of the other two |
 | `ferris-idea-mcp-<v>.mcpb` and its `.sha256` | MCP clients (launches the installed Ferris IDEA) | the Release workflow: `scripts/mcpb/build.py` | none (see below) |
+| `ferris-idea-mcp-<v>.mcpb.macos-check.json` | — | the maintainer's Mac: `scripts/mcpb/mac_check.py` (since v1.18.0) | none: the result of the bundle's checks on macOS, see [below](#how-a-release-is-made) |
 | `ferris-idea-<v>.intoto.jsonl` | — | the Release workflow (since v1.5.1) | the provenance attestation of the Linux files and (after v1.5.1) the MCP Bundle, as a Sigstore bundle |
 | `SHA256SUMS` | — | the Release workflow's finalize step, over **every** file of the release (after v1.5.1 the DMG included) | `SHA256SUMS.intoto.jsonl` (after v1.5.1), its provenance attestation |
 
@@ -186,6 +187,13 @@ the release can change.
    A release with the Android app also gets the signed APK and its `.sha256` file on the draft
    (`gh release upload`). The key never comes to GitHub.
    The iPhone app is added the same way: the unsigned IPA and its `.sha256` file.
+   The same Mac checks the draft's MCP Bundle and adds the result
+   ([RELEASE_MACOS.md](RELEASE_MACOS.md#checking-the-mcp-bundle)); no job of the workflow waits for a
+   hosted Mac:
+
+   ```sh
+   python3 -I scripts/mcpb/mac_check.py draft vX.Y.Z
+   ```
 4. The maintainer starts the **finalize** step, first without publishing:
 
    ```sh
@@ -194,15 +202,21 @@ the release can change.
    ```
 
    It checks that the draft holds exactly the expected files (the DMG and its `.sha256`, the ten
-   Linux files and their two `.sha256` lists, the MCP Bundle and its `.sha256`, the provenance
-   file; the APK and its `.sha256` may be there, but only both together, and so may the IPA and its
+   Linux files and their two `.sha256` lists, the MCP Bundle, its `.sha256` and the result
+   of its check on a Mac, the provenance file; the APK and its `.sha256` may be there, but only both
+   together, and so may the IPA and its
    `.sha256`, the Intel DMG and its `.sha256`, and the three Windows files), checks every `.sha256` file,
    that the APK is signed with the certificate SECURITY.md names and the IPA holds no profile or
-   signature, and the provenance of every file the workflow built, writes
+   signature, that the MCP Bundle's result is green and names this bundle's SHA-256, this version and
+   the check files of this tag, and the provenance of every file the workflow built, writes
    `SHA256SUMS` over all of them and attests it (`SHA256SUMS.intoto.jsonl`). Without `publish` the
    release stays a draft, which is the dry run; with `publish` it publishes the release, and only
    the draft of a pushed tag `vX.Y.Z`. Publishing is the step that needs the project owner's
    approval.
+
+   The MCP Bundle's result guards against mistakes: a check on a Mac that was forgotten, was red, or
+   was made for other bytes. It is not signed, so it does not prove who wrote it: whoever may write
+   to the draft could forge it, as they could replace the DMG and its `.sha256` file. Once published, the attested `SHA256SUMS` fixes it like every other file.
 5. Publishing starts three workflows of the public repository ("After a release" below; the finalize
    step starts them itself, because a release published with a workflow's own token starts no
    other workflow): **Manifests after a release** writes the manifests from the published release
@@ -210,7 +224,8 @@ the release can change.
    request); **MCP bundle and registry** checks the bundle on the release and publishes the version
    to the MCP Registry; **Container image** publishes `ghcr.io/damiendrash/ferris-idea:X.Y.Z`
    ("Container image" below). By hand the first is `python3 -I scripts/packaging/generate.py vX.Y.Z`.
-6. With the Packages workflow green, the manifests go to their places (table below). The next
+6. With the Packages workflow green, the manifests go to their places (table below); a cask job that
+   still waits for a hosted Mac holds none of the others up. The next
    version's cut in the development repository runs `generate.py` for the newest public release
    too, so an export never carries manifests older than that release: the cask's `brew audit`
    fails as soon as a newer release exists than the one it names.
@@ -243,6 +258,9 @@ would and runs `ferris-idea --version`: the cask on macOS (with `brew audit --st
 Gatekeeper check), the AUR package in an Arch Linux container (after comparing `.SRCINFO` with
 `makepkg --printsrcinfo`), the Flatpak with `flatpak-builder` (the Flathub linter runs as advice),
 and Scoop, Chocolatey and `winget validate` on Windows. A manager without a manifest is skipped.
+Hosted Macs are scarce: the cask's job shows its result on a pull request without failing the run,
+and runs on `main` once a day and by hand; there a red check fails the run, and the daily run also
+fails when no Mac came.
 
 ### Publishing (maintainer)
 
@@ -323,14 +341,14 @@ Every release from v1.6.0 on is also a container image in GitHub Packages, liste
 "Packages" on the repository page:
 
 ```sh
-docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea:1.17.0
+docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea:1.18.0
 ```
 
 starts the MCP server over stdio for the folder mounted at `/workspace` (the image's default
 command is `mcp /workspace`). Other headless commands work the same way, for example
-`docker run --rm ghcr.io/damiendrash/ferris-idea:1.17.0 --version` or `… capabilities`. An MCP
+`docker run --rm ghcr.io/damiendrash/ferris-idea:1.18.0 --version` or `… capabilities`. An MCP
 client starts it with `"command": "docker"` and
-`"args": ["run", "-i", "--rm", "-v", "/absolute/path/to/project:/workspace", "ghcr.io/damiendrash/ferris-idea:1.17.0"]`.
+`"args": ["run", "-i", "--rm", "-v", "/absolute/path/to/project:/workspace", "ghcr.io/damiendrash/ferris-idea:1.18.0"]`.
 
 | | |
 |---|---|
@@ -354,7 +372,7 @@ around the archive's binary on a runner of that architecture. Before pushing it 
 image again. It attests the image's build provenance and an SPDX SBOM of each architecture, so
 
 ```sh
-gh attestation verify oci://ghcr.io/damiendrash/ferris-idea:1.17.0 --repo DamienDrash/ferris-idea
+gh attestation verify oci://ghcr.io/damiendrash/ferris-idea:1.18.0 --repo DamienDrash/ferris-idea
 ```
 
 shows that the image was built by that workflow. Only its publish jobs may write packages; the run's

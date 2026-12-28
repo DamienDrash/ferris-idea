@@ -1667,6 +1667,11 @@ impl Render for TerminalView {
         let focus = self.focus.clone();
         let error = self.error.clone();
         let search_bar = self.search_bar(cx);
+        // The text pointer, the pointing hand over a link (SPEC-0061 v32 behaviour 80).
+        let pointer = match self.hover_link {
+            Some(_) => gpui::CursorStyle::PointingHand,
+            None => gpui::CursorStyle::IBeam,
+        };
         div()
             .size_full()
             .flex()
@@ -1698,7 +1703,6 @@ impl Render for TerminalView {
             })
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key_down))
-            .when(self.hover_link.is_some(), |d| d.cursor_pointer())
             .on_any_mouse_down(cx.listener(|this, e: &gpui::MouseDownEvent, window, cx| {
                 window.focus(&this.focus, cx);
                 // ⌘-click (Ctrl+click elsewhere) opens a link (SPEC-0153 behaviour 3).
@@ -1804,9 +1808,11 @@ impl Render for TerminalView {
             .child(
                 canvas(
                     move |bounds, window, cx| {
-                        entity.update(cx, |this, _| this.prepare(bounds, window))
+                        let text = window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal);
+                        entity.update(cx, |this, _| (text, this.prepare(bounds, window)))
                     },
-                    move |bounds, rows, window, cx| {
+                    move |bounds, (text, rows), window, cx| {
+                        crate::text_pointer::over(window, &text, pointer);
                         let p = Palette::current();
                         window.paint_quad(fill(bounds, rgb(p.console_background)));
                         let focused = focus.is_focused(window);

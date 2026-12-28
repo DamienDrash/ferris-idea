@@ -2,7 +2,7 @@
 //! AK-10; OBS-0027 L10, L36, L37): they open at the caret, typed text narrows them, a shown import
 //! hint imports at once and the hint outside a class passes. Generate works from the syntax tree,
 //! so nothing here needs a language server; Delegate Methods and the import hint with a real jdtls
-//! are in `java_delegate_import.rs`.
+//! are in `java_delegate_import.rs`. Rust structs use the same lists (`SPEC-0122` v11 AK-28).
 
 #![cfg(target_os = "macos")]
 
@@ -17,6 +17,7 @@ use gpui::{Entity, TestAppContext, VisualTestContext, px};
 const PERSON: &str =
     "package shop;\n\npublic class Person {\n    private String name;\n    private int age;\n}\n";
 const OUTSIDE: &str = "Put the caret inside a class to generate code";
+const USER: &str = "struct User {\n    name: String,\n    age: u32,\n}\n";
 
 fn workspace(tag: &str) -> PathBuf {
     let root =
@@ -115,7 +116,7 @@ fn placed(
     });
     assert_eq!(limit, Some(rows), "the list takes the rows that fit");
     let height = height.min(
-        ferris_idea_workbench::choice_view::CHROME
+        list(bench, cx, "chrome", |p| p.chrome())
             + rows.min(shown.max(1)) as f32 * ferris_idea_workbench::metrics::MENU_ITEM_HEIGHT,
     );
     let (top, bottom) = if place.above {
@@ -344,6 +345,185 @@ fn checked_rows_count_also_when_hidden(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn rust_generate_chooses_fields_and_undoes_each_edit(cx: &mut TestAppContext) {
+    let root = workspace("rust");
+    let file = root.join("user.rs");
+    std::fs::write(&file, USER).unwrap();
+    let (bench, cx) = open(&root, &file, 0, 8, cx);
+
+    cx.simulate_keystrokes("cmd-n");
+    assert_eq!(
+        list(&bench, cx, "Generate", |p| p.items().to_vec()),
+        ["new", "Getter", "Setter"]
+    );
+    cx.simulate_keystrokes("enter");
+    list(&bench, cx, "new", |p| {
+        assert!(p.title().contains("must implement Default"));
+        assert_eq!(p.items(), ["name: String", "age: u32"]);
+        assert_eq!(p.checked(), [0, 1]);
+    });
+    cx.simulate_keystrokes("down space enter");
+    let generated = text(&bench, cx);
+    assert!(
+        generated.contains("fn new(name: String) -> Self"),
+        "{generated}"
+    );
+    assert!(generated.contains("age: Default::default()"), "{generated}");
+    cx.simulate_keystrokes("cmd-z");
+    assert_eq!(text(&bench, cx), USER);
+
+    for (keys, wanted, skipped) in [
+        ("g enter", "fn age(&self) -> &u32", "fn name("),
+        (
+            "s enter",
+            "fn set_age(&mut self, value: u32)",
+            "fn set_name(",
+        ),
+    ] {
+        go_to(&bench, 1, 5, cx);
+        cx.simulate_keystrokes("cmd-n");
+        cx.simulate_keystrokes(keys);
+        assert_eq!(list(&bench, cx, "fields", |p| p.checked()), [0, 1]);
+        cx.simulate_keystrokes("space enter");
+        let generated = text(&bench, cx);
+        assert!(generated.contains(wanted), "{generated}");
+        assert!(!generated.contains(skipped), "{generated}");
+        cx.simulate_keystrokes("cmd-z");
+        assert_eq!(text(&bench, cx), USER);
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Clicks the drawn element with this test id, `times` in a row as a double click sends it.
+fn click(cx: &mut VisualTestContext, id: &str, times: usize) {
+    use ferris_idea_workbench::semantics;
+    semantics::set_consumer(semantics::Consumer::SelfTest, true);
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let position = cx.update(|window, _| {
+        let tree = semantics::tree(semantics::window_id(window)).unwrap();
+        let node = tree.iter().find(|n| n.test_id() == Some(id));
+        let r = node
+            .and_then(|n| n.visible_bounds)
+            .unwrap_or_else(|| panic!("{id} is not drawn"));
+        gpui::point(px(r.x + r.w / 2.), px(r.y + r.h / 2.))
+    });
+    for click_count in 1..=times {
+        cx.simulate_event(gpui::MouseDownEvent {
+            position,
+            button: gpui::MouseButton::Left,
+            click_count,
+            ..Default::default()
+        });
+        cx.simulate_event(gpui::MouseUpEvent {
+            position,
+            button: gpui::MouseButton::Left,
+            click_count,
+            ..Default::default()
+        });
+    }
+    cx.run_until_parked();
+}
+
+/// SPEC-0122 AK-28: the way with the mouse alone, from the right click on a field to the methods.
+/// In the field list a click checks or clears a row and a double click takes the checked rows.
+#[gpui::test]
+fn rust_generate_by_mouse(cx: &mut TestAppContext) {
+    let root = workspace("rust-mouse");
+    let file = root.join("user.rs");
+    std::fs::write(&file, USER).unwrap();
+    for (row, before, wanted, skipped) in [
+        (
+            0,
+            &[1][..],
+            &["fn new(name: String)", "age: Default"][..],
+            "age: u32)",
+        ),
+        (
+            1,
+            &[][..],
+            &["fn age(&self) -> &u32", "fn name(&self)"][..],
+            "fn new(",
+        ),
+        (2, &[1][..], &["fn set_name(&mut self"][..], "fn set_age("),
+    ] {
+        std::fs::write(&file, USER).unwrap();
+        let (bench, cx) = open(&root, &file, 2, 6, cx);
+        let (caret, _) = spot(&bench, cx);
+        let at = gpui::point(px(caret.x), px((caret.top + caret.bottom) / 2.));
+        go_to(&bench, 3, 1, cx);
+        let right = gpui::MouseButton::Right;
+        cx.simulate_mouse_down(at, right, gpui::Modifiers::none());
+        cx.simulate_mouse_up(at, right, gpui::Modifiers::none());
+        click(cx, "menu-Generate…", 1);
+        click(cx, &format!("choice-row-{row}"), 1);
+        assert_eq!(list(&bench, cx, "fields", |p| p.checked()), [0, 1]);
+        for r in before {
+            click(cx, &format!("choice-row-{r}"), 1);
+        }
+        assert!(text(&bench, cx) == USER, "a click only checks");
+        // A double click checks and unchecks: what is taken stays what the boxes show.
+        let checked = list(&bench, cx, "fields", |p| p.checked());
+        click(cx, "choice-row-0", 2);
+        assert!(!closed(&bench, cx), "only OK takes the rows");
+        assert_eq!(list(&bench, cx, "fields", |p| p.checked()), checked);
+        click(cx, "choice-ok", 1);
+        assert!(closed(&bench, cx));
+        let generated = text(&bench, cx);
+        for w in wanted {
+            assert!(generated.contains(w), "{row} {w}: {generated}");
+        }
+        assert!(!generated.contains(skipped), "{row}: {generated}");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[gpui::test]
+fn rust_generate_skips_cancelled_empty_and_stale_choices(cx: &mut TestAppContext) {
+    let root = workspace("rust-stale");
+    let file = root.join("user.rs");
+    std::fs::write(&file, USER).unwrap();
+    let (bench, cx) = open(&root, &file, 0, 8, cx);
+    for keys in ["cmd-n enter escape", "cmd-n enter space down space enter"] {
+        cx.simulate_keystrokes(keys);
+        assert!(closed(&bench, cx));
+        assert_eq!(text(&bench, cx), USER);
+    }
+
+    // Even another file with the same text and revision must not receive the edit.
+    let other = root.join("other.rs");
+    std::fs::write(&other, USER).unwrap();
+    cx.simulate_keystrokes("cmd-n enter");
+    let popup = bench.read_with(cx, |b, _| b.jvm_popup()).unwrap();
+    let first = bench
+        .read_with(cx, |b, _| b.active_editor_entity())
+        .unwrap();
+    bench.update_in(cx, |b, window, cx| {
+        b.open(&other, window, cx);
+        b.focus_editor(window, cx);
+    });
+    popup.update(cx, |p, cx| cx.emit(p.accept()));
+    cx.run_until_parked();
+    assert_eq!(bench.read_with(cx, |b, _| b.active_path()), Some(other));
+    assert_eq!(text(&bench, cx), USER);
+    assert_eq!(first.read_with(cx, |e, _| e.state.buffer.text()), USER);
+
+    // The field list still refers to the old struct while the buffer changes underneath it.
+    go_to(&bench, 0, 8, cx);
+    cx.simulate_keystrokes("cmd-n enter");
+    let popup = bench.read_with(cx, |b, _| b.jvm_popup()).unwrap();
+    let editor = bench
+        .read_with(cx, |b, _| b.active_editor_entity())
+        .unwrap();
+    let changed = USER.replace("age", "years");
+    editor.update(cx, |e, cx| e.set_text(&changed, cx));
+    popup.update(cx, |p, cx| cx.emit(p.accept()));
+    cx.run_until_parked();
+    assert_eq!(text(&bench, cx), changed);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[gpui::test]
 fn the_hint_outside_a_class_passes(cx: &mut TestAppContext) {
     let root = workspace("hint");
     let file = write(&root, "Person", PERSON);
@@ -409,4 +589,71 @@ fn field(labels: &[&str]) -> DelegateField {
             .collect(),
         raw: serde_json::Value::Null,
     }
+}
+
+/// `SPEC-0122` v12 AK-31: the lists of a Java class by the mouse alone: Cancel changes nothing, OK
+/// takes the checked rows and waits until there is one.
+#[gpui::test]
+fn java_generate_by_mouse(cx: &mut TestAppContext) {
+    let root = workspace("java-mouse");
+    let file = write(&root, "Person", PERSON);
+    let (bench, cx) = open(&root, &file, 3, 4, cx);
+    let fields = |cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes("cmd-n");
+        click(cx, "choice-row-1", 1);
+        list(&bench, cx, "Choose Fields", |p| p.checked())
+    };
+    assert!(!fields(cx).is_empty());
+    click(cx, "choice-cancel", 1);
+    assert!(closed(&bench, cx));
+    assert_eq!(text(&bench, cx), PERSON);
+
+    for row in fields(cx) {
+        click(cx, &format!("choice-row-{row}"), 1);
+    }
+    assert!(!list(&bench, cx, "none", |p| p.can_accept()));
+    click(cx, "choice-ok", 1);
+    assert!(!closed(&bench, cx), "OK waits for a row");
+    click(cx, "choice-row-1", 1);
+    click(cx, "choice-ok", 1);
+    click(cx, "choice-row-0", 1);
+    let generated = text(&bench, cx);
+    assert!(generated.contains("getAge()"), "{generated}");
+    assert!(!generated.contains("getName()"), "{generated}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// `SPEC-0122` v12 AK-31: Tab goes from the rows to Cancel, OK and back; Enter and Space press the
+/// button with the focus, the arrows go back to the rows.
+#[gpui::test]
+fn the_buttons_of_the_list_by_keyboard(cx: &mut TestAppContext) {
+    let root = workspace("buttons-keys");
+    let file = root.join("user.rs");
+    std::fs::write(&file, USER).unwrap();
+    let (bench, cx) = open(&root, &file, 0, 8, cx);
+    for press in ["enter", "space"] {
+        cx.simulate_keystrokes("cmd-n enter");
+        cx.simulate_keystrokes(&format!("tab {press}"));
+        assert!(closed(&bench, cx), "Cancel by {press}");
+        assert_eq!(text(&bench, cx), USER);
+        cx.simulate_keystrokes("cmd-n enter down space");
+        cx.simulate_keystrokes(&format!("tab tab {press}"));
+        assert!(closed(&bench, cx), "OK by {press}");
+        assert!(text(&bench, cx).contains("fn new(name: String)"));
+        cx.simulate_keystrokes("cmd-z");
+        assert_eq!(text(&bench, cx), USER);
+    }
+    // Once round: Space is the row's again. Back from OK with the arrow too.
+    for keys in ["tab tab tab space", "shift-tab down up space"] {
+        cx.simulate_keystrokes("cmd-n enter");
+        cx.simulate_keystrokes(keys);
+        assert_eq!(list(&bench, cx, keys, |p| p.checked()), [1], "{keys}");
+        cx.simulate_keystrokes("escape");
+        assert!(closed(&bench, cx));
+    }
+    // With no row checked OK does nothing.
+    cx.simulate_keystrokes("cmd-n enter space down space shift-tab enter");
+    assert!(!closed(&bench, cx));
+    assert_eq!(text(&bench, cx), USER);
+    let _ = std::fs::remove_dir_all(&root);
 }

@@ -1,4 +1,4 @@
-<!-- translation-of: README.md blob: 8dfd6522f0cf17a53654f534fc5abbda9b70d45a review: needed -->
+<!-- translation-of: README.md blob: 6ef5dd52c4d28540015e9c1320333294e25f2635 review: needed -->
 <!-- Bu dosya README.md dosyasının Türkçe çevirisidir. İkisi birbirinden farklı olduğunda İngilizce sürüm geçerlidir. Üstteki satır, hangi İngilizce sürümün (Git blob) çevrildiğini kaydeder. -->
 <p align="center">
   <picture>
@@ -112,15 +112,17 @@ bağdaştırıcıları (debug adapter) dahil değildir; eksik olanın kurulum ko
 
 <a id="whats-new"></a><a id="whats-new-in-15"></a>
 
-## 1.17'deki yenilikler
+## 1.18'deki yenilikler
 
-2026-12-28'da yayımlandı. **Daha eski bir sürüm kullanıyorsan güncelle:** güvenlik açıklarını kapatır.
+2026-12-29'da yayımlandı. **Daha eski bir sürüm kullanıyorsan güncelle:** bir commit'in veya dal değişiminin nadiren
+değişiklikleri kaybetmesine yol açabilen bir hatayı düzeltir.
 
-- Yazdığın hiçbir şeyin üzerine sorulmadan yazılmaz: başka bir programın değiştirdiği dosyanın üzerine kaydetmek,
-  dal değiştirmek, birleştirmek ve reset önce sorar.
-- Yan çubuklar ve araç çubuğu düğmelerinin adlarını gösterir; bir tuş seni pencerenin bir bölümünden sonrakine götürür.
-- Yerel geçmiş bir klasörün silinen dosyalarını listeler ve geri getirir.
-- Kullanımlar, Git günlüğü, test sonuçları ve veritabanı satırları terminalde rahat okunur.
+- Dizine eklendikten sonraki bir saniye içinde yapılan değişiklik artık gözden kaçmaz; bir commit veya dal değişimi
+  sırasında başka bir programın dizine eklediği de orada kalır.
+- Rust'ta Generate… `new`, getter ve setter yazar; Optimize Imports içe aktarmaları sıralar ve yeni bir
+  `cargo check` kullanılmadıklarını kanıtlarsa kullanılmayanları kaldırır.
+- Menüler düğmelerinin hemen altında açılır, ikinci tıklama onları kapatır.
+- Fare metnin üzerinde metin imlecini gösterir, dal penceresi uzun adları gösterir.
 
 Sade bir dille: [Yenilikler](https://damiendrash.github.io/ferris-idea/whats-new/) (İngilizce). Tüm değişiklikler:
 [CHANGELOG.md](CHANGELOG.md) (İngilizce).
@@ -217,7 +219,7 @@ için 4 yetki vardır ve bir şeyi değiştiren her çağrı yerel bir günlükt
 > modelinin sağlayıcısına gider.
 > [Bilinen her sınır](https://damiendrash.github.io/ferris-idea/explanation/security-and-privacy/#known-limits) (İngilizce)
 
-Ferris IDEA 507 MCP aracı sunar. v1.17.0 ile 2026-12-28'da sayıldı. Sayı derinlik hakkında bir şey söylemez:
+Ferris IDEA 507 MCP aracı sunar. v1.18.0 ile 2026-12-29'da sayıldı. Sayı derinlik hakkında bir şey söylemez:
 [tüm araçlar ve yetkileri](https://damiendrash.github.io/ferris-idea/reference/mcp-tools/) (İngilizce).
 
 <a id="use-it-or-not-yet"></a>

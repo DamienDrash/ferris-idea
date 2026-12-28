@@ -430,7 +430,14 @@ fn every_end_of_the_server_takes_the_whole_agent() {
             .unwrap()
             .to_owned();
         t.a.s.written.store(false, Ordering::SeqCst);
-        let _ = asked(relay, &token);
+        // The agent ends before it is answered (behaviour 68h), so its connection may just break.
+        let ask =
+            format!("GET /anthropic/v1/models HTTP/1.1\r\nHost: x\r\nx-api-key: {token}\r\n\r\n");
+        let mut wire = relay.open().unwrap().unwrap();
+        wire.write_all(ask.as_bytes()).unwrap();
+        within("the connection ends", move || {
+            let _ = wire.read_to_end(&mut Vec::new());
+        });
     });
     t.a.s.written.store(true, Ordering::SeqCst);
     ends("it ran for the longest time", &|_| {

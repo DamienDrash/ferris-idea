@@ -1,4 +1,4 @@
-<!-- translation-of: README.md blob: 8dfd6522f0cf17a53654f534fc5abbda9b70d45a review: needed -->
+<!-- translation-of: README.md blob: 6ef5dd52c4d28540015e9c1320333294e25f2635 review: needed -->
 <!-- Diese Datei ist eine deutsche Übersetzung von README.md. Wo beide voneinander abweichen, gilt die englische Fassung. Die Zeile darüber hält fest, welche englische Fassung (Git-Blob) übersetzt wurde. -->
 <p align="center">
   <picture>
@@ -113,16 +113,17 @@ Installationsbefehl.
 
 <a id="whats-new"></a><a id="whats-new-in-15"></a>
 
-## Neu in 1.17
+## Neu in 1.18
 
-Veröffentlicht am 2026-12-28. **Aktualisiere, wenn du eine ältere Version nutzt:** Sie schließt
-Sicherheitslücken.
+Veröffentlicht am 2026-12-29. **Aktualisiere, wenn du eine ältere Version nutzt:** Sie behebt einen seltenen
+Fehler, durch den bei einem Commit oder Branch-Wechsel Änderungen verloren gehen konnten.
 
-- Nichts Getipptes wird ohne Rückfrage überschrieben: Speichern über eine von einem anderen Programm geänderte
-  Datei, Branch-Wechsel, Merge und Reset fragen zuerst.
-- Die Seitenleisten und die Werkzeugleiste zeigen die Namen ihrer Knöpfe, und eine Taste führt von einem Bereich des Fensters zum nächsten.
-- Die lokale Historie listet die gelöschten Dateien eines Ordners auf und holt sie zurück.
-- Verwendungen, das Git-Log, Testergebnisse und Datenbankzeilen sind im Terminal gut lesbar.
+- Eine Änderung innerhalb einer Sekunde nach dem Stagen wird nicht mehr übersehen, und was ein anderes Programm
+  während eines Commits oder Branch-Wechsels stagt, bleibt im Index.
+- In Rust schreibt Generate… `new`, Getter und Setter, und Optimize Imports sortiert Importe und entfernt
+  unbenutzte, wenn ein frischer `cargo check` das belegt.
+- Menüs öffnen sich direkt unter ihren Knöpfen, und ein zweiter Klick schließt sie.
+- Über Text hat die Maus den Textzeiger, und das Branch-Popup zeigt lange Namen.
 
 In einfachen Worten: [Was ist neu](https://damiendrash.github.io/ferris-idea/whats-new/). Jede Änderung:
 [CHANGELOG.md](CHANGELOG.md).
@@ -224,7 +225,7 @@ Recht. Es gibt 21 Rechte für ein Projekt und 4 für eine Datenbankverbindung, u
 > Zeilen einer Datenbank, geht an den Anbieter seines Modells.
 > [Jede bekannte Grenze](https://damiendrash.github.io/ferris-idea/explanation/security-and-privacy/#known-limits)
 
-Ferris IDEA bietet 507 MCP-Werkzeuge. Gezählt mit v1.17.0 am 2026-12-28. Eine Anzahl sagt nichts über die
+Ferris IDEA bietet 507 MCP-Werkzeuge. Gezählt mit v1.18.0 am 2026-12-29. Eine Anzahl sagt nichts über die
 Tiefe: [alle Werkzeuge mit ihren Rechten](https://damiendrash.github.io/ferris-idea/reference/mcp-tools/).
 
 ## Jetzt nutzen, oder noch nicht

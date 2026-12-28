@@ -260,6 +260,7 @@ impl WorkbenchView {
         let popup = self.level_popup_element(&summary, level, hidden, cx);
         div()
             .id("problem-indicator-area")
+            .cursor_default()
             .absolute()
             .top(px(4.))
             .right(px(18.))
@@ -342,6 +343,7 @@ impl WorkbenchView {
         div()
             .id(id)
             .children(crate::hit_targets::mark(id))
+            .cursor_default()
             .absolute()
             .top(px(4.))
             .right(px(18.))
@@ -424,6 +426,7 @@ impl WorkbenchView {
         };
         div()
             .id("error-stripe")
+            .cursor_default()
             .absolute()
             .top(px(28.))
             .bottom(px(4.))

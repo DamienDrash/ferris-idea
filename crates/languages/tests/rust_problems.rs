@@ -94,6 +94,44 @@ async fn semantic_errors_come_while_typing_and_the_compilers_after_the_save() {
     pool::disk_changed(&root, vec![("src/main.rs".into(), Kind::Changed)]);
     wait_for(&file, "the repaired file", |d| d.is_empty()).await;
 
+    rust_optimize_imports(&root, &file).await;
     pool::shutdown();
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// SPEC-0075 v9 AK-9. Only rustc knows that the write! macro needs Write in scope.
+async fn rust_optimize_imports(root: &Path, file: &Path) {
+    use ferris_idea_languages::format::organize_imports_in;
+
+    let body = r#"pub use std::sync::Arc;
+fn main() {
+    let mut s = String::new();
+    write!(s, "hello").unwrap();
+}
+"#;
+    let src = format!(
+        "use std::time::Duration;\nuse std::fmt::{{Write, Debug, Formatter as F}};\n{body}"
+    );
+    pool::sync_text(root, file, &src).await.unwrap();
+    std::fs::write(file, &src).unwrap();
+    pool::disk_changed(root, vec![("src/main.rs".into(), Kind::Changed)]);
+    wait_for(file, "compiler warnings", |d| {
+        has(d, "unused_imports", Some("rustc"))
+    })
+    .await;
+
+    let wait = Duration::from_secs(30);
+    let (done, _) = organize_imports_in(root, file, &src, wait).await.unwrap();
+    assert_eq!(done.removed, ["Duration", "Debug", "F"], "{done:?}");
+    assert_eq!(done.text, format!("use std::fmt::Write;\n{body}"));
+    assert_eq!(std::fs::read_to_string(file).unwrap(), src);
+
+    // The old compiler ranges still match, but this buffer now uses Duration.
+    let edited = format!("{src}fn keep(_: Duration) {{}}\n");
+    let (kept, summary) = organize_imports_in(root, file, &edited, wait)
+        .await
+        .unwrap();
+    assert!(kept.text.contains("use std::time::Duration;"));
+    assert!(kept.removed.is_empty());
+    assert!(summary.contains("saved Cargo source file"));
 }

@@ -15,6 +15,7 @@ use gpui::{
 };
 
 use crate::icon_images::icon;
+use crate::menu_button::MenuButton as _;
 use crate::palette::Palette;
 use crate::run_list_model::{
     Choice, FilterKey, ListInput, ListRow, NOTHING_MATCHES, RowAction, RowKind, choice,
@@ -1075,6 +1076,11 @@ impl Render for RunView {
                 .bg(c(p.popup))
                 .shadow_lg()
                 .occlude()
+                .semantics(
+                    Semantics::new(Role::Menu)
+                        .name("More")
+                        .test_id("run-window-menu"),
+                )
                 .children(
                     ["Copy Command Line", "Open Run Configuration"]
                         .into_iter()
@@ -1251,13 +1257,16 @@ impl RunView {
             crate::metrics::header_button("run-window-more")
                 .tip(declared!(RUN_TOOLBAR, "run-window-more"))
                 .child(icon("general/moreVertical"))
-                .on_click(cx.listener(|this, e: &gpui::ClickEvent, _, cx| {
-                    this.menu_open = match this.menu_open {
-                        Some(_) => None,
-                        None => Some(more_menu_anchor(e.position())),
-                    };
-                    cx.notify();
-                }))
+                .on_menu_click(
+                    self.menu_open.is_some(),
+                    cx.listener(|this, e: &gpui::ClickEvent, _, cx| {
+                        this.menu_open = match this.menu_open {
+                            Some(_) => None,
+                            None => Some(more_menu_anchor(e.position())),
+                        };
+                        cx.notify();
+                    }),
+                )
                 .into_any_element(),
         ]
     }

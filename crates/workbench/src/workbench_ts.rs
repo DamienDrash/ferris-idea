@@ -1,5 +1,6 @@
 //! JavaScript and TypeScript class structure in the window (`SPEC-0320`): gutter marks and the
-//! class refactorings. Optimize Imports through the language server (`SPEC-0123` v4 behaviour 6).
+//! class refactorings. Optimize Imports for scripts and Rust (`SPEC-0123` v4 behaviour 6,
+//! `SPEC-0075` v8 behaviour 9).
 
 use std::path::Path;
 
@@ -29,39 +30,32 @@ pub enum ClassRefactoring {
 }
 
 impl WorkbenchView {
-    /// Optimize Imports of the active JavaScript, TypeScript, Vue or Svelte file (`SPEC-0123` v4
-    /// behaviour 6): the language server's organize-imports actions on the editor's text, in the
-    /// background, as one undo step that keeps carets and selections on their text.
+    /// Organize imports on the editor's text and apply the result like Reformat File.
     pub(super) fn js_optimize_imports(&mut self, cx: &mut Context<Self>) {
-        use ferris_idea_languages::js_imports;
+        use ferris_idea_languages::format::organize_imports_beside;
         let (Some(path), Some(editor)) = (self.active_path(), self.active_editor()) else {
             return;
         };
-        let text = editor.read(cx).state.buffer.text();
+        let e = editor.read(cx);
+        if e.is_read_only() {
+            return self.hint_status("The file is read-only".into(), cx);
+        }
+        let revision = e.revision();
+        let text = e.state.buffer.text();
         let root = self.root.clone();
-        let (file, before) = (path.clone(), text.clone());
-        let job =
-            blocking(
-                async move { js_imports::organize_imports_in(&root, &file, &before, WAIT).await },
-            );
+        let unsaved = self.unsaved_files(cx);
+        let file = path.clone();
+        let job = blocking(async move {
+            let (done, line) = organize_imports_beside(unsaved, &root, &file, &text, WAIT).await?;
+            Ok((done.text, line))
+        });
         let task = cx.background_executor().spawn(async move { job() });
         self.status = Some("Optimizing imports…".into());
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
-                let now = editor.read(cx).state.buffer.text();
-                this.status = Some(match result {
-                    Err(e) => e,
-                    Ok(_) if now != text => {
-                        "The file changed meanwhile; nothing was applied".into()
-                    }
-                    Ok(done) => {
-                        let changed = editor.update(cx, |e, cx| e.apply_reformat(&done.text, cx));
-                        js_imports::summary(&done, changed)
-                    }
-                });
-                cx.notify();
+                this.finish_reformat(&path, &editor, revision, result, cx);
             });
         })
         .detach();

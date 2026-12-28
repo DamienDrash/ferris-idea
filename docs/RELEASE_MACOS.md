@@ -69,7 +69,8 @@ build ends by adding the DMG and its `.sha256` file to that draft with `gh`. Rel
 immutable once published, so a published release is refused before anything is built; so are a
 missing release (push the tag first: the Release workflow creates the draft), a tag that is not on
 the commit, and a draft that already has the DMG. After the upload the script prints the commands
-of the finalize step ([PACKAGING.md](PACKAGING.md), "How a release is made").
+that follow: the check of the MCP Bundle and the finalize step ([PACKAGING.md](PACKAGING.md), "How a
+release is made").
 
 The run takes the release build's time plus two notarization rounds of usually a few minutes each
 (the app, then the DMG). It ends with the commit, the version, the DMG's path
@@ -89,6 +90,22 @@ paths for the compilers).
 
 If notarization is not accepted, the script prints the submission ID; Apple's report is shown by
 `xcrun notarytool log <submission-id> --keychain-profile <profile>`.
+
+## Checking the MCP Bundle
+
+The Release workflow uses no hosted Mac, so the bundle's checks on macOS run here, once the draft
+exists and before the finalize step, on a checkout of the release:
+
+```sh
+python3 -I scripts/mcpb/mac_check.py draft vX.Y.Z
+```
+
+It downloads the draft's `ferris-idea-mcp-X.Y.Z.mcpb`, runs the launcher's tests, starts the bundle
+without a Ferris IDEA, compares it with `server.json`, and adds the result to the draft as
+`ferris-idea-mcp-X.Y.Z.mcpb.macos-check.json`. This takes seconds. It needs a Mac with Apple silicon
+and refuses one where Ferris IDEA is in `/Applications` or on the usual program paths, because the
+start without it cannot be checked there; a check that skips a part counts as failed. Run it again
+when the draft's bundle changes.
 
 ## The optional download for Intel Macs
 

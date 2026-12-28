@@ -1,6 +1,6 @@
 # SPEC-0068: Branch popup
 
-- **Version:** 17 · **Date:** 2026-12-28 (v17: after a merge Keep is selected and the main branch is not offered for deletion, behaviour 22); 2026-12-27 (v16: merge, rebase, cherry-pick, revert, reset and Drop Commit of the branch here look at changes and at text that is not saved first; behaviour 38, AK-26); 2026-12-27 (v15: Checkout Tag or Revision, New Branch from another branch, and Checkout and Rebase look at changes the same way; behaviours 34, 35 and 37, AK-24, AK-25); 2026-12-27 (v14: the same in a project on another computer; behaviours 35 and 36, AK-23); 2026-12-26 (v13: text that is not saved counts as a local change of a checkout; behaviour 35, AK-22); 2026-12-26 (v12: a checkout from the popup and from the Git log goes one way and asks with Cancel selected; behaviour 34, AK-21); 2026-12-26 (v11: a refused checkout of a remote branch leaves no new local branch behind; behaviour 4, AK-20); 2026-11-18 (v10: "Recent" lists the current branch too, first, as the reference does; window check 2026-11-18 gap BR1, F-074); 2026-11-13 (v9: New Branch and Rename as actions of their own, behaviours 32–33; docs/research/KEYMAP_COVERAGE.md; v8 2026-11-06: favourite branches with a star, favourites first, Space and Mark/Unmark as Favorite, kept per repository in Ferris IDEA's settings, behaviours 25–31; planned by the project owner, partly not observed yet; v7: the actions at the top show their shortcuts, behaviour 24; v6: Compare with, Show Diff with Working Tree and Push… in the submenu of a branch; window comparison after #392; v5: actions at the top, Checkout Tag or Revision, Recent, folders, tracking, tags, a submenu per branch, the offer to delete a merged branch; OBS-0022 L12, L20; v2: "New Branch…" entry, look, fallback identity; from hand test 8; v3: ahead/behind and stopped operations in the widget, Continue/Abort/Skip, merge into current, smart checkout; v4: the widget follows changes made outside without leaving the window; OBS-0022)
+- **Version:** 18 · **Date:** 2026-12-28 (v18: the field looks and works like one, long names are shortened and shown whole, the merge key of Linux and Windows works; behaviours 12, 39 and 40, AK-27 to AK-29; the first two reported by pengpercy, public issue 69); 2026-12-28 (v17: after a merge Keep is selected and the main branch is not offered for deletion, behaviour 22); 2026-12-27 (v16: merge, rebase, cherry-pick, revert, reset and Drop Commit of the branch here look at changes and at text that is not saved first; behaviour 38, AK-26); 2026-12-27 (v15: Checkout Tag or Revision, New Branch from another branch, and Checkout and Rebase look at changes the same way; behaviours 34, 35 and 37, AK-24, AK-25); 2026-12-27 (v14: the same in a project on another computer; behaviours 35 and 36, AK-23); 2026-12-26 (v13: text that is not saved counts as a local change of a checkout; behaviour 35, AK-22); 2026-12-26 (v12: a checkout from the popup and from the Git log goes one way and asks with Cancel selected; behaviour 34, AK-21); 2026-12-26 (v11: a refused checkout of a remote branch leaves no new local branch behind; behaviour 4, AK-20); 2026-11-18 (v10: "Recent" lists the current branch too, first, as the reference does; window check 2026-11-18 gap BR1, F-074); 2026-11-13 (v9: New Branch and Rename as actions of their own, behaviours 32–33; docs/research/KEYMAP_COVERAGE.md; v8 2026-11-06: favourite branches with a star, favourites first, Space and Mark/Unmark as Favorite, kept per repository in Ferris IDEA's settings, behaviours 25–31; planned by the project owner, partly not observed yet; v7: the actions at the top show their shortcuts, behaviour 24; v6: Compare with, Show Diff with Working Tree and Push… in the submenu of a branch; window comparison after #392; v5: actions at the top, Checkout Tag or Revision, Recent, folders, tracking, tags, a submenu per branch, the offer to delete a merged branch; OBS-0022 L12, L20; v2: "New Branch…" entry, look, fallback identity; from hand test 8; v3: ahead/behind and stopped operations in the widget, Continue/Abort/Skip, merge into current, smart checkout; v4: the widget follows changes made outside without leaving the window; OBS-0022)
 - **Sources:** GEN (the branch widget of the main toolbar opens a list of local and remote branches with a
   filter, "new branch" and checkout; F-074), SPEC-0033 (branches), SPEC-0034 (create branch), SPEC-0035
   (switch branch), SPEC-0061 (branch widget)
@@ -49,7 +49,7 @@ Switch and create branches from the toolbar, as with the reference's branch widg
 11. **v3 – Stopped operation:** while an operation waits, the popup starts with a group named after it
     ("Rebase in progress", …) with the rows "Continue Rebase", "Abort Rebase" and, for a rebase or
     cherry-pick, "Skip Commit" (Git: Continue / Abort / Skip, SPEC-0106 v2). [OBS-0009]
-12. **v3 – Merge and rebase from the list:** ⌘↩ merges the selected branch into the current one (SPEC-0036
+12. **v3 – Merge and rebase from the list:** ⌘↩ (v18: elsewhere Ctrl+Enter, which did nothing before) merges the selected branch into the current one (SPEC-0036
     v2 behaviour 7); ⌥↩ rebases the current branch onto it (SPEC-0106). A line at the bottom of the popup
     names the three keys: "↩ Checkout · ⌥↩ Rebase onto · ⌘↩ Merge into current". [GEN, OBS-0009]
 13. **v3 – Local changes in the way:** a checkout or merge refused because of local changes asks for a
@@ -203,6 +203,18 @@ Switch and create branches from the toolbar, as with the reference's branch widg
 32. **v9 – New Branch as an action:** `Git.CreateNewBranch` (⌥⌘N on macOS; Git › New Branch…) opens the popup with the field already taking the new branch's name, as choosing the "New Branch…" row does (behaviour 7): Enter creates the branch at HEAD and checks it out, Escape goes back to the list. [OSS: id and shortcut of the bundled keymaps; GEN]
 33. **v9 – Rename as an action:** `Git.Rename.Local.Branch` (F2, ⇧F6) while the popup has the focus and a local branch is highlighted lets the field take the new name, as Rename… of the branch's submenu does (behaviour 20, with the checks of SPEC-0034 and behaviour 31). With its keys it runs only in the popup (elsewhere the keys keep their other actions). From Find Action, without an open popup, it opens the popup renaming the current branch; on a detached HEAD it says so in the status line. Nothing is rewritten: a rename moves the local name only. [OSS: id and shortcuts; GEN]
 
+39. **v18 – The field:** the field at the top is a text field like every other in the program: its own ground, the
+    colour of the focus around it, the text pointer (SPEC-0061 behaviour 80), the magnifier, and the placeholder
+    while it is empty. A click anywhere in its frame gives it the keys. While it holds text, × at its right end
+    empties it and leaves the keys there. Typing narrows the list as before, and every key keeps its meaning.
+    [GEN: report of a tester]
+40. **v18 – Long names:** a name that has no room in its row is shortened in its middle, so that its beginning (the
+    remote, the folder) and its end stay; so is the upstream, which takes at most 130 px, and an entry of the
+    submenu. The commit id and "current" are never pushed out. For the row under the pointer, else for the selected
+    one, a line below the list gives the whole name, and the whole upstream under it, over as many lines as they
+    need; it is there only when the row shows them shortened. After a key the selected row counts again. No tooltip:
+    over the popup none is drawn (SPEC-0294 behaviour 11). [GEN: report of a tester]
+
 ## Acceptance criteria
 - **AK-1** `Repo::checkout`: local branch, remote-tracking branch creating and later reusing its local
   branch, new branch, an existing name refused (integration test on a scratch repository).
@@ -270,6 +282,12 @@ Switch and create branches from the toolbar, as with the reference's branch widg
   and text stay and the program asks with Cancel selected; after "Put my changes aside …" the action is done
   and the text is there too, on the disk and in the editor. Beside text of another file the action runs and the
   text stays unsaved; a rebase and Drop Commit ask. A soft and a mixed reset run and change neither disk nor text.
+- **AK-27 (v18, behaviour 39)** In a window of the test harness: a click on the frame gives the field the keys,
+  typing narrows the list, a click on × brings every row back and leaves the keys in the field.
+- **AK-28 (v18, behaviour 40)** The same window with a branch name of 90 characters and its upstream: the whole
+  name shows with the pointer on its row and with the row selected by ↓, not for a short name.
+- **AK-29 (v18, behaviour 12)** The merge key is ⌘↩ on macOS and Ctrl+Enter elsewhere, as the last line of the popup
+  says (unit test); pressed in the window it merges the selected branch.
 
 ## Out of scope
 Upstream tracking configuration for branches created from remote branches, worktrees,

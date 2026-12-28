@@ -1,5 +1,5 @@
 ---
-# translation-of: docs/site/src/content/docs/start/install.mdx blob: ed7e70c288a69ac1492842bde816a43245c01bb1 review: needed
+# translation-of: docs/site/src/content/docs/start/install.mdx blob: 9f50f0abb3bbd2c16dfdd0c7c7631dce96d3bd82 review: needed
 title: تثبيت Ferris IDEA
 seoTitle: تثبيت Ferris IDEA على macOS أو Linux أو Windows
 description: ثبّت تطبيق macOS الموقّع، أو حزم Linux، أو معاينة Windows، أو خادم MCP دون واجهة كحاوية، وتحقق مما نزّلته.
@@ -10,20 +10,20 @@ import Command from '../../../../components/Command.astro';
 import Status from '../../../../components/Status.astro';
 
 لا يحتاج Ferris IDEA إلى حساب ولا إلى مفتاح ترخيص ولا إلى تسجيل دخول. اختر منصتك أدناه؛ ينطبق اختيارك على كل أمر في هذا الموقع. أسماء
-الملفات هي أسماء الإصدار 1.17.0 (2026-12-28)؛ وكلها في
-[صفحة ذلك الإصدار](https://github.com/DamienDrash/ferris-idea/releases/tag/v1.17.0). تظهر شارات الحالة بالإنجليزية: Works (يعمل)،
+الملفات هي أسماء الإصدار 1.18.0 (2026-12-29)؛ وكلها في
+[صفحة ذلك الإصدار](https://github.com/DamienDrash/ferris-idea/releases/tag/v1.18.0). تظهر شارات الحالة بالإنجليزية: Works (يعمل)،
 وExperimental (تجريبي)، وIn progress (قيد العمل).
 
 | المنصة | الملف في الإصدار | موقّع | التنزيل |
 |---|---|---|---|
-| macOS على Apple silicon | `FerrisIDEA-1.17.0-macos-arm64.dmg` | Developer ID، موثّق (notarized) من Apple | <Status is="works" /> |
-| Debian 13 أو Ubuntu 24.04 أو أحدث | `ferris-idea_1.17.0_amd64-unsigned.deb`، `…_arm64-unsigned.deb` | لا | <Status is="works" /> |
-| أنظمة Linux أخرى مع glibc 2.39 أو أحدث | `ferris-idea-1.17.0-x86_64-unsigned.AppImage`، `…-aarch64-unsigned.AppImage` | لا | <Status is="works" /> |
-| الشيء نفسه، مفكوكًا | `ferris-idea-1.17.0-linux-x86_64-unsigned.tar.gz`، `…-aarch64-unsigned.tar.gz` | لا | <Status is="works" /> |
-| Windows 11 على x64 | `ferris-idea-1.17.0-windows-x86_64-unsigned.zip` | لا | <Status is="experimental" /> |
-| حاوية، دون نافذة | `ghcr.io/damiendrash/ferris-idea:1.17.0` | لا | <Status is="works" /> |
-| Android 9 أو أحدث، arm64 | `ferris-idea-1.17.0-android-arm64.apk` | بمفتاح المشروع نفسه | <Status is="experimental" /> |
-| iPhone وiPad، iOS 17 أو أحدث | [TestFlight](https://testflight.apple.com/join/9FNfcATK), `ferris-idea-1.17.0-ios-unsigned.ipa` | TestFlight: نعم؛ الملف: لا، توقّعه بنفسك | <Status is="experimental" /> |
+| macOS على Apple silicon | `FerrisIDEA-1.18.0-macos-arm64.dmg` | Developer ID، موثّق (notarized) من Apple | <Status is="works" /> |
+| Debian 13 أو Ubuntu 24.04 أو أحدث | `ferris-idea_1.18.0_amd64-unsigned.deb`، `…_arm64-unsigned.deb` | لا | <Status is="works" /> |
+| أنظمة Linux أخرى مع glibc 2.39 أو أحدث | `ferris-idea-1.18.0-x86_64-unsigned.AppImage`، `…-aarch64-unsigned.AppImage` | لا | <Status is="works" /> |
+| الشيء نفسه، مفكوكًا | `ferris-idea-1.18.0-linux-x86_64-unsigned.tar.gz`، `…-aarch64-unsigned.tar.gz` | لا | <Status is="works" /> |
+| Windows 11 على x64 | `ferris-idea-1.18.0-windows-x86_64-unsigned.zip` | لا | <Status is="experimental" /> |
+| حاوية، دون نافذة | `ghcr.io/damiendrash/ferris-idea:1.18.0` | لا | <Status is="works" /> |
+| Android 9 أو أحدث، arm64 | `ferris-idea-1.18.0-android-arm64.apk` | بمفتاح المشروع نفسه | <Status is="experimental" /> |
+| iPhone وiPad، iOS 17 أو أحدث | [TestFlight](https://testflight.apple.com/join/9FNfcATK), `ferris-idea-1.18.0-ios-unsigned.ipa` | TestFlight: نعم؛ الملف: لا، توقّعه بنفسك | <Status is="experimental" /> |
 
 العمود الأخير يخص التنزيل لا النافذة: النافذة متحقَّق منها على macOS فقط، وتطبيقات الهاتف تجريبية (Experimental،
 [الحالة والحدود المعروفة](/ar/start/status-and-limits/#platforms)، بالإنجليزية). لا يوجد بناء لأجهزة Mac بمعالج Intel ولا لـ Windows على Arm.
@@ -32,8 +32,8 @@ import Status from '../../../../components/Status.astro';
 
 <Command
   macos="brew install --cask damiendrash/tap/ferris-idea"
-  linux={'# Debian and Ubuntu; on an Arm machine replace amd64 by arm64\ncurl -LO https://github.com/DamienDrash/ferris-idea/releases/download/v1.17.0/ferris-idea_1.17.0_amd64-unsigned.deb\nsudo apt install ./ferris-idea_1.17.0_amd64-unsigned.deb'}
-  container={'docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea:1.17.0'}
+  linux={'# Debian and Ubuntu; on an Arm machine replace amd64 by arm64\ncurl -LO https://github.com/DamienDrash/ferris-idea/releases/download/v1.18.0/ferris-idea_1.18.0_amd64-unsigned.deb\nsudo apt install ./ferris-idea_1.18.0_amd64-unsigned.deb'}
+  container={'docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea:1.18.0'}
 />
 
 ### macOS دون Homebrew
@@ -46,9 +46,9 @@ import Status from '../../../../components/Status.astro';
 ملف واحد، لا شيء يحتاج إلى تثبيت:
 
 ```sh
-curl -LO https://github.com/DamienDrash/ferris-idea/releases/download/v1.17.0/ferris-idea-1.17.0-x86_64-unsigned.AppImage
-chmod +x ferris-idea-1.17.0-x86_64-unsigned.AppImage
-./ferris-idea-1.17.0-x86_64-unsigned.AppImage
+curl -LO https://github.com/DamienDrash/ferris-idea/releases/download/v1.18.0/ferris-idea-1.18.0-x86_64-unsigned.AppImage
+chmod +x ferris-idea-1.18.0-x86_64-unsigned.AppImage
+./ferris-idea-1.18.0-x86_64-unsigned.AppImage
 ```
 
 ### الأرشيف المحمول
@@ -56,8 +56,8 @@ chmod +x ferris-idea-1.17.0-x86_64-unsigned.AppImage
 يعمل الأرشيف حيث تفكّه، أو يُثبَّت لمستخدمك دون صلاحيات المدير:
 
 ```sh
-tar xzf ferris-idea-1.17.0-linux-x86_64-unsigned.tar.gz
-cd ferris-idea-1.17.0-linux-x86_64
+tar xzf ferris-idea-1.18.0-linux-x86_64-unsigned.tar.gz
+cd ferris-idea-1.18.0-linux-x86_64
 ./install.sh
 ```
 
@@ -87,13 +87,13 @@ cd ferris-idea-1.17.0-linux-x86_64
 
 <Command
   macos={'codesign --verify --deep --strict --verbose=2 /Applications/FerrisIDEA.app\nspctl --assess --type execute --verbose /Applications/FerrisIDEA.app'}
-  linux={'curl -LO https://github.com/DamienDrash/ferris-idea/releases/download/v1.17.0/SHA256SUMS\nsha256sum -c --ignore-missing SHA256SUMS\ngh attestation verify ferris-idea_1.17.0_amd64-unsigned.deb --repo DamienDrash/ferris-idea'}
-  windows={'(Get-FileHash -Algorithm SHA256 .\\ferris-idea-1.17.0-windows-x86_64-unsigned.zip).Hash.ToLower()\nGet-Content .\\ferris-idea-1.17.0-windows-x86_64-unsigned.sha256'}
-  container="gh attestation verify oci://ghcr.io/damiendrash/ferris-idea:1.17.0 --repo DamienDrash/ferris-idea"
+  linux={'curl -LO https://github.com/DamienDrash/ferris-idea/releases/download/v1.18.0/SHA256SUMS\nsha256sum -c --ignore-missing SHA256SUMS\ngh attestation verify ferris-idea_1.18.0_amd64-unsigned.deb --repo DamienDrash/ferris-idea'}
+  windows={'(Get-FileHash -Algorithm SHA256 .\\ferris-idea-1.18.0-windows-x86_64-unsigned.zip).Hash.ToLower()\nGet-Content .\\ferris-idea-1.18.0-windows-x86_64-unsigned.sha256'}
+  container="gh attestation verify oci://ghcr.io/damiendrash/ferris-idea:1.18.0 --repo DamienDrash/ferris-idea"
 />
 
 على Windows يجب أن يعرض السطران القيمة نفسها. ويمكن مقارنة شهادة ملف APK بالشهادة المذكورة في
-[سياسة الأمان](https://github.com/DamienDrash/ferris-idea/blob/v1.17.0/SECURITY.md#verifying-a-download) للمشروع.
+[سياسة الأمان](https://github.com/DamienDrash/ferris-idea/blob/v1.18.0/SECURITY.md#verifying-a-download) للمشروع.
 
 ## تشغيله للمرة الأولى
 
@@ -105,10 +105,10 @@ cd ferris-idea-1.17.0-linux-x86_64
   macos="/Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea --version"
   linux="ferris-idea --version"
   windows=".\ferris-idea.exe --version"
-  container="docker run --rm ghcr.io/damiendrash/ferris-idea:1.17.0 --version"
+  container="docker run --rm ghcr.io/damiendrash/ferris-idea:1.18.0 --version"
 />
 
-الإجابة هي `ferris-idea 1.17.0 (stable)`.
+الإجابة هي `ferris-idea 1.18.0 (stable)`.
 
 يأتي الإكمال والتنقل والتنقيح من برامج تثبّتها مرة واحدة لكل لغة، مثل خادم لغة. يقوم [أول عشر دقائق لك](/ar/start/first-ten-minutes/)
 (بالإنجليزية) بذلك مع مشروع صغير.

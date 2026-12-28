@@ -58,6 +58,8 @@ pub(crate) struct Server {
     /// Raw diagnostics last published per document URI, with the publication number.
     published: StdMutex<HashMap<String, (u64, Vec<Value>)>>,
     publications: AtomicU64,
+    /// How many notifications of the server have been taken in (`SPEC-0075` v9 behaviour 9).
+    pub(crate) taken: AtomicU64,
     ready: AtomicBool,
     /// Whether the server says when it has loaded the workspace (`ready`).
     reports_status: bool,
@@ -120,6 +122,7 @@ impl Server {
             docs: Mutex::default(),
             published: StdMutex::default(),
             publications: AtomicU64::new(0),
+            taken: AtomicU64::new(0),
             ready: AtomicBool::new(false),
             reports_status: candidate.reports_status,
             loading_work: StdMutex::default(),
@@ -510,8 +513,29 @@ impl Server {
         }
     }
 
+    /// Whether it runs the compiler over the project when a file is saved.
+    pub(crate) fn checks_saved_files(&self) -> bool {
+        self.checks_in_background
+    }
+
+    pub(crate) fn checks(&self) -> std::sync::MutexGuard<'_, Checks> {
+        lock(&self.checks)
+    }
+
+    /// The last list of every file it has spoken about, with the publication number.
+    pub(crate) fn all_published(&self) -> HashMap<String, (u64, Vec<Value>)> {
+        lock(&self.published).clone()
+    }
+
     fn take(&self, n: Notification) {
+        self.take_in(n);
+        self.taken.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn take_in(&self, n: Notification) {
         *lock(&self.last_heard) = std::time::Instant::now();
+        let publications = self.publications.load(Ordering::SeqCst);
+        lock(&self.checks).hear(&n.method, &n.params, publications);
         match n.method.as_str() {
             "textDocument/publishDiagnostics" => {
                 let Some(uri) = n.params["uri"].as_str() else {
@@ -562,7 +586,6 @@ impl Server {
             }
             "$/progress" => {
                 track_loading(&mut lock(&self.loading_work), &n.params);
-                lock(&self.checks).take(&n.params);
                 // Only the end of the indexing is news for those who wait.
                 let ended = {
                     let mut indexing = lock(&self.indexing);
@@ -661,9 +684,15 @@ const CHECK_START: Duration = Duration::from_secs(3);
 
 /// The background checks of a server (`SPEC-0042` v16 behaviour 27).
 #[derive(Debug, Default)]
-struct Checks {
+pub(crate) struct Checks {
     /// The `$/progress` tokens of the checks that run.
-    running: std::collections::HashSet<String>,
+    pub(crate) running: std::collections::HashSet<String>,
+    /// How many checks have begun, and whether the last one could not run (`SPEC-0075` v9
+    /// behaviour 9).
+    pub(crate) begun: u64,
+    /// The number of the last publication before the last check began: a later one is of it.
+    pub(crate) begun_after: u64,
+    pub(crate) failed: bool,
     /// Whether a check has ended.
     done: bool,
     /// When the server said it had loaded the workspace.
@@ -671,6 +700,32 @@ struct Checks {
 }
 
 impl Checks {
+    /// The checks of a server that has just said it is ready.
+    pub(crate) fn of_ready_server() -> Self {
+        Self {
+            ready_at: Some(std::time::Instant::now()),
+            ..Self::default()
+        }
+    }
+
+    /// Takes a notification of the server, which came after `publications` lists.
+    pub(crate) fn hear(&mut self, method: &str, params: &Value, publications: u64) {
+        match method {
+            "$/progress" => {
+                let begun = self.begun;
+                self.take(params);
+                if self.begun > begun {
+                    self.begun_after = publications;
+                }
+            }
+            "experimental/serverStatus" => {
+                let said = params["message"].as_str().unwrap_or_default();
+                self.failed = params["health"] == "error" || said.contains("failed to start");
+            }
+            _ => {}
+        }
+    }
+
     /// Takes the parameters of a `$/progress`: rust-analyzer reports each run of `cargo check`
     /// under a token that starts with `rust-analyzer/flycheck`.
     fn take(&mut self, params: &Value) {
@@ -683,6 +738,7 @@ impl Checks {
         match params["value"]["kind"].as_str() {
             Some("begin") => {
                 self.running.insert(token.to_owned());
+                self.begun += 1;
             }
             Some("end") => {
                 self.running.remove(token);
@@ -690,6 +746,13 @@ impl Checks {
             }
             _ => {}
         }
+    }
+
+    /// Whether the check a server starts by itself after loading has begun by `now`, or none came
+    /// in time.
+    pub(crate) fn first_begun(&self, now: std::time::Instant) -> bool {
+        let late = |at| now.duration_since(at) >= CHECK_START;
+        self.begun > 0 || self.ready_at.is_some_and(late)
     }
 
     /// Whether the diagnostics are complete at `now`: no check runs, and one has ended or none

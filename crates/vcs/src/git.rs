@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::diff::{LineChange, line_changes, unified_hunks};
+use crate::index_swap::HeldIndex;
 use crate::log_order::{Node, READ_AHEAD, children_first};
 use crate::ops::OpOutcome;
 
@@ -586,6 +587,7 @@ impl Repo {
             .repo
             .status(gix::progress::Discard)
             .map_err(git)?
+            .index(self.index_now()?.into())
             .index_worktree_submodules(submodules)
             .untracked_files(gix::status::UntrackedFiles::Files)
             .into_iter(Vec::<gix::bstr::BString>::new())
@@ -1010,7 +1012,7 @@ impl Repo {
     /// the index, [`GitError::NotCommitted`] for one only in the index.
     pub fn blame_head(&self, path: &str) -> Result<HeadBlame, GitError> {
         let Some((head_text, ids)) = self.head_line_commits(path)? else {
-            let index = self.repo.index_or_empty().map_err(git)?;
+            let index = self.index_now()?;
             return Err(if index.entry_by_path(path.into()).is_some() {
                 GitError::NotCommitted(path.to_owned())
             } else {
@@ -1198,7 +1200,7 @@ impl Repo {
                 "{path} has a merge conflict: resolve it first"
             )));
         }
-        let index = self.repo.index_or_empty().map_err(git)?;
+        let index = self.index_now()?;
         if index
             .entry_by_path(path.as_str().into())
             .is_some_and(|e| e.id != head_id)
@@ -1257,6 +1259,7 @@ impl Repo {
         let mut changes = Vec::new();
         // (path, Some((id, mode, stat)) to stage, None to remove)
         let mut index_updates = Vec::new();
+        let index = self.index_now()?;
         let mut all_same = true;
         let mut blobs = Vec::new();
         for path in paths {
@@ -1281,7 +1284,7 @@ impl Repo {
                     } else {
                         Mode::FILE
                     };
-                    let mode = self.recorded_mode(found, self.known_mode(&path)?);
+                    let mode = self.recorded_mode(found, self.known_mode(&index, &path)?);
                     let kind = match mode {
                         Mode::SYMLINK => EntryKind::Link,
                         Mode::FILE_EXECUTABLE => EntryKind::BlobExecutable,
@@ -1422,6 +1425,8 @@ impl Repo {
             }
             changes.sort_by(|a, b| a.path.cmp(&b.path));
         }
+        // Before the commit: an index another program holds must not stop half-way.
+        let mut held = self.hold_index()?;
         let before = self.head_state()?;
         let id = if options.amend || author.is_some() {
             self.write_commit(tree, &message, head.as_ref(), options.amend, author)?
@@ -1434,7 +1439,7 @@ impl Repo {
         };
         self.record_commit(before, id, options.amend);
         // Bring the index in line for the committed paths only.
-        let mut index: gix::index::File = (**self.repo.index_or_empty().map_err(git)?).clone();
+        let index = &mut held.file;
         let removed: Vec<&str> = index_updates.iter().map(|(p, _)| p.as_str()).collect();
         index.remove_entries(|_, p, _| removed.iter().any(|r| p == r.as_bytes()));
         for (path, update) in &index_updates {
@@ -1448,10 +1453,7 @@ impl Repo {
                 );
             }
         }
-        index.sort_entries();
-        // The cached trees no longer match; Git rebuilds them on demand.
-        index.remove_tree();
-        index.write(Default::default()).map_err(git)?;
+        self.write_index(held)?;
         if hooks.iter().any(|h| h == "post-commit")
             && let Some(run) = self.run_hook("post-commit", &[], &[])?
         {
@@ -1638,7 +1640,7 @@ impl Repo {
             .workdir()
             .ok_or_else(|| GitError::Rejected("the repository has no working tree".into()))?
             .to_path_buf();
-        let index = self.repo.index_or_empty().map_err(git)?;
+        let index = self.index_now()?;
         let mut out = RollbackOutcome::default();
         for path in paths {
             let p = Path::new(path);
@@ -1775,14 +1777,30 @@ impl Repo {
             .collect())
     }
 
-    /// Writes `changes` to the working tree and the index as they are in `new`.
-    fn write_tree_changes(&self, changes: &[CommitChange], new: &Flat) -> Result<(), GitError> {
+    /// Refuses when HEAD is no longer at `head`, from which the changes to write were worked out.
+    fn still_at(&self, head: Option<gix::ObjectId>) -> Result<(), GitError> {
+        if self.repo.head_id().ok().map(|id| id.detach()) == head {
+            return Ok(());
+        }
+        Err(GitError::Rejected(
+            "another program moved HEAD meanwhile; nothing was changed".into(),
+        ))
+    }
+
+    /// Writes `changes` to the working tree and the index as they are in `new`. The local changes
+    /// were looked for since `held` was taken.
+    fn write_tree_changes(
+        &self,
+        mut held: HeldIndex,
+        changes: &[CommitChange],
+        new: &Flat,
+    ) -> Result<(), GitError> {
         use gix::object::tree::EntryKind;
         let workdir = self
             .workdir()
             .ok_or_else(|| GitError::Rejected("the repository has no working tree".into()))?
             .to_path_buf();
-        let mut index: gix::index::File = (**self.repo.index_or_empty().map_err(git)?).clone();
+        let index = &mut held.file;
         let touched: Vec<&str> = changes.iter().map(|c| c.path.as_str()).collect();
         index.remove_entries(|_, p, _| touched.iter().any(|t| p == t.as_bytes()));
         // A file that goes may make room for a folder of its name, and the other way round.
@@ -1836,10 +1854,7 @@ impl Repo {
                 change.path.as_str().into(),
             );
         }
-        index.sort_entries();
-        index.remove_tree();
-        index.write(Default::default()).map_err(git)?;
-        Ok(())
+        self.write_index(held)
     }
 
     /// Index and working files as [`Self::write_tree_changes`] leaves them, for the journal.
@@ -1990,6 +2005,14 @@ impl Repo {
         };
         let new = flat_tree(&repo, new_tree)?;
         outcome.changes = tree_changes(&old, &new);
+        // After the merge of the texts, which may run a merge driver, and before the look.
+        let held = if dry_run {
+            None
+        } else {
+            let held = self.hold_index()?;
+            self.still_at(Some(head))?;
+            Some(held)
+        };
         outcome.local_conflicts = self.conflicts_beside(&outcome.changes, unsaved)?;
         if !outcome.local_conflicts.is_empty() && !dry_run {
             return Err(GitError::Rejected(format!(
@@ -1997,11 +2020,11 @@ impl Repo {
                 outcome.local_conflicts.join(", ")
             )));
         }
-        if dry_run {
+        let Some(held) = held else {
             return Ok(outcome);
-        }
+        };
         // Like Git: working tree and index first, then the reference.
-        self.write_tree_changes(&outcome.changes, &new)?;
+        self.write_tree_changes(held, &outcome.changes, &new)?;
         let id = if outcome.kind == MergeKind::FastForward {
             use gix::refs::transaction::{Change, LogChange, PreviousValue, RefEdit, RefLog};
             self.repo
@@ -2077,6 +2100,18 @@ impl Repo {
         dry_run: bool,
         unsaved: &[String],
     ) -> Result<SwitchOutcome, GitError> {
+        self.switch_holding(None, name, dry_run, unsaved)
+    }
+
+    /// [`Self::switch_beside`] with the index already taken; else it is taken before the look for
+    /// local changes, and not at all for a preview (`SPEC-0035` v3 behaviour 9).
+    fn switch_holding(
+        &self,
+        held: Option<HeldIndex>,
+        name: &str,
+        dry_run: bool,
+        unsaved: &[String],
+    ) -> Result<SwitchOutcome, GitError> {
         self.may_change()?;
         let full = format!("refs/heads/{name}");
         let mut target_ref = self
@@ -2110,16 +2145,23 @@ impl Repo {
             .detach();
         let new = flat_tree(&self.repo, new_tree)?;
         outcome.changes = tree_changes(&old, &new);
-        outcome.conflicts = self.conflicts_beside(&outcome.changes, unsaved)?;
-        if dry_run || !outcome.conflicts.is_empty() {
-            return Ok(outcome);
+        let held = match held {
+            None if !dry_run => Some(self.hold_index()?),
+            held => held,
+        };
+        if held.is_some() {
+            self.still_at(old_id)?;
         }
+        outcome.conflicts = self.conflicts_beside(&outcome.changes, unsaved)?;
+        let Some(held) = held.filter(|_| outcome.conflicts.is_empty()) else {
+            return Ok(outcome);
+        };
         let before = self.head_state()?;
         // Read before anything is written: also an ignored file in the way comes back with undo.
         let kept = self
             .files_now(&mut outcome.changes.iter().map(|c| &c.path), true)
             .and_then(|old| Ok((old, self.files_of(&outcome.changes, &new)?)));
-        self.write_tree_changes(&outcome.changes, &new)?;
+        self.write_tree_changes(held, &outcome.changes, &new)?;
         let from = head_name
             .as_ref()
             .map(|h| h.shorten().to_string())
@@ -2216,18 +2258,21 @@ impl Repo {
         unsaved: &[String],
     ) -> Result<SwitchOutcome, GitError> {
         self.may_change()?;
+        // The index is taken before a branch is created, so a refusal leaves none behind.
         if create {
+            let held = self.hold_index()?;
             self.create_branch(name, None)?;
-            return self.switch_beside(name, false, unsaved);
+            return self.switch_holding(Some(held), name, false, unsaved);
         }
         let (local, source) = self.checkout_source(name)?;
         if source.starts_with("refs/remotes/") {
-            // Looked at before the branch is created, so a refusal leaves none behind.
+            let held = self.hold_index()?;
             let looked = self.look_at(&local, &source, unsaved)?;
             if !looked.conflicts.is_empty() {
                 return Ok(looked);
             }
             self.create_branch(&local, Some(name))?;
+            return self.switch_holding(Some(held), &local, false, unsaved);
         }
         self.switch_beside(&local, false, unsaved)
     }
@@ -2269,7 +2314,7 @@ impl Repo {
 
     /// Files with an unresolved merge conflict and their three sides (`SPEC-0101` behaviour 1).
     pub fn conflicts(&self) -> Result<Vec<Conflict>, GitError> {
-        let index = self.repo.open_index().map_err(git)?;
+        let index = self.index_now()?;
         let mut by_path: BTreeMap<String, Conflict> = BTreeMap::new();
         for entry in index.entries() {
             let stage = entry.stage_raw();

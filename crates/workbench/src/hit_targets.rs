@@ -20,6 +20,11 @@ pub fn enable() {
     ENABLED.store(true, Ordering::Relaxed);
 }
 
+/// Whether marked controls are recorded.
+pub(crate) fn recording() -> bool {
+    ENABLED.load(Ordering::Relaxed)
+}
+
 /// Where the control `name` was last painted.
 pub fn get(name: &str) -> Option<Rect> {
     TARGETS.with(|t| t.borrow().get(name).copied())

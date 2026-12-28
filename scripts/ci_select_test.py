@@ -16,7 +16,13 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SELECT = os.path.join(HERE, 'ci-select.py')
+AFFECTED = os.path.join(HERE, 'ci-affected.py')
+LIST = 'crates/uidriver/tests/source_reading_tests.txt'
 REGISTRY = 'registry+https://github.com/rust-lang/crates.io-index'
+
+
+def crate_dir(root, name):
+    return os.path.join(root, 'crates', name.removeprefix('ferris-idea-'))
 
 
 def metadata(root, crates):
@@ -25,9 +31,9 @@ def metadata(root, crates):
     for name, deps in crates.items():
         packages.append({
             'name': name,
-            'manifest_path': os.path.join(root, 'crates', name, 'Cargo.toml'),
+            'manifest_path': os.path.join(crate_dir(root, name), 'Cargo.toml'),
             'targets': [{'kind': ['lib']}],
-            'dependencies': [{'name': d, 'path': os.path.join(root, 'crates', d), 'kind': None}
+            'dependencies': [{'name': d, 'path': crate_dir(root, d), 'kind': None}
                              for d in deps],
         })
     return {'workspace_root': root, 'packages': packages}
@@ -47,7 +53,8 @@ def lock_text(packages):
 
 
 class Selection:
-    def __init__(self, crates, files, old_lock=None, new_lock=None, extra=()):
+    def __init__(self, crates, files, old_lock=None, new_lock=None, extra=(), listed=None):
+        self.listed = listed
         with tempfile.TemporaryDirectory(prefix='ci-select-test.') as d:
             self._run(d, crates, files, old_lock, new_lock, extra)
 
@@ -55,10 +62,14 @@ class Selection:
         self.dir = d
         root = os.path.join(self.dir, 'ws')
         for name in crates:
-            os.makedirs(os.path.join(root, 'crates', name))
+            os.makedirs(crate_dir(root, name))
         meta = os.path.join(self.dir, 'meta.json')
         with open(meta, 'w') as f:
             json.dump(metadata(root, crates), f)
+        if self.listed is not None:
+            os.makedirs(os.path.dirname(os.path.join(root, LIST)), exist_ok=True)
+            with open(os.path.join(root, LIST), 'w') as f:
+                f.write(self.listed)
         listing = os.path.join(self.dir, 'files')
         with open(listing, 'w') as f:
             f.write(''.join(p + '\n' for p in files))
@@ -73,6 +84,11 @@ class Selection:
             plan = dict(line.rstrip('\n').split('=', 1) for line in f)
         self.mode = plan['mode']
         self.crates = set(plan['crates'].split())
+        self.source_tests = set(plan['source_tests'].split())
+        # The same change as the merge gate sees it (ci-affected.py).
+        gate = subprocess.run([sys.executable, '-I', AFFECTED, meta, listing], check=True,
+                              capture_output=True, text=True).stdout
+        self.gate = dict(line.split('=', 1) for line in gate.splitlines())
 
 
 WS = {'core': [], 'net': ['core'], 'app': ['net'], 'docs-tool': [], 'vault': ['core']}
@@ -162,6 +178,74 @@ class PathSelection(unittest.TestCase):
 
     def test_an_unknown_folder_still_tests_everything(self):
         self.assertEqual(Selection(WS, ['web-trying/x']).mode, 'full')
+
+
+# The crates that matter for the pull request #2384 (d8090863b) and the files it changed.
+WS_2384 = {'ferris-idea-' + n: ['ferris-idea-' + d for d in deps] for n, deps in {
+    'core': [], 'i18n': [], 'ui': ['core'], 'workbench': ['ui', 'i18n'], 'app': ['workbench'],
+    'uidriver': [], 'win-acl': [], 'mcp': ['core'], 'sdk': [], 'ai': ['core'], 'remote': ['core'],
+    'languages': ['core']}.items()}
+FILES_2384 = ['changelog.d/editor-text-pointer.md', 'crates/i18n/locales/bg/branches.ftl',
+              'crates/workbench/src/branches_view.rs', 'crates/workbench/src/hit_targets.rs',
+              'crates/workbench/src/workbench_view.rs', 'crates/workbench/tests/it/text_pointer.rs',
+              'docs/specifications/SPEC-0061-window-chrome.md']
+RATCHET = 'scans::ak11_ratchet_stand_ins_and_marks_only_fall'
+
+
+class SourceReadingTests(unittest.TestCase):
+    """The tests that read the sources of crates they do not depend on (the list in the tree)."""
+
+    def setUp(self):
+        with open(os.path.join(HERE, '..', LIST)) as f:
+            self.listed = f.read()
+
+    def select(self, files, *extra):
+        return Selection(WS_2384, files, extra=extra, listed=self.listed)
+
+    def test_2384_runs_the_ratchet_it_broke(self):
+        for extra in ([], ['--changed-only']):
+            s = self.select(FILES_2384, *extra)
+            self.assertNotIn('ferris-idea-uidriver', s.crates)
+            self.assertIn('ferris-idea-uidriver/it/' + RATCHET, s.source_tests)
+            self.assertIn('ferris-idea-win-acl/no_unsafe_elsewhere/no_crate_but_win_acl_has_unsafe_code',
+                          s.source_tests)
+        self.assertEqual(s.gate['mode'], 'rdeps')
+        self.assertIn('rdeps(=ferris-idea-workbench)', s.gate['filter'])
+        self.assertRegex(s.gate['filter'],
+                         r'\(binary_id\(=ferris-idea-uidriver::it\) & \([^()]*(\([^()]*\)[^()]*)*test\(='
+                         + RATCHET + r'\)')
+        self.assertIn('(binary_id(=ferris-idea-mcp) & (test(=dialogs::tests::', s.gate['filter'])
+
+    def test_a_test_of_a_selected_crate_is_not_named_again(self):
+        s = self.select(FILES_2384, '--changed-only')
+        self.assertFalse([t for t in s.source_tests if t.startswith('ferris-idea-workbench/')])
+
+    def test_the_quick_check_runs_only_tests_that_read_a_changed_file(self):
+        s = self.select(['crates/mcp/capabilities.jsonl'], '--changed-only')
+        self.assertEqual(s.source_tests, {'ferris-idea-sdk/verbs_schema/every_verb_matches_its_input_schema'})
+
+    def test_a_file_no_crate_builds_from_still_runs_its_reader(self):
+        s = self.select(['mobile/ios/FerrisIDEA/Tokens.generated.swift'])
+        self.assertEqual((s.mode, s.source_tests),
+                         ('lint', {'ferris-idea-ui/mobile_tokens/mobile_tokens_match_the_desktop_themes'}))
+        self.assertEqual((s.gate['mode'], s.gate['filter']), (
+            'rdeps', '(binary_id(=ferris-idea-ui::mobile_tokens) & '
+                     '(test(=mobile_tokens_match_the_desktop_themes)))'))
+        self.assertEqual(self.select(['mobile/README.txt']).gate['mode'], 'lint')
+
+    def test_documents_alone_build_nothing(self):
+        s = self.select(['docs/x.md', 'README.md'])
+        self.assertEqual((s.mode, s.source_tests, s.gate['mode']), ('docs', set(), 'docs'))
+
+    def test_a_tree_without_the_list_selects_as_before(self):
+        s = Selection(WS_2384, FILES_2384)
+        self.assertEqual((s.source_tests, s.gate['filter']), (
+            set(), 'rdeps(=ferris-idea-i18n) | rdeps(=ferris-idea-workbench)'))
+
+    def test_a_broken_list_is_an_error(self):
+        # The gate then tests the whole workspace, check-pr.sh stops.
+        with self.assertRaises(subprocess.CalledProcessError):
+            Selection(WS_2384, FILES_2384, listed='run ferris-idea-uidriver it\n')
 
 
 def closure(graph, start):

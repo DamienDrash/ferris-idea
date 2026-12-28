@@ -1,6 +1,7 @@
 # SPEC-0034: Git — commit selected files and create branches
 
-- **Version:** 2 · **Date:** 2026-12-23 (v2: line ends, filters and modes as `git add` stores them,
+- **Version:** 3 · **Date:** 2026-12-28 (v3: the index keeps what other programs staged and hides no change,
+  behaviour 10, AK-9); 2026-12-23 (v2: line ends, filters and modes as `git add` stores them,
   behaviours 8 and 9, AK-7 and AK-8, for M21.1); 2026-10-31 (v1)
 - **Sources:** GEN (IDEs commit the files ticked in a commit dialog with a message, regardless of what is
   staged, and create branches from the current commit; F-074), STD (Git object model: blobs, trees,
@@ -40,6 +41,12 @@ Record chosen changes as a commit and start new branches without calling the `gi
    `core.symlinks=false`, and always on Windows), the mode the index has for the path is kept, else
    HEAD's; a new file is a plain one. A link that lies on the disk as a file with its target stays a
    link. [STD]
+10. **(v3)** The index is taken under Git's `index.lock` before the commit is made, read as it is on disk, and
+   written with the lock held, so entries another program staged meanwhile stay. While another Git process
+   has the lock nothing is committed. Git compares file times in whole seconds: a file changed to other
+   text of the same length within the second of its entry looks unchanged once the index is younger.
+   Each index written here therefore marks such an entry (length 0), as Git does, and the file shows as
+   changed. [STD, Git's "racy Git" rule]
 
 ## Acceptance criteria
 - **AK-1** Committing a modified, a new and a deleted file: the history has the new commit with the right
@@ -56,6 +63,10 @@ Record chosen changes as a commit and start new branches without calling the `gi
   changed lines, and `git status` is clean; other line ends alone are nothing to commit.
 - **AK-8** **(v2)** With `core.fileMode=false` and `core.symlinks=false`, committing a changed
   executable file and a changed link keeps the modes 100755 and 120000; a new file gets 100644.
+- **AK-9** **(v3)** Text another program staged for a file that is not committed, with the index file's time set
+  back, is still staged after the commit. A file changed to text of the same length within the second of
+  its entry still shows as changed after another file was committed. With `index.lock` held by another
+  process the commit is refused, HEAD stays and the lock stays.
 
 ## Out of scope
 Partial (hunk-level) commits, amend, signing, hooks (`pre-commit`, `commit-msg`), switching branches,

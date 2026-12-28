@@ -202,6 +202,7 @@ pub mod memory_model;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod memory_view;
 pub mod menu_bar;
+mod menu_button;
 pub mod merge_session;
 mod merge_view;
 pub mod metrics;
@@ -229,6 +230,7 @@ mod stash_view;
 mod tab_list_view;
 mod table_session;
 mod text_fields;
+pub mod text_pointer;
 mod themes_view;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod tickets_view;

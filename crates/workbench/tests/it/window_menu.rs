@@ -592,3 +592,50 @@ fn macos_has_no_menu_in_the_window(cx: &mut TestAppContext) {
     assert!(seen("main-menu-button", cx).is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// SPEC-0075/AK-10: Optimize Imports in a Rust file by the main menu with the mouse alone and by
+/// its key alone; the project has no Cargo file, so nothing is started.
+#[gpui::test]
+fn rust_imports_are_sorted_by_mouse_alone_and_by_key_alone(cx: &mut TestAppContext) {
+    const SOURCE: &str = "use b::B;\nuse a::A;\n";
+    let dir = folder("rust-imports", cx);
+    let file = dir.join("project/lib.rs");
+    std::fs::write(&file, SOURCE).unwrap();
+    let (bench, cx) = window(&dir, cx);
+    bench.update_in(cx, |b, window, cx| {
+        b.open(&file, window, cx);
+        b.focus_editor(window, cx);
+    });
+    cx.run_until_parked();
+    let text = |cx: &mut VisualTestContext| {
+        bench.read_with(cx, |b, cx| {
+            let editor = b.active_editor_entity().unwrap();
+            editor.read(cx).state.buffer.text()
+        })
+    };
+    let sorted = |cx: &mut VisualTestContext| {
+        for _ in 0..600 {
+            cx.run_until_parked();
+            if text(cx) != SOURCE {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(text(cx), "use a::A;\nuse b::B;\n");
+    };
+    click("main-menu-button", cx);
+    click("main-menu-Code", cx);
+    click("menu-Optimize Imports", cx);
+    sorted(cx);
+    click("main-menu-button", cx);
+    click("main-menu-Edit", cx);
+    click("menu-Undo", cx);
+    assert_eq!(text(cx), SOURCE);
+
+    cx.simulate_keystrokes("ctrl-alt-o");
+    sorted(cx);
+    cx.simulate_keystrokes("cmd-z");
+    cx.run_until_parked();
+    assert_eq!(text(cx), SOURCE);
+    let _ = std::fs::remove_dir_all(&dir);
+}

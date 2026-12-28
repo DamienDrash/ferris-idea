@@ -125,7 +125,7 @@ mod tests {
             .with_no_client_auth();
         let nowhere = Arc::new(|_: &str| Err(io::ErrorKind::ConnectionRefused.into()));
         let upstream = Upstream::through(Arc::new(tls), nowhere);
-        Relay::new(org, None, upstream, Arc::new(|_| {})).unwrap()
+        Relay::new(org, None, upstream, Arc::new(|_| true)).unwrap()
     }
 
     /// Asks through the program's end, a channel and the server's end of `workspace`; answers what an

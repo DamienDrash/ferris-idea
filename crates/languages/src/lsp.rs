@@ -8,7 +8,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
@@ -643,6 +643,8 @@ pub struct LspClient {
     notifications: mpsc::UnboundedReceiver<Notification>,
     /// Notifications received while waiting for the server to be ready, handed out first.
     held: std::collections::VecDeque<Notification>,
+    /// How many notifications the server has sent (`SPEC-0075` v9 behaviour 9).
+    received: Arc<AtomicU64>,
     /// How many diagnostics publications have come for each URI (`SPEC-0042` v20 behaviour 36).
     publications: std::collections::HashMap<String, u32>,
     closed: Arc<StdMutex<Option<String>>>,
@@ -673,6 +675,8 @@ impl LspClient {
         let closed: Arc<StdMutex<Option<String>>> = Arc::default();
         let tail: Arc<StdMutex<VecDeque<String>>> = Arc::default();
         let (tx, notifications) = mpsc::unbounded_channel();
+        let received = Arc::new(AtomicU64::new(0));
+        let count = Arc::clone(&received);
 
         let (stderr_done, stderr_finished) = oneshot::channel::<()>();
         match stderr {
@@ -755,6 +759,7 @@ impl LspClient {
                         if let Some(text) = user_message(method, &params) {
                             keep_message(&said, text);
                         }
+                        count.fetch_add(1, Ordering::SeqCst);
                         let _ = tx.send(Notification {
                             method: method.to_owned(),
                             params,
@@ -806,6 +811,7 @@ impl LspClient {
             next_id: AtomicI64::new(1),
             notifications,
             held: std::collections::VecDeque::new(),
+            received,
             publications: std::collections::HashMap::new(),
             closed,
             applied_edits,
@@ -886,6 +892,11 @@ impl LspClient {
             std::mem::take(&mut self.held),
             std::mem::replace(&mut self.notifications, empty),
         )
+    }
+
+    /// How many notifications have come: when a question is answered, all sent before the answer.
+    pub(crate) fn received(&self) -> u64 {
+        self.received.load(Ordering::SeqCst)
     }
 
     /// Whether the server has stopped or its connection is gone.

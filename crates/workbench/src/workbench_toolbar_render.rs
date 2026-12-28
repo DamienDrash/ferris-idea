@@ -438,7 +438,10 @@ impl WorkbenchView {
             .child(
                 widget("project-widget")
                     .tip(declared!(MAIN_TOOLBAR, "project-widget"))
-                    .on_click(cx.listener(|this, _, window, cx| this.open_projects(window, cx)))
+                    .on_menu_click(
+                        self.popup_open(Popup::Projects),
+                        cx.listener(|this, _, window, cx| this.open_projects(window, cx)),
+                    )
                     .child(
                         div()
                             .size(px(20.))
@@ -466,7 +469,8 @@ impl WorkbenchView {
                         }))
                         .child(toolbar_label(branch))
                         .child(widget_chevron())
-                        .on_click(
+                        .on_menu_click(
+                            self.popup_open(Popup::Branches),
                             cx.listener(|this, _, window, cx| this.open_branches(window, cx)),
                         ),
                 )
@@ -589,9 +593,12 @@ impl WorkbenchView {
                     .tip(declared!(MAIN_TOOLBAR, "run-widget"))
                     .child(toolbar_label(label))
                     .child(widget_chevron())
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.open_run_chooser_as(true, window, cx)
-                    })),
+                    .on_menu_click(
+                        self.popup_open(Popup::RunChooser),
+                        cx.listener(|this, _, window, cx| {
+                            this.open_run_chooser_as(true, window, cx)
+                        }),
+                    ),
             )
             .child(
                 with_word(
@@ -703,9 +710,12 @@ impl WorkbenchView {
                             .action(crate::semantics::AxAction::Click)
                             .effects(&[crate::semantics::Effect::None]),
                     )
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.menu_action("SearchEverywhere", window, cx)
-                    })),
+                    .on_menu_click(
+                        self.popup_open(Popup::Everywhere),
+                        cx.listener(|this, _, window, cx| {
+                            this.menu_action("SearchEverywhere", window, cx)
+                        }),
+                    ),
             )
             .child(self.settings_button(cx))
     }
@@ -770,24 +780,24 @@ impl WorkbenchView {
                 close,
                 cx,
             );
-            gpui::deferred(
-                gpui::anchored()
-                    .anchor(gpui::Anchor::TopRight)
-                    .offset(gpui::point(px(0.), px(m.button)))
-                    .snap_to_window()
-                    .child(
-                        crate::metrics::menu_frame()
-                            .occlude()
-                            .min_w(px(200.))
-                            .bg(c(p.popup))
-                            .flex()
-                            .flex_col()
-                            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                                this.settings_menu = false;
-                                cx.notify();
-                            }))
-                            .children(items),
-                    ),
+            crate::metrics::under_button(
+                true,
+                crate::metrics::menu_frame()
+                    .occlude()
+                    .semantics(
+                        Semantics::new(Role::Menu)
+                            .name("Settings")
+                            .test_id("settings-menu"),
+                    )
+                    .min_w(px(200.))
+                    .bg(c(p.popup))
+                    .flex()
+                    .flex_col()
+                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                        this.settings_menu = false;
+                        cx.notify();
+                    }))
+                    .children(items),
             )
         });
         div()
@@ -812,12 +822,15 @@ impl WorkbenchView {
                         "general/settings@20x20",
                         m.icon,
                     ))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.run_more_menu = false;
-                        this.settings_menu = !this.settings_menu;
-                        cx.notify();
-                    })),
+                    .on_menu_click(
+                        self.settings_menu,
+                        cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.run_more_menu = false;
+                            this.settings_menu = !this.settings_menu;
+                            cx.notify();
+                        }),
+                    ),
             )
             .children(menu)
             .into_any_element()
@@ -835,24 +848,24 @@ impl WorkbenchView {
                 |this| this.run_more_menu = false,
                 cx,
             );
-            gpui::deferred(
-                gpui::anchored()
-                    .anchor(gpui::Anchor::TopRight)
-                    .offset(gpui::point(px(0.), px(m.button)))
-                    .snap_to_window()
-                    .child(
-                        crate::metrics::menu_frame()
-                            .occlude()
-                            .min_w(px(200.))
-                            .bg(c(p.popup))
-                            .flex()
-                            .flex_col()
-                            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                                this.run_more_menu = false;
-                                cx.notify();
-                            }))
-                            .children(items),
-                    ),
+            crate::metrics::under_button(
+                true,
+                crate::metrics::menu_frame()
+                    .occlude()
+                    .semantics(
+                        Semantics::new(Role::Menu)
+                            .name("More Actions")
+                            .test_id("run-more-menu"),
+                    )
+                    .min_w(px(200.))
+                    .bg(c(p.popup))
+                    .flex()
+                    .flex_col()
+                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                        this.run_more_menu = false;
+                        cx.notify();
+                    }))
+                    .children(items),
             )
         });
         div()
@@ -876,12 +889,15 @@ impl WorkbenchView {
                         "general/moreVertical",
                         m.icon,
                     ))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.settings_menu = false;
-                        this.run_more_menu = !this.run_more_menu;
-                        cx.notify();
-                    })),
+                    .on_menu_click(
+                        self.run_more_menu,
+                        cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.settings_menu = false;
+                            this.run_more_menu = !this.run_more_menu;
+                            cx.notify();
+                        }),
+                    ),
             )
             .children(menu)
             .into_any_element()
@@ -1111,10 +1127,13 @@ impl WorkbenchView {
                             .action(AxAction::Click)
                             .effects(&[Effect::None]),
                     )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.toggle_more_at(stripe, cx);
-                    })),
+                    .on_menu_click(
+                        open.is_some(),
+                        cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.toggle_more_at(stripe, cx);
+                        }),
+                    ),
             )
             .children(menu)
             .into_any_element()

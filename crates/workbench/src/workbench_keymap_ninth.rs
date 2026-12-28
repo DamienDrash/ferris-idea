@@ -1,7 +1,7 @@
 //! The ninth package of workbench actions that exist under their keymap id
 //! (`docs/research/KEYMAP_COVERAGE.md`): Safe Delete of a declaration and of files in the
 //! Project tree (`SPEC-0095` v12 behaviours 15 and 16), Reformat File… with its options
-//! (`SPEC-0075` v6 behaviour 8), Force Refresh (`SPEC-0059` v9.8 behaviour 30) and Header/Source
+//! (`SPEC-0075` v8 behaviours 8–9), Force Refresh (`SPEC-0059` v9.8 behaviour 30) and Header/Source
 //! (`SPEC-0071` v12 behaviour 19). The decisions without a window are in
 //! [`crate::keymap_actions`], [`ferris_idea_languages::safe_delete`] and
 //! [`ferris_idea_languages::related`].
@@ -425,8 +425,11 @@ impl WorkbenchView {
         let changed = chosen.contains(&ReformatOption::ChangedLines);
         let imports = chosen.contains(&ReformatOption::OptimizeImports);
         self.reformat_choice = (changed, imports);
-        let (text, ranges, options) = {
+        let (text, revision, ranges, options) = {
             let e = editor.read(cx);
+            if e.is_read_only() {
+                return self.hint_status("The file is read-only".into(), cx);
+            }
             let buffer = &e.state.buffer;
             let picked = e.state.carets.primary().range();
             let at = |offset: usize| buffer.offset_to_position(offset).unwrap_or_default();
@@ -474,7 +477,7 @@ impl WorkbenchView {
                 insert_final_newline: true,
             }
             .with_editorconfig(&ferris_idea_core::editorconfig::editorconfig_for(&path));
-            (buffer.text(), ranges, options)
+            (buffer.text(), e.revision(), ranges, options)
         };
         let prettier = (ranges.is_none()
             && ferris_idea_core::trust::require_trusted(&self.root).is_ok())
@@ -499,30 +502,43 @@ impl WorkbenchView {
         self.status = Some("Reformatting…".into());
         cx.notify();
         let root = self.root.clone();
-        let (file, before) = (path.clone(), text.clone());
+        let file = path.clone();
         cx.spawn_in(window, async move |this, cx| {
             let outcome = cx
                 .background_spawn(async move {
-                    reformat_job(&root, &file, before, ranges, imports, options, prettier)
+                    reformat_job(&root, &file, text, ranges, imports, options, prettier)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                let now = editor.read(cx).state.buffer.text();
-                this.status = Some(match outcome {
-                    Err(why) => why,
-                    Ok(_) if now != text => {
-                        "The file changed meanwhile; nothing was applied".into()
-                    }
-                    Ok((new, line)) => {
-                        // One undo step; carets stay on their text.
-                        editor.update(cx, |e, cx| e.apply_reformat(&new, cx));
-                        line
-                    }
-                });
-                cx.notify();
+                this.finish_reformat(&path, &editor, revision, outcome, cx);
             });
         })
         .detach();
+    }
+
+    /// Apply a background result only to the original, still open revision. Reformat File
+    /// and Optimize Imports each take one undo step and keep carets on their text.
+    pub(super) fn finish_reformat(
+        &mut self,
+        path: &Path,
+        editor: &gpui::Entity<crate::EditorView>,
+        revision: u64,
+        outcome: ReformatOutcome,
+        cx: &mut Context<Self>,
+    ) {
+        let open = self.editors.get(path) == Some(editor) || self.twins(path).contains(editor);
+        self.status = Some(match outcome {
+            Err(why) => why,
+            Ok(_) if !open || editor.read(cx).revision() != revision => {
+                "The file changed meanwhile; nothing was applied".into()
+            }
+            Ok(_) if editor.read(cx).is_read_only() => "The file is read-only".into(),
+            Ok((new, line)) => {
+                editor.update(cx, |e, cx| e.apply_reformat(&new, cx));
+                line
+            }
+        });
+        cx.notify();
     }
 
     /// `ForceRefresh` (⌥⇧⌘R, `SPEC-0059` v9.8 behaviour 30): Reload All from Disk, then every
@@ -692,16 +708,15 @@ fn reformat_job(
         let changed = done.text != now;
         now = done.text.clone();
         python_tools::summary(&done, changed, ruff_waits)
-    } else if ferris_idea_languages::js_imports::applies(file) {
-        let done = rt.block_on(ferris_idea_languages::js_imports::organize_imports_in(
+    } else if ferris_idea_languages::format::can_organize_imports(file) {
+        let (done, summary) = rt.block_on(ferris_idea_languages::format::organize_imports_in(
             root,
             file,
             &now,
             super::java_actions::WAIT,
         ))?;
-        let changed = done.text != now;
-        now = done.text.clone();
-        ferris_idea_languages::js_imports::summary(&done, changed)
+        now = done.text;
+        summary
     } else if let Some(lang) = ferris_idea_languages::jvm::Jvm::of(&file.to_string_lossy()) {
         match ferris_idea_languages::jvm::optimize_imports(lang, &now)? {
             None => "Imports are already optimized".to_owned(),
@@ -715,7 +730,7 @@ fn reformat_job(
             }
         }
     } else {
-        "imports not optimized: Optimize Imports works in Java, Kotlin, Python, JavaScript, TypeScript, Vue and Svelte files".to_owned()
+        format!("imports not optimized: {}", WorkbenchView::IMPORT_LANGUAGES)
     };
     Ok((
         now,

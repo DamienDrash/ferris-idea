@@ -10150,6 +10150,49 @@ async fn format_file_without_a_formatter_and_json() {
     assert!(text.contains("\"b\": ["), "{range}");
 }
 
+/// SPEC-0075 v8 AK-11: sort Rust imports on the visible text, writing only on request with permission.
+#[tokio::test]
+async fn rust_optimize_imports_tool() {
+    use ferris_idea_editor::{TextSnapshot, documents::DocumentRegistry};
+
+    let path = "src/lib.rs";
+    let body = "\npub fn show(_: &Path, _: &dyn Debug) {}\n";
+    let source = format!("use std::path::Path;\nuse std::fmt::Debug;\n{body}");
+    let sorted = format!("use std::fmt::Debug;\nuse std::path::Path;\n{body}");
+    let preview = json!({"path": path});
+    let apply = json!({"path": path, "dry_run": false});
+
+    let docs = DocumentRegistry::default();
+    let (mut client, root) =
+        connect_exact(&[], |server, _| server.with_documents(docs.clone())).await;
+    let file = root.join(path);
+    std::fs::write(&file, "").unwrap();
+    docs.open(
+        &DocumentRegistry::key(&file),
+        TextSnapshot::from_text(&source),
+        true,
+    );
+    let plan = json_text(&client.call("optimize_imports", preview).await);
+    assert_eq!(plan["changed"], true);
+    assert_eq!(plan["applied"], false);
+    assert_eq!(plan["removed"], json!([]));
+    assert_eq!(plan["sorted"], true);
+    assert_eq!(plan["text"], sorted);
+    let refused = client.call("optimize_imports", apply.clone()).await;
+    assert!(error_message(&refused).contains("write"), "{refused}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "");
+
+    let (mut client, root) = connect().await;
+    let file = root.join(path);
+    std::fs::write(&file, &source).unwrap();
+    let written = json_text(&client.call("optimize_imports", apply.clone()).await);
+    assert_eq!(written["applied"], true);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), sorted);
+    let again = json_text(&client.call("optimize_imports", apply).await);
+    assert_eq!(again["changed"], false);
+    assert_eq!(again["applied"], false);
+}
+
 /// SPEC-0123/AK-11: `optimize_imports` on a TypeScript file asks the language server, previews
 /// with the fields of the Python answer and writes only on request; without the server the answer
 /// is an error that names it and the file stays.

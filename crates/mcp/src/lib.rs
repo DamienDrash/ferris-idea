@@ -391,8 +391,8 @@ enum Asked {
 /// Arguments of `run_markers` and `optimize_imports`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct JvmFileArgs {
-    /// `.java` or `.kt` file (`optimize_imports`: also Python, JavaScript, TypeScript, Vue,
-    /// Svelte).
+    /// Workspace-relative source file. `optimize_imports` accepts Java, Kotlin, Rust,
+    /// Python, JavaScript, TypeScript, Vue and Svelte.
     pub path: String,
     /// Dry run (default true; `optimize_imports` only).
     pub dry_run: Option<bool>,

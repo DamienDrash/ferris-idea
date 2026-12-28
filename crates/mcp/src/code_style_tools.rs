@@ -285,7 +285,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Optimize Imports. Python: installed `ruff` (never downloaded) removes unused imports and sorts; without it only standalone imports the language server marks unused are removed, nothing sorted, `__init__.py` refused. JavaScript/TypeScript/Vue/Svelte: the language server's organize-imports actions (error without it). Both return `changed`, `removed`, `left`, `by`, `sorted`, `summary` and `text`. Java or Kotlin: refuses comments between imports. Dry run by default; dry_run=false writes, refusing if the file changed. Java and Kotlin: Java or Kotlin: removes unused, duplicate, `java.lang` and same-package imports, keeps wildcards, sorts in the reference's default layout."
+        description = "Optimize imports. Rust sorts and deduplicates `use` statements locally. Removing unused Rust imports requires saved text and rustc's `unused_imports` diagnostics from rust-analyzer. Python uses installed `ruff` (never downloaded) to remove unused imports and sort. Without it, only standalone imports the language server marks unused are removed, without sorting, and `__init__.py` is refused. JavaScript, TypeScript, Vue and Svelte need the language server's organize-imports actions. All these languages return `changed`, `removed`, `left`, `by`, `sorted`, `summary` and `text`. Java and Kotlin remove unused, duplicate, `java.lang` and same-package imports, keep wildcards, sort imports and refuse comments between imports. Dry run by default. `dry_run=false` writes only if the file has not changed meanwhile."
     )]
     pub(crate) async fn optimize_imports(
         &self,
@@ -297,15 +297,15 @@ impl IdeServer {
                 .python_optimize_imports(&args.path, args.dry_run.unwrap_or(true))
                 .await;
         }
-        // JavaScript, TypeScript, Vue, Svelte: the language server (`SPEC-0123` v4 behaviour 6).
-        if ferris_idea_languages::js_imports::applies(std::path::Path::new(&args.path)) {
+        // Script files (`SPEC-0123` v4 behaviour 6) and Rust (`SPEC-0075` v8 behaviour 9).
+        if ferris_idea_languages::format::can_organize_imports(std::path::Path::new(&args.path)) {
             return self
                 .js_optimize_imports(&args.path, args.dry_run.unwrap_or(true))
                 .await;
         }
         let lang = ferris_idea_languages::jvm::Jvm::of(&args.path).ok_or_else(|| {
             McpError::invalid_params(
-                "not a Java, Kotlin, Python, JavaScript, TypeScript, Vue or Svelte file",
+                "not a Java, Kotlin, Rust, Python, JavaScript, TypeScript, Vue or Svelte file",
                 None,
             )
         })?;

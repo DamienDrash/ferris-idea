@@ -1,6 +1,6 @@
 //! The ninth package of actions taken from the keymap, carried out in a window of the test
 //! harness: Safe Delete of a declaration and in the Project tree (`SPEC-0095` v12 behaviours 15
-//! and 16), Reformat File… (`SPEC-0075` v6 behaviour 8), Force Refresh (`SPEC-0059` v9.8
+//! and 16), Reformat File… and Rust imports (`SPEC-0075` v8 behaviours 8–9), Force Refresh (`SPEC-0059` v9.8
 //! behaviour 30) and Header/Source (`SPEC-0071` v12 behaviour 19). Safe Delete's search is
 //! answered without a language server.
 
@@ -17,6 +17,7 @@ use ferris_idea_workbench::keymap_actions::{self, ReformatOption};
 use gpui::{Entity, TestAppContext, VisualTestContext, px};
 
 const MAIN: &str = "fn main() {\n    let x = 1;\n}\n\nfn unused() {\n    2;\n}\n";
+const RUST_IMPORTS: &str = "use std::path::Path;\nuse std::fmt::Debug;\n\nfn main() {\n    let _: &dyn Debug = &Path::new(\".\");\n}\n";
 
 fn workspace(tag: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!("ferris-idea-ninth-{tag}-{}", std::process::id()));
@@ -371,6 +372,77 @@ fn reformat_file_dialog_optimizes_imports_in_one_step(cx: &mut TestAppContext) {
     act(&bench, "ShowReformatFileDialog", cx);
     let popup = bench.read_with(cx, |b, _| b.compare_popup()).unwrap();
     assert_eq!(popup.read_with(cx, |v, _| v.checked()), [0, 1]);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// SPEC-0075 AK-10 (v8): both actions sort the two used imports without a language server.
+#[gpui::test]
+fn rust_optimize_imports_and_reformat_undo_in_one_step(cx: &mut TestAppContext) {
+    let root = workspace("rust-imports");
+    let file = root.join("src/main.rs");
+    std::fs::write(&file, RUST_IMPORTS).unwrap();
+    commit_all(&root);
+    let (bench, cx) = open(&root, "src/main.rs", cx);
+    let sorted = RUST_IMPORTS.replace(
+        "use std::path::Path;\nuse std::fmt::Debug;",
+        "use std::fmt::Debug;\nuse std::path::Path;",
+    );
+    act(&bench, "OptimizeImports", cx);
+    until(cx, "Optimize Imports", |cx| {
+        status(&bench, cx) != "Optimizing imports…"
+    });
+    assert_eq!(text(&bench, cx), sorted, "{}", status(&bench, cx));
+    act(&bench, "$Undo", cx);
+    assert_eq!(text(&bench, cx), RUST_IMPORTS);
+
+    // No changed lines, so the dialog can optimize imports without starting a formatter.
+    until(cx, "the change markers' base", |cx| {
+        bench.read_with(cx, |b, cx| {
+            b.active_editor_entity().unwrap().read(cx).has_base()
+        })
+    });
+    act(&bench, "ShowReformatFileDialog", cx);
+    press("space down space enter", cx);
+    until(cx, "Reformat File", |cx| {
+        status(&bench, cx) != "Reformatting…"
+    });
+    assert_eq!(text(&bench, cx), sorted, "{}", status(&bench, cx));
+    act(&bench, "$Undo", cx);
+    assert_eq!(text(&bench, cx), RUST_IMPORTS);
+    assert_eq!(std::fs::read_to_string(file).unwrap(), RUST_IMPORTS);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[gpui::test]
+fn rust_optimize_imports_leaves_read_only_and_changed_buffers_alone(cx: &mut TestAppContext) {
+    let root = workspace("rust-imports-stale");
+    std::fs::write(root.join("src/main.rs"), RUST_IMPORTS).unwrap();
+    let (bench, cx) = open(&root, "src/main.rs", cx);
+    let editor = bench
+        .read_with(cx, |b, _| b.active_editor_entity())
+        .unwrap();
+    editor.update(cx, |e, _| e.set_read_only(true));
+    act(&bench, "OptimizeImports", cx);
+    assert!(
+        status(&bench, cx).contains("read-only"),
+        "{}",
+        status(&bench, cx)
+    );
+    assert_eq!(text(&bench, cx), RUST_IMPORTS);
+
+    // Change the buffer before the background result can reach the window.
+    editor.update(cx, |e, _| e.set_read_only(false));
+    bench.update_in(cx, |b, _, cx| {
+        b.optimize_imports(cx);
+        editor.update(cx, |e, cx| {
+            e.replace_ranges(&[(0..0, "// typing\n".into())], cx)
+        });
+    });
+    until(cx, "Optimize Imports", |cx| {
+        status(&bench, cx) != "Optimizing imports…"
+    });
+    assert!(status(&bench, cx).contains("changed meanwhile"));
+    assert_eq!(text(&bench, cx), format!("// typing\n{RUST_IMPORTS}"));
     let _ = std::fs::remove_dir_all(&root);
 }
 

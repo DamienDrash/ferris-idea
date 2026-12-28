@@ -4866,9 +4866,9 @@ impl WorkbenchView {
         }
     }
 
-    /// Optimize Imports in the Java or Kotlin file in the editor (`OptimizeImports`, behaviour 2):
-    /// one undo step; the caret stays on its text. Python files go to `SPEC-0329`, JavaScript,
-    /// TypeScript, Vue and Svelte files to `SPEC-0123` v4.
+    const IMPORT_LANGUAGES: &str = "Optimize Imports works in Java, Kotlin, Python, JavaScript, TypeScript, Vue, Svelte and Rust files";
+
+    /// Optimize Imports in the editor, as one undo step with the caret kept on its text.
     pub fn optimize_imports(&mut self, cx: &mut Context<Self>) {
         let (Some(path), Some(editor)) = (self.active_path(), self.active_editor()) else {
             return;
@@ -4880,16 +4880,13 @@ impl WorkbenchView {
             self.python_optimize_imports(cx);
             return;
         }
-        // JavaScript, TypeScript, Vue, Svelte: the language server (SPEC-0123 v4 behaviour 6).
-        if ferris_idea_languages::js_imports::applies(&path) {
+        // Scripts (SPEC-0123 v4 behaviour 6) and Rust (SPEC-0075 v8 behaviour 9).
+        if ferris_idea_languages::format::can_organize_imports(&path) {
             self.js_optimize_imports(cx);
             return;
         }
         let Some(lang) = ferris_idea_languages::jvm::Jvm::of(&path.to_string_lossy()) else {
-            self.status = Some(
-                "Optimize Imports works in Java, Kotlin, Python, JavaScript, TypeScript, Vue and Svelte files"
-                    .into(),
-            );
+            self.status = Some(Self::IMPORT_LANGUAGES.into());
             cx.notify();
             return;
         };

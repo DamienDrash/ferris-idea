@@ -1,4 +1,7 @@
-//! Code formatting through the language server (`SPEC-0043`).
+//! Code formatting through the language server (`SPEC-0043`) and organizing imports
+//! in scripts and Rust (`SPEC-0123` v4 and `SPEC-0075` v8).
+
+mod rust_imports;
 
 use std::ffi::OsStr;
 use std::path::Path;
@@ -11,6 +14,26 @@ use crate::LanguageId;
 use crate::insight::{Opened, Range};
 use crate::lsp::LspError;
 use crate::rename::{FileEdits, apply_edits, file_edits};
+
+/// Files handled by the background Optimize Imports action.
+pub fn can_organize_imports(file: &Path) -> bool {
+    LanguageId::detect(file) == Some(LanguageId::Rust) || crate::js_imports::applies(file)
+}
+
+/// Compute the same result and status line for the editor, Reformat File and MCP.
+pub async fn organize_imports_in(
+    root: &Path,
+    file: &Path,
+    text: &str,
+    wait: Duration,
+) -> Result<(crate::python_tools::ImportCleanup, String), String> {
+    if LanguageId::detect(file) == Some(LanguageId::Rust) {
+        return rust_imports::organize_imports_in(root, file, text, wait).await;
+    }
+    let done = crate::js_imports::organize_imports_in(root, file, text, wait).await?;
+    let summary = crate::js_imports::summary(&done, done.text != text);
+    Ok((done, summary))
+}
 
 /// Formatting options (behaviour 1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

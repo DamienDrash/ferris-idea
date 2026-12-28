@@ -1,5 +1,5 @@
 //! The formatter helpers of the MCP server: where the Python tools are looked for, formatting with
-//! the Python formatter or Prettier, and optimizing the imports of Python and JavaScript files.
+//! the Python formatter or Prettier, and optimizing imports in Python, scripts and Rust (`SPEC-0075` v8).
 //! Moved out of `lib.rs` without a change (ROADMAP M8.8); the methods are `pub(crate)` so the tool
 //! modules keep calling them.
 
@@ -132,17 +132,17 @@ impl IdeServer {
         }))
     }
 
-    /// `optimize_imports` for a JavaScript, TypeScript, Vue or Svelte file (`SPEC-0123` v4
-    /// behaviour 6): the language server's organize-imports actions on the file's text.
+    /// `optimize_imports` on the editor's text for JavaScript, TypeScript, Vue, Svelte
+    /// (`SPEC-0123` v4 behaviour 6) and Rust (`SPEC-0075` v8 behaviour 9).
     pub(crate) async fn js_optimize_imports(
         &self,
         path: &str,
         dry_run: bool,
     ) -> Result<CallToolResult, McpError> {
-        use ferris_idea_languages::js_imports;
+        use ferris_idea_languages::format::organize_imports_in;
         let (root, file) = self.source(path)?;
         let text = self.read_document(&file)?;
-        let done = js_imports::organize_imports_in(&root, &file, &text, INSIGHT_WAIT)
+        let (done, summary) = organize_imports_in(&root, &file, &text, INSIGHT_WAIT)
             .await
             .map_err(|e| McpError::invalid_params(e, None))?;
         let changed = done.text != text;
@@ -158,7 +158,7 @@ impl IdeServer {
             "left": done.left,
             "by": done.by,
             "sorted": done.sorted,
-            "summary": js_imports::summary(&done, changed),
+            "summary": summary,
             "text": done.text,
         }))
     }

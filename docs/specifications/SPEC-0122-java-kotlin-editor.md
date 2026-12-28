@@ -1,6 +1,7 @@
-# SPEC-0122: Java and Kotlin in the editor — run markers, Optimize Imports, Generate
+# SPEC-0122: Java and Kotlin in the editor and Generate for Rust structs
 
-- **Version:** 10 · **Date:** 2026-11-23 (v10: Generate also lists Override, Implement and
+- **Version:** 11 · **Date:** 2026-12-28 (v11: Rust structs, behaviour 3f, AK-27 to AK-29)
+  · 2026-11-23 (v10: Generate also lists Override, Implement and
   Delegate Methods, Test… and Copyright, behaviours 3d and 3e, MCP `create_test`, behaviour 4a,
   AK-25 and AK-26; OBS-0119 K2); 2026-11-13 (v9: the questions behind the name and behind the Inline
   Method variants have a limit, after which the server's name and the server's one action stay,
@@ -27,11 +28,11 @@
   actions), jdtls's titles `Extract to constant`, `Extract to local variable` and `Inline Method`
   and what its Inline Method does at a declaration and at a call (seen while probing jdtls
   1.64.0), SPEC-0095 (the refactoring shortcuts this extends)
-- **Feature matrix rows:** F-037
+- **Feature matrix rows:** F-037, F-038
 
 ## Purpose
 The everyday Java and Kotlin editing moves — run what is under the cursor, keep imports tidy,
-write the boilerplate — without a language server.
+write the boilerplate — and generate Rust methods without a language server.
 
 ## Behaviour
 1. **Run markers:** a green ▶ sits in a gutter column (shown only in files that have markers) on:
@@ -81,8 +82,8 @@ write the boilerplate — without a language server.
    `toString` by concatenation or with a `StringBuilder`, each with or without `@Override`. Constructor has
    one template and asks nothing. The generated code is otherwise behaviour 3's. Kotlin keeps its menu
    (SPEC-0132). [GEN, OBS-0027 L9]
-3c. **The hint outside a class passes (v5):** when Generate cannot start where the caret is (not in a
-   class, or not a Java or Kotlin file), the status bar says so as a passing hint (SPEC-0070 v10
+3c. **The hint outside a class passes (v5):** when Generate cannot start where the caret is,
+   the status bar says so as a passing hint (SPEC-0070 v10
    behaviour 4b): it is gone as soon as the caret moves, another tab becomes active or one of the lists
    of behaviour 13 opens, and it does not come back. [OBS-0027 second window re-check, GEN]
 3d. **The rest of Generate (v10):** after the kinds of behaviour 3a the Java list goes on, in the
@@ -107,6 +108,20 @@ write the boilerplate — without a language server.
    created. Kotlin classes get a `.kt` test the same way. The reference's dialog for choosing a
    framework, a superclass and methods to test is not offered: the empty class is what that dialog
    writes by default. [GEN, OSS (SPEC-0071 naming rules)]
+3f. **Rust structs (v11).** With the caret in a Rust struct with named fields, Generate offers
+   `new`, Getter and Setter. Each opens the field list with all eligible fields checked. Keep
+   declaration order. Canceling or clearing the selection leaves the buffer unchanged. Apply the
+   selection in one undo step. [GEN, SPEC-0122 behaviours 3b and 13]
+   - `new` takes the selected fields by value. The chooser explains that omitted fields must
+     implement `Default`. Initialize those fields with `Default::default()`. A getter named
+     after the field borrows it through `&self`. A setter named `set_field` takes `&mut self`
+     and assigns the new value. Generate public methods in an inherent `impl` in the same module,
+     preserving generic parameters and bounds. Skip existing names in inherent implementations
+     in the file. Leave trait implementations alone. Hide unavailable choices. [GEN, STD Rust]
+   - `generate_choices` and `generate_code` accept a line in a Rust struct. Use `constructor`,
+     `getters` or `setters` with optional `fields` (all eligible fields by default). Reject
+     unknown fields and unsupported kinds or templates. Keep the preview and write rules of
+     behaviour 4. [GEN, ADR-0008]
 4. **MCP:** `run_markers` (markers with line and the run configuration each starts),
    `optimize_imports` and `generate_code` (`kind`, `line`; both `dry_run` default true and refuse
    to write a file that changed meanwhile). [ADR-0008]
@@ -411,6 +426,13 @@ write the boilerplate — without a language server.
   second time it opens the same file unchanged; Copyright writes the notice. A class without
   supertype and without profile lists no Implement Methods… and no Copyright
   (`java_generate_lists.rs`).
+
+- **AK-27 (v11)** Generate a constructor with a subset of fields, getters and setters. Keep
+  generic bounds, skip existing methods and leave unrelated types and trait impls unchanged.
+- **AK-28 (v11)** In a Rust editor, pick fields, undo a generation in one step and cancel
+  another. An empty or stale choice makes no edit.
+- **AK-29 (v11)** Ask for Rust choices, preview and write selected methods over MCP. Invalid
+  lines and unsupported arguments leave the file unchanged.
 
 ## Out of scope
 Generate's choosers for Kotlin (SPEC-0132), the reference's custom template editor, Javadoc options of Generate,

@@ -1,4 +1,4 @@
-<!-- translation-of: README.md blob: e6888176e07566531513d4c47bc49b1d90958872 review: needed -->
+<!-- translation-of: README.md blob: 2dd16a1803b0a5f2388d1f64acaab18d00826c1e review: needed -->
 <!-- Bu dosya README.md dosyasının Türkçe çevirisidir. İkisi birbirinden farklı olduğunda İngilizce sürüm geçerlidir. Üstteki satır, hangi İngilizce sürümün (Git blob) çevrildiğini kaydeder. -->
 <p align="center">
   <picture>
@@ -221,7 +221,7 @@ için 4 yetki vardır ve bir şeyi değiştiren her çağrı yerel bir günlükt
 > modelinin sağlayıcısına gider.
 > [Bilinen her sınır](https://damiendrash.github.io/ferris-idea/explanation/security-and-privacy/#known-limits) (İngilizce)
 
-Ferris IDEA 508 MCP aracı sunar. v1.19.0 ile 2026-12-29'da sayıldı. Sayı derinlik hakkında bir şey söylemez:
+Ferris IDEA 508 MCP aracı sunar. v1.19.1 ile 2026-12-29'da sayıldı. Sayı derinlik hakkında bir şey söylemez:
 [tüm araçlar ve yetkileri](https://damiendrash.github.io/ferris-idea/reference/mcp-tools/) (İngilizce).
 
 <a id="use-it-or-not-yet"></a>

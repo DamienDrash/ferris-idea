@@ -4,7 +4,7 @@ members = ["crates/*"]
 exclude = ["fuzz", "vendor/gpui", "vendor/gpui-0.3"]
 
 [workspace.package]
-version = "1.19.0"
+version = "1.19.1"
 edition = "2024"
 rust-version = "1.100"
 license = "Apache-2.0"

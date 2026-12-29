@@ -26,6 +26,8 @@ const LOOK: Duration = Duration::from_millis(100);
 const LIST_LIMIT: Duration = Duration::from_millis(400);
 /// In the transcript of an agent that ended because the program quit.
 const QUIT: &str = "Ferris IDEA was quit; this session was stopped.";
+/// In the transcript of an agent that ended because its project's window closed.
+const CLOSED: &str = "The project's window was closed; this session was stopped.";
 
 /// How long an agent and what it started may take to end by themselves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,8 +58,6 @@ impl Grace {
 
 /// Whether this process ends its agents whichever way it ends.
 static OWN_GROUPS: AtomicBool = AtomicBool::new(false);
-/// Set for good once the program ends its agents to quit.
-static QUITTING: AtomicBool = AtomicBool::new(false);
 
 /// Declares that this process ends its agents itself whichever way it ends, as the window does. Only
 /// then does each agent lead a process group of its own: a server in a terminal does not end them
@@ -69,14 +69,6 @@ pub fn agents_end_with_this_process() {
 /// Whether an agent started now leads a process group of its own.
 pub(super) fn in_own_group() -> bool {
     OWN_GROUPS.load(Ordering::SeqCst)
-}
-
-/// No agent starts once the program ends its agents to quit.
-pub(super) fn refuse_while_quitting() -> Result<(), String> {
-    if QUITTING.load(Ordering::SeqCst) {
-        return Err("no agent starts any more: Ferris IDEA is quitting".into());
-    }
-    Ok(())
 }
 
 /// The part of a hosted agent that ending it needs.
@@ -233,8 +225,9 @@ impl Hosted {
         self.settle(&mut f);
     }
 
-    /// Ends it because the program quits: waiting requests are cancelled, never answered.
-    fn quit(&self, grace: Grace) {
+    /// Ends it without the person's Stop, and says `why` in its transcript: waiting requests are
+    /// cancelled, never answered.
+    pub(super) fn end_because(&self, why: &str, grace: Grace) {
         {
             let mut f = lock(&self.facts);
             if f.exited {
@@ -242,7 +235,7 @@ impl Hosted {
             }
             f.stopping = true;
             f.permissions.clear();
-            f.push("host", QUIT);
+            f.push("host", why);
             self.settle(&mut f);
         }
         let left = self.end_tree(grace, || {
@@ -255,10 +248,35 @@ impl Hosted {
     }
 }
 
+/// Ends the agents of the project at `root`, whose window closed, side by side and without waiting:
+/// the thread that is answered does, and holds the host meanwhile. Who else refers to that host, as
+/// the sessions of the AI Chat window do for the life of the process, keeps no agent by it
+/// (behaviour 2). A start still under way ends its agent itself, and none begins until
+/// [`super::starting::project_opened`]; an agent of the project opened again is not touched.
+pub fn end_agents_of(root: &std::path::Path) -> std::thread::JoinHandle<()> {
+    let root = super::canon(root);
+    // Before the list is read: a start that is not in it yet sees this.
+    super::starting::project_closed(&root);
+    let host = lock(&HOSTS)
+        .iter()
+        .find(|(r, _)| *r == root)
+        .and_then(|(_, w)| w.upgrade());
+    let agents = host.as_ref().map(|h| lock(&h.agents).clone());
+    std::thread::spawn(move || {
+        let _host = host;
+        std::thread::scope(|s| {
+            for h in agents.iter().flatten() {
+                s.spawn(|| h.end_because(CLOSED, Grace::STOP));
+            }
+        });
+    })
+}
+
 /// Ends every agent of this process, side by side, and lets none start any more. Returns at the
 /// latest after `grace` and [`KILL_LIMIT`], and after a grace another second, whatever an agent does.
 pub fn end_all_agents(grace: Grace) {
-    QUITTING.store(true, Ordering::SeqCst);
+    // Before the lists are read: a start that is in none yet sees this.
+    super::starting::quit();
     let hosts: Vec<_> = lock(&HOSTS)
         .iter()
         .filter_map(|(_, w)| w.upgrade())
@@ -270,7 +288,7 @@ pub fn end_all_agents(grace: Grace) {
     {
         let done = done.clone();
         std::thread::spawn(move || {
-            h.quit(grace);
+            h.end_because(QUIT, grace);
             let _ = done.send(());
         });
     }
@@ -286,4 +304,5 @@ pub fn end_all_agents(grace: Grace) {
         .recv_timeout(until.saturating_duration_since(Instant::now()))
         .is_ok()
     {}
+    super::starting::wait_for_unlisted(until);
 }

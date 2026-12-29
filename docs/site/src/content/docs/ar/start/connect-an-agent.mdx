@@ -1,5 +1,5 @@
 ---
-# translation-of: docs/site/src/content/docs/start/connect-an-agent.mdx blob: 645b991130594099a9e674fa7d70c519bf075498 review: needed
+# translation-of: docs/site/src/content/docs/start/connect-an-agent.mdx blob: 8e072ae4fea15f64fb9b36bda9b9c6984114ec99 review: needed
 title: ربط وكيل ذكاء اصطناعي
 seoTitle: "ربط Claude Code أو Cursor عبر MCP"
 description: اربط Claude Code أو Cursor أو أي عميل MCP آخر بمشروع، وشاهد رفض أول تغيير له، وامنح الحق، وابحث عن الاستدعاء في السجل.
@@ -34,7 +34,7 @@ import Status from '../../../../components/Status.astro';
      macos='claude mcp add ferris-idea -- /Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea mcp "$PWD"'
      linux='claude mcp add ferris-idea -- /usr/bin/ferris-idea mcp "$PWD"'
      container={'claude mcp add ferris-idea -- docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea'}
-     windows={'claude mcp add ferris-idea -- C:\\Tools\\ferris-idea-1.19.0-windows-x86_64\\ferris-idea.exe mcp "$PWD"'}
+     windows={'claude mcp add ferris-idea -- C:\\Tools\\ferris-idea-1.19.1-windows-x86_64\\ferris-idea.exe mcp "$PWD"'}
      note="Windows: في PowerShell، مع المجلد الذي فككت فيه ملف ZIP؛ لم تُختبر هذه الصيغة. اختُبرت صيغة macOS مع v1.16.0 وClaude Code 2.1.341 في 2026-12-27."
    />
 
@@ -85,7 +85,7 @@ Debian، أو ملف AppImage؛ وعلى Windows هو `ferris-idea.exe` في ا�
 </TabItem>
 <TabItem label="Claude Desktop">
 
-نزّل `ferris-idea-mcp-1.19.0.mcpb` من [صفحة الإصدار](https://github.com/DamienDrash/ferris-idea/releases/tag/v1.19.0) وافتحه. يطلب Claude
+نزّل `ferris-idea-mcp-1.19.1.mcpb` من [صفحة الإصدار](https://github.com/DamienDrash/ferris-idea/releases/tag/v1.19.1) وافتحه. يطلب Claude
 Desktop **Project folder**. تشغّل الحزمة Ferris IDEA الذي ثبّته؛ وإذا لم يكن في المكان المعتاد فاضبط **Ferris IDEA program** في إعدادات
 الإضافة.
 

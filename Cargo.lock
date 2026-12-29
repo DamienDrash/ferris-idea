@@ -2759,7 +2759,7 @@ checksum = "6a7107516a8be9a4ffe92495f3dbfe04348be0ad18f17c67a1d846511f99e599"
 
 [[package]]
 name = "ferris-idea"
-version = "1.19.0"
+version = "1.19.1"
 dependencies = [
  "base64 0.23.1",
  "block2 0.6.2",
@@ -2804,7 +2804,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-ai"
-version = "1.19.0"
+version = "1.19.1"
 dependencies = [
  "ferris-idea-core",
  "ferris-idea-database",
@@ -2820,7 +2820,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-bench"
-version = "1.19.0"
+version = "1.19.1"
 dependencies = [
  "ferris-idea-core",
  "ferris-idea-editor",
@@ -2833,7 +2833,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-claude-link"
-version = "1.19.0"
+version = "1.19.1"
 dependencies = [
  "getrandom 0.4.4",
  "serde",
@@ -2844,7 +2844,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-containers"
-version = "1.19.0"
+version = "1.19.1"
 dependencies = [
  "ferris-idea-core",
  "ferris-idea-http",
@@ -2860,7 +2860,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-core"
-version = "1.19.0"
+version = "1.19.1"
 dependencies = [
  "ferris-idea-http",
  "ferris-idea-sandbox",
@@ -2883,7 +2883,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-database"
-version = "1.19.0"
+version = "1.19.1"
 dependencies = [
  "chrono",
  "duckdb",
@@ -2919,7 +2919,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-debugger"
-version = "1.19.0"
+version = "1.19.1"
 dependencies = [
  "ferris-idea-core",
  "nix 0.32.0",
@@ -2932,7 +2932,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-editor"
-version = "1.19.0"
+version = "1.19.1"
 dependencies = [
  "ropey",
  "thiserror 2.0.21",
@@ -2940,7 +2940,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-formats"
-version = "1.19.0"
+version = "1.19.1"
 dependencies = [
  "ferris-idea-core",
  "ferris-idea-database",
@@ -2951,7 +2951,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-hardening"
-version = "1.19.0"
+version = "1.19.1"
 dependencies = [
  "ferris-idea-ai",
  "ferris-idea-core",
@@ -2976,7 +2976,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-host"
-version = "1.19.0"
+version = "1.19.1"
 dependencies = [
  "ferris-idea-core",
  "ferris-idea-debugger",
@@ -2994,7 +2994,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-http"
-version = "1.19.0"
+version = "1.19.1"
 dependencies = [
  "flate2",
  "native-tls",
@@ -3006,7 +3006,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-http-script"
-version = "1.19.0"
+version = "1.19.1"
 dependencies = [
  "boa_engine",
  "ferris-idea-sandbox",
@@ -3020,7 +3020,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-hybrid-kx"
-version = "1.19.0"
+version = "1.19.1"
 dependencies = [
  "libcrux-ml-kem",
  "ml-kem",
@@ -3031,7 +3031,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-i18n"
-version = "1.19.0"
+version = "1.19.1"
 dependencies = [
  "fluent-bundle",
  "fluent-syntax",
@@ -3041,7 +3041,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-identity"
-version = "1.19.0"
+version = "1.19.1"
 dependencies = [
  "chacha20poly1305",
  "data-encoding",
@@ -3061,7 +3061,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-languages"
-version = "1.19.0"
+version = "1.19.1"
 dependencies = [
  "ferris-idea-core",
  "ferris-idea-debugger",
@@ -3107,7 +3107,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-mcp"
-version = "1.19.0"
+version = "1.19.1"
 dependencies = [
  "bytes",
  "duckdb",
@@ -3156,7 +3156,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-mobile"
-version = "1.19.0"
+version = "1.19.1"
 dependencies = [
  "ferris-idea-host",
  "ferris-idea-hybrid-kx",
@@ -3180,7 +3180,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-netguard"
-version = "1.19.0"
+version = "1.19.1"
 dependencies = [
  "data-encoding",
  "ferris-idea-operations",
@@ -3198,7 +3198,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-nosql"
-version = "1.19.0"
+version = "1.19.1"
 dependencies = [
  "base64 0.23.1",
  "ferris-idea-core",
@@ -3215,7 +3215,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-operations"
-version = "1.19.0"
+version = "1.19.1"
 dependencies = [
  "nix 0.32.0",
  "serde",
@@ -3229,7 +3229,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-pairing"
-version = "1.19.0"
+version = "1.19.1"
 dependencies = [
  "curve25519-dalek",
  "ferris-idea-core",
@@ -3255,7 +3255,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-plugins"
-version = "1.19.0"
+version = "1.19.1"
 dependencies = [
  "ferris-idea-core",
  "native-tls",
@@ -3271,7 +3271,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-profiler"
-version = "1.19.0"
+version = "1.19.1"
 dependencies = [
  "ferris-idea-core",
  "serde",
@@ -3280,11 +3280,11 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-refactoring"
-version = "1.19.0"
+version = "1.19.1"
 
 [[package]]
 name = "ferris-idea-remote"
-version = "1.19.0"
+version = "1.19.1"
 dependencies = [
  "base64 0.23.1",
  "ferris-idea-core",
@@ -3310,7 +3310,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-sandbox"
-version = "1.19.0"
+version = "1.19.1"
 dependencies = [
  "landlock",
  "nix 0.32.0",
@@ -3330,7 +3330,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-serve"
-version = "1.19.0"
+version = "1.19.1"
 dependencies = [
  "ferris-idea-containers",
  "ferris-idea-core",
@@ -3356,7 +3356,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-session"
-version = "1.19.0"
+version = "1.19.1"
 dependencies = [
  "ferris-idea-core",
  "ferris-idea-editor",
@@ -3371,7 +3371,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-terminal"
-version = "1.19.0"
+version = "1.19.1"
 dependencies = [
  "nix 0.32.0",
  "portable-pty",
@@ -3385,7 +3385,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-ui"
-version = "1.19.0"
+version = "1.19.1"
 dependencies = [
  "ferris-idea-core",
  "gpui",
@@ -3398,7 +3398,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-uidriver"
-version = "1.19.0"
+version = "1.19.1"
 dependencies = [
  "accesskit 0.25.2",
  "futures",
@@ -3409,7 +3409,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-vault"
-version = "1.19.0"
+version = "1.19.1"
 dependencies = [
  "chacha20poly1305",
  "curve25519-dalek",
@@ -3431,7 +3431,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-vcs"
-version = "1.19.0"
+version = "1.19.1"
 dependencies = [
  "ferris-idea-core",
  "ferris-idea-remote",
@@ -3446,7 +3446,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-web"
-version = "1.19.0"
+version = "1.19.1"
 dependencies = [
  "ferris-idea-hybrid-kx",
  "ferris-idea-identity",
@@ -3469,7 +3469,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-win-acl"
-version = "1.19.0"
+version = "1.19.1"
 dependencies = [
  "tempfile",
  "windows-sys 0.101.0",
@@ -3477,7 +3477,7 @@ dependencies = [
 
 [[package]]
 name = "ferris-idea-workbench"
-version = "1.19.0"
+version = "1.19.1"
 dependencies = [
  "async-channel",
  "base64 0.23.1",

@@ -11,6 +11,24 @@ are pull requests; a short hash marks a commit made without one.
 
 ## Unreleased
 
+## Ferris IDEA v1.19.1 — 2026-12-29
+
+Stage: stable
+
+This version repairs one fault of 1.19.0. **Updating is recommended if you let agents work.**
+
+- **Closing a project window ends its agents.** In 1.19.0 an agent could go on working in the project, unseen, after
+  "Stop and Close": most often when AI Chat had been open, and also when the agent was only just starting.
+  It kept the rights it had and got no new ones.
+  The notes of 1.19.0 said that closing the window ends the agents; in these cases that was not true.
+- **Until you update:** wait until the agent has started, and stop it before you close its window.
+
+Nothing else has changed since [1.19.0](https://github.com/DamienDrash/ferris-idea/releases/tag/v1.19.0).
+
+### Fixed
+- An agent that is still starting when its project window closes, or when Ferris IDEA quits, ends too (SPEC-0393)
+- Closing a project window ends the agents of that project, as the question before closing says (SPEC-0393) (#2438)
+
 ## Ferris IDEA v1.19.0 — 2026-12-29
 
 Stage: stable

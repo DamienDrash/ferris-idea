@@ -7,6 +7,7 @@ mod conflicts;
 mod discard;
 mod git;
 mod hooks;
+mod index_times;
 mod journal;
 mod journaled;
 mod log_actions;

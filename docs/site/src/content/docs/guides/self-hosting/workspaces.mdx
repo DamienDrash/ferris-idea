@@ -76,11 +76,11 @@ processors and engines, Docker Desktop and Podman are not tested.
 
 2. **Build the gateway image.** The gateway is the workspace's only way to the network. No finished image is published.
    Put the server's `ferris-idea-serve` alone into an empty folder and use the project's
-   [Dockerfile](https://github.com/DamienDrash/ferris-idea/blob/v1.17.0/packaging/gateway/Dockerfile):
+   [Dockerfile](https://github.com/DamienDrash/ferris-idea/blob/v1.18.0/packaging/gateway/Dockerfile):
 
    ```sh
-   docker build -t registry.example.org/ferris-idea-gateway:1.17.0 -f Dockerfile <folder>
-   docker push registry.example.org/ferris-idea-gateway:1.17.0
+   docker build -t registry.example.org/ferris-idea-gateway:1.18.0 -f Dockerfile <folder>
+   docker push registry.example.org/ferris-idea-gateway:1.18.0
    ```
 
 3. **Name the images** by the digest that `docker push` prints. A tag alone is refused, because it can be moved.
@@ -123,7 +123,7 @@ Every host is open to all code in every workspace. A host that takes uploads is 
 loopback and cloud metadata addresses are refused.
 
 To let a person open a port of their program in the browser, set up
-[previews](https://github.com/DamienDrash/ferris-idea/blob/v1.17.0/docs/SELF_HOSTING.md#previews). They need a separate
+[previews](https://github.com/DamienDrash/ferris-idea/blob/v1.18.0/docs/SELF_HOSTING.md#previews). They need a separate
 domain; without them no port is reachable.
 
 ## Set limits and budgets
@@ -181,10 +181,10 @@ Do not list the provider in `egress_allow`; programs could then reach it past th
 | gVisor cannot limit a workspace's size on a rootless engine | Choose one of the two set-ups. |
 | the engine does not offer gVisor | Register `runsc` with Docker. |
 | the engine does not enforce the limit | Remove `--ignore-cgroups`; the host needs cgroup v2. |
-| no image, or `workspaces.builder_image` is not set | Name an image by its digest. [Building from a Dockerfile](https://github.com/DamienDrash/ferris-idea/blob/v1.17.0/docs/SELF_HOSTING.md#projects-with-a-dockerfile) needs more. |
+| no image, or `workspaces.builder_image` is not set | Name an image by its digest. [Building from a Dockerfile](https://github.com/DamienDrash/ferris-idea/blob/v1.18.0/docs/SELF_HOSTING.md#projects-with-a-dockerfile) needs more. |
 | a download fails inside the workspace | The host is missing in `egress_allow`. |
 
-[More reasons and what each threat leaves open](https://github.com/DamienDrash/ferris-idea/blob/v1.17.0/docs/SELF_HOSTING.md#what-a-workspace-protects-and-what-it-does-not).
+[More reasons and what each threat leaves open](https://github.com/DamienDrash/ferris-idea/blob/v1.18.0/docs/SELF_HOSTING.md#what-a-workspace-protects-and-what-it-does-not).
 
 ## Next
 

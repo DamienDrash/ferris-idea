@@ -249,7 +249,8 @@ echo "signed (Developer ID Application, hardened runtime), notarized and stapled
 [ "$not_started" = 0 ] ||
   echo "NOT STARTED: this Mac cannot run $arch programs; the version and the MCP server are unchecked. Open this DMG on a Mac that can before the release is published"
 if [ "$upload" = 1 ]; then
-  echo "next: check and publish the release (docs/PACKAGING.md, \"How a release is made\"):"
+  echo "next: check the MCP Bundle on this Mac, then check and publish the release (docs/PACKAGING.md, \"How a release is made\"):"
+  echo "  python3 -I scripts/mcpb/mac_check.py draft v$version $repo"
   echo "  gh workflow run release.yml --repo $repo --ref v$version -f action=finalize -f tag=v$version"
   echo "  gh workflow run release.yml --repo $repo --ref v$version -f action=finalize -f tag=v$version -f publish=true"
 fi

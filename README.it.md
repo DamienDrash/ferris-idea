@@ -1,4 +1,4 @@
-<!-- translation-of: README.md blob: 8dfd6522f0cf17a53654f534fc5abbda9b70d45a review: needed -->
+<!-- translation-of: README.md blob: 6ef5dd52c4d28540015e9c1320333294e25f2635 review: needed -->
 <!-- Questo file è una traduzione italiana di README.md. In caso di divergenza fa fede la versione inglese. -->
 <p align="center">
   <picture>
@@ -114,15 +114,17 @@ installazione di quello mancante.
 
 <a id="whats-new"></a><a id="whats-new-in-15"></a>
 
-## Novità della 1.17
+## Novità della 1.18
 
-Pubblicata il 2026-12-28. **Aggiorna se usi una versione precedente:** chiude falle di sicurezza.
+Pubblicata il 2026-12-29. **Aggiorna se usi una versione precedente:** corregge un raro difetto per cui un commit
+o un cambio di branch poteva far perdere modifiche.
 
-- Niente di ciò che scrivi viene sovrascritto senza una domanda: salvare su un file modificato da un altro
-  programma, cambiare branch, fare merge e reset chiedono prima.
-- Le barre laterali e la barra degli strumenti mostrano i nomi dei pulsanti, e un tasto porta da un'area della finestra alla successiva.
-- La cronologia locale elenca i file eliminati di una cartella e li ripristina.
-- Utilizzi, log di Git, risultati dei test e righe di un database si leggono bene in un terminale.
+- Una modifica fatta entro un secondo dall'aggiunta all'indice non sfugge più, e ciò che un altro programma
+  aggiunge all'indice durante un commit o un cambio di branch vi rimane.
+- In Rust, Generate… scrive `new`, getter e setter, e Optimize Imports ordina gli import e rimuove quelli
+  inutilizzati quando un `cargo check` recente lo dimostra.
+- I menu si aprono subito sotto i loro pulsanti, e un secondo clic li chiude.
+- Sul testo il mouse mostra il cursore di testo, e il popup dei branch mostra i nomi lunghi.
 
 In parole semplici: [What's new](https://damiendrash.github.io/ferris-idea/whats-new/) (in inglese). Tutte
 le modifiche: [CHANGELOG.md](CHANGELOG.md) (in inglese).
@@ -222,7 +224,7 @@ qualcosa lascia una riga in un registro locale.
 > agente legge, righe di un database comprese, arriva al fornitore del suo modello.
 > [Tutti i limiti noti](https://damiendrash.github.io/ferris-idea/explanation/security-and-privacy/#known-limits) (in inglese)
 
-Ferris IDEA offre 507 strumenti MCP. Contati con la v1.17.0 il 2026-12-28. Un numero non dice nulla sulla
+Ferris IDEA offre 507 strumenti MCP. Contati con la v1.18.0 il 2026-12-29. Un numero non dice nulla sulla
 profondità: [tutti gli strumenti con i loro diritti](https://damiendrash.github.io/ferris-idea/reference/mcp-tools/) (in inglese).
 
 ## Usarlo, o non ancora

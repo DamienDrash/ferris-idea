@@ -1,18 +1,26 @@
 # CI of the public repository. Rules: GitHub-hosted runners only, no secrets, read-only token, no
 # pull_request_target. Every `uses:` names a full commit id, with its release tag in a comment
 # (actions/checkout v4.4.0, looked up on 2026-11-16).
+#
+# Hosted Macs are scarce, so nothing waits for one: build-macos shows its result on a pull request
+# without failing the run, and is left out on a push to main. The whole workflow runs on main once a
+# day and by hand; there a red Mac build fails the run, and the daily one fails too when no Mac came.
 name: ci
 
 on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # By event too: a push to main must not cancel the daily run.
+  group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -53,6 +61,8 @@ jobs:
       - run: cargo test --workspace --no-fail-fast
 
   build-macos:
+    if: github.event_name != 'push'
+    continue-on-error: ${{ github.event_name == 'pull_request' }}
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -61,3 +71,16 @@ jobs:
       - run: rustup show
       - run: cargo build -p ferris-idea
       - run: target/debug/ferris-idea --version
+      - name: The MCP Bundle's launcher under the shells of macOS
+        run: python3 -I scripts/mcpb/launcher_test.py
+
+  # A job that never got a Mac ends as cancelled, not as failed: this makes the daily run red then too.
+  daily-macos:
+    needs: build-macos
+    if: ${{ always() && github.event_name == 'schedule' }}
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          RESULT: ${{ needs.build-macos.result }}
+        run: |
+          [ "$RESULT" = success ] || { echo "::error::the daily macOS build ended as: $RESULT"; exit 1; }

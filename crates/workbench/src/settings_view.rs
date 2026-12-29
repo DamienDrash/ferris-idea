@@ -4830,6 +4830,7 @@ impl Render for SettingsView {
                                     .flex()
                                     .items_center()
                                     .gap_1()
+                                    .cursor_text()
                                     .rounded(px(4.))
                                     // White on the dialog colour, as the theme's text fields
                                     // (SPEC-0060 v15 behaviour 20, OBS-0122 L8).

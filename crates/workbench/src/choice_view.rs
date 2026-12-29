@@ -2,6 +2,8 @@
 //! Used to choose the target connection of a schema comparison (`SPEC-0110` behaviour 3).
 //! With check boxes it picks several (Override/Implement Methods, `SPEC-0122` v3 behaviour 6):
 //! Space toggles the row, ⌘A checks all, Enter takes the checked rows; heading rows group them.
+//! Cancel and OK below its rows do the same by mouse; Tab goes to them (`SPEC-0122` v12
+//! behaviour 14a).
 //! A popup that filters (`SPEC-0122` v5 behaviour 14) narrows its rows to those containing the
 //! typed text; Backspace widens them again and Escape first clears the text.
 
@@ -9,14 +11,18 @@ use gpui::{Context, EventEmitter, FocusHandle, KeyDownEvent, Window, div, prelud
 
 use crate::metrics::{MENU_ITEM_HEIGHT, MENU_ITEM_MARGIN_X, MENU_ITEM_PADDING_X, MENU_PADDING_Y};
 use crate::palette::Palette;
-use crate::semantics::{Annotated, Effect, Role, Semantics};
+use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
 use crate::workbench_view::c;
+use ferris_idea_i18n::t;
 
 /// Width of the popup.
 pub const WIDTH: f32 = 360.;
 /// Height of the popup without its rows: padding, border and the heading line (rounded up, so a
 /// popup limited to a room never reaches out of it).
 pub const CHROME: f32 = 2. * MENU_PADDING_Y + 2. + 26.;
+
+/// Height of the row with Cancel and OK below the rows of a popup that picks several.
+pub const FOOTER: f32 = 40.;
 
 /// The rows a typed `text` leaves (`SPEC-0122` v5 behaviour 14): those whose label contains it,
 /// ignoring case, in their order; a heading stays while one of its rows does.
@@ -109,10 +115,14 @@ pub struct ChoiceView {
     /// Enter with no row checked takes none instead of the selected one (a list of options,
     /// `SPEC-0075` v6 behaviour 8).
     none_allowed: bool,
+    /// Taking none does nothing, so OK waits for a checked row.
+    none_ignored: bool,
     /// What a choice does, for the UI driver (`SPEC-0319` v15 behaviour 56f); `None`: nobody
     /// said, and no external client may press Enter here.
     effects: Option<Vec<Effect>>,
     focus: FocusHandle,
+    /// The buttons of a popup that picks several, as Tab reaches them: Cancel, OK.
+    buttons: [FocusHandle; 2],
 }
 
 /// Width of a character of the popup's text, on average and rather too wide than too narrow:
@@ -157,8 +167,10 @@ impl ChoiceView {
             details: Vec::new(),
             width: WIDTH,
             none_allowed: false,
+            none_ignored: false,
             effects: None,
             focus: cx.focus_handle(),
+            buttons: [cx.focus_handle(), cx.focus_handle()],
         }
     }
 
@@ -226,6 +238,13 @@ impl ChoiceView {
     pub fn with_none_allowed(mut self) -> Self {
         self.none_allowed = true;
         self
+    }
+
+    /// Enter with no row checked closes the popup and nothing else happens, so OK waits for a
+    /// checked row.
+    pub fn with_none_ignored(mut self) -> Self {
+        self.none_ignored = true;
+        self.with_none_allowed()
     }
 
     /// Typed characters narrow the rows (`SPEC-0122` v5 behaviour 14).
@@ -301,9 +320,20 @@ impl ChoiceView {
             .count()
     }
 
+    /// The popup's height without its rows.
+    pub fn chrome(&self) -> f32 {
+        CHROME + if self.multiple() { FOOTER } else { 0. }
+    }
+
+    /// Whether OK can be pressed: a row is checked, or taking none means something. Unlike Enter
+    /// among the rows it never takes a row that is not checked.
+    pub fn can_accept(&self) -> bool {
+        !self.checked().is_empty() || (self.none_allowed && !self.none_ignored)
+    }
+
     /// The popup's height with every shown row.
     pub fn full_height(&self) -> f32 {
-        CHROME + self.shown().len().max(1) as f32 * MENU_ITEM_HEIGHT
+        self.chrome() + self.shown().len().max(1) as f32 * MENU_ITEM_HEIGHT
     }
 
     /// The rows shown at once at most, if limited.
@@ -466,8 +496,112 @@ impl ChoiceView {
         self.selected
     }
 
-    fn on_key(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+    /// OK below the rows.
+    fn press_ok(&mut self, cx: &mut Context<Self>) {
+        if self.can_accept() {
+            cx.emit(self.accept());
+        }
+    }
+
+    /// Reads a key for the buttons: Tab goes from the rows to Cancel, OK and back, Enter and Space
+    /// press the one with the focus, the arrows go back to the rows. Whether it was theirs.
+    fn on_button_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let m = &event.keystroke.modifiers;
+        if !self.multiple() || m.platform || m.control || m.alt {
+            return false;
+        }
+        let stops = [&self.focus, &self.buttons[0], &self.buttons[1]];
+        let at = stops.iter().position(|h| h.is_focused(window)).unwrap_or(0);
+        match event.keystroke.key.as_str() {
+            "tab" => {
+                let step = if m.shift { 2 } else { 1 };
+                window.focus(stops[(at + step) % 3], cx);
+                true
+            }
+            "enter" | "space" if at > 0 => {
+                match at {
+                    _ if event.is_held => {}
+                    1 => cx.emit(ChoiceEvent::Close),
+                    _ => self.press_ok(cx),
+                }
+                true
+            }
+            "up" | "down" if at > 0 => {
+                window.focus(&self.focus, cx);
+                false
+            }
+            _ => false,
+        }
+    }
+
+    /// Cancel and OK, and why OK waits.
+    fn buttons(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let p = Palette::current();
+        let ok = self.can_accept();
+        let button =
+            |i: usize, id: &'static str, label: String, on: bool, effects: Option<&[Effect]>| {
+                crate::welcome_view::stop(crate::metrics::button(id, label.clone(), i == 1))
+                    .track_focus(&self.buttons[i])
+                    .flex_none()
+                    .relative()
+                    .when(!on, |d| d.opacity(0.4))
+                    .semantics({
+                        let button = Semantics::new(Role::Button)
+                            .name(label)
+                            .test_id(id)
+                            .enabled(on)
+                            .action(AxAction::Click);
+                        match effects {
+                            Some(e) => button.effects(e),
+                            None => button,
+                        }
+                    })
+            };
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_end()
+            .gap_2()
+            .h(px(FOOTER))
+            .px(px(MENU_ITEM_MARGIN_X + MENU_ITEM_PADDING_X))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_xs()
+                    // To be read, unlike a heading.
+                    .text_color(c(title_colour(p, true)))
+                    .when(!ok, |d| d.child(t!("choice-none-checked"))),
+            )
+            .child(
+                button(
+                    0,
+                    "choice-cancel",
+                    t!("choice-cancel"),
+                    true,
+                    Some(&[Effect::None]),
+                )
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(ChoiceEvent::Close))),
+            )
+            .child(
+                button(1, "choice-ok", t!("choice-ok"), ok, self.effects.as_deref())
+                    .on_click(cx.listener(|this, _, _, cx| this.press_ok(cx))),
+            )
+    }
+
+    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &event.keystroke;
+        if self.on_button_key(event, window, cx) {
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         // The first and the last row that is no heading (`SPEC-0275` v19 behaviour 47).
         let shown = self.shown();
         if let Some(to) =
@@ -620,25 +754,24 @@ impl Render for ChoiceView {
                                     .items_center()
                                     .child(div().pl_3().text_color(c(p.ui_dim)).child(detail))
                             })
-                            .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
+                            .on_click(cx.listener(move |this, _, _, cx| {
                                 if this.heading(i) {
                                     return;
                                 }
                                 this.selected = i;
                                 if this.multiple() {
-                                    // A click toggles; a double click takes the checked rows.
-                                    if e.click_count() > 1 {
-                                        cx.emit(this.accept());
-                                    } else {
-                                        this.toggle(i);
-                                        cx.notify();
-                                    }
+                                    // Each click toggles, also the second of a double click:
+                                    // taking the rows then would take others than the boxes
+                                    // showed before it. OK takes them.
+                                    this.toggle(i);
+                                    cx.notify();
                                 } else {
                                     cx.emit(ChoiceEvent::Chosen(i));
                                 }
                             }))
                     }),
             )
+            .when(self.multiple(), |d| d.child(self.buttons(cx)))
     }
 }
 

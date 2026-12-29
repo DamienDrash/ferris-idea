@@ -148,6 +148,16 @@ pub(crate) fn stat(path: &Path) -> Option<Stat> {
     Stat::from_fs(&meta).ok()
 }
 
+/// The index as it is on disk; the copy `gix` keeps misses a second write within one clock tick
+/// (`SPEC-0035` behaviour 8).
+fn index_now(repo: &Repository) -> Result<gix::index::File, gix::Error> {
+    if repo.index_path().exists() {
+        return repo.open_index();
+    }
+    let state = gix::index::State::new(repo.object_hash());
+    Ok(gix::index::File::from_state(state, repo.index_path()))
+}
+
 /// The files known to equal a commit's, from the index: path, id and how the file looked.
 pub(crate) struct Known {
     items: BTreeMap<String, (ObjectId, Stat)>,
@@ -158,7 +168,7 @@ impl Known {
     /// The index of `repo`; an unreadable one only means that every file is read again.
     pub fn load(repo: &Repository) -> Self {
         let mut items = BTreeMap::new();
-        let index = repo.index_or_empty().ok();
+        let index = index_now(repo).ok();
         for entry in index
             .iter()
             .flat_map(|i| i.entries().iter().map(move |e| (i, e)))
@@ -231,9 +241,7 @@ pub(crate) fn changes(
     head: &Files,
     limits: &Limits,
 ) -> Result<Compared, MobileError> {
-    let index = repo
-        .index_or_empty()
-        .map_err(|e| git_error("the index cannot be read", e))?;
+    let index = index_now(repo).map_err(|e| git_error("the index cannot be read", e))?;
     let source = gix::worktree::stack::state::ignore::Source::WorktreeThenIdMappingIfNotSkipped;
     let mut ignored = repo
         .excludes(&index, None, source)

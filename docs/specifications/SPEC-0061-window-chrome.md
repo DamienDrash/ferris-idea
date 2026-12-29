@@ -1,6 +1,9 @@
 # SPEC-0061: Window chrome in the Islands layout
 
-- **Version:** 31 · **Date:** 2026-12-28 (v31: a new window on Wayland fits the room the desktop names, behaviour 79,
+- **Version:** 33 · **Date:** 2026-12-28 (v33: a second click on a button closes its menu, behaviour 82,
+  AK-59); 2026-12-28 (v32: the text pointer over text and fields, behaviour 80; a menu starts
+  right under its button, behaviour 81; AK-57, AK-58; both reported by pengpercy, public issue 69 and pull request 57);
+  2026-12-28 (v31: a new window on Wayland fits the room the desktop names, behaviour 79,
   AK-56); 2026-12-28 (v30: a double click on the empty header zooms on every macOS,
   behaviour 61, AK-55); 2026-12-27 (v29: the icon of the selected side bar button has the colour of its name,
   behaviour 75; the sentence of a question in the choice popup reads as text, behaviour 78, AK-53 and AK-54);
@@ -741,6 +744,23 @@ window background, a main toolbar in the title bar, a tool window stripe and a s
     ask for that area; the desktop names it with the first size it leaves to the window
     (`xdg_toplevel.configure_bounds`), and the window takes the smaller of both. A later size is the
     person's. [STD: xdg-shell, GEN]
+80. **v32 – The pointer over text:** over text that can be selected or typed the mouse has the text pointer: the
+    editor from the line beside the gutter to its right edge, also below the last line; every text field with its
+    frame; the commit message; the terminal. The gutter, the marks at the right edge, the marker of folded lines and
+    the usage counts and authors between the lines keep the arrow. While the modifier of a jump to the declaration
+    (SPEC-0071: ⌘, elsewhere Ctrl) is held alone, a name under the pointer has the pointing hand; a keyword, a
+    comment, a string or a number has not. A link in the terminal has the pointing hand. [GEN: report of a tester]
+81. **v32 – A menu starts right under its button:** the menu of Settings and of Run's More, of a tool window's
+    Options, of the Project view and of the Git log's filters starts at the lower edge of its button, without a gap,
+    however long it is. Where the window has no room there, it moves up or left and stays inside. [GEN: report of a
+    tester]
+82. **v33 – A second click closes the menu:** a click on a button that opens a menu or a popup opens it; the next
+    click on the same button closes it and opens nothing. While one is open, a click on the button of another
+    closes the first and opens the second, in one click. A click anywhere else only closes it. This holds for
+    Settings, Run's More, the project, branch and run widgets, Search Everywhere, the "…" of the side bars, a tool
+    window's Options, the Project view, the Git log's filters, the ⋮ of the Run window, the list of hidden tabs,
+    the SQL console's History, and the session, + and ⋯ buttons of AI Chat. A key that presses the button is not
+    affected. [GEN: every step works with the mouse alone]
 
 ## Acceptance criteria
 - **AK-1** Project initials, branch from `HEAD` and from a worktree's `.git` file, detached head and no
@@ -994,6 +1014,15 @@ window background, a main toolbar in the title bar, a tool window stripe and a s
   `title-bar-clicks`.
 - **AK-56 (v31, behaviour 79)** `crates/uidriver/tests/it/new_window_room.rs`: the rule of the toolkit cuts 1300 × 900 to
   1280 × 756, leaves a window that fits alone and changes nothing without named room.
+- **AK-57 (v32, behaviour 80)** With a moving mouse in a window of the test harness: the text pointer over the
+  editor's text, below it, over the commit message and the terminal; none in the gutter; the arrow over the marker
+  of a folded line; the pointing hand over a name while the modifier is held, also when it is pressed without a
+  move, not over a keyword or a number.
+- **AK-58 (v32, behaviour 81)** A click on each button of behaviour 81: the menu starts at most 4 px below the
+  button. In a window of 1000 × 150 the menus of the toolbar lie inside it.
+- **AK-59 (v33, behaviour 82)** For each button of behaviour 82, by mouse alone: open, close, open, close by the
+  button; closed by a click in the corner of the window; closed by a click on another button, whose menu is open
+  after that one click.
 
 ## Out of scope
 (v21) Resizing by the edge of the window on a desktop without decorations (there the desktop's own way,

@@ -21,10 +21,13 @@ shared tests/ folder, a CI script (scripts/ci*), a build script, a file in crate
 file this script cannot place, or a crate that at least CORE_SHARE (80 %) of the workspace depends
 on. Documents only (docs/, changelog.d/, roadmap.d/, reports/, Markdown in the root): mode docs, no
 build. Files no crate builds from or reads (other scripts, .github/, …): mode lint, no tests.
+Whenever tests run, the listed tests that read the sources of other crates run too (SOURCE_TESTS); a
+file such a test reads turns mode lint into rdeps with these tests alone.
 Files outside crates/ that a crate compiles in or its tests read are listed in INPUTS.
 """
 import json
 import os
+import re
 import sys
 
 CORE_SHARE = 0.8
@@ -45,9 +48,44 @@ DOC_DIRS = ('docs/', 'changelog.d/', 'roadmap.d/', 'reports/')
 NO_CRATE_DIRS = ('scripts/', '.github/', '.claude/', 'fuzz/', 'mobile/', 'packaging-notes/',
                  'web-try/')  # web-try/: outside the workspace, scripts/ci-web-try.py checks it in the gate
 NO_CRATE = ('.gitattributes', '.gitignore', 'deny.toml', 'NOTICE')
+# Tests that read files of crates they do not depend on (scans of the sources), kept complete by the
+# test `source_reading_tests::the_list_is_complete` in the same folder.
+SOURCE_TESTS = 'crates/uidriver/tests/source_reading_tests.txt'
 
 
-def plan(meta, files):
+def source_tests(root):
+    """[(crate, target, test, patterns)] of SOURCE_TESTS in the tree under test; nothing in a tree
+    from before the list. A line that cannot be read is an error, never a test left out."""
+    try:
+        lines = open(os.path.join(root, SOURCE_TESTS), encoding='utf-8').read().splitlines()
+    except FileNotFoundError:
+        return []
+    out = []
+    for line in lines:
+        words = line.split()
+        if not words or words[0].startswith('#') or words[0] == 'skip':
+            continue
+        if words[0] != 'run' or len(words) < 5:
+            raise ValueError(f'{SOURCE_TESTS}: not understood: {line}')
+        out.append((words[1], words[2], words[3], words[4:]))
+    return out
+
+
+def reads(patterns, files):
+    """Whether one of the files is among those a test reads (`*` stands for any text, `/` too)."""
+    return any(re.fullmatch('.*'.join(map(re.escape, p.split('*'))), f) for p in patterns for f in files)
+
+
+def source_filter(listed):
+    """The listed tests as nextest terms, one for each test program."""
+    programs = {}
+    for crate, target, test, _ in listed:
+        binary = {'lib': crate, 'bin': f'{crate}::bin/{crate}'}.get(target, f'{crate}::{target}')
+        programs.setdefault(binary, []).append(f'test(={test})')
+    return [f'(binary_id(={b}) & ({" | ".join(t)}))' for b, t in programs.items()]
+
+
+def plan(meta, files, listed=()):
     root = os.path.realpath(meta['workspace_root'])
     folder = {p['name']: os.path.relpath(os.path.dirname(os.path.realpath(p['manifest_path'])), root)
               for p in meta['packages']}
@@ -116,9 +154,14 @@ def plan(meta, files):
     if whole:
         why = ', '.join(whole[:4]) + (f' and {len(whole) - 4} more' if len(whole) > 4 else '')
         return {'mode': 'all', 'filter': '', 'changed': changed, 'why': why}
+    listed = [t for t in listed if t[0] in folder]
     if rdeps or package:
         terms = [f'rdeps(={c})' for c in sorted(rdeps)] + [f'package(={c})' for c in sorted(package)]
+        terms += source_filter(listed)  # all of them: the gate builds every test program anyway
         return {'mode': 'rdeps', 'filter': ' | '.join(terms), 'changed': changed, 'why': ''}
+    readers = [t for t in listed if reads(t[3], lint)]
+    if readers:
+        return {'mode': 'rdeps', 'filter': ' | '.join(source_filter(readers)), 'changed': '', 'why': ''}
     return {'mode': 'lint' if lint else 'docs', 'filter': '', 'changed': '', 'why': ''}
 
 
@@ -158,6 +201,18 @@ def selftest():
         p = plan(meta, files)
         if p['mode'] != mode or p['filter'] != filt:
             fails.append(f'{files}: {p} (want mode={mode} filter={filt})')
+    listed = [('d', 'it', 'scan::a', ['crates/*.rs']), ('d', 'it', 'scan::b', ['mobile/*.swift']),
+              ('a', 'lib', 'tests::c', ['crates/b/*']), ('gone', 'it', 'x', ['crates/*'])]
+    for files, mode, filt in [
+        (['crates/b/src/x.rs'], 'rdeps', 'rdeps(=b) | (binary_id(=d::it) & (test(=scan::a) | '
+                                         'test(=scan::b))) | (binary_id(=a) & (test(=tests::c)))'),
+        (['mobile/ios/T.swift'], 'rdeps', '(binary_id(=d::it) & (test(=scan::b)))'),
+        (['mobile/ios/T.md'], 'lint', ''),
+        (['docs/x.md'], 'docs', ''),
+    ]:
+        p = plan(meta, files, listed)
+        if p['mode'] != mode or p['filter'] != filt:
+            fails.append(f'{files}: {p} (want mode={mode} filter={filt})')
     for f in fails:
         print('FAIL ' + f)
     print('ci-affected.py selftest: ' + ('ok' if not fails else f'{len(fails)} failed'))
@@ -174,7 +229,7 @@ def main(argv):
         meta = json.load(m)
     with open(argv[1], encoding='utf-8') as f:
         files = [line.rstrip('\n') for line in f if line.strip()]
-    sys.stdout.write(show(plan(meta, files)))
+    sys.stdout.write(show(plan(meta, files, source_tests(meta['workspace_root']))))
     return 0
 
 

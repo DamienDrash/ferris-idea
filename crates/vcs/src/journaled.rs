@@ -512,6 +512,6 @@ impl Repo {
         std::fs::write(&copy.0, text).map_err(git)?;
         std::fs::rename(&copy.0, &log).map_err(git)?;
         std::fs::write(&lock.0, format!("{top}\n")).map_err(git)?;
-        std::fs::rename(&lock.0, &file).map_err(git)
+        lock.replace(&file)
     }
 }

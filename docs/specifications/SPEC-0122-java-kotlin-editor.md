@@ -1,6 +1,8 @@
-# SPEC-0122: Java and Kotlin in the editor — run markers, Optimize Imports, Generate
+# SPEC-0122: Java and Kotlin in the editor and Generate for Rust structs
 
-- **Version:** 10 · **Date:** 2026-11-23 (v10: Generate also lists Override, Implement and
+- **Version:** 12 · **Date:** 2026-12-28 (v12: Cancel and OK in the lists with check boxes, a double click no
+  longer takes the rows, behaviour 14a, AK-31); 2026-12-28 (v11: Rust structs, behaviour 3f, AK-27 to AK-30)
+  · 2026-11-23 (v10: Generate also lists Override, Implement and
   Delegate Methods, Test… and Copyright, behaviours 3d and 3e, MCP `create_test`, behaviour 4a,
   AK-25 and AK-26; OBS-0119 K2); 2026-11-13 (v9: the questions behind the name and behind the Inline
   Method variants have a limit, after which the server's name and the server's one action stay,
@@ -27,11 +29,11 @@
   actions), jdtls's titles `Extract to constant`, `Extract to local variable` and `Inline Method`
   and what its Inline Method does at a declaration and at a call (seen while probing jdtls
   1.64.0), SPEC-0095 (the refactoring shortcuts this extends)
-- **Feature matrix rows:** F-037
+- **Feature matrix rows:** F-037, F-038
 
 ## Purpose
 The everyday Java and Kotlin editing moves — run what is under the cursor, keep imports tidy,
-write the boilerplate — without a language server.
+write the boilerplate — and generate Rust methods without a language server.
 
 ## Behaviour
 1. **Run markers:** a green ▶ sits in a gutter column (shown only in files that have markers) on:
@@ -81,8 +83,8 @@ write the boilerplate — without a language server.
    `toString` by concatenation or with a `StringBuilder`, each with or without `@Override`. Constructor has
    one template and asks nothing. The generated code is otherwise behaviour 3's. Kotlin keeps its menu
    (SPEC-0132). [GEN, OBS-0027 L9]
-3c. **The hint outside a class passes (v5):** when Generate cannot start where the caret is (not in a
-   class, or not a Java or Kotlin file), the status bar says so as a passing hint (SPEC-0070 v10
+3c. **The hint outside a class passes (v5):** when Generate cannot start where the caret is,
+   the status bar says so as a passing hint (SPEC-0070 v10
    behaviour 4b): it is gone as soon as the caret moves, another tab becomes active or one of the lists
    of behaviour 13 opens, and it does not come back. [OBS-0027 second window re-check, GEN]
 3d. **The rest of Generate (v10):** after the kinds of behaviour 3a the Java list goes on, in the
@@ -107,6 +109,36 @@ write the boilerplate — without a language server.
    created. Kotlin classes get a `.kt` test the same way. The reference's dialog for choosing a
    framework, a superclass and methods to test is not offered: the empty class is what that dialog
    writes by default. [GEN, OSS (SPEC-0071 naming rules)]
+3f. **Rust structs (v11).** With the caret in a Rust struct with named fields, Generate offers
+   `new`, Getter and Setter. Each opens the field list with all eligible fields checked. Keep
+   declaration order. Canceling or clearing the selection leaves the buffer unchanged. Apply the
+   selection in one undo step. [GEN, SPEC-0122 behaviours 3b and 13]
+   - `new` takes the selected fields by value. The chooser explains that omitted fields must
+     implement `Default`. Initialize those fields with `Default::default()`. A getter named
+     after the field borrows it through `&self`. A setter named `set_field` takes `&mut self`
+     and assigns the new value. Generate public methods in an inherent `impl` in the same module,
+     preserving generic parameters and bounds. Skip existing names in inherent implementations
+     in the file. Leave trait implementations alone. Hide unavailable choices. [GEN, STD Rust]
+   - The generated code compiles without a warning wherever the syntax can tell. [STD Rust]
+     - Conditions: a `cfg` of the struct, also one inside `cfg_attr`, guards a new `impl`; other
+       attributes stay with the struct. Conditionally compiled fields and parameters are refused.
+     - Sizes: a last field that depends on a `?Sized` parameter or is an associated type is taken by
+       value under a `Sized` bound on that method alone; behind a pointer no bound is added. A slice,
+       `str` or a trait object as the last field has a getter only, and its struct no `new`.
+       `&dyn A + B` is written `&(dyn A + B)`.
+     - Layout: a struct packed by `repr`, also inside `cfg_attr`, has no getters (E0793).
+     - Names: an `impl` counts for the struct by any path (`crate::`, `self::`, `super::`, a module)
+       from any module of the file; one of another struct with the same name does not. A path that
+       cannot be decided inside the file counts. Methods go only into an `impl` beside the struct
+       with the same parameters, bounds and conditions.
+     - An omitted field asks for `Default` in a `where` clause only if its type depends on a
+       parameter. Comments inside types and bounds are not copied.
+     - Not recognised: an `impl` in another file, through a type alias or a renaming `use`, or from a
+       macro; types that are unsized by their definition only (`Path`, `OsStr`).
+   - `generate_choices` and `generate_code` accept a line in a Rust struct. Use `constructor`,
+     `getters` or `setters` with optional `fields` (all eligible fields by default). Reject
+     unknown fields and unsupported kinds or templates. Keep the preview and write rules of
+     behaviour 4. [GEN, ADR-0008]
 4. **MCP:** `run_markers` (markers with line and the run configuration each starts),
    `optimize_imports` and `generate_code` (`kind`, `line`; both `dry_run` default true and refuse
    to write a file that changed meanwhile). [ADR-0008]
@@ -120,8 +152,8 @@ write the boilerplate — without a language server.
    with check boxes lists them grouped under their declaring type (a heading row per type, in the
    server's order: superclass, interfaces, `java.lang.Object`); Implement lists only the methods still
    to implement and checks all of them, Override lists all and checks the first. Space toggles a row,
-   ⌘A checks all, Enter or a double-click adds the checked methods (the selected one when none is
-   checked) through jdtls with `@Override` and a default body, as one undo step; Escape cancels.
+   ⌘A checks all, Enter or OK (behaviour 14a) adds the checked methods (Enter the selected one when none
+   is checked) through jdtls with `@Override` and a default body, as one undo step; Escape cancels.
    Without anything to list the status bar says so. Also in the Code menu. [GEN, OSS, OBS-0027 L1, L2]
 6a. **Default methods (v7):** Implement Methods lists, besides the methods still to implement, the
    `default` methods of the class's interfaces, under their interface and not checked, so they can be
@@ -199,6 +231,17 @@ write the boilerplate — without a language server.
     text, ⌘A checks the shown rows, and Enter takes every checked row — also checked rows the text
     hides, whose number the heading line then names — or the selected row when none is checked.
     [OBS-0027 L36, GEN]
+14a. **Cancel and OK (v12):** every list with check boxes has Cancel and OK below its rows, so it is
+    answered by the mouse alone: the fields of Generate (Java and Rust), Delegate, Override and Implement
+    Methods, and with the same list the members of the JavaScript and TypeScript refactorings, the
+    options of Reformat File (SPEC-0075) and the files of Rollback. OK takes the checked rows, also those
+    the typed text hides. With no row checked it is dimmed, does nothing, and the line beside it says
+    that a row has to be checked; it stays usable where no checked row is an answer of its own (Reformat
+    File). A click on a row checks or unchecks it, and so does each click of a double click: that one
+    takes nothing. (Up to v11 it took the rows, but its first click had already changed the row under
+    it, so other rows were taken than the boxes had shown.) Tab goes from the rows to Cancel, to OK and
+    back to the rows, ⇧Tab the other way; Enter and Space press the button with the focus, ↑ and ↓ go
+    back to the rows. Among the rows every key does what it did. [GEN]
 15. **Override and Implement Members in Kotlin (v6):** `OverrideMethods` (⌃O) and `ImplementMethods`
     (⌃I) work in a class, interface or object of a `.kt` file, with the chooser of behaviours 6, 13 and 14 under
     the titles *Override Members* and *Implement Members*. kotlin-language-server offers this only
@@ -411,6 +454,19 @@ write the boilerplate — without a language server.
   second time it opens the same file unchanged; Copyright writes the notice. A class without
   supertype and without profile lists no Implement Methods… and no Copyright
   (`java_generate_lists.rs`).
+
+- **AK-27 (v11)** Generate a constructor with a subset of fields, getters and setters. Keep
+  generic bounds, skip existing methods and leave unrelated types and trait impls unchanged.
+- **AK-28 (v11)** In a Rust editor, by keys and by mouse alone, pick fields, undo a generation in one step and cancel
+  another. An empty or stale choice makes no edit.
+- **AK-29 (v11)** Ask for Rust choices, preview and write selected methods over MCP. Invalid
+  lines and unsupported arguments leave the file unchanged.
+- **AK-30 (v11)** `rustc` accepts the generated methods with warnings denied for the cases of
+  behaviour 3f: conditions, sizes, layout, paths, generics with defaults, const parameters,
+  lifetimes, raw names and comments.
+- **AK-31 (v12, behaviour 14a)** In the field lists of Java and Rust, by mouse alone: Cancel leaves the text, OK
+  generates for the checked rows, a double click on a row leaves the boxes and the list as they were, and
+  OK does nothing while no row is checked. By keys alone: Tab reaches both buttons, Enter and Space press them.
 
 ## Out of scope
 Generate's choosers for Kotlin (SPEC-0132), the reference's custom template editor, Javadoc options of Generate,

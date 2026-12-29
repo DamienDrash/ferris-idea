@@ -76,9 +76,8 @@ impl Server {
     pub fn relay(self: &Arc<Self>, may: May, make: MakeRelay) -> Result<(), String> {
         let me = Arc::downgrade(self);
         let relay = make(Arc::new(move |r| {
-            if let Some(me) = me.upgrade() {
-                me.record(r);
-            }
+            // Without a server there is no log, so nothing leaves.
+            me.upgrade().is_some_and(|me| me.record(r))
         }))?;
         let relay = Arc::new(relay);
         let (kept, admitted) = (Arc::downgrade(&relay), Arc::clone(&may));
@@ -89,8 +88,8 @@ impl Server {
         Ok(())
     }
 
-    /// Records a request (behaviour 68h).
-    fn record(self: &Arc<Self>, r: &Record) {
+    /// Records a request (behaviour 68h); `false` when that was not possible, which ends its agent.
+    fn record(self: &Arc<Self>, r: &Record) -> bool {
         // What a program inside can send without end is counted, not written one by one.
         if r.person.is_empty() || r.code == "ai_limit" {
             let mut held = lock(&self.held);
@@ -99,7 +98,7 @@ impl Server {
             if let Some(live) = of.and_then(|project| live.get_mut(project)) {
                 live.dropped.0 += 1;
             }
-            return;
+            return true;
         }
         let target = format!(
             "{}: agent {}, {} {}, {} bytes sent, {} received, {} units",
@@ -110,12 +109,14 @@ impl Server {
         } else {
             r.code.clone()
         };
-        if !(self.audit)(&r.person, "ai.request", &target, &outcome) {
+        let written = (self.audit)(&r.person, "ai.request", &target, &outcome);
+        if !written {
             let agent = lock(&self.held).agents.get(&r.workspace).cloned();
             if let Some(agent) = agent {
                 self.end_agent(&agent, "its requests cannot be recorded");
             }
         }
+        written
     }
 }
 

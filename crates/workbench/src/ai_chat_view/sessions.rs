@@ -12,6 +12,7 @@ use ferris_idea_core::ai_sessions::{self as sessions, FocusRequest, Group, Kind,
 use gpui::{AnyElement, Context, Div, FontWeight, KeyDownEvent, Window, div, prelude::*, px};
 
 use super::{AiChatView, Asked};
+use crate::menu_button::MenuButton as _;
 use crate::palette::{Palette, Status as Tone};
 use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
 use crate::tips::Tipped;
@@ -612,13 +613,16 @@ impl AiChatView {
                     .text_color(c(p.ui_dim))
                     .child("▾"),
             )
-            .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
-                if this.popup == Some(Popup::Switcher) {
-                    this.close_popup(cx);
-                } else {
-                    this.open_popup(Popup::Switcher, Some(window), cx);
-                }
-            }))
+            .on_menu_click(
+                open,
+                cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+                    if this.popup == Some(Popup::Switcher) {
+                        this.close_popup(cx);
+                    } else {
+                        this.open_popup(Popup::Switcher, Some(window), cx);
+                    }
+                }),
+            )
             .into_any_element()
     }
 
@@ -659,9 +663,12 @@ impl AiChatView {
                                 .effects(&[Effect::None]),
                         )
                         .child(format!("({count})"))
-                        .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
-                            this.open_popup(Popup::Switcher, Some(window), cx)
-                        })),
+                        .on_menu_click(
+                            self.popup == Some(Popup::Switcher),
+                            cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+                                this.open_popup(Popup::Switcher, Some(window), cx)
+                            }),
+                        ),
                 )
             })
             .child(
@@ -677,13 +684,16 @@ impl AiChatView {
                             .effects(&[Effect::None]),
                     )
                     .child("+")
-                    .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
-                        if this.popup == Some(Popup::New) {
-                            this.close_popup(cx);
-                        } else {
-                            this.open_popup(Popup::New, Some(window), cx);
-                        }
-                    })),
+                    .on_menu_click(
+                        self.popup == Some(Popup::New),
+                        cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+                            if this.popup == Some(Popup::New) {
+                                this.close_popup(cx);
+                            } else {
+                                this.open_popup(Popup::New, Some(window), cx);
+                            }
+                        }),
+                    ),
             )
             // ⋯ of the shown session (behaviour 4).
             .child(
@@ -699,13 +709,16 @@ impl AiChatView {
                             .effects(&[Effect::None]),
                     )
                     .child(crate::icon_images::icon("ferris-idea/moreHorizontal"))
-                    .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
-                        if this.popup == Some(Popup::More) {
-                            this.close_popup(cx);
-                        } else {
-                            this.open_popup(Popup::More, Some(window), cx);
-                        }
-                    })),
+                    .on_menu_click(
+                        self.popup == Some(Popup::More),
+                        cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+                            if this.popup == Some(Popup::More) {
+                                this.close_popup(cx);
+                            } else {
+                                this.open_popup(Popup::More, Some(window), cx);
+                            }
+                        }),
+                    ),
             )
     }
 

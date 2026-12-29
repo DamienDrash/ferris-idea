@@ -15,6 +15,7 @@ use gpui::{Context, Entity, MouseButton, Window, div, prelude::*, px};
 
 use super::{EditorEvent, EditorView, Split, WorkbenchView, c, icon, island, problem_mark};
 use crate::editor_layout::{GroupId, Layout, MAIN, Node, SavedEditors, SavedGroup, SplitPath};
+use crate::menu_button::MenuButton as _;
 use crate::palette::Palette;
 use crate::status_note_model::StatusAnswer;
 use crate::tabs::{CloseScope, ClosedTab, TabOptions, Tabs};
@@ -1674,6 +1675,14 @@ impl WorkbenchView {
         cx.notify();
     }
 
+    /// Whether the list of group `gid`'s tabs is open under its chevron.
+    fn tab_list_of(&self, gid: GroupId) -> bool {
+        self.tab_list.as_ref().is_some_and(|p| {
+            let first = p.targets.first().and_then(Option::as_ref);
+            p.at.is_some() && matches!(first, Some(ListTarget::Tab(g, _)) if *g == gid)
+        })
+    }
+
     fn tab_list_chosen(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
         let target = self
             .tab_list
@@ -2231,13 +2240,14 @@ impl WorkbenchView {
                                 .rounded(px(3.))
                                 .hover(|s| s.bg(c(p.tree_hover)))
                                 .child(icon("general/chevronDown"))
-                                .on_click(cx.listener(
-                                    move |this, e: &gpui::ClickEvent, window, cx| {
+                                .on_menu_click(
+                                    self.tab_list_of(gid),
+                                    cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
                                         cx.stop_propagation();
                                         let at = e.position();
                                         this.open_tab_list(gid, Some(at), window, cx);
-                                    },
-                                )),
+                                    }),
+                                ),
                         )
                     })
                     .into_any_element()

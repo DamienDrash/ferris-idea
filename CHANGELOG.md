@@ -11,6 +11,88 @@ are pull requests; a short hash marks a commit made without one.
 
 ## Unreleased
 
+## Ferris IDEA v1.18.0 — 2026-12-29
+
+Stage: stable
+
+**Update if you use an earlier version.** In rare cases a commit or a branch switch in Ferris IDEA could lose
+changes. This affects every version from v0.2.0 to v1.17.0 and is repaired here.
+If you come from v1.16.0 or earlier, you also get the security repairs of v1.17.0.
+
+**What could be lost**
+
+- **A quick second change.** If a file was changed again within the second in which it was staged or
+  committed, and its length stayed the same, the next commit or branch switch could hide that change, also from
+  `git status`. A later branch switch could then overwrite it.
+- **What another program staged at the same moment** as a commit or a branch switch could drop out of the Git index.
+- **After the update:** a change that an earlier version already hid shows up once the file is written again.
+- **Projects on another computer:** update Ferris IDEA there too, because it commits and switches there.
+
+**New for Rust**
+
+- **Generate…** writes `new`, getters or setters for the fields of a struct that you choose. It needs no language server.
+- **Optimize Imports** sorts the `use` declarations as rustfmt does and removes duplicates. In a saved file of
+  a trusted Cargo project it also removes unused imports, when a fresh `cargo check` calls them unused. An import
+  that tests or another configuration may need stays, and the status bar says why.
+
+Both were contributed by shihuili1218.
+
+**Repaired in the window**
+
+- **Menus** open right under their buttons, and a second click on the button closes them.
+- **The mouse pointer** is the text pointer over text in the editor, text fields, the commit message and the terminal.
+- **The branch popup** shows long names shortened in the middle, with the whole name below the list, and its filter
+  looks and works like a text field.
+- **A branch switch right after another one** is no longer refused in a clean repository.
+
+pengpercy reported the misplaced menus, the pointer and the branch popup.
+
+**What changes for you**
+
+- **Lists with check boxes** have Cancel and OK. A double click no longer takes the rows.
+- **Self-hosted server:** the audit log has two entries for an answered AI request, one before it goes to the
+  provider and one with its outcome. A request that cannot be recorded is not sent.
+
+**Still limited**
+
+- **Rust:** in a project on another computer, Optimize Imports only sorts and removes duplicates. Generate… leaves
+  out tuple structs.
+- **Windows** stays an unsigned preview without an installer, tried only in virtual machines, not on a
+  Windows 11 PC. Agents that Ferris IDEA hosts, the link to Claude Code, most debuggers and a local Docker
+  engine do not work there yet.
+  [The full list](https://github.com/DamienDrash/ferris-idea/blob/v1.18.0/docs/PACKAGING.md#windows-preview).
+- **Linux:** the packages are unsigned, and the window was not checked on a real desktop, only on virtual ones.
+- **Agents on Linux** need user namespaces. Ubuntu needs a restart or one command after the Debian
+  package is installed; with the AppImage it is not possible there.
+  [How](https://github.com/DamienDrash/ferris-idea/blob/v1.18.0/packaging/linux/README.md#ai-agents-and-apparmor).
+- The sandbox for agents that need the network was tested on Linux with a made-up agent, not with a real
+  one from an installed package.
+- **Intel Macs** have no download yet.
+- **Phones:** the apps were tested on a simulator, an emulator and, as development builds, on one iPhone.
+  The iPhone app is not offered in France.
+- **Screen readers** get only parts of the window; the editor's text is not among them.
+
+### Added
+- Optimize Imports also removes unused imports in a saved Rust file of a trusted Cargo project, when a fresh `cargo check` calls them unused. What tests or another configuration may need stays, with the reason. Contributed by shihuili1218 (SPEC-0075) (#2391)
+- Optimize Imports works in Rust files, in the editor, in Reformat File and over MCP (`optimize_imports`): it sorts `use` declarations as rustfmt does and removes exact duplicates. Contributed by shihuili1218 (SPEC-0075) (#2390)
+- Generate… in a Rust struct writes `new`, getters or setters for the fields you choose, in the editor and over MCP (`generate_choices`, `generate_code`), without a language server. Contributed by shihuili1218 (SPEC-0122) (#2383)
+
+### Changed
+- Lists with check boxes, such as the fields of Generate…, have Cancel and OK, and a double click no longer takes the rows, because its first click had already changed one (SPEC-0122) (#2388)
+
+### Fixed
+- A second click on a button closes the menu or popup it opened, instead of opening it again: Settings, Run's More, the project, branch and run widgets, tool window options, Git log filters, AI Chat and more (SPEC-0061) (#2388)
+- A branch switch right after another one is no longer refused in a clean repository: the Git index is read as it is on disk (SPEC-0035) (#2386)
+- A commit or branch switch keeps what another program staged at the same moment, and never removes another Git process's lock on the index (SPEC-0034, SPEC-0035) (#2386)
+- A file changed to text of the same length within a second of being staged or committed stays visible as changed after the next commit or branch switch, so a later switch cannot overwrite it (SPEC-0034) (#2386)
+- The mouse has the text pointer over text in the editor, text fields, the commit message and the terminal, and the pointing hand over a name while ⌘ (Ctrl) is held; reported by pengpercy (SPEC-0061) (#2384)
+- The menus of Settings, Run's More, a tool window's Options, the Project view and the Git log's filters open right under their buttons; reported by pengpercy (SPEC-0061) (#2384)
+- The branch popup's filter looks and works like a text field, and long branch names are shortened in the middle with the whole name below the list; reported by pengpercy (SPEC-0068) (#2384)
+- Ctrl+Enter in the branch popup merges the selected branch on Linux and Windows, as the popup says (SPEC-0068) (#2384)
+
+### Security
+- A self-hosted server writes an AI agent's request to the audit log before it goes to the provider, and its outcome before the agent has the whole answer; a request that cannot be recorded is not sent (SPEC-0386) (#2387)
+
 ## Ferris IDEA v1.17.0 — 2026-12-28
 
 Stage: stable

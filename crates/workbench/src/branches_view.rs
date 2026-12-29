@@ -17,6 +17,7 @@ use crate::branches_model::{
 };
 use crate::icon_images::icon;
 use crate::palette::Palette;
+use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
 use crate::workbench_view::c;
 
 /// What the popup asks the workbench to do.
@@ -101,7 +102,21 @@ pub struct BranchesView {
     naming: Option<Naming>,
     submenu: Option<Submenu>,
     scroll: UniformListScrollHandle,
+    /// The row under the pointer.
+    hovered: Option<usize>,
+    /// Rows whose name or upstream the last frame drew shortened (v18 behaviour 40).
+    cut: BTreeSet<usize>,
     _watch: Subscription,
+}
+
+/// Whether these keys merge the selected branch: ⌘↩, elsewhere Ctrl+Enter (v3 behaviour 12).
+fn merges(k: &gpui::Keystroke, macos: bool) -> bool {
+    let m = &k.modifiers;
+    let (held, other) = match macos {
+        true => (m.platform, m.control),
+        false => (m.control, m.platform),
+    };
+    k.key == "enter" && held && !other && !m.alt && !m.shift
 }
 
 impl EventEmitter<BranchesEvent> for BranchesView {}
@@ -131,6 +146,8 @@ impl BranchesView {
             naming: None,
             submenu: None,
             scroll: UniformListScrollHandle::new(),
+            hovered: None,
+            cut: BTreeSet::new(),
             _watch: watch,
         }
     }
@@ -434,12 +451,14 @@ impl BranchesView {
         let k = &event.keystroke;
         let m = &k.modifiers;
         let plain = !(m.control || m.alt || m.platform || m.shift);
+        // The keys choose the row now, not the resting pointer (v18 behaviour 40).
+        self.hovered = None;
         if plain && self.submenu_key(k.key.as_str(), cx) {
             cx.stop_propagation();
             cx.notify();
             return;
         }
-        if k.key == "enter" && m.platform && !m.control && !m.alt && !m.shift {
+        if merges(k, cfg!(target_os = "macos")) {
             self.merge_selected(cx);
             cx.stop_propagation();
             return;
@@ -522,7 +541,7 @@ impl BranchesView {
             }
             Some(Naming::Rename(old)) => format!("New name of '{old}', then Enter"),
             Some(Naming::Revision) => "Tag, branch or commit to check out, then Enter".into(),
-            None => "Filter branches".into(),
+            None => ferris_idea_i18n::t!("branches-filter"),
         }
     }
 
@@ -535,6 +554,116 @@ impl BranchesView {
             _ => format!("New Branch '{text}'"),
         }
     }
+}
+
+impl BranchesView {
+    /// The whole name, and the upstream, of the row under the pointer, else of the selected one,
+    /// when the row shows them shortened (v18 behaviour 40).
+    pub fn whole_name(&self) -> Option<(String, Option<String>)> {
+        let i = self
+            .hovered
+            .filter(|&i| i < self.list.rows.len())
+            .or(self.list.selected)
+            .filter(|i| self.cut.contains(i))?;
+        let row = self.list.rows.get(i)?;
+        let name = match row {
+            BranchRow::Folder(_, prefix, _) => prefix.clone(),
+            BranchRow::New(text) => text.clone(),
+            BranchRow::Op(_, label) => label.clone(),
+            _ => row_name(row)?.to_owned(),
+        };
+        let upstream = match row {
+            BranchRow::Branch(b) if !b.remote => self.data.tracking_hint(&b.name),
+            _ => None,
+        };
+        Some((name, upstream))
+    }
+
+    /// Notes whether the text of row `i` was shortened in the frame being drawn.
+    fn note_cut(&mut self, i: usize, cut: bool, cx: &mut Context<Self>) {
+        let changed = match cut {
+            true => self.cut.insert(i),
+            false => self.cut.remove(&i),
+        };
+        if changed {
+            cx.notify();
+        }
+    }
+
+    /// Empties the field and gives it the keys (v18 behaviour 39).
+    fn clear_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.filter.update(cx, |f, cx| f.set_text("", cx));
+        window.focus(&self.filter.read(cx).focus(), cx);
+        cx.notify();
+    }
+}
+
+/// `texts` one after the other in the room there is, each shortened in its middle: the first takes
+/// what is left, the second at most 130 px. `note` hears whether one of them is shortened.
+fn shortened(
+    name: String,
+    upstream: Option<(String, gpui::Hsla)>,
+    bold: bool,
+    note: impl Fn(bool, &mut Window, &mut gpui::App) + 'static,
+) -> gpui::Div {
+    let measured = std::rc::Rc::new(std::cell::Cell::new(false));
+    let last = std::rc::Rc::new(note);
+    let part = |text: String, finish: bool| {
+        let (measured, note, whole) = (measured.clone(), last.clone(), text.clone());
+        div()
+            .relative()
+            .min_w_0()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_ellipsis_middle()
+            .child(text)
+            .child(
+                gpui::canvas(
+                    move |b, window, cx| {
+                        let style = window.text_style();
+                        let size = style.font_size.to_pixels(window.rem_size());
+                        let run = style.to_run(whole.len());
+                        let line = window.text_system().shape_line(
+                            whole.clone().into(),
+                            size,
+                            &[run],
+                            None,
+                        );
+                        if line.width() > b.size.width + px(0.5) {
+                            measured.set(true);
+                        }
+                        if finish {
+                            note(measured.get(), window, cx);
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            )
+    };
+    let only = upstream.is_none();
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(
+            part(name, only)
+                .flex_1()
+                .when(bold, |d| d.font_weight(gpui::FontWeight::SEMIBOLD)),
+        )
+        .when_some(upstream, |d, (text, colour)| {
+            d.child(
+                part(text, true)
+                    .flex_none()
+                    .max_w(px(130.))
+                    .text_color(colour),
+            )
+        })
 }
 
 impl Render for BranchesView {
@@ -563,6 +692,8 @@ impl Render for BranchesView {
         let tag_count = self.data.tags.len();
         let favorites: Vec<bool> = rows.iter().map(|r| self.data.row_favorite(r)).collect();
         let submenu_for = self.submenu.as_ref().map(|s| s.row.clone());
+        let whole = self.whole_name();
+        let view = cx.entity().downgrade();
         let list = uniform_list(
             "branches",
             rows.len(),
@@ -584,11 +715,42 @@ impl Render for BranchesView {
                             .pr_3()
                             .overflow_hidden()
                             .whitespace_nowrap();
+                        let view = view.clone();
+                        let note = move |cut: bool, _: &mut Window, cx: &mut gpui::App| {
+                            let _ = view.update(cx, |this, cx| this.note_cut(i, cut, cx));
+                        };
+                        // What a click does is not declared: most rows change the repository.
+                        let mut said = Semantics::new(Role::ListItem)
+                            .name(match &rows[i] {
+                                BranchRow::Header(title) => (*title).to_owned(),
+                                BranchRow::New(_) => labels[i].clone(),
+                                BranchRow::Op(_, label) => label.clone(),
+                                BranchRow::Action(a) => a.label().to_owned(),
+                                BranchRow::Folder(Group::Tags, ..) => format!("Tags ({tag_count})"),
+                                BranchRow::Folder(_, prefix, _) => prefix.clone(),
+                                BranchRow::Tag(t) => t.name.clone(),
+                                BranchRow::Branch(b) => b.name.clone(),
+                            })
+                            .test_id(format!("branches-row-{i}"))
+                            .selected(on)
+                            .action(AxAction::Click);
+                        if let BranchRow::Folder(_, _, open) = &rows[i] {
+                            said = said.expanded(*open);
+                        }
                         let pick = |d: gpui::Stateful<gpui::Div>| {
                             d.mx_1()
                                 .rounded(px(4.))
                                 .when(on, |d| d.bg(c(p.tree_selection)))
                                 .when(!on, |d| d.hover(|s| s.bg(c(p.tree_hover))))
+                                .semantics(said)
+                                .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                                    let now = over.then_some(i);
+                                    // Leaving a row never forgets the one entered before.
+                                    if this.hovered != now && (*over || this.hovered == Some(i)) {
+                                        this.hovered = now;
+                                        cx.notify();
+                                    }
+                                }))
                                 .on_click(cx.listener(
                                     move |this, _: &gpui::ClickEvent, window, cx| {
                                         this.list.selected = Some(i);
@@ -630,11 +792,11 @@ impl Render for BranchesView {
                                 .child(*title),
                             BranchRow::New(_) => pick(
                                 row.child(div().w(px(16.)).flex_none().child(icon("general/add")))
-                                    .child(labels[i].clone()),
+                                    .child(shortened(labels[i].clone(), None, false, note)),
                             ),
                             BranchRow::Op(_, label) => pick(
                                 row.child(div().w(px(16.)).flex_none().text_color(hint).child("›"))
-                                    .child(label.clone()),
+                                    .child(shortened(label.clone(), None, false, note)),
                             ),
                             BranchRow::Action(a) => {
                                 // The action's shortcut on the right, as in the reference (v7).
@@ -665,20 +827,22 @@ impl Render for BranchesView {
                                 } else {
                                     "nodes/folder"
                                 }))
-                                .child(
+                                .child(shortened(
                                     if *group == Group::Tags {
                                         format!("Tags ({tag_count})")
                                     } else {
                                         prefix.clone()
                                     },
-                                ),
+                                    None,
+                                    false,
+                                    note,
+                                )),
                             ),
                             BranchRow::Tag(t) => {
                                 let r = rows[i].clone();
                                 pick(
                                     row.child(icon("ferris-idea/tag"))
-                                        .child(div().flex_none().child(t.name.clone()))
-                                        .child(div().flex_1())
+                                        .child(shortened(t.name.clone(), None, false, note))
                                         .child(
                                             div()
                                                 .flex_none()
@@ -718,18 +882,12 @@ impl Render for BranchesView {
                                     row.group(group)
                                         .child(star)
                                         .child(icon("general/vcs"))
-                                        .child(
-                                            div()
-                                                .flex_none()
-                                                .when(b.current, |d| {
-                                                    d.font_weight(gpui::FontWeight::SEMIBOLD)
-                                                })
-                                                .child(short_label(&b.name, d).to_owned()),
-                                        )
-                                        .child(div().flex_1())
-                                        .when_some(hints[i].clone(), |d, h| {
-                                            d.child(div().flex_none().text_color(hint).child(h))
-                                        })
+                                        .child(shortened(
+                                            short_label(&b.name, d).to_owned(),
+                                            hints[i].clone().map(|h| (h, hint)),
+                                            b.current,
+                                            note,
+                                        ))
                                         .when(b.current, |d| {
                                             d.child(
                                                 div().flex_none().text_color(hint).child("current"),
@@ -756,17 +914,28 @@ impl Render for BranchesView {
             .flex()
             .flex_col()
             .child(
-                div()
+                // A field to be seen as one: its own ground, and the colour of the focus around it,
+                // since it has the keys as long as the popup is open (v18 behaviour 39).
+                crate::metrics::field_frame()
+                    .id("branches-field")
+                    .semantics(
+                        Semantics::new(Role::TextInput)
+                            .name(placeholder.clone())
+                            .test_id("branches-field"),
+                    )
                     .m_2()
-                    .h(px(26.))
-                    .px_2()
-                    .flex()
-                    .items_center()
-                    .rounded(px(6.))
-                    .border_1()
-                    .border_color(c(p.separator))
+                    .border_color(c(p.focus))
                     .gap_1()
-                    .when(self.naming.is_none(), |d| d.child(icon("general/search")))
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(|this, _: &gpui::MouseDownEvent, window, cx| {
+                            window.focus(&this.filter.read(cx).focus(), cx);
+                            window.prevent_default();
+                        }),
+                    )
+                    .when(self.naming.is_none(), |d| {
+                        d.child(div().flex_none().child(icon("general/search")))
+                    })
                     .child(
                         div()
                             .relative()
@@ -779,7 +948,8 @@ impl Render for BranchesView {
                                     div()
                                         .absolute()
                                         .top_0()
-                                        .left(px(2.))
+                                        // Where the text starts, as in the other fields.
+                                        .left(px(8.))
                                         .h(px(18.))
                                         .flex()
                                         .items_center()
@@ -787,7 +957,29 @@ impl Render for BranchesView {
                                         .child(placeholder),
                                 )
                             }),
-                    ),
+                    )
+                    .when(!empty, |d| {
+                        d.child(
+                            div()
+                                .id("branches-field-clear")
+                                .semantics(
+                                    Semantics::new(Role::Button)
+                                        .name("Clear")
+                                        .test_id("branches-field-clear")
+                                        .action(AxAction::Click)
+                                        .effects(&[Effect::None]),
+                                )
+                                .flex_none()
+                                .cursor_default()
+                                .rounded(px(3.))
+                                .hover(|s| s.bg(c(p.toolbar_hover)))
+                                .child(icon("general/closeSmall"))
+                                .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+                                    cx.stop_propagation();
+                                    this.clear_field(window, cx);
+                                })),
+                        )
+                    }),
             )
             .child(
                 div()
@@ -796,6 +988,20 @@ impl Render for BranchesView {
                     .py_1()
                     .child(list),
             )
+            .when_some(whole, |d, (name, upstream)| {
+                d.child(
+                    div()
+                        .id("branches-whole-name")
+                        .border_t_1()
+                        .border_color(c(p.separator))
+                        .px_3()
+                        .py_1()
+                        .text_size(px(12.))
+                        .whitespace_normal()
+                        .child(name)
+                        .children(upstream.map(|u| div().text_color(c(p.ui_muted)).child(u))),
+                )
+            })
             .when(self.naming.is_none(), |d| {
                 d.child(
                     div()
@@ -834,7 +1040,14 @@ impl Render for BranchesView {
                         .whitespace_nowrap()
                         .when(i == chosen, |d| d.bg(c(p.tree_selection)))
                         .when(i != chosen, |d| d.hover(|s| s.bg(c(p.tree_hover))))
-                        .child(label.clone())
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .text_ellipsis_middle()
+                                .child(label.clone()),
+                        )
                         .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
                             this.choose_submenu(i, cx);
                             window.focus(&this.filter.read(cx).focus(), cx);
@@ -870,6 +1083,27 @@ mod tests {
             BranchesEvent::Rename("a".into(), "b".into())
         );
         assert_eq!(PopupAction::Push.label(), "Push…");
+    }
+
+    /// SPEC-0068 AK-29 (v18): on Linux and Windows Ctrl+Enter, as the popup's last line says.
+    #[test]
+    fn the_merge_key_is_the_one_the_footer_names() {
+        fn key(keys: &'static str) -> gpui::Keystroke {
+            gpui::Keystroke::parse(keys).unwrap()
+        }
+        assert!(merges(&key("cmd-enter"), true) && !merges(&key("ctrl-enter"), true));
+        assert!(merges(&key("ctrl-enter"), false) && !merges(&key("cmd-enter"), false));
+        for other in [
+            "enter",
+            "alt-enter",
+            "ctrl-alt-enter",
+            "ctrl-shift-enter",
+            "ctrl-a",
+        ] {
+            assert!(!merges(&key(other), false), "{other}");
+        }
+        let footer = ferris_idea_ui::keymap::local_keys(FOOTER, false);
+        assert!(footer.contains("Ctrl+Enter Merge into current"), "{footer}");
     }
 
     /// SPEC-0068 AK-19 (v9).

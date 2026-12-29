@@ -32,7 +32,9 @@ use crate::git_log_model::{
     reachable, reselect, tip_of,
 };
 use crate::icon_images::icon;
+use crate::menu_button::MenuButton as _;
 use crate::palette::Palette;
+use crate::semantics::{Annotated, Role, Semantics};
 use crate::tips::{Tipped, declared};
 use crate::workbench_view::c;
 
@@ -1922,7 +1924,8 @@ impl GitLogView {
                         })),
                 )
             })
-            .on_click(
+            .on_menu_click(
+                open,
                 cx.listener(move |this, _: &gpui::ClickEvent, _, cx| this.toggle_menu(kind, cx)),
             )
             .children(menu)
@@ -1939,6 +1942,12 @@ impl GitLogView {
             FilterKind::Paths => "Type a path, Enter adds it",
             _ => "Type to narrow",
         };
+        let name = match menu.kind {
+            FilterKind::Branch => "Filter by branch",
+            FilterKind::User => "Filter by user",
+            FilterKind::Date => "Filter by date",
+            FilterKind::Paths => "Filter by paths",
+        };
         let query = if menu.query.is_empty() {
             div().text_color(c(p.ui_dim)).child(hint)
         } else {
@@ -1946,49 +1955,49 @@ impl GitLogView {
         };
         let row = menu.row;
         let items = self.menu_items();
-        gpui::deferred(
-            gpui::anchored()
-                .anchor(gpui::Anchor::TopLeft)
-                .offset(point(px(0.), px(24.)))
-                .snap_to_window()
+        crate::metrics::under_button(
+            false,
+            crate::metrics::menu_frame()
+                .occlude()
+                .semantics(
+                    Semantics::new(Role::Menu)
+                        .name(name)
+                        .test_id("git-log-filter-menu"),
+                )
+                .min_w(px(200.))
+                .max_h(px(320.))
+                .bg(c(p.island))
+                .flex()
+                .flex_col()
+                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                    this.menu = None;
+                    cx.notify();
+                }))
                 .child(
-                    crate::metrics::menu_frame()
-                        .occlude()
-                        .min_w(px(200.))
-                        .max_h(px(320.))
-                        .bg(c(p.island))
+                    div()
+                        .px_2()
+                        .py_1()
+                        .border_b_1()
+                        .border_color(c(p.separator))
+                        .child(query),
+                )
+                .children(items.into_iter().enumerate().map(|(i, (text, item))| {
+                    div()
+                        .id(("git-log-filter-item", i))
+                        .px_2()
+                        .h(px(22.))
                         .flex()
-                        .flex_col()
-                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                            this.menu = None;
-                            cx.notify();
+                        .items_center()
+                        .rounded(px(4.))
+                        .whitespace_nowrap()
+                        .when(i == row, |d| d.bg(c(p.tree_selection)))
+                        .when(i != row, |d| d.hover(|s| s.bg(c(p.tree_hover))))
+                        .child(text)
+                        .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.choose_menu_item(item.clone(), cx)
                         }))
-                        .child(
-                            div()
-                                .px_2()
-                                .py_1()
-                                .border_b_1()
-                                .border_color(c(p.separator))
-                                .child(query),
-                        )
-                        .children(items.into_iter().enumerate().map(|(i, (text, item))| {
-                            div()
-                                .id(("git-log-filter-item", i))
-                                .px_2()
-                                .h(px(22.))
-                                .flex()
-                                .items_center()
-                                .rounded(px(4.))
-                                .whitespace_nowrap()
-                                .when(i == row, |d| d.bg(c(p.tree_selection)))
-                                .when(i != row, |d| d.hover(|s| s.bg(c(p.tree_hover))))
-                                .child(text)
-                                .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                                    cx.stop_propagation();
-                                    this.choose_menu_item(item.clone(), cx)
-                                }))
-                        })),
-                ),
+                })),
         )
         .into_any_element()
     }

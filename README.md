@@ -103,15 +103,17 @@ servers and debug adapters are not included; Ferris IDEA names the install comma
 
 <a id="whats-new"></a><a id="whats-new-in-15"></a>
 
-## What's New in 1.17
+## What's New in 1.18
 
-Released on 2026-12-28. **Update if you use an earlier version:** it closes security gaps.
+Released on 2026-12-29. **Update if you use an earlier version:** it repairs a rare fault in which a commit or a
+branch switch could lose changes.
 
-- Nothing you typed is overwritten without a question: saving over a file another program changed, switching
-  branches, merging and resetting ask first.
-- The side bars and the toolbar say the names of their buttons, and a key takes you from one area of the window to the next.
-- Local History lists the deleted files of a folder and brings them back.
-- Usages, the Git log, test results and rows of a database are readable in a terminal.
+- A change made within a second of staging is no longer missed, and what another program stages during a commit
+  or branch switch stays in the index.
+- In Rust, Generate… writes `new`, getters and setters, and Optimize Imports sorts imports and removes unused ones
+  when a fresh `cargo check` proves them unused.
+- Menus open right under their buttons, and a second click closes them.
+- The mouse has the text pointer over text, and the branch popup shows long names.
 
 In plain words: [What's new](https://damiendrash.github.io/ferris-idea/whats-new/). Every change:
 [CHANGELOG.md](CHANGELOG.md).
@@ -206,7 +208,7 @@ line in a local log. [Grant rights to an agent](https://damiendrash.github.io/fe
 > database included, goes to the provider of its model.
 > [Every known limit](https://damiendrash.github.io/ferris-idea/explanation/security-and-privacy/#known-limits)
 
-Ferris IDEA offers 507 MCP tools. Counted with v1.17.0 on 2026-12-28. A count says nothing about depth:
+Ferris IDEA offers 507 MCP tools. Counted with v1.18.0 on 2026-12-29. A count says nothing about depth:
 [all tools with their rights](https://damiendrash.github.io/ferris-idea/reference/mcp-tools/).
 
 ## Use It, or Not Yet

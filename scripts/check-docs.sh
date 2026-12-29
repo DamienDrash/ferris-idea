@@ -134,6 +134,8 @@ launcher() {
 # The MCP Bundle's launcher answers MCP without an installed IDE instead of exiting before the
 # handshake (registry monitors start it that way); the built bundle passes the conformance checks.
 python3 -I scripts/mcpb/launcher_test.py >/dev/null 2>&1 || { python3 -I scripts/mcpb/launcher_test.py; exit 1; }
+# The result of the bundle's check on the release Mac counts only when green and for the same bytes.
+python3 -I scripts/mcpb/mac_check_test.py >/dev/null 2>&1 || { python3 -I scripts/mcpb/mac_check_test.py; exit 1; }
 }
 selftests() {
 # The server CI gate's selection of affected crates (scripts/ci-affected.py) on its own examples.

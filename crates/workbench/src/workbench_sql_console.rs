@@ -868,7 +868,10 @@ impl WorkbenchView {
                         .tip(declared!(SQL_TOOLBAR, "sql-history"))
                         .relative()
                         .child("History")
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_history(cx)))
+                        .on_menu_click(
+                            self.history_open(),
+                            cx.listener(|this, _, _, cx| this.toggle_history(cx)),
+                        )
                         .when(self.history_open(), |d| {
                             let entries = self.history_entries();
                             d.child(gpui::deferred(
@@ -880,6 +883,11 @@ impl WorkbenchView {
                                         }
                                     }))
                                     .occlude()
+                                    .semantics(
+                                        Semantics::new(Role::Menu)
+                                            .name("Query History")
+                                            .test_id("sql-history-menu"),
+                                    )
                                     .absolute()
                                     .top(px(24.))
                                     .left_0()

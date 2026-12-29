@@ -10,6 +10,7 @@ FILES the changed paths (one per line), PLAN the file this writes:
     mode=full|crates|lint|docs
     crates=<affected crates, space-separated>
     doc_crates=<the affected crates that have a library, for the doctests>
+    source_tests=<CRATE/TARGET/TEST of the listed tests that read a changed file, outside these crates>
     total=<number of workspace crates>
     why=<why the whole workspace is tested, or nothing>
 
@@ -22,6 +23,10 @@ tests/ folder, or a file this script cannot place. Documents only (docs/, change
 the root): mode docs. Files no crate builds from or reads (scripts/, .github/, …): mode lint (format
 and lints, no tests).
 
+source_tests: tests that read the sources of crates they do not depend on (SOURCE_TESTS), so no
+dependency selects them. Named are those with a changed file among the ones they read and whose crate
+is not tested anyway; none for documents only and for the whole workspace.
+
 With --locks OLD NEW (Cargo.lock of the base and of the tree under test), a change of Cargo.lock no
 longer tests the whole workspace: the packages whose entry differs (added, removed, another version,
 checksum or resolved dependency) are found, and every workspace crate that reaches one of them in
@@ -32,6 +37,7 @@ unification carries to a crate outside the closure is left to the full runs of m
 """
 import json
 import os
+import re
 import sys
 
 args = sys.argv[1:]
@@ -102,6 +108,33 @@ WHOLE_DIRS = ('.cargo/', '.config/', 'tests/', 'vendor/')
 # workspace; what web-try/ is built from is checked in the gate by scripts/ci-web-try.py).
 NO_CRATE_DIRS = ('scripts/', '.github/', '.claude/', 'fuzz/', 'mobile/', 'web-try/')
 NO_CRATE = ('.gitattributes', '.gitignore', 'deny.toml', 'NOTICE')
+# Tests that read files of crates they do not depend on (scans of the sources), kept complete by the
+# test `source_reading_tests::the_list_is_complete` in the same folder.
+SOURCE_TESTS = 'crates/uidriver/tests/source_reading_tests.txt'
+
+
+def source_tests(root):
+    """[(crate, target, test, patterns)] of SOURCE_TESTS in the tree under test; nothing in a tree
+    from before the list. A line that cannot be read is an error, never a test left out."""
+    try:
+        lines = open(os.path.join(root, SOURCE_TESTS), encoding='utf-8').read().splitlines()
+    except FileNotFoundError:
+        return []
+    out = []
+    for line in lines:
+        words = line.split()
+        if not words or words[0].startswith('#') or words[0] == 'skip':
+            continue
+        if words[0] != 'run' or len(words) < 5:
+            raise ValueError(f'{SOURCE_TESTS}: not understood: {line}')
+        out.append((words[1], words[2], words[3], words[4:]))
+    return out
+
+
+def reads(patterns, files):
+    """Whether one of the files is among those a test reads (`*` stands for any text, `/` too)."""
+    return any(re.fullmatch('.*'.join(map(re.escape, p.split('*'))), f) for p in patterns for f in files)
+
 
 class LockError(Exception):
     pass
@@ -278,6 +311,10 @@ shown = set(affected)
 if mode == 'full':
     affected = set(folder)
 
+readers = [] if mode in ('docs', 'full') else [
+    '/'.join(t[:3]) for t in source_tests(root)
+    if t[0] in folder and t[0] not in affected and reads(t[3], files)]
+
 
 def names(s):
     return ' '.join(sorted(s)) if s else '(none)'
@@ -298,6 +335,8 @@ if not quiet:
     print(f'whole workspace: yes ({why})' if mode == 'full' else 'whole workspace: no')
     if no_crate:
         print(f'files no crate is tested for: {some(no_crate)}')
+    if readers:
+        print(f'tests that read a changed file of another crate: {len(readers)}')
     if mode == 'docs':
         if not files:
             print('nothing differs from the merge base: documents check only')
@@ -309,5 +348,6 @@ with open(plan_path, 'w', encoding='utf-8') as out:
     out.write(f'mode={mode}\n')
     out.write('crates=' + ' '.join(sorted(affected)) + '\n')
     out.write('doc_crates=' + ' '.join(sorted(affected & has_lib)) + '\n')
+    out.write('source_tests=' + ' '.join(readers) + '\n')
     out.write(f'total={len(folder)}\n')
     out.write(f'why={why}\n')

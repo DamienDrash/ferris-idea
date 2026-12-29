@@ -1,0 +1,39 @@
+# Tests that read files of the workspace their crate does not depend on, so no selection by
+# dependencies finds them. The merge gate (scripts/ci-affected.py) runs all of them whenever it
+# builds; scripts/check-pr.sh (scripts/ci-select.py) runs those with a changed file among the ones
+# they read. The test `source_reading_tests::the_list_is_complete` fails while one is missing here
+# or an entry is out of date.
+#
+# run  CRATE TARGET TEST READS…   TARGET: `lib`, `bin` or the test program; READS: paths from the
+#                                 workspace's root, `*` stands for any text, `/` included
+# skip CRATE TARGET ITEM REASON   a helper (or test) found by the check that needs no entry
+
+run ferris-idea-uidriver it source_reading_tests::the_list_is_complete crates/*.rs crates/*/Cargo.toml
+run ferris-idea-uidriver it scans::ak11_ratchet_stand_ins_and_marks_only_fall crates/*.rs crates/*.swift crates/*.c
+run ferris-idea-uidriver it scans::ak2_the_mouse_group_clicks_through_the_driver crates/app/src/workbench.rs
+run ferris-idea-uidriver it scans::ak3_no_fixed_sleep_in_the_driver crates/uidriver/src/* crates/app/src/ui_driver.rs crates/app/src/workbench.rs crates/workbench/src/semantics.rs
+run ferris-idea-uidriver it scans::every_question_in_an_alert_is_listed_with_the_test_of_its_focused_answer crates/app/src/* crates/workbench/src/*
+run ferris-idea-uidriver it scans::every_window_starts_from_our_defaults crates/app/src/* crates/workbench/src/* crates/ui/src/lib.rs
+run ferris-idea-uidriver it scans::uisec9_no_system_wide_input crates/*.rs crates/*.swift crates/*.c scripts/*.rs scripts/*.swift scripts/*.c
+run ferris-idea-win-acl no_silent_modes no_shipped_function_skips_the_owner_only_mode_silently crates/*/src/*.rs
+run ferris-idea-win-acl no_unsafe_elsewhere every_other_crate_keeps_the_workspace_lints crates/*/Cargo.toml
+run ferris-idea-win-acl no_unsafe_elsewhere no_crate_but_win_acl_has_unsafe_code crates/*.rs
+run ferris-idea-core it deptree::this_workspace_resolves_its_own_lock_file crates/*/Cargo.toml
+run ferris-idea-core it memory::no_mcp_tool_reaches_the_persons_change crates/mcp/src/*.rs
+run ferris-idea-core it project::framework_applications_get_a_start_configuration crates/languages/tests/fixtures/frameworks/*
+run ferris-idea-core it project::this_repository_as_cargo_workspace crates/*/Cargo.toml
+run ferris-idea-sdk facade the_manifest_is_a_library_of_the_sdk_version packaging/crates-io/ferris-idea/*
+run ferris-idea-sdk verbs_schema every_verb_matches_its_input_schema crates/mcp/capabilities.jsonl
+run ferris-idea-remote it pq_kex::ssh_starts_only_at_the_one_start_point crates/*.rs
+run ferris-idea-ai it key_only_over_tls::every_request_with_the_key_goes_through_the_one_check crates/*/src/*.rs
+run ferris-idea-ui mobile_tokens mobile_tokens_match_the_desktop_themes mobile/ios/FerrisIDEA/Tokens.generated.swift mobile/android/app/src/main/kotlin/dev/ferrisidea/mobile/Tokens.generated.kt
+run ferris-idea-workbench it keychain_thread::only_a_press_in_the_window_lets_the_keyring_ask crates/*/src/*.rs
+run ferris-idea-workbench it keychain_thread::the_keychain_is_read_and_written_off_the_ui_thread crates/workbench/src/*.rs crates/app/src/*.rs crates/ui/src/*.rs
+run ferris-idea-workbench it keys_to_keep::the_program_carries_every_action_out crates/workbench/src/*.rs crates/editor/src/*.rs
+run ferris-idea-mcp lib dialogs::tests::every_dialog_type_of_the_workbench_is_listed crates/workbench/src/*.rs
+run ferris-idea-mcp lib dialogs::tests::every_tool_and_test_named_exists crates/app/src/* crates/workbench/src/* crates/mcp/tests/*
+run ferris-idea-languages lib markdown_doc::tests::the_repository_s_documents_are_read docs/*.md README.md
+run ferris-idea-languages lib markdown_format::tests::the_repository_s_markdown_files_keep_their_text docs/*.md
+
+skip ferris-idea-mcp it agent_host::fixture only the stand-in agents of core and samples of languages, crates mcp depends on
+skip ferris-idea-mcp it agent_bench::repository_tasks tests/agent-benchmark, and a change of tests/ tests the whole workspace

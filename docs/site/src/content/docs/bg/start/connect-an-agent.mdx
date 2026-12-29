@@ -1,5 +1,5 @@
 ---
-# translation-of: docs/site/src/content/docs/start/connect-an-agent.mdx blob: 107afb19767cbfc30ff7b5e6e3ff1a13fb82da31 review: needed
+# translation-of: docs/site/src/content/docs/start/connect-an-agent.mdx blob: 5545992e80ad09ff50a0486060ca3eddb988cb80 review: needed
 title: Свързване на AI агент
 seoTitle: "Свързване на Claude Code или Cursor през MCP"
 description: Свържи Claude Code, Cursor или друг MCP клиент с проект, виж как първата промяна е отказана, дай правото и намери извикването в дневника.
@@ -34,7 +34,7 @@ import Status from '../../../../components/Status.astro';
      macos='claude mcp add ferris-idea -- /Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea mcp "$PWD"'
      linux='claude mcp add ferris-idea -- /usr/bin/ferris-idea mcp "$PWD"'
      container={'claude mcp add ferris-idea -- docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea'}
-     windows={'claude mcp add ferris-idea -- C:\\Tools\\ferris-idea-1.17.0-windows-x86_64\\ferris-idea.exe mcp "$PWD"'}
+     windows={'claude mcp add ferris-idea -- C:\\Tools\\ferris-idea-1.18.0-windows-x86_64\\ferris-idea.exe mcp "$PWD"'}
      note="Windows: in PowerShell, with the folder you unpacked the ZIP into; this form was not tested. The macOS form was tested with v1.16.0 and Claude Code 2.1.341 on 2026-12-27."
    />
 
@@ -89,8 +89,8 @@ Cursor чете `.cursor/mcp.json` в проекта или `~/.cursor/mcp.json`
 </TabItem>
 <TabItem label="Claude Desktop">
 
-Изтегли `ferris-idea-mcp-1.17.0.mcpb` от
-[страницата на версията](https://github.com/DamienDrash/ferris-idea/releases/tag/v1.17.0) и го отвори.
+Изтегли `ferris-idea-mcp-1.18.0.mcpb` от
+[страницата на версията](https://github.com/DamienDrash/ferris-idea/releases/tag/v1.18.0) и го отвори.
 Claude Desktop пита за **Project folder**. Пакетът стартира Ferris IDEA, която си инсталирал; ако не е на
 обичайното място, задай **Ferris IDEA program** в настройките на разширението.
 

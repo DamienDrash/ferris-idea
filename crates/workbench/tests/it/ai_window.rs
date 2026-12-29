@@ -2712,3 +2712,34 @@ fn tab_reaches_model_and_plus_while_a_request_waits(cx: &mut TestAppContext) {
     assert_eq!(pending(&root, &id), [n], "still unanswered");
     close_and_clean(cx, &root);
 }
+
+/// `SPEC-0061` v33 AK-59: the header's buttons close the popup they opened, and a click on another
+/// of them opens its own at once.
+#[gpui::test]
+fn the_header_buttons_close_their_popup(cx: &mut TestAppContext) {
+    let (root, settings) = folders("ai-popup-buttons", &agent("one", "One"));
+    let (_, cx) = window(&root, &settings, cx);
+    let mut wrong = Vec::new();
+    let buttons = ["ai-session-switcher", "ai-new", "ai-more"];
+    for (i, button) in buttons.into_iter().enumerate() {
+        for round in ["first", "second"] {
+            click(cx, button);
+            assert!(node(cx, "ai-popup").is_some(), "{button} opens, {round}");
+            click(cx, button);
+            if node(cx, "ai-popup").is_some() {
+                wrong.push(format!("{button} did not close its popup, {round} time"));
+                cx.simulate_keystrokes("escape");
+            }
+        }
+        click(cx, button);
+        let before = named(cx, "ai-");
+        click(cx, buttons[(i + 1) % 3]);
+        assert!(node(cx, "ai-popup").is_some(), "the next button's popup");
+        assert_ne!(named(cx, "ai-"), before, "{button} gave way");
+        cx.simulate_keystrokes("escape");
+        assert!(node(cx, "ai-popup").is_none());
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    // No session was started that would have to be closed.
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}

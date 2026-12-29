@@ -27,6 +27,7 @@ use crate::find_bar::{FindBar, FindMenu, toggle_button};
 use crate::find_model::{self, FindState};
 use crate::goto_model::RecentFiles;
 use crate::icon_images::icon;
+use crate::menu_button::MenuButton as _;
 use crate::nav_model::{NavHistory, Place};
 use crate::palette::Palette;
 use crate::project_tree::ProjectTree;
@@ -4674,7 +4675,7 @@ impl WorkbenchView {
         );
         let rows = crate::popup_place::rows_that_fit(
             place.max_height,
-            crate::choice_view::CHROME,
+            popup.read(cx).chrome(),
             crate::metrics::MENU_ITEM_HEIGHT,
         );
         Some((place, rows))
@@ -4927,9 +4928,9 @@ impl WorkbenchView {
         }
     }
 
-    /// Optimize Imports in the Java or Kotlin file in the editor (`OptimizeImports`, behaviour 2):
-    /// one undo step; the caret stays on its text. Python files go to `SPEC-0329`, JavaScript,
-    /// TypeScript, Vue and Svelte files to `SPEC-0123` v4.
+    const IMPORT_LANGUAGES: &str = "Optimize Imports works in Java, Kotlin, Python, JavaScript, TypeScript, Vue, Svelte and Rust files";
+
+    /// Optimize Imports in the editor, as one undo step with the caret kept on its text.
     pub fn optimize_imports(&mut self, cx: &mut Context<Self>) {
         let (Some(path), Some(editor)) = (self.active_path(), self.active_editor()) else {
             return;
@@ -4941,16 +4942,13 @@ impl WorkbenchView {
             self.python_optimize_imports(cx);
             return;
         }
-        // JavaScript, TypeScript, Vue, Svelte: the language server (SPEC-0123 v4 behaviour 6).
-        if ferris_idea_languages::js_imports::applies(&path) {
+        // Scripts (SPEC-0123 v4 behaviour 6) and Rust (SPEC-0075 v8 behaviour 9).
+        if ferris_idea_languages::format::can_organize_imports(&path) {
             self.js_optimize_imports(cx);
             return;
         }
         let Some(lang) = ferris_idea_languages::jvm::Jvm::of(&path.to_string_lossy()) else {
-            self.status = Some(
-                "Optimize Imports works in Java, Kotlin, Python, JavaScript, TypeScript, Vue and Svelte files"
-                    .into(),
-            );
+            self.status = Some(Self::IMPORT_LANGUAGES.into());
             cx.notify();
             return;
         };
@@ -4976,7 +4974,7 @@ impl WorkbenchView {
         cx.notify();
     }
 
-    /// The Generate menu of a Java class (`Generate`, behaviour 3).
+    /// The Generate menu of a Java or Kotlin class or a Rust struct (`SPEC-0122` behaviour 3).
     pub fn generate_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use ferris_idea_languages::jvm::GenerateKind;
         let (Some(path), Some(editor)) = (self.active_path(), self.active_editor()) else {
@@ -4986,6 +4984,28 @@ impl WorkbenchView {
         let text = editor.read(cx).state.buffer.text();
         let caret = editor.read(cx).state.carets.primary().head;
         let at = byte_of(&text, caret);
+        if editor.read(cx).language_id() == Some("rust") {
+            use ferris_idea_languages::rust_generate::{RustStruct, label};
+            let structure = match RustStruct::at(&text, at) {
+                Ok(s) => std::rc::Rc::new(s),
+                Err(why) => return self.hint_status(why, cx),
+            };
+            let kinds = structure.kinds();
+            if kinds.is_empty() {
+                return self.hint_status("No methods to generate in this struct".into(), cx);
+            }
+            let source = (editor.entity_id(), editor.read(cx).revision());
+            self.show_caret_list(
+                format!("Generate in {}", structure.name),
+                kinds.iter().map(|&kind| label(kind).to_owned()).collect(),
+                window,
+                cx,
+                move |this, i, window, cx| {
+                    this.rust_generate_choose(structure.clone(), kinds[i], source, window, cx)
+                },
+            );
+            return;
+        }
         // Kotlin has its own Generate menu (SPEC-0132 behaviour 1).
         if lang == Some(ferris_idea_languages::jvm::Jvm::Kotlin) {
             let rows = java_actions::kotlin_generate_rows();
@@ -5009,7 +5029,10 @@ impl WorkbenchView {
         }
         // The refusals pass with the caret (SPEC-0122 v5 behaviour 3c).
         if lang != Some(ferris_idea_languages::jvm::Jvm::Java) {
-            self.hint_status("Generate works in Java and Kotlin classes".into(), cx);
+            self.hint_status(
+                "Generate works in Java and Kotlin classes and Rust structs".into(),
+                cx,
+            );
             return;
         }
         let Some((class, _)) =
@@ -8408,6 +8431,12 @@ impl WorkbenchView {
         cx.notify();
     }
 
+    /// [`Self::unsaved_texts`] by full path.
+    fn unsaved_files(&self, cx: &gpui::App) -> Vec<(PathBuf, String)> {
+        let texts = self.unsaved_texts(cx).into_iter();
+        texts.map(|(rel, t)| (self.root.join(rel), t)).collect()
+    }
+
     /// The workspace-relative path and text of each editor with unsaved changes, for the result
     /// list of Find in Files (`SPEC-0066` v7 behaviour 19).
     fn unsaved_texts(&self, cx: &gpui::App) -> Vec<(PathBuf, String)> {
@@ -11471,7 +11500,6 @@ impl WorkbenchView {
     /// 34, OBS-0020); items are 24 px with 2 px between them, as the reference's menus.
     fn header_options_menu(&self, w: ToolWindow, cx: &mut Context<Self>) -> gpui::AnyElement {
         let p = Palette::current();
-        let m = p.metrics.header.clone();
         let own = self.tool_layout.side(w);
         let close = |this: &mut Self| {
             this.header_menu = None;
@@ -11738,24 +11766,24 @@ impl WorkbenchView {
             }))
             .into_any_element(),
         ]);
-        gpui::deferred(
-            gpui::anchored()
-                .anchor(gpui::Anchor::TopRight)
-                .offset(gpui::point(px(0.), px(m.button)))
-                .snap_to_window()
-                .child(
-                    crate::metrics::menu_frame()
-                        .occlude()
-                        .min_w(px(180.))
-                        .bg(c(p.popup))
-                        .flex()
-                        .flex_col()
-                        .on_mouse_down_out(cx.listener(move |this, _, _, cx| {
-                            close(this);
-                            cx.notify();
-                        }))
-                        .children(rows),
-                ),
+        crate::metrics::under_button(
+            true,
+            crate::metrics::menu_frame()
+                .occlude()
+                .semantics(
+                    Semantics::new(Role::Menu)
+                        .name("Options")
+                        .test_id("header-options-menu"),
+                )
+                .min_w(px(180.))
+                .bg(c(p.popup))
+                .flex()
+                .flex_col()
+                .on_mouse_down_out(cx.listener(move |this, _, _, cx| {
+                    close(this);
+                    cx.notify();
+                }))
+                .children(rows),
         )
         .into_any_element()
     }
@@ -11848,14 +11876,17 @@ impl WorkbenchView {
                         })
                         .when(self.header_menu == Some(w), |d| d.bg(c(p.toolbar_hover)))
                         .child(icon("general/moreVertical"))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.context_menu = None;
-                            this.stripe_menu = None;
-                            this.header_submenu = None;
-                            this.header_menu = (this.header_menu != Some(w)).then_some(w);
-                            cx.notify();
-                        })),
+                        .on_menu_click(
+                            self.header_menu == Some(w),
+                            cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.context_menu = None;
+                                this.stripe_menu = None;
+                                this.header_submenu = None;
+                                this.header_menu = (this.header_menu != Some(w)).then_some(w);
+                                cx.notify();
+                            }),
+                        ),
                 )
                 .children(menu)
                 .into_any_element(),
@@ -11995,24 +12026,24 @@ impl WorkbenchView {
                     cx.notify();
                 }))
             });
-            gpui::deferred(
-                gpui::anchored()
-                    .anchor(gpui::Anchor::TopLeft)
-                    .offset(gpui::point(px(0.), px(24.)))
-                    .snap_to_window()
-                    .child(
-                        crate::metrics::menu_frame()
-                            .occlude()
-                            .min_w(px(180.))
-                            .bg(c(p.island))
-                            .flex()
-                            .flex_col()
-                            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                                this.view_menu = false;
-                                cx.notify();
-                            }))
-                            .children(items),
-                    ),
+            crate::metrics::under_button(
+                false,
+                crate::metrics::menu_frame()
+                    .occlude()
+                    .semantics(
+                        Semantics::new(Role::Menu)
+                            .name("Choose View")
+                            .test_id("project-view-menu"),
+                    )
+                    .min_w(px(180.))
+                    .bg(c(p.island))
+                    .flex()
+                    .flex_col()
+                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                        this.view_menu = false;
+                        cx.notify();
+                    }))
+                    .children(items),
             )
         });
         div()
@@ -12028,12 +12059,15 @@ impl WorkbenchView {
                     .hover(|s| s.bg(c(p.toolbar_hover)))
                     .child(shown(views[usize::from(chosen)].0))
                     .child(icon("general/chevronDown"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.header_menu = None;
-                        this.view_menu = !this.view_menu;
-                        cx.notify();
-                    })),
+                    .on_menu_click(
+                        self.view_menu,
+                        cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.header_menu = None;
+                            this.view_menu = !this.view_menu;
+                            cx.notify();
+                        }),
+                    ),
             )
             .children(menu)
             .into_any_element()

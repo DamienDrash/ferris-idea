@@ -472,8 +472,11 @@ impl Repo {
     }
 
     /// The mode Git knows `path` with: the index's, else HEAD's.
-    pub(crate) fn known_mode(&self, path: &str) -> Result<Option<Mode>, GitError> {
-        let index = self.repo.index_or_empty().map_err(git)?;
+    pub(crate) fn known_mode(
+        &self,
+        index: &gix::index::File,
+        path: &str,
+    ) -> Result<Option<Mode>, GitError> {
         Ok(match index.entry_by_path(path.into()) {
             Some(entry) => Some(entry.mode),
             None => self.head_entry(path).and_then(|(_, kind)| match kind {

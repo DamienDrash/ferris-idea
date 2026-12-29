@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use super::Refusal;
 use super::body::{Body, Guard, answer_framing};
-use super::hub::{Inner, Record, Space};
+use super::hub::{ASKED, Inner, Record, Space};
 use super::pass::Admitted;
 use super::provider::{Kind, Provider, Secured, known};
 use super::units::{Reader, estimate};
@@ -147,17 +147,29 @@ fn comes_back(name: &str) -> bool {
         || name.starts_with("x-ratelimit-")
 }
 
-/// Serves the one request of `client`, which came from `workspace`.
+/// Serves the one request of `client`, which came from `workspace`. The record is written before the agent
+/// gets a refusal or the end of a whole answer (behaviour 68h), so nothing ends for it that is not in the log.
 pub(super) fn serve<C: Client>(inner: &Inner, mut client: C, workspace: &str) {
     let mut record = Record {
         workspace: workspace.to_owned(),
         ..Record::default()
     };
-    if let Err(End::Refused(why)) = one(inner, &mut client, &mut record) {
-        (record.status, record.code) = (why.status, why.code().to_owned());
-        say(&mut client, &why);
+    match one(inner, &mut client, &mut record) {
+        // Still watched, since this write can wait as well.
+        Ok(_watch) => {
+            if (inner.record)(&record) {
+                let _ = client.write_all(b"0\r\n\r\n").and_then(|()| client.flush());
+            }
+        }
+        Err(End::Refused(why)) => {
+            (record.status, record.code) = (why.status, why.code().to_owned());
+            (inner.record)(&record);
+            say(&mut client, &why);
+        }
+        Err(End::Broken) => {
+            (inner.record)(&record);
+        }
     }
-    (inner.record)(&record);
     client.end(Shutdown::Both);
 }
 
@@ -188,7 +200,8 @@ fn say<C: Client>(client: &mut C, why: &Refusal) {
     while Instant::now() < until && client.read(&mut buf).is_ok_and(|n| n > 0) {}
 }
 
-fn one<C: Client>(inner: &Inner, client: &mut C, record: &mut Record) -> Result<(), End> {
+/// After a whole answer only its last chunk is missing at the agent; what watches the request comes back.
+fn one<C: Client>(inner: &Inner, client: &mut C, record: &mut Record) -> Result<Watch, End> {
     let bad = |_| relay(400, "this is no request the relay can read");
     let (raw, rest) =
         read_head(&mut Asking(client), Vec::new(), MAX_HEAD, HEAD_TIMEOUT).map_err(bad)?;
@@ -249,7 +262,7 @@ fn one<C: Client>(inner: &Inner, client: &mut C, record: &mut Record) -> Result<
     if let Some(charge) = charge {
         inner.settle(charge, record.units);
     }
-    done
+    done.map(|()| watch)
 }
 
 /// Reads the whole body, within its limit and the server's space for all of them.
@@ -322,7 +335,8 @@ impl Sending<'_> {
         all
     }
 
-    /// Sends the request and passes the answer on; `record.units` is what it cost.
+    /// Records the request, sends it and passes the answer on, without its last chunk; `record.units` is what
+    /// it cost.
     fn exchange<C: Client>(
         &self,
         inner: &Inner,
@@ -338,6 +352,14 @@ impl Sending<'_> {
         }
         // From the first byte on nobody knows what the provider makes of it.
         record.units = self.estimate;
+        let asked = Record {
+            code: ASKED.to_owned(),
+            ..record.clone()
+        };
+        if !(inner.record)(&asked) {
+            record.units = 0;
+            return Err(relay(503, "the request cannot be recorded, so it is not sent").into());
+        }
         let sent = up.write_all(&self.request()).and_then(|()| {
             up.write_all(self.body)?;
             up.flush()
@@ -437,9 +459,7 @@ impl Sending<'_> {
             let piece = guard.pass(&buf[..n]).map_err(|_| End::Broken)?;
             send(&piece)?;
         }
-        send(&guard.rest())?;
-        let sent = client.write_all(b"0\r\n\r\n").and_then(|()| client.flush());
-        sent.map_err(|_| End::Broken)
+        send(&guard.rest())
     }
 }
 

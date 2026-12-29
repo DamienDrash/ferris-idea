@@ -1,12 +1,29 @@
 ---
 title: What's new
-seoTitle: What's new in Ferris IDEA 1.17
-description: The changes of Ferris IDEA 1.17 and the versions before it in plain words, with a link to the guide or the release notes for each of them.
+seoTitle: What's new in Ferris IDEA 1.18
+description: The changes of Ferris IDEA 1.18 and the versions before it in plain words, with a link to the guide or the release notes for each of them.
 ---
 
 The changes that matter most, in plain words. Every single change is in the
 [Changelog](/changelog/). What came after version 1.5 has automated tests but was not compared side
 by side with IntelliJ IDEA, so treat it as Experimental.
+
+## 1.18 (29 December 2026)
+
+**Update if you use an earlier version:** in rare cases a commit or a branch switch could lose changes, in every
+version from 0.2.0 to 1.17.0. If you work on projects on another computer, update Ferris IDEA there too.
+
+- **Git keeps your changes.** A file changed again within a second of staging is no longer missed, and what
+  another program stages during a commit or branch switch stays staged. [Branches](/guides/vcs/branches/)
+- **Generate code in Rust.** **Code › Generate…** writes `new`, getters or setters for the fields you choose.
+  Contributed by shihuili1218. [Rust](/guides/languages/rust/)
+- **Optimize Imports in Rust.** It sorts imports, and removes unused ones when a fresh `cargo check` proves them
+  unused. Contributed by shihuili1218. [Optimize imports](/guides/languages/rust/#optimize-imports)
+- **Menus and pointer.** Menus open right under their buttons, a second click closes them, and the mouse has
+  the text pointer over text. The places and the pointer were reported by pengpercy.
+- **Lists with check boxes** have Cancel and OK, so the mouse alone is enough.
+
+[All changes in 1.18](/changelog/1-18/)
 
 ## 1.17 (28 December 2026)
 

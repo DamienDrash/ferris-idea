@@ -21,6 +21,8 @@
 # place; a change of Cargo.lock tests the crates that reach a changed package. Documents only
 # (docs/, changelog.d/, roadmap.d/, Markdown in the root): scripts/check-docs.sh alone; files no
 # crate reads (scripts/, .github/, …): format and lints.
+# Tests that read the sources of crates they do not depend on (crates/uidriver/tests/
+# source_reading_tests.txt) run by name when a file they read changed, also with --changed-only.
 # The selection is scripts/ci-select.py, which the server CI uses too. When the tests include the
 # MCP crate, the run prints the room left in the tool-list budget (SPEC-0006 v62). Every run ends
 # with scripts/spec-number.sh check: new specifications and ADRs take free numbers.
@@ -78,12 +80,24 @@ else
 fi
 set -- "$@" --no-fail-fast
 
+# The listed tests that read a changed file of a crate they do not depend on (CRATE/TARGET/TEST):
+# one command for each kind of test program, with these tests alone.
+source_tests=$(sed -n 's/^source_tests=//p' "$tmp/plan" | tr ' ' '\n')
+source_targets=$(printf '%s\n' "$source_tests" | cut -d/ -f2 | sort -u)
+source_command() {
+  case "$1" in lib) printf 'cargo test --lib' ;; bin) printf 'cargo test --bins' ;; *) printf 'cargo test --test %s' "$1" ;; esac
+  printf '%s\n' "$source_tests" | awk -F/ -v t="$1" '
+    $2 == t { if (!seen[$1]++) crates = crates " -p " $1; tests = tests " " $3 }
+    END { print crates " --no-fail-fast -- --exact" tests }'
+}
+
 if [ "$list" = 1 ]; then
   echo "commands:"
   if [ "$mode" != docs ]; then
     echo "  cargo fmt --all --check"
     echo "  cargo clippy --workspace --all-targets -- -D warnings"
     [ "$mode" = lint ] || echo "  $*"
+    for t in $source_targets; do echo "  $(source_command "$t")"; done
   fi
   echo "  scripts/check-docs.sh"
   echo "  scripts/spec-number.sh --base $base check"
@@ -128,6 +142,10 @@ if [ "$mode" != docs ]; then
 "
     fi
   fi
+  # shellcheck disable=SC2046 # crate and test names hold no blanks
+  for t in $source_targets; do
+    step "tests that read other crates' files ($t)" $(source_command "$t")
+  done
 fi
 step "scripts/check-docs.sh" scripts/check-docs.sh
 # A new specification or ADR takes a number no other file on the base uses and RESERVED.md does not

@@ -1305,6 +1305,29 @@ impl Opened {
         }
     }
 
+    /// What the compiler says about the opened file, from a check proven to be about its text: the
+    /// text is on disk when the check begins and still when it has ended (`SPEC-0075` v9
+    /// behaviour 9).
+    pub(crate) async fn checked_as_saved(
+        &mut self,
+        file: &Path,
+        wait: Duration,
+    ) -> Result<Vec<Value>, crate::saved_check::Unproven> {
+        use crate::saved_check::{Source, Unproven};
+        let (file, text) = (file.to_path_buf(), self.text.clone());
+        let unchanged = move || std::fs::read_to_string(&file).is_ok_and(|now| now == text);
+        match &mut self.client {
+            Client::Own(c) => Source::own(c).check(&self.uri, unchanged, wait).await,
+            Client::Pooled(s) => {
+                let (s, uri) = (Arc::clone(s), self.uri.clone());
+                let pool = crate::pool::pool().expect("a pooled server implies the pool");
+                pool.run(async move { Source::Pooled(s).check(&uri, unchanged, wait).await })
+                    .await
+                    .unwrap_or(Err(Unproven::Failed))
+            }
+        }
+    }
+
     /// `file` with `text` as opened over `client`, a connection to a scripted server.
     #[cfg(test)]
     pub(crate) fn over(client: LspClient, file: &Path, text: &str) -> Self {

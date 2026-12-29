@@ -37,7 +37,7 @@ pub struct Record {
     pub kind: &'static str,
     /// The status the agent got, or 0 when the connection ended before.
     pub status: u16,
-    /// The code of the relay's own refusal.
+    /// The code of the relay's own refusal, or [`ASKED`].
     pub code: String,
     /// Bytes of the request's body.
     pub sent: u64,
@@ -47,8 +47,12 @@ pub struct Record {
     pub units: u64,
 }
 
-/// Takes the records.
-pub type Recorder = Arc<dyn Fn(&Record) + Send + Sync>;
+/// The code of the record of a request that is about to leave; the one of its outcome follows
+/// (behaviour 68h).
+pub const ASKED: &str = "asked";
+
+/// Takes the records; `false` when one could not be written.
+pub type Recorder = Arc<dyn Fn(&Record) -> bool + Send + Sync>;
 
 type Key = Arc<Zeroizing<String>>;
 
@@ -151,8 +155,10 @@ impl Inner {
 
     /// After an error the file holds the estimate, and the next request finds the disk as it is.
     pub fn settle(&self, charge: Charge, units: u64) {
-        if let Some((_, book)) = &self.paid {
-            let _ = lock(book).settle(charge, units);
+        if let Some((_, book)) = &self.paid
+            && let Err(e) = lock(book).settle(charge, units)
+        {
+            eprintln!("ferris-idea serve: {units} units of an AI request not written: {e}");
         }
     }
 

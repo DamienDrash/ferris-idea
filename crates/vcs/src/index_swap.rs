@@ -1,5 +1,14 @@
-//! Changing entries of the Git index with compare and swap (`SPEC-0389` behaviours 15 and 21).
+//! Reading and writing the Git index; every reader and writer of this crate goes through here.
 //!
+//! `gix` keeps a copy of the index per open repository and reads it again only when the file's
+//! time is later. Two writes within one tick of the clock (up to 4 ms on Linux) leave that copy
+//! old, so nothing here uses it: [`Repo::index_now`] reads the file (`SPEC-0035` behaviour 8).
+//!
+//! A commit and a switch change the index under `index.lock` from before their first write
+//! ([`Repo::hold_index`], `SPEC-0034` behaviour 10). While it is held no hook and no `git` program
+//! may run on this index: it would wait for the lock or refuse.
+//!
+//! Single entries change with compare and swap (`SPEC-0389` behaviours 15 and 21):
 //! `git update-index` writes a copy, so Git itself keeps the index's extensions and its guard
 //! against files changed within the clock's resolution. The copy replaces the index only under
 //! `index.lock` and only while the index still has the bytes it was made from.
@@ -20,12 +29,37 @@ pub(crate) type Entry = (u32, gix::ObjectId);
 /// How long a lock held by another Git process is waited for.
 const LOCK_WAIT: Duration = Duration::from_secs(1);
 
+/// The index as it is under `index.lock`, which goes with the value.
+pub(crate) struct HeldIndex {
+    /// The entries to change; [`Repo::write_index`] writes them.
+    pub(crate) file: gix::index::File,
+    path: PathBuf,
+    lock: Scratch,
+    /// The second in which the index was written; a file changed since then may look unchanged.
+    written: i64,
+}
+
 /// A file that goes when the value does.
 pub(crate) struct Scratch(pub(crate) PathBuf);
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        // Empty once the file was moved away.
+        if !self.0.as_os_str().is_empty() {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+}
+
+impl Scratch {
+    /// Moves a lock file onto `file`, the file it guards, and gives the lock up: a lock of this
+    /// name belongs to another process from then on and is not removed.
+    pub(crate) fn replace(mut self, file: &Path) -> Result<(), GitError> {
+        std::fs::rename(&self.0, file).map_err(git)?;
+        #[cfg(test)]
+        tests::somebody_locks(&self.0);
+        self.0.clear();
+        Ok(())
     }
 }
 
@@ -79,6 +113,91 @@ impl Repo {
             return Ok(None);
         }
         self.repo.open_index().map(Some).map_err(git)
+    }
+
+    /// The index as it is on disk now, without entries before the first `git add`.
+    pub(crate) fn index_now(&self) -> Result<gix::worktree::Index, GitError> {
+        let index = self.fresh_index()?.unwrap_or_else(|| self.no_index());
+        Ok(gix::worktree::Index::new(index.into()))
+    }
+
+    fn no_index(&self) -> gix::index::File {
+        let state = gix::index::State::new(self.repo.object_hash());
+        gix::index::File::from_state(state, self.repo.index_path())
+    }
+
+    /// Takes `index.lock` and reads the index, to change it without losing what another program
+    /// writes. Refused while another Git process keeps the lock.
+    pub(crate) fn hold_index(&self) -> Result<HeldIndex, GitError> {
+        let path = std::path::absolute(self.git_dir().join("index")).map_err(git)?;
+        let lock = lock_index(&path)?;
+        let read = self.fresh_index()?;
+        Ok(HeldIndex {
+            written: read.as_ref().map_or(0, |i| i.timestamp().unix_seconds()),
+            file: read.unwrap_or_else(|| self.no_index()),
+            path,
+            lock,
+        })
+    }
+
+    /// Replaces the index by the changed entries and frees the lock.
+    pub(crate) fn write_index(&self, mut held: HeldIndex) -> Result<(), GitError> {
+        held.file.sort_entries();
+        // The cached trees no longer match; Git rebuilds them on demand.
+        held.file.remove_tree();
+        self.distrust_young_entries(&mut held);
+        let out = std::fs::File::options().write(true).open(&held.lock.0);
+        let mut out = std::io::BufWriter::new(out.map_err(git)?);
+        held.file
+            .write_to(&mut out, Default::default())
+            .map_err(git)?;
+        // Closed before it is moved, which Windows needs.
+        drop(out.into_inner().map_err(git)?);
+        held.lock.replace(&held.path)
+    }
+
+    /// Git compares times in whole seconds, so a file changed to other text of the same length
+    /// within the second of its entry looks unchanged. While the index is no younger than the file
+    /// every reader compares the text; the new index is younger, so an entry that does not match
+    /// gets the length 0, as Git does it, and shows as changed from then on.
+    fn distrust_young_entries(&self, held: &mut HeldIndex) {
+        use gix::index::entry::{Mode, Stage};
+        let Some(root) = self.workdir() else { return };
+        for (entry, path) in held.file.entries_mut_with_paths() {
+            if i64::from(entry.stat.mtime.secs) < held.written
+                || entry.stage() != Stage::Unconflicted
+                || !matches!(
+                    entry.mode,
+                    Mode::FILE | Mode::FILE_EXECUTABLE | Mode::SYMLINK
+                )
+            {
+                continue;
+            }
+            let path = path.to_string();
+            let now = gix::index::fs::Metadata::from_path_no_follow(&root.join(&path))
+                .ok()
+                .and_then(|m| gix::index::entry::Stat::from_fs(&m).ok());
+            let looks_unchanged = now.is_some_and(|now| {
+                now.mtime.secs == entry.stat.mtime.secs && now.size == entry.stat.size
+            });
+            if looks_unchanged && !self.has_object(&path, entry.mode, entry.id) {
+                entry.stat.size = 0;
+            }
+        }
+    }
+
+    /// Whether the working file `path` is what `id` stores; not when it cannot be told.
+    fn has_object(&self, path: &str, mode: gix::index::entry::Mode, id: gix::ObjectId) -> bool {
+        let is = |bytes: &[u8]| {
+            gix::objs::compute_hash(id.kind(), gix::object::Kind::Blob, bytes)
+                .is_ok_and(|now| now == id)
+        };
+        let Ok(Some((_, bytes))) = self.work_file(path) else {
+            return false;
+        };
+        is(&bytes)
+            || mode != gix::index::entry::Mode::SYMLINK
+                && self.as_stored(path, &bytes).is_ok_and(|b| is(&b))
     }
 
     /// The entry of `path` in `index`; refused while the path has a merge conflict.
@@ -153,7 +272,7 @@ impl Repo {
                 // Once more where no Git process can come between the answer and the change.
                 check(self.fresh_index()?.as_ref())?;
                 std::fs::rename(&copy.0, &lock.0).map_err(git)?;
-                return std::fs::rename(&lock.0, &index).map_err(git);
+                return lock.replace(&index);
             }
             drop(lock);
             if started.elapsed() > LOCK_WAIT * 5 {
@@ -191,5 +310,84 @@ fn lock_index(index: &Path) -> Result<Scratch, GitError> {
             }
             Err(e) => return Err(git(e)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+
+    use super::Scratch;
+    use crate::Repo;
+
+    thread_local! {
+        static WAITS: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// Stands for another Git process that waits for the lock and takes it once it is free.
+    pub(super) fn somebody_locks(lock: &Path) {
+        if WAITS.replace(false) {
+            std::fs::File::create_new(lock).unwrap();
+        }
+    }
+
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new(name: &str) -> Self {
+            let name = format!("ferris-idea-lock-{name}-{}", std::process::id());
+            let dir = std::env::temp_dir().join(name);
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn repo(dir: &Path) -> Repo {
+        let made = Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(dir)
+            .status();
+        assert!(made.unwrap().success());
+        Repo::discover(dir).unwrap()
+    }
+
+    // SPEC-0035 AK-9: the lock another process took right after ours was given up stays.
+    #[test]
+    fn a_lock_taken_after_the_index_was_written_stays() {
+        let dir = Folder::new("index");
+        let repo = repo(&dir.0);
+        let lock = repo.git_dir().join("index.lock");
+        let entry = (0o100_644, repo.repo.write_blob(b"text").unwrap().detach());
+        let swap = || repo.swap_index(&|_| Ok(()), &[("a.txt".into(), Some(entry))]);
+        let write = || repo.write_index(repo.hold_index()?);
+        for change in [&swap as &dyn Fn() -> Result<(), crate::GitError>, &write] {
+            WAITS.set(true);
+            change().unwrap();
+            assert!(lock.exists(), "their lock stays");
+            std::fs::remove_file(&lock).unwrap();
+            change().unwrap();
+            assert!(!lock.exists(), "our own lock goes");
+        }
+        assert_eq!(repo.index_now().unwrap().entries().len(), 1);
+    }
+
+    // SPEC-0035 AK-9: a lock that could not become the file goes.
+    #[test]
+    fn a_lock_goes_when_the_file_cannot_be_replaced() {
+        let dir = Folder::new("failed");
+        let lock = Scratch(dir.0.join("file.lock"));
+        std::fs::write(&lock.0, "").unwrap();
+        std::fs::create_dir_all(dir.0.join("file/inside")).unwrap();
+        assert!(lock.replace(&dir.0.join("file")).is_err());
+        assert!(!dir.0.join("file.lock").exists());
     }
 }

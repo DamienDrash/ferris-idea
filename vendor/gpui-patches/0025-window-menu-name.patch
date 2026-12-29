@@ -1,0 +1,52 @@
+Subject: Change 25: the Window menu of macOS may have a translated name
+
+SPEC-0369 behaviours 1 to 4. gpui gives AppKit the menu called "Window" as the one the system lists
+the open windows in. With a translated menu bar no menu has that name, and the list is gone. The
+application now names the menu (`gpui::set_window_menu_name`); without that it stays "Window".
+
+Modifies files of gpui 0.3.0 (Apache-2.0, Zed Industries); this header and the comments
+"Ferris IDEA change" in the code are the notice of section 4(b) of the licence.
+
+diff --git a/gpui/src/platform/app_menu.rs b/gpui/src/platform/app_menu.rs
+--- a/gpui/src/platform/app_menu.rs
++++ b/gpui/src/platform/app_menu.rs
+@@ -1,5 +1,26 @@
+ use crate::{Action, App, Platform, SharedString};
+ 
++// Ferris IDEA change 25: the name of the menu macOS lists the open windows in; `None` is "Window".
++static WINDOW_MENU: std::sync::RwLock<Option<SharedString>> = std::sync::RwLock::new(None);
++
++/// Ferris IDEA change 25: names the menu that macOS lists the open windows in, "Window" until then.
++/// Call it before [`App::set_menus`] when the menus are translated.
++pub fn set_window_menu_name(name: impl Into<SharedString>) {
++    *WINDOW_MENU
++        .write()
++        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(name.into());
++}
++
++/// Ferris IDEA change 25: whether the menu `name` is the one macOS lists the open windows in.
++pub fn is_window_menu(name: &str) -> bool {
++    WINDOW_MENU
++        .read()
++        .unwrap_or_else(|poisoned| poisoned.into_inner())
++        .as_ref()
++        .map_or("Window", |set| set.as_ref())
++        == name
++}
++
+ /// A menu of the application, either a main menu or a submenu
+ pub struct Menu {
+     /// The name of the menu
+diff --git a/gpui_platform_macos/src/platform.rs b/gpui_platform_macos/src/platform.rs
+--- a/gpui_platform_macos/src/platform.rs
++++ b/gpui_platform_macos/src/platform.rs
+@@ -296,7 +296,8 @@ impl MacPlatform {
+                 menu_item.setSubmenu(Some(&menu));
+                 application_menu.addItem(&menu_item);
+ 
+-                if menu_config.name == "Window" {
++                // Ferris IDEA change 25.
++                if gpui::is_window_menu(&menu_config.name) {
+                     let app: *mut AnyObject = msg_send![APP_CLASS, sharedApplication];
+                     let _: () = msg_send![app, setWindowsMenu: &*menu];
+                 }

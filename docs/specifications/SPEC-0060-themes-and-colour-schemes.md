@@ -1,6 +1,7 @@
 # SPEC-0060: Themes and editor colour schemes
 
-- **Version:** 16.1 · **Date:** 2026-12-22 (v16.1: an own palette theme takes a value of its own
+- **Version:** 17 · **Date:** 2026-12-29 (v17: borders of fields, tick boxes and radio buttons in
+  Ferris IDEA's own two themes, behaviour 22, AK-25, roadmap M25.5); 2026-12-22 (v16.1: an own palette theme takes a value of its own
   where its palette has none or one below the limit, behaviour 21); 2026-12-21 (v16: a catalogue of clearly different themes — the classics
   `Darcula` and `High Contrast` from the open sources, eleven own themes from public MIT palettes —
   with their names, kind and order in the popup, text contrast for every theme, a saved unknown name
@@ -431,10 +432,19 @@ sixteen).
 | Keywords, strings, numbers, comments | 4.64, 6.13, 5.49, 4.69 | 4.82, 5.03, 4.89, 4.86 |
 | Functions, types, annotations, escapes | 6.24, 5.99, 5.30, 8.00 | 4.90, 5.32, 5.63, 5.41 |
 | Error text on islands | 4.92 | 5.26 |
+| Border of fields, tick boxes and radio buttons, the least of islands, dialogs, popups, window and editor (3 : 1) | 3.69 | 3.20 |
 
 Below AA, by design and not text content: line numbers `#7B88A1` (3.50 dark, 3.10 light; the
 reference's are about 2.2), icons on the selected tool window button (Frost 3, about 3 : 1),
 error text on the dark window background (3.97, used on islands only).
+
+22. **Borders of controls that are seen (v17, roadmap M25.5, WCAG 2.2 1.4.11):** in `Ferris IDEA Dark`
+    and `Ferris IDEA Light` the border of a text field, a tick box and a radio button drawn as a box
+    has at least 3 : 1 against islands, dialogs, popups, the window and the editor's background; until
+    v16.1 a field had the colour of the separator lines, below 2 : 1. The two theme files name the colour
+    as `FerrisIDEA.controlBorderColor`. A theme without that key keeps its look: fields with the
+    separator colour, boxes as before. Buttons, tabs, panels and lines between areas do not change; a
+    field with the focus keeps the focus colour. [GEN, STD]
 
 ## Acceptance criteria
 - **AK-1** `Dark` resolves through `Darcula` and `Default`: caret row, line numbers, text background,
@@ -556,6 +566,10 @@ error text on the dark window background (3.97, used on islands only).
   the window's MCP, which switches the window the way its theme popup does (behaviour 18), are
   photographed by the window itself; in a 16 × 10 grid over the whole window, the colour covering
   most of each cell has changed in every cell.
+
+- **AK-25 (v17, behaviour 22)** `palette::tests::contrast_table` measures the borders of fields and
+  boxes in the two own themes on the five grounds at 3 : 1 or more;
+  `palette::tests::only_the_own_themes_have_control_borders`: no other bundled theme changes.
 
 ## Out of scope
 Brand typography (Inter) in the application, a brand splash or about screen, a window icon on

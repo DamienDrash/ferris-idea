@@ -260,6 +260,7 @@ pub struct SandboxCommand {
     stdin: Option<Stdio>,
     stdout: Option<Stdio>,
     stderr: Option<Stdio>,
+    own_group: bool,
 }
 
 impl SandboxCommand {
@@ -275,6 +276,7 @@ impl SandboxCommand {
             stdin: None,
             stdout: None,
             stderr: None,
+            own_group: false,
         }
     }
 
@@ -305,6 +307,14 @@ impl SandboxCommand {
     /// The Linux launcher (default: `ferris-idea-sandbox-launch` beside the running executable).
     pub fn launcher(mut self, path: impl Into<PathBuf>) -> Self {
         self.launcher = Some(path.into());
+        self
+    }
+
+    /// Starts the program as the leader of a process group of its own, so that whoever ends it can
+    /// tell what it started from the rest (`SPEC-0393` behaviour 11). A Ctrl+C in this program's
+    /// terminal then no longer reaches it. Unix only; elsewhere nothing starts in a sandbox yet.
+    pub fn own_group(mut self, own: bool) -> Self {
+        self.own_group = own;
         self
     }
 
@@ -427,6 +437,10 @@ impl SandboxCommand {
             if let Some(s) = s {
                 set(&mut cmd, s);
             }
+        }
+        #[cfg(unix)]
+        if self.own_group {
+            std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
         }
         let child = cmd.spawn().map_err(SandboxError::Io)?;
         Ok(SandboxedChild {

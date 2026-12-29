@@ -859,7 +859,7 @@ impl Render for GotoView {
                     .items_center()
                     .rounded(px(6.))
                     .border_1()
-                    .border_color(c(p.separator))
+                    .border_color(c(p.field_border()))
                     .child(
                         div()
                             .flex_1()

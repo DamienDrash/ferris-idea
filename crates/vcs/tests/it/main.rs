@@ -13,6 +13,7 @@ mod journaled;
 mod log_actions;
 mod log_order;
 mod merge3;
+mod named_work_tree;
 mod ops;
 mod own_ssh_hosts;
 mod remote;

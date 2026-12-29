@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use ferris_idea_mcp::device_window::{DeviceWindow, contract_of};
+use ferris_idea_mcp::device_window::{DeviceWindow, contract_of, release_agent_host};
 use ferris_idea_mcp::window::{PendingWork, PermissionAnswer, PermissionRequest, QuitMode, Window};
 use serde_json::json;
 
@@ -405,4 +405,38 @@ fn v12_every_device_stops_an_agent_and_a_revoked_one_loses_its_agents() {
     host.prompt(&id, "hello from the window").unwrap();
     w.call_as(&root, TABLET, "agent_host_stop", json!({"id": id}))
         .unwrap();
+}
+
+/// SPEC-0393 AK-2, SPEC-0324 behaviour 9b: an agent a device started outlives its call and goes on
+/// while the project's window is open; when that closes it ends like the others there. Another
+/// project's agent goes on.
+#[test]
+fn a_devices_agent_outlives_its_call_and_ends_with_the_window() {
+    let Some((_base, root, w)) = setup_agents("close") else {
+        return;
+    };
+    let (_other_base, other_root, other_w) = setup_agents("close-other").unwrap();
+    let id = start_as(&w, &root, PHONE);
+    let other = start_as(&other_w, &other_root, PHONE);
+    let runs = |root: &Path, id: &str| {
+        let host = ferris_idea_core::agent_host::shared(root);
+        host.snapshot(id).is_ok_and(|a| !a.exited)
+    };
+    assert!(runs(&root, &id), "it outlives the call");
+
+    // The window holds the host as well: the device's hold goes first, the agent with the last.
+    let window = ferris_idea_core::agent_host::shared(&root);
+    release_agent_host(&root);
+    assert!(runs(&root, &id), "the window is still there");
+    let host = Arc::downgrade(&window);
+    drop(window);
+    assert_eq!(host.strong_count(), 0, "nothing holds the host");
+    assert!(!runs(&root, &id));
+    assert!(runs(&other_root, &other), "another project's goes on");
+
+    // The project opened again takes devices as before.
+    let id = start_as(&w, &root, PHONE);
+    assert!(runs(&root, &id));
+    release_agent_host(&root);
+    release_agent_host(&other_root);
 }

@@ -1,4 +1,4 @@
-<!-- translation-of: README.md blob: 6ef5dd52c4d28540015e9c1320333294e25f2635 review: needed -->
+<!-- translation-of: README.md blob: e6888176e07566531513d4c47bc49b1d90958872 review: needed -->
 <!-- 本文件是 README.md 的简体中文译文。两者不一致时以英文版为准。上一行记录了翻译所依据的英文版本（git blob）。 -->
 <p align="center">
   <picture>
@@ -88,7 +88,7 @@ Ferris IDEA 是一款桌面 IDE：编辑器、代码智能、重构、调试器�
 
 ## 安装
 
-搭载 Apple Silicon 的 macOS，已签名并经过公证：
+搭载 Apple Silicon 或 Intel 处理器的 macOS，已签名并经过公证。面向 Intel Mac 的下载为实验性（Experimental）：一位贡献者在运行 macOS 15.8.5 的 MacBook Pro（15,1）上测试过它的测试版本；我们没有在自己的硬件上测试过。
 
 ```sh
 brew install --cask damiendrash/tap/ferris-idea
@@ -108,14 +108,16 @@ brew install --cask damiendrash/tap/ferris-idea
 
 <a id="whats-new"></a><a id="whats-new-in-15"></a>
 
-## 1.18 的新内容
+## 1.19 的新内容
 
-发布于 2026-12-29。**如果你使用更早的版本，请更新：** 它修复了一个少见的故障：提交或切换分支时可能丢失更改。
+发布于 2026-12-29。
 
-- 暂存后一秒内所做的更改不再被遗漏；其他程序在提交或切换分支期间暂存的内容会保留在索引中。
-- 在 Rust 中，Generate… 可生成 `new`、getter 和 setter；Optimize Imports 会排序导入，并在最新的 `cargo check` 证明导入未使用时将其删除。
-- 菜单在其按钮正下方打开，再次点击即可关闭。
-- 鼠标在文本上显示文本指针，分支弹窗可显示长名称。
+- 现在提供面向 Intel Mac 的下载。它为实验性（Experimental）：一位贡献者在运行 macOS 15.8.5 的 MacBook Pro（15,1）上测试过它的测试版本；我们没有在自己的硬件上测试过。
+- 停止代理时，它启动的程序也会一并结束；退出时，Ferris IDEA 托管的所有代理都会结束。
+- 在安全模式下，Run、Debug 和 Commit 在按下之前就说明它们已被阻止。
+- 空的 Run 窗口和没有结果的搜索都提供进入下一步的按钮。
+- MCP 服务器提供六个用于多步骤工作的简短指南；指南不授予任何权限。
+- 空输入框中的光标位于提示文字之前。
 
 通俗说明见[新功能](https://damiendrash.github.io/ferris-idea/whats-new/)（英文）。全部改动见 [CHANGELOG.md](CHANGELOG.md)（英文）。
 
@@ -203,7 +205,7 @@ delete files of the workspace); nobody was asked. Only the user can grant it: �
 > 智能体读取的内容（包括数据库中的行）会发送给其模型的提供商。
 > [所有已知限制](https://damiendrash.github.io/ferris-idea/explanation/security-and-privacy/#known-limits)（英文）
 
-Ferris IDEA 提供 507 个 MCP 工具。于 2026-12-29 用 v1.18.0 统计。数量不说明深度：
+Ferris IDEA 提供 508 个 MCP 工具。于 2026-12-29 用 v1.19.0 统计。数量不说明深度：
 [全部工具及其权限](https://damiendrash.github.io/ferris-idea/reference/mcp-tools/)（英文）。
 
 <a id="use-it-or-not-yet"></a>

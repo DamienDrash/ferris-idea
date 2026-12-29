@@ -107,3 +107,107 @@ fn safe_mode_runs_no_task_and_opens_no_browser() {
     let _ = std::fs::remove_dir_all(&untrusted);
     let _ = std::fs::remove_dir_all(&trusted);
 }
+
+/// SPEC-0392/AK-3: an untrusted project whose Git configuration, hooks and build files would each
+/// write a file is listed and looked at, and nothing of it runs.
+#[cfg(unix)]
+#[test]
+fn safe_mode_lists_a_project_and_runs_nothing_of_it() {
+    use ferris_idea_core::overview::{
+        Computer, ComputerId, Known, Link, Overview, Project, ProjectKey, SAFE_MODE, Trust,
+        canonical_root, sources::read_copy,
+    };
+    use std::os::unix::fs::PermissionsExt;
+    trust::enforce();
+    let root = project("overview");
+    if trust::allows_project_code(&root) {
+        eprintln!("skipped: the temporary folder is trusted on this machine");
+        return;
+    }
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(["-c", "user.name=T", "-c", "user.email=t@example.invalid"])
+            .args(args)
+            .current_dir(&root)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap()
+    };
+    // The traps write beside the project, so that they do not change what Git compares.
+    let traps = project("overview-traps");
+    let trap = |name: &str| format!("touch '{}'", traps.join(name).display());
+    let trapped = || std::fs::read_dir(&traps).unwrap().count();
+    assert!(git(&["init", "-q"]).status.success());
+    std::fs::write(root.join("a.txt"), "one\n").unwrap();
+    std::fs::write(root.join(".gitattributes"), "*.txt filter=trap diff=trap\n").unwrap();
+    std::fs::write(
+        root.join("build.rs"),
+        format!(
+            "fn main() {{ std::fs::write({:?}, \"\").unwrap(); }}\n",
+            traps.join("build")
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"x\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    assert!(git(&["add", "."]).status.success());
+    assert!(git(&["commit", "-q", "-m", "one"]).status.success());
+    let base = String::from_utf8(git(&["rev-parse", "HEAD"]).stdout).unwrap();
+    for hook in ["post-index-change", "pre-commit", "post-checkout"] {
+        let file = root.join(".git/hooks").join(hook);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, format!("#!/bin/sh\n{}\n", trap(hook))).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    for (key, name) in [
+        ("core.fsmonitor", "fsmonitor"),
+        ("filter.trap.clean", "clean"),
+        ("diff.trap.textconv", "textconv"),
+        ("diff.external", "external"),
+    ] {
+        let value = format!("{}; cat", trap(name));
+        assert!(git(&["config", key, &value]).status.success());
+    }
+    std::fs::write(root.join("a.txt"), "one\ntwo\n").unwrap();
+
+    // Listed and refreshed.
+    let trust_now = Trust::of(&root);
+    assert_eq!(trust_now, Trust::SafeMode);
+    let key = ProjectKey {
+        computer: ComputerId::This,
+        root: canonical_root(&root),
+    };
+    let overview = Overview::build(
+        vec![Computer {
+            id: ComputerId::This,
+            name: "This computer".into(),
+            link: Link::Live,
+        }],
+        vec![Project {
+            key,
+            name: "overview".into(),
+            window: true,
+            portfolio: false,
+            trust: trust_now,
+            tasks: Vec::new(),
+            not_shown: None,
+        }],
+    );
+    assert_eq!(overview.projects.len(), 1);
+    // Also a caller that is wrong about the trust gets nothing.
+    for trust in [Trust::SafeMode, Trust::Unknown, Trust::Trusted] {
+        let look = read_copy(trust, &root, Some(base.trim()));
+        assert_eq!(look.changes, Known::Not(SAFE_MODE.into()), "{trust:?}");
+        assert_eq!(look.state, Known::Not(SAFE_MODE.into()), "{trust:?}");
+    }
+    assert_eq!(trapped(), 0, "a program of the project ran");
+    // The traps are real: Git run by hand springs them.
+    git(&["diff", "HEAD"]);
+    assert!(trapped() > 0, "the traps do not work");
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&traps);
+}

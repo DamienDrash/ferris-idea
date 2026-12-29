@@ -11,7 +11,8 @@
 
 use std::{
     io::{Error, ErrorKind},
-    path::Path,
+    path::{Path, PathBuf},
+    process::Command,
 };
 
 use ferris_idea_core::beneath::{Folder, Kind};
@@ -38,15 +39,53 @@ const MAX_CONFIG: u64 = 1 << 20;
 const MAX_FILE: u64 = 32 << 20;
 const DEEP: usize = 512;
 
+/// Variables that let Git work on another repository, files or index than those of its folder; one
+/// this process was started with says nothing about the repository of an action.
+const OF_ANOTHER: [&str; 5] = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_COMMON_DIR",
+    "GIT_INDEX_FILE",
+    "GIT_PREFIX",
+];
+
 /// A folder the `git` executable may start in: every function that starts it asks for one, so a
-/// new caller cannot start it for an untrusted project.
+/// new caller cannot start it for an untrusted project, nor for another repository than its own.
 #[derive(Clone, Copy)]
-pub(crate) struct GitDir<'a>(&'a Path);
+pub(crate) struct GitDir<'a> {
+    folder: &'a Path,
+    /// The Git folder, where `git` would not find it from `folder`.
+    named: Option<&'a Path>,
+}
 
 impl<'a> GitDir<'a> {
     /// The folder of a clone or a new project, which has no configuration of its own yet.
-    pub(crate) fn new_folder(path: &'a Path) -> Self {
-        Self(path)
+    pub(crate) fn new_folder(folder: &'a Path) -> Self {
+        Self {
+            folder,
+            named: None,
+        }
+    }
+
+    /// `git`, ready to start here and on this repository: the one way this crate starts it.
+    pub(crate) fn command(&self) -> Command {
+        let mut cmd = ferris_idea_core::program_path::command("git", self.folder);
+        for name in OF_ANOTHER {
+            cmd.env_remove(name);
+        }
+        if let Some((name, dir)) = self.name() {
+            cmd.env(name, ferris_idea_core::verbatim::for_program(&dir));
+        }
+        cmd
+    }
+
+    /// The variable that names the repository to `git` and to a hook, where it needs one. Git sets the
+    /// same one, and only this, for its own hooks when it finds `core.worktree`: the files are
+    /// where that setting says.
+    pub(crate) fn name(&self) -> Option<(&'static str, PathBuf)> {
+        let dir = self.named?;
+        let whole = std::path::absolute(dir).unwrap_or_else(|_| dir.to_owned());
+        Some(("GIT_DIR", whole))
     }
 }
 
@@ -54,7 +93,7 @@ impl std::ops::Deref for GitDir<'_> {
     type Target = Path;
 
     fn deref(&self) -> &Path {
-        self.0
+        self.folder
     }
 }
 
@@ -62,7 +101,10 @@ impl Repo {
     /// Where `git` may start for this repository; refused when it was opened for reading only.
     pub(crate) fn for_git(&self) -> Result<GitDir<'_>, GitError> {
         self.may_change()?;
-        self.dir().map(GitDir)
+        Ok(GitDir {
+            folder: self.dir()?,
+            named: crate::work_tree::to_name(&self.repo)?,
+        })
     }
 
     /// Refuses what changes the repository or starts `git` when it was opened for reading only.
@@ -124,7 +166,7 @@ impl Repo {
         let options = gix::open::Options::isolated().open_path_as_is(true);
         let repo = gix::open_opts(&dir, options).map_err(git)?;
         let work = repo.workdir().and_then(|w| w.canonicalize().ok());
-        if work.as_ref() != Some(&root) {
+        if work.as_ref() != Some(&root) || crate::work_tree::is_ignored(&repo) {
             return Err(outside("its working tree is another folder"));
         }
         let mut found = Self {

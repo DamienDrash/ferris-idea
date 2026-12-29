@@ -1,0 +1,39 @@
+# The questions whose words are always Ferris IDEA's own (SPEC-0369 behaviours 33 and 34): one line per
+# source file of the window that marks a control as the person's own decision (Effect::Trust, or reserved
+# as decision, trust, settings, keychain or secret), and what is decided there. A new such file gets a
+# line here, and its texts come from a protected message file, never through t!.
+# scripts/check-locales.py compares this list with the code.
+
+agents_claude_token.rs: storing the Claude token for a session
+agents_view.rs: answering an agent, starting it with rights, trusting its program
+agents_view/pickers.rs: confirming the folder an agent works in
+agents_view/sections.rs: buttons of the agents window that only the person presses
+ai_chat_view/dock.rs: allowing an agent's request once, signing in
+ai_chat_view/failure.rs: signing in after a failed start
+ai_chat_view/menu_keys.rs: choosing an agent's mode of approval
+ai_chat_view/sessions.rs: starting a session with its rights and token
+change_sets_view.rs: accepting, reverting and approving an agent's changes
+context_menu.rs: sending text of the project to a program
+everywhere_described.rs: results of Search Everywhere that open what only the person may do
+knowledge_view.rs: confirming and deleting what agents read
+memory_view.rs: confirming and deleting what agents remember
+plugin_network_dialog.rs: letting a plugin reach an address
+plugin_run_dialog.rs: running a command a plugin asks for
+screen_reader.rs: pressing such a control from a screen reader
+semantics.rs: every question the toolkit draws where the system has no alert
+services_view.rs: a container's or service's control that needs trust
+settings_view.rs: passwords, tokens, keychain and the rights of programs
+settings_view/ai_sessions_section.rs: answering agents by keyboard
+settings_view/chat_uses_section.rs: how the chat starts agents
+settings_view/claude_plan_section.rs: signing in to and out of Claude, how it is used
+settings_view/devcontainers_page.rs: what a dev container may do
+settings_view/general_pages.rs: taking back the changes of a page, also settings that only the person may switch on
+settings_view/options.rs: options that change what programs may do
+settings_view/status_line.rs: taking back or resetting a setting that only the person may switch on
+terminal_view.rs: a password typed into the terminal
+workbench_answer.rs: an answer in the status bar that leads to a decision
+workbench_devices.rs: rights of paired devices, removing one
+workbench_dialog_keys.rs: keys in dialogs that decide
+workbench_held_back.rs: trusting a project from a held back command
+workbench_pair_device.rs: comparing digits, pairing a device, letting a guest in
+workbench_room_share.rs: starting and stopping a share, roles and removal of guests

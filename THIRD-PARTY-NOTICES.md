@@ -7,7 +7,7 @@ Ferris IDEA's own licence ([`LICENSE.md`](LICENSE.md)) does not apply to it. Mat
 repository itself (keymaps, themes, icons, font, the built-in English dictionary) is named in
 [`NOTICE`](NOTICE) and [`LICENSES/`](docs/legal/THIRD_PARTY_LICENCES.md).
 
-The list has every package in `Cargo.lock`, for all platforms and features: 1178 packages.
+The list has every package in `Cargo.lock`, for all platforms and features: 1182 packages.
 A given binary contains only part of them; build tools, test helpers and packages of other
 platforms are listed too. The fuzzing workspace (`fuzz/`) is not shipped and not listed.
 
@@ -20,7 +20,7 @@ platforms are listed too. The fuzzing workspace (`fuzz/`) is not shipped and not
 | SQLite | `libsqlite3-sys` 0.41.0 | Public domain (blessing instead of a licence) | Bundled build of the SQLite amalgamation. | — |
 | FreeType | `freetype-sys` 0.20.1 | FTL OR GPL-2.0-only; used under the FreeType License (FTL) | Linux builds only. The FTL asks for this credit: portions of this software are copyright © The FreeType Project (www.freetype.org). All rights reserved. | T0206, T0205 |
 | BoringSSL and fiat-crypto code inside ring | `ring` 0.17.14 | Apache-2.0 AND ISC (and the notices in its files) | TLS and cryptography. | T0076, T0074, T0075, T0077 |
-| tree-sitter runtime with ICU Unicode headers | `tree-sitter` 0.26.13 | MIT; Unicode data files under the Unicode licence | The parser runtime. The grammars (`tree-sitter-*`) are generated C code in their packages, listed in the table of packages. | T0471, T0472 |
+| tree-sitter runtime with ICU Unicode headers | `tree-sitter` 0.27.3 | MIT; Unicode data files under the Unicode licence | The parser runtime. The grammars (`tree-sitter-*`) are generated C code in their packages, listed in the table of packages. | T0471, T0472 |
 | ODPI-C | `odpic-sys` 0.1.1 | UPL-1.0 OR Apache-2.0 | Oracle driver interface. The Oracle Instant Client it loads at run time is proprietary, installed by the user and never shipped. | T0316, T0317 |
 | libmongocrypt (bindings) | `mongocrypt-sys` 0.1.6+1.18.2 | Apache-2.0 | Bindings only; the package ships no licence file of its own. | — |
 
@@ -284,7 +284,7 @@ uses the package under a permissive option of that choice. "Texts" points to sec
 | [fallible-iterator](https://crates.io/crates/fallible-iterator/0.3.0) | 0.3.0 | MIT/Apache-2.0 | T0021, T0175 |
 | [fallible-streaming-iterator](https://crates.io/crates/fallible-streaming-iterator/0.1.9) | 0.1.9 | MIT/Apache-2.0 | T0021, T0176 |
 | [fast-float2](https://crates.io/crates/fast-float2/0.2.4) | 0.2.4 | MIT OR Apache-2.0 | T0177, T0006 |
-| [faster-hex](https://crates.io/crates/faster-hex/0.10.1) | 0.10.1 | MIT | T0178 |
+| [faster-hex](https://crates.io/crates/faster-hex/2.2.0) | 2.2.0 | MIT | T0178 |
 | [fastrand](https://crates.io/crates/fastrand/2.5.0) | 2.5.0 | Apache-2.0 OR MIT | T0002, T0006 |
 | [fax](https://crates.io/crates/fax/0.2.7) | 0.2.7 | MIT | T0179 |
 | [fdeflate](https://crates.io/crates/fdeflate/0.3.7) | 0.3.7 | MIT OR Apache-2.0 | T0153, T0180 |
@@ -343,59 +343,60 @@ uses the package under a permissive option of that choice. "Texts" points to sec
 | [ghash](https://crates.io/crates/ghash/0.6.0) | 0.6.0 | Apache-2.0 OR MIT | T0007, T0010 |
 | [gif](https://crates.io/crates/gif/0.14.2) | 0.14.2 | MIT OR Apache-2.0 | T0002, T0216 |
 | [gimli](https://crates.io/crates/gimli/0.34.0) | 0.34.0 | MIT OR Apache-2.0 | T0002, T0217 |
-| [gix](https://crates.io/crates/gix/0.90.0) | 0.90.0 | MIT OR Apache-2.0 | T0153, T0154 |
-| [gix-actor](https://crates.io/crates/gix-actor/0.44.1) | 0.44.1 | MIT OR Apache-2.0 | T0153, T0154 |
-| [gix-attributes](https://crates.io/crates/gix-attributes/0.37.1) | 0.37.1 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix](https://crates.io/crates/gix/0.91.0) | 0.91.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-actor](https://crates.io/crates/gix-actor/0.45.0) | 0.45.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-attributes](https://crates.io/crates/gix-attributes/0.38.0) | 0.38.0 | MIT OR Apache-2.0 | T0153, T0154 |
 | [gix-bitmap](https://crates.io/crates/gix-bitmap/0.6.2) | 0.6.2 | MIT OR Apache-2.0 | T0153, T0154 |
-| [gix-blame](https://crates.io/crates/gix-blame/0.20.0) | 0.20.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-blame](https://crates.io/crates/gix-blame/0.21.0) | 0.21.0 | MIT OR Apache-2.0 | T0153, T0154 |
 | [gix-chunk](https://crates.io/crates/gix-chunk/0.10.2) | 0.10.2 | MIT OR Apache-2.0 | T0153, T0154 |
 | [gix-command](https://crates.io/crates/gix-command/0.12.2) | 0.12.2 | MIT OR Apache-2.0 | T0153, T0154 |
-| [gix-commitgraph](https://crates.io/crates/gix-commitgraph/0.42.0) | 0.42.0 | MIT OR Apache-2.0 | T0153, T0154 |
-| [gix-config](https://crates.io/crates/gix-config/0.62.2) | 0.62.2 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-commitgraph](https://crates.io/crates/gix-commitgraph/0.43.0) | 0.43.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-config](https://crates.io/crates/gix-config/0.63.0) | 0.63.0 | MIT OR Apache-2.0 | T0153, T0154 |
 | [gix-config-value](https://crates.io/crates/gix-config-value/0.21.2) | 0.21.2 | MIT OR Apache-2.0 | T0153, T0154 |
-| [gix-date](https://crates.io/crates/gix-date/0.18.1) | 0.18.1 | MIT OR Apache-2.0 | T0153, T0154 |
-| [gix-diff](https://crates.io/crates/gix-diff/0.70.0) | 0.70.0 | MIT OR Apache-2.0 | T0153, T0154 |
-| [gix-dir](https://crates.io/crates/gix-dir/0.32.0) | 0.32.0 | MIT OR Apache-2.0 | T0153, T0154 |
-| [gix-discover](https://crates.io/crates/gix-discover/0.57.1) | 0.57.1 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-date](https://crates.io/crates/gix-date/0.19.0) | 0.19.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-diff](https://crates.io/crates/gix-diff/0.71.0) | 0.71.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-dir](https://crates.io/crates/gix-dir/0.33.0) | 0.33.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-discover](https://crates.io/crates/gix-discover/0.58.0) | 0.58.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-encoding](https://crates.io/crates/gix-encoding/0.1.0) | 0.1.0 | MIT OR Apache-2.0 | T0153, T0154 |
 | [gix-error](https://crates.io/crates/gix-error/0.5.3) | 0.5.3 | MIT OR Apache-2.0 | T0153, T0154 |
-| [gix-filter](https://crates.io/crates/gix-filter/0.36.1) | 0.36.1 | MIT OR Apache-2.0 | T0153, T0154 |
-| [gix-fs](https://crates.io/crates/gix-fs/0.24.1) | 0.24.1 | MIT OR Apache-2.0 | T0153, T0154 |
-| [gix-glob](https://crates.io/crates/gix-glob/0.29.1) | 0.29.1 | MIT OR Apache-2.0 | T0153, T0154 |
-| [gix-hash](https://crates.io/crates/gix-hash/0.28.1) | 0.28.1 | MIT OR Apache-2.0 | T0153, T0154 |
-| [gix-hashtable](https://crates.io/crates/gix-hashtable/0.18.1) | 0.18.1 | MIT OR Apache-2.0 | T0153, T0154 |
-| [gix-ignore](https://crates.io/crates/gix-ignore/0.24.1) | 0.24.1 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-filter](https://crates.io/crates/gix-filter/0.37.0) | 0.37.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-fs](https://crates.io/crates/gix-fs/1.0.0) | 1.0.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-glob](https://crates.io/crates/gix-glob/0.30.0) | 0.30.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-hash](https://crates.io/crates/gix-hash/0.29.0) | 0.29.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-hashtable](https://crates.io/crates/gix-hashtable/0.19.0) | 0.19.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-ignore](https://crates.io/crates/gix-ignore/0.25.0) | 0.25.0 | MIT OR Apache-2.0 | T0153, T0154 |
 | [gix-imara-diff](https://crates.io/crates/gix-imara-diff/0.3.4) | 0.3.4 | Apache-2.0 | T0002 |
-| [gix-index](https://crates.io/crates/gix-index/0.58.0) | 0.58.0 | MIT OR Apache-2.0 | T0153, T0154 |
-| [gix-lock](https://crates.io/crates/gix-lock/26.0.1) | 26.0.1 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-index](https://crates.io/crates/gix-index/0.59.0) | 0.59.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-lock](https://crates.io/crates/gix-lock/27.0.0) | 27.0.0 | MIT OR Apache-2.0 | T0153, T0154 |
 | [gix-macros](https://crates.io/crates/gix-macros/0.2.2) | 0.2.2 | MIT OR Apache-2.0 | T0153, T0154 |
-| [gix-merge](https://crates.io/crates/gix-merge/0.23.0) | 0.23.0 | MIT OR Apache-2.0 | T0153, T0154 |
-| [gix-note](https://crates.io/crates/gix-note/0.3.1) | 0.3.1 | MIT OR Apache-2.0 | T0153, T0154 |
-| [gix-object](https://crates.io/crates/gix-object/0.66.1) | 0.66.1 | MIT OR Apache-2.0 | T0153, T0154 |
-| [gix-odb](https://crates.io/crates/gix-odb/0.87.0) | 0.87.0 | MIT OR Apache-2.0 | T0153, T0154 |
-| [gix-pack](https://crates.io/crates/gix-pack/0.77.0) | 0.77.0 | MIT OR Apache-2.0 | T0153, T0154 |
-| [gix-packetline](https://crates.io/crates/gix-packetline/0.24.1) | 0.24.1 | MIT OR Apache-2.0 | T0153, T0154 |
-| [gix-parallel](https://crates.io/crates/gix-parallel/0.50.1) | 0.50.1 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-merge](https://crates.io/crates/gix-merge/0.24.0) | 0.24.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-note](https://crates.io/crates/gix-note/0.4.0) | 0.4.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-object](https://crates.io/crates/gix-object/0.67.0) | 0.67.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-odb](https://crates.io/crates/gix-odb/0.88.0) | 0.88.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-pack](https://crates.io/crates/gix-pack/0.78.0) | 0.78.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-packetline](https://crates.io/crates/gix-packetline/0.24.2) | 0.24.2 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-parallel](https://crates.io/crates/gix-parallel/0.50.2) | 0.50.2 | MIT OR Apache-2.0 | T0153, T0154 |
 | [gix-path](https://crates.io/crates/gix-path/0.14.2) | 0.14.2 | MIT OR Apache-2.0 | T0153, T0154 |
-| [gix-pathspec](https://crates.io/crates/gix-pathspec/0.22.1) | 0.22.1 | MIT OR Apache-2.0 | T0153, T0154 |
-| [gix-protocol](https://crates.io/crates/gix-protocol/0.68.0) | 0.68.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-pathspec](https://crates.io/crates/gix-pathspec/0.23.0) | 0.23.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-protocol](https://crates.io/crates/gix-protocol/0.69.0) | 0.69.0 | MIT OR Apache-2.0 | T0153, T0154 |
 | [gix-quote](https://crates.io/crates/gix-quote/0.10.2) | 0.10.2 | MIT OR Apache-2.0 | T0153, T0154 |
-| [gix-ref](https://crates.io/crates/gix-ref/0.69.1) | 0.69.1 | MIT OR Apache-2.0 | T0153, T0154 |
-| [gix-refspec](https://crates.io/crates/gix-refspec/0.47.1) | 0.47.1 | MIT OR Apache-2.0 | T0153, T0154 |
-| [gix-revision](https://crates.io/crates/gix-revision/0.52.0) | 0.52.0 | MIT OR Apache-2.0 | T0153, T0154 |
-| [gix-revwalk](https://crates.io/crates/gix-revwalk/0.38.0) | 0.38.0 | MIT OR Apache-2.0 | T0153, T0154 |
-| [gix-sec](https://crates.io/crates/gix-sec/0.16.1) | 0.16.1 | MIT OR Apache-2.0 | T0153, T0154 |
-| [gix-shallow](https://crates.io/crates/gix-shallow/0.15.1) | 0.15.1 | MIT OR Apache-2.0 | T0153, T0154 |
-| [gix-status](https://crates.io/crates/gix-status/0.37.0) | 0.37.0 | MIT OR Apache-2.0 | T0153, T0154 |
-| [gix-submodule](https://crates.io/crates/gix-submodule/0.36.1) | 0.36.1 | MIT OR Apache-2.0 | T0153, T0154 |
-| [gix-tempfile](https://crates.io/crates/gix-tempfile/26.0.1) | 26.0.1 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-ref](https://crates.io/crates/gix-ref/0.70.0) | 0.70.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-refspec](https://crates.io/crates/gix-refspec/0.48.0) | 0.48.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-revision](https://crates.io/crates/gix-revision/0.53.0) | 0.53.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-revwalk](https://crates.io/crates/gix-revwalk/0.39.0) | 0.39.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-sec](https://crates.io/crates/gix-sec/0.17.0) | 0.17.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-shallow](https://crates.io/crates/gix-shallow/0.16.0) | 0.16.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-status](https://crates.io/crates/gix-status/0.38.0) | 0.38.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-submodule](https://crates.io/crates/gix-submodule/0.37.0) | 0.37.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-tempfile](https://crates.io/crates/gix-tempfile/27.0.0) | 27.0.0 | MIT OR Apache-2.0 | T0153, T0154 |
 | [gix-trace](https://crates.io/crates/gix-trace/0.3.2) | 0.3.2 | MIT OR Apache-2.0 | T0153, T0154, T0218 |
-| [gix-transport](https://crates.io/crates/gix-transport/0.62.0) | 0.62.0 | MIT OR Apache-2.0 | T0153, T0154 |
-| [gix-traverse](https://crates.io/crates/gix-traverse/0.64.0) | 0.64.0 | MIT OR Apache-2.0 | T0153, T0154 |
-| [gix-url](https://crates.io/crates/gix-url/0.40.1) | 0.40.1 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-transport](https://crates.io/crates/gix-transport/0.63.0) | 0.63.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-traverse](https://crates.io/crates/gix-traverse/0.65.0) | 0.65.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-url](https://crates.io/crates/gix-url/0.41.0) | 0.41.0 | MIT OR Apache-2.0 | T0153, T0154 |
 | [gix-utils](https://crates.io/crates/gix-utils/0.5.3) | 0.5.3 | MIT OR Apache-2.0 | T0153, T0154 |
 | [gix-validate](https://crates.io/crates/gix-validate/0.13.2) | 0.13.2 | MIT OR Apache-2.0 | T0153, T0154 |
-| [gix-worktree](https://crates.io/crates/gix-worktree/0.59.0) | 0.59.0 | MIT OR Apache-2.0 | T0153, T0154 |
-| [gix-worktree-stream](https://crates.io/crates/gix-worktree-stream/0.39.0) | 0.39.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-worktree](https://crates.io/crates/gix-worktree/0.60.0) | 0.60.0 | MIT OR Apache-2.0 | T0153, T0154 |
+| [gix-worktree-stream](https://crates.io/crates/gix-worktree-stream/0.40.0) | 0.40.0 | MIT OR Apache-2.0 | T0153, T0154 |
 | [gix-zlib](https://crates.io/crates/gix-zlib/0.4.1) | 0.4.1 | MIT OR Apache-2.0 | T0153, T0154 |
 | [gl_generator](https://crates.io/crates/gl_generator/0.14.0) | 0.14.0 | Apache-2.0 | T0034 |
 | [glob](https://crates.io/crates/glob/0.3.4) | 0.3.4 | MIT OR Apache-2.0 | T0002, T0065 |
@@ -441,7 +442,6 @@ uses the package under a permissive option of that choice. "Texts" points to sec
 | [hax-lib-macros](https://crates.io/crates/hax-lib-macros/0.4.2) | 0.4.2 | Apache-2.0 | T0230 |
 | [hax-lib-macros-types](https://crates.io/crates/hax-lib-macros-types/0.3.7) | 0.3.7 | Apache-2.0 | T0034 |
 | [hax-lib-macros-types](https://crates.io/crates/hax-lib-macros-types/0.4.2) | 0.4.2 | Apache-2.0 | T0230 |
-| [heapless](https://crates.io/crates/heapless/0.8.0) | 0.8.0 | MIT OR Apache-2.0 | T0002, T0015 |
 | [heapless](https://crates.io/crates/heapless/0.9.4) | 0.9.4 | MIT OR Apache-2.0 | T0002, T0015 |
 | [heck](https://crates.io/crates/heck/0.4.1) | 0.4.1 | MIT OR Apache-2.0 | T0002, T0217 |
 | [heck](https://crates.io/crates/heck/0.5.0) | 0.5.0 | MIT OR Apache-2.0 | T0002, T0217 |
@@ -552,6 +552,7 @@ uses the package under a permissive option of that choice. "Texts" points to sec
 | [litemap](https://crates.io/crates/litemap/0.8.3) | 0.8.3 | Unicode-3.0 | T0246 |
 | [litrs](https://crates.io/crates/litrs/1.1.0) | 1.1.0 | MIT OR Apache-2.0 | T0018, T0273 |
 | [lock_api](https://crates.io/crates/lock_api/0.4.14) | 0.4.14 | MIT OR Apache-2.0 | T0002, T0048 |
+| [lock_api](https://crates.io/crates/lock_api/0.5.0) | 0.5.0 | MIT OR Apache-2.0 | T0002, T0048 |
 | [log](https://crates.io/crates/log/0.4.35) | 0.4.35 | MIT OR Apache-2.0 | T0002, T0065 |
 | [loop9](https://crates.io/crates/loop9/0.1.5) | 0.1.5 | MIT | T0274 |
 | [lru](https://crates.io/crates/lru/0.18.5) | 0.18.5 | MIT | T0275 |
@@ -667,6 +668,8 @@ uses the package under a permissive option of that choice. "Texts" points to sec
 | [pageant](https://crates.io/crates/pageant/0.2.5) | 0.2.5 | Apache-2.0 | T0034 |
 | [parking](https://crates.io/crates/parking/2.2.1) | 2.2.1 | Apache-2.0 OR MIT | T0002, T0006, T0326 |
 | [parking_lot](https://crates.io/crates/parking_lot/0.12.5) | 0.12.5 | MIT OR Apache-2.0 | T0002, T0048 |
+| [parking_lot](https://crates.io/crates/parking_lot/0.13.0) | 0.13.0 | MIT OR Apache-2.0 | T0002, T0048 |
+| [parking_lot_core](https://crates.io/crates/parking_lot_core/0.10.0) | 0.10.0 | MIT OR Apache-2.0 | T0002, T0048 |
 | [parking_lot_core](https://crates.io/crates/parking_lot_core/0.9.12) | 0.9.12 | MIT OR Apache-2.0 | T0002, T0048 |
 | [paste](https://crates.io/crates/paste/1.0.15) | 1.0.15 | MIT OR Apache-2.0 | T0018, T0006 |
 | [pastey](https://crates.io/crates/pastey/0.1.1) | 0.1.1 | MIT OR Apache-2.0 | T0018, T0006 |
@@ -740,7 +743,7 @@ uses the package under a permissive option of that choice. "Texts" points to sec
 | [quick-error](https://crates.io/crates/quick-error/1.2.3) | 1.2.3 | MIT/Apache-2.0 | T0021, T0354 |
 | [quick-error](https://crates.io/crates/quick-error/2.0.1) | 2.0.1 | MIT/Apache-2.0 | T0021, T0354 |
 | [quick-xml](https://crates.io/crates/quick-xml/0.41.0) | 0.41.0 | MIT | T0355 |
-| [quick-xml](https://crates.io/crates/quick-xml/0.42.0) | 0.42.0 | MIT | T0355 |
+| [quick-xml](https://crates.io/crates/quick-xml/0.43.0) | 0.43.0 | MIT | T0355 |
 | [quote](https://crates.io/crates/quote/1.0.47) | 1.0.47 | MIT OR Apache-2.0 | T0018, T0006 |
 | [r-efi](https://crates.io/crates/r-efi/5.3.0) | 5.3.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | T0001 |
 | [r-efi](https://crates.io/crates/r-efi/7.2.0) | 7.2.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | T0001 |
@@ -770,6 +773,7 @@ uses the package under a permissive option of that choice. "Texts" points to sec
 | [reborrow](https://crates.io/crates/reborrow/0.5.5) | 0.5.5 | MIT | T0016 |
 | [redis](https://crates.io/crates/redis/1.8.5) | 1.8.5 | BSD-3-Clause | T0373 |
 | [redox_syscall](https://crates.io/crates/redox_syscall/0.5.18) | 0.5.18 | MIT | T0374 |
+| [redox_syscall](https://crates.io/crates/redox_syscall/0.9.5) | 0.9.5 | MIT | T0374 |
 | [redox_users](https://crates.io/crates/redox_users/0.5.3) | 0.5.3 | MIT | T0375 |
 | [ref-cast](https://crates.io/crates/ref-cast/1.0.27) | 1.0.27 | MIT OR Apache-2.0 | T0018, T0006 |
 | [ref-cast-impl](https://crates.io/crates/ref-cast-impl/1.0.27) | 1.0.27 | MIT OR Apache-2.0 | T0018, T0006 |
@@ -909,7 +913,7 @@ uses the package under a permissive option of that choice. "Texts" points to sec
 | [synstructure](https://crates.io/crates/synstructure/0.14.0) | 0.14.0 | MIT | T0445 |
 | [sys-locale](https://crates.io/crates/sys-locale/0.3.2) | 0.3.2 | MIT OR Apache-2.0 | T0034, T0446 |
 | [sysinfo](https://crates.io/crates/sysinfo/0.31.4) | 0.31.4 | MIT | T0447 |
-| [sysinfo](https://crates.io/crates/sysinfo/0.38.4) | 0.38.4 | MIT | T0447 |
+| [sysinfo](https://crates.io/crates/sysinfo/0.40.5) | 0.40.5 | MIT | T0447 |
 | [system-configuration](https://crates.io/crates/system-configuration/0.7.0) | 0.7.0 | MIT OR Apache-2.0 | T0002, T0448 |
 | [system-configuration-sys](https://crates.io/crates/system-configuration-sys/0.6.0) | 0.6.0 | MIT OR Apache-2.0 | T0002, T0448 |
 | [taffy](https://crates.io/crates/taffy/0.16.1) | 0.16.1 | MIT | T0001 |
@@ -961,7 +965,7 @@ uses the package under a permissive option of that choice. "Texts" points to sec
 | [tracing](https://crates.io/crates/tracing/0.1.44) | 0.1.44 | MIT | T0466 |
 | [tracing-attributes](https://crates.io/crates/tracing-attributes/0.1.31) | 0.1.31 | MIT | T0466 |
 | [tracing-core](https://crates.io/crates/tracing-core/0.1.36) | 0.1.36 | MIT | T0466 |
-| [tree-sitter](https://crates.io/crates/tree-sitter/0.26.13) | 0.26.13 | MIT | T0471 |
+| [tree-sitter](https://crates.io/crates/tree-sitter/0.27.3) | 0.27.3 | MIT | T0471 |
 | [tree-sitter-bash](https://crates.io/crates/tree-sitter-bash/0.25.1) | 0.25.1 | MIT | T0473 |
 | [tree-sitter-c](https://crates.io/crates/tree-sitter-c/0.24.2) | 0.24.2 | MIT | T0474 |
 | [tree-sitter-containerfile](https://crates.io/crates/tree-sitter-containerfile/0.9.2) | 0.9.2 | MIT | T0476, T0475 |
@@ -974,7 +978,7 @@ uses the package under a permissive option of that choice. "Texts" points to sec
 | [tree-sitter-javascript](https://crates.io/crates/tree-sitter-javascript/0.25.0) | 0.25.0 | MIT | T0474 |
 | [tree-sitter-json](https://crates.io/crates/tree-sitter-json/0.24.8) | 0.24.8 | MIT | T0001 |
 | [tree-sitter-kotlin-ng](https://crates.io/crates/tree-sitter-kotlin-ng/1.1.0) | 1.1.0 | MIT | T0001 |
-| [tree-sitter-language](https://crates.io/crates/tree-sitter-language/0.1.7) | 0.1.7 | MIT | T0471 |
+| [tree-sitter-language](https://crates.io/crates/tree-sitter-language/0.1.9) | 0.1.9 | MIT | T0471 |
 | [tree-sitter-less](https://crates.io/crates/tree-sitter-less/1.0.0) | 1.0.0 | MIT | T0001 |
 | [tree-sitter-lua](https://crates.io/crates/tree-sitter-lua/0.5.0) | 0.5.0 | MIT | T0001 |
 | [tree-sitter-md](https://crates.io/crates/tree-sitter-md/0.5.4) | 0.5.4 | MIT | T0001 |
@@ -1404,7 +1408,7 @@ SOFTWARE.
 
 ### T0002
 
-Used by: addr2line 0.27.1 (`LICENSE-APACHE`); ahash 0.8.12 (`LICENSE-APACHE`); aligned 0.4.3 (`LICENSE-APACHE`); arbitrary 1.5.0 (`LICENSE-APACHE`); arc-swap 1.9.3 (`LICENSE-APACHE`); arrayvec 0.7.8 (`LICENSE-APACHE`); as-slice 0.2.1 (`LICENSE-APACHE`); asn1-rs 0.7.2 (`LICENSE-APACHE`); asn1-rs-derive 0.6.0 (`LICENSE-APACHE`); async-channel 2.5.0 (`LICENSE-APACHE`); async-executor 1.14.1 (`LICENSE-APACHE`); async-fs 2.2.0 (`LICENSE-APACHE`); async-io 2.6.0 (`LICENSE-APACHE`); async-lock 3.4.2 (`LICENSE-APACHE`); async-net 2.0.0 (`LICENSE-APACHE`); async-process 2.5.0 (`LICENSE-APACHE`); async-recursion 1.2.0 (`LICENSE-APACHE`); async-signal 0.2.14 (`LICENSE-APACHE`); async-task 4.8.0 (`LICENSE-APACHE`); atomic 0.5.3 (`LICENSE-APACHE`); atomic-waker 1.1.2 (`LICENSE-APACHE`); autocfg 1.5.1 (`LICENSE-APACHE`); backtrace 0.3.77 (`LICENSE-APACHE`); base64 0.22.1 (`LICENSE-APACHE`); base64 0.23.1 (`LICENSE-APACHE`); bitflags 1.3.2 (`LICENSE-APACHE`); bitflags 2.13.2 (`LICENSE-APACHE`); bitstream-io 4.10.0 (`LICENSE-APACHE`); blocking 1.7.0 (`LICENSE-APACHE`); bstr 1.13.1 (`LICENSE-APACHE`); btoi 0.5.0 (`LICENSE-APACHE`); bumpalo 3.20.3 (`LICENSE-APACHE`); c-enum 0.2.3 (`LICENSE-APACHE`); camino 1.2.6 (`LICENSE-APACHE`); cast 0.3.0 (`LICENSE-APACHE`); cc 1.2.67 (`LICENSE-APACHE`); cexpr 0.6.0 (`LICENSE-APACHE`); cfg-if 1.0.5 (`LICENSE-APACHE`); concurrent-queue 2.5.0 (`LICENSE-APACHE`); const-random 0.1.18 (`LICENSE-APACHE`); const-random-macro 0.1.16 (`LICENSE-APACHE`); core-foundation 0.10.0 (`LICENSE-APACHE`); core-foundation 0.9.4 (`LICENSE-APACHE`); core-foundation-sys 0.8.7 (`LICENSE-APACHE`); core-graphics 0.24.0 (`LICENSE-APACHE`); core-graphics-types 0.2.0 (`LICENSE-APACHE`); core-text 21.0.0 (`LICENSE-APACHE`); core_detect 1.0.0 (`LICENSE-APACHE`); criterion 0.8.2 (`LICENSE-APACHE`); criterion-plot 0.8.2 (`LICENSE-APACHE`); critical-section 1.2.0 (`LICENSE-APACHE`); crossbeam-channel 0.5.17 (`LICENSE-APACHE`); crossbeam-deque 0.8.8 (`LICENSE-APACHE`); crossbeam-epoch 0.9.21 (`LICENSE-APACHE`); crossbeam-queue 0.3.14 (`LICENSE-APACHE`); crossbeam-utils 0.8.23 (`LICENSE-APACHE`); curve25519-dalek-derive 0.1.1 (`LICENSE-APACHE`); data-url 0.3.2 (`LICENSE-APACHE`); der-parser 10.0.0 (`LICENSE-APACHE`); derive-syn-parse 0.2.0 (`LICENSE-APACHE`); displaydoc 0.2.7 (`LICENSE-APACHE`); either 1.19.0 (`LICENSE-APACHE`); equivalent 1.0.3 (`LICENSE-APACHE`); errno 0.3.14 (`LICENSE-APACHE`); euclid 0.22.14 (`LICENSE-APACHE`); event-listener 5.4.2 (`LICENSE-APACHE`); event-listener-strategy 0.5.4 (`LICENSE-APACHE`); fastrand 2.5.0 (`LICENSE-APACHE`); ff 0.14.0 (`LICENSE-APACHE`); filetime 0.2.29 (`LICENSE-APACHE`); find-msvc-tools 0.1.15 (`LICENSE-APACHE`); fixedbitset 0.5.9 (`LICENSE-APACHE`); flate2 1.1.11 (`LICENSE-APACHE`); fnv 1.0.7 (`LICENSE-APACHE`); form_urlencoded 1.2.3 (`LICENSE-APACHE`); fs-err 3.3.2 (`LICENSE-APACHE`); futures-lite 2.7.0 (`LICENSE-APACHE`); futures-timer 3.0.4 (`LICENSE-APACHE`); gethostname 1.1.0 (`LICENSE`); gif 0.14.2 (`LICENSE-APACHE`); gimli 0.34.0 (`LICENSE-APACHE`); gix-imara-diff 0.3.4 (`LICENSE`); glob 0.3.4 (`LICENSE-APACHE`); glow 0.18.0 (`LICENSE-APACHE`); group 0.14.0 (`LICENSE-APACHE`); hash32 0.3.1 (`LICENSE-APACHE`); hashbrown 0.14.5 (`LICENSE-APACHE`); hashbrown 0.15.5 (`LICENSE-APACHE`); hashbrown 0.16.1 (`LICENSE-APACHE`); hashbrown 0.17.1 (`LICENSE-APACHE`); heapless 0.8.0 (`LICENSE-APACHE`); heapless 0.9.4 (`LICENSE-APACHE`); heck 0.4.1 (`LICENSE-APACHE`); heck 0.5.0 (`LICENSE-APACHE`); hermit-abi 0.5.3 (`LICENSE-APACHE`); httparse 1.10.1 (`LICENSE-APACHE`); idna 1.1.0 (`LICENSE-APACHE`); idna_adapter 1.2.1 (`LICENSE-APACHE`); indexmap 2.14.2 (`LICENSE-APACHE`); intrusive-collections 0.10.3 (`LICENSE-APACHE`); ipconfig 0.3.4 (`LICENSE-APACHE`); itertools 0.13.0 (`LICENSE-APACHE`); itertools 0.14.0 (`LICENSE-APACHE`); itertools 0.15.0 (`LICENSE-APACHE`); jobserver 0.1.35 (`LICENSE-APACHE`); js-sys 0.3.107 (`LICENSE-APACHE`); khronos-egl 6.0.0 (`LICENSE-APACHE`); lazy_static 1.5.1 (`LICENSE-APACHE`); leb128fmt 0.1.0 (`LICENSE-APACHE`); libfuzzer-sys 0.4.13 (`LICENSE-APACHE`); linux-raw-sys 0.12.1 (`LICENSE-APACHE`); lock_api 0.4.14 (`LICENSE-APACHE`); log 0.4.35 (`LICENSE-APACHE`); mysql_async 0.37.1 (`LICENSE-APACHE`); mysql_common 0.37.3 (`LICENSE-APACHE`); num 0.4.3 (`LICENSE-APACHE`); num-bigint 0.4.8 (`LICENSE-APACHE`); num-bigint 0.5.1 (`LICENSE-APACHE`); num-bigint-dig 0.9.1 (`LICENSE-APACHE`); num-complex 0.4.6 (`LICENSE-APACHE`); num-derive 0.4.2 (`LICENSE-APACHE`); num-integer 0.1.47 (`LICENSE-APACHE`); num-iter 0.1.46 (`LICENSE-APACHE`); num-rational 0.4.2 (`LICENSE-APACHE`); num-traits 0.2.19 (`LICENSE-APACHE`); num_cpus 1.17.0 (`LICENSE-APACHE`); object 0.40.0 (`LICENSE-APACHE`); oid-registry 0.8.1 (`LICENSE-APACHE`); once_cell 1.21.4 (`LICENSE-APACHE`); openssl-probe 0.2.2 (`LICENSE-APACHE`); openssl-src 300.6.1+3.6.3 (`LICENSE-APACHE`); ordered-stream 0.2.0 (`LICENSE-APACHE`); page_size 0.6.0 (`LICENSE-APACHE`); parking 2.2.1 (`LICENSE-APACHE`); parking_lot 0.12.5 (`LICENSE-APACHE`); parking_lot_core 0.9.12 (`LICENSE-APACHE`); percent-encoding 2.3.2 (`LICENSE-APACHE`); perf-event-data 0.1.8 (`LICENSE-APACHE`); piper 0.2.5 (`LICENSE-APACHE`); pkg-config 0.3.34 (`LICENSE-APACHE`); plain 0.2.3 (`LICENSE-APACHE`); png 0.18.1 (`LICENSE-APACHE`); polling 3.11.0 (`LICENSE-APACHE`); pollster 0.2.5 (`LICENSE-APACHE`); pollster 0.4.0 (`LICENSE-APACHE`); postgres-native-tls 0.5.3 (`LICENSE-APACHE`); postgres-protocol 0.6.13 (`LICENSE-APACHE`); postgres-types 0.2.15 (`LICENSE-APACHE`); proptest 1.12.0 (`LICENSE-APACHE`); proptest-macro 0.6.0 (`LICENSE-APACHE`); rayon 1.12.0 (`LICENSE-APACHE`); rayon-core 1.13.0 (`LICENSE-APACHE`); regex 1.13.2 (`LICENSE-APACHE`); regex-automata 0.4.19 (`LICENSE-APACHE`); regex-syntax 0.8.12 (`LICENSE-APACHE`); renderdoc-sys 1.1.0 (`LICENSE-APACHE`); roxmltree 0.20.0 (`LICENSE-APACHE`); roxmltree 0.21.3 (`LICENSE-APACHE`); rustc-demangle 0.1.28 (`LICENSE-APACHE`); rustc-hash 1.1.0 (`LICENSE-APACHE`); rustc_version 0.4.1 (`LICENSE-APACHE`); rusticata-macros 4.1.0 (`LICENSE-APACHE`); rustix 1.1.6 (`LICENSE-APACHE`); rustls 0.23.49 (`LICENSE-APACHE`); rustls-native-certs 0.8.5 (`LICENSE-APACHE`); rusty-fork 0.3.1 (`LICENSE-APACHE`); scoped-tls 1.0.1 (`LICENSE-APACHE`); scopeguard 1.2.0 (`LICENSE-APACHE`); security-framework 2.11.1 (`LICENSE-APACHE`); security-framework 3.7.0 (`LICENSE-APACHE`); security-framework-sys 2.17.0 (`LICENSE-APACHE`); serde_with 3.24.0 (`LICENSE-APACHE`); serde_with_macros 3.24.0 (`LICENSE-APACHE`); signal-hook-registry 1.4.8 (`LICENSE-APACHE`); simd_cesu8 1.2.0 (`LICENSE-APACHE`); similar 3.3.0 (`LICENSE`); simplecss 0.2.2 (`LICENSE-APACHE`); smallvec 1.16.4 (`LICENSE-APACHE`); smol 2.0.2 (`LICENSE-APACHE`); smol_str 0.3.7 (`LICENSE-APACHE`); socket2 0.6.5 (`LICENSE-APACHE`); stable_deref_trait 1.2.1 (`LICENSE-APACHE`); svgtypes 0.16.2 (`LICENSE-APACHE`); swash 0.2.10 (`LICENSE-APACHE`); syn 1.0.109 (`LICENSE-APACHE`); system-configuration 0.7.0 (`LICENSE-APACHE`); system-configuration-sys 0.6.0 (`LICENSE-APACHE`); tar 0.4.47 (`LICENSE-APACHE`); tempfile 3.27.0 (`LICENSE-APACHE`); tinytemplate 1.2.1 (`LICENSE-APACHE`); tokio-postgres 0.7.19 (`LICENSE-APACHE`); ttf-parser 0.25.1 (`LICENSE-APACHE`); tungstenite 0.30.0 (`LICENSE-APACHE`); typed-builder 0.22.0 (`LICENSE-APACHE`); typed-builder-macro 0.22.0 (`LICENSE-APACHE`); unic-langid 0.9.6 (`LICENSE-APACHE`); unic-langid-impl 0.9.6 (`LICENSE-APACHE`); unicode-bidi 0.3.18 (`LICENSE-APACHE`); unicode-normalization 0.1.26 (`LICENSE-APACHE`); unicode-properties 0.1.3 (`LICENSE-APACHE`); unicode-segmentation 1.13.3 (`LICENSE-APACHE`); unicode-vo 0.1.0 (`LICENSE-APACHE`); unicode-width 0.2.3 (`LICENSE-APACHE`); url 2.5.9 (`LICENSE-APACHE`); uuid 1.26.1 (`LICENSE-APACHE`); vcpkg 0.2.15 (`LICENSE-APACHE`); version_check 0.9.5 (`LICENSE-APACHE`); wait-timeout 0.2.1 (`LICENSE-APACHE`); waker-fn 1.2.0 (`LICENSE-APACHE`); wasi 0.11.1+wasi-snapshot-preview1 (`LICENSE-APACHE`); wasi 0.14.7+wasi-0.2.4 (`LICENSE-APACHE`); wasm-bindgen 0.2.130 (`LICENSE-APACHE`); wasm-bindgen-futures 0.4.80 (`LICENSE-APACHE`); wasm-bindgen-macro 0.2.130 (`LICENSE-APACHE`); wasm-bindgen-macro-support 0.2.130 (`LICENSE-APACHE`); wasm-bindgen-shared 0.2.130 (`LICENSE-APACHE`); wasm-encoder 0.264.0 (`LICENSE-APACHE`); wasmparser 0.264.0 (`LICENSE-APACHE`); wast 264.0.0 (`LICENSE-APACHE`); wat 1.264.0 (`LICENSE-APACHE`); web-sys 0.3.107 (`LICENSE-APACHE`); weezl 0.1.12 (`LICENSE-APACHE`); wit-bindgen 0.46.0 (`LICENSE-APACHE`); x509-parser 0.18.1 (`LICENSE-APACHE`); xattr 1.7.0 (`LICENSE-APACHE`); yasna 0.6.0 (`LICENSE-APACHE`); yazi 0.2.1 (`LICENSE-APACHE`); zed-font-kit 0.3.0 (`LICENSE-APACHE`); zeno 0.3.3 (`LICENSE-APACHE`).
+Used by: addr2line 0.27.1 (`LICENSE-APACHE`); ahash 0.8.12 (`LICENSE-APACHE`); aligned 0.4.3 (`LICENSE-APACHE`); arbitrary 1.5.0 (`LICENSE-APACHE`); arc-swap 1.9.3 (`LICENSE-APACHE`); arrayvec 0.7.8 (`LICENSE-APACHE`); as-slice 0.2.1 (`LICENSE-APACHE`); asn1-rs 0.7.2 (`LICENSE-APACHE`); asn1-rs-derive 0.6.0 (`LICENSE-APACHE`); async-channel 2.5.0 (`LICENSE-APACHE`); async-executor 1.14.1 (`LICENSE-APACHE`); async-fs 2.2.0 (`LICENSE-APACHE`); async-io 2.6.0 (`LICENSE-APACHE`); async-lock 3.4.2 (`LICENSE-APACHE`); async-net 2.0.0 (`LICENSE-APACHE`); async-process 2.5.0 (`LICENSE-APACHE`); async-recursion 1.2.0 (`LICENSE-APACHE`); async-signal 0.2.14 (`LICENSE-APACHE`); async-task 4.8.0 (`LICENSE-APACHE`); atomic 0.5.3 (`LICENSE-APACHE`); atomic-waker 1.1.2 (`LICENSE-APACHE`); autocfg 1.5.1 (`LICENSE-APACHE`); backtrace 0.3.77 (`LICENSE-APACHE`); base64 0.22.1 (`LICENSE-APACHE`); base64 0.23.1 (`LICENSE-APACHE`); bitflags 1.3.2 (`LICENSE-APACHE`); bitflags 2.13.2 (`LICENSE-APACHE`); bitstream-io 4.10.0 (`LICENSE-APACHE`); blocking 1.7.0 (`LICENSE-APACHE`); bstr 1.13.1 (`LICENSE-APACHE`); btoi 0.5.0 (`LICENSE-APACHE`); bumpalo 3.20.3 (`LICENSE-APACHE`); c-enum 0.2.3 (`LICENSE-APACHE`); camino 1.2.6 (`LICENSE-APACHE`); cast 0.3.0 (`LICENSE-APACHE`); cc 1.2.67 (`LICENSE-APACHE`); cexpr 0.6.0 (`LICENSE-APACHE`); cfg-if 1.0.5 (`LICENSE-APACHE`); concurrent-queue 2.5.0 (`LICENSE-APACHE`); const-random 0.1.18 (`LICENSE-APACHE`); const-random-macro 0.1.16 (`LICENSE-APACHE`); core-foundation 0.10.0 (`LICENSE-APACHE`); core-foundation 0.9.4 (`LICENSE-APACHE`); core-foundation-sys 0.8.7 (`LICENSE-APACHE`); core-graphics 0.24.0 (`LICENSE-APACHE`); core-graphics-types 0.2.0 (`LICENSE-APACHE`); core-text 21.0.0 (`LICENSE-APACHE`); core_detect 1.0.0 (`LICENSE-APACHE`); criterion 0.8.2 (`LICENSE-APACHE`); criterion-plot 0.8.2 (`LICENSE-APACHE`); critical-section 1.2.0 (`LICENSE-APACHE`); crossbeam-channel 0.5.17 (`LICENSE-APACHE`); crossbeam-deque 0.8.8 (`LICENSE-APACHE`); crossbeam-epoch 0.9.21 (`LICENSE-APACHE`); crossbeam-queue 0.3.14 (`LICENSE-APACHE`); crossbeam-utils 0.8.23 (`LICENSE-APACHE`); curve25519-dalek-derive 0.1.1 (`LICENSE-APACHE`); data-url 0.3.2 (`LICENSE-APACHE`); der-parser 10.0.0 (`LICENSE-APACHE`); derive-syn-parse 0.2.0 (`LICENSE-APACHE`); displaydoc 0.2.7 (`LICENSE-APACHE`); either 1.19.0 (`LICENSE-APACHE`); equivalent 1.0.3 (`LICENSE-APACHE`); errno 0.3.14 (`LICENSE-APACHE`); euclid 0.22.14 (`LICENSE-APACHE`); event-listener 5.4.2 (`LICENSE-APACHE`); event-listener-strategy 0.5.4 (`LICENSE-APACHE`); fastrand 2.5.0 (`LICENSE-APACHE`); ff 0.14.0 (`LICENSE-APACHE`); filetime 0.2.29 (`LICENSE-APACHE`); find-msvc-tools 0.1.15 (`LICENSE-APACHE`); fixedbitset 0.5.9 (`LICENSE-APACHE`); flate2 1.1.11 (`LICENSE-APACHE`); fnv 1.0.7 (`LICENSE-APACHE`); form_urlencoded 1.2.3 (`LICENSE-APACHE`); fs-err 3.3.2 (`LICENSE-APACHE`); futures-lite 2.7.0 (`LICENSE-APACHE`); futures-timer 3.0.4 (`LICENSE-APACHE`); gethostname 1.1.0 (`LICENSE`); gif 0.14.2 (`LICENSE-APACHE`); gimli 0.34.0 (`LICENSE-APACHE`); gix-imara-diff 0.3.4 (`LICENSE`); glob 0.3.4 (`LICENSE-APACHE`); glow 0.18.0 (`LICENSE-APACHE`); group 0.14.0 (`LICENSE-APACHE`); hash32 0.3.1 (`LICENSE-APACHE`); hashbrown 0.14.5 (`LICENSE-APACHE`); hashbrown 0.15.5 (`LICENSE-APACHE`); hashbrown 0.16.1 (`LICENSE-APACHE`); hashbrown 0.17.1 (`LICENSE-APACHE`); heapless 0.9.4 (`LICENSE-APACHE`); heck 0.4.1 (`LICENSE-APACHE`); heck 0.5.0 (`LICENSE-APACHE`); hermit-abi 0.5.3 (`LICENSE-APACHE`); httparse 1.10.1 (`LICENSE-APACHE`); idna 1.1.0 (`LICENSE-APACHE`); idna_adapter 1.2.1 (`LICENSE-APACHE`); indexmap 2.14.2 (`LICENSE-APACHE`); intrusive-collections 0.10.3 (`LICENSE-APACHE`); ipconfig 0.3.4 (`LICENSE-APACHE`); itertools 0.13.0 (`LICENSE-APACHE`); itertools 0.14.0 (`LICENSE-APACHE`); itertools 0.15.0 (`LICENSE-APACHE`); jobserver 0.1.35 (`LICENSE-APACHE`); js-sys 0.3.107 (`LICENSE-APACHE`); khronos-egl 6.0.0 (`LICENSE-APACHE`); lazy_static 1.5.1 (`LICENSE-APACHE`); leb128fmt 0.1.0 (`LICENSE-APACHE`); libfuzzer-sys 0.4.13 (`LICENSE-APACHE`); linux-raw-sys 0.12.1 (`LICENSE-APACHE`); lock_api 0.4.14 (`LICENSE-APACHE`); lock_api 0.5.0 (`LICENSE-APACHE`); log 0.4.35 (`LICENSE-APACHE`); mysql_async 0.37.1 (`LICENSE-APACHE`); mysql_common 0.37.3 (`LICENSE-APACHE`); num 0.4.3 (`LICENSE-APACHE`); num-bigint 0.4.8 (`LICENSE-APACHE`); num-bigint 0.5.1 (`LICENSE-APACHE`); num-bigint-dig 0.9.1 (`LICENSE-APACHE`); num-complex 0.4.6 (`LICENSE-APACHE`); num-derive 0.4.2 (`LICENSE-APACHE`); num-integer 0.1.47 (`LICENSE-APACHE`); num-iter 0.1.46 (`LICENSE-APACHE`); num-rational 0.4.2 (`LICENSE-APACHE`); num-traits 0.2.19 (`LICENSE-APACHE`); num_cpus 1.17.0 (`LICENSE-APACHE`); object 0.40.0 (`LICENSE-APACHE`); oid-registry 0.8.1 (`LICENSE-APACHE`); once_cell 1.21.4 (`LICENSE-APACHE`); openssl-probe 0.2.2 (`LICENSE-APACHE`); openssl-src 300.6.1+3.6.3 (`LICENSE-APACHE`); ordered-stream 0.2.0 (`LICENSE-APACHE`); page_size 0.6.0 (`LICENSE-APACHE`); parking 2.2.1 (`LICENSE-APACHE`); parking_lot 0.12.5 (`LICENSE-APACHE`); parking_lot 0.13.0 (`LICENSE-APACHE`); parking_lot_core 0.10.0 (`LICENSE-APACHE`); parking_lot_core 0.9.12 (`LICENSE-APACHE`); percent-encoding 2.3.2 (`LICENSE-APACHE`); perf-event-data 0.1.8 (`LICENSE-APACHE`); piper 0.2.5 (`LICENSE-APACHE`); pkg-config 0.3.34 (`LICENSE-APACHE`); plain 0.2.3 (`LICENSE-APACHE`); png 0.18.1 (`LICENSE-APACHE`); polling 3.11.0 (`LICENSE-APACHE`); pollster 0.2.5 (`LICENSE-APACHE`); pollster 0.4.0 (`LICENSE-APACHE`); postgres-native-tls 0.5.3 (`LICENSE-APACHE`); postgres-protocol 0.6.13 (`LICENSE-APACHE`); postgres-types 0.2.15 (`LICENSE-APACHE`); proptest 1.12.0 (`LICENSE-APACHE`); proptest-macro 0.6.0 (`LICENSE-APACHE`); rayon 1.12.0 (`LICENSE-APACHE`); rayon-core 1.13.0 (`LICENSE-APACHE`); regex 1.13.2 (`LICENSE-APACHE`); regex-automata 0.4.19 (`LICENSE-APACHE`); regex-syntax 0.8.12 (`LICENSE-APACHE`); renderdoc-sys 1.1.0 (`LICENSE-APACHE`); roxmltree 0.20.0 (`LICENSE-APACHE`); roxmltree 0.21.3 (`LICENSE-APACHE`); rustc-demangle 0.1.28 (`LICENSE-APACHE`); rustc-hash 1.1.0 (`LICENSE-APACHE`); rustc_version 0.4.1 (`LICENSE-APACHE`); rusticata-macros 4.1.0 (`LICENSE-APACHE`); rustix 1.1.6 (`LICENSE-APACHE`); rustls 0.23.49 (`LICENSE-APACHE`); rustls-native-certs 0.8.5 (`LICENSE-APACHE`); rusty-fork 0.3.1 (`LICENSE-APACHE`); scoped-tls 1.0.1 (`LICENSE-APACHE`); scopeguard 1.2.0 (`LICENSE-APACHE`); security-framework 2.11.1 (`LICENSE-APACHE`); security-framework 3.7.0 (`LICENSE-APACHE`); security-framework-sys 2.17.0 (`LICENSE-APACHE`); serde_with 3.24.0 (`LICENSE-APACHE`); serde_with_macros 3.24.0 (`LICENSE-APACHE`); signal-hook-registry 1.4.8 (`LICENSE-APACHE`); simd_cesu8 1.2.0 (`LICENSE-APACHE`); similar 3.3.0 (`LICENSE`); simplecss 0.2.2 (`LICENSE-APACHE`); smallvec 1.16.4 (`LICENSE-APACHE`); smol 2.0.2 (`LICENSE-APACHE`); smol_str 0.3.7 (`LICENSE-APACHE`); socket2 0.6.5 (`LICENSE-APACHE`); stable_deref_trait 1.2.1 (`LICENSE-APACHE`); svgtypes 0.16.2 (`LICENSE-APACHE`); swash 0.2.10 (`LICENSE-APACHE`); syn 1.0.109 (`LICENSE-APACHE`); system-configuration 0.7.0 (`LICENSE-APACHE`); system-configuration-sys 0.6.0 (`LICENSE-APACHE`); tar 0.4.47 (`LICENSE-APACHE`); tempfile 3.27.0 (`LICENSE-APACHE`); tinytemplate 1.2.1 (`LICENSE-APACHE`); tokio-postgres 0.7.19 (`LICENSE-APACHE`); ttf-parser 0.25.1 (`LICENSE-APACHE`); tungstenite 0.30.0 (`LICENSE-APACHE`); typed-builder 0.22.0 (`LICENSE-APACHE`); typed-builder-macro 0.22.0 (`LICENSE-APACHE`); unic-langid 0.9.6 (`LICENSE-APACHE`); unic-langid-impl 0.9.6 (`LICENSE-APACHE`); unicode-bidi 0.3.18 (`LICENSE-APACHE`); unicode-normalization 0.1.26 (`LICENSE-APACHE`); unicode-properties 0.1.3 (`LICENSE-APACHE`); unicode-segmentation 1.13.3 (`LICENSE-APACHE`); unicode-vo 0.1.0 (`LICENSE-APACHE`); unicode-width 0.2.3 (`LICENSE-APACHE`); url 2.5.9 (`LICENSE-APACHE`); uuid 1.26.1 (`LICENSE-APACHE`); vcpkg 0.2.15 (`LICENSE-APACHE`); version_check 0.9.5 (`LICENSE-APACHE`); wait-timeout 0.2.1 (`LICENSE-APACHE`); waker-fn 1.2.0 (`LICENSE-APACHE`); wasi 0.11.1+wasi-snapshot-preview1 (`LICENSE-APACHE`); wasi 0.14.7+wasi-0.2.4 (`LICENSE-APACHE`); wasm-bindgen 0.2.130 (`LICENSE-APACHE`); wasm-bindgen-futures 0.4.80 (`LICENSE-APACHE`); wasm-bindgen-macro 0.2.130 (`LICENSE-APACHE`); wasm-bindgen-macro-support 0.2.130 (`LICENSE-APACHE`); wasm-bindgen-shared 0.2.130 (`LICENSE-APACHE`); wasm-encoder 0.264.0 (`LICENSE-APACHE`); wasmparser 0.264.0 (`LICENSE-APACHE`); wast 264.0.0 (`LICENSE-APACHE`); wat 1.264.0 (`LICENSE-APACHE`); web-sys 0.3.107 (`LICENSE-APACHE`); weezl 0.1.12 (`LICENSE-APACHE`); wit-bindgen 0.46.0 (`LICENSE-APACHE`); x509-parser 0.18.1 (`LICENSE-APACHE`); xattr 1.7.0 (`LICENSE-APACHE`); yasna 0.6.0 (`LICENSE-APACHE`); yazi 0.2.1 (`LICENSE-APACHE`); zed-font-kit 0.3.0 (`LICENSE-APACHE`); zeno 0.3.3 (`LICENSE-APACHE`).
 
 ```text
                               Apache License
@@ -2308,7 +2312,7 @@ For more information, please refer to <http://unlicense.org/>
 
 ### T0015
 
-Used by: aligned 0.4.3 (`LICENSE-MIT`); heapless 0.8.0 (`LICENSE-MIT`); heapless 0.9.4 (`LICENSE-MIT`).
+Used by: aligned 0.4.3 (`LICENSE-MIT`); heapless 0.9.4 (`LICENSE-MIT`).
 
 ```text
 Copyright (c) 2017 Jorge Aparicio
@@ -4716,7 +4720,7 @@ SOFTWARE.
 
 ### T0048
 
-Used by: atomic 0.5.3 (`LICENSE-MIT`); lock_api 0.4.14 (`LICENSE-MIT`); parking_lot 0.12.5 (`LICENSE-MIT`); parking_lot_core 0.9.12 (`LICENSE-MIT`); rustc_version 0.4.1 (`LICENSE-MIT`).
+Used by: atomic 0.5.3 (`LICENSE-MIT`); lock_api 0.4.14 (`LICENSE-MIT`); lock_api 0.5.0 (`LICENSE-MIT`); parking_lot 0.12.5 (`LICENSE-MIT`); parking_lot 0.13.0 (`LICENSE-MIT`); parking_lot_core 0.10.0 (`LICENSE-MIT`); parking_lot_core 0.9.12 (`LICENSE-MIT`); rustc_version 0.4.1 (`LICENSE-MIT`).
 
 ```text
 Copyright (c) 2016 The Rust Project Developers
@@ -11471,7 +11475,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 ### T0153
 
-Used by: dynify 0.1.2 (`LICENSE-APACHE`); dynify-macros 0.1.2 (`LICENSE-APACHE`); fdeflate 0.3.7 (`LICENSE-APACHE`); fearless_simd 1.3.0 (`LICENSE-APACHE`); filtra 0.1.1 (`LICENSE-APACHE`); filtra_core 0.1.1 (`LICENSE-APACHE`); filtra_kernels 0.1.1 (`LICENSE-APACHE`); filtra_types 0.1.1 (`LICENSE-APACHE`); gix 0.90.0 (`LICENSE-APACHE`); gix-actor 0.44.1 (`LICENSE-APACHE`); gix-attributes 0.37.1 (`LICENSE-APACHE`); gix-bitmap 0.6.2 (`LICENSE-APACHE`); gix-blame 0.20.0 (`LICENSE-APACHE`); gix-chunk 0.10.2 (`LICENSE-APACHE`); gix-command 0.12.2 (`LICENSE-APACHE`); gix-commitgraph 0.42.0 (`LICENSE-APACHE`); gix-config 0.62.2 (`LICENSE-APACHE`); gix-config-value 0.21.2 (`LICENSE-APACHE`); gix-date 0.18.1 (`LICENSE-APACHE`); gix-diff 0.70.0 (`LICENSE-APACHE`); gix-dir 0.32.0 (`LICENSE-APACHE`); gix-discover 0.57.1 (`LICENSE-APACHE`); gix-error 0.5.3 (`LICENSE-APACHE`); gix-filter 0.36.1 (`LICENSE-APACHE`); gix-fs 0.24.1 (`LICENSE-APACHE`); gix-glob 0.29.1 (`LICENSE-APACHE`); gix-hash 0.28.1 (`LICENSE-APACHE`); gix-hashtable 0.18.1 (`LICENSE-APACHE`); gix-ignore 0.24.1 (`LICENSE-APACHE`); gix-index 0.58.0 (`LICENSE-APACHE`); gix-lock 26.0.1 (`LICENSE-APACHE`); gix-macros 0.2.2 (`LICENSE-APACHE`); gix-merge 0.23.0 (`LICENSE-APACHE`); gix-note 0.3.1 (`LICENSE-APACHE`); gix-object 0.66.1 (`LICENSE-APACHE`); gix-odb 0.87.0 (`LICENSE-APACHE`); gix-pack 0.77.0 (`LICENSE-APACHE`); gix-packetline 0.24.1 (`LICENSE-APACHE`); gix-parallel 0.50.1 (`LICENSE-APACHE`); gix-path 0.14.2 (`LICENSE-APACHE`); gix-pathspec 0.22.1 (`LICENSE-APACHE`); gix-protocol 0.68.0 (`LICENSE-APACHE`); gix-quote 0.10.2 (`LICENSE-APACHE`); gix-ref 0.69.1 (`LICENSE-APACHE`); gix-refspec 0.47.1 (`LICENSE-APACHE`); gix-revision 0.52.0 (`LICENSE-APACHE`); gix-revwalk 0.38.0 (`LICENSE-APACHE`); gix-sec 0.16.1 (`LICENSE-APACHE`); gix-shallow 0.15.1 (`LICENSE-APACHE`); gix-status 0.37.0 (`LICENSE-APACHE`); gix-submodule 0.36.1 (`LICENSE-APACHE`); gix-tempfile 26.0.1 (`LICENSE-APACHE`); gix-trace 0.3.2 (`LICENSE-APACHE`); gix-transport 0.62.0 (`LICENSE-APACHE`); gix-traverse 0.64.0 (`LICENSE-APACHE`); gix-url 0.40.1 (`LICENSE-APACHE`); gix-utils 0.5.3 (`LICENSE-APACHE`); gix-validate 0.13.2 (`LICENSE-APACHE`); gix-worktree 0.59.0 (`LICENSE-APACHE`); gix-worktree-stream 0.39.0 (`LICENSE-APACHE`); gix-zlib 0.4.1 (`LICENSE-APACHE`); half 2.7.1 (`LICENSE-APACHE`); image 0.25.10 (`LICENSE-APACHE`); image-webp 0.2.4 (`LICENSE-APACHE`); linebender_resource_handle 0.1.1 (`LICENSE-APACHE`); miniz_oxide 0.8.9 (`LICENSE-APACHE.md`); miniz_oxide 0.9.1 (`LICENSE-APACHE.md`); naga 31.0.1 (`LICENSE.APACHE`); naga-types 31.0.1 (`LICENSE.APACHE`); num-conv 0.2.2 (`LICENSE-Apache`); pin-project 1.1.13 (`LICENSE-APACHE`); pin-project-internal 1.1.13 (`LICENSE-APACHE`); pin-project-lite 0.2.17 (`LICENSE-APACHE`); portable-atomic 1.15.0 (`LICENSE-APACHE`); portable-atomic-util 0.2.8 (`LICENSE-APACHE`); range-alloc 0.1.5 (`LICENSE.APACHE`); raw-window-handle 0.6.2 (`LICENSE-APACHE.md`); resvg 0.49.0 (`LICENSE-APACHE`); resvg 0.51.0 (`LICENSE-APACHE`); simdutf8 0.1.5 (`LICENSE-Apache`); tauri-winrt-notification 0.8.1 (`LICENSE_APACHE-2.0`); time 0.3.55 (`LICENSE-Apache`); time-core 0.1.9 (`LICENSE-Apache`); time-macros 0.2.32 (`LICENSE-Apache`); usvg 0.49.0 (`LICENSE-APACHE`); usvg 0.51.0 (`LICENSE-APACHE`); wgpu 31.0.1 (`LICENSE.APACHE`); wgpu-core 31.0.1 (`LICENSE.APACHE`); wgpu-core-deps-apple 31.0.1 (`LICENSE.APACHE`); wgpu-core-deps-emscripten 31.0.1 (`LICENSE.APACHE`); wgpu-core-deps-linux-android-bsd 31.0.1 (`LICENSE.APACHE`); wgpu-core-deps-wasm 31.0.1 (`LICENSE.APACHE`); wgpu-core-deps-windows 31.0.1 (`LICENSE.APACHE`); wgpu-hal 31.0.1 (`LICENSE.APACHE`); wgpu-naga-bridge 31.0.1 (`LICENSE.APACHE`); wgpu-sync 31.0.1 (`LICENSE.APACHE`); wgpu-types 31.0.1 (`LICENSE.APACHE`); widestring 1.2.1 (`LICENSE-APACHE`).
+Used by: dynify 0.1.2 (`LICENSE-APACHE`); dynify-macros 0.1.2 (`LICENSE-APACHE`); fdeflate 0.3.7 (`LICENSE-APACHE`); fearless_simd 1.3.0 (`LICENSE-APACHE`); filtra 0.1.1 (`LICENSE-APACHE`); filtra_core 0.1.1 (`LICENSE-APACHE`); filtra_kernels 0.1.1 (`LICENSE-APACHE`); filtra_types 0.1.1 (`LICENSE-APACHE`); gix 0.91.0 (`LICENSE-APACHE`); gix-actor 0.45.0 (`LICENSE-APACHE`); gix-attributes 0.38.0 (`LICENSE-APACHE`); gix-bitmap 0.6.2 (`LICENSE-APACHE`); gix-blame 0.21.0 (`LICENSE-APACHE`); gix-chunk 0.10.2 (`LICENSE-APACHE`); gix-command 0.12.2 (`LICENSE-APACHE`); gix-commitgraph 0.43.0 (`LICENSE-APACHE`); gix-config 0.63.0 (`LICENSE-APACHE`); gix-config-value 0.21.2 (`LICENSE-APACHE`); gix-date 0.19.0 (`LICENSE-APACHE`); gix-diff 0.71.0 (`LICENSE-APACHE`); gix-dir 0.33.0 (`LICENSE-APACHE`); gix-discover 0.58.0 (`LICENSE-APACHE`); gix-encoding 0.1.0 (`LICENSE-APACHE`); gix-error 0.5.3 (`LICENSE-APACHE`); gix-filter 0.37.0 (`LICENSE-APACHE`); gix-fs 1.0.0 (`LICENSE-APACHE`); gix-glob 0.30.0 (`LICENSE-APACHE`); gix-hash 0.29.0 (`LICENSE-APACHE`); gix-hashtable 0.19.0 (`LICENSE-APACHE`); gix-ignore 0.25.0 (`LICENSE-APACHE`); gix-index 0.59.0 (`LICENSE-APACHE`); gix-lock 27.0.0 (`LICENSE-APACHE`); gix-macros 0.2.2 (`LICENSE-APACHE`); gix-merge 0.24.0 (`LICENSE-APACHE`); gix-note 0.4.0 (`LICENSE-APACHE`); gix-object 0.67.0 (`LICENSE-APACHE`); gix-odb 0.88.0 (`LICENSE-APACHE`); gix-pack 0.78.0 (`LICENSE-APACHE`); gix-packetline 0.24.2 (`LICENSE-APACHE`); gix-parallel 0.50.2 (`LICENSE-APACHE`); gix-path 0.14.2 (`LICENSE-APACHE`); gix-pathspec 0.23.0 (`LICENSE-APACHE`); gix-protocol 0.69.0 (`LICENSE-APACHE`); gix-quote 0.10.2 (`LICENSE-APACHE`); gix-ref 0.70.0 (`LICENSE-APACHE`); gix-refspec 0.48.0 (`LICENSE-APACHE`); gix-revision 0.53.0 (`LICENSE-APACHE`); gix-revwalk 0.39.0 (`LICENSE-APACHE`); gix-sec 0.17.0 (`LICENSE-APACHE`); gix-shallow 0.16.0 (`LICENSE-APACHE`); gix-status 0.38.0 (`LICENSE-APACHE`); gix-submodule 0.37.0 (`LICENSE-APACHE`); gix-tempfile 27.0.0 (`LICENSE-APACHE`); gix-trace 0.3.2 (`LICENSE-APACHE`); gix-transport 0.63.0 (`LICENSE-APACHE`); gix-traverse 0.65.0 (`LICENSE-APACHE`); gix-url 0.41.0 (`LICENSE-APACHE`); gix-utils 0.5.3 (`LICENSE-APACHE`); gix-validate 0.13.2 (`LICENSE-APACHE`); gix-worktree 0.60.0 (`LICENSE-APACHE`); gix-worktree-stream 0.40.0 (`LICENSE-APACHE`); gix-zlib 0.4.1 (`LICENSE-APACHE`); half 2.7.1 (`LICENSE-APACHE`); image 0.25.10 (`LICENSE-APACHE`); image-webp 0.2.4 (`LICENSE-APACHE`); linebender_resource_handle 0.1.1 (`LICENSE-APACHE`); miniz_oxide 0.8.9 (`LICENSE-APACHE.md`); miniz_oxide 0.9.1 (`LICENSE-APACHE.md`); naga 31.0.1 (`LICENSE.APACHE`); naga-types 31.0.1 (`LICENSE.APACHE`); num-conv 0.2.2 (`LICENSE-Apache`); pin-project 1.1.13 (`LICENSE-APACHE`); pin-project-internal 1.1.13 (`LICENSE-APACHE`); pin-project-lite 0.2.17 (`LICENSE-APACHE`); portable-atomic 1.15.0 (`LICENSE-APACHE`); portable-atomic-util 0.2.8 (`LICENSE-APACHE`); range-alloc 0.1.5 (`LICENSE.APACHE`); raw-window-handle 0.6.2 (`LICENSE-APACHE.md`); resvg 0.49.0 (`LICENSE-APACHE`); resvg 0.51.0 (`LICENSE-APACHE`); simdutf8 0.1.5 (`LICENSE-Apache`); tauri-winrt-notification 0.8.1 (`LICENSE_APACHE-2.0`); time 0.3.55 (`LICENSE-Apache`); time-core 0.1.9 (`LICENSE-Apache`); time-macros 0.2.32 (`LICENSE-Apache`); usvg 0.49.0 (`LICENSE-APACHE`); usvg 0.51.0 (`LICENSE-APACHE`); wgpu 31.0.1 (`LICENSE.APACHE`); wgpu-core 31.0.1 (`LICENSE.APACHE`); wgpu-core-deps-apple 31.0.1 (`LICENSE.APACHE`); wgpu-core-deps-emscripten 31.0.1 (`LICENSE.APACHE`); wgpu-core-deps-linux-android-bsd 31.0.1 (`LICENSE.APACHE`); wgpu-core-deps-wasm 31.0.1 (`LICENSE.APACHE`); wgpu-core-deps-windows 31.0.1 (`LICENSE.APACHE`); wgpu-hal 31.0.1 (`LICENSE.APACHE`); wgpu-naga-bridge 31.0.1 (`LICENSE.APACHE`); wgpu-sync 31.0.1 (`LICENSE.APACHE`); wgpu-types 31.0.1 (`LICENSE.APACHE`); widestring 1.2.1 (`LICENSE-APACHE`).
 
 ```text
                                  Apache License
@@ -11654,7 +11658,7 @@ Used by: dynify 0.1.2 (`LICENSE-APACHE`); dynify-macros 0.1.2 (`LICENSE-APACHE`)
 
 ### T0154
 
-Used by: dynify 0.1.2 (`LICENSE-MIT`); dynify-macros 0.1.2 (`LICENSE-MIT`); gix 0.90.0 (`LICENSE-MIT`); gix-actor 0.44.1 (`LICENSE-MIT`); gix-attributes 0.37.1 (`LICENSE-MIT`); gix-bitmap 0.6.2 (`LICENSE-MIT`); gix-blame 0.20.0 (`LICENSE-MIT`); gix-chunk 0.10.2 (`LICENSE-MIT`); gix-command 0.12.2 (`LICENSE-MIT`); gix-commitgraph 0.42.0 (`LICENSE-MIT`); gix-config 0.62.2 (`LICENSE-MIT`); gix-config-value 0.21.2 (`LICENSE-MIT`); gix-date 0.18.1 (`LICENSE-MIT`); gix-diff 0.70.0 (`LICENSE-MIT`); gix-dir 0.32.0 (`LICENSE-MIT`); gix-discover 0.57.1 (`LICENSE-MIT`); gix-error 0.5.3 (`LICENSE-MIT`); gix-filter 0.36.1 (`LICENSE-MIT`); gix-fs 0.24.1 (`LICENSE-MIT`); gix-glob 0.29.1 (`LICENSE-MIT`); gix-hash 0.28.1 (`LICENSE-MIT`); gix-hashtable 0.18.1 (`LICENSE-MIT`); gix-ignore 0.24.1 (`LICENSE-MIT`); gix-index 0.58.0 (`LICENSE-MIT`); gix-lock 26.0.1 (`LICENSE-MIT`); gix-macros 0.2.2 (`LICENSE-MIT`); gix-merge 0.23.0 (`LICENSE-MIT`); gix-note 0.3.1 (`LICENSE-MIT`); gix-object 0.66.1 (`LICENSE-MIT`); gix-odb 0.87.0 (`LICENSE-MIT`); gix-pack 0.77.0 (`LICENSE-MIT`); gix-packetline 0.24.1 (`LICENSE-MIT`); gix-parallel 0.50.1 (`LICENSE-MIT`); gix-path 0.14.2 (`LICENSE-MIT`); gix-pathspec 0.22.1 (`LICENSE-MIT`); gix-protocol 0.68.0 (`LICENSE-MIT`); gix-quote 0.10.2 (`LICENSE-MIT`); gix-ref 0.69.1 (`LICENSE-MIT`); gix-refspec 0.47.1 (`LICENSE-MIT`); gix-revision 0.52.0 (`LICENSE-MIT`); gix-revwalk 0.38.0 (`LICENSE-MIT`); gix-sec 0.16.1 (`LICENSE-MIT`); gix-shallow 0.15.1 (`LICENSE-MIT`); gix-status 0.37.0 (`LICENSE-MIT`); gix-submodule 0.36.1 (`LICENSE-MIT`); gix-tempfile 26.0.1 (`LICENSE-MIT`); gix-trace 0.3.2 (`LICENSE-MIT`); gix-transport 0.62.0 (`LICENSE-MIT`); gix-traverse 0.64.0 (`LICENSE-MIT`); gix-url 0.40.1 (`LICENSE-MIT`); gix-utils 0.5.3 (`LICENSE-MIT`); gix-validate 0.13.2 (`LICENSE-MIT`); gix-worktree 0.59.0 (`LICENSE-MIT`); gix-worktree-stream 0.39.0 (`LICENSE-MIT`); gix-zlib 0.4.1 (`LICENSE-MIT`); raw-window-metal 1.1.0 (`LICENSE-MIT`); siphasher 1.0.4 (`LICENSE-MIT`).
+Used by: dynify 0.1.2 (`LICENSE-MIT`); dynify-macros 0.1.2 (`LICENSE-MIT`); gix 0.91.0 (`LICENSE-MIT`); gix-actor 0.45.0 (`LICENSE-MIT`); gix-attributes 0.38.0 (`LICENSE-MIT`); gix-bitmap 0.6.2 (`LICENSE-MIT`); gix-blame 0.21.0 (`LICENSE-MIT`); gix-chunk 0.10.2 (`LICENSE-MIT`); gix-command 0.12.2 (`LICENSE-MIT`); gix-commitgraph 0.43.0 (`LICENSE-MIT`); gix-config 0.63.0 (`LICENSE-MIT`); gix-config-value 0.21.2 (`LICENSE-MIT`); gix-date 0.19.0 (`LICENSE-MIT`); gix-diff 0.71.0 (`LICENSE-MIT`); gix-dir 0.33.0 (`LICENSE-MIT`); gix-discover 0.58.0 (`LICENSE-MIT`); gix-encoding 0.1.0 (`LICENSE-MIT`); gix-error 0.5.3 (`LICENSE-MIT`); gix-filter 0.37.0 (`LICENSE-MIT`); gix-fs 1.0.0 (`LICENSE-MIT`); gix-glob 0.30.0 (`LICENSE-MIT`); gix-hash 0.29.0 (`LICENSE-MIT`); gix-hashtable 0.19.0 (`LICENSE-MIT`); gix-ignore 0.25.0 (`LICENSE-MIT`); gix-index 0.59.0 (`LICENSE-MIT`); gix-lock 27.0.0 (`LICENSE-MIT`); gix-macros 0.2.2 (`LICENSE-MIT`); gix-merge 0.24.0 (`LICENSE-MIT`); gix-note 0.4.0 (`LICENSE-MIT`); gix-object 0.67.0 (`LICENSE-MIT`); gix-odb 0.88.0 (`LICENSE-MIT`); gix-pack 0.78.0 (`LICENSE-MIT`); gix-packetline 0.24.2 (`LICENSE-MIT`); gix-parallel 0.50.2 (`LICENSE-MIT`); gix-path 0.14.2 (`LICENSE-MIT`); gix-pathspec 0.23.0 (`LICENSE-MIT`); gix-protocol 0.69.0 (`LICENSE-MIT`); gix-quote 0.10.2 (`LICENSE-MIT`); gix-ref 0.70.0 (`LICENSE-MIT`); gix-refspec 0.48.0 (`LICENSE-MIT`); gix-revision 0.53.0 (`LICENSE-MIT`); gix-revwalk 0.39.0 (`LICENSE-MIT`); gix-sec 0.17.0 (`LICENSE-MIT`); gix-shallow 0.16.0 (`LICENSE-MIT`); gix-status 0.38.0 (`LICENSE-MIT`); gix-submodule 0.37.0 (`LICENSE-MIT`); gix-tempfile 27.0.0 (`LICENSE-MIT`); gix-trace 0.3.2 (`LICENSE-MIT`); gix-transport 0.63.0 (`LICENSE-MIT`); gix-traverse 0.65.0 (`LICENSE-MIT`); gix-url 0.41.0 (`LICENSE-MIT`); gix-utils 0.5.3 (`LICENSE-MIT`); gix-validate 0.13.2 (`LICENSE-MIT`); gix-worktree 0.60.0 (`LICENSE-MIT`); gix-worktree-stream 0.40.0 (`LICENSE-MIT`); gix-zlib 0.4.1 (`LICENSE-MIT`); raw-window-metal 1.1.0 (`LICENSE-MIT`); siphasher 1.0.4 (`LICENSE-MIT`).
 
 ```text
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -12815,7 +12819,7 @@ limitations under the License.
 
 ### T0178
 
-Used by: faster-hex 0.10.1 (`LICENSE`).
+Used by: faster-hex 2.2.0 (`LICENSE`).
 
 ```text
 MIT License
@@ -12839,6 +12843,28 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+Third-party notices
+-------------------
+
+This distribution includes code derived from the following MIT-licensed projects.
+Their copyright and permission notices are included with this distribution:
+
+* stdsimd (SIMD encoding), The Rust Project Developers:
+  https://github.com/rust-lang/stdsimd
+  See LICENSE-THIRD-PARTY/Rust Project Developers.
+  stdsimd offers MIT or Apache-2.0; the included work is used under MIT.
+* fast-hex (SIMD decoding), Zach Bjornson:
+  https://github.com/zbjornson/fast-hex
+  See LICENSE-THIRD-PARTY/fast-hex.
+
+* const-hex (saturating nibble mapping):
+  https://github.com/DaniPopes/const-hex
+  See LICENSE-THIRD-PARTY/const-hex.
+
+* vsimd (ALSW hex decoding), Nugine:
+  https://github.com/Nugine/simd
+  See LICENSE-THIRD-PARTY/vsimd.
 ```
 
 ### T0179
@@ -23870,7 +23896,7 @@ SOFTWARE.
 
 ### T0355
 
-Used by: quick-xml 0.41.0 (`LICENSE-MIT.md`); quick-xml 0.42.0 (`LICENSE-MIT.md`).
+Used by: quick-xml 0.41.0 (`LICENSE-MIT.md`); quick-xml 0.43.0 (`LICENSE-MIT.md`).
 
 ```text
 The MIT License (MIT)
@@ -25161,7 +25187,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### T0374
 
-Used by: redox_syscall 0.5.18 (`LICENSE`).
+Used by: redox_syscall 0.5.18 (`LICENSE`); redox_syscall 0.9.5 (`LICENSE`).
 
 ```text
 Copyright (c) 2017 Redox OS Developers
@@ -28493,7 +28519,7 @@ SOFTWARE.
 
 ### T0447
 
-Used by: sysinfo 0.31.4 (`LICENSE`); sysinfo 0.38.4 (`LICENSE`).
+Used by: sysinfo 0.31.4 (`LICENSE`); sysinfo 0.40.5 (`LICENSE`).
 
 ```text
 The MIT License (MIT)
@@ -29554,7 +29580,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### T0471
 
-Used by: tree-sitter 0.26.13 (`LICENSE`); tree-sitter runtime with ICU Unicode headers, in tree-sitter 0.26.13 (`LICENSE`); tree-sitter-css 0.25.0 (`LICENSE`); tree-sitter-language 0.1.7 (`LICENSE`).
+Used by: tree-sitter 0.27.3 (`LICENSE`); tree-sitter runtime with ICU Unicode headers, in tree-sitter 0.27.3 (`LICENSE`); tree-sitter-css 0.25.0 (`LICENSE`); tree-sitter-language 0.1.9 (`LICENSE`).
 
 ```text
 The MIT License (MIT)
@@ -29582,7 +29608,7 @@ SOFTWARE.
 
 ### T0472
 
-Used by: tree-sitter runtime with ICU Unicode headers, in tree-sitter 0.26.13 (`src/unicode/LICENSE`).
+Used by: tree-sitter runtime with ICU Unicode headers, in tree-sitter 0.27.3 (`src/unicode/LICENSE`).
 
 ```text
 COPYRIGHT AND PERMISSION NOTICE (ICU 58 and later)

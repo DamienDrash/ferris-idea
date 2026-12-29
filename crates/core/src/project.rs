@@ -8,6 +8,7 @@ use quick_xml::events::Event;
 use serde::Serialize;
 
 use crate::run::{RunConfig, RunKind};
+use crate::xml_error::xml_reason;
 
 /// Build tool of a module.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -782,7 +783,7 @@ fn parse_pom(text: &str) -> Result<Pom, String> {
             let before = &text[..at];
             let line = before.matches('\n').count() + 1;
             let column = before.len() - before.rfind('\n').map_or(0, |i| i + 1) + 1;
-            format!("line {line}, column {column}: {e}")
+            format!("line {line}, column {column}: {}", xml_reason(&e))
         })?;
         match event {
             Event::Start(t) => {

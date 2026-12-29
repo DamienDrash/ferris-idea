@@ -441,7 +441,7 @@ impl TodoToolView {
             .child(label)
             .semantics(
                 Semantics::new(Role::Button)
-                    .name(control.title)
+                    .name(crate::tips::title(control))
                     .test_id(control.name)
                     .selected(on)
                     .action(AxAction::Click)

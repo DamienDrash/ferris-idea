@@ -11,7 +11,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use accesskit::{Action, Node, Role, Toggled};
+use accesskit::{Action, Live, Node, Role, Toggled};
 use serde::{Deserialize, Serialize};
 
 /// A node id, stable for the node's lifetime (behaviour 4).
@@ -299,6 +299,9 @@ pub struct Semantics {
     /// it (a table row whose double click opens the table's data); `None`: a double click has its
     /// declared effects (`SPEC-0319` v10 behaviour 16d).
     pub opens: Option<Reserved>,
+    /// How a screen reader speaks its text when it comes or changes, without the focus on it; set
+    /// by [`Semantics::spoken`] (`SPEC-0319` v18 behaviour 45c).
+    live: Option<Live>,
 }
 
 impl Semantics {
@@ -333,7 +336,18 @@ impl Semantics {
             takes: Vec::new(),
             drops: None,
             opens: None,
+            live: None,
         }
+    }
+
+    /// A sentence that a screen reader speaks when it comes or changes, wherever the focus is
+    /// (`SPEC-0319` v18 behaviour 45c). The sentence is the value of a label: only that is spoken on
+    /// every platform (macOS speaks a value, Windows and Linux a name, which for a label is its
+    /// value). The test id keeps the node the same while the sentence changes.
+    pub fn spoken(test_id: impl Into<String>, sentence: impl Into<String>, live: Live) -> Self {
+        let mut said = Self::new(Role::Label).test_id(test_id).value(sentence);
+        said.live = Some(live);
+        said
     }
 
     /// An element known only by its test id (a `hit_targets::mark` site, migration step 1): no
@@ -608,6 +622,16 @@ impl UiNode {
     /// Expanded state, if it has one.
     pub fn expanded(&self) -> Option<bool> {
         self.node.is_expanded()
+    }
+
+    /// How a screen reader speaks its text when it comes or changes (`polite`, `assertive`);
+    /// `None` when it does not (`SPEC-0319` v18 behaviour 45c).
+    pub fn live(&self) -> Option<&'static str> {
+        match self.node.live()? {
+            Live::Off => None,
+            Live::Polite => Some("polite"),
+            Live::Assertive => Some("assertive"),
+        }
     }
 
     /// Whether it takes text.
@@ -992,6 +1016,10 @@ pub struct ElementInfo {
     /// Opening it (a double click) is reserved for the user (`SPEC-0319` v10 behaviour 16d).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opens_reserved: Option<Reserved>,
+    /// Spoken by a screen reader when it comes or changes: `polite` or `assertive`
+    /// (`SPEC-0319` v18 behaviour 45c).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live: Option<String>,
 }
 
 impl ElementInfo {
@@ -1043,6 +1071,7 @@ impl ElementInfo {
             effects: node.effects.clone(),
             reserved: node.reserved,
             opens_reserved: node.opens,
+            live: node.live().map(str::to_owned),
         }
     }
 
@@ -1068,6 +1097,9 @@ impl ElementInfo {
         }
         if !self.states.is_empty() {
             line.push_str(&format!(" [{}]", self.states.join(", ")));
+        }
+        if let Some(live) = &self.live {
+            line.push_str(&format!(" (live, {live})"));
         }
         line
     }
@@ -1123,6 +1155,7 @@ impl Painted {
         self.bounds == other.bounds
             && a.test_id == b.test_id
             && a.overlay == b.overlay
+            && a.live.is_some() == b.live.is_some()
             && (a.test_id.is_some() || (a.role == b.role && a.name == b.name))
     }
 
@@ -1174,6 +1207,9 @@ impl Painted {
         }
         if let Some(c) = sem.checked {
             node.set_toggled(if c { Toggled::True } else { Toggled::False });
+        }
+        if let Some(live) = sem.live {
+            node.set_live(live);
         }
         if self.visible.is_none() {
             node.set_hidden();
@@ -1406,7 +1442,14 @@ fn whole(painted: &[Painted]) -> (Tree, Option<ElementId>) {
             }
         }
     }
-    let placed: Vec<(Rect, bool)> = list.iter().map(|n| (n.bounds(), n.overlay)).collect();
+    let placed: Vec<Placed> = list
+        .iter()
+        .map(|n| Placed {
+            bounds: n.bounds(),
+            overlay: n.overlay,
+            leaf: n.node.live().is_some(),
+        })
+        .collect();
     // Equal bounds could make two nodes each other's parent; the earlier one wins.
     for (at, parent) in parents(&placed).into_iter().enumerate() {
         list[at].order = at;
@@ -1428,21 +1471,31 @@ fn whole(painted: &[Painted]) -> (Tree, Option<ElementId>) {
     (tree, announced)
 }
 
+/// What the hierarchy comes from.
+#[derive(Debug, Clone, Copy)]
+struct Placed {
+    bounds: Rect,
+    overlay: bool,
+    /// A spoken sentence: platforms speak what is in one too, such as a button beside the words.
+    leaf: bool,
+}
+
 /// Whether element `j` can be the parent of element `i`: it contains it, equal ones only when
-/// painted earlier. An overlay is never the parent of an element painted before it.
-fn can_hold(all: &[(Rect, bool)], j: usize, i: usize) -> bool {
-    let ((pb, overlay), (b, _)) = (&all[j], &all[i]);
-    j != i && pb.contains_rect(b) && (!pb.same(b) || j < i) && !(*overlay && j > i)
+/// painted earlier. An overlay is never the parent of an element painted before it, a spoken
+/// sentence never one at all.
+fn can_hold(all: &[Placed], j: usize, i: usize) -> bool {
+    let (p, b) = (&all[j], &all[i].bounds);
+    j != i
+        && !p.leaf
+        && p.bounds.contains_rect(b)
+        && (!p.bounds.same(b) || j < i)
+        && !(p.overlay && j > i)
 }
 
 /// The smallest of `candidates` that can be the parent of element `i`.
-fn smallest(
-    all: &[(Rect, bool)],
-    candidates: impl Iterator<Item = usize>,
-    i: usize,
-) -> Option<usize> {
+fn smallest(all: &[Placed], candidates: impl Iterator<Item = usize>, i: usize) -> Option<usize> {
     candidates.filter(|j| can_hold(all, *j, i)).min_by(|a, b| {
-        let (x, y) = (all[*a].0.area(), all[*b].0.area());
+        let (x, y) = (all[*a].bounds.area(), all[*b].bounds.area());
         x.total_cmp(&y).then(b.cmp(a))
     })
 }
@@ -1450,22 +1503,25 @@ fn smallest(
 /// The parent of each element, from the bounds. A frame has up to thousands of elements, so only
 /// those of the same height in the window are compared: the window is cut into strips, and an
 /// element's parent is in the strip of its upper edge.
-fn parents(all: &[(Rect, bool)]) -> Vec<Option<usize>> {
+fn parents(all: &[Placed]) -> Vec<Option<usize>> {
     const STRIPS: usize = 256;
-    let top = all.iter().map(|(b, _)| b.y).fold(f32::MAX, f32::min);
-    let end = all.iter().map(|(b, _)| b.y + b.h).fold(f32::MIN, f32::max);
+    let top = all.iter().map(|p| p.bounds.y).fold(f32::MAX, f32::min);
+    let end = all
+        .iter()
+        .map(|p| p.bounds.y + p.bounds.h)
+        .fold(f32::MIN, f32::max);
     let height = ((end - top) / STRIPS as f32).max(1.);
     // The cast clamps to 0 below; the tolerance of `contains_rect` is half a pixel.
     let strip = |y: f32| (((y - top) / height) as usize).min(STRIPS - 1);
     let mut strips: Vec<Vec<usize>> = vec![Vec::new(); STRIPS];
-    for (j, (b, _)) in all.iter().enumerate() {
+    for (j, Placed { bounds: b, .. }) in all.iter().enumerate() {
         let (from, to) = (strip(b.y - 1.), strip(b.y + b.h.max(0.) + 1.));
         for s in &mut strips[from..=to] {
             s.push(j);
         }
     }
     (0..all.len())
-        .map(|i| smallest(all, strips[strip(all[i].0.y)].iter().copied(), i))
+        .map(|i| smallest(all, strips[strip(all[i].bounds.y)].iter().copied(), i))
         .collect()
 }
 
@@ -1622,6 +1678,9 @@ impl Tree {
             if a.actions != b.actions || a.effects != b.effects {
                 props.push("actions");
             }
+            if a.live != b.live {
+                props.push("live");
+            }
             if props.is_empty() {
                 props.push("other");
             }
@@ -1661,7 +1720,7 @@ impl TreeDiff {
 pub struct ChangedNode {
     /// The node now.
     pub element: ElementInfo,
-    /// `name`, `value`, `states`, `bounds`, `actions`.
+    /// `name`, `value`, `states`, `bounds`, `actions`, `live`.
     pub properties: Vec<String>,
 }
 
@@ -1676,19 +1735,24 @@ mod tests {
     /// The strips change only how fast the parents are found.
     #[test]
     fn parents_are_those_of_comparing_every_pair() {
+        let placed = |bounds, overlay, leaf| Placed {
+            bounds,
+            overlay,
+            leaf,
+        };
         let mut seed = 7u64;
         let mut next = |below: u64| {
             seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
             ((seed >> 33) % below) as f32
         };
         for round in 0..20 {
-            let mut all = vec![(Rect::new(0., 0., 1400., 900.), false)];
+            let mut all = vec![placed(Rect::new(0., 0., 1400., 900.), false, false)];
             for n in 0..400u64 {
                 let (w, h) = (next(700) / 2., next(400) / 2.);
                 let r = Rect::new(next(1400), next(1200) - 150.25, w, h);
-                all.push((r, n % 9 == 0));
+                all.push(placed(r, n % 9 == 0, n % 11 == 0));
                 if n % 7 == 0 {
-                    all.push((r, false));
+                    all.push(placed(r, false, false));
                 }
             }
             let every: Vec<Option<usize>> = (0..all.len())
@@ -1918,7 +1982,7 @@ mod tests {
                 all.pop();
             }
             let at = next(all.len());
-            match next(14) {
+            match next(15) {
                 0 => all[at].0.name = Some(format!("Name {frame}")),
                 1 => all[at].1.x += 25.,
                 2 => all[at].1.h *= 4.,
@@ -1936,6 +2000,10 @@ mod tests {
                     twice = true;
                 }
                 12 => all[at].0.value = Some("text".into()),
+                13 => {
+                    let live = &mut all[at].0.live;
+                    *live = live.is_none().then_some(Live::Polite);
+                }
                 _ => {}
             }
             let tree = collected(&all, &mut said, focus).finish_after(&mut last, frame as u64);
@@ -1955,6 +2023,84 @@ mod tests {
             shared > 100,
             "{shared} frames took nodes from the one before"
         );
+    }
+
+    /// SPEC-0319 v18 AK-30: a spoken sentence reaches the tree with its text and its urgency, stays
+    /// one node while it changes, and holds nothing that would be spoken with it.
+    #[test]
+    fn ak30_a_spoken_sentence_is_live_in_the_tree() {
+        let bar = r(0., 0., 400., 20.);
+        let frame = |live, text: &str| -> Entries {
+            let button = r(300., 2., 80., 16.);
+            vec![
+                (
+                    Semantics::new(Role::Status).name("Status bar"),
+                    bar,
+                    Some(bar),
+                ),
+                (Semantics::spoken("answer", text, live), bar, Some(bar)),
+                (
+                    Semantics::new(Role::Button).name("Trust Project…"),
+                    button,
+                    Some(button),
+                ),
+            ]
+        };
+        let (mut last, mut said) = (LastFrame::default(), Said::default());
+        let mut show = |live, text: &str| {
+            collected(&frame(live, text), &mut said, None).finish_after(&mut last, 1)
+        };
+        let answer = |t: &Tree| {
+            let found = t.iter().find(|n| n.test_id() == Some("answer"));
+            found.unwrap().clone()
+        };
+        let refused = show(Live::Polite, "Not started: safe mode");
+        let node = answer(&refused);
+        assert_eq!(node.node.live(), Some(Live::Polite));
+        // What each platform speaks: the value of a label, which has no name beside it.
+        assert_eq!(node.role(), Role::Label);
+        assert_eq!(node.raw_value(), Some("Not started: safe mode"));
+        assert_eq!(node.name(), None);
+        // The button lies in the sentence's bounds and still beside it, in the bar.
+        assert!(node.children.is_empty(), "{node:?}");
+        let bar = refused.get(refused.roots()[0]).unwrap();
+        assert_eq!((bar.role(), bar.children.len()), (Role::Status, 2));
+        assert_eq!(bar.node.live(), None);
+
+        // Only the sentence is said again when it changes, by the same node.
+        let done = show(Live::Polite, "Started");
+        let changed = done.changed_since(&refused).unwrap();
+        assert_eq!(changed.len(), 1);
+        assert_eq!(
+            (changed[0].id, changed[0].raw_value()),
+            (node.id, Some("Started"))
+        );
+        let urgent = show(Live::Assertive, "Started");
+        assert_eq!(urgent.changed_since(&done).unwrap().len(), 1);
+
+        // The driver's clients read it too.
+        let view = View::in_process();
+        assert_eq!(urgent.diff(&done, &view).changed[0].properties, ["live"]);
+        let (json, _) = urgent.to_json(None, 10, 100, &view);
+        assert_eq!(json[0]["children"][0]["live"], "assertive");
+        assert_eq!(json[0]["children"][1].get("live"), None);
+        let (text, _) = urgent.outline(None, 10, 100, &view);
+        assert!(
+            text.contains("#answer value=\"Started\" (live, assertive)"),
+            "{text}"
+        );
+        assert_eq!(answer(&show(Live::Off, "Started")).live(), None);
+    }
+
+    #[test]
+    fn a_spoken_secret_has_no_words() {
+        let at = r(0., 0., 100., 20.);
+        let mut b = TreeBuilder::new();
+        let token = Semantics::spoken("token", "tok-known-secret", Live::Polite).secret();
+        b.push(token, at, Some(at));
+        let tree = b.finish(1);
+        assert_eq!(tree.iter().next().unwrap().raw_value(), None);
+        assert!(!format!("{tree:?}").contains("known-secret"));
     }
 
     #[test]

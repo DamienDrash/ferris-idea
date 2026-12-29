@@ -46,6 +46,7 @@ use crate::tickets_view::plan::IterForm;
 use crate::tips::Tipped;
 use crate::workbench_view::c;
 
+// not-shown-from: agents read these; the window shows tooltips.ftl (SPEC-0369), compared in tips.rs.
 static REFRESH: Control =
     Control::new("tickets-refresh", "Refresh").detail("Reads the tickets of this project again");
 static SHOW_CLOSED: Control = Control::new("tickets-show-closed", "Show Closed")
@@ -81,6 +82,23 @@ static LANES: Control = Control::new("tickets-swimlanes", "Swimlanes")
 static NEW: Control = Control::new("tickets-new", "New").detail("Writes a new ticket");
 static EDIT: Control =
     Control::new("tickets-edit", "Edit").detail("Changes the selected ticket's fields");
+
+// not-shown-to-here
+
+/// Every control above, for the test of the tooltips' texts.
+#[cfg(test)]
+pub(crate) fn controls() -> Vec<&'static Control> {
+    let single = [
+        &REFRESH,
+        &SHOW_CLOSED,
+        &EXPORT,
+        &STAGES,
+        &LANES,
+        &NEW,
+        &EDIT,
+    ];
+    VIEWS.iter().chain(single).collect()
+}
 
 /// A field of the New and Edit form (behaviour 39).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -740,6 +758,7 @@ impl TicketsToolView {
     ) -> impl IntoElement + use<> {
         let p = Palette::current();
         let name = control.name;
+        let title = crate::tips::title(control);
         div()
             .id(name)
             .tip(control)
@@ -752,10 +771,10 @@ impl TicketsToolView {
             .text_color(c(p.ui_muted))
             .when(on, |d| d.bg(c(p.tree_selection)))
             .hover(|s| s.bg(c(p.toolbar_hover)))
-            .child(control.title)
+            .child(title.clone())
             .semantics(
                 Semantics::new(Role::Button)
-                    .name(control.title)
+                    .name(title)
                     .test_id(name)
                     .selected(on)
                     .action(AxAction::Click)

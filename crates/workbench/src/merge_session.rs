@@ -7,6 +7,7 @@
 use std::ops::Range;
 
 use ferris_idea_editor::{Caret, Carets, Edit, Motion, Position, TextBuffer};
+use ferris_idea_i18n::t;
 use ferris_idea_vcs::{
     Chunk, ChunkKind, Conflict, Merge3, Outcome, Resolution, changed_words, has_conflict_markers,
     merge_model, merge_outcome,
@@ -79,16 +80,14 @@ pub struct Counts {
 /// The counter of the header: changes, ignored changes and open conflicts (behaviour 24).
 pub fn counter(c: Counts) -> String {
     let conflicts = if c.open == 0 {
-        "All conflicts resolved".to_owned()
+        t!("merge-all-resolved")
     } else {
-        format!("{} of {} conflicts open", c.open, c.conflicts)
+        t!("merge-open-of", open = c.open, all = c.conflicts)
     };
     let changes = match (c.changes, c.ignored) {
         (0, _) => return conflicts,
-        (1, 0) => "1 change".to_owned(),
-        (n, 0) => format!("{n} changes"),
-        (1, i) => format!("1 change ({i} ignored)"),
-        (n, i) => format!("{n} changes ({i} ignored)"),
+        (n, 0) => t!("merge-changes", n = n),
+        (n, i) => t!("merge-changes-ignored", n = n, ignored = i),
     };
     format!("{changes} · {conflicts}")
 }

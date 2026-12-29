@@ -281,15 +281,17 @@ pub(crate) fn run_started(
     serve_opened_files(cx);
     cx.on_app_quit(|_| async { ferris_idea_languages::pool::shutdown() })
         .detach();
+    // From here on every way this process ends goes through `end_started_programs`.
+    ferris_idea_core::agent_host::ending::agents_end_with_this_process();
     // Programs of run configurations end with Ferris IDEA, with their children (SPEC-0261 v3
     // behaviour 13). Done before the quit hooks' futures, which only get a short time.
     // However the quit came about, the process is gone within the deadline (SPEC-0261 v4
     // behaviour 17): ending windows with debug sessions took minutes in a window run.
     cx.on_app_quit(|_| {
         ferris_idea_core::arm_quit_deadline();
-        ferris_idea_core::end_all_runs(std::time::Duration::from_millis(500));
-        // Local model servers it started end too (SPEC-0350 v2 behaviour 27).
-        ferris_idea_core::local_model_server::stop_all(std::time::Duration::from_millis(500));
+        // Local model servers it started end too (SPEC-0350 v2 behaviour 27), and every hosted
+        // agent with what it started (SPEC-0393 behaviour 14).
+        ferris_idea_core::end_started_programs(ferris_idea_core::agent_host::ending::Grace::QUIT);
         async {}
     })
     .detach();

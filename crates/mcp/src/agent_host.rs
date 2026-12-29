@@ -223,7 +223,7 @@ fn view(s: &AgentSnapshot) -> Value {
             "command": p.command.as_deref().map(masked),
             "cwd": p.cwd.as_deref().map(masked),
             // What a paired device names to answer exactly this request (SPEC-0324 v11).
-            "seen": device::seen_mark(&s.id, p),
+            "seen": ferris_idea_core::overview::seen_mark(&s.id, p),
             "complete": device::complete(p),
         })).collect::<Vec<_>>(),
         "exited": s.exited,
@@ -292,13 +292,17 @@ impl IdeServer {
     /// Whether hosted agent `id` is withheld from the calling peer: it runs, but the peer may not
     /// read it (`SPEC-0349` v4 behaviour 6d).
     pub(crate) fn withheld(&self, id: &str) -> bool {
-        let who = self.conducting();
+        self.withheld_from(&self.conducting(), id)
+    }
+
+    /// [`Self::withheld`] for the caller `who`.
+    pub(crate) fn withheld_from(&self, who: &Caller, id: &str) -> bool {
         who.is_peer()
             && self.agent_host.snapshot(id).is_ok()
             && self
                 .agent_host
                 .conductors()
-                .check_conductor(&who, id)
+                .check_conductor(who, id)
                 .is_err()
     }
 

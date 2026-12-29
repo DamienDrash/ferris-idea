@@ -1,6 +1,6 @@
 # SPEC-0066: Find in Files panel
 
-- **Version:** 7 · **Date:** 2026-11-17 (v7: the list shows the matches of unsaved editors, behaviour 19, AK-9, beta finding B1 of hand test 6); 2026-11-12 (v2: Replace in Files; v3: side-by-side comparison OBS-0023 —
+- **Version:** 8 · **Date:** 2026-12-29 (v8: the buttons by key, behaviour 20, AK-10, roadmap M25.5); 2026-11-17 (v7: the list shows the matches of unsaved editors, behaviour 19, AK-9, beta finding B1 of hand test 6); 2026-11-12 (v2: Replace in Files; v3: side-by-side comparison OBS-0023 —
   scope, preview, pinning, comments and strings, line breaks; v4: only the project's own sources,
   decision of the Project Owner of 2026-11-12; v5: a replacement changes what the list shows; v6: the
   toggle and the line for a remote project too, same decision for the remaining places)
@@ -116,6 +116,16 @@ behaviour 13, SPEC-0318 v8 behaviour 13).**
    Before v7 the list kept showing "2 matches in 1 file" with the old text of the open file after
    Replace All. [GEN]
 
+**v8 (redesign, roadmap M25.5: Replace and Replace All could only be clicked).**
+20. **The buttons by key:** Tab goes from the query to the replacement (while replacing), the file
+   mask, Replace, Replace All, Close and back to the query; without the replacement field from the
+   file mask to Close. Shift+Tab goes the other way. Enter and Space press the button with the focus,
+   which has a visible outline; a held key presses once, Up and Down still choose the match, and the
+   focus stays on the button. So that Replace All is not pressed by accident: Enter in a field never
+   replaces, Close stands between Replace All and the query (Shift+Tab from the query does not land on
+   Replace All), and a click on a button does not give it the focus. What the buttons do is unchanged.
+   [GEN]
+
 ## Acceptance criteria
 - **AK-1** Rows per file and match, match position after trimming the line, selection skipping file rows
   without wrapping, summary texts (unit test).
@@ -155,6 +165,12 @@ behaviour 13, SPEC-0318 v8 behaviour 13).**
   (`find_in_files_model::tests::the_list_shows_the_matches_of_unsaved_editors`); in the harness
   window, after Replace All over an open and a closed file, the list shows no match
   (`workflow_a_beta_handtests.rs::hand_test_6_replace_in_files`).
+
+- **AK-10 (v8, behaviour 20)** In a window, with the keyboard alone: Replace in Files opens, Tab
+  reaches Replace and Replace All, Enter changes the selected match, then all; Enter in the fields
+  and a held Enter replace nothing more; Close by Enter gives the editor the focus. With the mouse
+  alone: both buttons and Close, and the focus does not move to the button
+  (`crates/workbench/tests/it/replace_in_files_keys.rs`).
 
 ## Out of scope
 Replace in Files for a remote project (since v6 its search follows behaviours 14 to 16). Files whose matches are only in unsaved editor text (the files to search are read on disk; since v7 the matches of a listed file come from its editor), a replace preview per match,

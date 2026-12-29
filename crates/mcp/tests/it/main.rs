@@ -39,6 +39,7 @@ mod models;
 mod open_files;
 mod own_ssh_hosts;
 mod planning;
+mod projects_overview;
 mod protocol;
 #[cfg(unix)]
 mod remote_debug_start;
@@ -54,6 +55,7 @@ mod safe_mode_servers;
 mod sandbox;
 mod scheduler;
 mod session_history;
+mod skills;
 mod store_change;
 mod task_graph;
 mod task_runs;

@@ -1698,7 +1698,12 @@ impl WorkbenchView {
             } else {
                 let _ = live.save(&doc, false);
             }
-            let states = live.doc_states();
+            // Why it was not saved is in the states: a busy session is asked again, as for the save.
+            let mut states = live.doc_states();
+            while states.is_none() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(2));
+                states = live.doc_states();
+            }
             let r = self.remote_project.as_mut()?;
             if let Some(states) = states {
                 r.states = states;

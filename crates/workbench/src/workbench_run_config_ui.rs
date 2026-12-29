@@ -2,6 +2,7 @@
 //! `workbench_view.rs` without a change (ROADMAP M8.8).
 
 use super::*;
+use ferris_idea_i18n::t;
 
 impl WorkbenchView {
     /// Opens the configuration chooser (`ChooseRunConfiguration`, behaviour 2).
@@ -179,7 +180,7 @@ impl WorkbenchView {
         }
         // A remote project's configurations live on its host (SPEC-0318).
         let read_only = if self.files_elsewhere() {
-            Some("The configurations of a remote project are kept on its host; they are shown read-only here.".to_owned())
+            Some(t!("run-config-remote"))
         } else if !ferris_idea_core::trust::allows_project_code(&self.root) {
             Some("Safe mode: this project is not trusted, so its configurations are read-only and nothing starts (Trust Project… in the banner).".to_owned())
         } else {
@@ -218,9 +219,9 @@ impl WorkbenchView {
                     E::AskDiscard => {
                         this.drawn_question = Some((
                             crate::dialogs::DrawnQuestion {
-                                message: "Discard the changes to the run configurations?".into(),
-                                detail: "Nothing is written to .ferris-idea/run.toml.".into(),
-                                buttons: vec!["Discard".into(), "Cancel".into()],
+                                message: t!("run-config-ask-discard"),
+                                detail: t!("run-config-ask-discard-detail"),
+                                buttons: vec![t!("common-discard"), t!("common-cancel")],
                                 default: 1,
                                 cancel: Some(1),
                                 keys: Default::default(),
@@ -289,7 +290,7 @@ impl WorkbenchView {
             crate::dialogs::DrawnQuestion {
                 message,
                 detail,
-                buttons: vec!["Delete".into(), "Cancel".into()],
+                buttons: vec![t!("common-delete"), t!("common-cancel")],
                 default: 1,
                 cancel: Some(1),
                 keys: Default::default(),

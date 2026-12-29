@@ -11,7 +11,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use ferris_idea_i18n::t;
+use ferris_idea_i18n::{Protected, protected};
 use ferris_idea_remote::accept::Console;
 use ferris_idea_session::Right;
 use ferris_idea_session::room::access::Role;
@@ -44,20 +44,20 @@ pub fn right_line(r: Right) -> &'static str {
 pub const GUEST_ROLES: [Role; 3] = [Role::Viewer, Role::Editor, Role::Runner];
 
 /// A guest's role as the window names it.
-pub fn role_label(role: Role) -> String {
+pub fn role_label(role: Role) -> Protected {
     match role {
-        Role::Runner | Role::Admin => t!("share-role-runner"),
-        Role::Editor => t!("share-role-editor"),
-        Role::Viewer | Role::Commenter => t!("share-role-viewer"),
+        Role::Runner | Role::Admin => protected!("share-role-runner"),
+        Role::Editor => protected!("share-role-editor"),
+        Role::Viewer | Role::Commenter => protected!("share-role-viewer"),
     }
 }
 
 /// One line per role: what it allows.
-pub fn role_line(role: Role) -> String {
+pub fn role_line(role: Role) -> Protected {
     match role {
-        Role::Runner | Role::Admin => t!("share-role-runner-allows"),
-        Role::Editor => t!("share-role-editor-allows"),
-        Role::Viewer | Role::Commenter => t!("share-role-viewer-allows"),
+        Role::Runner | Role::Admin => protected!("share-role-runner-allows"),
+        Role::Editor => protected!("share-role-editor-allows"),
+        Role::Viewer | Role::Commenter => protected!("share-role-viewer-allows"),
     }
 }
 
@@ -393,7 +393,7 @@ impl PairModel {
             Step::Waiting
         } else {
             Step::Ended(if self.guest {
-                t!("share-declined")
+                protected!("share-declined").into()
             } else {
                 "Declined: nothing was stored.".into()
             })
@@ -437,9 +437,9 @@ impl PairModel {
             let _ = reply.send(let_in.then(|| self.role.rights()));
         }
         self.step = Step::Ended(if let_in {
-            t!("share-letting-in", name = device.as_str())
+            protected!("share-letting-in", name = device.as_str()).into()
         } else {
-            t!("share-not-let-in", name = device.as_str())
+            protected!("share-not-let-in", name = device.as_str()).into()
         });
         self.letting_in = let_in.then_some(device);
     }
@@ -451,7 +451,7 @@ impl PairModel {
         };
         self.step = Step::Ended(if line.starts_with("paired ") {
             let role = role_label(self.role);
-            t!("share-let-in", name = name.as_str(), role = role.as_str())
+            protected!("share-let-in", name = name.as_str(), role = &role).into()
         } else {
             line.to_owned()
         });
@@ -569,7 +569,7 @@ mod tests {
             m.answer_role(true);
             assert_eq!(answer.recv().unwrap(), Some(role.rights()));
             m.heard("paired eve (ab12) with rights: view");
-            assert!(matches!(&m.step, Step::Ended(t) if t.contains(&role_label(role))));
+            assert!(matches!(&m.step, Step::Ended(t) if t.contains(role_label(role).as_str())));
         }
         let answer = asked(&mut m);
         m.answer_role(false);

@@ -2,6 +2,14 @@
 
 use super::*;
 
+/// The language is one of the whole process and tests run side by side: whoever sets it or reads a
+/// text in it holds this.
+static LANGUAGE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn language_alone() -> std::sync::MutexGuard<'static, ()> {
+    LANGUAGE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn sys(tags: &[&str]) -> Vec<String> {
     tags.iter().map(|t| (*t).to_owned()).collect()
 }
@@ -221,7 +229,7 @@ fn pseudo_locale_shows_length_and_bypassed_strings() {
 /// default of a process that chose nothing is English.
 #[test]
 fn switching_takes_effect_at_once() {
-    // One test owns the process-wide state, so the steps run in order.
+    let _alone = language_alone();
     assert_eq!(current_language(), "en");
     assert_eq!(message("language-name"), "English");
     assert_eq!(set_language("de"), "de");
@@ -275,4 +283,19 @@ fn the_mark_of_a_shared_project_counts_its_guests() {
     assert_eq!(say("bg", 0), "Споделен: още няма никого");
     assert_eq!(say("zh-CN", 0), "已共享：还没有人");
     assert_eq!(say("zh-CN", 1), "已共享：1 位访客");
+}
+
+/// SPEC-0369 behaviour 34: the files marked as protected, and the type that carries their texts.
+#[test]
+fn protected_texts_have_a_type_of_their_own() {
+    let _alone = language_alone();
+    let marked: Vec<&str> = (FILES.iter())
+        .filter(|(tag, _, src)| *tag == SOURCE && src.lines().any(|l| l.trim() == MARK))
+        .map(|(_, file, _)| *file)
+        .collect();
+    assert_eq!(marked, ["share.ftl"]);
+    let role = crate::protected!("share-role-viewer");
+    let text = crate::protected!("share-let-in", name = "Mia", role = &role);
+    assert_eq!(text.as_str(), "“Mia” can open this project now, as Viewer.");
+    assert_eq!(String::from(text.clone()), text.to_string());
 }

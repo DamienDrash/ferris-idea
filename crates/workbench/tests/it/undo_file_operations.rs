@@ -356,7 +356,7 @@ fn rename_move_and_delete_are_undone_from_the_tree(cx: &mut TestAppContext) {
     // Delete of one file: its content is back.
     delete(&bench, cx, &[root.join("b.txt")]);
     assert!(!root.join("b.txt").exists());
-    assert_eq!(status(&bench, cx), "Deleted b.txt (kept in Local History)");
+    assert_eq!(status(&bench, cx), "b.txt deleted.");
     assert_eq!(titles(&bench, cx).0.as_deref(), Some("Delete b.txt"));
     take_back(&bench, cx);
     assert_eq!(read(&root, "b.txt"), "beta\n");
@@ -490,6 +490,97 @@ fn the_agent_tool_takes_a_step_back_without_a_question(cx: &mut TestAppContext) 
             .unwrap_err()
             .contains("unknown action")
     );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// `SPEC-0275` AK-55 (v31, behaviour 51): the answer after a delete has the way back, by mouse and by
+/// key, without a question; it takes back that delete only, and overwrites nothing.
+#[gpui::test]
+fn the_answer_brings_back_what_was_deleted(cx: &mut TestAppContext) {
+    use ferris_idea_workbench::semantics::{self, Consumer};
+    let files = [
+        ("a.txt", "alpha\n"),
+        ("b.txt", "beta\n"),
+        ("dir/c.txt", "gamma\n"),
+    ];
+    let root = workspace("bring-back", &files, &[]);
+    semantics::set_consumer(Consumer::SelfTest, true);
+    let (bench, cx) = window(&root, cx);
+    let button = |bench: &Bench, cx: &mut VisualTestContext| {
+        let answer = bench.read_with(cx, |b, _| b.status_answer()).unwrap();
+        (answer.text, answer.button.map(|b| b.label))
+    };
+    let offer = Some("Bring Back".to_owned());
+    let press = |cx: &mut VisualTestContext, mouse: bool| {
+        if !mouse {
+            return key(cx, "alt-cmd-a");
+        }
+        cx.run_until_parked();
+        let (x, y) = cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let tree = semantics::tree(semantics::window_id(window)).unwrap();
+            let node = tree.iter().find(|n| n.test_id() == Some("answer-button"));
+            node.unwrap().visible_bounds.unwrap().centre()
+        });
+        cx.simulate_click(gpui::point(px(x), px(y)), gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+    for mouse in [false, true] {
+        delete(&bench, cx, &[root.join("b.txt")]);
+        assert!(!root.join("b.txt").exists());
+        assert_eq!(button(&bench, cx), ("b.txt deleted.".into(), offer.clone()));
+        press(cx, mouse);
+        assert_eq!(question(&bench, cx), None, "the press is the answer");
+        assert_eq!(read(&root, "b.txt"), "beta\n", "mouse: {mouse}");
+        assert_eq!(button(&bench, cx), ("b.txt is back.".into(), None));
+
+        // Several items, one of them a folder, are one press.
+        delete(&bench, cx, &[root.join("a.txt"), root.join("dir")]);
+        assert_eq!(
+            button(&bench, cx),
+            ("2 items deleted.".into(), offer.clone())
+        );
+        press(cx, mouse);
+        assert_eq!(read(&root, "a.txt"), "alpha\n");
+        assert_eq!(read(&root, "dir/c.txt"), "gamma\n");
+        assert_eq!(button(&bench, cx).0, "2 items are back.");
+    }
+
+    // Something took its place: nothing is overwritten, and the offer stands.
+    delete(&bench, cx, &[root.join("b.txt")]);
+    std::fs::write(root.join("b.txt"), "someone else's").unwrap();
+    press(cx, false);
+    assert_eq!(read(&root, "b.txt"), "someone else's");
+    let (said, offered) = button(&bench, cx);
+    assert!(said.contains("b.txt already exists"), "{said}");
+    assert_eq!(offered, offer);
+    std::fs::remove_file(root.join("b.txt")).unwrap();
+    press(cx, false);
+    assert_eq!(read(&root, "b.txt"), "beta\n");
+
+    // The delete was undone another way: the action does not go on to an older one.
+    delete(&bench, cx, &[root.join("a.txt")]);
+    delete(&bench, cx, &[root.join("b.txt")]);
+    bench.update_in(cx, |b, window, cx| {
+        let undo = serde_json::json!({"action": "undo"});
+        b.file_undo_call(&undo, window, cx).unwrap();
+        b.menu_action("FerrisIDEA.BringBack", window, cx);
+    });
+    cx.run_until_parked();
+    assert!(root.join("b.txt").is_file() && !root.join("a.txt").exists());
+    assert!(button(&bench, cx).0.starts_with("Nothing brought back"));
+
+    // Another operation came after the delete: the action takes neither of them back.
+    delete(&bench, cx, &[root.join("b.txt")]);
+    new_item(&bench, cx, NewKind::File, "m.txt");
+    bench.update_in(cx, |b, window, cx| {
+        b.menu_action("FerrisIDEA.BringBack", window, cx)
+    });
+    cx.run_until_parked();
+    assert!(root.join("m.txt").is_file() && !root.join("b.txt").exists());
+    let (said, offered) = button(&bench, cx);
+    assert!(said.starts_with("Nothing brought back"), "{said}");
+    assert_eq!(offered, None);
     let _ = std::fs::remove_dir_all(&root);
 }
 

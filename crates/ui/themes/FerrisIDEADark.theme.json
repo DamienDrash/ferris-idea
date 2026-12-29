@@ -113,6 +113,9 @@
     "*": {
       "foreground": "text-default"
     },
+    "FerrisIDEA": {
+      "controlBorderColor": "#929DB3"
+    },
     "ToolTip": {
       "infoForeground": "#B8C1D0",
       "shortcutForeground": "#B8C1D0"

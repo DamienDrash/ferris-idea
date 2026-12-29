@@ -43,6 +43,8 @@ pub struct Palette {
     pub ui_muted: Rgba,
     /// Dimmed UI text (`*.inactiveForeground`).
     pub ui_dim: Rgba,
+    /// The border of text fields and tick boxes, where the theme names one (behaviour 22).
+    control_border: Option<Rgba>,
     /// Line between editor tabs and text, gutter separator (`EditorTabs.underTabsBorderColor`).
     pub separator: Rgba,
     /// Selected tab (`EditorTabs.underlinedTabBackground`).
@@ -536,6 +538,7 @@ impl Palette {
             ui_text,
             ui_muted: r.ui(&["StatusBar.Widget.foreground"], ui_text),
             ui_dim: r.ui(&["*.inactiveForeground"], tint(0.6)),
+            control_border: theme.color("FerrisIDEA.controlBorderColor"),
             separator: r.ui(
                 &["EditorTabs.underTabsBorderColor", "Borders.color"],
                 tint(0.15),
@@ -655,6 +658,35 @@ impl Palette {
     /// A status colour as text, readable on islands and on popups (behaviour 16).
     pub fn status_text(&self, status: Status) -> Rgba {
         self.status_text[status as usize]
+    }
+
+    /// The border of a text field: 3 : 1 against what is beside it in Ferris IDEA's own two themes,
+    /// the line colour in the others (`SPEC-0060` behaviour 22).
+    pub fn field_border(&self) -> Rgba {
+        self.control_border.unwrap_or(self.separator)
+    }
+
+    /// The border of a tick box or radio button drawn as a box; `other` in a theme that names no
+    /// colour for it (behaviour 22).
+    pub fn box_border(&self, other: Rgba) -> Rgba {
+        self.control_border.unwrap_or(other)
+    }
+
+    /// The colour of the outline around the control that has the keys (`SPEC-0388` behaviour 70):
+    /// the theme's focus colour, else its accent, else its text, the first that reaches
+    /// [`MARK_CONTRAST`] on dialogs and on islands. Darcula's focus colour has 1.64 : 1 there.
+    pub fn focus_outline(&self) -> Rgba {
+        use ferris_idea_ui::theme::{contrast, over};
+        let island = self.island.rgb;
+        let grounds = [island, over(self.dialog.rgb, self.dialog.alpha, island)];
+        [self.focus, self.accent]
+            .into_iter()
+            .find(|c| {
+                grounds
+                    .iter()
+                    .all(|bg| contrast(over(c.rgb, c.alpha, *bg), *bg) >= MARK_CONTRAST)
+            })
+            .unwrap_or(self.ui_text)
     }
 
     /// The colour of a problem's wave, glyph or mark for the attribute key of its severity
@@ -940,7 +972,23 @@ mod tests {
         // On a selected list row a line of the dialog's ground lies between outline and fill.
         for (name, bg) in [("dialogs", dialog), ("islands", island)] {
             let what = format!("the focus outline on {name}");
-            out.push((what, on(p.focus, bg), bg, MARK_CONTRAST));
+            out.push((what, on(p.focus_outline(), bg), bg, MARK_CONTRAST));
+        }
+        // Fields, tick boxes and radio buttons in the themes that name a colour for them (behaviour
+        // 22, WCAG 2.2 1.4.11).
+        if p.control_border.is_some() {
+            for (name, bg) in [
+                ("dialogs", dialog),
+                ("islands", island),
+                ("popups", popup),
+                ("the window", window),
+                ("the editor", p.background),
+            ] {
+                let fields = on(p.field_border(), bg);
+                let boxes = on(p.box_border(p.ui_dim), bg);
+                out.push((format!("field border on {name}"), fields, bg, MARK_CONTRAST));
+                out.push((format!("tick box on {name}"), boxes, bg, MARK_CONTRAST));
+            }
         }
         for key in PROBLEM_KEYS {
             let mark = p.problem_mark(key);
@@ -970,6 +1018,18 @@ mod tests {
                     .then(|| format!("{what}: {fg:06x} on {bg:06x} is {ratio:.2} (< {min})"))
             })
             .collect()
+    }
+
+    /// SPEC-0060 v17 AK-25: only Ferris IDEA's own two themes have borders of their own for fields and
+    /// boxes, and the frame of a field is drawn with them; the other themes look as before.
+    #[test]
+    fn only_the_own_themes_have_control_borders() {
+        for id in ThemeId::ALL {
+            let p = Palette::bundled(id);
+            let own = matches!(id, ThemeId::FerrisIdeaDark | ThemeId::FerrisIdeaLight);
+            assert_eq!(p.control_border.is_some(), own, "{}", id.name());
+            assert_eq!(p.field_border() == p.separator, !own, "{}", id.name());
+        }
     }
 
     /// SPEC-0060 v10 AK-15: prints the contrast of every pair of every bundled theme
@@ -1036,8 +1096,6 @@ mod tests {
                     "syntax `string.escape`: cc7832 on 2b2b2b is 4.25 (< 4.5)",
                     "syntax `property`: 9876aa on 2b2b2b is 3.71 (< 4.5)",
                     "syntax `constant`: 9876aa on 2b2b2b is 3.71 (< 4.5)",
-                    "the focus outline on dialogs: 3d6185 on 3c3f41 is 1.64 (< 3)",
-                    "the focus outline on islands: 3d6185 on 3c3f41 is 1.64 (< 3)",
                 ],
             ),
             (
@@ -1070,6 +1128,19 @@ mod tests {
             assert_eq!(found, known, "{}", id.name());
         }
         assert_eq!(KNOWN.map(|(id, _)| id), ThemeId::ALL, "every bundled theme");
+    }
+
+    /// SPEC-0388 behaviour 70: a theme keeps its own focus colour where it can be seen; Darcula's
+    /// cannot, nor can its accent, so its text colour draws the outline.
+    #[test]
+    fn the_focus_outline_leaves_a_faint_focus_colour() {
+        for id in ThemeId::ALL {
+            let p = Palette::bundled(id);
+            let own = p.focus_outline().rgb == p.focus.rgb;
+            assert_eq!(own, id != ThemeId::Darcula, "{}", id.name());
+        }
+        let p = Palette::bundled(ThemeId::Darcula);
+        assert_eq!(p.focus_outline().rgb, p.ui_text.rgb);
     }
 
     fn is_light(rgb: u32) -> bool {

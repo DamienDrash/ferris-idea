@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, Lines, WriteHalf};
 
 /// Skips a test whose tool is missing; with `FERRIS_IDEA_REQUIRE_TOOLS` set (CI) it fails instead.
-fn skip(reason: &str) {
+pub(super) fn skip(reason: &str) {
     assert!(
         ferris_idea_core::product_var_os("FERRIS_IDEA_REQUIRE_TOOLS").is_none(),
         "required tool missing: {reason}"
@@ -31,7 +31,7 @@ impl Client {
         self.write.flush().await.unwrap();
     }
 
-    async fn request(&mut self, method: &str, params: Value) -> Value {
+    pub(super) async fn request(&mut self, method: &str, params: Value) -> Value {
         self.next_id += 1;
         let id = self.next_id;
         self.send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))
@@ -140,7 +140,7 @@ pub(super) async fn connect_exact(
 
 /// Connects with exactly these agent rights and the database permissions of the grant file
 /// beside the workspace ([`grant_file`]), as the real server reads them (SPEC-0012 v3).
-async fn connect_strict(
+pub(super) async fn connect_strict(
     grants: &[ferris_idea_core::Grant],
     configure: impl FnOnce(IdeServer, &std::path::Path) -> IdeServer,
 ) -> (Client, PathBuf) {

@@ -16,8 +16,15 @@ trust-done-folder = { $path } 中的所有项目现已受信任，包括以后�
 trust-not-kept = 项目保持安全模式：无法保存您的回答（{ $why }）
 trust-no-folder = 项目保持安全模式：Ferris IDEA 没有可保存您的回答的设置文件夹
 trust-banner = 安全模式：您可以阅读、编辑和保存。在您信任此项目之前，Ferris IDEA 不启动其任何程序，Git 也不更改任何内容。
+trust-banner-short = 安全模式：项目程序和 Git 更改均已关闭
+# The title is the one Find Action lists.
+trust-by-key = { $key }，然后选择“{ $title }”
 trust-refused = 未启动：此项目处于安全模式，Ferris IDEA 不启动其任何程序
 trust-refused-git = 未执行：此项目处于安全模式，Git 在此不更改任何内容。Git 可能启动项目指定的程序。您的文件保持原样
+trust-held = 已暂停：此项目处于安全模式
+trust-held-start = Ferris IDEA 不启动其任何程序
+trust-held-git = Git 在此不更改任何内容
+trust-held-commit = 安全模式：Git 在此不更改任何内容，因此提交和回滚均已暂停。
 
 trust-runs-cargo = 构建或检查项目时运行的程序，包括项目自身及其依赖项的程序（构建脚本、宏）
 trust-runs-build-rs = 构建或检查项目时运行的程序

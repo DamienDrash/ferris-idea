@@ -213,6 +213,52 @@ fn what_saves_by_itself_never_overwrites(cx: &mut TestAppContext) {
     }
 }
 
+/// AK-10: also while the session is busy an automatic save that saved nothing says so: with the reason
+/// when the session answers in time, else at least with the file.
+#[gpui::test]
+fn a_busy_session_never_hides_that_nothing_was_saved(cx: &mut TestAppContext) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let ms = std::time::Duration::from_millis;
+    // Held the whole time, then free every other 5 ms.
+    for (i, whole) in [true, false, false, false, false].into_iter().enumerate() {
+        let (root, bench, _editor, cx) = clash(&format!("busy-{i}"), true, false, cx);
+        let live = bench.read_with(cx, |b, _| b.remote_live()).unwrap();
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let (held, is_held) = std::sync::mpsc::channel();
+        let other = std::thread::spawn({
+            let stop = stop.clone();
+            move || {
+                while !stop.load(Ordering::SeqCst) {
+                    live.with(|_| {
+                        let _ = held.send(());
+                        std::thread::sleep(ms(5));
+                        while whole && !stop.load(Ordering::SeqCst) {
+                            std::thread::sleep(ms(1));
+                        }
+                    });
+                    std::thread::sleep(ms(5));
+                }
+            }
+        });
+        is_held.recv().unwrap();
+        // The session is free again before the window draws.
+        let said = bench.update(cx, |b, cx| {
+            b.save_on_deactivation(cx);
+            stop.store(true, Ordering::SeqCst);
+            b.status_answer().map(|a| a.text).unwrap_or_default()
+        });
+        other.join().unwrap();
+        let begins = match whole {
+            true => "Not saved when the window lost the focus: a.txt",
+            false => "Not saved automatically: another program changed a.txt",
+        };
+        assert!(said.starts_with(begins), "{said:?}");
+        assert_eq!(disk(&root.join("a.txt")), OTHER);
+        drop(bench);
+        done(&root);
+    }
+}
+
 /// AK-11: an agent's edit that would be saved is refused with the reason; the same edit on the text
 /// read again is taken.
 #[gpui::test]

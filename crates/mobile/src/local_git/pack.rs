@@ -38,6 +38,25 @@ impl Drop for Received {
     }
 }
 
+/// Objects of one received pack at most. The list of them is held in memory, and since `gix-pack`
+/// 0.78 the limit for one object no longer bounds it: this is what that limit came to before.
+const OBJECTS_MAX: u32 = 3_276_800;
+
+/// The pack `from` the server again, refused when it announces more objects than [`OBJECTS_MAX`].
+fn bounded(mut from: impl Read) -> std::io::Result<impl Read> {
+    let mut head = Vec::with_capacity(12);
+    from.by_ref().take(12).read_to_end(&mut head)?;
+    // gitformat-pack(5): `PACK`, the version, the number of objects.
+    if let Some(count) = head.last_chunk().filter(|_| head.len() == 12)
+        && u32::from_be_bytes(*count) > OBJECTS_MAX
+    {
+        return Err(std::io::Error::other(format!(
+            "more than {OBJECTS_MAX} objects at once"
+        )));
+    }
+    Ok(std::io::Cursor::new(head).chain(from))
+}
+
 /// Stores the pack `from` the server: its checksum and every object's are computed on the way.
 pub(crate) fn receive(
     repo: &Repository,
@@ -50,6 +69,7 @@ pub(crate) fn receive(
         alloc_limit_bytes: Some(link.limits.object),
         ..Default::default()
     };
+    let from = bounded(from).map_err(|e| pack_error(link, &e))?;
     let stored = gix_pack::Bundle::write_to_directory(
         &mut BufReader::new(from),
         Some(&folder),
@@ -267,4 +287,24 @@ fn entry(mut pack: Vec<u8>, kind: Kind, data: &[u8]) -> std::io::Result<Vec<u8>>
     out.write_all(data)?;
     out.flush()?;
     Ok(out.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // SPEC-0326 behaviour 91: the number of objects a server announces is bounded before anything
+    // is stored, and a pack within the limit is passed on byte for byte.
+    #[test]
+    fn a_pack_with_too_many_objects_is_refused() {
+        let pack = |count: u32| [b"PACK\0\0\0\x02", &count.to_be_bytes()[..], b"rest"].concat();
+        for bytes in [pack(0), pack(OBJECTS_MAX), b"PACK".to_vec(), Vec::new()] {
+            let mut out = Vec::new();
+            bounded(&bytes[..]).unwrap().read_to_end(&mut out).unwrap();
+            assert_eq!(out, bytes);
+        }
+        for count in [OBJECTS_MAX + 1, u32::MAX] {
+            assert!(bounded(&pack(count)[..]).is_err());
+        }
+    }
 }

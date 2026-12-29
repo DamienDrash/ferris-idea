@@ -15,8 +15,15 @@ trust-done-folder = Every project in { $path } is trusted now, also ones added l
 trust-not-kept = The project stays in safe mode: your answer could not be saved ({ $why })
 trust-no-folder = The project stays in safe mode: Ferris IDEA has no settings folder to keep your answer in
 trust-banner = Safe mode: you can read, edit and save. Until you trust this project, Ferris IDEA starts none of its programs and Git changes nothing.
+trust-banner-short = Safe mode: programs and Git changes are off
+# The title is the one Find Action lists.
+trust-by-key = { $key }, then “{ $title }”
 trust-refused = Not started: this project is in safe mode, so Ferris IDEA starts none of its programs
 trust-refused-git = Not done: this project is in safe mode, so Git changes nothing here. Git could start programs that the project names. Your files are as they were
+trust-held = Held back: this project is in safe mode
+trust-held-start = Ferris IDEA starts none of its programs
+trust-held-git = Git changes nothing here
+trust-held-commit = Safe mode: Git changes nothing here, so commit and rollback are held back.
 
 trust-runs-cargo = programs that run while the project is built or checked, its own and those of its dependencies (build scripts, macros)
 trust-runs-build-rs = a program that runs while the project is built or checked

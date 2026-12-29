@@ -2591,7 +2591,7 @@ impl Render for DebugView {
                                     .px_2()
                                     .rounded(px(4.))
                                     .border_1()
-                                    .border_color(c(p.separator))
+                                    .border_color(c(p.field_border()))
                                     .capture_key_down(cx.listener(Self::on_expression_key))
                                     // The field fills its line: without a height it is drawn 0 px high
                                     // and cannot be clicked into. The hint is a placeholder inside the
@@ -2603,21 +2603,7 @@ impl Render for DebugView {
                                             .min_w_0()
                                             .h(px(if fragment { 80. } else { 20. }))
                                             .overflow_hidden()
-                                            .child(self.expression.clone())
-                                            .when(self.expression_placeholder(cx).is_some(), |d| {
-                                                d.child(
-                                                    div()
-                                                        .absolute()
-                                                        .top_0()
-                                                        .left(px(4.))
-                                                        .h(px(20.))
-                                                        .flex()
-                                                        .items_center()
-                                                        .whitespace_nowrap()
-                                                        .text_color(c(p.ui_dim))
-                                                        .children(self.expression_placeholder(cx)),
-                                                )
-                                            }),
+                                            .child(crate::field_hint::with_hint(&self.expression, self.expression_placeholder(cx).unwrap_or_default(), cx)),
                                     )
                                     // The colours of the mark being given (v12 behaviour 35).
                                     .when(marking, |d| {

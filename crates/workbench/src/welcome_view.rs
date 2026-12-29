@@ -588,8 +588,8 @@ impl WelcomeView {
     ) {
         match event {
             SettingsEvent::Theme(theme) => {
-                self.choose_theme(*theme, cx);
-                view.update(cx, |v, cx| v.reload_ide(cx));
+                let saved = self.choose_theme_for_settings(*theme, cx);
+                view.update(cx, |v, cx| v.theme_chosen(saved, cx));
             }
             SettingsEvent::Shortcuts(action, shortcuts) => {
                 if let Err(e) = crate::keymaps::set_shortcuts(action, shortcuts.clone(), cx) {
@@ -602,7 +602,11 @@ impl WelcomeView {
                 });
             }
             SettingsEvent::PluginsChanged => self.reload(cx),
-            SettingsEvent::Ide(settings) => self.save_settings((**settings).clone(), cx),
+            SettingsEvent::Ide(settings) => {
+                if let Err(e) = self.store_settings((**settings).clone(), cx) {
+                    view.update(cx, |v, cx| v.not_saved(&e, cx));
+                }
+            }
             // Offered only with a project (SPEC-0388 behaviour 26).
             SettingsEvent::SearchActions(_) => {}
             SettingsEvent::Close => {
@@ -717,18 +721,40 @@ impl WelcomeView {
 
     /// Chooses `theme` for every window and saves it, as the theme popup does (behaviour 14).
     pub fn choose_theme(&mut self, theme: ThemeId, cx: &mut Context<Self>) {
-        if let Err(e) = crate::appearance::choose_theme(theme, cx) {
+        let _ = self.choose_theme_for_settings(theme, cx);
+    }
+
+    /// The same, with why the file was not written.
+    fn choose_theme_for_settings(
+        &mut self,
+        theme: ThemeId,
+        cx: &mut Context<Self>,
+    ) -> std::io::Result<()> {
+        let saved = crate::appearance::choose_theme(theme, cx);
+        if let Err(e) = &saved {
             self.note = Some(t!("welcome-note-theme-not-saved", error = e.to_string()));
         }
         cx.notify();
+        saved
     }
 
     /// Applies and saves `settings` as Settings does (behaviours 14 and 15).
     fn save_settings(&mut self, settings: ferris_idea_core::IdeSettings, cx: &mut Context<Self>) {
-        if let Err(e) = crate::appearance::set_ide_settings(settings, cx) {
-            self.note = Some(t!("welcome-note-settings-not-saved", error = e.to_string()));
+        let _ = self.store_settings(settings, cx);
+    }
+
+    /// The same, with why the file was not written.
+    fn store_settings(
+        &mut self,
+        settings: ferris_idea_core::IdeSettings,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let saved = crate::appearance::set_ide_settings(settings, cx).map_err(|e| e.to_string());
+        if let Err(e) = &saved {
+            self.note = Some(t!("welcome-note-settings-not-saved", error = e.clone()));
         }
         cx.notify();
+        saved
     }
 
     /// Switches Sync with OS (behaviour 14).

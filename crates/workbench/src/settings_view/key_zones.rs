@@ -7,7 +7,7 @@ use gpui::{Context, Modifiers, Window, prelude::*, px};
 
 use super::{
     AI_COMPLETION_ENDPOINT, AI_COMPLETION_MODEL, AI_COMPLETION_USES_ROW, AI_ENDPOINT, AI_KEY,
-    AI_MODEL, AI_OPTION_ROWS, AI_SERVICE_ROW, SettingsEvent, SettingsView,
+    AI_MODEL, AI_OPTION_ROWS, AI_SERVICE_ROW, SettingsView,
 };
 use crate::palette::Palette;
 use crate::semantics::{Annotated, Role, Semantics};
@@ -25,6 +25,8 @@ pub enum KeyZone {
     List,
     /// The rows of the page shown.
     Page,
+    /// A button of the status line: Undo, or an answer to Reset Page….
+    Status(usize),
     /// A button of the page's header.
     Header(usize),
     /// The close button in the title row (behaviour 1).
@@ -86,6 +88,8 @@ impl SettingsView {
     pub fn key_zone(&self) -> KeyZone {
         if self.header_at == Some(CLOSE_AT) {
             KeyZone::Close
+        } else if let Some(i) = self.status_at.filter(|i| *i < self.status_buttons().len()) {
+            KeyZone::Status(i)
         } else if let Some(i) = self.header_at {
             KeyZone::Header(i)
         } else if self.list_has_keys {
@@ -103,9 +107,16 @@ impl SettingsView {
             KeyZone::Close => Some(CLOSE_AT),
             _ => None,
         };
+        self.status_at = match zone {
+            KeyZone::Status(i) => Some(i),
+            _ => None,
+        };
         self.list_has_keys = zone == KeyZone::List;
         self.search_keys = zone == KeyZone::Search;
-        self.list_keys = matches!(zone, KeyZone::Page | KeyZone::Header(_) | KeyZone::Close);
+        self.list_keys = matches!(
+            zone,
+            KeyZone::Page | KeyZone::Status(_) | KeyZone::Header(_) | KeyZone::Close
+        );
         self.query_marked = false;
         self.ai_list = None;
         match zone {
@@ -144,6 +155,7 @@ impl SettingsView {
         if self.count() > 0 || self.page == Page::Terminal {
             all.push(KeyZone::Page);
         }
+        all.extend((0..self.status_buttons().len()).map(KeyZone::Status));
         if !self.misses() {
             all.extend((0..self.header_buttons().len()).map(KeyZone::Header));
         }
@@ -199,40 +211,72 @@ impl SettingsView {
             (KeyZone::Header(i), "enter" | "space") => {
                 match self.header_buttons().get(i).copied() {
                     Some("settings-revert") => self.revert_page(cx),
-                    Some(_) => self.restore_page_defaults(cx),
+                    Some(_) => {
+                        self.ask_reset_page(window, cx);
+                        return Some(true);
+                    }
                     None => {}
                 }
                 if i >= self.header_buttons().len() {
-                    let on_page = self.zones().contains(&KeyZone::Page);
-                    self.take_zone(if on_page {
-                        KeyZone::Page
-                    } else {
-                        KeyZone::List
-                    });
+                    self.leave_button(window, cx);
                 }
                 Some(true)
             }
             (KeyZone::Close, "enter" | "space") => {
-                cx.emit(SettingsEvent::Close);
+                self.close(cx);
                 Some(true)
             }
-            (KeyZone::Header(_) | KeyZone::Close, "escape") => None,
-            (KeyZone::Header(_) | KeyZone::Close, _) => Some(true),
+            (KeyZone::Status(i), "enter" | "space") => {
+                self.press_status(i, window, cx);
+                Some(true)
+            }
+            // Escape keeps the page as it is (behaviour 19).
+            (KeyZone::Status(_), "escape") if self.asking_reset.is_some() => {
+                self.press_status(0, window, cx);
+                Some(true)
+            }
+            (KeyZone::Status(_) | KeyZone::Header(_) | KeyZone::Close, "escape") => None,
+            (KeyZone::Status(_) | KeyZone::Header(_) | KeyZone::Close, _) => Some(true),
             _ => None,
         }
     }
 
-    fn enter_zone(&mut self, zone: KeyZone, window: &mut Window, cx: &mut Context<Self>) {
+    /// The button that had the keys is gone: the page has them, or the list where it has no rows,
+    /// never the window alone (behaviour 20).
+    pub(super) fn leave_button(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let on_page = self.zones().contains(&KeyZone::Page);
+        let zone = if on_page {
+            KeyZone::Page
+        } else {
+            KeyZone::List
+        };
+        self.enter_zone(zone, window, cx);
+    }
+
+    pub(super) fn enter_zone(
+        &mut self,
+        zone: KeyZone,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.take_zone(zone);
+        window.focus(&self.focus, cx);
         // The page of Terminal is one field: the keys go into it.
         if zone == KeyZone::Page && self.page == Page::Terminal && !self.misses() {
             self.focus_shell(window, cx);
         }
     }
 
+    /// The search text without the words the page's name holds: "font size" marks and finds Size
+    /// on Font (behaviour 23).
+    pub(super) fn label_query(&self) -> String {
+        crate::settings_model::words_beside_title(self.page, &self.query)
+    }
+
     /// The first row of the page shown whose label holds the search text, else its first row.
     fn first_hit_row(&self) -> usize {
-        let hit = |labels: Vec<String>| labels.iter().position(|l| label_matches(l, &self.query));
+        let query = self.label_query();
+        let hit = |labels: Vec<String>| labels.iter().position(|l| label_matches(l, &query));
         let fixed = |l: &[&str]| l.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
         if self.misses() {
             return 0;
@@ -276,7 +320,7 @@ impl SettingsView {
                 AI_ROWS
                     .iter()
                     .filter(|(row, _)| shown.contains(row))
-                    .find(|(_, labels)| labels.iter().any(|l| label_matches(l, &self.query)))
+                    .find(|(_, labels)| labels.iter().any(|l| label_matches(l, &query)))
                     .map(|(row, _)| *row)
             }
             // Their labels stand in the order of the rows.
@@ -372,7 +416,7 @@ pub(super) fn row_in_view(
 }
 
 /// The outline of the one control that has the keys (`SPEC-0388` behaviour 70): 2 px in the
-/// theme's focus colour, over the control it is a child of. A line of the dialog's ground inside it
+/// theme's focus colour, or in one that can be seen ([`Palette::focus_outline`]), over the control it is a child of. A line of the dialog's ground inside it
 /// keeps it apart from the fill of a selected list row, whose colour is near the focus colour.
 pub(super) fn focus_outline() -> impl IntoElement {
     let p = Palette::current();
@@ -381,7 +425,7 @@ pub(super) fn focus_outline() -> impl IntoElement {
         .inset_0()
         .rounded(px(4.))
         .border_2()
-        .border_color(c(p.focus))
+        .border_color(c(p.focus_outline()))
         .child(
             gpui::div()
                 .size_full()

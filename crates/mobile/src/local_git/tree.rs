@@ -214,7 +214,7 @@ pub(crate) fn write_index(
     }
     state.sort_entries();
     gix::index::File::from_state(state, repo.index_path())
-        .write(gix::index::write::Options::default())
+        .write(gix::index::write::Options::default(), Default::default())
         .map_err(|e| git_error("the index cannot be written", e))
 }
 

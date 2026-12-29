@@ -62,6 +62,8 @@ pub mod git_log_model;
 pub mod git_ops_model;
 pub mod goto_model;
 pub mod grid_model;
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+mod held_back;
 pub mod hierarchy_model;
 pub mod history_model;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
@@ -171,12 +173,16 @@ mod database_view;
 mod diff_view;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod editor_view;
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+mod empty_place;
 mod endpoints_view;
 mod er_view;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
-mod everywhere_view;
-pub mod file_type_icons;
+mod everywhere_described;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+mod everywhere_view;
+mod field_hint;
+pub mod file_type_icons;
 mod find_bar;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod find_in_files_view;
@@ -203,6 +209,7 @@ pub mod memory_model;
 mod memory_view;
 pub mod menu_bar;
 mod menu_button;
+pub mod menu_texts;
 pub mod merge_session;
 mod merge_view;
 pub mod metrics;

@@ -1,6 +1,7 @@
 # SPEC-0087: Run widget and Run tool window
 
-- **Version:** 12 · **Date:** 2026-11-26 (v12: Run Anything — Control tapped twice runs a typed
+- **Version:** 13 · **Date:** 2026-12-29 (v13: the empty window has one sentence and one button, behaviour 21,
+  AK-15); 2026-11-26 (v12: Run Anything — Control tapped twice runs a typed
   command line, a configuration or a command run before, behaviour 20, AK-14; thirteenth package
   of docs/research/KEYMAP_COVERAGE.md); 2026-11-19 (v11: a run of an HTTP request configuration (SPEC-0047 v6 behaviour 17)
   shows the requests and responses in its tab, behaviour 19, AK-13; no open pull request changed this spec when v11
@@ -172,6 +173,13 @@ Start the project's programs and tests from the window and watch them run.
     the list; Ferris IDEA offers the configurations and the commands run before. [OSS: id and
     gesture of the ported keymaps; GEN: IDEs offer a popup to run any command by a double tap of
     a modifier]
+21. **v13 – The empty window:** opened before anything ran, the window says "Nothing has run yet." and offers "Choose
+    What to Run…" (`ChooseRunConfiguration`). In a project without a run configuration it says "Nothing to run yet. Open
+    a file with a program or a test and press the triangle beside it." and offers "Add Run Configuration…"
+    (`editRunConfigurations`). The button has the focus when the window is opened or activated; Enter, Space or a click
+    presses it, Escape hides the window. It starts nothing itself; in safe mode the list still opens and what is chosen there
+    is refused, and the editor is read-only (SPEC-0278). With the first run the button goes and the console has the keys. Until v12 the window was blank. Deviation: the
+    reference has no such button. [GEN]
 
 ## Acceptance criteria
 - **AK-1** Streaming runs report the command, stdout and stderr lines in order, the exit code, a stop that
@@ -243,6 +251,8 @@ Start the project's programs and tests from the window and watch them run.
   Anything from Find Action lists `echo` first for `echo hi`, Enter starts it in the Run tool
   window and the next popup lists it as a recent command. The double Control on a real keyboard:
   by hand (open).
+- **AK-15 (v13, behaviour 21)** In a window of the test harness, once by key and once by mouse: the button opens the list of
+  configurations, without one the editor; nothing starts; with the first run it is gone and the console has the focus.
 
 ## Out of scope
 Debugging (SPEC-0039), text typed to the program (v10: only the end of input is sent, behaviour 18), ANSI colours in the output, clickable file links, the test tree

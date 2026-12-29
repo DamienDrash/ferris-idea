@@ -544,17 +544,7 @@ impl AgentsView {
                                         .secret()
                                         .reserved(Reserved::Secret),
                                 )
-                                .child(card.paste.clone())
-                                .when(empty, |d| {
-                                    d.child(
-                                        div()
-                                            .absolute()
-                                            .left(px(6.))
-                                            .top(px(3.))
-                                            .text_color(c(pal.ui_dim))
-                                            .child("Paste the token here"),
-                                    )
-                                }),
+                                .child(crate::field_hint::with_hint(&card.paste, "Paste the token here", cx)),
                         )
                         .child(muted(
                             "Stored in Ferris IDEA's vault for this project only. Only the Claude Agent gets it, only when you start it. It is never shown again.",

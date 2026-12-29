@@ -100,7 +100,7 @@ impl SettingsView {
             .child(
                 div()
                     .relative()
-                    .child(hit_label(label.clone(), &self.query, p))
+                    .child(hit_label(label.clone(), &self.label_query(), p))
                     .semantics(
                         Semantics::new(Role::Label)
                             .name(label.to_string())
@@ -131,6 +131,7 @@ impl SettingsView {
         self.list_has_keys = false;
         self.search_keys = false;
         self.header_at = None;
+        self.status_at = None;
         self.query_marked = false;
         window.focus(&self.focus, cx);
     }

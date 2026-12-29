@@ -1,6 +1,8 @@
 # SPEC-0067: Search Everywhere popup
 
-- **Version:** 15 · **Date:** 2026-12-28 (v15: text from an input method ends a tap, behaviour 1, AK-15); 2026-11-26 (v14: a `/` command per tab, completed by
+- **Version:** 17 · **Date:** 2026-12-29 (v17: everything the popup shows is described for screen readers, behaviour
+  26, AK-17); 2026-12-29 (v16: a list without a result has one sentence and one button, behaviour 25,
+  AK-16); 2026-12-28 (v15: text from an input method ends a tap, behaviour 1, AK-15); 2026-11-26 (v14: a `/` command per tab, completed by
   `SearchEverywhere.CompleteCommand`, Tab, behaviour 24, AK-14; thirteenth package of
   docs/research/KEYMAP_COVERAGE.md); 2026-11-17 (v13: the rows item of v5 had the number of Close, 5; it is behaviour 23 now, no change of behaviour); 2026-11-14 (v12: the focus goes back to the element that had it — a list or tree of the tool window, not only the window —, and a tool window counts as focused wherever in it the focus is, behaviour 21, AK-13; second window check of 2026-11-14; v11: `SearchEverywhere.NavigateToNextGroup` and `SearchEverywhere.NavigateToPrevGroup` go from group to group of the results, behaviour 22, AK-12; sixth package of docs/research/KEYMAP_COVERAGE.md; v10: the focus goes back to the tool window that had it when the popup closes or runs an action, behaviour 21); 2026-11-13 (v9: an Endpoints tab that searches the rows of the Endpoints tool window by path, HTTP method and handler, opened by `GotoUrlAction`, behaviour 20; v8: `TextSearchAction` opens the Text tab and ⇧Enter is the keymap action `OpenInRightSplit`, behaviour 19; v7: Tab, ⇧Tab and Enter of the popup are the keymap actions `SearchEverywhere.NextTab`, `SearchEverywhere.PrevTab` and `SearchEverywhere.SelectItem`, behaviour 18); 2026-11-12 (v6: the files are the project's own sources and the popup says what it left out, behaviour 13, SPEC-0031 v5); 2026-11-06 (v2: readable rows, raised popup; v3: action titles; v4: only
   Shift tapped alone counts, OBS-0021 item 12; v5: side-by-side comparison OBS-0023 — Classes and Text
@@ -206,6 +208,21 @@ Everywhere.
     (behaviour 6). [OSS: id and keys of the ported keymaps, title from `ActionsBundle.properties`;
     GEN: search popups that switch their scope by a typed prefix complete it with Tab; the
     commands themselves are Ferris IDEA's, one per tab]
+25. **Nothing found (v16):** under the field stands one sentence and one button. Enter presses the button, whose key is shown on it;
+    the focus stays in the field. On every tab but All: "Nothing found for “…” here.", Search in Everything (All, the same query).
+    On All: with kinds or file types turned off by the filter, Show All Kinds; within the project, "Nothing found for “…” in
+    this project." and Include Non-Project Items; else "Nothing found for “…”." and Clear Search. A project without endpoints
+    says so on that tab, also without a query. Nothing of this shows, and Enter does nothing, while the answer to the query is
+    still on its way, so a quick Enter never changes the tab. A `/` query that names a command has its own line (behaviour 24)
+    and no button. Deviation: the reference has the sentence without this button. [GEN]
+26. **Described (v17):** everything in the popup that can be pressed or read has a role and a name for screen readers and
+    the UI driver (SPEC-0319), in the language of the window. The popup is a dialog over the window; the field has its
+    text as the value and its hint as the description; the tabs, the results and the filter are groups, each tab
+    and row says whether it is chosen, each switch whether it is on. A row's name is what was found, its
+    description where: the folder, the container, file and line, the group of an action, its keys. A click on a
+    row changes nothing but the choice. For a program, a double click is reserved for the person on the calculator,
+    a settings page and every action not known to change nothing: `invoke`, `choose` and `settings` check
+    those (SPEC-0319 behaviours 48, 49 and 51). [GEN; STD: ARIA roles]
 
 ## Acceptance criteria
 - **AK-1** Rows grouped with empty groups hidden, selection skipping headings and wrapping, tab
@@ -289,6 +306,15 @@ Everywhere.
   `capitals_from_an_input_method_are_no_double_shift`: Shift, committed `Ä`, Shift released, twice
   within 400 ms, leaves Search Everywhere closed and the text in the editor; two taps of Shift alone
   after it still open it.
+- **AK-16 (v16, behaviour 25)** In a window of the test harness, once by key and once by mouse: from Classes to All to non-project items
+  to an empty field that still takes letters; Enter before the answer changes nothing, Enter on a row opens it; a project
+  without endpoints.
+- **AK-17 (v17, behaviour 26)** In a window of the test harness: nothing in the popup that can be pressed or has a test id is without a
+  role and a name, on the tabs All, Text and Actions, with filter, preview and command line; field, tabs, rows and
+  switches say their state before and after a press; a double click on an action is reserved.
+
+**Open (v17):** while ↑ and ↓ move the choice the focus stays in the field, and a screen reader is not told the
+new row: its place in the tree changes, nothing speaks it. That comes with the spoken line of slice 24.
 
 ## Out of scope
 Until v11 jumping to the next or previous group of results, until v14 completing a command with

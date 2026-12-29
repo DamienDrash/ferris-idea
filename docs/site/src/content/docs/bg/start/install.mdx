@@ -1,5 +1,5 @@
 ---
-# translation-of: docs/site/src/content/docs/start/install.mdx blob: 9f50f0abb3bbd2c16dfdd0c7c7631dce96d3bd82 review: needed
+# translation-of: docs/site/src/content/docs/start/install.mdx blob: f2a650abded15388cb8cf3c3f37e6022a94dd2c6 review: needed
 title: Инсталиране на Ferris IDEA
 seoTitle: "Инсталиране на Ferris IDEA на macOS, Linux или Windows"
 description: Инсталирай подписаното приложение за macOS, пакетите за Linux, версията за Windows или MCP сървъра в контейнер и провери изтегленото.
@@ -10,33 +10,35 @@ import Command from '../../../../components/Command.astro';
 import Status from '../../../../components/Status.astro';
 
 Ferris IDEA не изисква акаунт, лицензен ключ или вход. Избери платформата си по-долу; изборът важи за
-всяка команда на този сайт. Имената на файловете са тези на версия 1.18.0 (2026-12-29); всички са на
-[нейната страница в GitHub](https://github.com/DamienDrash/ferris-idea/releases/tag/v1.18.0).
+всяка команда на този сайт. Имената на файловете са тези на версия 1.19.0 (2026-12-29); всички са на
+[нейната страница в GitHub](https://github.com/DamienDrash/ferris-idea/releases/tag/v1.19.0).
 Означенията за статус остават на английски: Works означава Работи, Experimental означава
 Експериментално, In progress означава В процес на разработка.
 
 | Платформа | Файл от версията | Подпис | Изтегленият файл |
 |---|---|---|---|
-| macOS на Apple silicon | `FerrisIDEA-1.18.0-macos-arm64.dmg` | Developer ID, нотаризиран от Apple | <Status is="works" /> |
-| Debian 13, Ubuntu 24.04 или по-нова | `ferris-idea_1.18.0_amd64-unsigned.deb`, `…_arm64-unsigned.deb` | не | <Status is="works" /> |
-| Друг Linux с glibc 2.39 или по-нова | `ferris-idea-1.18.0-x86_64-unsigned.AppImage`, `…-aarch64-unsigned.AppImage` | не | <Status is="works" /> |
-| Същото, разопаковано | `ferris-idea-1.18.0-linux-x86_64-unsigned.tar.gz`, `…-aarch64-unsigned.tar.gz` | не | <Status is="works" /> |
-| Windows 11 на x64 | `ferris-idea-1.18.0-windows-x86_64-unsigned.zip` | не | <Status is="experimental" /> |
-| Контейнер, без прозорец | `ghcr.io/damiendrash/ferris-idea:1.18.0` | не | <Status is="works" /> |
-| Android 9 или по-нова, arm64 | `ferris-idea-1.18.0-android-arm64.apk` | със собствения ключ на проекта | <Status is="experimental" /> |
-| iPhone и iPad, iOS 17 или по-нова | [TestFlight](https://testflight.apple.com/join/9FNfcATK), `ferris-idea-1.18.0-ios-unsigned.ipa` | TestFlight: да; файлът: не, подписваш го сам | <Status is="experimental" /> |
+| macOS на Apple silicon | `FerrisIDEA-1.19.0-macos-arm64.dmg` | Developer ID, нотаризиран от Apple | <Status is="works" /> |
+| macOS на Intel | `FerrisIDEA-1.19.0-macos-x86_64.dmg` | Developer ID, нотаризиран от Apple | <Status is="experimental" /> |
+| Debian 13, Ubuntu 24.04 или по-нова | `ferris-idea_1.19.0_amd64-unsigned.deb`, `…_arm64-unsigned.deb` | не | <Status is="works" /> |
+| Друг Linux с glibc 2.39 или по-нова | `ferris-idea-1.19.0-x86_64-unsigned.AppImage`, `…-aarch64-unsigned.AppImage` | не | <Status is="works" /> |
+| Същото, разопаковано | `ferris-idea-1.19.0-linux-x86_64-unsigned.tar.gz`, `…-aarch64-unsigned.tar.gz` | не | <Status is="works" /> |
+| Windows 11 на x64 | `ferris-idea-1.19.0-windows-x86_64-unsigned.zip` | не | <Status is="experimental" /> |
+| Контейнер, без прозорец | `ghcr.io/damiendrash/ferris-idea:1.19.0` | не | <Status is="works" /> |
+| Android 9 или по-нова, arm64 | `ferris-idea-1.19.0-android-arm64.apk` | със собствения ключ на проекта | <Status is="experimental" /> |
+| iPhone и iPad, iOS 17 или по-нова | [TestFlight](https://testflight.apple.com/join/9FNfcATK), `ferris-idea-1.19.0-ios-unsigned.ipa` | TestFlight: да; файлът: не, подписваш го сам | <Status is="experimental" /> |
 
 Последната колона се отнася за изтегления файл, не за прозореца: прозорецът е проверен само на macOS, а
 приложенията за телефон са Експериментални
-([Състояние и известни ограничения](/bg/start/status-and-limits/#platforms), на английски). Няма
-компилация за Mac с процесор Intel и няма за Windows на Arm.
+([Състояние и известни ограничения](/bg/start/status-and-limits/#platforms), на английски). Изтеглянето за Mac с Intel
+е Експериментално: участник в проекта провери негова тестова компилация на MacBook Pro (15,1) с
+macOS 15.8.5; на наш собствен хардуер не е проверено. Няма компилация за Windows на Arm.
 
 ## Инсталиране
 
 <Command
   macos="brew install --cask damiendrash/tap/ferris-idea"
-  linux={'# Debian and Ubuntu; on an Arm machine replace amd64 by arm64\ncurl -LO https://github.com/DamienDrash/ferris-idea/releases/download/v1.18.0/ferris-idea_1.18.0_amd64-unsigned.deb\nsudo apt install ./ferris-idea_1.18.0_amd64-unsigned.deb'}
-  container={'docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea:1.18.0'}
+  linux={'# Debian and Ubuntu; on an Arm machine replace amd64 by arm64\ncurl -LO https://github.com/DamienDrash/ferris-idea/releases/download/v1.19.0/ferris-idea_1.19.0_amd64-unsigned.deb\nsudo apt install ./ferris-idea_1.19.0_amd64-unsigned.deb'}
+  container={'docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea:1.19.0'}
 />
 
 ### macOS без Homebrew
@@ -50,9 +52,9 @@ Ferris IDEA не изисква акаунт, лицензен ключ или �
 Един файл, нищо за инсталиране:
 
 ```sh
-curl -LO https://github.com/DamienDrash/ferris-idea/releases/download/v1.18.0/ferris-idea-1.18.0-x86_64-unsigned.AppImage
-chmod +x ferris-idea-1.18.0-x86_64-unsigned.AppImage
-./ferris-idea-1.18.0-x86_64-unsigned.AppImage
+curl -LO https://github.com/DamienDrash/ferris-idea/releases/download/v1.19.0/ferris-idea-1.19.0-x86_64-unsigned.AppImage
+chmod +x ferris-idea-1.19.0-x86_64-unsigned.AppImage
+./ferris-idea-1.19.0-x86_64-unsigned.AppImage
 ```
 
 ### Преносим архив
@@ -61,8 +63,8 @@ chmod +x ferris-idea-1.18.0-x86_64-unsigned.AppImage
 права:
 
 ```sh
-tar xzf ferris-idea-1.18.0-linux-x86_64-unsigned.tar.gz
-cd ferris-idea-1.18.0-linux-x86_64
+tar xzf ferris-idea-1.19.0-linux-x86_64-unsigned.tar.gz
+cd ferris-idea-1.19.0-linux-x86_64
 ./install.sh
 ```
 
@@ -98,14 +100,14 @@ macOS сам проверява подписа и нотаризацията, к
 
 <Command
   macos={'codesign --verify --deep --strict --verbose=2 /Applications/FerrisIDEA.app\nspctl --assess --type execute --verbose /Applications/FerrisIDEA.app'}
-  linux={'curl -LO https://github.com/DamienDrash/ferris-idea/releases/download/v1.18.0/SHA256SUMS\nsha256sum -c --ignore-missing SHA256SUMS\ngh attestation verify ferris-idea_1.18.0_amd64-unsigned.deb --repo DamienDrash/ferris-idea'}
-  windows={'(Get-FileHash -Algorithm SHA256 .\\ferris-idea-1.18.0-windows-x86_64-unsigned.zip).Hash.ToLower()\nGet-Content .\\ferris-idea-1.18.0-windows-x86_64-unsigned.sha256'}
-  container="gh attestation verify oci://ghcr.io/damiendrash/ferris-idea:1.18.0 --repo DamienDrash/ferris-idea"
+  linux={'curl -LO https://github.com/DamienDrash/ferris-idea/releases/download/v1.19.0/SHA256SUMS\nsha256sum -c --ignore-missing SHA256SUMS\ngh attestation verify ferris-idea_1.19.0_amd64-unsigned.deb --repo DamienDrash/ferris-idea'}
+  windows={'(Get-FileHash -Algorithm SHA256 .\\ferris-idea-1.19.0-windows-x86_64-unsigned.zip).Hash.ToLower()\nGet-Content .\\ferris-idea-1.19.0-windows-x86_64-unsigned.sha256'}
+  container="gh attestation verify oci://ghcr.io/damiendrash/ferris-idea:1.19.0 --repo DamienDrash/ferris-idea"
 />
 
 На Windows двата реда трябва да показват една и съща стойност. Сертификата на APK файла можеш да сравниш
 с този в
-[политиката за сигурност](https://github.com/DamienDrash/ferris-idea/blob/v1.18.0/SECURITY.md#verifying-a-download)
+[политиката за сигурност](https://github.com/DamienDrash/ferris-idea/blob/v1.19.0/SECURITY.md#verifying-a-download)
 на проекта (на английски).
 
 ## Първо стартиране
@@ -120,10 +122,10 @@ macOS сам проверява подписа и нотаризацията, к
   macos="/Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea --version"
   linux="ferris-idea --version"
   windows=".\ferris-idea.exe --version"
-  container="docker run --rm ghcr.io/damiendrash/ferris-idea:1.18.0 --version"
+  container="docker run --rm ghcr.io/damiendrash/ferris-idea:1.19.0 --version"
 />
 
-Отговорът е `ferris-idea 1.18.0 (stable)`.
+Отговорът е `ferris-idea 1.19.0 (stable)`.
 
 Автодовършването, навигацията и дебъгването идват от програми, които инсталираш веднъж за всеки език,
 например езиков сървър. [Първите десет минути](/bg/start/first-ten-minutes/) (на английски) прави това с

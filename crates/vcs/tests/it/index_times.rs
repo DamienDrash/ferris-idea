@@ -68,6 +68,36 @@ fn two_switches_in_one_clock_tick() {
     });
 }
 
+// SPEC-0035 AK-2: a file in a folder that cannot be read is not taken for absent and overwritten.
+#[cfg(unix)]
+#[test]
+fn a_switch_does_not_write_into_a_folder_it_cannot_read() {
+    use std::os::unix::fs::PermissionsExt;
+    let name = "a_switch_does_not_write_into_a_folder_it_cannot_read";
+    isolated(module_path!(), name, |dir| {
+        write(dir, "a.txt", "a\n");
+        commit_all(dir, "main");
+        git(dir, &["switch", "-q", "-c", "topic"]);
+        write(dir, "closed/new.txt", "topic\n");
+        commit_all(dir, "topic");
+        git(dir, &["switch", "-q", "main"]);
+        write(dir, "closed/new.txt", "mine\n");
+        let closed = dir.join("closed");
+        let allow = |mode| {
+            std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        // Files in it can be opened, written and removed, but not listed.
+        allow(0o300);
+        let repo = Repo::discover(dir).unwrap();
+        let switched = repo.checkout("topic", false).is_ok_and(|out| out.switched);
+        allow(0o700);
+        assert!(!switched);
+        let mine = std::fs::read_to_string(closed.join("new.txt")).unwrap();
+        assert_eq!(mine, "mine\n");
+        assert_eq!(repo.current_branch().unwrap().as_deref(), Some("main"));
+    });
+}
+
 // SPEC-0035 AK-7: what another program staged is not overwritten.
 #[test]
 fn a_switch_sees_what_was_staged_in_the_same_clock_tick() {

@@ -119,15 +119,15 @@ impl SettingsView {
     }
 
     /// The bar above a page: its title and, where the page has settings of its own, "Revert
-    /// changes" while it differs from what the dialog opened with and "Restore defaults" while it
-    /// differs from the defaults (`SPEC-0105` v7 behaviour 8).
+    /// changes" while it differs from what the dialog opened with and "Reset Page…" while it differs
+    /// from the defaults (`SPEC-0105` v7 behaviour 8, `SPEC-0388` behaviour 19).
     pub(super) fn page_header(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let p = Palette::current();
         let on = match self.key_zone() {
             super::KeyZone::Header(i) => self.header_buttons().get(i).copied(),
             _ => None,
         };
-        let button = |id: &'static str, label: &'static str| {
+        let button = |id: &'static str, label: String, effect: Effect| {
             div()
                 .id(id)
                 .px_2()
@@ -136,12 +136,16 @@ impl SettingsView {
                 // White with a grey border on the dialog colour (SPEC-0060 v15 behaviour 20).
                 .bg(c(p.island))
                 .border_1()
-                .border_color(c(if on == Some(id) { p.focus } else { p.separator }))
+                .border_color(c(if on == Some(id) {
+                    p.focus_outline()
+                } else {
+                    p.separator
+                }))
                 .text_xs()
                 .cursor_pointer()
                 .hover(|s| s.bg(c(p.tree_hover)))
                 .relative()
-                .child(label)
+                .child(label.clone())
                 .when(on == Some(id), |d| {
                     d.child(super::key_zones::focus_outline())
                 })
@@ -151,7 +155,7 @@ impl SettingsView {
                         .test_id(id)
                         .selected(on == Some(id))
                         .action(AxAction::Click)
-                        .effects(&[Effect::Write]),
+                        .effects(&[effect]),
                 )
         };
         div()
@@ -185,14 +189,32 @@ impl SettingsView {
                     )
             })
             .when(self.page_changed(), |d| {
-                d.child(button("settings-revert", "Revert changes").on_click(
-                    cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.revert_page(cx)),
-                ))
+                let effect = if self.revert_guarded() {
+                    Effect::Trust
+                } else {
+                    Effect::Write
+                };
+                d.child(
+                    button(
+                        "settings-revert",
+                        ferris_idea_i18n::t!("settings-revert"),
+                        effect,
+                    )
+                    .on_click(
+                        cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.revert_page(cx)),
+                    ),
+                )
             })
             .when(self.page_not_default(), |d| {
                 d.child(
-                    button("settings-restore-defaults", "Restore defaults").on_click(cx.listener(
-                        |this, _: &gpui::ClickEvent, _, cx| this.restore_page_defaults(cx),
+                    // Only the question; what it does stands on its Reset.
+                    button(
+                        "settings-restore-defaults",
+                        ferris_idea_i18n::t!("settings-reset-page"),
+                        Effect::None,
+                    )
+                    .on_click(cx.listener(
+                        |this, _: &gpui::ClickEvent, window, cx| this.ask_reset_page(window, cx),
                     )),
                 )
             })
@@ -220,6 +242,7 @@ impl SettingsView {
         let Some(a) = self.advanced_selected() else {
             return;
         };
+        self.clear_note();
         self.change_ide(|s| a.reset(s), cx);
         if a.kind == Kind::Text {
             let shown = a.value(&self.ide);
@@ -227,7 +250,6 @@ impl SettingsView {
                 self.advanced_field.update(cx, |f, cx| f.set_text(&t, cx));
             }
         }
-        self.note = Some(format!("{} reset to its default", a.label));
         cx.notify();
     }
 
@@ -261,12 +283,12 @@ impl SettingsView {
         let mut next = self.ide.clone();
         match a.set(&mut next, Value::Text(text)) {
             Ok(()) => {
+                self.clear_note();
                 self.change_ide(|s| *s = next, cx);
-                self.note = Some(format!("{} saved", a.label));
                 true
             }
             Err(e) => {
-                self.note = Some(format!("Not saved: {e}"));
+                self.tell(Err(format!("Not saved: {e}")));
                 cx.notify();
                 false
             }
@@ -348,7 +370,7 @@ impl SettingsView {
                     .when(i == self.selected, |d| d.child(self.row_in_view()))
                     .child(div().w(px(150.)).child(super::hit_label(
                         ferris_idea_i18n::t!("settings-appearance-editor-scheme"),
-                        &self.query,
+                        &self.label_query(),
                         p,
                     )))
                     .child(
@@ -544,9 +566,6 @@ impl SettingsView {
                 "Enter or Space switches, Left and Right change a number, Enter on a text puts it in the field \
                  (Enter there saves). Delete resets the selected setting.",
             ))
-            .when_some(self.note.clone(), |d, note| {
-                d.child(div().text_color(c(p.ui_muted)).child(note))
-            })
             .into_any_element()
     }
 

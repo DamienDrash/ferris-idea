@@ -248,6 +248,18 @@ pub fn head(workspace: &Path) -> Result<String, String> {
     .map(|s| s.trim().to_owned())
 }
 
+/// The commit agent worktree `name` was made from: the first entry of its branch's log. `None`
+/// when Git no longer keeps that entry, or in a project that is not trusted.
+pub fn made_from(workspace: &Path, name: &str) -> Option<String> {
+    check_name(name).ok()?;
+    let (ws, _) = locate(workspace).ok()?;
+    let branch = format!("refs/heads/{BRANCH_PREFIX}{name}");
+    let log = git(&ws, &["reflog", "show", "--format=%H %gs", &branch, "--"]).ok()?;
+    let (commit, what) = log.lines().last()?.split_once(' ')?;
+    what.starts_with("branch: Created from")
+        .then(|| commit.to_owned())
+}
+
 /// One file a worktree changed against a base: lines added and removed, `None` for a binary file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FileChange {

@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use ferris_idea_core::xml_error::xml_reason;
 use quick_xml::Reader;
 use quick_xml::events::Event;
 use serde::Serialize;
@@ -454,7 +455,7 @@ impl KeymapFile {
         loop {
             let event = reader
                 .read_event()
-                .map_err(|e| KeymapError::Xml(e.to_string()))?;
+                .map_err(|e| KeymapError::Xml(xml_reason(&e)))?;
             let (tag, closed) = match &event {
                 Event::Start(t) => (Some(t.clone()), false),
                 Event::Empty(t) => (Some(t.clone()), true),
@@ -468,10 +469,10 @@ impl KeymapFile {
             let Some(tag) = tag else { continue };
             let mut attrs = BTreeMap::new();
             for a in tag.attributes() {
-                let a = a.map_err(|e| KeymapError::Xml(e.to_string()))?;
+                let a = a.map_err(|e| KeymapError::Xml(xml_reason(&e)))?;
                 let value = a
                     .normalized_value(quick_xml::XmlVersion::Implicit1_0)
-                    .map_err(|e| KeymapError::Xml(e.to_string()))?;
+                    .map_err(|e| KeymapError::Xml(xml_reason(&e)))?;
                 attrs.insert(a.key.as_ref().to_owned(), value.into_owned());
             }
             let get = |k: &str| attrs.get(k).cloned();

@@ -32,10 +32,10 @@ fn server_for(root: &Path, documents: &DocumentRegistry) -> IdeServer {
 }
 
 /// Status, headers (lower-case names) and body of one HTTP/1.1 exchange.
-struct Reply {
-    status: u16,
+pub(super) struct Reply {
+    pub(super) status: u16,
     headers: Vec<(String, String)>,
-    body: String,
+    pub(super) body: String,
 }
 
 impl Reply {
@@ -47,7 +47,7 @@ impl Reply {
     }
 
     /// The JSON-RPC message of the reply: the body, or the event stream's `data:` line.
-    fn message(&self) -> Value {
+    pub(super) fn message(&self) -> Value {
         if self
             .header("content-type")
             .is_some_and(|c| c.starts_with("text/event-stream"))
@@ -927,7 +927,7 @@ async fn the_url_names_the_groups_of_an_http_session() {
 }
 
 /// The `_meta` of a request of revision `2026-07-28` from client `name` 3 with `capabilities`.
-fn meta_2026(name: &str, capabilities: Value) -> Value {
+pub(super) fn meta_2026(name: &str, capabilities: Value) -> Value {
     json!({"io.modelcontextprotocol/protocolVersion": "2026-07-28",
         "io.modelcontextprotocol/clientCapabilities": capabilities,
         "io.modelcontextprotocol/clientInfo": {"name": name, "version": "3"}})
@@ -935,16 +935,27 @@ fn meta_2026(name: &str, capabilities: Value) -> Value {
 
 /// One request of revision `2026-07-28`: no `initialize`, no session, the version in a header and
 /// in `_meta`, `Mcp-Method` and `Mcp-Name` as the revision requires.
-async fn post_2026(port: u16, path: &str, token: &str, method: &str, params: Value) -> Reply {
+pub(super) async fn post_2026(
+    port: u16,
+    path: &str,
+    token: &str,
+    method: &str,
+    params: Value,
+) -> Reply {
     let auth = format!("Bearer {token}");
     let version = params["_meta"]["io.modelcontextprotocol/protocolVersion"]
         .as_str()
         .unwrap_or("2026-07-28")
         .to_owned();
-    // `Mcp-Name` names the tool of `tools/call`, the task of `tasks/*`.
+    // `Mcp-Name` names the tool of `tools/call`, the task of `tasks/*`, the URI of `resources/read`.
     let name = params["name"]
         .as_str()
         .or_else(|| params["taskId"].as_str())
+        .or_else(|| {
+            params["uri"]
+                .as_str()
+                .filter(|_| method == "resources/read")
+        })
         .unwrap_or_default()
         .to_owned();
     let mut headers = vec![

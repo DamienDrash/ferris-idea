@@ -6,7 +6,7 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use ferris_idea_i18n::t;
+use ferris_idea_i18n::{Protected, protected};
 use ferris_idea_remote::ConnState;
 use ferris_idea_session::room::access::runner_warning;
 use ferris_idea_session::{ErrorCode, RpcError};
@@ -152,7 +152,7 @@ impl WorkbenchView {
         let local = self.local_share();
         let Some(r) = self.remote_project.as_mut() else {
             // A window without a backend, so without a project to share (behaviour 37).
-            self.status = Some(t!("share-needs-project"));
+            self.status = Some(protected!("share-needs-project").into());
             cx.notify();
             return;
         };
@@ -659,23 +659,23 @@ impl WorkbenchView {
         let p = Palette::current();
         let now = unix_ms();
         let host = r.live.host();
-        let title = match m.local {
-            Some(_) => t!("share-of", project = r.live.folder().as_str()),
-            None => format!("Share {} on {host}", r.live.folder()),
+        let title: Protected = match m.local {
+            Some(_) => protected!("share-of", project = r.live.folder().as_str()),
+            None => Protected::english(format!("Share {} on {host}", r.live.folder())),
         };
         let decide: Vec<String> = (controls(m).into_iter())
             .filter(|x| x.decides)
             .map(|x| x.id)
             .collect();
         // Drawn with its frame of the focus; a click and a key press the same.
-        let button = |id: &str, label: &str, primary: bool| {
+        let button = |id: &str, label: Protected, primary: bool| {
             let pressed = id.to_owned();
             let element = gpui::SharedString::from(id.to_owned());
-            let control = crate::metrics::button(element, label.to_owned(), primary)
+            let control = crate::metrics::button(element, label.to_string(), primary)
                 .relative()
                 .semantics(
                     Semantics::new(Role::Button)
-                        .name(label)
+                        .name(label.as_str())
                         .test_id(id)
                         .focused(d.keys.focused() == Some(id))
                         .effects(&[match decide.iter().any(|x| x == id) {
@@ -704,7 +704,11 @@ impl WorkbenchView {
             .border_color(c(p.separator))
             .rounded(px(8.))
             .shadow_lg()
-            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(title))
+            .child(
+                div()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(title.to_string()),
+            )
             .child(
                 div()
                     .id("room-share-summary")
@@ -726,7 +730,8 @@ impl WorkbenchView {
                 )
             });
         if let Some(local) = &m.local {
-            let line = |id: &'static str, text: String, color| {
+            let line = |id: &'static str, text: Protected, color| {
+                let text = String::from(text);
                 div()
                     .id(id)
                     .relative()
@@ -737,37 +742,41 @@ impl WorkbenchView {
             body = body
                 .child(line(
                     "room-share-guest-can",
-                    t!("share-guest-can"),
+                    protected!("share-guest-can"),
                     p.ui_text,
                 ))
-                .child(line("room-share-saves", t!("share-saves"), p.ui_muted));
+                .child(line(
+                    "room-share-saves",
+                    protected!("share-saves"),
+                    p.ui_muted,
+                ));
             let mut row = div().flex().gap_2();
             if local.at.is_none() {
                 row = row.child(button(
                     "room-share-project",
-                    &t!("share-this-project"),
+                    protected!("share-this-project"),
                     true,
                 ));
             } else {
                 let invite = match local.waiting {
-                    true => t!("share-compare"),
-                    false => t!("share-invite"),
+                    true => protected!("share-compare"),
+                    false => protected!("share-invite"),
                 };
                 row = row
-                    .child(button("room-share-invite", &invite, true))
-                    .child(button("room-share-stop", &t!("share-stop"), false));
+                    .child(button("room-share-invite", invite, true))
+                    .child(button("room-share-stop", protected!("share-stop"), false));
             }
             if local.waiting {
-                let text = t!("share-waiting");
+                let text = protected!("share-waiting");
                 body = body.child(line("room-share-waiting", text, p.ui_text));
             }
             body = body.child(row);
         } else if m.known() && m.room_name().is_none() {
-            body = body.child(
-                div()
-                    .flex()
-                    .child(button("room-share-start", "Start Room", true)),
-            );
+            body = body.child(div().flex().child(button(
+                "room-share-start",
+                "Start Room".into(),
+                true,
+            )));
         }
         if m.offers_links() {
             let mut roles = div()
@@ -777,7 +786,7 @@ impl WorkbenchView {
                 .child(div().w(px(70.)).text_color(c(p.ui_muted)).child("Role"));
             for role in ShareRole::ALL {
                 let on = m.choice_role == role;
-                roles = roles.child(button(role_id(role), role.label(), on));
+                roles = roles.child(button(role_id(role), role.label().into(), on));
             }
             let mut lives = div().flex().items_center().gap_1().child(
                 div()
@@ -787,7 +796,7 @@ impl WorkbenchView {
             );
             for life in Lifetime::ALL {
                 let on = m.choice_life == life;
-                lives = lives.child(button(life_id(life), life.label(), on));
+                lives = lives.child(button(life_id(life), life.label().into(), on));
             }
             body = body
                 .child(
@@ -800,7 +809,7 @@ impl WorkbenchView {
                 .child(lives)
                 .child(div().flex().child(button(
                     "room-share-create",
-                    "Create Link",
+                    "Create Link".into(),
                     m.fresh().is_none(),
                 )));
             if let Some(f) = m.fresh() {
@@ -821,7 +830,7 @@ impl WorkbenchView {
                                     .text_xs()
                                     .child(f.link.clone()),
                             )
-                            .child(button("room-share-copy", "Copy", true)),
+                            .child(button("room-share-copy", "Copy".into(), true)),
                     )
                     .child(div().text_xs().text_color(c(p.ui_muted)).child(format!(
                         "{} link, {}. Shown only now. Whoever gets it also needs an account on {host} or a paired device of it.",
@@ -860,7 +869,7 @@ impl WorkbenchView {
                         )))
                         .child(button(
                             &format!("room-share-revoke-{}", l.id),
-                            "Revoke",
+                            "Revoke".into(),
                             false,
                         )),
                 );
@@ -874,7 +883,11 @@ impl WorkbenchView {
                     .child("People"),
             );
             if m.local.is_some() && m.people().iter().all(|x| x.you) {
-                body = body.child(div().text_color(c(p.ui_dim)).child(t!("share-empty")));
+                body = body.child(
+                    div()
+                        .text_color(c(p.ui_dim))
+                        .child(protected!("share-empty").to_string()),
+                );
             }
             for person in m.people() {
                 let mut row = div().flex().items_center().gap_2().h(px(26.)).child(
@@ -899,14 +912,14 @@ impl WorkbenchView {
                 if person.role_changes() {
                     for (role, label) in PERSON_ROLES {
                         let id = format!("room-share-person-{role}-{key}");
-                        row = row.child(button(&id, label, person.role == role));
+                        row = row.child(button(&id, label.into(), person.role == role));
                     }
                 }
                 let asked = |id: Option<&str>| id.is_some() && id == person.id.as_deref();
                 let asks_remove = person.removable && asked(m.confirming());
                 if person.removable && !asks_remove {
                     let id = format!("room-share-remove-{key}");
-                    row = row.child(button(&id, "Remove", false));
+                    row = row.child(button(&id, "Remove".into(), false));
                 }
                 body = body.child(row);
                 // The question has a line of its own, as Runner's: the name stays in view.
@@ -925,12 +938,12 @@ impl WorkbenchView {
                             )
                             .child(button(
                                 &format!("room-share-remove-yes-{key}"),
-                                "Remove",
+                                "Remove".into(),
                                 false,
                             ))
                             .child(button(
                                 &format!("room-share-remove-keep-{key}"),
-                                "Keep",
+                                "Keep".into(),
                                 true,
                             )),
                     );
@@ -948,20 +961,22 @@ impl WorkbenchView {
                                     .min_w_0()
                                     .text_color(c(p.error_text))
                                     .child(match m.local {
-                                        Some(_) => {
-                                            t!("share-runner-warning", name = person.name.as_str())
-                                        }
+                                        Some(_) => protected!(
+                                            "share-runner-warning",
+                                            name = person.name.as_str()
+                                        )
+                                        .to_string(),
                                         None => runner_warning(&person.name, &host),
                                     }),
                             )
                             .child(button(
                                 &format!("room-share-runner-yes-{key}"),
-                                "Make Runner",
+                                "Make Runner".into(),
                                 false,
                             ))
                             .child(button(
                                 &format!("room-share-runner-no-{key}"),
-                                "Cancel",
+                                "Cancel".into(),
                                 true,
                             )),
                     );
@@ -970,8 +985,8 @@ impl WorkbenchView {
         }
         // The room's history, reachable from the room widget's dialog (v9 behaviour 61).
         let history = m.room_name().is_some();
-        let history = history.then(|| button("room-share-history", "History", false));
-        let close = button("room-share-close", "Close", false);
+        let history = history.then(|| button("room-share-history", "History".into(), false));
+        let close = button("room-share-close", "Close".into(), false);
         body = body.child(
             div()
                 .flex()

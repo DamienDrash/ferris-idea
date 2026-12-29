@@ -1348,15 +1348,6 @@ impl AiChatView {
     /// The one-line field "Tell <agent> why (optional)" with Don't allow and send and Cancel.
     fn reason_row(&self, name: &str, cx: &mut Context<Self>) -> Div {
         let p = Palette::current();
-        let empty = self
-            .dock
-            .why_field
-            .read(cx)
-            .state
-            .buffer
-            .text()
-            .trim()
-            .is_empty();
         let placeholder = format!("Tell {name} why (optional)");
         div()
             .flex()
@@ -1369,7 +1360,7 @@ impl AiChatView {
                     .h(px(crate::fonts::editor_line_height() + 6.))
                     .px_1()
                     .border_1()
-                    .border_color(c(p.separator))
+                    .border_color(c(p.field_border()))
                     .rounded(px(4.))
                     .bg(gpui::rgb(p.background))
                     .overflow_hidden()
@@ -1384,17 +1375,11 @@ impl AiChatView {
                             .takes(EDITING, KeyDoes::Effects(vec![Effect::None]))
                             .takes(&["enter"], KeyDoes::Effects(vec![Effect::Trust])),
                     )
-                    .child(self.dock.why_field.clone())
-                    .when(empty, |d| {
-                        d.child(
-                            div()
-                                .absolute()
-                                .top(px(3.))
-                                .left(px(4.))
-                                .text_color(c(p.ui_dim))
-                                .child(placeholder),
-                        )
-                    }),
+                    .child(crate::field_hint::with_hint(
+                        &self.dock.why_field,
+                        placeholder,
+                        cx,
+                    )),
             )
             .child(
                 crate::metrics::button("ai-dont-allow-send", "Don't allow and send", false)

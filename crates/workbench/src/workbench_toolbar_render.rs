@@ -5,6 +5,7 @@ use super::answer::does;
 use super::bars::{HALVES_LINE, HeaderWords, label_lines, with_word};
 use super::*;
 use crate::button_names::{Label, window_name};
+use crate::held_back::{self, Held};
 
 /// What a header button with the action `id` says.
 fn header_button_says(test_id: &str, name: String, id: &str, enabled: bool) -> Semantics {
@@ -482,7 +483,7 @@ impl WorkbenchView {
             // behaviour 31).
             .children(self.share_button(cx))
             .children(self.room_avatars(cx))
-            .child(self.run_widget(words, cx));
+            .child(self.run_widget(words, window, cx));
         self.bar_area(Area::Header, bar, window, cx)
     }
 
@@ -525,6 +526,7 @@ impl WorkbenchView {
     pub(super) fn run_widget(
         &self,
         words: HeaderWords,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         // What the buttons start: the chosen configuration, else the current file.
@@ -545,7 +547,16 @@ impl WorkbenchView {
         let debug_config = self.run_selected.clone();
         // Grey and without effect while "Current File" offers nothing to run (SPEC-0061 v17
         // behaviour 66).
-        let can_run = self.run_buttons_enabled(cx);
+        let runnable = self.run_buttons_enabled(cx);
+        // In safe mode they say so and refuse, whatever there is to run (SPEC-0278 behaviour 5e).
+        let held = self.in_safe_mode().then_some(Held::Start);
+        let can_run = runnable || held.is_some();
+        let by_key = window.last_input_was_keyboard();
+        let hints = [0, 1].map(|i| {
+            let focused = self.start_focus_of[i].is_focused(window);
+            held.filter(|_| focused && by_key).map(held_back::hint)
+        });
+        let [run_hint, debug_hint] = hints;
         // Square buttons of `MainToolbar.Button.size` with 20 px icons (SPEC-0061 v4 behaviour 14).
         let m = p.metrics.toolbar.clone();
         let button = move |id: &'static str| {
@@ -578,7 +589,7 @@ impl WorkbenchView {
         let toolbar_icon = |key: &str| crate::icon_images::icon_sized(key, m.icon);
         let run_icon = |key: &str| {
             if can_run {
-                crate::icon_images::icon_sized(key, m.icon)
+                held_back::marked(crate::icon_images::icon_sized(key, m.icon), held)
             } else {
                 crate::icon_images::icon_sized_disabled(key, m.icon)
             }
@@ -608,28 +619,31 @@ impl WorkbenchView {
                 )
                 // Names the configuration it runs (`SPEC-0294` behaviour 2).
                 .tip_with("run-button", move || {
-                    let control = declared!(MAIN_TOOLBAR, "run-button");
-                    let mut tip = ferris_idea_ui::tooltip::Tip::of(
-                        control,
-                        &crate::keymaps::current(),
-                        crate::tips::macos(),
-                    );
+                    let mut tip = crate::tips::of(declared!(MAIN_TOOLBAR, "run-button"));
                     if let Some(name) = &config {
-                        tip.title = format!("Run '{name}'");
-                    } else if !can_run {
-                        tip.title = NOTHING_TO_RUN.into();
+                        tip.title = ferris_idea_i18n::t!("tip-start-run", name = name.as_str());
+                    } else if !runnable {
+                        tip.title = ferris_idea_i18n::t!("tip-start-nothing");
                     }
-                    tip
+                    held_back::tip(tip, held)
                 })
                 .relative()
-                .semantics(header_button_says(
-                    "run-button",
-                    ferris_idea_i18n::t!("names-run"),
-                    run,
-                    can_run,
+                .semantics(held_back::described(
+                    header_button_says(
+                        "run-button",
+                        ferris_idea_i18n::t!("names-run"),
+                        run,
+                        can_run,
+                    ),
+                    held,
                 ))
+                .when(can_run, |d| d.track_focus(&self.start_focus_of[0]))
+                .children(run_hint)
                 .on_click(cx.listener(|this, _, window, cx| {
                     if !this.run_buttons_enabled(cx) {
+                        if this.refuses(cx) {
+                            this.refuse_held(Held::Start, cx);
+                        }
                         return;
                     }
                     if this.run_selected.is_none() {
@@ -646,28 +660,31 @@ impl WorkbenchView {
                     can_run,
                 )
                 .tip_with("debug-button", move || {
-                    let control = declared!(MAIN_TOOLBAR, "debug-button");
-                    let mut tip = ferris_idea_ui::tooltip::Tip::of(
-                        control,
-                        &crate::keymaps::current(),
-                        crate::tips::macos(),
-                    );
+                    let mut tip = crate::tips::of(declared!(MAIN_TOOLBAR, "debug-button"));
                     if let Some(name) = &debug_config {
-                        tip.title = format!("Debug '{name}'");
-                    } else if !can_run {
-                        tip.title = NOTHING_TO_RUN.into();
+                        tip.title = ferris_idea_i18n::t!("tip-start-debug", name = name.as_str());
+                    } else if !runnable {
+                        tip.title = ferris_idea_i18n::t!("tip-start-nothing");
                     }
-                    tip
+                    held_back::tip(tip, held)
                 })
                 .relative()
-                .semantics(header_button_says(
-                    "debug-button",
-                    ferris_idea_i18n::t!("names-debug"),
-                    debug,
-                    can_run,
+                .semantics(held_back::described(
+                    header_button_says(
+                        "debug-button",
+                        ferris_idea_i18n::t!("names-debug"),
+                        debug,
+                        can_run,
+                    ),
+                    held,
                 ))
+                .when(can_run, |d| d.track_focus(&self.start_focus_of[1]))
+                .children(debug_hint)
                 .on_click(cx.listener(|this, _, window, cx| {
                     if !this.run_buttons_enabled(cx) {
+                        if this.refuses(cx) {
+                            this.refuse_held(Held::Start, cx);
+                        }
                         return;
                     }
                     if this.run_selected.is_none() {
@@ -736,7 +753,7 @@ impl WorkbenchView {
             .filter_map(|(i, e)| match *e {
                 ferris_idea_ui::menus::Entry::Action(label, action) => Some(
                     crate::metrics::menu_item((place, i), false)
-                        .child(label)
+                        .child(crate::menu_texts::entry(action, label))
                         // The shortcut after the label (OBS-0020).
                         .child(div().ml_auto().pl_6().text_color(c(p.ui_muted)).child(
                             crate::context_menu::shortcut_label(
@@ -1105,11 +1122,7 @@ impl WorkbenchView {
                     .map(|d| button_column(d, label.is_some()))
                     .when(open.is_none(), |d| {
                         d.tip_with(tip, || {
-                            ferris_idea_ui::tooltip::Tip::of(
-                                declared!(TOOL_WINDOW_HEADER, "tool-window-more"),
-                                &crate::keymaps::current(),
-                                crate::tips::macos(),
-                            )
+                            crate::tips::of(declared!(TOOL_WINDOW_HEADER, "tool-window-more"))
                         })
                     })
                     .when(open.is_some(), |d| d.bg(c(p.stripe_shown)))

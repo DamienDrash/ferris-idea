@@ -11,13 +11,13 @@ switch-rebase-question = { $count ->
 switch-rebase-aside = Отложи промените ми, направи rebase, върни ги
 
 switch-act-question = { $act ->
-    [drop] Комитът не е премахнат
+    [drop] Къмитът не е премахнат
    *[other] Без { $act }
 }: { $files } { $count ->
     [one] има
    *[other] имат
 } промени тук, които първо трябва да се отложат
 switch-act-aside = Отложи промените ми, { $act ->
-    [drop] премахни комита
+    [drop] премахни къмита
    *[other] направи { $act }
 }, върни ги

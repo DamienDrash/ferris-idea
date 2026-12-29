@@ -149,8 +149,7 @@ impl WorkbenchView {
     /// reason. It only opens the trust question (`SPEC-0278` v9 behaviour 7a).
     pub(super) fn answer_refused_start(&mut self, why: String, cx: &mut Context<Self>) {
         let answer = StatusAnswer::failure(why);
-        let untrusted = self.remote_untrusted() || self.safe_mode && !self.files_elsewhere();
-        let answer = if untrusted {
+        let answer = if self.in_safe_mode() {
             answer.with_button(ferris_idea_i18n::t!("answer-trust"), "TrustProject")
         } else {
             answer

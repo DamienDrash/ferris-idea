@@ -102,7 +102,12 @@ fn main() {
         "use std::ops::Range;",
         "#[cfg(test)]\nmod tests {",
     )
-    .replace("\"../queries/", &format!("\"{}/", queries.display()));
+    .replace("\"../queries/", &format!("\"{}/", queries.display()))
+    // The engine stays on tree-sitter 0.26, where the captures of a match are a field and children are
+    // counted in `usize`: 0.27 brings a `malloc` and `free` for wasm32 that trust every address, beside
+    // the checking ones of `alloc.rs`.
+    .replace(".captures()", ".captures")
+    .replace("node.child(i)", "node.child(i as u32)");
     let manifest = fs::read_to_string("Cargo.toml").expect("the engine's own manifest");
     let named: BTreeSet<String> = syntax
         .match_indices("tree_sitter_")

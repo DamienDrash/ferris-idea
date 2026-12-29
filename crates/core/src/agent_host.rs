@@ -41,6 +41,7 @@ pub mod beat;
 pub mod budget;
 pub mod budget_refusal;
 pub mod claude_adapter;
+pub mod ending;
 pub mod headless;
 mod history;
 pub mod link;
@@ -56,6 +57,8 @@ pub mod sessions;
 mod stop_tests;
 pub mod terminal;
 mod terminal_size;
+#[cfg(unix)]
+mod tree;
 pub mod vault_env;
 pub mod watch;
 #[cfg(test)]
@@ -1782,6 +1785,8 @@ struct Hosted {
     pid: u32,
     /// The process in its sandbox; the allowlist proxy lives as long as it (v4 behaviour 38).
     child: Mutex<Launched>,
+    /// How it is ended together with what it started (`SPEC-0393` behaviour 11).
+    ending: ending::Ending,
     /// The private temporary folder, removed when the process ended (v4 behaviour 39); none when a server
     /// runs the agent elsewhere (v10.6 behaviour 38a), as with the two after it.
     tmp: Option<PathBuf>,
@@ -2178,8 +2183,9 @@ impl Hosted {
         }
     }
 
+    /// Ends it and what it started at once.
     fn kill(&self) {
-        lock(&self.child).kill();
+        self.end_tree(ending::Grace::NONE, || {});
     }
 
     /// Logs the proxy's new decisions of a headless CLI, each a line of the agent log and an
@@ -2879,7 +2885,7 @@ fn watch_exit(h: Arc<Hosted>) {
             h.take_open_requests();
             h.log_connections();
         }
-        let ended = lock(&h.child).ended();
+        let ended = h.reap();
         match ended {
             Ok(Some(ended)) => {
                 h.log_connections();
@@ -3106,6 +3112,10 @@ fn unconfined_for_tests(plan: &SpawnPlan, tmp: &Path) -> std::io::Result<Launche
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    #[cfg(unix)]
+    if ending::in_own_group() {
+        std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+    }
     let summary = ferris_idea_sandbox::Summary {
         mechanism: ferris_idea_sandbox::Mechanism::Unsupported,
         read: plan.sandbox.read.clone(),
@@ -3623,6 +3633,7 @@ impl AgentHost {
         starter: Starter,
     ) -> Result<String, String> {
         self.switched_on()?;
+        ending::refuse_while_quitting()?;
         // SPEC-0349 v2.2 behaviour 3a: a server inside a hosted agent starts no agent.
         if let Some(why) = nested::start_refusal() {
             return Err(why);
@@ -3783,6 +3794,7 @@ impl AgentHost {
         let mut cmd = SandboxCommand::new(valid, &plan.program)
             .args(&plan.args)
             .current_dir(&plan.cwd)
+            .own_group(ending::in_own_group())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -3878,6 +3890,7 @@ impl AgentHost {
             started_at: unix_now(),
             pid: launched.pid(),
             child: Mutex::new(launched),
+            ending: ending::Ending::default(),
             tmp: e.tmp,
             session: Mutex::new(e.session),
             stdin: Mutex::new(stdin),
@@ -3989,6 +4002,10 @@ impl AgentHost {
             // v9.4 behaviour 61: the person types; no ACP.
             Begin::Terminal => {}
             Begin::Acp => h.send(vec![init]),
+        }
+        // Started while the quit was collecting the agents: it ends like the others.
+        if ending::refuse_while_quitting().is_err() {
+            h.kill();
         }
         id
     }
@@ -4427,14 +4444,13 @@ impl AgentHost {
             msgs
         };
         h.send(msgs);
-        lock(&h.stdin).take();
-        let ended = |s: &AgentSnapshot| s.exited;
-        let s = self.wait(id, STOP_GRACE, ended)?;
-        if s.exited {
-            return Ok(s);
-        }
-        h.kill();
-        self.wait(id, STOP_GRACE, ended)
+        // `SPEC-0393` behaviour 11: it is asked by the end of its input, then by SIGTERM, then
+        // killed, and with it what it started.
+        let left = h.end_tree(ending::Grace::STOP, || {
+            lock(&h.stdin).take();
+        });
+        h.name_left(&left);
+        self.wait(id, STOP_GRACE, |s| s.exited)
     }
 
     /// The agent's log, oldest first (`SPEC-0363` behaviour 45).
@@ -4631,6 +4647,14 @@ pub fn shared(root: &Path) -> Arc<AgentHost> {
     h
 }
 
+/// The canonical roots of the projects that have an agent host in this process. Asking makes and
+/// holds none (`SPEC-0392` behaviour 3).
+pub fn known_roots() -> Vec<PathBuf> {
+    let hosts = lock(&HOSTS);
+    let live = hosts.iter().filter(|(_, w)| w.strong_count() > 0);
+    live.map(|(root, _)| root.clone()).collect()
+}
+
 type Hosts = Mutex<Vec<(PathBuf, std::sync::Weak<AgentHost>)>>;
 static HOSTS: std::sync::LazyLock<Hosts> = std::sync::LazyLock::new(Hosts::default);
 
@@ -4658,8 +4682,10 @@ impl Drop for AgentHost {
     fn drop(&mut self) {
         for h in lock(&self.agents).iter() {
             if !lock(&h.facts).exited {
-                lock(&h.stdin).take();
-                h.kill();
+                // Held before its input closes: reaped in between, what it started was lost sight of.
+                h.end_tree(ending::Grace::NONE, || {
+                    lock(&h.stdin).take();
+                });
             }
         }
     }

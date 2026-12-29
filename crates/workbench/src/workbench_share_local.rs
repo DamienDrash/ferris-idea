@@ -3,7 +3,7 @@
 //! room and the listener are `ferris_idea_remote::share`; guests come in through the dialog of
 //! [`super::pair_device`].
 
-use ferris_idea_i18n::t;
+use ferris_idea_i18n::protected;
 use ferris_idea_remote::accept::{ACCESS_OFF, AccessState};
 use ferris_idea_remote::local::LOCAL;
 use ferris_idea_remote::share::{ShareError, Sharing};
@@ -84,7 +84,7 @@ impl WorkbenchView {
         seen.last = now;
         if ended {
             self.end_guest_dialog();
-            self.status = Some(t!("share-over"));
+            self.status = Some(protected!("share-over").into());
         }
         if turned {
             self.room_ask_again();
@@ -174,11 +174,11 @@ impl WorkbenchView {
     /// The mark in the status bar for as long as the project is shared (behaviour 111).
     pub(super) fn sharing_widget(&self, on: &AccessState, cx: &mut Context<Self>) -> AnyElement {
         const ID: &str = "sharing-status";
-        let text = if self.guest_waits() {
-            t!("share-status-waiting")
+        let text = String::from(if self.guest_waits() {
+            protected!("share-status-waiting")
         } else {
-            t!("share-status", guests = on.devices.len())
-        };
+            protected!("share-status", guests = on.devices.len())
+        });
         let at = on.addr.to_string();
         div()
             .id(ID)
@@ -192,7 +192,10 @@ impl WorkbenchView {
             // A name of its own: the tooltip's mark would take the button's place in the tree.
             .tip_text(
                 "sharing-status-tip",
-                ferris_idea_ui::tooltip::Tip::plain(t!("share-status-tip", address = at.as_str())),
+                ferris_idea_ui::tooltip::Tip::plain(String::from(protected!(
+                    "share-status-tip",
+                    address = at.as_str()
+                ))),
             )
             .map(status_widget)
             .on_click(cx.listener(|this, _, window, cx| this.open_share_dialog(window, cx)))

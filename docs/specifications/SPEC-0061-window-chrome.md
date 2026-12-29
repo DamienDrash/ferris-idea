@@ -1,6 +1,7 @@
 # SPEC-0061: Window chrome in the Islands layout
 
-- **Version:** 33 · **Date:** 2026-12-28 (v33: a second click on a button closes its menu, behaviour 82,
+- **Version:** 34 · **Date:** 2026-12-29 (v34: the hint of an empty field stands where its text starts, behaviour 83,
+  AK-60; reported by ekovovo, public issue 81); 2026-12-28 (v33: a second click on a button closes its menu, behaviour 82,
   AK-59); 2026-12-28 (v32: the text pointer over text and fields, behaviour 80; a menu starts
   right under its button, behaviour 81; AK-57, AK-58; both reported by pengpercy, public issue 69 and pull request 57);
   2026-12-28 (v31: a new window on Wayland fits the room the desktop names, behaviour 79,
@@ -761,6 +762,11 @@ window background, a main toolbar in the title bar, a tool window stripe and a s
     window's Options, the Project view, the Git log's filters, the ⋮ of the Run window, the list of hidden tabs,
     the SQL console's History, and the session, + and ⋯ buttons of AI Chat. A key that presses the button is not
     affected. [GEN: every step works with the mouse alone]
+83. **v34 – The hint of an empty field:** the grey text that says what to type starts exactly where the field's own text
+    starts, on the line of the caret and as high as it, so the caret of an empty field stands before the first letter of
+    the hint and never in it. It is there only while the field holds nothing at all; one blank is a text. A hint too long for its
+    field is cut at the field's edge. All fields draw it in one way (`field_hint`), so the two places cannot differ. [GEN: report of
+    a user]
 
 ## Acceptance criteria
 - **AK-1** Project initials, branch from `HEAD` and from a worktree's `.git` file, detached head and no
@@ -1023,6 +1029,10 @@ window background, a main toolbar in the title bar, a tool window stripe and a s
 - **AK-59 (v33, behaviour 82)** For each button of behaviour 82, by mouse alone: open, close, open, close by the
   button; closed by a click in the corner of the window; closed by a click on another button, whose menu is open
   after that one click.
+- **AK-60 (v34, behaviour 83)** In a window of the test harness, for the empty fields of Search Everywhere (three
+  tabs), Find in Files, the find bar, the commit message and its author: the left edge of the hint is that of the
+  caret, and both have the same top and height; a blank typed there takes the hint away. No view draws a hint by hand
+  (`field_hint::tests::every_hint_is_drawn_here`).
 
 ## Out of scope
 (v21) Resizing by the edge of the window on a desktop without decorations (there the desktop's own way,

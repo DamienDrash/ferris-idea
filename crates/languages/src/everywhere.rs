@@ -370,6 +370,7 @@ pub const UNBOUND_ACTIONS: &[&str] = &[
     "FerrisIDEA.PressAnswer",
     "FerrisIDEA.DismissAnswer",
     "FerrisIDEA.FileConflict",
+    "FerrisIDEA.BringBack",
     "FerrisIDEA.NextArea",
     "FerrisIDEA.PreviousArea",
     "Spring.ToolWindow",

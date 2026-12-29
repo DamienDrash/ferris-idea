@@ -1737,6 +1737,59 @@ fn the_notice_settings_take_effect(cx: &mut TestAppContext) {
     close_and_clean(cx, &root);
 }
 
+/// `SPEC-0388` behaviour 39: "Notify when a turn ends" takes effect without a restart: off, a turn
+/// that ends posts nothing; on, the next one posts one notification, which stays while the project
+/// window has no focus and goes when the person is back.
+#[gpui::test]
+fn the_turn_end_notice_follows_its_setting(cx: &mut TestAppContext) {
+    use ferris_idea_core::ai_notify::Recording;
+    let (root, settings) = folders("ai-turn-end-notice", &dock_agent(true));
+    let (bench, cx) = window(&root, &settings, cx);
+    let set = |cx: &mut VisualTestContext, turn_end: bool| {
+        cx.update(|_, cx| {
+            let s = &mut cx.global_mut::<CurrentIdeSettings>().0.ai.sessions;
+            (s.notify_needs_me, s.notify_turn_end) = (true, turn_end);
+        });
+    };
+    set(cx, false);
+    let id = start(&bench, cx, "dock");
+    let recording = std::sync::Arc::new(Recording::default());
+    let chat = bench.read_with(cx, |b, _| b.ai_chat_view()).unwrap();
+    chat.update(cx, |v, _| {
+        v.set_notifier(recording.clone());
+        v.set_ide_focused(false);
+    });
+    let turns = |cx: &mut VisualTestContext| {
+        chat.read_with(cx, |v, _| {
+            let s = v.sessions().iter().find(|s| s.id == id);
+            s.map_or(0, |s| s.turns)
+        })
+    };
+    let before = turns(cx);
+    host(&root).prompt(&id, "hello").unwrap();
+    until(cx, 10, "the first turn ends", |cx| turns(cx) > before);
+    assert!(recording.shown().is_empty(), "off: {:?}", recording.shown());
+
+    set(cx, true);
+    let before = turns(cx);
+    host(&root).prompt(&id, "hello again").unwrap();
+    until(cx, 10, "the second turn ends", |cx| turns(cx) > before);
+    let told = recording.shown();
+    assert_eq!(told.len(), 1, "on: {told:?}");
+    assert_eq!(told[0].session, id);
+    // Further looks leave it: nobody has seen the turn yet.
+    for _ in 0..5 {
+        cx.executor().advance_clock(Duration::from_secs(1));
+        draw(cx);
+    }
+    assert_eq!(recording.shown().len(), 1, "the notice stays");
+    chat.update(cx, |v, _| v.set_ide_focused(true));
+    until(cx, 10, "the person is back", |_| {
+        recording.shown().is_empty()
+    });
+    close_and_clean(cx, &root);
+}
+
 /// `SPEC-0363` AK-31 and AK-32, behaviours 59–61 and 65: "Open inbox (N)" in the switcher opens
 /// the inbox over the editor area; a session's request is in Decide now, cannot be dismissed and
 /// carries no Allow; Enter opens it in the AI Chat window; Escape closes the inbox.

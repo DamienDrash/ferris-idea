@@ -1,6 +1,7 @@
 # SPEC-0129: Editor, Font, Build Tools, Languages and Terminal settings
 
-- **Version:** 11 · **Date:** 2026-12-26 (v11: the shell of an empty setting on Windows, behaviour 6, AK-14); 2026-12-23 (v10: an open window takes over a change of the file, behaviours
+- **Version:** 13 · **Date:** 2026-12-29 (v13: Shell path and Protected branches apply when the field is
+  left, behaviour 6, AK-16; v12: a settings file that is a symbolic link is written through, behaviour 12, AK-15); 2026-12-26 (v11: the shell of an empty setting on Windows, behaviour 6, AK-14); 2026-12-23 (v10: an open window takes over a change of the file, behaviours
   7 and 13, AK-13; v9: a change writes only what it changed, behaviour 12,
   AK-12; v8, 2026-11-16: the pages' fields take Select All and the clipboard
   actions also from the menu bar, a page taller than its area rolls, behaviour 11, OBS-0062 S6,
@@ -62,6 +63,14 @@ next start.
    Typing in the field stays in the field. (v2) Enter, Escape and Tab reach the dialog before the
    field: Enter applies without adding a line, Escape and Tab leave the field (a second Escape
    closes the dialog); the same holds for the protected branches and AI fields. [GEN]
+   (v13) Shell path and Protected branches follow the one apply rule of SPEC-0388 behaviour 17,
+   so typed text never looks saved: Enter applies, and so does leaving the field by Tab, a click
+   elsewhere, another page or closing the dialog; Escape restores the saved value and leaves the
+   field. While the text differs from the saved value, "● not applied" stands beside the label,
+   for screen readers too. The note names what holds now ("Protected branches: main, release/*",
+   "No branch is protected now"), as a branch left out is no longer safe from a force push.
+   Another program coming to the front is no leaving: the text stays marked, and a half-typed
+   branch name does not replace the saved list. [GEN]
 7. **MCP:** `ide_settings` reads the settings and their file; `set_ide_settings` changes them
    (`dry_run` default true; clamped like the dialog); open windows take the change over as
    behaviour 13 says (v10; until v9 at their next start). [ADR-0008]
@@ -130,6 +139,15 @@ next start.
       of a newer format stays as it is, byte for byte. The change is not saved, and the person
       reads the file, the line and the reason ("Settings not saved: …"); an MCP tool answers with
       the same error.
+    - **A symbolic link stays a link (v12).** People keep `settings.toml` in a folder of their own
+      and link to it. A change is written to the file at the end of the link, over further links
+      too: a new file beside that one replaces it in one step and has its permissions. The locks
+      stay beside the link, so nothing is left in the person's folder. A link that leads nowhere,
+      in a circle, or to something that is no file is not followed: neither the link nor anything
+      at its end is changed or made, the change is not saved, and the sentence names the link,
+      where it leads and what is wrong. Until v11 the link was replaced by a plain file, and the
+      person's own file no longer counted. Two links in different folders to one file have a lock
+      each: of two changes in the same milliseconds the earlier can be lost. [GEN]
     - **A change that could not be saved** is in effect until the program ends, as before, and the
       next change that can be saved writes it too.
     - A dialog that is open starts each change from the settings in effect, not from the copy it
@@ -241,6 +259,17 @@ next start.
 
 - **AK-14 (v11)** `host_shell::tests::a_window_terminal_starts_a_shell_of_the_system`: the shells of
   Windows without `$SHELL`, and elsewhere the setting or the system's default as before.
+
+- **AK-15 (v12)** `settings_file::tests::linked`: a change through two links, one of them relative,
+  is in the file at their end with its comments and permissions, both links are still links, and
+  nothing else is in that folder; a link to nothing, to a folder and to itself is unchanged after a
+  refused save that says where it leads, and nothing is made at its end.
+
+- **AK-16 (v13)** In a window of the test harness, by keys and clicks
+  (`crates/workbench/tests/it/settings_text_rows.rs`): `main, release/*` typed into Protected
+  branches is marked "not applied" and not in the file; after Tab, after a click beside the field,
+  after another page was chosen and after the close button it is in the file and the mark is gone;
+  Escape restores the saved list. The same for Shell path.
 
 ## Out of scope
 Font family choice, ligatures, the console font, code style, soft wraps, whitespace display, project

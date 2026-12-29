@@ -31,7 +31,8 @@ fn line_height() -> f32 {
 }
 
 const GUTTER_PADDING: f32 = 12.0;
-const TEXT_PADDING: f32 = 8.0;
+/// Between the left edge of a field, or the gutter, and the text; a hint starts there too.
+pub(crate) const TEXT_PADDING: f32 = 8.0;
 /// Width of a change marker in the gutter.
 const MARKER_WIDTH: f32 = 3.0;
 /// Width of the folding column at the right of the gutter (`SPEC-0083`).

@@ -2,7 +2,7 @@
 
 use gpui::{Context, KeyDownEvent, Window, div, prelude::*, px};
 
-use super::{KeyZone, SettingsEvent, SettingsView, key_zones::focus_outline};
+use super::{KeyZone, SettingsView, key_zones::focus_outline};
 use crate::palette::Palette;
 use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
 use crate::workbench_view::c;
@@ -28,7 +28,7 @@ impl SettingsView {
             .hover(|s| s.bg(c(p.tree_hover)))
             .child(crate::icon_images::icon("general/closeSmall"))
             .when(has_keys, |d| d.child(focus_outline()))
-            .on_click(cx.listener(|_, _: &gpui::ClickEvent, _, cx| cx.emit(SettingsEvent::Close)))
+            .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.close(cx)))
             .semantics(
                 Semantics::new(Role::Button)
                     .name(t!("settings-close"))

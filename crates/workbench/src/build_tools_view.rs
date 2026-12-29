@@ -1465,7 +1465,7 @@ impl Render for BuildToolsView {
                                     .size(px(14.))
                                     .rounded(px(3.))
                                     .border_1()
-                                    .border_color(c(p.ui_muted))
+                                    .border_color(c(p.box_border(p.ui_muted)))
                                     .flex()
                                     .items_center()
                                     .justify_center()

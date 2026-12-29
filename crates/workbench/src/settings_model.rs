@@ -107,7 +107,7 @@ impl Page {
     fn keywords(self) -> &'static str {
         match self {
             Page::Appearance => {
-                "theme look and feel dark light islands ferris-idea brand colour scheme color scheme startup splash animation motion"
+                "theme look and feel dark light mode islands ferris-idea brand colour scheme color scheme startup splash animation motion"
             }
             Page::SystemSettings => {
                 "system startup start-up reopen quit exit confirm autosave save focus window project"
@@ -121,7 +121,7 @@ impl Page {
                  configuration values placeholders properties"
             }
             Page::Font => {
-                "font size family typeface line spacing height zoom editor text ligatures ligature"
+                "font size family typeface line spacing height zoom editor text ligatures ligature preview"
             }
             Page::EditorTabs => {
                 "editor tabs tab limit close button pinned pin preview sort alphabetically scroll rows squeeze placement modified asterisk"
@@ -145,7 +145,7 @@ impl Page {
             }
             Page::BuildTools => "build execution deployment jdk java maven gradle sdk",
             Page::DevContainers => {
-                "dev container devcontainer workspace docker features registry allow list debugger ptrace sudo hardening"
+                "dev container devcontainer workspace docker features registry to allow list debugger ptrace sudo hardening"
             }
             Page::TrustedLocations => {
                 "trust trusted safe mode security project folder locations untrusted"
@@ -168,6 +168,8 @@ impl Page {
                 "Sync with OS",
                 "Compact mode",
                 "Startup animation",
+                "Button Names",
+                "Language",
             ],
             Page::SystemSettings => &[
                 "Confirm before quitting",
@@ -185,10 +187,14 @@ impl Page {
                 "Show usages of declarations",
                 "Show usages above the declaration (else at the line end)",
                 "Show code author",
+                "Highlight usages of the symbol at the caret",
                 "Code Folding",
                 "Fold one-line methods when a file opens",
                 "Fold the imports of Java and Kotlin files when a file opens",
                 "Show configuration values in place of ${…} placeholders",
+                "Show code folding arrows: on hover",
+                "Show code folding arrows: always",
+                "Disabled Intentions",
             ],
             Page::Font => &["Font", "Size", "Line spacing", "Enable ligatures"],
             Page::CodeStyle => &[
@@ -222,9 +228,16 @@ impl Page {
                 "Suggest code at the caret",
                 "Request style",
                 "Completion uses",
+                "Completion model",
+                "Completion endpoint",
                 "Agents",
                 "Find Agents on This Computer…",
                 "Edit Agent Configuration",
+                "Sessions and agents",
+                "Notify when a session needs me",
+                "Notify when a turn ends",
+                "Approve with the keyboard",
+                "Show No sign of life after",
                 "Automation",
                 "Serve MCP to local agents over HTTP",
                 "Allow agents and scripts to operate the window",
@@ -363,10 +376,12 @@ pub fn pages(query: &str) -> Vec<Page> {
         .into_iter()
         .filter(|p| {
             q.is_empty()
-                || p.title().to_lowercase().contains(&q)
-                || p.keywords().contains(&q)
-                // A setting's label finds its page (SPEC-0105 v5 behaviour 3b).
-                || p.labels().iter().any(|l| l.to_lowercase().contains(&q))
+                || text_matches(&format!("{} {}", p.title(), p.keywords()), &q)
+                // A setting's label finds its page (SPEC-0105 v5 behaviour 3b), its words also
+                // together with the page's name ("font size", SPEC-0388 behaviour 23).
+                || p.labels()
+                    .iter()
+                    .any(|l| text_matches(&format!("{} {l}", p.title()), &q))
                 // Every action is found on the keymap page.
                 || *p == Page::Keymap
                 // An inspection's name finds its page (SPEC-0315 behaviour 4).
@@ -375,6 +390,71 @@ pub fn pages(query: &str) -> Vec<Page> {
                 || (*p == Page::Advanced && !advanced_rows(&q).is_empty())
         })
         .collect()
+}
+
+/// Whether the search text `query` finds `text` (`SPEC-0388` behaviour 23): it stands there as
+/// typed, or each of its words begins a word of the text, in any order and case, a plural also for
+/// its singular ("size font", "warnings"). An empty search finds nothing.
+pub fn text_matches(text: &str, query: &str) -> bool {
+    let (text, q) = (text.to_lowercase(), query.trim().to_lowercase());
+    if q.is_empty() || text.contains(&q) {
+        return !q.is_empty();
+    }
+    let (there, asked) = (words(&text), words(&q));
+    !asked.is_empty()
+        && asked.iter().all(|w| {
+            singulars(w)
+                .iter()
+                .any(|s| there.iter().any(|t| t.starts_with(s.as_str())))
+        })
+}
+
+fn words(text: &str) -> Vec<&str> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect()
+}
+
+/// `word` and what it may be the English plural of.
+fn singulars(word: &str) -> Vec<String> {
+    let mut all = vec![word.to_owned()];
+    if word.chars().count() < 4 || word.ends_with("ss") {
+        return all;
+    }
+    if let Some(stem) = word.strip_suffix("ies") {
+        all.push(format!("{stem}y"));
+    }
+    if let Some(stem) = word.strip_suffix("es")
+        && ["s", "x", "z", "ch", "sh"]
+            .iter()
+            .any(|e| stem.ends_with(e))
+    {
+        all.push(stem.to_owned());
+    }
+    all.extend(word.strip_suffix('s').map(str::to_owned));
+    all
+}
+
+/// The words of `query` that `page`'s own name does not hold: what a label of the page must match
+/// ("font size" on Font: "size"); all of them when the name holds every one.
+pub fn words_beside_title(page: Page, query: &str) -> String {
+    if query.trim().is_empty() {
+        return String::new();
+    }
+    let rest: Vec<&str> = query
+        .split_whitespace()
+        .filter(|w| !text_matches(page.title(), w))
+        .collect();
+    if rest.is_empty() || label_somewhere(page, query) {
+        query.trim().to_owned()
+    } else {
+        rest.join(" ")
+    }
+}
+
+/// Whether a label of `page` holds the whole search text by itself.
+fn label_somewhere(page: Page, query: &str) -> bool {
+    page.labels().iter().any(|l| text_matches(l, query))
 }
 
 /// Up to three words of the settings' labels that are near the search text `query`, the nearest
@@ -422,7 +502,15 @@ fn letters_apart(a: &[char], b: &str) -> usize {
 pub fn advanced_rows(
     query: &str,
 ) -> Vec<&'static ferris_idea_core::advanced_settings::AdvancedSetting> {
-    ferris_idea_core::advanced_settings::rows(query)
+    use ferris_idea_core::advanced_settings::{ADVANCED, rows};
+    let found = rows(query);
+    ADVANCED
+        .iter()
+        .filter(|a| {
+            found.iter().any(|f| f.key == a.key)
+                || text_matches(&format!("{} {} {}", a.label, a.key, a.description), query)
+        })
+        .collect()
 }
 
 /// The inspections the Inspections page lists for the dialog's search text `query`: all when the
@@ -431,7 +519,8 @@ pub fn advanced_rows(
 pub fn inspection_rows(query: &str) -> Vec<ferris_idea_languages::inspections::InspectionInfo> {
     let q = query.trim().to_lowercase();
     let all = ferris_idea_languages::inspections::catalogue();
-    if q.is_empty() || "inspections".contains(&q) || Page::Inspections.keywords().contains(&q) {
+    if q.is_empty() || "inspections".contains(&q) || text_matches(Page::Inspections.keywords(), &q)
+    {
         return all;
     }
     all.into_iter()
@@ -444,7 +533,8 @@ pub fn inspection_rows(query: &str) -> Vec<ferris_idea_languages::inspections::I
                 i.language
             )
             .to_lowercase();
-            q.split_whitespace().all(|w| hay.contains(w))
+            q.split_whitespace()
+                .all(|w| singulars(w).iter().any(|s| hay.contains(s.as_str())))
         })
         .collect()
 }
@@ -599,6 +689,8 @@ pub fn keymap_rows(keymap: &Keymap, extra: &[&str], query: &str) -> Vec<KeymapRo
                 || fold(&r.action).contains(&q)
                 || fold(&r.title).contains(&q)
                 || fold(&r.shortcuts).contains(&q)
+                // Its words in any order (SPEC-0388 behaviour 23).
+                || text_matches(&r.title, query)
         })
         .cloned()
         .collect();
@@ -616,7 +708,7 @@ pub fn keymap_rows(keymap: &Keymap, extra: &[&str], query: &str) -> Vec<KeymapRo
 }
 
 /// Copies the settings page `page` shows from `from` into `to` (`SPEC-0105` v7 behaviour 8):
-/// what "Revert changes" and "Restore defaults" act on. False for a page without settings of the
+/// what "Revert changes" and "Reset Page…" act on. False for a page without settings of the
 /// IDE layer of its own (Keymap, Plugins, Inspections, Build Tools, Languages, Trusted Locations).
 pub fn copy_page(
     page: Page,
@@ -702,8 +794,7 @@ pub fn page_modified(page: Page, ide: &ferris_idea_core::IdeSettings) -> bool {
 /// Whether `label`, drawn on the page, matches the search text `query`: the page marks it
 /// (`SPEC-0105` v7 behaviour 7).
 pub fn label_matches(label: &str, query: &str) -> bool {
-    let q = query.trim().to_lowercase();
-    !q.is_empty() && label.to_lowercase().contains(&q)
+    text_matches(label, query)
 }
 
 /// The rows of Advanced Settings: those the dialog's search and the page's own search
@@ -830,6 +921,9 @@ mod page_settings_tests {
         assert!(advanced_page_rows("", "no such setting", false, &ide).is_empty());
     }
 }
+
+#[cfg(test)]
+mod kept;
 
 #[cfg(test)]
 mod tests {
@@ -1010,6 +1104,53 @@ mod tests {
             by_key.iter().any(|r| r.action == "ShowSettings"),
             "{by_key:?}"
         );
+    }
+
+    /// SPEC-0388 behaviour 23 (P8): each typed word counts by itself, in any order, singular or
+    /// plural, also with the page's name.
+    #[test]
+    fn the_search_matches_word_by_word() {
+        for (query, page) in [
+            ("font size", Page::Font),
+            ("size font", Page::Font),
+            ("text size", Page::Font),
+            ("warnings", Page::Inspections),
+            ("dark mode", Page::Appearance),
+            ("mode compact", Page::Appearance),
+            ("tab limits", Page::EditorTabs),
+            ("branch protected", Page::VersionControl),
+            ("feature registry", Page::DevContainers),
+            ("dictionaries", Page::NaturalLanguages),
+            ("largest attachments", Page::Advanced),
+        ] {
+            assert!(pages(query).contains(&page), "{query}: {:?}", pages(query));
+        }
+        assert!(text_matches("Protected branches", "branches"));
+        assert!(text_matches("Protected branches", "branch"));
+        assert!(text_matches("Feature registries", "registries"));
+        assert!(text_matches("Inspection severity", "severity inspections"));
+        assert!(!text_matches("Line spacing", "line size"), "every word");
+        assert!(
+            !text_matches("Compact mode", "mode act"),
+            "of a word its beginning"
+        );
+        assert!(
+            text_matches("Compact mode", "ompact m"),
+            "as typed anywhere"
+        );
+        assert!(!text_matches("Line spacing", " "));
+        assert!(!text_matches("Line spacing", "->"));
+        assert_eq!(words_beside_title(Page::Font, "font size"), "size");
+        assert_eq!(words_beside_title(Page::Font, "font"), "font");
+        assert_eq!(
+            words_beside_title(Page::Terminal, "shell path"),
+            "shell path"
+        );
+        let keymap = Keymap::bundled_default();
+        let rows = keymap_rows(&keymap, &[], "code reformat");
+        assert!(rows.iter().any(|r| r.action == "ReformatCode"));
+        let one = inspection_rows("unused import").len();
+        assert!(one > 0 && inspection_rows("unused imports").len() == one);
     }
 
     /// SPEC-0105 v5 AK-8: every page of the specs exists under its group, and the search finds

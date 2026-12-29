@@ -37,15 +37,29 @@ fn runtime() -> Result<&'static tokio::runtime::Runtime, String> {
     .ok_or_else(|| "no runtime for the device's tools".to_owned())
 }
 
-/// Keeps the agent host of `root` for the life of this process (`SPEC-0324` v9 behaviour 9b).
+type Kept = Mutex<Vec<Arc<ferris_idea_core::agent_host::AgentHost>>>;
+static KEPT: LazyLock<Kept> = LazyLock::new(Kept::default);
+
+/// Keeps the agent host of `root` over the calls of a device (`SPEC-0324` v9 behaviour 9b), until
+/// [`release_agent_host`].
 fn keep_agent_host(root: &Path) {
-    type Kept = Mutex<Vec<Arc<ferris_idea_core::agent_host::AgentHost>>>;
-    static KEPT: LazyLock<Kept> = LazyLock::new(Kept::default);
     let host = ferris_idea_core::agent_host::shared(root);
     let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
     if !kept.iter().any(|h| Arc::ptr_eq(h, &host)) {
         kept.push(host);
     }
+}
+
+/// Lets go of the agent host of `root`, whose window closes: the agents of its devices end with the
+/// window like all others there (`SPEC-0393` AK-2).
+pub fn release_agent_host(root: &Path) {
+    let host = ferris_idea_core::agent_host::shared(root);
+    // Taken out under the lock and dropped after it: the last holder of a host ends its agents.
+    let _held = {
+        let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+        let at = kept.iter().position(|h| Arc::ptr_eq(h, &host));
+        at.map(|i| kept.swap_remove(i))
+    };
 }
 
 impl DeviceWindow {

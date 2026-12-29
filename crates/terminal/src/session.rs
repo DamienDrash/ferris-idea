@@ -591,7 +591,7 @@ pub fn process_dir(pid: u32) -> Option<std::path::PathBuf> {
 fn kernel_process_dir(pid: u32) -> Option<std::path::PathBuf> {
     use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
     let pid = Pid::from_u32(pid);
-    let mut system = System::new();
+    let mut system = System::new().ok()?;
     system.refresh_processes_specifics(
         ProcessesToUpdate::Some(&[pid]),
         true,

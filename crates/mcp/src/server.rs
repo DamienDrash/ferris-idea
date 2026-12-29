@@ -66,7 +66,7 @@ impl ServerHandler for IdeServer {
         request: rmcp::model::GetTaskParams,
         context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<rmcp::model::GetTaskResult, McpError> {
-        task_request::<rmcp::model::GetTaskMethod>(&context)?;
+        sessionless::<rmcp::model::GetTaskMethod>(&context)?;
         self.tasks
             .get(&tasks::Owner::of(&context), &request.task_id)
             .map(rmcp::model::GetTaskResult::new)
@@ -78,7 +78,7 @@ impl ServerHandler for IdeServer {
         request: rmcp::model::UpdateTaskParams,
         context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<(), McpError> {
-        task_request::<rmcp::model::UpdateTaskMethod>(&context)?;
+        sessionless::<rmcp::model::UpdateTaskMethod>(&context)?;
         self.tasks
             .update(&tasks::Owner::of(&context), &request.task_id)
     }
@@ -89,9 +89,65 @@ impl ServerHandler for IdeServer {
         request: rmcp::model::CancelTaskParams,
         context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<(), McpError> {
-        task_request::<rmcp::model::CancelTaskMethod>(&context)?;
+        sessionless::<rmcp::model::CancelTaskMethod>(&context)?;
         self.tasks
             .cancel(&tasks::Owner::of(&context), &request.task_id)
+    }
+
+    /// No resource is listed: skills are found through `skills/list` (`SPEC-0391` behaviour 3).
+    async fn list_resources(
+        &self,
+        _request: Option<rmcp::model::PaginatedRequestParams>,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<rmcp::model::ListResourcesResult, McpError> {
+        sessionless::<rmcp::model::ListResourcesRequestMethod>(&context)?;
+        let mut none = rmcp::model::ListResourcesResult::with_all_items(Vec::new());
+        none.ttl_ms = Some(0);
+        none.cache_scope = Some(rmcp::model::CacheScope::Private);
+        Ok(none)
+    }
+
+    /// `resources/templates/list`: none (`SPEC-0391` behaviour 3).
+    async fn list_resource_templates(
+        &self,
+        _request: Option<rmcp::model::PaginatedRequestParams>,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<rmcp::model::ListResourceTemplatesResult, McpError> {
+        sessionless::<rmcp::model::ListResourceTemplatesRequestMethod>(&context)?;
+        let mut none = rmcp::model::ListResourceTemplatesResult::with_all_items(Vec::new());
+        none.ttl_ms = Some(0);
+        none.cache_scope = Some(rmcp::model::CacheScope::Private);
+        Ok(none)
+    }
+
+    /// `skills/list` (`SPEC-0391` behaviour 2).
+    async fn list_skills(
+        &self,
+        _request: Option<rmcp::model::PaginatedRequestParams>,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<rmcp::model::ListSkillsResult, McpError> {
+        sessionless::<rmcp::model::ListSkillsRequestMethod>(&context)?;
+        Ok(skills::list())
+    }
+
+    /// `skills/get` (`SPEC-0391` behaviour 2).
+    async fn get_skill(
+        &self,
+        request: rmcp::model::GetSkillRequestParams,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<rmcp::model::GetSkillResult, McpError> {
+        sessionless::<rmcp::model::GetSkillRequestMethod>(&context)?;
+        skills::get(&request.uri)
+    }
+
+    /// `resources/read`, for the text of a skill only (`SPEC-0391` behaviour 3).
+    async fn read_resource(
+        &self,
+        request: rmcp::model::ReadResourceRequestParams,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<rmcp::model::ReadResourceResponse, McpError> {
+        sessionless::<rmcp::model::ReadResourceRequestMethod>(&context)?;
+        Ok(skills::read(&request.uri)?.into())
     }
 
     /// Of a listen filter only `toolsListChanged` is honoured (`SPEC-0221` v6 behaviour 21); the
@@ -166,6 +222,7 @@ impl ServerHandler for IdeServer {
         context.peer.set_peer_info(request.clone());
         // Tasks are offered to requests without a session only (`SPEC-0221` v5 behaviour 16).
         let mut result = self.negotiate_initialize(&request)?;
+        skills::hide(&mut result.capabilities);
         if let Some(extensions) = result.capabilities.extensions.as_mut() {
             extensions.remove(rmcp::model::TASKS_EXTENSION_ID);
             if extensions.is_empty() {
@@ -181,6 +238,8 @@ impl ServerHandler for IdeServer {
                 .enable_tools()
                 .enable_tool_list_changed()
                 .enable_tasks()
+                .enable_resources()
+                .enable_skills()
                 .build(),
         )
             .with_server_info(Implementation::new("ferris-idea", env!("CARGO_PKG_VERSION")).with_title("Ferris IDEA"))
@@ -398,9 +457,9 @@ impl IdeServer {
     }
 }
 
-/// A `tasks/*` request comes without a session (`SPEC-0221` v5 behaviour 16): a session of an
-/// earlier revision has no tasks.
-fn task_request<M: rmcp::model::ConstString>(
+/// A `tasks/*` request comes without a session (`SPEC-0221` v5 behaviour 16), and so does one for a
+/// skill (`SPEC-0391` behaviour 6): a session of an earlier revision has neither.
+fn sessionless<M: rmcp::model::ConstString>(
     context: &rmcp::service::RequestContext<rmcp::RoleServer>,
 ) -> Result<(), McpError> {
     if context.meta.protocol_version().is_some() {

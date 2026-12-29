@@ -7,6 +7,8 @@ use quick_xml::Reader;
 use quick_xml::events::Event;
 use serde::{Deserialize, Serialize};
 
+use crate::xml_error::xml_reason;
+
 /// Most "planned but not run" entries listed one by one for a TAP plan; beyond, one entry says how
 /// many are missing.
 const MAX_MISSING_PLANNED: usize = 1000;
@@ -297,9 +299,9 @@ enum Sink {
 
 fn junit(xml: &str) -> Result<Vec<TestSuite>, ReportError> {
     let mut reader = Reader::from_str(xml);
-    let err = |reader: &Reader<&[u8]>, e: &dyn std::fmt::Display| ReportError::Xml {
+    let err = |reader: &Reader<&[u8]>, e: &(dyn std::error::Error + 'static)| ReportError::Xml {
         position: reader.error_position(),
-        message: e.to_string(),
+        message: xml_reason(e),
     };
     let mut stack: Vec<TestSuite> = vec![TestSuite::named("")];
     let mut case: Option<TestCase> = None;

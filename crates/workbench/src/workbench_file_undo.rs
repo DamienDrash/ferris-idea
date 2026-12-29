@@ -5,11 +5,24 @@
 
 use std::path::Path;
 
-use ferris_idea_core::file_undo::{StepInfo, UndoError};
+use ferris_idea_core::file_undo::{StepInfo, StepKind, UndoError};
+use ferris_idea_i18n::t;
 use gpui::{Context, Window};
 
 use super::{DrawnFor, WorkbenchView};
 use crate::menu_bar::UndoTitles;
+use crate::status_note_model::StatusAnswer;
+
+/// The action behind "Bring Back" in the answer after a delete (behaviour 51).
+const BRING_BACK: &str = "FerrisIDEA.BringBack";
+
+/// The name of the only item, or how many there are.
+fn items(step: &StepInfo) -> Result<String, usize> {
+    match step.paths.as_slice() {
+        [one] => Ok(name_of(Path::new(one))),
+        many => Err(many.len()),
+    }
+}
 
 impl WorkbenchView {
     /// `$Undo` (or `$Redo`) while the Project tree has the focus: asks about the next step of the
@@ -160,6 +173,48 @@ impl WorkbenchView {
             UndoError::Nothing => nothing(redo).to_owned(),
             e => format!("{verb} refused: {e}"),
         })
+    }
+
+    /// The answer after a delete whose items are all kept: what went, and the way back.
+    pub(super) fn answer_deleted(&mut self, cx: &mut Context<Self>) {
+        let Some(step) = self.file_undo.next_undo() else {
+            return;
+        };
+        let said = match items(&step) {
+            Ok(name) => t!("delete-done", name = name),
+            Err(count) => t!("delete-done-items", count = count),
+        };
+        self.last_delete = Some(step);
+        let answer = StatusAnswer::outcome(said).with_button(t!("delete-bring-back"), BRING_BACK);
+        self.set_answer(answer, cx);
+    }
+
+    /// Takes back the delete the answer spoke of, under every check of behaviour 40 and without a
+    /// question: the press names what comes back. Any other step is left alone (behaviour 51).
+    pub(super) fn bring_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let step = self.file_undo.next_undo().filter(|s| {
+            s.kind == StepKind::Delete
+                && self.last_delete.as_ref() == Some(s)
+                && !self.files_elsewhere()
+        });
+        let Some(step) = step else {
+            self.last_delete = None;
+            self.set_answer(StatusAnswer::failure(t!("delete-gone")), cx);
+            return;
+        };
+        let answer = match self.apply_file_undo(false, window, cx) {
+            Ok(_) => {
+                self.last_delete = None;
+                StatusAnswer::outcome(match items(&step) {
+                    Ok(name) => t!("delete-back", name = name),
+                    Err(count) => t!("delete-back-items", count = count),
+                })
+            }
+            // The reason may go, and the press then works.
+            Err(why) => StatusAnswer::failure(why).with_button(t!("delete-bring-back"), BRING_BACK),
+        };
+        self.set_answer(answer, cx);
+        window.focus(&self.tree_focus, cx);
     }
 
     pub(super) fn apply_file_undo(

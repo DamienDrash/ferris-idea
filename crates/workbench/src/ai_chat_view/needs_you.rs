@@ -76,6 +76,11 @@ impl AiChatView {
         self.telling.focused = focused;
     }
 
+    /// Whether the project window has the focus, so that the person sees the session shown.
+    pub(super) fn ide_focused(&self) -> bool {
+        self.telling.focused
+    }
+
     /// Whether notifications reach the person here, with the reason when not.
     pub fn notify_availability(&self) -> Availability {
         self.telling.notifier.availability()

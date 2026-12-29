@@ -107,10 +107,18 @@ fn settings_pages_of_appearance_and_behavior(cx: &mut TestAppContext) {
     keys(cx, "enter");
     assert!(saved(&file).appearance.startup_animation);
 
-    // System Settings: Tab goes round by the close button and stays on the page (SPEC-0388 behaviour 67), ↓ in the
-    // page list goes there and Enter gives the keys to its rows; Space switches each row and
-    // saves it (behaviour 2).
-    keys(cx, "tab tab tab");
+    // System Settings: Tab goes round by Undo of the status line, the close button and the search, and stays on the
+    // page (SPEC-0388 behaviour 67), ↓ in the page list goes there and Enter gives the keys to its
+    // rows; Space switches each row and saves it (behaviour 2).
+    let zone = |cx: &mut VisualTestContext| dialog(&bench, cx).read_with(cx, |v, _| v.key_zone());
+    keys(cx, "tab");
+    assert_eq!(zone(cx), ferris_idea_workbench::KeyZone::Status(0));
+    keys(cx, "tab");
+    assert_eq!(zone(cx), ferris_idea_workbench::KeyZone::Close);
+    keys(cx, "tab");
+    assert_eq!(zone(cx), ferris_idea_workbench::KeyZone::Search);
+    keys(cx, "tab");
+    assert_eq!(zone(cx), ferris_idea_workbench::KeyZone::List);
     assert_eq!(page(&bench, cx), Page::Appearance);
     keys(cx, "down");
     assert_eq!(page(&bench, cx), Page::SystemSettings);

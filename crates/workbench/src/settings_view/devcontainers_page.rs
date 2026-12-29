@@ -69,11 +69,15 @@ impl SettingsView {
             1 => s.sudo = !s.sudo,
             _ => return,
         }
-        self.note = Some(match write_switches(&dir.join(HARDENING_FILE), &root, s) {
-            Ok(()) if s.loosened().is_empty() => "Full hardening for this project".into(),
-            Ok(()) => format!("Loosened for this project: {}", s.loosened().join(", ")),
-            Err(e) => e,
-        });
+        self.tell(
+            write_switches(&dir.join(HARDENING_FILE), &root, s).map(|()| {
+                if s.loosened().is_empty() {
+                    "Full hardening for this project".into()
+                } else {
+                    format!("Loosened for this project: {}", s.loosened().join(", "))
+                }
+            }),
+        );
         self.read_info(cx);
         cx.notify();
     }
@@ -90,10 +94,10 @@ impl SettingsView {
         };
         let mut list = self.devc_registries.clone();
         list.remove(at);
-        self.note = Some(match write_registries(&dir.join(FEATURES_FILE), &list) {
-            Ok(()) => format!("{entry} removed: its features are refused again"),
-            Err(e) => e,
-        });
+        self.tell(
+            write_registries(&dir.join(FEATURES_FILE), &list)
+                .map(|()| format!("{entry} removed: its features are refused again")),
+        );
         self.read_info(cx);
         cx.notify();
     }
@@ -104,10 +108,10 @@ impl SettingsView {
         let Some(dir) = self.devc_folder(cx) else {
             return;
         };
-        self.note = Some(match check_registry(&text) {
-            Err(why) => format!("Not added: {why}"),
+        let answer = match check_registry(&text) {
+            Err(why) => Err(format!("Not added: {why}")),
             Ok(entry) if self.devc_registries.contains(&entry) => {
-                format!("{entry} is listed already")
+                Ok(format!("{entry} is listed already"))
             }
             Ok(entry) => {
                 let mut list = self.devc_registries.clone();
@@ -115,12 +119,15 @@ impl SettingsView {
                 match write_registries(&dir.join(FEATURES_FILE), &list) {
                     Ok(()) => {
                         self.devc_field.update(cx, |f, cx| f.set_text("", cx));
-                        format!("{entry} added: pinned features from it can be installed")
+                        Ok(format!(
+                            "{entry} added: pinned features from it can be installed"
+                        ))
                     }
-                    Err(e) => e,
+                    Err(e) => Err(e),
                 }
             }
-        });
+        };
+        self.tell(answer);
         self.read_info(cx);
         window.focus(&self.focus, cx);
         cx.notify();
@@ -183,7 +190,7 @@ impl SettingsView {
                 "Off: nothing in the container can gain privileges; lifecycle commands that need root run as root.",
             ))
             .child(div().h(px(8.)))
-            .child(div().child(hit_label("Feature registries", &self.query, p)))
+            .child(div().child(hit_label("Feature registries", &self.label_query(), p)))
             .child(div().text_xs().text_color(c(p.ui_muted)).child(
                 "A feature is installed only when its registry path is listed here and its digest is pinned. \
                  Delete removes the selected entry.",
@@ -265,9 +272,6 @@ impl SettingsView {
                     .text_color(c(if *problem { p.error_text } else { p.ui_muted }))
                     .child(text.clone())
             }))
-            .when_some(self.note.clone(), |d, note| {
-                d.child(div().text_color(c(p.ui_muted)).child(note))
-            })
             .into_any_element()
     }
 }

@@ -44,6 +44,14 @@ A count says nothing about depth; the [list of all MCP tools](/reference/mcp-too
 arguments and rights. To keep the agent's context small, it sees nine core tools at first, and
 `find_tools` finds the others by task.
 
+## Guides for work in several steps
+
+The server also offers six short guides ("skills"): renaming with a preview, narrowing down a fault at a
+breakpoint, changing a schema, proposing changes as one set, working off findings, and committing checked
+work. A client that knows the Skills extension of MCP, such as Claude Code from version 2.1.331, lists them
+under `/` and can load one when it fits; other clients keep the tools alone. Each guide names the rights its
+steps need. It grants none, and its text comes with the program, never from your project.
+
 ## What keeps you in control
 
 - Every tool that changes something checks a right you grant per workspace, outside the project.

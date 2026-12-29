@@ -199,8 +199,9 @@ fn return_and_space_give_the_focused_answer_and_escape_the_cancel_answer(cx: &mu
         ("enter", "Open in Safe Mode"),
         ("space", "Open in Safe Mode"),
         ("escape", "Don’t Open"),
-        ("tab tab enter", "Trust Project"),
-        ("tab tab space", "Trust Project"),
+        ("tab enter", "Trust Project"),
+        ("tab space", "Trust Project"),
+        ("tab tab enter", "Trust Every Project in “projects”"),
         ("shift-tab enter", "Don’t Open"),
     ] {
         let answers = trust(true);

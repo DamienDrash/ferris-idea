@@ -60,6 +60,7 @@ pub mod logs;
 pub mod memory;
 mod node;
 pub mod notifications;
+pub mod overview;
 mod own_sources;
 mod permissions;
 pub mod private_fs;
@@ -101,6 +102,7 @@ pub mod trust;
 pub mod verbatim;
 mod watch;
 mod workspace;
+pub mod xml_error;
 
 pub use appearance::{
     chosen_theme, keymap_file, legacy_keymap_file, load_theme, save_chosen_theme, theme_file,
@@ -141,7 +143,8 @@ pub use java::{
     java_requirements,
 };
 pub use lifecycle::{
-    QUIT_DEADLINE, SIGNAL_DEADLINE, arm_quit_deadline, arm_signal_deadline, write_atomic,
+    QUIT_DEADLINE, SIGNAL_DEADLINE, arm_quit_deadline, arm_signal_deadline, end_started_programs,
+    write_atomic,
 };
 pub use node::{
     NodeEnvironment, NodeRuntime, NodeSearch, NodeUnsatisfied, PackageManager, PackageScript,

@@ -1,6 +1,7 @@
 # SPEC-0089: Database tool window
 
-- **Version:** 21 · **Date:** 2026-12-28 (v21: the keys of the window hold only with exactly their modifiers, behaviour 33, AK-37); 2026-12-26 (v20: the window is used with the keyboard alone and adds the
+- **Version:** 22 · **Date:** 2026-12-29 (v22: the empty window speaks the language of the window, behaviour 32);
+  2026-12-28 (v21: the keys of the window hold only with exactly their modifiers, behaviour 33, AK-37); 2026-12-26 (v20: the window is used with the keyboard alone and adds the
   first connection itself, behaviours 31 and 32, AK-35 and AK-36 — usability runs of 2026-12-26);
   2026-12-04 (v19: behaviour 12 names every dialect with sequences, as
   the window lists them since SPEC-0116 v3 behaviour 11 — MariaDB, DuckDB, Oracle, SQL Server besides
@@ -246,7 +247,7 @@ See what is in the project's databases without leaving the editor.
     the toolbar's Refresh and Show DDL are the person's, like SQL Console and Table Data (SPEC-0319
     behaviour 56b). [GEN]
 32. **v20 – The first connection:** a window without connections says so and offers the button "New Data
-    Source…"; the file the connections are kept in stands below it, small. New Console, Choose Data
+    Source…"; the file the connections are kept in stands below it, small, all in the language of the window. New Console, Choose Data
     Source and running a statement without any connection open the connection dialog, which says what
     it is for, instead of naming the file. Nothing connects before the person saves and opens it, and a
     statement never runs by itself afterwards. [GEN]

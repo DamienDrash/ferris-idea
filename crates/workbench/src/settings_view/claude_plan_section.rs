@@ -84,7 +84,6 @@ impl SettingsView {
     pub fn confirm_claude_plan(&mut self, use_plan: bool, cx: &mut Context<Self>) {
         self.claude_confirming = false;
         if use_plan {
-            self.change_ide(|s| s.ai.claude_plan_confirmed = true, cx);
             self.set_claude_backend(ClaudeBackend::Plan, cx);
         } else {
             cx.notify();
@@ -116,15 +115,22 @@ impl SettingsView {
     }
 
     fn set_claude_backend(&mut self, backend: ClaudeBackend, cx: &mut Context<Self>) {
-        self.change_ide(|s| s.ai.claude_backend = Some(backend), cx);
-        self.note = Some(match backend {
+        let before = self.ide.clone();
+        self.change_ide(
+            |s| {
+                s.ai.claude_backend = Some(backend);
+                // Only reached for the plan once its question is answered (behaviour 3).
+                s.ai.claude_plan_confirmed |= backend == ClaudeBackend::Plan;
+            },
+            cx,
+        );
+        let note = match backend {
             ClaudeBackend::Plan => {
-                "Claude: My Claude plan — Claude Code runs with your own sign-in".into()
+                "Claude: My Claude plan — Claude Code runs with your own sign-in"
             }
-            ClaudeBackend::ApiKey => {
-                "Claude: API key — Claude Code is never started for an answer".into()
-            }
-        });
+            ClaudeBackend::ApiKey => "Claude: API key — Claude Code is never started for an answer",
+        };
+        self.say_of_change(&before, note.into());
         if backend == ClaudeBackend::Plan {
             self.check_claude(cx);
         }

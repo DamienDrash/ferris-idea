@@ -84,7 +84,7 @@ const STEP_ACT_STAND_INS: usize = 591;
 
 /// `hit_targets::mark` sites at the first implementation: they may only become fewer, as views
 /// get their annotation (`semantics::Annotated`).
-const MARK_SITES: usize = 26;
+const MARK_SITES: usize = 25;
 
 fn count_lines(files: &[PathBuf], pattern: &str, skip: &[&str]) -> (usize, Vec<String>) {
     let mut n = 0;

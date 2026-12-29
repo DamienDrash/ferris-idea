@@ -26,6 +26,7 @@ use crate::everywhere_model::Filter;
 use crate::find_bar::{FindBar, FindMenu, toggle_button};
 use crate::find_model::{self, FindState};
 use crate::goto_model::RecentFiles;
+use crate::held_back::Held;
 use crate::icon_images::icon;
 use crate::menu_button::MenuButton as _;
 use crate::nav_model::{NavHistory, Place};
@@ -123,6 +124,9 @@ mod answer;
 
 #[path = "workbench_bars.rs"]
 mod bars;
+
+#[path = "workbench_held_back.rs"]
+mod held_back;
 
 #[path = "workbench_notifications.rs"]
 pub(crate) mod notifications;
@@ -418,17 +422,6 @@ struct RemoteOpened {
     /// The host's version a save found instead of the base: its content (`None` when the host
     /// deleted the file) and stamp (`absent` then). A save never overwrites it on its own.
     host: Option<(Option<Vec<u8>>, String)>,
-}
-
-/// How the keyboard reaches Trust Project… from the safe-mode banner (`SPEC-0278` v9 behaviour 7a):
-/// Find Action's key in the keymap in use; nothing without one.
-fn trust_keys() -> Option<String> {
-    let key = crate::context_menu::shortcut_label(
-        "GotoAction",
-        &crate::keymaps::current(),
-        cfg!(target_os = "macos"),
-    );
-    (!key.is_empty()).then(|| format!("{key}, then Trust Project…"))
 }
 
 pub(crate) fn c(color: Rgba) -> Hsla {
@@ -805,6 +798,8 @@ pub struct WorkbenchView {
     notifications: notifications::NotificationsState,
     /// Saving over another program's text (`SPEC-0026` v6 behaviours 7 to 9).
     save_asks: save_asks::SaveAsks,
+    /// The delete the last answer offered to take back (`SPEC-0275` v31 behaviour 51).
+    last_delete: Option<ferris_idea_core::file_undo::StepInfo>,
     /// Build Project or a build tool task ran in this window (SPEC-0061 v17 behaviour 65).
     build_ran: bool,
     /// The project has build files the build tools read (behaviour 65).
@@ -871,6 +866,10 @@ pub struct WorkbenchView {
     was_active: bool,
     /// The project is not trusted: nothing of it runs, the banner shows (`SPEC-0278`).
     safe_mode: bool,
+    /// Width of the safe mode banner as last drawn; its words follow it.
+    banner_width: std::rc::Rc<std::cell::Cell<f32>>,
+    /// Keyboard focus of Run and Debug in the header, below which safe mode's words stand.
+    start_focus_of: [FocusHandle; 2],
     /// Terminal tabs and the one shown (SPEC-0062 v2, SPEC-0205).
     terminals: Vec<TerminalTab>,
     terminal_tab: usize,
@@ -1515,6 +1514,9 @@ pub struct WorkbenchView {
     /// (`SPEC-0048` v6 behaviour 14): its package line may have changed.
     source_roots_stale: bool,
     _goto_events: Option<gpui::Subscription>,
+    /// Holds the project's agent host for as long as this window is there, and tells it when *Use AI
+    /// features* changes.
+    _agent_host: gpui::Subscription,
 }
 
 impl WorkbenchView {
@@ -1533,10 +1535,12 @@ impl WorkbenchView {
         if let Some(grant) = crate::inbox_view::grant_file(cx) {
             host.watch_stop(ferris_idea_core::agent_stop::files(&grant).0);
         }
-        cx.observe_global::<crate::appearance::CurrentIdeSettings>(move |_, cx| {
-            host.set_ai_features(crate::appearance::ide_settings(cx).ai.enabled);
-        })
-        .detach();
+        // Not detached: the observer holds the host, and a detached one stays after the window until
+        // the settings change next, and with it the agents (SPEC-0393 AK-2).
+        let agent_host =
+            cx.observe_global::<crate::appearance::CurrentIdeSettings>(move |_, cx| {
+                host.set_ai_features(crate::appearance::ide_settings(cx).ai.enabled);
+            });
         // Its terminals may start the Claude Code link from the first frame on (SPEC-0358).
         ferris_idea_claude_link::add_project(root);
         // No `claude` inside an open project is used for the Claude plan (SPEC-0368 behaviour 8).
@@ -1823,6 +1827,7 @@ impl WorkbenchView {
             session_history: session_history::SessionHistoryState::default(),
             notifications: Default::default(),
             save_asks: Default::default(),
+            last_delete: None,
             build_ran: false,
             has_build_files: false,
             run_file: Default::default(),
@@ -1860,6 +1865,8 @@ impl WorkbenchView {
             close_merge_next: false,
             was_active: false,
             safe_mode: !ferris_idea_core::trust::allows_project_code(root),
+            banner_width: std::rc::Rc::new(std::cell::Cell::new(600.)),
+            start_focus_of: [(); 2].map(|()| cx.focus_handle().tab_index(0).tab_stop(true)),
             terminals: Vec::new(),
             terminal_tab: 0,
             terminal_rename: None,
@@ -2232,6 +2239,7 @@ impl WorkbenchView {
             _breakpoint_popup_events: None,
             goto: None,
             _goto_events: None,
+            _agent_host: agent_host,
         }
     }
 
@@ -2614,7 +2622,7 @@ impl WorkbenchView {
             ToolWindow::Commit => self.commit.as_ref().map(|v| v.read(cx).focus(cx)),
             ToolWindow::Git => self.git_log.as_ref().map(|v| v.read(cx).focus()),
             ToolWindow::Problems => Some(self.problems_focus.clone()),
-            ToolWindow::Run => self.run_view.as_ref().map(|v| v.read(cx).focus()),
+            ToolWindow::Run => self.run_view.as_ref().map(|v| v.read(cx).entry_focus()),
             ToolWindow::Debug => self.debug_view.as_ref().map(|v| v.read(cx).focus()),
             ToolWindow::Services => self.services.as_ref().map(|v| v.read(cx).focus()),
             ToolWindow::Terminal => self.terminal().map(|t| t.read(cx).focus()),
@@ -2657,6 +2665,7 @@ impl WorkbenchView {
             ToolWindow::Commit => self.commit.as_ref().map(|v| v.read(cx).focus_handle(cx)),
             ToolWindow::AiChat => self.ai_chat.as_ref().map(|v| v.read(cx).scope()),
             ToolWindow::Database => self.database.as_ref().map(|v| v.read(cx).focus()),
+            ToolWindow::Run => self.run_view.as_ref().map(|v| v.read(cx).focus()),
             _ => None,
         }
     }
@@ -3419,6 +3428,8 @@ impl WorkbenchView {
         let root = self.root.clone();
         if self.commit.is_none() {
             let view = cx.new(|cx| CommitView::new(&root, cx));
+            let held = self.in_safe_mode();
+            view.update(cx, |v, cx| v.set_held(held, cx));
             if let Some(host) = self.remote_host_call() {
                 let here = !self.files_elsewhere();
                 view.update(cx, |v, cx| {
@@ -3444,6 +3455,8 @@ impl WorkbenchView {
                             this.focus_active(window, cx);
                         }
                     }
+                    CommitEvent::HeldBack => this.refuse_held(Held::Git, cx),
+                    CommitEvent::Commit if this.refuses(cx) => this.refuse_held(Held::Git, cx),
                     CommitEvent::Commit if this.remote_project.is_some() => {
                         this.next_action();
                         // The remote documents are saved on the host first (SPEC-0318 v2
@@ -5890,7 +5903,7 @@ impl WorkbenchView {
     /// File › Trust Project… and the same in Find Action: the banner's question, so a project in
     /// safe mode can be trusted by keyboard too (`SPEC-0278` v9 behaviour 7a).
     fn trust_action(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.remote_trust_banner(cx).is_some() {
+        if self.remote_untrusted() {
             self.remote_ask_trust(window, cx);
         } else if self.safe_mode && !self.files_elsewhere() {
             self.ask_trust(false, window, cx);
@@ -5956,71 +5969,6 @@ impl WorkbenchView {
         cx.notify();
     }
 
-    /// The banner above the editors of a project in safe mode (`SPEC-0278` behaviour 7).
-    fn safe_mode_banner(&self, cx: &mut Context<Self>) -> Option<gpui::Stateful<gpui::Div>> {
-        // An untrusted host project (SPEC-0318 v2 detail 12).
-        if let Some(banner) = self.remote_trust_banner(cx) {
-            return Some(banner);
-        }
-        if !self.safe_mode || self.files_elsewhere() {
-            return None;
-        }
-        let p = Palette::current();
-        Some(
-            div()
-                .id("safe-mode-banner")
-                .px_3()
-                .py_1()
-                .flex()
-                .items_center()
-                .gap_2()
-                .bg(c(p.popup))
-                .border_b_1()
-                .border_color(c(p.separator))
-                .children(crate::hit_targets::mark("safe-mode-banner"))
-                .semantics(
-                    Semantics::new(Role::Status)
-                        .name(ferris_idea_i18n::t!("trust-banner"))
-                        .test_id("safe-mode-banner"),
-                )
-                .child(div().text_color(c(p.accent)).child("⚠"))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_sm()
-                        .text_color(c(p.ui_text))
-                        .child(ferris_idea_i18n::t!("trust-banner")),
-                )
-                .children(trust_keys().map(|keys| {
-                    div()
-                        .flex_none()
-                        .text_xs()
-                        .text_color(c(p.ui_muted))
-                        .child(keys)
-                }))
-                .child(
-                    crate::metrics::button(
-                        "trust-project",
-                        ferris_idea_i18n::t!("answer-trust"),
-                        false,
-                    )
-                    .map(crate::welcome_view::stop)
-                    .semantics(
-                        Semantics::new(Role::Button)
-                            .name(ferris_idea_i18n::t!("answer-trust"))
-                            .test_id("trust-project")
-                            .action(AxAction::Click)
-                            .effects(&[Effect::Trust])
-                            .reserved(Reserved::Trust),
-                    )
-                    .on_click(cx.listener(
-                        |this, _: &gpui::ClickEvent, window, cx| this.ask_trust(false, window, cx),
-                    )),
-                ),
-        )
-    }
-
     /// Shows or hides the Run tool window (`ActivateRunToolWindow`, behaviour 6).
     pub fn toggle_run_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.show_run {
@@ -6029,7 +5977,7 @@ impl WorkbenchView {
         } else {
             let view = self.ensure_run_view(window, cx);
             self.show_run = true;
-            window.focus(&view.read(cx).focus(), cx);
+            window.focus(&view.read(cx).entry_focus(), cx);
         }
         cx.notify();
     }
@@ -6514,18 +6462,21 @@ impl WorkbenchView {
     /// window and the user asked for it (`SPEC-0337` behaviour 2). A file that cannot be saved
     /// stays modified, and the status bar names it.
     pub fn save_on_deactivation(&mut self, cx: &mut Context<Self>) {
-        let left = self.save_all_editors(cx);
+        let mut left = self.save_all_editors(cx);
+        // The documents of a session too: it may be busy or gone.
+        left.extend(self.remote_unsaved_names(cx).into_iter().map(PathBuf::from));
         if let Some(said) = self.not_saved_by_itself(left.len(), cx) {
             self.set_answer(said, cx);
         } else if let Some(first) = left.first() {
-            self.status = Some(format!(
+            let said = format!(
                 "Not saved when the window lost the focus: {}{}",
                 first.strip_prefix(&self.root).unwrap_or(first).display(),
                 match left.len() {
                     1 => String::new(),
                     n => format!(" and {} more", n - 1),
                 }
-            ));
+            );
+            self.set_answer(StatusAnswer::failure(said), cx);
         }
         cx.notify();
     }
@@ -8992,8 +8943,10 @@ impl WorkbenchView {
             |this, view, event: &crate::SettingsEvent, window, cx| {
                 match event {
                     crate::SettingsEvent::Theme(theme) => {
-                        this.choose_theme(*theme, cx);
-                        view.update(cx, |v, cx| v.reload_ide(cx));
+                        let saved = crate::appearance::choose_theme(*theme, cx);
+                        this.status =
+                            (saved.as_ref().err()).map(|e| format!("Theme not saved: {e}"));
+                        view.update(cx, |v, cx| v.theme_chosen(saved, cx));
                     }
                     crate::SettingsEvent::Shortcuts(action, shortcuts) => {
                         if let Err(e) = crate::keymaps::set_shortcuts(action, shortcuts.clone(), cx)
@@ -9015,6 +8968,7 @@ impl WorkbenchView {
                             crate::appearance::set_ide_settings((**settings).clone(), cx)
                         {
                             this.status = Some(format!("Settings not saved: {e}"));
+                            view.update(cx, |v, cx| v.not_saved(&e.to_string(), cx));
                         }
                         // Open editors take the Code Style at once (SPEC-0150 behaviour 2).
                         for e in this.editors.values() {
@@ -10696,6 +10650,7 @@ impl WorkbenchView {
             "FerrisIDEA.PressAnswer" => self.press_answer(window, cx),
             "FerrisIDEA.DismissAnswer" => self.dismiss_answer(window, cx),
             "FerrisIDEA.FileConflict" => self.decide_file_conflict(window, cx),
+            "FerrisIDEA.BringBack" => self.bring_back(window, cx),
             // ⇧Esc hides the tool window with the focus (SPEC-0167 v8 behaviour 20), from the editor
             // a bottom one: Git, Hierarchy, then Find in Files, then Terminal.
             "HideActiveWindow" => {
@@ -12290,7 +12245,11 @@ impl WorkbenchView {
             ToolWindow::Problems => self.problems_panel(focused, cx).into_any_element(),
             ToolWindow::Run => {
                 let v = self.run_view()?;
-                let tabs = v.update(cx, |v, cx| v.header_tabs(focused, cx));
+                let configured = !self.run_configs.configs.is_empty();
+                let tabs = v.update(cx, |v, cx| {
+                    v.set_configured(configured);
+                    v.header_tabs(focused, cx)
+                });
                 let toolbar = v.update(cx, |v, cx| v.header_toolbar(cx));
                 self.headed(w, tabs, toolbar, v, focused, cx)
             }
@@ -13114,9 +13073,6 @@ const PROJECT_TINT_WIDTH: f32 = 700.0;
 /// The run widget's label while no configuration is chosen (SPEC-0061 v6 behaviour 28).
 pub const CURRENT_FILE_CONFIG: &str = "Current File";
 
-/// The tooltip of the toolbar's grey Run and Debug (SPEC-0061 v17 behaviour 66).
-pub const NOTHING_TO_RUN: &str = "Nothing to run in the current file";
-
 /// What is dragged while a tool window's inner edge moves (SPEC-0061 v6 behaviour 34).
 #[derive(Clone, Copy)]
 struct ToolResize(ToolWindow, Side);
@@ -13170,6 +13126,7 @@ impl Render for WorkbenchView {
         crate::semantics::begin_frame(window);
         crate::mouse::begin_frame(window);
         self.follow_unsaved(cx);
+        self.commit_follows_trust(cx);
         // A focused window that another one displaced (the terminal when a run starts) is no
         // longer painted: keys reach nothing then and the menu bar's items are grey until a
         // click (SPEC-0275 v7 behaviour 28a).
@@ -13551,10 +13508,17 @@ impl Render for WorkbenchView {
                                                 .flex_col()
                                                 .relative()
                                                 .child(self.measure("editor"))
-                                                .children(self.safe_mode_banner(cx).map(|b| {
-                                                    let bar = div().flex_none().child(b);
-                                                    self.bar_area(Area::SafeMode, bar, window, cx)
-                                                }))
+                                                .children(self.safe_mode_banner(window, cx).map(
+                                                    |b| {
+                                                        let bar = div().flex_none().child(b);
+                                                        self.bar_area(
+                                                            Area::SafeMode,
+                                                            bar,
+                                                            window,
+                                                            cx,
+                                                        )
+                                                    },
+                                                ))
                                                 .children(self.remote_port_banner(cx))
                                                 .capture_any_mouse_down(cx.listener(
                                                     |this, _, _, cx| {
@@ -13916,7 +13880,7 @@ impl Render for WorkbenchView {
                 d.child(
                     div()
                         .absolute()
-                        .top(px(toolbar_height() + 60.))
+                        .top(px(toolbar_height() + crate::breakpoint_dialog::DIALOG_TOP))
                         .left_0()
                         .right_0()
                         .flex()

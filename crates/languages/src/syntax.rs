@@ -567,7 +567,7 @@ impl SyntaxDocument {
         let refined_base = names.len() as u32;
         let mut matches = cursor.matches(query, self.tree.root_node(), self.text.as_bytes());
         while let Some(m) = matches.next() {
-            for c in m.captures {
+            for c in m.captures() {
                 let r = c.node.byte_range();
                 let name = names[c.index as usize];
                 // `spell`/`nospell` only mark text for a spell checker, they are no colour.
@@ -686,7 +686,7 @@ impl SyntaxDocument {
         let mut ranges = Vec::new();
         let mut matches = cursor.matches(query, self.tree.root_node(), self.text.as_bytes());
         while let Some(m) = matches.next() {
-            for c in m.captures {
+            for c in m.captures() {
                 let r = c.node.byte_range();
                 if r.start < r.end && names[c.index as usize].starts_with("comment") {
                     ranges.push(r);
@@ -1317,11 +1317,11 @@ impl SyntaxDocument {
         let mut matches = cursor.matches(query, self.tree.root_node(), self.text.as_bytes());
         while let Some(m) = matches.next() {
             let kind = m
-                .captures
+                .captures()
                 .iter()
                 .find_map(|c| names[c.index as usize].strip_prefix("definition."));
             let name = m
-                .captures
+                .captures()
                 .iter()
                 .find(|c| names[c.index as usize] == "name");
             if let (Some(kind), Some(name)) = (kind, name) {
@@ -1374,13 +1374,13 @@ impl SyntaxDocument {
         let mut out: Vec<DeclarationSpan> = Vec::new();
         let mut matches = cursor.matches(query, self.tree.root_node(), self.text.as_bytes());
         while let Some(m) = matches.next() {
-            let def = m.captures.iter().find_map(|c| {
+            let def = m.captures().iter().find_map(|c| {
                 names[c.index as usize]
                     .strip_prefix("definition.")
                     .map(|kind| (kind, c.node))
             });
             let name = m
-                .captures
+                .captures()
                 .iter()
                 .find(|c| names[c.index as usize] == "name");
             let (Some((kind, node)), Some(name)) = (def, name) else {
@@ -1450,13 +1450,13 @@ impl SyntaxDocument {
         let mut found: Vec<(usize, usize, Definition)> = Vec::new();
         let mut matches = cursor.matches(query, self.tree.root_node(), self.text.as_bytes());
         while let Some(m) = matches.next() {
-            let def = m.captures.iter().find_map(|c| {
+            let def = m.captures().iter().find_map(|c| {
                 names[c.index as usize]
                     .strip_prefix("definition.")
                     .map(|kind| (kind, c.node))
             });
             let name = m
-                .captures
+                .captures()
                 .iter()
                 .find(|c| names[c.index as usize] == "name");
             let (Some((kind, node)), Some(name)) = (def, name) else {
@@ -1691,7 +1691,7 @@ impl SyntaxDocument {
                 let count = node.child_count();
                 let last = count
                     .checked_sub(1)
-                    .and_then(|i| node.child(i as u32))
+                    .and_then(|i| node.child(i))
                     .map(|c| c.kind());
                 let bracketed = matches!(
                     (first, last),

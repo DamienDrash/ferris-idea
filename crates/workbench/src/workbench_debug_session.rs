@@ -20,6 +20,16 @@ impl WorkbenchView {
             return;
         }
         self.reload_run_configs();
+        // First of all, and before a document is saved (SPEC-0278 behaviour 5e).
+        if self.refuses_here(cx) {
+            match self.run_selected.clone() {
+                Some(name) => {
+                    self.answer_cannot_start(&name, ferris_idea_core::trust::NOTHING_RUNS, cx);
+                }
+                None => self.refuse_held(crate::held_back::Held::Start, cx),
+            }
+            return;
+        }
         if let Some(problem) = self.run_problem() {
             self.status = Some(problem);
             cx.notify();
@@ -201,6 +211,12 @@ impl WorkbenchView {
         let Some((name, mut launch)) = view.read(cx).last_launch() else {
             return false;
         };
+        // The trust may have gone since the last start; attaching to a running program starts
+        // nothing (SPEC-0278 behaviour 5).
+        if launch.attach.is_none() && self.refuses_here(cx) {
+            self.answer_cannot_start(&name, ferris_idea_core::trust::NOTHING_RUNS, cx);
+            return true;
+        }
         if !self.save_before_launch(cx) {
             return true;
         }

@@ -300,7 +300,7 @@ impl SettingsView {
                 self.selected = AI_SERVICE_ROW;
             }
         }
-        self.note = None;
+        self.clear_note();
         self.check_login(cx);
         cx.notify();
     }

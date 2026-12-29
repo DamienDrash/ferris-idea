@@ -1238,7 +1238,6 @@ impl Render for RemoteView {
         };
         let connected = self.place.clone();
         let field_focused = self.field.read(cx).focus().is_focused(window);
-        let empty_field = self.field_text(cx).is_empty();
         let placeholder = if connected.is_some() {
             "Path on the host (absolute, ~ or relative), Enter goes there"
         } else {
@@ -1321,7 +1320,6 @@ impl Render for RemoteView {
                 .children(f.fields.iter().enumerate().map(|(i, field)| {
                     let focused = field.read(cx).focus().is_focused(window);
                     let value = field.read(cx).state.buffer.text();
-                    let empty = value.is_empty();
                     div()
                         .flex()
                         .items_center()
@@ -1344,18 +1342,9 @@ impl Render for RemoteView {
                                 .items_center()
                                 .rounded(px(4.))
                                 .border_1()
-                                .border_color(if focused { c(p.focus) } else { c(p.separator) })
+                                .border_color(if focused { c(p.focus) } else { c(p.field_border()) })
                                 .relative()
-                                .child(div().flex_1().min_w_0().h(px(18.)).child(field.clone()))
-                                .when(empty, |d| {
-                                    d.child(
-                                        div()
-                                            .absolute()
-                                            .left(px(8.))
-                                            .text_color(c(p.ui_dim))
-                                            .child(hints[i]),
-                                    )
-                                })
+                                .child(div().flex_1().min_w_0().h(px(18.)).child(crate::field_hint::with_hint(field, hints[i], cx)))
                                 // Typing edits the form; Enter in it adds the host as Add
                                 // does (`ssh`, SPEC-0319 v7 behaviour 56).
                                 .semantics(
@@ -1577,15 +1566,13 @@ impl Render for RemoteView {
                             .border_color(if field_focused {
                                 c(p.focus)
                             } else {
-                                c(p.separator)
+                                c(p.field_border())
                             })
                             .relative()
                             .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .h(px(18.))
-                                    .child(self.field.clone()),
+                                div().flex_1().min_w_0().h(px(18.)).child(
+                                    crate::field_hint::with_hint(&self.field, placeholder, cx),
+                                ),
                             )
                             // Enter in the field connects to the host or goes to the path over
                             // SSH (SPEC-0319 v7 behaviour 56).
@@ -1600,16 +1587,7 @@ impl Render for RemoteView {
                                     // The window takes these from the field; the others edit
                                     // it or go to the keymap.
                                     .handles_keys(&["enter", "escape", "up", "down"]),
-                            )
-                            .when(empty_field, |d| {
-                                d.child(
-                                    div()
-                                        .absolute()
-                                        .left(px(8.))
-                                        .text_color(c(p.ui_dim))
-                                        .child(placeholder),
-                                )
-                            }),
+                            ),
                     ),
             )
             .child(

@@ -1,4 +1,4 @@
-<!-- translation-of: README.md blob: 6ef5dd52c4d28540015e9c1320333294e25f2635 review: needed -->
+<!-- translation-of: README.md blob: e6888176e07566531513d4c47bc49b1d90958872 review: needed -->
 <!-- Este archivo es una traducción al español de README.md. En caso de discrepancia, prevalece la versión en inglés. -->
 <p align="center">
   <picture>
@@ -92,7 +92,9 @@ abrir tus propios archivos. Lo que escribes se pierde al cerrar la página.
 
 ## Instalación
 
-macOS en Apple Silicon, firmado y notarizado:
+macOS en Apple Silicon y en Intel, firmado y notarizado. La descarga para Mac con Intel está en fase
+Experimental: un colaborador probó una compilación de prueba en un MacBook Pro (15,1) con macOS 15.8.5; no
+está probada en nuestro propio hardware.
 
 ```sh
 brew install --cask damiendrash/tap/ferris-idea
@@ -114,17 +116,18 @@ el comando de instalación del que falte.
 
 <a id="whats-new"></a><a id="whats-new-in-15"></a>
 
-## Novedades de la 1.18
+## Novedades de la 1.19
 
-Publicada el 2026-12-29. **Actualiza si usas una versión anterior:** corrige un fallo poco frecuente por el que un
-commit o un cambio de rama podía perder cambios.
+Publicada el 2026-12-29.
 
-- Un cambio hecho menos de un segundo después de añadirlo al índice ya no pasa inadvertido, y lo que otro programa
-  añade al índice durante un commit o un cambio de rama se conserva.
-- En Rust, Generate… escribe `new`, getters y setters, y Optimize Imports ordena las importaciones y quita las que
-  no se usan cuando un `cargo check` reciente lo demuestra.
-- Los menús se abren justo debajo de sus botones, y un segundo clic los cierra.
-- El ratón muestra el cursor de texto sobre el texto, y la ventana de ramas muestra los nombres largos.
+- Hay una descarga para Mac con Intel. Está en fase Experimental: un colaborador probó una compilación de prueba en
+  un MacBook Pro (15,1) con macOS 15.8.5; no está probada en nuestro propio hardware.
+- Detener un agente termina también los programas que inició, y al salir terminan todos los agentes que aloja
+  Ferris IDEA.
+- En modo seguro, Run, Debug y Commit avisan antes de pulsarlos de que están retenidos.
+- Una ventana Run vacía y una búsqueda sin resultados tienen un botón para el paso siguiente.
+- El servidor MCP ofrece seis guías breves para trabajos de varios pasos; una guía no concede ningún permiso.
+- El cursor en un campo vacío queda delante del texto de ayuda.
 
 En palabras sencillas: [What's new](https://damiendrash.github.io/ferris-idea/whats-new/) (en inglés).
 Todos los cambios: [CHANGELOG.md](CHANGELOG.md) (en inglés).
@@ -224,7 +227,7 @@ una línea en un registro local.
 > incluidas filas de una base de datos, llega al proveedor de su modelo.
 > [Todos los límites conocidos](https://damiendrash.github.io/ferris-idea/explanation/security-and-privacy/#known-limits) (en inglés)
 
-Ferris IDEA ofrece 507 herramientas MCP. Contadas con la v1.18.0 el 2026-12-29. Un número no dice nada
+Ferris IDEA ofrece 508 herramientas MCP. Contadas con la v1.19.0 el 2026-12-29. Un número no dice nada
 sobre la profundidad:
 [todas las herramientas con sus derechos](https://damiendrash.github.io/ferris-idea/reference/mcp-tools/) (en inglés).
 

@@ -165,7 +165,11 @@ impl AiChatView {
         if self.shown != CLAUDE_START && !latest.iter().any(|s| s.id == self.shown) {
             self.shown = self.chat_id.clone();
         }
-        self.sessions_registry.seen(&self.shown);
+        // A turn that ends while the project window has no focus was not seen: its notice would be
+        // withdrawn at the next look (`SPEC-0388` behaviour 39).
+        if self.ide_focused() {
+            self.sessions_registry.seen(&self.shown);
+        }
         self.sessions_registry.set_view(sessions::ViewState {
             shown: Some(self.shown.clone()),
             popup: self.popup.as_ref().map(|p| p.name().to_owned()),

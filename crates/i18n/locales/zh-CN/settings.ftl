@@ -16,13 +16,18 @@ settings-appearance-editor-scheme-hint = ←/→ 或 Enter 选择；编辑器、
 settings-appearance-scheme-same-as-theme = 与主题相同
 
 settings-appearance-language = 语言
-settings-appearance-language-hint = ←/→ 或 Enter 选择；所有窗口立即切换
+settings-appearance-language-hint = ←/→ 或 Enter 选择；已翻译的文字立即切换
+settings-appearance-language-scope = 目前只有部分界面可以翻译，例如欢迎窗口以及有关信任和保存的询问，其余均为英文
 settings-appearance-language-system = 跟随系统（{ $name }）
-settings-appearance-language-share = { $name } · 已翻译 { $share }%
-settings-appearance-language-review = { $name } · 已翻译 { $share }%，待审校
+settings-appearance-language-share = { $name } · 已翻译待译文字的 { $share }%
+settings-appearance-language-review = { $name } · 已翻译待译文字的 { $share }%，待审校
 settings-appearance-language-override = 环境变量 FERRIS_IDEA_LANG 设置为 { $value }，将代替此设置生效
 
 ## The frame of the dialog (SPEC-0388 behaviours 1, 1a).
 
+settings-title = 设置
+settings-search = 搜索设置
+settings-revert = 还原更改
+settings-reset-page = 重置页面…
 settings-close = 关闭
 settings-close-first = 请先关闭设置

@@ -689,6 +689,8 @@ pub const MENUS: &[(&str, &[Entry])] = &[
                     A("Dismiss the Answer", "FerrisIDEA.DismissAnswer"),
                     // SPEC-0026 v6 behaviour 8.
                     A("Decide About a Changed File…", "FerrisIDEA.FileConflict"),
+                    // SPEC-0275 v31 behaviour 51.
+                    A("Bring Back What Was Deleted", "FerrisIDEA.BringBack"),
                     A("Close Active Tab", "CloseActiveTab"),
                     S,
                     A("Stretch to Left", "ResizeToolWindowLeft"),
@@ -1514,6 +1516,7 @@ mod tests {
                 "Press the Button of the Answer",
                 "Dismiss the Answer",
                 "Decide About a Changed File…",
+                "Bring Back What Was Deleted",
                 "Close Active Tab",
                 "-",
                 "Stretch to Left",

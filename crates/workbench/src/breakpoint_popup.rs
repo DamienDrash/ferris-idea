@@ -20,6 +20,7 @@ use crate::palette::Palette;
 use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
 use crate::workbench_view::c;
 use ferris_idea_debugger::{FunctionBreakpoint, Suspend};
+use ferris_idea_i18n::t;
 
 /// Suspend after one of its keys (`SPEC-0127` v10 behaviour 20): `s` switches the check box (off:
 /// the breakpoint does not stop; on again: as the debugger does), `a` all threads, `t` this
@@ -46,7 +47,7 @@ pub enum RowKind {
 }
 
 /// One row of the popup: its kind, label, whether it is on and its mnemonic (⌥ and the letter).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
     /// Check box, option or heading.
     pub kind: RowKind,
@@ -54,15 +55,15 @@ pub struct Row {
     /// `entry`, `exit`. The popup's test id is `breakpoint-popup-<id>`, the dialog's
     /// `breakpoint-<id>` (`SPEC-0127` v13 behaviour 29).
     pub id: &'static str,
-    /// The label.
-    pub label: &'static str,
+    /// The label in the window's language.
+    pub label: String,
     /// Checked or chosen.
     pub on: bool,
     /// The letter of its mnemonic.
     pub key: Option<&'static str>,
 }
 
-fn row(kind: RowKind, id: &'static str, label: &'static str, on: bool, key: &'static str) -> Row {
+fn row(kind: RowKind, id: &'static str, label: String, on: bool, key: &'static str) -> Row {
     Row {
         kind,
         id,
@@ -84,10 +85,10 @@ pub fn settle_suspend(old: &BreakpointProps, mut new: BreakpointProps) -> Breakp
 }
 
 /// The heading and the dimmed place of the popup for `target` (behaviour 23).
-pub fn title_of(target: &Target) -> (&'static str, String) {
+pub fn title_of(target: &Target) -> (String, String) {
     match target {
         Target::Line(path, line, _) => (
-            "Line breakpoint",
+            t!("breakpoints-line"),
             format!(
                 "{}:{}",
                 path.file_name()
@@ -96,7 +97,7 @@ pub fn title_of(target: &Target) -> (&'static str, String) {
                 line + 1
             ),
         ),
-        Target::Method(_, f) => ("Method breakpoint", f.name.clone()),
+        Target::Method(_, f) => (t!("breakpoints-method"), f.name.clone()),
     }
 }
 
@@ -177,24 +178,36 @@ impl PopupState {
     /// The rows of the popup in their order, the condition field standing after Suspend
     /// (behaviour 23); a method breakpoint's entry and exit under the heading Watch (behaviour 25).
     pub fn rows(&self) -> Vec<Row> {
-        let mut rows = vec![row(RowKind::Check, "enabled", "Enabled", self.enabled, "e")];
+        let mut rows = vec![row(
+            RowKind::Check,
+            "enabled",
+            t!("breakpoints-enabled"),
+            self.enabled,
+            "e",
+        )];
         match self.method {
             None => {
                 let shown = self.shown_suspend();
                 let on = shown != Some(Suspend::None);
-                rows.push(row(RowKind::Check, "suspend", "Suspend", on, "s"));
+                rows.push(row(
+                    RowKind::Check,
+                    "suspend",
+                    t!("breakpoints-suspend"),
+                    on,
+                    "s",
+                ));
                 if on {
                     rows.push(row(
                         RowKind::Option,
                         "suspend-all",
-                        "All",
+                        t!("breakpoints-suspend-all"),
                         shown == Some(Suspend::All),
                         "a",
                     ));
                     rows.push(row(
                         RowKind::Option,
                         "suspend-thread",
-                        "Thread",
+                        t!("breakpoints-suspend-thread"),
                         shown == Some(Suspend::Thread),
                         "t",
                     ));
@@ -204,12 +217,24 @@ impl PopupState {
                 rows.push(Row {
                     kind: RowKind::Heading,
                     id: "watch",
-                    label: "Watch",
+                    label: t!("breakpoints-watch"),
                     on: false,
                     key: None,
                 });
-                rows.push(row(RowKind::Check, "entry", "Method entry", entry, "n"));
-                rows.push(row(RowKind::Check, "exit", "Method exit", exit, "x"));
+                rows.push(row(
+                    RowKind::Check,
+                    "entry",
+                    t!("breakpoints-entry"),
+                    entry,
+                    "n",
+                ));
+                rows.push(row(
+                    RowKind::Check,
+                    "exit",
+                    t!("breakpoints-exit"),
+                    exit,
+                    "x",
+                ));
             }
         }
         rows
@@ -483,7 +508,7 @@ impl Render for BreakpointPopup {
                 .when(r.kind == RowKind::Option, |d| d.pl(px(22.)))
                 .cursor_pointer()
                 .child(mark)
-                .child(r.label)
+                .child(r.label.clone())
                 .child(
                     div()
                         .text_color(c(p.ui_dim))
@@ -535,7 +560,12 @@ impl Render for BreakpointPopup {
                             .child(place),
                     ),
             )
-            .children(before.iter().map(|r| line(*r, cx)).collect::<Vec<_>>())
+            .children(
+                before
+                    .iter()
+                    .map(|r| line(r.clone(), cx))
+                    .collect::<Vec<_>>(),
+            )
             .child(
                 div()
                     .flex()
@@ -545,13 +575,13 @@ impl Render for BreakpointPopup {
                         div()
                             .flex()
                             .text_color(c(p.ui_muted))
-                            .child("Condition")
+                            .child(t!("breakpoints-condition"))
                             .child(div().flex_1())
                             .child(div().text_xs().text_color(c(p.ui_dim)).child(keys(
-                                if self.expanded {
-                                    "⇧↩ collapse · ⌘↩ done"
+                                &if self.expanded {
+                                    t!("breakpoints-keys-expanded")
                                 } else {
-                                    "⇧↩ expand · ↑↓ recent"
+                                    t!("breakpoints-keys")
                                 },
                             ))),
                     )
@@ -561,7 +591,12 @@ impl Render for BreakpointPopup {
                             .child(self.condition.clone()),
                     ),
             )
-            .children(after.iter().map(|r| line(*r, cx)).collect::<Vec<_>>())
+            .children(
+                after
+                    .iter()
+                    .map(|r| line(r.clone(), cx))
+                    .collect::<Vec<_>>(),
+            )
             .child(
                 div()
                     .flex()
@@ -582,9 +617,10 @@ impl Render for BreakpointPopup {
                     )
                     .child(div().flex_1())
                     .child(
-                        crate::metrics::button("breakpoint-popup-done", "Done", true).on_click(
-                            cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.done(cx)),
-                        ),
+                        crate::metrics::button("breakpoint-popup-done", t!("common-done"), true)
+                            .on_click(
+                                cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.done(cx)),
+                            ),
                     ),
             )
     }
@@ -601,8 +637,8 @@ fn keys(text: &str) -> String {
 /// "More (Ctrl+Shift+F8)", or "More" without a shortcut.
 pub fn more_label(keymap: &ferris_idea_ui::keymap::Keymap, macos: bool) -> String {
     match keymap.shortcut_label("ViewBreakpoints", macos) {
-        k if k.is_empty() => "More".to_owned(),
-        k => format!("More ({k})"),
+        k if k.is_empty() => t!("names-more"),
+        k => t!("breakpoints-more", key = k),
     }
 }
 
@@ -686,7 +722,7 @@ mod tests {
         );
         assert_eq!(
             title_of(&line),
-            ("Line breakpoint", "Inventory.java:8".to_owned())
+            ("Line breakpoint".to_owned(), "Inventory.java:8".to_owned())
         );
         let f = FunctionBreakpoint {
             name: "lab.inventory.Inventory.main".into(),
@@ -695,7 +731,7 @@ mod tests {
         assert_eq!(
             title_of(&Target::Method(0, f)),
             (
-                "Method breakpoint",
+                "Method breakpoint".to_owned(),
                 "lab.inventory.Inventory.main".to_owned()
             )
         );
@@ -713,10 +749,10 @@ mod tests {
         assert_eq!(
             rows,
             [
-                (RowKind::Check, "Enabled", true, Some("e")),
-                (RowKind::Check, "Suspend", true, Some("s")),
-                (RowKind::Option, "All", true, Some("a")),
-                (RowKind::Option, "Thread", false, Some("t")),
+                (RowKind::Check, "Enabled".to_owned(), true, Some("e")),
+                (RowKind::Check, "Suspend".to_owned(), true, Some("s")),
+                (RowKind::Option, "All".to_owned(), true, Some("a")),
+                (RowKind::Option, "Thread".to_owned(), false, Some("t")),
             ]
         );
         let mut off = s;
@@ -727,10 +763,10 @@ mod tests {
         assert_eq!(
             labels,
             [
-                (RowKind::Check, "Enabled"),
-                (RowKind::Heading, "Watch"),
-                (RowKind::Check, "Method entry"),
-                (RowKind::Check, "Method exit"),
+                (RowKind::Check, "Enabled".to_owned()),
+                (RowKind::Heading, "Watch".to_owned()),
+                (RowKind::Check, "Method entry".to_owned()),
+                (RowKind::Check, "Method exit".to_owned()),
             ]
         );
     }

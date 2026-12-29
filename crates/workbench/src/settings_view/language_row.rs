@@ -37,11 +37,11 @@ impl SettingsView {
                     .cursor_pointer()
                     .when(on, |d| d.child(self.row_in_view()))
                     .when(!on, |d| d.hover(|s| s.bg(c(p.tree_hover))))
-                    .child(
-                        div()
-                            .w(px(150.))
-                            .child(super::hit_label(label.clone(), &self.query, p)),
-                    )
+                    .child(div().w(px(150.)).child(super::hit_label(
+                        label.clone(),
+                        &self.label_query(),
+                        p,
+                    )))
                     .child(div().min_w(px(120.)).child(shown.clone()))
                     .child(
                         div()
@@ -61,6 +61,20 @@ impl SettingsView {
                             .action(AxAction::Click)
                             .effects(&[Effect::Write]),
                     ),
+            )
+            // What a language changes today (SPEC-0369 v2.1 behaviour 8).
+            .child(
+                div()
+                    .pl_2()
+                    .text_xs()
+                    .text_color(c(p.ui_muted))
+                    .relative()
+                    .semantics(
+                        Semantics::new(Role::Label)
+                            .name(t!("settings-appearance-language-scope"))
+                            .test_id("settings-language-scope"),
+                    )
+                    .child(t!("settings-appearance-language-scope")),
             )
             .when_some(crate::language::override_note(), |d, note| {
                 d.child(div().pl_2().text_xs().text_color(c(p.ui_muted)).child(note))

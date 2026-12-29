@@ -87,9 +87,16 @@ fn decides(node: &UiNode) -> bool {
 /// `node` in the toolkit's version of AccessKit, with its bounds in device pixels.
 fn translated(node: &UiNode, scale: f64) -> accesskit::Node {
     let from = &node.node;
-    let mut to = accesskit::Node::new(role(node.role()));
-    if let Some(name) = from.label() {
-        to.set_label(name);
+    let role = role(node.role());
+    let mut to = accesskit::Node::new(role);
+    match from.label() {
+        // The adapters for Windows and Linux take the name of a label from its value: words given
+        // as the name alone go there as the value, once (behaviour 45d).
+        Some(words) if role == accesskit::Role::Label && from.value().is_none() => {
+            to.set_value(words);
+        }
+        Some(name) => to.set_label(name),
+        None => {}
     }
     if let Some(description) = from.description() {
         to.set_description(description);
@@ -98,6 +105,11 @@ fn translated(node: &UiNode, scale: f64) -> accesskit::Node {
         && let Some(value) = from.value()
     {
         to.set_value(value);
+    }
+    match node.live() {
+        Some("assertive") => to.set_live(accesskit::Live::Assertive),
+        Some(_) => to.set_live(accesskit::Live::Polite),
+        None => {}
     }
     if let Some(id) = from.author_id() {
         to.set_author_id(id);

@@ -22,6 +22,7 @@ use ferris_idea_debugger::{
     BreakpointRules, EXCEPTION_LANGUAGES, FieldWatchpoint, FunctionBreakpoint, LanguageExceptions,
     SpecialBreakpoints, Suspend,
 };
+use ferris_idea_i18n::{self as i18n, t};
 
 /// One breakpoint as the dialog lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,41 +51,96 @@ pub enum BreakpointDialogEvent {
     Close,
 }
 
-/// Field labels in Tab order (`SPEC-0127` v3 adds the filters; v10 chooses the dependency from
-/// the list instead of a field).
-const FIELDS: [&str; 6] = [
-    "Condition",
-    "Pass count",
-    "Log message",
-    "Instance filter",
-    "Class filter",
-    "Caller filter",
+// not-shown-from: the first of each is the name tests use; the window shows the messages.
+/// The fields in Tab order: name, label and the line under it (`SPEC-0127` v3 adds the filters; v10
+/// chooses the dependency from the list instead of a field).
+const FIELDS: [(&str, &str, &str); 6] = [
+    (
+        "Condition",
+        "breakpoints-condition",
+        "breakpoints-condition-hint",
+    ),
+    (
+        "Pass count",
+        "breakpoints-pass-count",
+        "breakpoints-pass-count-hint",
+    ),
+    (
+        "Log message",
+        "breakpoints-log-message",
+        "breakpoints-log-message-hint",
+    ),
+    (
+        "Instance filter",
+        "breakpoints-instances",
+        "breakpoints-instances-hint",
+    ),
+    (
+        "Class filter",
+        "breakpoints-classes",
+        "breakpoints-classes-hint",
+    ),
+    (
+        "Caller filter",
+        "breakpoints-callers",
+        "breakpoints-callers-hint",
+    ),
 ];
+// i18n-id: breakpoints-condition breakpoints-condition-hint breakpoints-pass-count breakpoints-pass-count-hint breakpoints-log-message breakpoints-log-message-hint
+// i18n-id: breakpoints-instances breakpoints-instances-hint breakpoints-classes breakpoints-classes-hint breakpoints-callers breakpoints-callers-hint
 
 /// The dependency's label as `set_field` takes it (`SPEC-0127` v10 behaviour 22).
+// not-shown: the name tests use
 const DEPENDS: &str = "Disable until hitting";
+
+/// How far below the toolbar the dialog begins.
+pub(crate) const DIALOG_TOP: f32 = 60.;
 
 /// The number of exception rows, one per language (`SPEC-0146` v6 behaviour 15).
 const LANGUAGES: usize = EXCEPTION_LANGUAGES.len();
 
-/// Under the condition of a Kotlin breakpoint: kotlin-debug-adapter cannot evaluate conditions, pass
-/// counts or log messages, Ferris IDEA does it at each hit (`SPEC-0178` behaviour 6).
-pub const KOTLIN_HINT: &str =
-    "stop only when true, e.g. i == 3 · Kotlin: evaluated by Ferris IDEA at each hit (slower)";
-
+/// The line under the condition differs for Kotlin: kotlin-debug-adapter cannot evaluate conditions,
+/// pass counts or log messages, Ferris IDEA does it at each hit (`SPEC-0178` behaviour 6).
 fn kotlin(path: &std::path::Path) -> bool {
     path.extension().is_some_and(|e| e == "kt")
 }
 
-/// Labels of the fields of the exception row, of a method row and of a field watchpoint row.
-const SPECIAL_FIELDS: [&str; 6] = [
-    "Exception types",
-    "Method",
-    "Method condition",
-    "Exception classes",
-    "Field",
-    "Field condition",
+/// The fields of the exception row, of a method row and of a field watchpoint row, as [`FIELDS`].
+const SPECIAL_FIELDS: [(&str, &str, &str); 6] = [
+    (
+        "Exception types",
+        "breakpoints-types",
+        "breakpoints-types-hint",
+    ),
+    (
+        "Method",
+        "breakpoints-method-name",
+        "breakpoints-method-name-hint",
+    ),
+    (
+        "Method condition",
+        "breakpoints-method-condition",
+        "breakpoints-only-when-true",
+    ),
+    (
+        "Exception classes",
+        "breakpoints-thrown-in",
+        "breakpoints-thrown-in-hint",
+    ),
+    (
+        "Field",
+        "breakpoints-field-name",
+        "breakpoints-field-name-hint",
+    ),
+    (
+        "Field condition",
+        "breakpoints-field-condition",
+        "breakpoints-only-when-true",
+    ),
 ];
+// not-shown-to-here
+// i18n-id: breakpoints-types breakpoints-method-name breakpoints-method-condition breakpoints-thrown-in breakpoints-field-name breakpoints-field-condition
+// i18n-id: breakpoints-types-hint breakpoints-method-name-hint breakpoints-only-when-true breakpoints-thrown-in-hint breakpoints-field-name-hint
 
 /// What the selected row is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,8 +160,8 @@ pub enum Row {
 pub struct Switch {
     /// Its test id.
     pub id: SharedString,
-    /// Its label.
-    pub label: &'static str,
+    /// Its label in the window's language.
+    pub label: String,
     /// Whether it is on (chosen).
     pub on: bool,
     /// Its mnemonic with ⌥, if it has one.
@@ -115,7 +171,7 @@ pub struct Switch {
 }
 
 impl Switch {
-    fn check(id: &'static str, label: &'static str, on: bool) -> Self {
+    fn check(id: &'static str, label: String, on: bool) -> Self {
         Self {
             id: id.into(),
             label,
@@ -377,17 +433,17 @@ impl BreakpointDialog {
         let mut out = shared_switches(self.enabled, self.rules.suspend);
         out.push(Switch::check(
             "breakpoint-log-hit",
-            "Log \"breakpoint hit\" message",
+            t!("breakpoints-log-hit"),
             self.rules.log_hit,
         ));
         out.push(Switch::check(
             "breakpoint-log-stack",
-            "Log stack trace",
+            t!("breakpoints-log-stack"),
             self.rules.log_stack,
         ));
         out.push(Switch::check(
             "breakpoint-remove-once",
-            "Remove once hit",
+            t!("breakpoints-remove-once"),
             self.rules.remove_once_hit,
         ));
         out
@@ -465,7 +521,7 @@ impl BreakpointDialog {
 
     /// Sets the text of special field `name` (one of its labels), for tests.
     pub fn set_special_field(&mut self, name: &str, text: &str, cx: &mut Context<Self>) {
-        if let Some(i) = SPECIAL_FIELDS.iter().position(|f| *f == name) {
+        if let Some(i) = SPECIAL_FIELDS.iter().position(|f| f.0 == name) {
             self.special_fields[i].update(cx, |f, cx| f.set_text(text, cx));
         }
     }
@@ -514,7 +570,7 @@ impl BreakpointDialog {
             self.depends = (!t.is_empty()).then(|| self.depends_path(t));
             return;
         }
-        if let Some(i) = FIELDS.iter().position(|f| *f == name) {
+        if let Some(i) = FIELDS.iter().position(|f| f.0 == name) {
             self.fields[i].update(cx, |f, cx| f.set_text(text, cx));
         }
     }
@@ -826,7 +882,7 @@ impl BreakpointDialog {
 
 /// The heading of a language's exception breakpoints (`SPEC-0146` v6 behaviour 15).
 pub fn exception_heading(language: &str) -> String {
-    format!("{language} Exception Breakpoints")
+    t!("breakpoints-exceptions-of", language = language)
 }
 
 /// The headings of the exception groups, in the list's order.
@@ -846,7 +902,7 @@ pub fn row_label(label: &str) -> (String, String) {
 }
 
 impl Render for BreakpointDialog {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::current();
         let selected = self.selected;
         let button =
@@ -906,39 +962,37 @@ impl Render for BreakpointDialog {
                     }
                 }))
         });
-        let mut hints = [
-            "stop only when true, e.g. i == 3",
-            "stop on this hit only, e.g. 5",
-            "log instead of stopping; {expr} is evaluated",
-            "only for these objects: ids as values show them, e.g. 33",
-            "only in these classes: dbg.*, -dbg.Main$Item excludes",
-            "only when called from: Main.main, -Main.test excludes",
-        ];
+        let mut hints = FIELDS.map(|(_, _, hint)| i18n::message(hint));
         if self.selected().is_some_and(|e| kotlin(&e.path)) {
-            hints[0] = KOTLIN_HINT;
+            hints[0] = t!("breakpoints-condition-hint-kotlin");
         }
-        let fields = FIELDS.iter().enumerate().map(|(i, label)| {
-            div()
-                .flex()
-                .flex_col()
-                .gap_0p5()
-                .child(div().text_color(c(p.ui_muted)).child(*label))
-                .child(crate::metrics::field_frame().child(self.fields[i].clone()))
-                .child(div().text_xs().text_color(c(p.ui_dim)).child(hints[i]))
-        });
+        let fields = FIELDS
+            .into_iter()
+            .zip(hints)
+            .enumerate()
+            .map(|(i, ((_, label, _), hint))| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .child(div().text_color(c(p.ui_muted)).child(i18n::message(label)))
+                    .child(crate::metrics::field_frame().child(self.fields[i].clone()))
+                    .child(div().text_xs().text_color(c(p.ui_dim)).child(hint))
+            });
         let has = matches!(self.row(), Row::Line(_));
         let n = self.list.len();
         let special = &self.special;
         let exceptions_label = |e: &LanguageExceptions| match (e.caught, e.uncaught) {
-            (false, false) => "Any exception: off".to_owned(),
-            (true, false) => "Any exception: caught".to_owned(),
-            (false, true) => "Any exception: uncaught".to_owned(),
-            (true, true) => "Any exception: caught and uncaught".to_owned(),
+            (false, false) => t!("breakpoints-any-off"),
+            (true, false) => t!("breakpoints-any-caught"),
+            (false, true) => t!("breakpoints-any-uncaught"),
+            (true, true) => t!("breakpoints-any-both"),
         };
         let special_row = |i: usize, on: Option<bool>, mark: &'static str, label: String| {
             div()
                 .id(("breakpoint-row", i))
-                .h(px(24.))
+                // A long text takes a second line instead of losing its end.
+                .min_h(px(24.))
                 .px_2()
                 .flex()
                 .items_center()
@@ -952,13 +1006,7 @@ impl Render for BreakpointDialog {
                     None => "",
                 }))
                 .child(div().w(px(14.)).text_color(c(p.ui_muted)).child(mark))
-                .child(
-                    div()
-                        .flex_1()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .child(label),
-                )
+                .child(div().flex_1().min_w_0().child(label))
                 .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
                     this.select(i, cx);
                     let f = this.focus(cx);
@@ -968,7 +1016,7 @@ impl Render for BreakpointDialog {
         // Groups by kind (SPEC-0127 v3 behaviour 12).
         let heading = |text: String| {
             div()
-                .h(px(22.))
+                .min_h(px(22.))
                 .px_2()
                 .flex()
                 .items_center()
@@ -988,22 +1036,22 @@ impl Render for BreakpointDialog {
             );
         }
         if m > 0 {
-            special_rows.push(heading("Method Breakpoints".into()).into_any_element());
+            special_rows.push(heading(t!("breakpoints-method-group")).into_any_element());
         }
         special_rows.extend(special.functions.iter().enumerate().map(|(i, f)| {
             let name = if f.name.is_empty() {
-                "(new method breakpoint)".to_owned()
+                t!("breakpoints-method-new")
             } else {
                 f.name.clone()
             };
             special_row(n + LANGUAGES + i, Some(!f.disabled), "ƒ", name).into_any_element()
         }));
         if !special.fields.is_empty() {
-            special_rows.push(heading("Field Watchpoints".into()).into_any_element());
+            special_rows.push(heading(t!("breakpoints-field-group")).into_any_element());
         }
         special_rows.extend(special.fields.iter().enumerate().map(|(i, f)| {
             let name = if f.field.is_empty() {
-                "(new field watchpoint)".to_owned()
+                t!("breakpoints-field-new")
             } else {
                 format!("{} ({})", f.field, f.access_type())
             };
@@ -1035,7 +1083,7 @@ impl Render for BreakpointDialog {
                     .when(sw.option, |d| d.ml(px(22.)))
                     .cursor_pointer()
                     .child(mark)
-                    .child(sw.label)
+                    .child(sw.label.clone())
                     .children(sw.key.map(|k| {
                         div()
                             .text_color(c(p.ui_dim))
@@ -1058,16 +1106,26 @@ impl Render for BreakpointDialog {
         let depends_label = self
             .depends
             .as_deref()
-            .map_or_else(|| "None".to_owned(), |d| self.depends_label(d));
-        let rules = self.rules.clone();
-        let special_field = |i: usize, hint: &'static str| {
+            .map_or_else(|| t!("common-none"), |d| self.depends_label(d));
+        let after_hit = if self.rules.depends_keep {
+            t!("breakpoints-leave-enabled")
+        } else {
+            t!("breakpoints-disable-again")
+        };
+        let special_field = |i: usize| {
+            let (_, label, hint) = SPECIAL_FIELDS[i];
             div()
                 .flex()
                 .flex_col()
                 .gap_0p5()
-                .child(div().text_color(c(p.ui_muted)).child(SPECIAL_FIELDS[i]))
+                .child(div().text_color(c(p.ui_muted)).child(i18n::message(label)))
                 .child(crate::metrics::field_frame().child(self.special_fields[i].clone()))
-                .child(div().text_xs().text_color(c(p.ui_dim)).child(hint))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(c(p.ui_dim))
+                        .child(i18n::message(hint)),
+                )
         };
         let check = |on: bool| if on { "☑" } else { "☐" };
         let row = self.row();
@@ -1075,13 +1133,16 @@ impl Render for BreakpointDialog {
             Row::Exceptions(l) => self.exceptions(l),
             _ => LanguageExceptions::default(),
         };
+        // In a low window, or at a high zoom, the form scrolls and the buttons stay in view.
+        let room = f32::from(window.viewport_size().height) - p.metrics.toolbar_height;
+        let height = (room - DIALOG_TOP - 16.).clamp(200., 560.);
         div()
             .id("breakpoint-dialog")
             .track_focus(&self.focus)
             .occlude()
             .capture_key_down(cx.listener(Self::on_key))
             .w(px(760.))
-            .h(px(560.))
+            .h(px(height))
             .flex()
             .flex_col()
             .bg(c(p.island))
@@ -1099,7 +1160,7 @@ impl Render for BreakpointDialog {
                     .border_b_1()
                     .border_color(c(p.separator))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("Breakpoints"),
+                    .child(t!("breakpoints-title")),
             )
             .child(
                 div()
@@ -1120,10 +1181,10 @@ impl Render for BreakpointDialog {
                                     div()
                                         .px_2()
                                         .text_color(c(p.ui_dim))
-                                        .child("No line breakpoints. Click a line number to add one."),
+                                        .child(t!("breakpoints-no-lines")),
                                 )
                             })
-                            .child(heading("Line Breakpoints".into()))
+                            .child(heading(t!("breakpoints-line-group")))
                             .children(rows)
                             .child(div().h(px(8.)))
                             .children(special_rows),
@@ -1142,73 +1203,74 @@ impl Render for BreakpointDialog {
                                 // Which threads stop, the messages and removal (SPEC-0127 v3
                                 // behaviours 6–10), one under the other.
                                 d.child(div().flex().flex_col().gap_1().children(switch_rows))
-                                .children(fields)
-                                // Chosen from the other breakpoints (SPEC-0127 v10 behaviour 22).
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .gap_0p5()
-                                        .child(div().text_color(c(p.ui_muted)).child(DEPENDS))
-                                        .child(
-                                            button(
-                                                "breakpoint-depends",
-                                                format!("{depends_label} ({})", keys("⌥D")),
-                                                false,
+                                    .children(fields)
+                                    // Chosen from the other breakpoints (SPEC-0127 v10 behaviour 22).
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap_0p5()
+                                            .child(
+                                                div()
+                                                    .text_color(c(p.ui_muted))
+                                                    .child(t!("breakpoints-depends")),
                                             )
-                                            .on_click(cx.listener(
-                                                |this, _: &gpui::ClickEvent, _, cx| {
-                                                    this.next_dependency(cx)
-                                                },
-                                            ))
-                                            .semantics(
-                                                Semantics::new(Role::ComboBox)
-                                                    .name(DEPENDS)
-                                                    .value(depends_label.clone())
-                                                    .test_id("breakpoint-depends")
-                                                    .action(AxAction::Click)
-                                                    .effects(&[Effect::None]),
-                                            ),
-                                        )
-                                        .child(
-                                            button(
-                                                "breakpoint-depends-keep",
-                                                format!(
-                                                    "After hit: {} ({})",
-                                                    if rules.depends_keep {
-                                                        "Leave enabled"
-                                                    } else {
-                                                        "Disable again"
+                                            .child(
+                                                button(
+                                                    "breakpoint-depends",
+                                                    format!("{depends_label} ({})", keys("⌥D")),
+                                                    false,
+                                                )
+                                                .on_click(cx.listener(
+                                                    |this, _: &gpui::ClickEvent, _, cx| {
+                                                        this.next_dependency(cx)
                                                     },
-                                                    keys("⌥K")
+                                                ))
+                                                .semantics(
+                                                    Semantics::new(Role::ComboBox)
+                                                        .name(t!("breakpoints-depends"))
+                                                        .value(depends_label.clone())
+                                                        .test_id("breakpoint-depends")
+                                                        .action(AxAction::Click)
+                                                        .effects(&[Effect::None]),
                                                 ),
-                                                false,
                                             )
-                                            .on_click(cx.listener(
-                                                |this, _: &gpui::ClickEvent, _, cx| {
-                                                    this.toggle_rule("depends_keep", cx)
-                                                },
-                                            ))
-                                            .semantics(
-                                                Semantics::new(Role::Button)
-                                                    .name("After hit")
-                                                    .value(if rules.depends_keep {
-                                                        "Leave enabled"
-                                                    } else {
-                                                        "Disable again"
-                                                    })
-                                                    .test_id("breakpoint-depends-keep")
-                                                    .action(AxAction::Click)
-                                                    .effects(&[Effect::None]),
+                                            .child(
+                                                button(
+                                                    "breakpoint-depends-keep",
+                                                    t!(
+                                                        "breakpoints-after-hit-button",
+                                                        choice = after_hit.as_str(),
+                                                        key = keys("⌥K")
+                                                    ),
+                                                    false,
+                                                )
+                                                .on_click(cx.listener(
+                                                    |this, _: &gpui::ClickEvent, _, cx| {
+                                                        this.toggle_rule("depends_keep", cx)
+                                                    },
+                                                ))
+                                                .semantics(
+                                                    Semantics::new(Role::Button)
+                                                        .name(t!("breakpoints-after-hit"))
+                                                        .value(after_hit.clone())
+                                                        .test_id("breakpoint-depends-keep")
+                                                        .action(AxAction::Click)
+                                                        .effects(&[Effect::None]),
+                                                ),
                                             ),
-                                        ),
-                                )
+                                    )
                             })
                             .when(matches!(row, Row::Exceptions(_)), |d| {
                                 d.child(
                                     button(
                                         "breakpoint-caught",
-                                        format!("{} Caught exceptions ({})", check(shown.caught), keys("⌥C")),
+                                        format!(
+                                            "{} {} ({})",
+                                            check(shown.caught),
+                                            t!("breakpoints-caught"),
+                                            keys("⌥C")
+                                        ),
                                         false,
                                     )
                                     .on_click(cx.listener(
@@ -1221,8 +1283,9 @@ impl Render for BreakpointDialog {
                                     button(
                                         "breakpoint-uncaught",
                                         format!(
-                                            "{} Uncaught exceptions ({})",
+                                            "{} {} ({})",
                                             check(shown.uncaught),
+                                            t!("breakpoints-uncaught"),
                                             keys("⌥U")
                                         ),
                                         false,
@@ -1233,14 +1296,8 @@ impl Render for BreakpointDialog {
                                         },
                                     )),
                                 )
-                                .child(special_field(
-                                    0,
-                                    "empty: any exception; else types, e.g. java.lang.NullPointerException",
-                                ))
-                                .child(special_field(
-                                    3,
-                                    "only where thrown in these classes (Java): dbg.*, -dbg.Test excludes",
-                                ))
+                                .child(special_field(0))
+                                .child(special_field(3))
                             })
                             // Field watchpoints (SPEC-0146 v3).
                             .when(matches!(row, Row::Field(_)), |d| {
@@ -1252,30 +1309,23 @@ impl Render for BreakpointDialog {
                                         .unwrap_or_default(),
                                     _ => String::new(),
                                 };
-                                d.child(special_field(
-                                    4,
-                                    "the field, e.g. dbg.Main.Counter.n or dbg.Main$Counter#n",
-                                ))
-                                .child(
-                                    button(
-                                        "breakpoint-field-access",
-                                        format!("Stop on: {access}"),
-                                        false,
+                                d.child(special_field(4))
+                                    .child(
+                                        button(
+                                            "breakpoint-field-access",
+                                            t!("breakpoints-field-stop", access = access),
+                                            false,
+                                        )
+                                        .on_click(
+                                            cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                                                this.cycle_field_access(cx)
+                                            }),
+                                        ),
                                     )
-                                    .on_click(cx.listener(
-                                        |this, _: &gpui::ClickEvent, _, cx| {
-                                            this.cycle_field_access(cx)
-                                        },
-                                    )),
-                                )
-                                .child(special_field(5, "stop only when true"))
+                                    .child(special_field(5))
                             })
                             .when(matches!(row, Row::Method(_)), |d| {
-                                d.child(special_field(
-                                    1,
-                                    "function or method, e.g. main, Shapes::area, com.acme.Shop.total",
-                                ))
-                                .child(special_field(2, "stop only when true"))
+                                d.child(special_field(1)).child(special_field(2))
                             }),
                     ),
             )
@@ -1289,15 +1339,15 @@ impl Render for BreakpointDialog {
                     .border_color(c(p.separator))
                     .when(has, |d| {
                         d.child(
-                            button("breakpoint-remove", "Remove".into(), false).on_click(
+                            button("breakpoint-remove", t!("common-remove"), false).on_click(
                                 cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
                                     this.remove_selected(cx)
                                 }),
                             ),
                         )
                         .child(
-                            button("breakpoint-show", "Go to Source (F4)".into(), false).on_click(
-                                cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                            button("breakpoint-show", t!("breakpoints-go-to-source"), false)
+                                .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
                                     this.apply(cx);
                                     if let Some(e) = this.selected() {
                                         cx.emit(BreakpointDialogEvent::Show(
@@ -1305,13 +1355,12 @@ impl Render for BreakpointDialog {
                                             e.line,
                                         ));
                                     }
-                                }),
-                            ),
+                                })),
                         )
                     })
                     .when(!has, |d| {
                         d.child(
-                            button("breakpoint-remove", "Remove".into(), false).on_click(
+                            button("breakpoint-remove", t!("common-remove"), false).on_click(
                                 cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
                                     this.remove_selected(cx)
                                 }),
@@ -1319,22 +1368,32 @@ impl Render for BreakpointDialog {
                         )
                     })
                     .child(
-                        button("breakpoint-add-method", keys("+ Method Breakpoint (⌘N)"), false)
-                            .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
-                                this.add_method(window, cx)
-                            })),
+                        button(
+                            "breakpoint-add-method",
+                            keys(&t!("breakpoints-add-method")),
+                            false,
+                        )
+                        .on_click(cx.listener(
+                            |this, _: &gpui::ClickEvent, window, cx| this.add_method(window, cx),
+                        )),
                     )
                     .child(
-                        button("breakpoint-add-field", keys("+ Field Watchpoint (⇧⌘N)"), false)
-                            .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
-                                this.add_field(window, cx)
-                            })),
+                        button(
+                            "breakpoint-add-field",
+                            keys(&t!("breakpoints-add-field")),
+                            false,
+                        )
+                        .on_click(cx.listener(
+                            |this, _: &gpui::ClickEvent, window, cx| this.add_field(window, cx),
+                        )),
                     )
                     .child(div().flex_1())
                     .child(
-                        button("breakpoint-done", "Done".into(), true).on_click(
-                            cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.done(cx)),
-                        ),
+                        button("breakpoint-done", t!("common-done"), true)
+                            .debug_selector(|| "breakpoint-done".into())
+                            .on_click(
+                                cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.done(cx)),
+                            ),
                     ),
             )
     }
@@ -1373,8 +1432,8 @@ mod tests {
                 assert_eq!(rows.len(), switches.len(), "{suspend:?}");
                 for (r, s) in rows.iter().zip(&switches) {
                     assert_eq!(
-                        (r.label, r.on, r.key, r.kind == RowKind::Option),
-                        (s.label, s.on, s.key, s.option)
+                        (&r.label, r.on, r.key, r.kind == RowKind::Option),
+                        (&s.label, s.on, s.key, s.option)
                     );
                     assert_eq!(s.id.as_ref(), format!("breakpoint-{}", r.id));
                 }

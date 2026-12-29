@@ -5,20 +5,10 @@
 use ferris_idea_core::Grant;
 use ferris_idea_core::agent_control::Caller;
 use ferris_idea_core::agent_host::{Choice, DIFFS_PER_REQUEST, PendingPermission};
+use ferris_idea_core::overview::seen_mark;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 use crate::IdeServer;
-
-/// The mark of a request as it is shown: SHA-256 over the agent's id and everything it holds,
-/// unmasked, with the time it was asked, so the same number after a new start has another mark.
-pub(super) fn seen_mark(id: &str, p: &PendingPermission) -> String {
-    let all = json!([id, p]).to_string();
-    Sha256::digest(all.as_bytes())
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
-}
 
 /// Whether the host holds the whole request: no edit cut, none possibly left out, and the command
 /// of a request to run one.

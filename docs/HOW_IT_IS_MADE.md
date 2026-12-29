@@ -92,7 +92,7 @@ which the repository records as reached on 2026-11-16, with named limits
 
 ### Timeline
 
-45 versions from 2026-10-30 to 2026-12-29; v0.1.0 to v0.7.0 were cut retroactively on 2026-11-06.
+46 versions from 2026-10-30 to 2026-12-29; v0.1.0 to v0.7.0 were cut retroactively on 2026-11-06.
 
 | Date | Version | What happened |
 |---|---|---|
@@ -125,6 +125,7 @@ which the repository records as reached on 2026-11-16, with named limits
 | 2026-12-26 | v1.16.0 | An unsigned Windows preview, the Android app and the unsigned iPhone app as downloads; an agent that operates the window stays within its rights; the Edit menu no longer reaches the file behind a dialog |
 | 2026-12-28 | v1.17.0 | Saving, branch switches and resets ask before they write over text that is not saved; names on the buttons and a key from area to area; deleted files of a folder come back; commands readable at a terminal |
 | 2026-12-29 | v1.18.0 | A rare loss of changes at a commit or branch switch repaired; Generate and Optimize Imports for Rust; menus open under their buttons and close with a second click |
+| 2026-12-29 | v1.19.0 | A download for Intel Macs; stopping an agent and quitting end what agents started; safe mode says so before the press; empty places offer the next step; six guides over MCP; the caret of an empty field stands before its hint |
 
 Sources: [CHANGELOG.md](../CHANGELOG.md), `scripts/parity.sh`. The score is the project's own
 weighted measure at each date.
@@ -173,10 +174,10 @@ comparison. Ferris IDEA is not a substitute for the reference.
 
 | | |
 |---|---|
-| Version and stage | v1.18.0, `stable` (the 1.0 stage, since v1.0.0) |
-| Age | first commit 2026-10-30; 45 versions up to 2026-12-29 |
-| Size | 40 crates, about 1,121,000 lines of Rust in 2,167 files |
-| For agents | 507 MCP tools, 21 workspace rights, 4 permissions per database connection |
+| Version and stage | v1.19.0, `stable` (the 1.0 stage, since v1.0.0) |
+| Age | first commit 2026-10-30; 46 versions up to 2026-12-29 |
+| Size | 40 crates, about 1,132,000 lines of Rust in 2,203 files |
+| For agents | 508 MCP tools, 21 workspace rights, 4 permissions per database connection |
 | Tests | 3,703 passed and 32 skipped in the Linux run of the workspace on 2026-11-15, including tests that return early without their external tool |
 | Feature rows compared side by side | 53 of 57; the other 4 usable in the window or over MCP |
 | Feature-presence score (own weighted measure, not a quality claim) | 98.5 %; 94.9 % of the weight compared side by side (the quality gate asks for 85 % and 50 %) |
@@ -184,7 +185,7 @@ comparison. Ferris IDEA is not a substitute for the reference.
 
 ### How each number was measured
 
-Measured on v1.18.0 (tag `v1.18.0`), 2026-12-29, unless a date is given.
+Measured on v1.19.0 (tag `v1.19.0`), 2026-12-29, unless a date is given.
 
 - Version and stage: `Cargo.toml`, `crates/core/src/release.rs`.
 - Age and versions: `git log --reverse`, `git tag`, the headings of CHANGELOG.md.

@@ -1018,12 +1018,13 @@ pub fn next_needs_you(
     Some(needing[i].id.clone())
 }
 
+type All = Mutex<Vec<(PathBuf, Arc<Registry>)>>;
+static ALL: std::sync::LazyLock<All> = std::sync::LazyLock::new(All::default);
+
 /// One registry per workspace and process, shared by the window and its MCP server. It stays for
 /// the process: its queues live as long as their sessions, also between MCP calls without a
 /// window (behaviour 53).
 pub fn shared(root: &Path) -> Arc<Registry> {
-    type All = Mutex<Vec<(PathBuf, Arc<Registry>)>>;
-    static ALL: std::sync::LazyLock<All> = std::sync::LazyLock::new(All::default);
     let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let mut all = lock(&ALL);
     if let Some((_, r)) = all.iter().find(|(r, _)| *r == root) {
@@ -1033,6 +1034,20 @@ pub fn shared(root: &Path) -> Arc<Registry> {
     all.push((root, r.clone()));
     queue::start_pump(&r);
     r
+}
+
+/// The projects with sessions in this process, by their canonical roots. Nothing is started
+/// (`SPEC-0392` behaviour 3): where agents run whose sessions nobody looked at yet, the registry
+/// is one for this look only, so that it holds no agent host longer than the caller does.
+pub fn known() -> Vec<(PathBuf, Arc<Registry>)> {
+    let mut all = lock(&ALL).clone();
+    for root in host::known_roots() {
+        if !all.iter().any(|(r, _)| *r == root) {
+            let registry = Arc::new(Registry::new(&root));
+            all.push((root, registry));
+        }
+    }
+    all
 }
 
 /// `text` without terminal control codes (`SPEC-0357` v4.1 behaviour 29): escape sequences (CSI

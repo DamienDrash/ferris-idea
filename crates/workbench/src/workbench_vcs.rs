@@ -10,6 +10,7 @@ use gpui::{AppContext, Context, Entity, Window};
 
 use super::WorkbenchView;
 use crate::BranchesEvent;
+use crate::held_back::Held;
 
 /// State of these operations in the workbench.
 #[derive(Default)]
@@ -183,7 +184,7 @@ impl WorkbenchView {
         }
         let into = self.branch.clone().unwrap_or_else(|| "HEAD".into());
         let title = format!("Merged '{source}' into '{into}'");
-        self.show_jvm_popup(
+        self.show_popup_question(
             title,
             vec![
                 format!("Keep '{source}'"),
@@ -297,6 +298,9 @@ impl WorkbenchView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.refuses(cx) {
+            return self.refuse_held(Held::Git, cx);
+        }
         let status = Repo::discover(&self.root).and_then(|r| r.status());
         let (rows, checked) = match status {
             Ok(status) => crate::vcs_ops_model::rollback_rows(&status, current.as_deref()),
@@ -354,7 +358,7 @@ impl WorkbenchView {
     ) {
         let title = crate::vcs_ops_model::rollback_question(&paths);
         let button = crate::vcs_ops_model::rollback_button(paths.len());
-        self.show_jvm_popup(
+        self.show_popup_question(
             title,
             vec![button, "Cancel".into()],
             window,

@@ -7,6 +7,8 @@
 //! IDE's own keymap.
 
 use crate::context_menu::MenuEntry;
+use crate::menu_texts;
+use ferris_idea_i18n::t;
 use ferris_idea_ui::keymap::{Keystroke, Modifier, Shortcut};
 pub use ferris_idea_ui::menus::{Entry, MENUS, menu_actions};
 use ferris_idea_ui::window_layouts::MenuItem as LayoutItem;
@@ -191,16 +193,12 @@ pub struct UndoTitles {
 impl gpui::Global for UndoTitles {}
 
 /// The title of the menu item of action `id`: Undo and Redo name the step they would take, every
-/// other item keeps `label`.
-pub fn edit_title(id: &str, label: &str, titles: &UndoTitles) -> String {
-    let step = match id {
-        "$Undo" => titles.undo.as_deref(),
-        "$Redo" => titles.redo.as_deref(),
-        _ => None,
-    };
-    match step {
-        Some(step) => format!("{label} {step}"),
-        None => label.to_owned(),
+/// other item keeps its own. `english` is its name in the tables.
+pub fn edit_title(id: &str, english: &str, titles: &UndoTitles) -> String {
+    match (id, titles.undo.as_deref(), titles.redo.as_deref()) {
+        ("$Undo", Some(step), _) => t!("menu-undo-step", step = step),
+        ("$Redo", _, Some(step)) => t!("menu-redo-step", step = step),
+        _ => menu_texts::entry(id, english),
     }
 }
 
@@ -213,13 +211,24 @@ pub fn set_undo_titles(titles: UndoTitles, cx: &mut App) {
     set_menus(cx);
 }
 
+/// The name of an entry of the Layouts submenu, with the ✓ [`layout_entries`] gave it.
+fn layout_label(label: &str, id: &str, checked: bool) -> String {
+    match label.strip_prefix("✓ ").filter(|_| checked) {
+        Some(plain) => format!("✓ {}", menu_texts::entry(id, plain)),
+        None => menu_texts::entry(id, label),
+    }
+}
+
 fn layout_items(entries: &[LayoutItem]) -> Vec<MenuItem> {
     layout_entries(entries)
         .iter()
         .map(|e| match e {
-            LayoutItem::Action { label, id, .. } => {
-                MenuItem::action(label.clone(), IdeAction { id: id.clone() })
-            }
+            LayoutItem::Action {
+                label, id, checked, ..
+            } => MenuItem::action(
+                layout_label(label, id, *checked),
+                IdeAction { id: id.clone() },
+            ),
             LayoutItem::Separator => MenuItem::separator(),
             LayoutItem::Sub { label, items } => MenuItem::submenu(Menu {
                 name: label.clone().into(),
@@ -242,13 +251,13 @@ fn items(entries: &[Entry], layouts: &[LayoutItem], titles: &UndoTitles) -> Vec<
             // The saved layouts are not in the static menus.
             Entry::Sub(name, _) if *name == ferris_idea_ui::menus::LAYOUTS => {
                 MenuItem::submenu(Menu {
-                    name: (*name).into(),
+                    name: menu_texts::group(name).into(),
                     items: layout_items(layouts),
                     disabled: false,
                 })
             }
             Entry::Sub(name, sub) => MenuItem::submenu(Menu {
-                name: (*name).into(),
+                name: menu_texts::group(name).into(),
                 items: items(sub, layouts, titles),
                 disabled: false,
             }),
@@ -263,10 +272,10 @@ fn app_menu() -> Menu {
         disabled: false,
         items: vec![
             // D62 (hand test 205): name and version, as every macOS application shows them.
-            MenuItem::action("About Ferris IDEA", IdeAction { id: "About".into() }),
+            MenuItem::action(t!("menu-about"), IdeAction { id: "About".into() }),
             MenuItem::separator(),
             MenuItem::action(
-                "Settings…",
+                menu_texts::entry("ShowSettings", "Settings…"),
                 IdeAction {
                     id: "ShowSettings".into(),
                 },
@@ -274,7 +283,7 @@ fn app_menu() -> Menu {
             MenuItem::separator(),
             MenuItem::os_submenu("Services", SystemMenuType::Services),
             MenuItem::separator(),
-            MenuItem::action("Quit Ferris IDEA", QuitIde),
+            MenuItem::action(t!("menu-quit"), QuitIde),
         ],
     }
 }
@@ -402,7 +411,7 @@ fn window_layout_items(entries: &[LayoutItem]) -> Vec<MenuEntry> {
                 id,
                 checked,
                 enabled,
-            } => window_item(label, id, *enabled, *checked),
+            } => window_item(&menu_texts::entry(id, label), id, *enabled, *checked),
             LayoutItem::Separator => MenuEntry::Separator,
             LayoutItem::Sub { label, items } => {
                 MenuEntry::Sub(label.clone(), window_layout_items(items))
@@ -420,10 +429,10 @@ fn window_items(entries: &[Entry], layouts: &[LayoutItem], titles: &UndoTitles) 
             }
             Entry::Separator => MenuEntry::Separator,
             Entry::Sub(name, _) if *name == ferris_idea_ui::menus::LAYOUTS => {
-                MenuEntry::Sub((*name).to_owned(), window_layout_items(layouts))
+                MenuEntry::Sub(menu_texts::group(name), window_layout_items(layouts))
             }
             Entry::Sub(name, sub) => {
-                MenuEntry::Sub((*name).to_owned(), window_items(sub, layouts, titles))
+                MenuEntry::Sub(menu_texts::group(name), window_items(sub, layouts, titles))
             }
         })
         .collect()
@@ -431,7 +440,8 @@ fn window_items(entries: &[Entry], layouts: &[LayoutItem], titles: &UndoTitles) 
 
 /// The menus as the window draws them where the system has no menu bar (`SPEC-0124` v23 behaviour
 /// 24): the same entries. What macOS keeps in the application menu and File does not hold yet
-/// stands at the end of File (Exit) and of Help (About).
+/// stands at the end of File (Exit) and of Help (About). The menus come with their English names, which
+/// the element ids keep; [`menu_texts::group`] gives the shown ones.
 pub fn window_menus(cx: &App) -> Vec<(&'static str, Vec<MenuEntry>)> {
     let titles = cx.try_global::<UndoTitles>().cloned().unwrap_or_default();
     let layouts = layouts(cx);
@@ -440,26 +450,35 @@ pub fn window_menus(cx: &App) -> Vec<(&'static str, Vec<MenuEntry>)> {
         .map(|(name, entries)| {
             let mut items = window_items(entries, &layouts, &titles);
             let more = match *name {
-                "File" => Some(("Exit", EXIT)),
-                "Help" => Some(("About Ferris IDEA", "About")),
+                "File" => Some((t!("menu-exit"), EXIT)),
+                "Help" => Some((t!("menu-about"), "About")),
                 _ => None,
             };
             if let Some((label, id)) = more {
                 items.push(MenuEntry::Separator);
-                items.push(window_item(label, id, true, false));
+                items.push(window_item(&label, id, true, false));
             }
             (*name, items)
         })
         .collect()
 }
 
+/// Shows the menus in the window's language after it changed; nothing where no menu bar was installed.
+pub fn follow_language(cx: &mut App) {
+    if cx.has_global::<FollowsLayout>() {
+        set_menus(cx);
+    }
+}
+
 /// Builds the menus from the static entries, the saved layouts and the titles of Undo and Redo.
 fn set_menus(cx: &mut App) {
     let titles = cx.try_global::<UndoTitles>().cloned().unwrap_or_default();
     let layouts = layouts(cx);
+    // macOS lists the open windows in this menu, whatever it is called.
+    gpui::set_window_menu_name(menu_texts::group("Window"));
     let mut menus = vec![app_menu()];
     menus.extend(MENUS.iter().map(|(name, entries)| Menu {
-        name: (*name).into(),
+        name: menu_texts::group(name).into(),
         items: items(entries, &layouts, &titles),
         disabled: false,
     }));

@@ -28,16 +28,16 @@
       "sources": [
         {
           "type": "archive",
-          "url": "https://github.com/DamienDrash/ferris-idea/releases/download/v1.18.0/ferris-idea-1.18.0-linux-x86_64-unsigned.tar.gz",
-          "sha256": "01164d994c01cab2471b0d84dcb731d7d71395830ec1db79dfafc292eac85392",
+          "url": "https://github.com/DamienDrash/ferris-idea/releases/download/v1.19.0/ferris-idea-1.19.0-linux-x86_64-unsigned.tar.gz",
+          "sha256": "7a09ed90d82805750eeeec0d62acd27def8f64b18d272400451c181fd4f1138c",
           "only-arches": [
             "x86_64"
           ]
         },
         {
           "type": "archive",
-          "url": "https://github.com/DamienDrash/ferris-idea/releases/download/v1.18.0/ferris-idea-1.18.0-linux-aarch64-unsigned.tar.gz",
-          "sha256": "7072a698a96c0661b3656e47d190f09bd66a9172b8779b19e1db5356a740fac3",
+          "url": "https://github.com/DamienDrash/ferris-idea/releases/download/v1.19.0/ferris-idea-1.19.0-linux-aarch64-unsigned.tar.gz",
+          "sha256": "71c0c10668e5eb9cbdbf1aed913803cb19ae1d28da96000ed64b23308b2db4b8",
           "only-arches": [
             "aarch64"
           ]

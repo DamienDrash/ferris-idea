@@ -1,4 +1,4 @@
-<!-- translation-of: README.md blob: e6888176e07566531513d4c47bc49b1d90958872 review: needed -->
+<!-- translation-of: README.md blob: 2dd16a1803b0a5f2388d1f64acaab18d00826c1e review: needed -->
 <!-- Questo file è una traduzione italiana di README.md. In caso di divergenza fa fede la versione inglese. -->
 <p align="center">
   <picture>
@@ -227,7 +227,7 @@ qualcosa lascia una riga in un registro locale.
 > agente legge, righe di un database comprese, arriva al fornitore del suo modello.
 > [Tutti i limiti noti](https://damiendrash.github.io/ferris-idea/explanation/security-and-privacy/#known-limits) (in inglese)
 
-Ferris IDEA offre 508 strumenti MCP. Contati con la v1.19.0 il 2026-12-29. Un numero non dice nulla sulla
+Ferris IDEA offre 508 strumenti MCP. Contati con la v1.19.1 il 2026-12-29. Un numero non dice nulla sulla
 profondità: [tutti gli strumenti con i loro diritti](https://damiendrash.github.io/ferris-idea/reference/mcp-tools/) (in inglese).
 
 ## Usarlo, o non ancora

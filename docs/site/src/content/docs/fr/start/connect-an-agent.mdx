@@ -1,5 +1,5 @@
 ---
-# translation-of: docs/site/src/content/docs/start/connect-an-agent.mdx blob: 645b991130594099a9e674fa7d70c519bf075498 review: needed
+# translation-of: docs/site/src/content/docs/start/connect-an-agent.mdx blob: 8e072ae4fea15f64fb9b36bda9b9c6984114ec99 review: needed
 title: Connecter un agent IA
 seoTitle: "Connecter Claude Code ou Cursor via MCP"
 description: Connectez Claude Code, Cursor ou un autre client MCP à un projet, voyez sa première modification refusée, accordez le droit et retrouvez l'appel au journal.
@@ -35,7 +35,7 @@ Les deux premières n'ont besoin d'aucune fenêtre ouverte : le client lance lui
      macos='claude mcp add ferris-idea -- /Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea mcp "$PWD"'
      linux='claude mcp add ferris-idea -- /usr/bin/ferris-idea mcp "$PWD"'
      container={'claude mcp add ferris-idea -- docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea'}
-     windows={'claude mcp add ferris-idea -- C:\\Tools\\ferris-idea-1.19.0-windows-x86_64\\ferris-idea.exe mcp "$PWD"'}
+     windows={'claude mcp add ferris-idea -- C:\\Tools\\ferris-idea-1.19.1-windows-x86_64\\ferris-idea.exe mcp "$PWD"'}
      note="Windows : dans PowerShell, avec le dossier dans lequel vous avez décompressé le ZIP ; cette forme n'a pas été testée. La forme macOS a été testée avec la v1.16.0 et Claude Code 2.1.341 le 2026-12-27."
    />
 
@@ -90,8 +90,8 @@ Dans `.vscode/mcp.json` :
 </TabItem>
 <TabItem label="Claude Desktop">
 
-Téléchargez `ferris-idea-mcp-1.19.0.mcpb` depuis la
-[page de publication](https://github.com/DamienDrash/ferris-idea/releases/tag/v1.19.0) et ouvrez-le.
+Téléchargez `ferris-idea-mcp-1.19.1.mcpb` depuis la
+[page de publication](https://github.com/DamienDrash/ferris-idea/releases/tag/v1.19.1) et ouvrez-le.
 Claude Desktop demande le **Project folder** (dossier du projet). Le paquet lance le Ferris IDEA que vous
 avez installé ; s'il n'est pas à l'emplacement habituel, renseignez **Ferris IDEA program** dans les
 réglages de l'extension.

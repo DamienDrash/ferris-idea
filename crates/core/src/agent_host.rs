@@ -44,6 +44,8 @@ pub mod claude_adapter;
 pub mod ending;
 pub mod headless;
 mod history;
+#[cfg(all(test, unix))]
+mod late_start_tests;
 pub mod link;
 pub mod mailbox;
 pub mod nested;
@@ -53,6 +55,7 @@ mod outside_tests;
 pub mod reported;
 pub mod session_env;
 pub mod sessions;
+pub mod starting;
 #[cfg(test)]
 mod stop_tests;
 pub mod terminal;
@@ -2973,6 +2976,9 @@ pub struct AgentHost {
     /// A stand-in for the app's Claude Code finder; only in this crate's unit tests.
     #[cfg(test)]
     claude_finder: Mutex<Option<claude_adapter::Finder>>,
+    /// Told how far a start is; only in this crate's unit tests.
+    #[cfg(all(test, unix))]
+    at_stage: Mutex<Option<late_start_tests::AtStage>>,
 }
 
 /// An agent's process: inside the sandbox, or in this crate's unit tests on a machine without
@@ -3165,6 +3171,8 @@ impl AgentHost {
             unconfined: std::sync::atomic::AtomicBool::new(false),
             #[cfg(test)]
             claude_finder: Mutex::new(None),
+            #[cfg(all(test, unix))]
+            at_stage: Mutex::new(None),
         }
     }
 
@@ -3200,6 +3208,15 @@ impl AgentHost {
     #[cfg(not(test))]
     fn unconfined_in_tests(&self) -> bool {
         false
+    }
+
+    /// Test seam: tells the test how far a start is, and goes on when the test lets it.
+    #[cfg(all(test, unix))]
+    fn reached(&self, stage: late_start_tests::Stage) {
+        let told = lock(&self.at_stage).clone();
+        if let Some(told) = told {
+            told(stage);
+        }
     }
 
     fn find(&self, id: &str) -> Result<Arc<Hosted>, String> {
@@ -3633,7 +3650,7 @@ impl AgentHost {
         starter: Starter,
     ) -> Result<String, String> {
         self.switched_on()?;
-        ending::refuse_while_quitting()?;
+        let mut starting = starting::Starting::begin(&self.root)?;
         // SPEC-0349 v2.2 behaviour 3a: a server inside a hosted agent starts no agent.
         if let Some(why) = nested::start_refusal() {
             return Err(why);
@@ -3806,6 +3823,12 @@ impl AgentHost {
             cmd = cmd.env(k, v);
         }
         let cmd = cmd.env("TMPDIR", &tmp);
+        #[cfg(all(test, unix))]
+        self.reached(late_start_tests::Stage::NoProcess);
+        starting
+            .process()
+            .and_then(|()| self.switched_on())
+            .map_err(&refused)?;
         let launched = if unconfined {
             unconfined_for_tests(&plan, &tmp).map_err(SandboxError::Io)
         } else {
@@ -3854,6 +3877,8 @@ impl AgentHost {
                 plan.vault_env.names().join(", ")
             ));
         }
+        #[cfg(all(test, unix))]
+        self.reached(late_start_tests::Stage::Unlisted);
         // Its servers know from the list that they run inside a hosted agent (behaviour 3a).
         nested::register(launched.pid());
         let entering = Entering {
@@ -3873,11 +3898,18 @@ impl AgentHost {
             carried,
             words,
         };
-        Ok(self.enter(entering, begin, starter))
+        self.enter(entering, begin, starter, &starting)
     }
 
-    /// Lists an agent that was started, says how, and begins to speak with it.
-    fn enter(&self, e: Entering, begin: Begin, starter: Starter) -> String {
+    /// Lists an agent that was started, says how, and begins to speak with it; ends it instead when
+    /// its window or the program went meanwhile, or the agents were switched off.
+    fn enter(
+        &self,
+        e: Entering,
+        begin: Begin,
+        starter: Starter,
+        starting: &starting::Starting,
+    ) -> Result<String, String> {
         let mut launched = e.launched;
         let (stdin, stdout, stderr) = launched.pipes();
         let carried = e.carried;
@@ -3989,6 +4021,11 @@ impl AgentHost {
                 drop_ids.iter().for_each(|id| self.conductors.forget(id));
             }
         }
+        // Who ended the agents before it was listed did not see it (SPEC-0393 AK-2, AK-4).
+        if let Err(why) = starting.go_on().and_then(|()| self.switched_on()) {
+            h.end_because(&why, ending::Grace::NONE);
+            return Err(why);
+        }
         match begin {
             // v9 behaviour 55: the prompt on its standard input, which is then closed.
             Begin::Prompt(text) => {
@@ -4003,11 +4040,7 @@ impl AgentHost {
             Begin::Terminal => {}
             Begin::Acp => h.send(vec![init]),
         }
-        // Started while the quit was collecting the agents: it ends like the others.
-        if ending::refuse_while_quitting().is_err() {
-            h.kill();
-        }
-        id
+        Ok(id)
     }
 
     /// Where agent `def` works (v6 behaviour 47): the workspace, the agent worktree a resume

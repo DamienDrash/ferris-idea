@@ -1,4 +1,4 @@
-<!-- translation-of: README.md blob: e6888176e07566531513d4c47bc49b1d90958872 review: needed -->
+<!-- translation-of: README.md blob: 2dd16a1803b0a5f2388d1f64acaab18d00826c1e review: needed -->
 <!-- Этот файл — перевод README.md на русский язык. Если тексты расходятся, действует английская версия. В первой строке записана версия английского файла (git blob), с которой сделан перевод. -->
 <p align="center">
   <picture>
@@ -223,7 +223,7 @@ delete files of the workspace); nobody was asked. Only the user can grant it: �
 > агент читает, включая строки базы данных, уходит поставщику его модели.
 > [Все известные ограничения](https://damiendrash.github.io/ferris-idea/explanation/security-and-privacy/#known-limits)
 
-Ferris IDEA предлагает 508 MCP-инструментов. Подсчитано на v1.19.0 2026-12-29. Количество ничего не
+Ferris IDEA предлагает 508 MCP-инструментов. Подсчитано на v1.19.1 2026-12-29. Количество ничего не
 говорит о глубине:
 [все инструменты и их права](https://damiendrash.github.io/ferris-idea/reference/mcp-tools/).
 

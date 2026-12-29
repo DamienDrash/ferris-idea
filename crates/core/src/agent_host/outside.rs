@@ -112,6 +112,7 @@ impl AgentHost {
     ) -> Result<String, String> {
         let not = |why: String| format!("agent `{}` is not started: {why}", agent.id);
         self.switched_on()?;
+        let mut starting = super::starting::Starting::begin(&self.root)?;
         self.has_place(max_agents)?;
         let def = AgentDef::offered(agent);
         let limits = adapter::Effective::of(&def);
@@ -135,7 +136,9 @@ impl AgentHost {
         };
         let opened = prepare_own_git(&self.root, &name)
             .map_err(|e| format!("its own Git folder: {e}"))
-            .and_then(|_| outside.open(&def.id, &name));
+            .and_then(|_| starting.process())
+            .and_then(|()| self.switched_on())
+            .and_then(|()| outside.open(&def.id, &name));
         let opened = opened.map_err(|why| {
             let _ = discard_fresh(&self.root, made);
             not(why)
@@ -170,7 +173,7 @@ impl AgentHost {
             carried: None,
             words,
         };
-        let id = self.enter(entering, Begin::Acp, Starter::Caller(origin));
+        let id = self.enter(entering, Begin::Acp, Starter::Caller(origin), &starting)?;
         self.conducted_by(&id, &caller);
         Ok(id)
     }

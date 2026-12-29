@@ -23,7 +23,10 @@ fn in_a_home_of_its_own(child: &str, prepare: impl FnOnce(&Path)) {
     let home = home.canonicalize().unwrap();
     std::fs::write(home.join("greeter/greet.txt"), "hello\n").unwrap();
     prepare(&home);
+    let path = std::env::var("PATH").unwrap_or_default();
     let out = std::process::Command::new(std::env::current_exe().unwrap())
+        // Programs a test puts there stand for the installed ones.
+        .env("PATH", format!("{}/bin:{path}", home.display()))
         .args([
             "--exact",
             &format!("first_window_tests::{child}"),
@@ -244,5 +247,368 @@ fn failing_child(cx: &mut TestAppContext) {
         .unwrap()
         .unwrap_or_default();
     assert!(note.contains(root.to_str().unwrap()), "{note}");
+    println!("child done");
+}
+
+/// What was used in a project window before it closes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Used {
+    /// Nothing that lists sessions.
+    Nothing,
+    /// The AI Chat tool window.
+    Chat,
+    /// The agent inbox.
+    Inbox,
+    /// The list of hosted agents, asked for over MCP.
+    List,
+}
+
+/// `SPEC-0393` AK-2: closing a project window with an agent at work asks, and after *Stop and Close*
+/// neither the agent nor what it started is left, whatever was used in the window before.
+#[test]
+fn a_closed_window_leaves_no_agent() {
+    in_a_home_of_its_own("closed_agent_child", ai_features_on);
+}
+
+#[gpui::test]
+fn closed_agent_child(cx: &mut TestAppContext) {
+    closed_agent(Used::Nothing, cx);
+}
+
+/// The same after the AI Chat window was used, whose sessions stay for the life of the process.
+#[test]
+fn a_closed_window_leaves_no_agent_after_the_ai_chat() {
+    in_a_home_of_its_own("closed_agent_chat_child", ai_features_on);
+}
+
+#[gpui::test]
+fn closed_agent_chat_child(cx: &mut TestAppContext) {
+    closed_agent(Used::Chat, cx);
+}
+
+/// The same after the inbox was open.
+#[test]
+fn a_closed_window_leaves_no_agent_after_the_inbox() {
+    in_a_home_of_its_own("closed_agent_inbox_child", ai_features_on);
+}
+
+#[gpui::test]
+fn closed_agent_inbox_child(cx: &mut TestAppContext) {
+    closed_agent(Used::Inbox, cx);
+}
+
+/// The same after an MCP client listed the hosted agents.
+#[test]
+fn a_closed_window_leaves_no_agent_after_a_list_over_mcp() {
+    in_a_home_of_its_own("closed_agent_list_child", ai_features_on);
+}
+
+#[gpui::test]
+fn closed_agent_list_child(cx: &mut TestAppContext) {
+    closed_agent(Used::List, cx);
+}
+
+fn ai_features_on(home: &Path) {
+    std::fs::write(home.join("config/settings.toml"), "[ai]\nenabled = true\n").unwrap();
+}
+
+fn closed_agent(used: Used, cx: &mut TestAppContext) {
+    use ferris_idea_core::agent_host::{self, AgentDef, AgentState};
+    let Some(home) = std::env::var_os(CHILD).map(PathBuf::from) else {
+        return;
+    };
+    let root = home.join("greeter");
+    start(&root, None, cx);
+    let bench = cx.update(|cx| project_windows::workbenches(cx))[0].clone();
+    let window = cx
+        .update(|cx| project_windows::project_window(&root, cx))
+        .expect("the project window");
+    let vcx = VisualTestContext::from_window(window, cx).into_mut();
+    vcx.run_until_parked();
+    vcx.simulate_prompt_answer("Trust Project");
+    wait_for(vcx, "the project is trusted", |cx| {
+        !bench.read_with(cx, |b, _| b.safe_mode())
+    });
+    match used {
+        Used::Chat => bench.update_in(vcx, |b, window, cx| b.show_ai_chat(false, window, cx)),
+        Used::Inbox => bench.update_in(vcx, |b, window, cx| b.open_inbox(window, cx)),
+        Used::Nothing | Used::List => {}
+    }
+    vcx.run_until_parked();
+
+    // The number in the command lines of the agent and its programs, and of nothing else.
+    let mark = format!("6{:08}", std::process::id());
+    let running = || {
+        let out = std::process::Command::new("/bin/ps")
+            .args(["-A", "-ww", "-o", "stat=,args="])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter(|l| l.contains(&mark) && !l.trim_start().starts_with('Z'))
+            .count()
+    };
+    let ticks = || std::fs::metadata(root.join("ticks.txt")).map_or(0, |m| m.len());
+    let id = {
+        let def = AgentDef {
+            id: "fake".into(),
+            name: None,
+            command: "/bin/sh".into(),
+            args: vec![
+                "-c".into(),
+                format!(
+                    "/bin/sleep {mark} & (while :; do echo x >> ticks.txt; /bin/sleep 0.2; done) & /bin/sh \"$0\""
+                ),
+                concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../core/tests/fixtures/fake-acp-agent.sh"
+                )
+                .into(),
+            ],
+            env: vec![],
+            sandbox: Default::default(),
+            env_from_vault: Default::default(),
+            worktree: false,
+            adapter: Default::default(),
+        };
+        let host = agent_host::shared(&root);
+        let plan = agent_host::plan(&def, &root, |n| std::env::var_os(n)).unwrap();
+        let id = host.start(&def, plan, 4).unwrap();
+        wait_for(vcx, "the agent is ready", |_| {
+            host.snapshot(&id).unwrap().state == AgentState::WaitingForInput
+        });
+        host.prompt(&id, "needs-approval").unwrap();
+        wait_for(vcx, "the agent asks", |_| {
+            !host.snapshot(&id).unwrap().pending_approvals.is_empty()
+        });
+        id
+    };
+    if used == Used::List {
+        let ws = ferris_idea_core::Workspace::open(&root).unwrap();
+        tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(ferris_idea_mcp::call::call_once(
+                ferris_idea_mcp::IdeServer::new(ws),
+                "agent_host_list",
+                serde_json::json!({}),
+            ))
+            .unwrap();
+    }
+    wait_for(vcx, "the agent works in the project", |_| ticks() > 0);
+    let before = running();
+    assert!(before >= 2, "the agent and its program run: {before}");
+
+    bench.update_in(vcx, |b, window, cx| {
+        b.menu_action("CloseProject", window, cx)
+    });
+    vcx.run_until_parked();
+    let asked = bench.read_with(vcx, |b, _| b.drawn_question().map(|q| format!("{q:?}")));
+    let asked = asked.expect("closing asks about the agent");
+    assert!(asked.contains("ended when the window closes"), "{asked}");
+    bench.update_in(vcx, |b, window, cx| b.answer_drawn_question(0, window, cx));
+    drop(bench);
+    let cx = &mut vcx.cx;
+    cx.run_until_parked();
+    assert!(
+        cx.update(|cx| project_windows::project_window(&root, cx))
+            .is_none()
+    );
+
+    let end = Instant::now() + Duration::from_secs(8);
+    while running() > 0 && Instant::now() < end {
+        cx.executor().advance_clock(Duration::from_millis(250));
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let left = running();
+    let written = ticks();
+    std::thread::sleep(Duration::from_secs(1));
+    let writes = ticks() - written;
+    let quit = cx.update(|cx| WorkbenchView::pending_work(cx));
+    println!(
+        "{used:?}: {before} processes before, {left} after; wrote {writes} bytes in the last second; asked {asked}; quitting names {quit:?}"
+    );
+    if left > 0 {
+        let s = agent_host::shared(&root).snapshot(&id).unwrap();
+        println!(
+            "{used:?}: state {:?}, {} request(s) wait",
+            s.state,
+            s.pending_approvals.len()
+        );
+    }
+    ferris_idea_core::end_started_programs(agent_host::ending::Grace::NONE);
+    assert_eq!((left, writes), (0, 0), "{used:?}: the agent goes on");
+    println!("child done");
+}
+
+/// How far the start of an agent is when its window closes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum StartIs {
+    /// Making its worktree; no process exists.
+    Preparing,
+    /// The agent runs and has not answered yet.
+    Unanswered,
+}
+
+/// `SPEC-0393` AK-2 for an agent whose start is still under way when its window closes: nothing of
+/// it is left, and the project opened again takes a new agent.
+#[test]
+fn a_window_closed_while_an_agent_is_prepared_leaves_no_agent() {
+    in_a_home_of_its_own("late_prepared_child", slow_worktrees);
+}
+
+#[gpui::test]
+fn late_prepared_child(cx: &mut TestAppContext) {
+    late_agent(StartIs::Preparing, cx);
+}
+
+#[test]
+fn a_window_closed_before_the_agent_answers_leaves_no_agent() {
+    in_a_home_of_its_own("late_unanswered_child", slow_worktrees);
+}
+
+#[gpui::test]
+fn late_unanswered_child(cx: &mut TestAppContext) {
+    late_agent(StartIs::Unanswered, cx);
+}
+
+/// The project is a repository, and making a worktree waits, at most 60 s, for the file `go`.
+fn slow_worktrees(home: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    ai_features_on(home);
+    for args in [
+        &["init", "-q"][..],
+        &["add", "greet.txt"],
+        &["commit", "-q", "-m", "first"],
+    ] {
+        let done = std::process::Command::new("/usr/bin/git")
+            .args(["-c", "user.name=T", "-c", "user.email=t@example.invalid"])
+            .args(args)
+            .current_dir(home.join("greeter"))
+            .env("HOME", home)
+            .status()
+            .unwrap();
+        assert!(done.success());
+    }
+    let git = home.join("bin/git");
+    std::fs::create_dir_all(home.join("bin")).unwrap();
+    let at = home.display();
+    std::fs::write(
+        &git,
+        format!(
+            "#!/bin/sh\ncase \"$*\" in *'worktree add'*)\n  : > '{at}/preparing'; n=0\n  while [ ! -e '{at}/go' ] && [ $n -lt 600 ]; do /bin/sleep 0.1; n=$((n+1)); done;;\nesac\nexec /usr/bin/git \"$@\"\n"
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+fn late_agent(stage: StartIs, cx: &mut TestAppContext) {
+    use ferris_idea_core::agent_host::{self, AgentDef};
+    let Some(home) = std::env::var_os(CHILD).map(PathBuf::from) else {
+        return;
+    };
+    let root = home.join("greeter");
+    start(&root, None, cx);
+    let bench = cx.update(|cx| project_windows::workbenches(cx))[0].clone();
+    let window = cx
+        .update(|cx| project_windows::project_window(&root, cx))
+        .expect("the project window");
+    let vcx = VisualTestContext::from_window(window, cx).into_mut();
+    vcx.run_until_parked();
+    vcx.simulate_prompt_answer("Trust Project");
+    wait_for(vcx, "the project is trusted", |cx| {
+        !bench.read_with(cx, |b, _| b.safe_mode())
+    });
+    // The sessions of the AI Chat window refer to the host for the life of the process.
+    bench.update_in(vcx, |b, window, cx| b.show_ai_chat(false, window, cx));
+    vcx.run_until_parked();
+
+    let mark = format!("6{:08}", std::process::id());
+    let running = || {
+        let out = std::process::Command::new("/bin/ps")
+            .args(["-A", "-ww", "-o", "stat=,args="])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter(|l| l.contains(&mark) && !l.trim_start().starts_with('Z'))
+            .count()
+    };
+    let go = home.join("go");
+    if stage == StartIs::Unanswered {
+        std::fs::write(&go, "").unwrap();
+    }
+    // On a thread of its own, as the window's tool server starts one; it never answers.
+    let begin = || {
+        let (root, mark) = (root.clone(), mark.clone());
+        std::thread::spawn(move || {
+            let def = AgentDef {
+                id: "fake".into(),
+                name: None,
+                command: "/bin/sh".into(),
+                args: vec![
+                    "-c".into(),
+                    format!("/bin/sleep {mark} & while read -r line; do :; done"),
+                ],
+                env: vec![],
+                sandbox: Default::default(),
+                env_from_vault: Default::default(),
+                worktree: true,
+                adapter: Default::default(),
+            };
+            let plan = agent_host::plan(&def, &root, |n| std::env::var_os(n)).unwrap();
+            agent_host::shared(&root).start(&def, plan, 4)
+        })
+    };
+    let under_way = begin();
+    match stage {
+        StartIs::Preparing => {
+            wait_for(vcx, "the worktree is being made", |_| {
+                home.join("preparing").exists()
+            });
+            assert_eq!(running(), 0);
+        }
+        StartIs::Unanswered => wait_for(vcx, "the agent runs", |_| running() >= 2),
+    }
+
+    bench.update_in(vcx, |b, window, cx| {
+        b.menu_action("CloseProject", window, cx)
+    });
+    vcx.run_until_parked();
+    if bench.read_with(vcx, |b, _| b.drawn_question().is_some()) {
+        bench.update_in(vcx, |b, window, cx| b.answer_drawn_question(0, window, cx));
+    }
+    drop(bench);
+    let cx = &mut vcx.cx;
+    cx.run_until_parked();
+    // Closed while the start is still held: the window does not wait for it.
+    assert!(
+        cx.update(|cx| project_windows::project_window(&root, cx))
+            .is_none()
+    );
+    std::fs::write(&go, "").unwrap();
+    let started = under_way.join().unwrap();
+    let end = Instant::now() + Duration::from_secs(8);
+    while running() > 0 && Instant::now() < end {
+        cx.executor().advance_clock(Duration::from_millis(250));
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let left = running();
+    println!("{stage:?}: {left} processes left; the start answered {started:?}");
+    if left > 0 {
+        ferris_idea_core::end_started_programs(agent_host::ending::Grace::NONE);
+    }
+    assert_eq!(left, 0, "{stage:?}: the agent goes on");
+    assert_eq!(started.is_err(), stage == StartIs::Preparing);
+
+    let new = cx.update(|cx| project_windows::open_project(&root, cx));
+    assert_eq!(new, Ok(true));
+    cx.run_until_parked();
+    begin().join().unwrap().expect("a new agent starts");
+    assert!(running() > 0);
+    ferris_idea_core::end_started_programs(agent_host::ending::Grace::NONE);
+    assert_eq!(running(), 0);
     println!("child done");
 }

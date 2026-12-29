@@ -1,5 +1,5 @@
 ---
-# translation-of: docs/site/src/content/docs/start/install.mdx blob: f2a650abded15388cb8cf3c3f37e6022a94dd2c6 review: needed
+# translation-of: docs/site/src/content/docs/start/install.mdx blob: f0cb2e9cc2e9a24283af753bef9636ec944f0f24 review: needed
 title: Ferris IDEA installieren
 seoTitle: "Ferris IDEA auf macOS, Linux oder Windows installieren"
 description: Installiere die signierte macOS-App, die Linux-Pakete, die Windows-Vorschau oder den Headless-MCP-Server als Container und prüfe deinen Download.
@@ -11,22 +11,22 @@ import Status from '../../../../components/Status.astro';
 
 Ferris IDEA braucht kein Konto, keinen Lizenzschlüssel und keine Anmeldung. Wähle unten deine
 Plattform; die Wahl gilt für jeden Befehl auf dieser Website. Die Dateinamen sind die der Version
-1.19.0 (2026-12-29); alle liegen auf ihrer
-[Release-Seite](https://github.com/DamienDrash/ferris-idea/releases/tag/v1.19.0). Die Statusangaben
+1.19.1 (2026-12-29); alle liegen auf ihrer
+[Release-Seite](https://github.com/DamienDrash/ferris-idea/releases/tag/v1.19.1). Die Statusangaben
 bleiben englisch: Works heißt Funktioniert, Experimental heißt Experimentell, In progress heißt In
 Arbeit.
 
 | Plattform | Datei des Releases | Signiert | Der Download |
 |---|---|---|---|
-| macOS auf Apple Silicon | `FerrisIDEA-1.19.0-macos-arm64.dmg` | Developer ID, von Apple notarisiert | <Status is="works" /> |
-| macOS auf Intel | `FerrisIDEA-1.19.0-macos-x86_64.dmg` | Developer ID, von Apple notarisiert | <Status is="experimental" /> |
-| Debian 13, Ubuntu 24.04 oder neuer | `ferris-idea_1.19.0_amd64-unsigned.deb`, `…_arm64-unsigned.deb` | nein | <Status is="works" /> |
-| Anderes Linux mit glibc 2.39 oder neuer | `ferris-idea-1.19.0-x86_64-unsigned.AppImage`, `…-aarch64-unsigned.AppImage` | nein | <Status is="works" /> |
-| Dasselbe, entpackt | `ferris-idea-1.19.0-linux-x86_64-unsigned.tar.gz`, `…-aarch64-unsigned.tar.gz` | nein | <Status is="works" /> |
-| Windows 11 auf x64 | `ferris-idea-1.19.0-windows-x86_64-unsigned.zip` | nein | <Status is="experimental" /> |
-| Container, ohne Fenster | `ghcr.io/damiendrash/ferris-idea:1.19.0` | nein | <Status is="works" /> |
-| Android 9 oder neuer, arm64 | `ferris-idea-1.19.0-android-arm64.apk` | mit dem eigenen Schlüssel des Projekts | <Status is="experimental" /> |
-| iPhone und iPad, iOS 17 oder neuer | [TestFlight](https://testflight.apple.com/join/9FNfcATK), `ferris-idea-1.19.0-ios-unsigned.ipa` | TestFlight: ja; die Datei: nein, du signierst selbst | <Status is="experimental" /> |
+| macOS auf Apple Silicon | `FerrisIDEA-1.19.1-macos-arm64.dmg` | Developer ID, von Apple notarisiert | <Status is="works" /> |
+| macOS auf Intel | `FerrisIDEA-1.19.1-macos-x86_64.dmg` | Developer ID, von Apple notarisiert | <Status is="experimental" /> |
+| Debian 13, Ubuntu 24.04 oder neuer | `ferris-idea_1.19.1_amd64-unsigned.deb`, `…_arm64-unsigned.deb` | nein | <Status is="works" /> |
+| Anderes Linux mit glibc 2.39 oder neuer | `ferris-idea-1.19.1-x86_64-unsigned.AppImage`, `…-aarch64-unsigned.AppImage` | nein | <Status is="works" /> |
+| Dasselbe, entpackt | `ferris-idea-1.19.1-linux-x86_64-unsigned.tar.gz`, `…-aarch64-unsigned.tar.gz` | nein | <Status is="works" /> |
+| Windows 11 auf x64 | `ferris-idea-1.19.1-windows-x86_64-unsigned.zip` | nein | <Status is="experimental" /> |
+| Container, ohne Fenster | `ghcr.io/damiendrash/ferris-idea:1.19.1` | nein | <Status is="works" /> |
+| Android 9 oder neuer, arm64 | `ferris-idea-1.19.1-android-arm64.apk` | mit dem eigenen Schlüssel des Projekts | <Status is="experimental" /> |
+| iPhone und iPad, iOS 17 oder neuer | [TestFlight](https://testflight.apple.com/join/9FNfcATK), `ferris-idea-1.19.1-ios-unsigned.ipa` | TestFlight: ja; die Datei: nein, du signierst selbst | <Status is="experimental" /> |
 
 Die letzte Spalte bezieht sich auf den Download, nicht auf das Fenster: Das Fenster ist nur auf macOS
 geprüft, und die Apps für das Smartphone sind Experimentell
@@ -38,8 +38,8 @@ geprüft; auf eigener Hardware ist er nicht geprüft. Für Windows auf Arm gibt 
 
 <Command
   macos="brew install --cask damiendrash/tap/ferris-idea"
-  linux={'# Debian and Ubuntu; on an Arm machine replace amd64 by arm64\ncurl -LO https://github.com/DamienDrash/ferris-idea/releases/download/v1.19.0/ferris-idea_1.19.0_amd64-unsigned.deb\nsudo apt install ./ferris-idea_1.19.0_amd64-unsigned.deb'}
-  container={'docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea:1.19.0'}
+  linux={'# Debian and Ubuntu; on an Arm machine replace amd64 by arm64\ncurl -LO https://github.com/DamienDrash/ferris-idea/releases/download/v1.19.1/ferris-idea_1.19.1_amd64-unsigned.deb\nsudo apt install ./ferris-idea_1.19.1_amd64-unsigned.deb'}
+  container={'docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea:1.19.1'}
 />
 
 ### macOS ohne Homebrew
@@ -53,9 +53,9 @@ Lade das `.dmg`, öffne es und zieh **FerrisIDEA** nach **Programme**. Homebrew 
 Eine Datei, nichts zu installieren:
 
 ```sh
-curl -LO https://github.com/DamienDrash/ferris-idea/releases/download/v1.19.0/ferris-idea-1.19.0-x86_64-unsigned.AppImage
-chmod +x ferris-idea-1.19.0-x86_64-unsigned.AppImage
-./ferris-idea-1.19.0-x86_64-unsigned.AppImage
+curl -LO https://github.com/DamienDrash/ferris-idea/releases/download/v1.19.1/ferris-idea-1.19.1-x86_64-unsigned.AppImage
+chmod +x ferris-idea-1.19.1-x86_64-unsigned.AppImage
+./ferris-idea-1.19.1-x86_64-unsigned.AppImage
 ```
 
 ### Portables Archiv
@@ -64,8 +64,8 @@ Das Archiv läuft dort, wo du es entpackst, oder installiert sich ohne Administr
 Benutzer:
 
 ```sh
-tar xzf ferris-idea-1.19.0-linux-x86_64-unsigned.tar.gz
-cd ferris-idea-1.19.0-linux-x86_64
+tar xzf ferris-idea-1.19.1-linux-x86_64-unsigned.tar.gz
+cd ferris-idea-1.19.1-linux-x86_64
 ./install.sh
 ```
 
@@ -100,13 +100,13 @@ Release-Workflow des Projekts die Linux- und Windows-Dateien gebaut hat; dafür 
 
 <Command
   macos={'codesign --verify --deep --strict --verbose=2 /Applications/FerrisIDEA.app\nspctl --assess --type execute --verbose /Applications/FerrisIDEA.app'}
-  linux={'curl -LO https://github.com/DamienDrash/ferris-idea/releases/download/v1.19.0/SHA256SUMS\nsha256sum -c --ignore-missing SHA256SUMS\ngh attestation verify ferris-idea_1.19.0_amd64-unsigned.deb --repo DamienDrash/ferris-idea'}
-  windows={'(Get-FileHash -Algorithm SHA256 .\\ferris-idea-1.19.0-windows-x86_64-unsigned.zip).Hash.ToLower()\nGet-Content .\\ferris-idea-1.19.0-windows-x86_64-unsigned.sha256'}
-  container="gh attestation verify oci://ghcr.io/damiendrash/ferris-idea:1.19.0 --repo DamienDrash/ferris-idea"
+  linux={'curl -LO https://github.com/DamienDrash/ferris-idea/releases/download/v1.19.1/SHA256SUMS\nsha256sum -c --ignore-missing SHA256SUMS\ngh attestation verify ferris-idea_1.19.1_amd64-unsigned.deb --repo DamienDrash/ferris-idea'}
+  windows={'(Get-FileHash -Algorithm SHA256 .\\ferris-idea-1.19.1-windows-x86_64-unsigned.zip).Hash.ToLower()\nGet-Content .\\ferris-idea-1.19.1-windows-x86_64-unsigned.sha256'}
+  container="gh attestation verify oci://ghcr.io/damiendrash/ferris-idea:1.19.1 --repo DamienDrash/ferris-idea"
 />
 
 Unter Windows müssen beide Zeilen denselben Wert zeigen. Das Zertifikat der APK kannst du mit dem in der
-[Sicherheitsrichtlinie](https://github.com/DamienDrash/ferris-idea/blob/v1.19.0/SECURITY.md#verifying-a-download)
+[Sicherheitsrichtlinie](https://github.com/DamienDrash/ferris-idea/blob/v1.19.1/SECURITY.md#verifying-a-download)
 des Projekts vergleichen (Englisch).
 
 ## Zum ersten Mal starten
@@ -121,10 +121,10 @@ des Projekts vergleichen (Englisch).
   macos="/Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea --version"
   linux="ferris-idea --version"
   windows=".\ferris-idea.exe --version"
-  container="docker run --rm ghcr.io/damiendrash/ferris-idea:1.19.0 --version"
+  container="docker run --rm ghcr.io/damiendrash/ferris-idea:1.19.1 --version"
 />
 
-Die Antwort ist `ferris-idea 1.19.0 (stable)`.
+Die Antwort ist `ferris-idea 1.19.1 (stable)`.
 
 Vervollständigung, Navigation und Debugging kommen aus Programmen, die du einmal je Sprache
 installierst, etwa einem Language Server.

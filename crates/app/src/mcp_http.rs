@@ -440,6 +440,8 @@ pub fn install(discovery_dir: Option<PathBuf>, cx: &mut App) {
     });
     cx.set_global(ferris_idea_workbench::project_windows::OnProjectOpened(
         std::rc::Rc::new(|root, cx| {
+            // After a close no agent starts there until now (SPEC-0393 AK-2).
+            ferris_idea_core::agent_host::starting::project_opened(root);
             let state = cx.global::<McpHttp>();
             if let Some(server) = &state.server {
                 add(server, &state.bridge, state.discovery_dir.as_deref(), root);
@@ -450,6 +452,9 @@ pub fn install(discovery_dir: Option<PathBuf>, cx: &mut App) {
     cx.set_global(ferris_idea_workbench::project_windows::OnProjectClosed(
         std::rc::Rc::new(|root, cx| {
             ferris_idea_mcp::device_window::release_agent_host(root);
+            // Its agents end as the question before closing says, whoever else refers to their
+            // host (SPEC-0393 AK-2).
+            ferris_idea_core::agent_host::ending::end_agents_of(root);
             if let Some(server) = &cx.global::<McpHttp>().server
                 && let Err(e) = server.remove_workspace(root)
             {

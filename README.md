@@ -210,7 +210,7 @@ line in a local log. [Grant rights to an agent](https://damiendrash.github.io/fe
 > database included, goes to the provider of its model.
 > [Every known limit](https://damiendrash.github.io/ferris-idea/explanation/security-and-privacy/#known-limits)
 
-Ferris IDEA offers 508 MCP tools. Counted with v1.19.0 on 2026-12-29. A count says nothing about depth:
+Ferris IDEA offers 508 MCP tools. Counted with v1.19.1 on 2026-12-29. A count says nothing about depth:
 [all tools with their rights](https://damiendrash.github.io/ferris-idea/reference/mcp-tools/).
 
 ## Use It, or Not Yet

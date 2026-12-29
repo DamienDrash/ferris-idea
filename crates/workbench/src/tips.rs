@@ -1,8 +1,11 @@
 //! Tooltips on the window's controls (`SPEC-0294`): `.tip(declared!(AREA, "name"))` gives an element
 //! the tooltip of its declared control, `.tip_text(name, tip)` one made for this moment. Both draw
 //! the shared view of `ferris_idea_ui::tooltip`, note the control for the inspection (MCP
-//! `ui_tooltips`, window self-test) and mark it for the self-test's pointer.
+//! `ui_tooltips`, window self-test) and mark it for the self-test's pointer. A person reads them in
+//! the window's language (`SPEC-0369`, `tooltips.ftl`); agents and the self-test read them in English.
 
+use ferris_idea_i18n as i18n;
+use ferris_idea_ui::keymap::local_keys;
 use ferris_idea_ui::tooltip::{self, Control, Tip, view::TooltipView};
 use gpui::{App, ParentElement, StatefulInteractiveElement};
 
@@ -16,6 +19,24 @@ pub fn macos() -> bool {
 /// The tooltip view saying `tip` in the current theme.
 pub fn view(tip: Tip, cx: &mut App) -> gpui::AnyView {
     TooltipView::build(tip, crate::palette::Palette::current().tooltip, cx)
+}
+
+// i18n-id: tip-*
+
+/// The title of `control` in the window's language, also its name for a screen reader.
+pub fn title(control: &Control) -> String {
+    i18n::message(&format!("tip-{}", control.name))
+}
+
+/// The tooltip of `control` in the window's language, with the shortcut in the keymap in use.
+pub fn of(control: &Control) -> Tip {
+    let mut tip = Tip::of(control, &crate::keymaps::current(), macos());
+    tip.title = title(control);
+    if control.detail.is_some() {
+        let detail = i18n::message(&format!("tip-{}.detail", control.name));
+        tip.details = vec![local_keys(&detail, macos())];
+    }
+    tip
 }
 
 /// Hides shown tooltips on every key press (behaviour 6).
@@ -57,7 +78,7 @@ impl<E: StatefulInteractiveElement + ParentElement> Tipped for E {
         tooltip::declare_control(control);
         self.capture_any_mouse_down(hide_on_press)
             .children(crate::hit_targets::mark(control.name))
-            .tooltip(move |_, cx| view(Tip::of(control, &crate::keymaps::current(), macos()), cx))
+            .tooltip(move |_, cx| view(of(control), cx))
     }
 
     fn tip_text(self, name: impl Into<String>, tip: Tip) -> Self {
@@ -80,7 +101,7 @@ impl<E: StatefulInteractiveElement + ParentElement> Tipped for E {
 
     fn tip_with(self, name: impl Into<String>, make: impl Fn() -> Tip + 'static) -> Self {
         let name = name.into();
-        tooltip::declare(&name, &make());
+        tooltip::declare(&name, &i18n::in_english(&make));
         self.capture_any_mouse_down(hide_on_press)
             .children(crate::hit_targets::mark(name))
             .tooltip(move |_, cx| view(make(), cx))
@@ -146,6 +167,36 @@ pub fn gutter_tips_text(tips: &[Tip]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SPEC-0369 behaviours 2 and 3: every declared title and detail is the English message of its
+    /// name, one text per name, and no message is left over.
+    #[test]
+    fn every_declared_tooltip_is_an_english_message() {
+        let english = i18n::Catalog::new("en");
+        let mut wanted = std::collections::BTreeSet::new();
+        let areas = tooltip::AREAS.iter().flat_map(|a| a.controls);
+        let own = crate::tickets_view::controls()
+            .into_iter()
+            .chain(crate::cockpit_view::controls());
+        for control in areas.chain(own) {
+            let id = format!("tip-{}", control.name);
+            assert_eq!(english.format(&id, &[]), control.title, "{id}");
+            wanted.insert(id.clone());
+            if let Some(detail) = control.detail {
+                let id = format!("{id}.detail");
+                let shown = local_keys(&english.format(&id, &[]), macos());
+                assert_eq!(shown, detail, "{id}");
+                wanted.insert(id);
+            }
+        }
+        let nothing = english.format("tip-start-nothing", &[]);
+        assert_eq!(nothing, "Nothing to run in the current file");
+        for id in i18n::syntax::message_ids(i18n::SOURCE) {
+            if id.starts_with("tip-") && !id.starts_with("tip-start-") {
+                assert!(wanted.contains(&id), "{id} has no control any more");
+            }
+        }
+    }
 
     /// SPEC-0294 AK-12 (v5): the tips of a line read as one text, icon after icon.
     #[test]

@@ -449,6 +449,7 @@ pub fn install(discovery_dir: Option<PathBuf>, cx: &mut App) {
     // A closed project window is no longer served (SPEC-0094 v3 behaviour 8).
     cx.set_global(ferris_idea_workbench::project_windows::OnProjectClosed(
         std::rc::Rc::new(|root, cx| {
+            ferris_idea_mcp::device_window::release_agent_host(root);
             if let Some(server) = &cx.global::<McpHttp>().server
                 && let Err(e) = server.remove_workspace(root)
             {

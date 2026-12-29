@@ -633,7 +633,7 @@ impl Render for PythonView {
                             .items_center()
                             .rounded(px(4.))
                             .border_1()
-                            .border_color(c(p.separator))
+                            .border_color(c(p.field_border()))
                             .child(self.field.clone()),
                     )
                     .child(

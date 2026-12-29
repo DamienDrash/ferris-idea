@@ -435,12 +435,15 @@ impl WindowMenu {
             f32::from(window.viewport_size().width) - crate::window_buttons::width(window, cx);
         // In a narrow window the names take a second line instead of leaving it.
         let room = width - m.button - 5. * MARGIN;
-        let widths = menus.iter().map(|(n, _)| crate::toolbar_fit::text_width(n));
+        let widths = menus
+            .iter()
+            .map(|(n, _)| crate::toolbar_fit::text_width(&crate::menu_texts::group(n)));
         let lines = lines(widths, room);
         let below = (lines.len() - 1) as f32 * m.button;
         let first = |line: usize| lines[..line].iter().sum::<usize>();
         let line_of = |i: usize| (0..lines.len()).rfind(|l| first(*l) <= i).unwrap_or(0);
         let mut names = menus.iter().enumerate().map(|(i, (name, entries))| {
+            let shown = crate::menu_texts::group(name);
             let on = open.menu == i;
             let dropped = on && !open.levels.is_empty();
             let list = dropped.then(|| {
@@ -472,14 +475,14 @@ impl WindowMenu {
                         .when(on, |d| d.bg(c(p.tree_selection)))
                         .semantics(
                             Semantics::new(Role::MenuItem)
-                                .name(*name)
+                                .name(shown.clone())
                                 .test_id(format!("main-menu-{name}"))
                                 .expanded(dropped)
                                 .announced(on && open.levels.is_empty())
                                 .action(AxAction::Click)
                                 .effects(&[Effect::None]),
                         )
-                        .child(*name)
+                        .child(shown)
                         .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
                             // Past a second line the pointer crosses names on its way into the list:
                             // there a press changes the menu.

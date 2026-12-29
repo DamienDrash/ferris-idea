@@ -77,6 +77,14 @@ fn folder(tag: &str) -> PathBuf {
     dir.canonicalize().unwrap()
 }
 
+/// Compact mode is one switch of the whole program and moves every dialog by 8 px. A test that turns
+/// it over and one that measures places hold this, so that they never run at the same time.
+static COMPACT_MODE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+pub(super) fn compact_mode_alone() -> std::sync::MutexGuard<'static, ()> {
+    COMPACT_MODE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 struct Dialog<'a> {
     bench: Entity<WorkbenchView>,
     cx: &'a mut VisualTestContext,
@@ -336,6 +344,7 @@ fn enter_in_the_search_never_presses(cx: &mut TestAppContext) {
 /// Behaviour 69: Enter and Space on a row change no other row's value.
 #[gpui::test]
 fn a_key_changes_only_its_row(cx: &mut TestAppContext) {
+    let _alone = compact_mode_alone();
     let mut d = Dialog::new("one-row", cx);
     // The rows whose Enter leaves the dialog's settings alone or opens something are looked at
     // in the values all the same.
@@ -399,6 +408,7 @@ fn tab_moves_between_the_parts_and_shift_tab_back(cx: &mut TestAppContext) {
     d.open(Page::SystemSettings);
     d.keys("space");
     let ring = [
+        KeyZone::Status(0),
         KeyZone::Header(0),
         KeyZone::Header(1),
         KeyZone::Close,
@@ -421,6 +431,12 @@ fn tab_moves_between_the_parts_and_shift_tab_back(cx: &mut TestAppContext) {
         );
     }
     // The button that has the keys is pressed by Space: the change is taken back.
+    d.keys("tab");
+    assert_eq!(
+        d.read(|v| v.key_zone()),
+        KeyZone::Header(0),
+        "Revert changes"
+    );
     d.keys("space");
     assert!(d.read(|v| !v.ide().system.confirm_quit));
     assert_eq!(d.read(|v| v.key_zone()), KeyZone::Page, "no button is left");
@@ -429,9 +445,301 @@ fn tab_moves_between_the_parts_and_shift_tab_back(cx: &mut TestAppContext) {
     assert_eq!(d.read(|v| v.page()), Page::Notifications);
 }
 
+/// Behaviour 23 (P8): every label drawn for a setting is found by its page, and words in any order,
+/// also with the page's name, land on the row.
+#[gpui::test]
+fn every_drawn_label_is_found(cx: &mut TestAppContext) {
+    use semantics::Role;
+    let mut d = Dialog::new("labels", cx);
+    let mut missing = Vec::new();
+    let mut seen = 0;
+    for page in Page::ALL {
+        d.open(page);
+        d.cx.run_until_parked();
+        let drawn: Vec<String> = d.cx.update(|window, _| {
+            let tree = semantics::tree(semantics::window_id(window)).expect("the tree");
+            tree.iter()
+                .filter(|n| {
+                    let id = n.test_id().unwrap_or_default();
+                    // The searches of the dialog and of a page are no settings.
+                    id.starts_with("settings-")
+                        && !id.contains("search")
+                        && id != "settings-advanced-modified-only"
+                        && (matches!(n.role(), Role::CheckBox | Role::ComboBox | Role::TextInput)
+                            || id.ends_with("-label"))
+                })
+                .filter_map(|n| n.name().map(str::to_owned))
+                .collect()
+        });
+        seen += drawn.len();
+        for label in drawn {
+            if !settings_model::pages(&label).contains(&page) {
+                missing.push(format!("{page:?}: {label}"));
+            }
+        }
+    }
+    assert!(missing.is_empty(), "drawn and not found: {missing:#?}");
+    assert!(seen > 60, "{seen} labels looked at");
+    for (typed, page, row) in [
+        ("font size", Page::Font, 1),
+        ("size font", Page::Font, 1),
+        ("branches protected", Page::VersionControl, 2),
+        ("hints parameter", Page::Editor, 3),
+    ] {
+        d.open(Page::Plugins);
+        d.typed(typed);
+        d.keys("enter");
+        assert_eq!(d.read(|v| (v.page(), v.selected())), (page, row), "{typed}");
+    }
+    for (typed, page) in [
+        ("warnings", Page::Inspections),
+        ("dark mode", Page::Appearance),
+    ] {
+        d.open(Page::Plugins);
+        d.typed(typed);
+        assert_eq!(d.read(|v| v.page()), page, "{typed}");
+    }
+    // The words the page's name holds do not hide the mark of the label.
+    d.open(Page::Plugins);
+    d.typed("font size");
+    assert_eq!(d.node("settings-hit").expect("the mark").0, "Size");
+}
+
+/// The effects of the button `id` in the semantic tree.
+fn effects(d: &mut Dialog, id: &str) -> Vec<semantics::Effect> {
+    d.cx.run_until_parked();
+    d.cx.update(|window, _| {
+        let tree = semantics::tree(semantics::window_id(window)).expect("the tree");
+        let n = tree.iter().find(|n| n.test_id() == Some(id));
+        n.unwrap_or_else(|| panic!("{id}"))
+            .effects
+            .clone()
+            .unwrap_or_default()
+    })
+}
+
+impl Dialog<'_> {
+    fn status(&mut self) -> String {
+        self.node("settings-status").expect("the status line").0
+    }
+
+    fn saved(&self) -> ferris_idea_core::IdeSettings {
+        ferris_idea_core::load_ide_settings(&self.folders[0].join("settings.toml"))
+    }
+}
+
+/// Behaviours 18 to 20, AK-6 (P7): on every page with settings of its own a change is named with
+/// both values, Undo takes it back and gives the keys to its row; Reset Page… asks with the count,
+/// Escape keeps, Reset resets and is undone. By keys alone, saved each time.
+#[gpui::test]
+fn the_status_line_names_a_change_and_undoes_it(cx: &mut TestAppContext) {
+    let mut d = Dialog::new("status", cx);
+    let themes = ferris_idea_workbench::palette::ThemeId::ALL.len();
+    for (page, row, key, label) in [
+        (Page::Appearance, themes + 2, "space", "Compact mode"),
+        (Page::SystemSettings, 0, "space", "Confirm before quitting"),
+        (Page::Notifications, 0, "space", "Keep informational notes"),
+        (Page::Editor, 3, "space", "Show parameter name hints"),
+        (Page::EditorTabs, 3, "space", "Show file icon"),
+        (Page::Font, 1, "right", "Font size"),
+        (Page::CodeStyle, 1, "space", "Show the right margin"),
+        (Page::VersionControl, 1, "space", "Allow force push"),
+        (Page::Ai, 0, "space", "Use AI features"),
+        (Page::Grammar, 0, "space", "Commit messages"),
+        (Page::Advanced, 0, "space", "Compact middle packages"),
+        (Page::Terminal, 0, "enter", "Shell path"),
+    ] {
+        // The field of Terminal keeps the first Tab for itself.
+        let tab = if page == Page::Terminal {
+            "tab tab"
+        } else {
+            "tab"
+        };
+        let v = d.open(page);
+        assert_eq!(d.status(), "", "{page:?}: nothing changed yet");
+        let before = d.read(|v| v.ide().clone());
+        if page == Page::Terminal {
+            v.update(d.cx, |v, cx| v.set_shell_text("/bin/test-shell", cx));
+            d.cx.update(|window, cx| v.update(cx, |v, cx| v.focus_shell(window, cx)));
+        } else {
+            v.update(d.cx, |v, cx| v.select_row(row, cx));
+        }
+        d.keys(key);
+        let changed = d.read(|v| v.ide().clone());
+        assert!(changed != before, "{page:?}");
+        assert!(d.saved() == changed, "{page:?} is saved");
+        let said = d.status();
+        assert!(said.starts_with(label), "{page:?}: {said}");
+        assert!(
+            said.contains(" is now ") && said.contains("(was "),
+            "{said}"
+        );
+        assert!(said.contains("saved in settings.toml"), "{said}");
+
+        d.keys(tab);
+        assert_eq!(d.read(|v| v.key_zone()), KeyZone::Status(0), "{page:?}");
+        d.keys("space");
+        assert!(d.read(|v| *v.ide() == before), "{page:?}: undone");
+        assert!(d.saved() == before, "{page:?}: undone in the file");
+        assert_eq!(
+            d.read(|v| (v.page(), v.selected(), v.key_zone())),
+            (page, row, KeyZone::Page),
+            "the keys are the row's again"
+        );
+        assert!(d.status().starts_with("Undone: "), "{}", d.status());
+        assert!(d.node("settings-undo").is_none(), "one step");
+
+        // Reset Page…: Undo, Revert changes, then this button.
+        if page == Page::Terminal {
+            assert_eq!(v.read_with(d.cx, |v, cx| v.shell_text(cx)), "");
+            v.update(d.cx, |v, cx| v.set_shell_text("/bin/test-shell", cx));
+        }
+        d.keys(key);
+        assert!(d.read(|v| *v.ide() == changed), "{page:?}: again");
+        d.keys(tab);
+        d.keys("tab tab enter");
+        let asked = format!("Reset 1 setting of {} to its default?", page.title());
+        assert_eq!(d.status(), asked);
+        assert!(d.read(|v| *v.ide() == changed), "only asked");
+        assert_eq!(d.read(|v| v.key_zone()), KeyZone::Status(0), "on Keep");
+        d.keys("escape");
+        assert!(d.read(|v| *v.ide() == changed), "Escape keeps");
+        assert_eq!(d.read(|v| v.key_zone()), KeyZone::Header(1));
+        d.keys("enter tab enter");
+        assert!(d.read(|v| *v.ide() == before), "{page:?}: reset");
+        assert_eq!(d.read(|v| v.key_zone()), KeyZone::Page);
+        let said = d.status();
+        let reset = format!("1 setting of {} reset to its default", page.title());
+        assert!(said.starts_with(&reset), "{said}");
+        d.keys(tab);
+        d.keys("enter");
+        assert!(d.read(|v| *v.ide() == changed), "{page:?}: reset undone");
+        // The next page starts from the defaults.
+        v.update(d.cx, |v, cx| v.change_ide(|s| *s = before, cx));
+    }
+}
+
+/// Behaviour 18: the line stands at the foot of the dialog on every page and is not rolled away;
+/// a change stays named when another page is shown, and Undo goes back to its row.
+#[gpui::test]
+fn the_status_line_stands_on_every_page(cx: &mut TestAppContext) {
+    let mut d = Dialog::new("status-pages", cx);
+    d.cx.simulate_resize(gpui::size(px(1040.), px(440.)));
+    for page in Page::ALL {
+        d.open(page);
+        let line = d.node("settings-status").expect("the line").2;
+        assert!(line.y + line.h <= 440., "{page:?}: {line:?}");
+        if let Some((_, _, area)) = d.node("settings-page-area") {
+            assert!(line.y >= area.y + area.h, "{page:?}: below the page");
+        }
+    }
+    d.open(Page::Font);
+    let v = d.view();
+    v.update(d.cx, |v, cx| v.select_row(1, cx));
+    let size = d.read(|v| v.ide().editor.font_size);
+    d.keys("right");
+    let said = d.status();
+    assert!(
+        said.starts_with(&format!("Font size is now {} (was {size})", size + 1.)),
+        "{said}"
+    );
+    v.update(d.cx, |v, cx| v.show(Page::Plugins, cx));
+    assert_eq!(d.status(), said);
+    v.update_in(d.cx, |v, window, cx| v.undo_last(window, cx));
+    assert_eq!(d.read(|v| v.ide().editor.font_size), size);
+    assert_eq!(
+        d.read(|v| (v.page(), v.selected(), v.key_zone())),
+        (Page::Font, 1, KeyZone::Page)
+    );
+    // A theme is chosen on another way than the other settings, and undone all the same.
+    d.open(Page::Appearance);
+    let v = d.view();
+    // (The first choice ever goes back to the theme shown, one value for the process: that case is
+    // in `theme_switch.rs`.)
+    for row in [1, 3] {
+        v.update(d.cx, |v, cx| v.select_row(row, cx));
+        d.keys("enter");
+    }
+    let said = d.status();
+    let change = "Theme is now Islands Light (was Ferris IDEA Light), saved in settings.toml";
+    assert_eq!(said, change);
+    d.keys("tab space");
+    let light = Some("Ferris IDEA Light");
+    assert_eq!(
+        d.read(|v| v.ide().appearance.theme.clone()).as_deref(),
+        light
+    );
+    assert_eq!(d.saved().appearance.theme.as_deref(), light);
+    assert_eq!(
+        d.read(|v| v.selected()),
+        3,
+        "the keys are on the row pressed"
+    );
+}
+
+/// Security: what only the person may switch on, UI automation cannot reach by Undo, Revert
+/// changes or Reset either.
+#[gpui::test]
+fn undo_of_a_guarded_setting_is_the_persons(cx: &mut TestAppContext) {
+    use semantics::Effect;
+    let mut d = Dialog::new("status-guard", cx);
+    for (page, row, effect) in [
+        (Page::VersionControl, 1, Effect::Write),
+        (Page::VersionControl, 3, Effect::Trust),
+        (Page::VersionControl, 4, Effect::Trust),
+        (Page::Ai, 0, Effect::Write),
+        (Page::Ai, 4, Effect::Trust),
+        (Page::Ai, 6, Effect::Trust),
+    ] {
+        let v = d.open(page);
+        v.update(d.cx, |v, cx| v.select_row(row, cx));
+        let before = d.read(|v| v.ide().clone());
+        d.keys("space");
+        for id in ["settings-undo", "settings-revert"] {
+            assert_eq!(effects(&mut d, id), [effect], "{page:?} {row}: {id}");
+        }
+        assert_eq!(
+            effects(&mut d, "settings-restore-defaults"),
+            [Effect::None],
+            "only asks"
+        );
+        v.update_in(d.cx, |v, window, cx| v.ask_reset_page(window, cx));
+        assert_eq!(effects(&mut d, "settings-reset-page"), [effect]);
+        v.update(d.cx, |v, cx| v.change_ide(|s| *s = before, cx));
+    }
+}
+
+/// Behaviour 18: an error stands in the line as an error, and no Undo of an older change beside
+/// it.
+#[gpui::test]
+fn an_error_stands_in_the_status_line(cx: &mut TestAppContext) {
+    let mut d = Dialog::new("status-error", cx);
+    let v = d.open(Page::Font);
+    v.update(d.cx, |v, cx| v.select_row(1, cx));
+    d.keys("right");
+    assert!(d.node("settings-undo").is_some());
+    // The settings file cannot be written: a folder stands in its place.
+    let file = d.folders[0].join("no-file");
+    std::fs::create_dir_all(file.join("x")).unwrap();
+    d.cx.update(|_, cx| cx.set_global(IdeSettingsFile(file)));
+    d.keys("right");
+    let (text, error) = v.read_with(d.cx, |v, cx| v.status_text(cx));
+    assert!(text.starts_with("Settings not saved: "), "{text}");
+    assert!(error);
+    assert!(d.node("settings-undo").is_none());
+    // A theme is saved on a way of its own: its error stands there too, never "saved in".
+    let v = d.open(Page::Appearance);
+    v.update(d.cx, |v, cx| v.select_row(1, cx));
+    d.keys("enter");
+    let (text, error) = v.read_with(d.cx, |v, cx| v.status_text(cx));
+    assert!(text.starts_with("Settings not saved: "), "{text}");
+    assert!(error);
+}
+
 /// Behaviour 70: after each key the selected row lies inside the area of the page.
 #[gpui::test]
 fn the_selected_row_is_in_view(cx: &mut TestAppContext) {
+    let _alone = compact_mode_alone();
     let mut d = Dialog::new("view", cx);
     d.cx.simulate_resize(gpui::size(px(1040.), px(440.)));
     d.open(Page::Editor);
@@ -461,6 +769,7 @@ fn the_selected_row_is_in_view(cx: &mut TestAppContext) {
 /// of every page, the search, the page list, a button of the header, a button of a miss.
 #[gpui::test]
 fn one_control_has_the_focus_outline(cx: &mut TestAppContext) {
+    let _alone = compact_mode_alone();
     let mut d = Dialog::new("outline", cx);
     fn outlines(d: &mut Dialog) -> Vec<ferris_idea_workbench::semantics::Rect> {
         d.cx.run_until_parked();
@@ -487,6 +796,7 @@ fn one_control_has_the_focus_outline(cx: &mut TestAppContext) {
     d.open(Page::SystemSettings);
     d.keys("space");
     for (keys, id) in [
+        ("tab", "settings-undo"),
         ("tab", "settings-revert"),
         ("tab", "settings-restore-defaults"),
         ("tab", "settings-close"),

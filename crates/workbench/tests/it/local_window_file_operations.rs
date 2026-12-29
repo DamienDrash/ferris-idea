@@ -272,7 +272,7 @@ fn file_operations_and_their_undo_work_on_both_paths(cx: &mut TestAppContext) {
             "redone: Redone: Rename a.txt to z.txt".to_owned(),
             "moved: alpha\n false Moved z.txt to dir/z.txt".to_owned(),
             "copied: beta\n beta\n".to_owned(),
-            "deleted: Deleted b.txt (kept in Local History) false".to_owned(),
+            "deleted: b.txt deleted. false".to_owned(),
             "delete undone: Undone: Delete b.txt beta\n".to_owned(),
             "tree lists dir/z.txt".to_owned(),
         ]

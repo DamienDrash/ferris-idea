@@ -1,6 +1,8 @@
 # SPEC-0278: Project trust and safe mode
 
-- **Version:** 11 · **Date:** 2026-12-27 (v11: every MCP tool that starts a program needs a trusted
+- **Version:** 12 · **Date:** 2026-12-28 (v12: what safe mode holds back says so before the press, behaviour
+  5e, AK-20; the wider trust comes after the narrower one, behaviour 2; a banner of two lines at most, behaviour 7 —
+  redesign slice 13); 2026-12-27 (v11: every MCP tool that starts a program needs a trusted
   project, behaviour 5d, AK-18; `trust add` is not for hosted agents, behaviour 10a, AK-19);
   2026-12-27 (v10: the window has words of its own for the question, the banner
   and the refusals, which name the whole risk, in its languages; a name cannot change what they appear to say,
@@ -48,7 +50,8 @@ until then opens it in safe mode: files open and can be edited, nothing of the p
    the front of the recent projects). When it was the only project window, the Welcome window
    follows, as after Close Project of the last window (SPEC-0094 v10 behaviour 9, SPEC-0355
    behaviour 2); until v4 Ferris IDEA quit, which left the user without a window. [DOC, IMP-0006;
-   v4: OBS-0102 W1]
+   v4: OBS-0102 W1] v12: the question shows the answers in this order; until v11 the one for every
+   project, the wider right, stood before *Trust Project*. What is preselected does not change. [rule 12]
 3. **Why it asks.** The question names what was found and what each would run, e.g. `Cargo.toml`
    (build scripts and procedural macros of the package and its dependencies), `build.rs`,
    `build.gradle.kts` (Gradle build logic on sync), `gradlew`/`mvnw` (downloads and runs a build
@@ -125,6 +128,20 @@ until then opens it in safe mode: files open and can be edited, nothing of the p
    and that need no trust are listed with the reason beside the effects table; a new tool with
    `run`, `debug` or an effect on processes fails the tests until it checks the trust or has its
    reason there. [rule 12, SPEC-0053]
+   **5e. Said before the press (v12).** In a project in safe mode, on this machine or on a host, the buttons
+   that behaviours 5 and 5b hold back show it before they are pressed: Run and Debug in the header, Commit,
+   Commit and Push… and Rollback in the Commit window (SPEC-0063 behaviour 26).
+   - **The mark** is one shield, the same on all of them and in the banner, on the icon or before the word;
+     a marked button is not filled with the accent colour. It takes no room in the header.
+   - **The words** *Held back: this project is in safe mode* and what does not happen stand in the button's
+     tooltip, below Run and Debug while they have the keyboard focus after a key, and in the button's
+     description for screen readers.
+   - **The press** by mouse or key starts, saves and asks nothing. It gives the refusal of behaviour 5 at
+     once, with *Trust Project…* as the button of the answer, which only asks; the refused action is not
+     repeated after an answer. Rollback refuses before its list and its question, by every way to it. A marked
+     button is never grey: also without a file to run or to commit the press says why.
+   - In a trusted project the buttons look and work as without this behaviour, from the moment of the trust.
+   [GEN: decision of the panel of 2026-12-26, rule 12]
 6. **Remembered per path.** Trusted locations are kept in `trusted-projects.toml` in the user's
    settings folder (SPEC-0053), never in the project, written atomically when they change
    (SPEC-0262). Each entry is a path and whether it was trusted as a project or as a folder; a
@@ -139,9 +156,13 @@ until then opens it in safe mode: files open and can be edited, nothing of the p
    mode, what works and what does not until it is trusted (v10; until v9 what it would run, which the
    question names) and a *Trust Project…* button, which asks behaviour 2's
    question again without *Don't Open*. Trusting removes the banner at once and restarts the
-   project's language servers with full options. [DOC]
+   project's language servers with full options. [DOC] v12: it is two lines high at most. Where the room is
+   short, first the note on the key (behaviour 7a) goes, then a shorter sentence stands; screen
+   readers always have the whole one. The banner of a project on another machine is the same. [GEN: pictures of v10,
+   five lines at a window of 1100 px]
 7a. **(v9) By keyboard.** *Trust Project…* is also an action (`TrustProject`) in the File menu and in
-   Find Action; the banner names Find Action's key in the keymap in use. It asks the banner's
+   Find Action; the banner names Find Action's key in the keymap in use, in the window's
+   language, with the action's title as Find Action lists it. It asks the banner's
    question, for a project on another machine that one's; nothing is trusted before the person
    answers. In a trusted project it only says so. Its effect is `trust`, so no client of the UI
    driver can run it (SPEC-0319 behaviour 49). [GEN, rule 12]
@@ -294,6 +315,12 @@ until then opens it in safe mode: files open and can be edited, nothing of the p
 - **AK-19 (v11, behaviour 10a)** Below a hosted agent, and with a list that cannot be read, adding a
   trusted location is refused with the reason; without a hosted agent among the parents it is not
   (`agent_host::nested::tests`).
+- **AK-20 (v12, behaviours 2, 5e and 7)** In safe mode Run, Debug, Commit, Commit and Push… and Rollback have the
+  words in their description and tooltip, Run and Debug also below them with the keyboard focus; each press, by
+  mouse and by key, gives the refusal with *Trust Project…*, asks nothing, saves nothing and trusts nothing;
+  trusted, no mark and no words are left. The answers have the order of behaviour 2. In all four languages the
+  banner has two lines at most at a width of 480 px (`crates/workbench/tests/safe_mode_shown.rs`,
+  `trust_model::tests`, `held_back::tests`).
 
 ## Out of scope
 v6: Git hooks (SPEC-0230) run in trusted projects only; until v5 they ran in untrusted ones too,

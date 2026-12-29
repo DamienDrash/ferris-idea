@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use ferris_idea_uidriver::Live;
 use ferris_idea_workbench::WorkbenchView;
 use ferris_idea_workbench::appearance::{CurrentIdeSettings, IdeSettingsFile, ThemeFile};
 use ferris_idea_workbench::semantics::{
@@ -105,13 +106,18 @@ fn agree(place: &str, cx: &mut VisualTestContext) -> Vec<String> {
                     actions.push(name.to_owned());
                 }
             }
+            let (mut name, mut value) = (n.name(), n.raw_value());
+            // The words of a label go to the system as its value (behaviour 45d).
+            if n.role() == Role::Label && value.is_none() {
+                value = name.take();
+            }
             Some((
                 n.test_id()?.to_owned(),
                 Said {
                     role: format!("{:?}", n.role()),
-                    name: n.name().map(str::to_owned),
+                    name: name.map(str::to_owned),
                     description: n.node.description().map(str::to_owned),
-                    value: n.raw_value().map(str::to_owned),
+                    value: value.map(str::to_owned),
                     disabled: !n.enabled(),
                     selected: n.selected(),
                     expanded: n.expanded(),
@@ -527,6 +533,72 @@ fn says_all(what: &str, cx: &mut VisualTestContext) -> Vec<(NodeId, gpui::access
     assert!(tree.iter().eq(anew.iter()), "{what}");
     assert_eq!(tree.announced(), anew.announced(), "{what}");
     kept
+}
+
+/// An answer that is spoken, with a button drawn in it, and labels described in other ways.
+struct Spoken(Rc<RefCell<(&'static str, Live)>>);
+
+impl Render for Spoken {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        semantics::begin_frame(window);
+        let (sentence, live) = *self.0.borrow();
+        let line = || div().w(px(200.)).h(px(20.));
+        let label = |id: &str| Semantics::new(Role::Label).test_id(id);
+        let button = Semantics::new(Role::Button)
+            .name("Trust Project…")
+            .test_id("button")
+            .action(AxAction::Click)
+            .effects(&[Effect::None]);
+        div()
+            .size_full()
+            .child(
+                line()
+                    .semantics(Semantics::spoken("answer", sentence, live))
+                    .child(div().size(px(10.)).semantics(button)),
+            )
+            .child(line().semantics(label("named").name("Not connected")))
+            .child(line().semantics(label("both").name("State").value("Ready")))
+            .children(semantics::frame_end(false))
+    }
+}
+
+/// Behaviours 45c and 45d (AK-30, AK-31): the system is told which sentence to speak, and what a label
+/// says is its value there, not said a second time as its name.
+#[gpui::test]
+fn the_system_gets_what_is_spoken_and_the_words_of_a_label(cx: &mut TestAppContext) {
+    use gpui::accesskit;
+    let said = Rc::new(RefCell::new(("Not started", Live::Polite)));
+    let shown = said.clone();
+    let window = cx.add_window(move |_, _| Spoken(shown));
+    let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
+    cx.simulate_accessibility_activation();
+    let node = |cx: &mut VisualTestContext, id: &str| {
+        let nodes = says_all(id, cx);
+        let found = nodes.into_iter().find(|(_, n)| n.author_id() == Some(id));
+        found.unwrap_or_else(|| panic!("no {id}"))
+    };
+    let (first, answer) = node(cx, "answer");
+    assert_eq!(answer.live(), Some(accesskit::Live::Polite));
+    assert_eq!(
+        (answer.label(), answer.value()),
+        (None, Some("Not started"))
+    );
+    assert!(answer.children().is_empty(), "the button is not spoken");
+    assert_eq!(node(cx, "button").1.live(), None);
+
+    // Another sentence at the same place is a change of the same node.
+    *said.borrow_mut() = ("Not done", Live::Assertive);
+    let (second, answer) = node(cx, "answer");
+    assert_eq!(second, first);
+    assert_eq!(answer.live(), Some(accesskit::Live::Assertive));
+    assert_eq!(answer.value(), Some("Not done"));
+
+    let (_, named) = node(cx, "named");
+    let words = (named.label(), named.value(), named.live());
+    assert_eq!(words, (None, Some("Not connected"), None));
+    let (_, both) = node(cx, "both");
+    assert_eq!((both.label(), both.value()), (Some("State"), Some("Ready")));
+    agree("the spoken window", cx);
 }
 
 /// Behaviour 41: a frame says only what changed, and the system still holds the tree of the frame

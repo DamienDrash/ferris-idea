@@ -269,3 +269,119 @@ fn former_names_become_todays() {
         read.appearance.theme
     );
 }
+
+/// `SPEC-0129` AK-15 (v12 behaviour 12): what `settings.toml` is a link to.
+#[cfg(unix)]
+mod linked {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::path::Path;
+
+    use super::*;
+
+    fn is_link(file: &Path) -> bool {
+        std::fs::symlink_metadata(file).unwrap().is_symlink()
+    }
+
+    fn names(dir: &Path) -> Vec<String> {
+        let entries = std::fs::read_dir(dir).unwrap();
+        let mut names: Vec<String> = entries
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// Both ways of saving, each asked to change something.
+    fn refused(file: &Path) -> [String; 2] {
+        let before = IdeSettings::default();
+        let mut after = before.clone();
+        after.editor.font_size = 20.0;
+        [
+            save_ide_changes(file, &before, &after).map(drop),
+            save_ide_settings(file, &after),
+        ]
+        .map(|said| said.unwrap_err().to_string())
+    }
+
+    /// The change is in the file the link leads to, over a second and relative link too; the
+    /// links stay links, that file keeps its mode, and nothing is left beside it.
+    #[test]
+    fn a_change_goes_through_the_link() {
+        let dir = folder("link");
+        let mine = dir.0.join("dotfiles");
+        std::fs::create_dir_all(&mine).unwrap();
+        let target = mine.join("ferris.toml");
+        std::fs::write(&target, format!("# mine\n{HEAD}\n[tomorrow]\nkey = 1\n")).unwrap();
+        std::fs::set_permissions(&target, PermissionsExt::from_mode(0o600)).unwrap();
+        symlink("dotfiles/ferris.toml", dir.0.join("second")).unwrap();
+        symlink(dir.0.join("second"), dir.file()).unwrap();
+
+        let read = load_ide_settings(&dir.file());
+        let now = dir.save(&read, |s| s.editor.font_size = 20.0);
+        assert_eq!(now.editor.font_size, 20.0);
+        save_ide_settings(&dir.file(), &{
+            let mut all = now.clone();
+            all.appearance.compact_mode = true;
+            all
+        })
+        .unwrap();
+
+        assert!(is_link(&dir.file()) && is_link(&dir.0.join("second")));
+        let text = std::fs::read_to_string(&target).unwrap();
+        assert!(
+            text.starts_with("# mine\n") && text.contains("key = 1"),
+            "{text}"
+        );
+        let saved = load_ide_settings(&target);
+        assert_eq!(saved.editor.font_size, 20.0);
+        assert!(saved.appearance.compact_mode);
+        let mode = std::fs::metadata(&target).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        assert_eq!(names(&mine), ["ferris.toml"]);
+    }
+
+    /// A link to nothing stays as it is, no file is made at its end, and the error names both.
+    #[test]
+    fn a_link_to_nothing_is_left_alone() {
+        let dir = folder("dangling");
+        let target = dir.0.join("not-there.toml");
+        symlink(&target, dir.file()).unwrap();
+        for said in refused(&dir.file()) {
+            assert!(
+                said.contains("settings.toml")
+                    && said.contains("not-there.toml")
+                    && said.contains("left as it is"),
+                "{said}"
+            );
+        }
+        assert_eq!(std::fs::read_link(dir.file()).unwrap(), target);
+        assert!(!target.exists());
+    }
+
+    /// A link to a folder, or to itself, stays as it is, and the error says what is wrong.
+    #[test]
+    fn a_link_to_no_file_is_left_alone() {
+        let dir = folder("link-to-folder");
+        let target = dir.0.join("a-folder");
+        std::fs::create_dir_all(&target).unwrap();
+        symlink(&target, dir.file()).unwrap();
+        for said in refused(&dir.file()) {
+            assert!(
+                said.contains("a-folder") && said.contains("not a file"),
+                "{said}"
+            );
+        }
+        assert!(is_link(&dir.file()));
+        assert!(names(&target).is_empty());
+
+        std::fs::remove_file(dir.file()).unwrap();
+        symlink("settings.toml", dir.file()).unwrap();
+        for said in refused(&dir.file()) {
+            assert!(
+                said.contains("a link to") && said.contains("left as it is"),
+                "{said}"
+            );
+        }
+        assert!(is_link(&dir.file()));
+    }
+}

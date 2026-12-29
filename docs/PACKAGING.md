@@ -12,6 +12,7 @@ has these files, the Android APK, the iPhone app and the Windows preview only wh
 | File | Platform | Built by | Signature |
 |---|---|---|---|
 | `FerrisIDEA-<v>-macos-arm64.dmg` and its `.sha256` | macOS on Apple silicon | the maintainer's Mac: `scripts/release-macos.sh` ([RELEASE_MACOS.md](RELEASE_MACOS.md)) | Developer ID, notarized and stapled |
+| `FerrisIDEA-<v>-macos-x86_64.dmg` and its `.sha256` | Intel Macs (since v1.19.0; optional, Experimental) | the maintainer's Mac: `scripts/release-macos.sh --target x86_64-apple-darwin` | Developer ID, notarized |
 | `ferris-idea-<v>-android-arm64.apk` and its `.sha256` | Android 9 or later, arm64 | the maintainer's Mac: `scripts/release-android.sh` | the project's own key; its certificate's SHA-256 is in [SECURITY.md](../SECURITY.md) |
 | `ferris-idea-<v>-ios-unsigned.ipa` and its `.sha256` | iOS 17 or later, iPhone and iPad, arm64 | the maintainer's Mac: `scripts/release-ios.sh --unsigned-ipa` | none: see [iPhone app](#iphone-app) |
 | `ferris-idea-<v>-linux-x86_64-unsigned.tar.gz`, `…-aarch64-unsigned.tar.gz` | Linux, glibc 2.39 or later | the Release workflow: `scripts/release-linux.sh --unsigned` | none (see below) |
@@ -149,9 +150,6 @@ The bundle identifier `dev.ferrisidea.mobile` belongs to that team: others choos
 
 ## Not in a release yet
 
-- **macOS on Intel (x86_64 DMG): Planned.** The maintainer can build, sign and notarize it beside the
-  one for Apple silicon ([RELEASE_MACOS.md](RELEASE_MACOS.md#the-optional-download-for-intel-macs)),
-  but no release has it yet and its window has not been tested on an Intel Mac.
 - **Windows beyond the preview: Planned.** A signature (the maintainer decided on 2026-12-01 to publish
   unsigned until a code-signing certificate exists), the per-user MSI of
   [ADR-0036](adr/0036-windows-support.md) section 6, and a build for Arm. The build is refused
@@ -341,14 +339,14 @@ Every release from v1.6.0 on is also a container image in GitHub Packages, liste
 "Packages" on the repository page:
 
 ```sh
-docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea:1.18.0
+docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea:1.19.0
 ```
 
 starts the MCP server over stdio for the folder mounted at `/workspace` (the image's default
 command is `mcp /workspace`). Other headless commands work the same way, for example
-`docker run --rm ghcr.io/damiendrash/ferris-idea:1.18.0 --version` or `… capabilities`. An MCP
+`docker run --rm ghcr.io/damiendrash/ferris-idea:1.19.0 --version` or `… capabilities`. An MCP
 client starts it with `"command": "docker"` and
-`"args": ["run", "-i", "--rm", "-v", "/absolute/path/to/project:/workspace", "ghcr.io/damiendrash/ferris-idea:1.18.0"]`.
+`"args": ["run", "-i", "--rm", "-v", "/absolute/path/to/project:/workspace", "ghcr.io/damiendrash/ferris-idea:1.19.0"]`.
 
 | | |
 |---|---|
@@ -372,7 +370,7 @@ around the archive's binary on a runner of that architecture. Before pushing it 
 image again. It attests the image's build provenance and an SPDX SBOM of each architecture, so
 
 ```sh
-gh attestation verify oci://ghcr.io/damiendrash/ferris-idea:1.18.0 --repo DamienDrash/ferris-idea
+gh attestation verify oci://ghcr.io/damiendrash/ferris-idea:1.19.0 --repo DamienDrash/ferris-idea
 ```
 
 shows that the image was built by that workflow. Only its publish jobs may write packages; the run's

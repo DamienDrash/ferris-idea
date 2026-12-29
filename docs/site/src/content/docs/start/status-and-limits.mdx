@@ -1,13 +1,13 @@
 ---
 title: Status and known limits
 seoTitle: Status and known limits of Ferris IDEA
-description: What works in Ferris IDEA v1.18.0, what is experimental or missing on macOS, Linux, Windows and phones, and what was never tested or reviewed.
+description: What works in Ferris IDEA v1.19.0, what is experimental or missing on macOS, Linux, Windows and phones, and what was never tested or reviewed.
 sidebar:
   order: 9
 ---
 import Status from '../../../components/Status.astro';
 
-This page lists what you can rely on in **v1.18.0** (29 December 2026) and what you cannot.
+This page lists what you can rely on in **v1.19.0** (29 December 2026) and what you cannot.
 
 :::caution[The four things to know first]
 - "Stable" is a claim about **two workflows only**: a project in a priority language (Python,
@@ -38,7 +38,7 @@ Installing a download and trusting its window are two questions, so they have tw
 | Platform | The download | The window or app |
 |---|---|---|
 | macOS on Apple Silicon | <Status is="works" /> signed and notarized | <Status is="works" /> for the two workflows; checked on one Mac with macOS 27 |
-| macOS on Intel | <Status is="planned" /> | — |
+| macOS on Intel | <Status is="experimental" /> signed and notarized | <Status is="experimental" /> a contributor tested a test build on a MacBook Pro (15,1) with macOS 15.8.5; not tested on our own hardware |
 | Linux x86_64 and aarch64 | <Status is="works" /> unsigned, with checksums and build provenance | <Status is="experimental" /> not checked on a real desktop; seen only on virtual displays and in virtual machines |
 | Windows 11 on x64 | <Status is="experimental" /> unsigned ZIP | <Status is="experimental" /> a preview |
 | Container, Linux x86_64 and aarch64 | <Status is="works" /> | no window; MCP server only |

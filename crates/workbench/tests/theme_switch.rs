@@ -10,12 +10,14 @@
 
 use std::path::{Path, PathBuf};
 
+use ferris_idea_workbench::WorkbenchView;
 use ferris_idea_workbench::appearance::{
     self, IdeSettingsFile, THEME_LOG, ThemeFile, ThemeLog, ide_settings, os_is_dark, os_theme,
     set_ide_settings, theme_for,
 };
 use ferris_idea_workbench::palette::{Palette, ThemeId, current_theme, set_current_theme};
-use gpui::TestAppContext;
+use ferris_idea_workbench::settings_model::Page;
+use gpui::{TestAppContext, VisualTestContext};
 
 fn folder() -> PathBuf {
     let dir = std::env::temp_dir().join(format!("ferris-idea-theme-switch-{}", std::process::id()));
@@ -154,6 +156,35 @@ fn themes_switch_at_once_and_survive_a_restart(cx: &mut TestAppContext) {
         restart(cx);
         assert_eq!(current_theme(), ThemeId::DEFAULT);
     });
+
+    // The first theme chosen in Settings, undone: the one shown until then, here one that an older
+    // version kept in a file of its own (SPEC-0388 behaviour 20).
+    std::fs::remove_file(dir.join("settings.toml")).unwrap();
+    std::fs::write(dir.join("theme"), "Islands Light").unwrap();
+    cx.update(|cx| {
+        restart(cx);
+        assert_eq!(current_theme(), ThemeId::IslandsLight);
+        assert_eq!(ide_settings(cx).appearance.theme, None);
+    });
+    let project = dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let window = cx.add_window(move |_, cx| WorkbenchView::new(&project, cx));
+    let bench = window.root(cx).unwrap();
+    let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
+    bench.update_in(cx, |b, window, cx| {
+        b.open_settings(Page::Appearance, window, cx)
+    });
+    cx.run_until_parked();
+    let settings = bench.read_with(cx, |b, _| b.settings_dialog()).unwrap();
+    let darcula = ThemeId::ALL.iter().position(|t| *t == ThemeId::Darcula);
+    settings.update(cx, |v, cx| v.select_row(darcula.unwrap(), cx));
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(current_theme(), ThemeId::Darcula);
+    settings.update_in(cx, |v, window, cx| v.undo_last(window, cx));
+    cx.run_until_parked();
+    assert_eq!(current_theme(), ThemeId::IslandsLight, "undone");
+    assert_eq!(saved(&dir).as_deref(), Some("Islands Light"));
 
     // The theme log: one line per colour a shown theme's files lack, written once however often
     // the theme was shown; complete themes write nothing.

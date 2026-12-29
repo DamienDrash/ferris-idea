@@ -1910,8 +1910,6 @@ impl AiChatView {
     /// while empty.
     fn field(&self, name: &str, placeholder: impl Into<String>, cx: &mut Context<Self>) -> Div {
         let placeholder: String = placeholder.into();
-        let p = Palette::current();
-        let question = self.question(cx);
         let lines = self.field_rows.clamp(1, FIELD_LINES);
         div()
             .w_full()
@@ -1930,17 +1928,7 @@ impl AiChatView {
                     .takes(EDITING, KeyDoes::Effects(vec![Effect::None]))
                     .takes(&["enter"], KeyDoes::Effects(vec![Effect::Http])),
             )
-            .child(self.input.clone())
-            .when(question.trim().is_empty(), |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .top(px(3.))
-                        .left_0()
-                        .text_color(c(p.ui_dim))
-                        .child(placeholder),
-                )
-            })
+            .child(crate::field_hint::with_hint(&self.input, placeholder, cx))
     }
 
     /// The chips row of the field: "+", the offered file and the waiting chips (`SPEC-0138` v4
@@ -2736,7 +2724,7 @@ impl Render for AiChatView {
                         .p_2()
                         .rounded(px(8.))
                         .border_1()
-                        .border_color(c(p.separator))
+                        .border_color(c(p.field_border()))
                         .bg(gpui::rgb(p.background))
                         .child(self.chips_row(cx))
                         .child(self.field("Question", "Ask a question…", cx))

@@ -243,3 +243,25 @@ fn hand_test_54_condition_moves_with_an_inserted_line_and_a_failed_condition_is_
     cx.run_until_parked();
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// SPEC-0369 behaviour 14: at a high zoom the window has few points in height; the dialog ends inside
+/// it and its Done button stays in view.
+#[gpui::test]
+fn the_buttons_stay_in_view_in_a_low_window(cx: &mut TestAppContext) {
+    let root = workspace("low");
+    let (bench, cx) = window(&root, cx);
+    for height in [860., 600., 480.] {
+        cx.simulate_resize(gpui::size(px(960.), px(height)));
+        bench.update_in(cx, |b, window, cx| {
+            if b.breakpoint_dialog().is_none() {
+                b.menu_action("ViewBreakpoints", window, cx);
+            }
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let done = cx.debug_bounds("breakpoint-done").expect("the Done button");
+        assert!(f32::from(done.bottom()) <= height, "{height}: {done:?}");
+        assert!(f32::from(done.size.height) > 20., "{height}: {done:?}");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -29,7 +29,7 @@ pub mod shot;
 pub mod trace;
 pub mod tree;
 
-pub use accesskit::{Action as AxAction, Role};
+pub use accesskit::{Action as AxAction, Live, Role};
 pub use action::{Action, Button, Check, Input, KeyPress, Level, Modifier, parse_keys};
 pub use command::{ToolWindowOp, UiCommand};
 pub use driver::{Driver, UiLocator, expect};

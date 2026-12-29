@@ -237,7 +237,7 @@ fn search_revert_defaults_font_and_advanced(cx: &mut TestAppContext) {
         "no mark without a search"
     );
 
-    // S2, S3: a change offers Revert changes and Restore defaults and puts a dot after the page.
+    // S2, S3: a change offers Revert changes and Reset Page… and puts a dot after the page.
     assert!(node("settings-revert", cx).is_none());
     assert!(node("settings-page-modified-Font", cx).is_none());
     let size = ferris_idea_core::IdeSettings::default().editor.font_size;
@@ -264,7 +264,7 @@ fn search_revert_defaults_font_and_advanced(cx: &mut TestAppContext) {
         size
     );
 
-    // S4: the size typed into its field; Restore defaults takes it back.
+    // S4: the size typed into its field; Reset Page… asks, then takes it back.
     click("settings-font-value-1", cx);
     keys(cx, "cmd-a");
     cx.simulate_input("18");
@@ -278,14 +278,22 @@ fn search_revert_defaults_font_and_advanced(cx: &mut TestAppContext) {
     click("settings-restore-defaults", cx);
     assert_eq!(
         ferris_idea_core::load_ide_settings(&file).editor.font_size,
+        18.0,
+        "only asked"
+    );
+    click("settings-reset-page", cx);
+    assert_eq!(
+        ferris_idea_core::load_ide_settings(&file).editor.font_size,
         size
     );
     assert!(node("settings-page-modified-Font", cx).is_none());
-    // S8 (`SPEC-0105` v10 AK-17): the note belongs to the Font page; Tools › Terminal, chosen in
-    // the list, shows none, and neither does Font again.
-    assert_eq!(
-        view.read_with(cx, |v, _| v.note().map(str::to_owned)),
-        Some("Font: defaults restored".to_owned())
+    // S8 (`SPEC-0105` v10 AK-17): a note belongs to its page; Tools › Terminal, chosen in the
+    // list, shows none, and neither does Font again. What was reset stands in the status line
+    // (`SPEC-0388` behaviour 19).
+    let said = view.read_with(cx, |v, cx| v.status_text(cx).0);
+    assert!(
+        said.starts_with("1 setting of Font reset to its default"),
+        "{said}"
     );
     click("settings-page-Terminal", cx);
     assert_eq!(view.read_with(cx, |v, _| v.page()), Page::Terminal);
@@ -476,6 +484,7 @@ fn select_all_and_rolling_lists(cx: &mut TestAppContext) {
         "Select All never reached the editor behind the dialog"
     );
     click("settings-restore-defaults", cx);
+    click("settings-reset-page", cx);
 
     // S7 in a low window: the list is cut and rolls by the wheel.
     view.update(cx, |v, cx| v.show(Page::Appearance, cx));

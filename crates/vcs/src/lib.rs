@@ -38,6 +38,7 @@ mod stage;
 mod switch;
 mod undo;
 mod undo_files;
+mod work_tree;
 mod workspace;
 
 pub use authors::{

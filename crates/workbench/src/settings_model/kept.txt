@@ -1,0 +1,223 @@
+setting editor.font_family | Font | "Menlo"
+setting editor.font_size | Font | 14.0
+setting editor.line_spacing | Font | 1.7
+setting editor.ligatures | Font | true
+setting editor.strip_trailing_spaces | Editor | true
+setting editor.ensure_line_break_at_end | Editor | true
+setting editor.spelling_dictionary | NaturalLanguages | "en_GB"
+setting editor.semantic_highlighting | Editor | false
+setting editor.parameter_hints | Editor | false
+setting editor.fold_one_line_methods | Editor | false
+setting editor.fold_imports | Editor | false
+setting editor.config_values | Editor | false
+setting editor.folding_arrows | Editor | "always"
+setting editor.usage_counts | Editor | false
+setting editor.usage_counts_above | Editor | true
+setting editor.code_authors | Editor | false
+setting editor.highlight_usages_at_caret | Editor | false
+setting editor.tabs.placement | EditorTabs | "none"
+setting editor.tabs.rows | EditorTabs | "wrap"
+setting editor.tabs.pinned_row | EditorTabs | true
+setting editor.tabs.show_icon | EditorTabs | false
+setting editor.tabs.show_extension | EditorTabs | false
+setting editor.tabs.show_folder_for_equal_names | EditorTabs | false
+setting editor.tabs.mark_modified | EditorTabs | false
+setting editor.tabs.path_tooltip | EditorTabs | false
+setting editor.tabs.close_button | EditorTabs | "left"
+setting editor.tabs.close_button_on_all | EditorTabs | true
+setting editor.tabs.sort_alphabetically | EditorTabs | true
+setting editor.tabs.open_at_end | EditorTabs | true
+setting editor.tabs.preview_tab | EditorTabs | true
+setting editor.tabs.limit | EditorTabs | 31
+setting editor.tabs.limit_rule | EditorTabs | "close_unused"
+setting editor.tabs.activate_on_close | EditorTabs | "left"
+setting editor.grammar.commit_messages | Grammar | false
+setting editor.grammar.file_types.Java.enabled | Grammar | true
+setting editor.grammar.file_types.Java.comments | Grammar | false
+setting editor.grammar.file_types.Java.documentation | Grammar | true
+setting editor.grammar.file_types.Java.string_literals | Grammar | true
+setting terminal.shell | Terminal | "/bin/bash"
+setting appearance.theme | Appearance | "Islands Light"
+setting appearance.sync_with_os | Appearance | true
+setting appearance.dark_theme | Appearance | "Dark"
+setting appearance.light_theme | Appearance | "Light"
+setting appearance.compact_mode | Appearance | true
+setting appearance.editor_scheme | Appearance | "Islands Dark"
+setting appearance.startup_animation | Appearance | false
+setting appearance.ide_zoom | Appearance | 101
+setting appearance.focus_line | Appearance | false
+setting appearance.success_notes | Appearance | false
+setting appearance.button_names | Appearance | false
+setting appearance.language | Appearance | "bg"
+setting ai.enabled | Ai | true
+setting ai.endpoint | Ai | "http://localhost:11434/v1"
+setting ai.model | Ai | "local"
+setting ai.inline_completion | Ai | true
+setting ai.subscription | Ai | "claude"
+setting ai.claude_plan_mode | Ai | "terminal"
+setting ai.claude_backend | Ai | "plan"
+setting ai.claude_program | Ai | "/opt/claude/bin/claude"
+setting ai.claude_plan_max_sessions | Ai | 1
+setting ai.claude_plan_confirmed | Ai | true
+setting ai.terminal_lines | Ai | 1
+setting ai.attachment_chars | Ai+Advanced | 1
+setting ai.completion_model | Ai | "coder"
+setting ai.completion_endpoint | Ai | "http://localhost:8080/v1"
+setting ai.completion_api | Ai | "fim"
+setting ai.sessions.notify_needs_me | Ai | false
+setting ai.sessions.notify_turn_end | Ai | true
+setting ai.sessions.keyboard_approval | Ai | "space_twice"
+setting ai.sessions.no_sign_of_life_secs | Ai | 31
+setting vcs.update_method | VersionControl | "rebase"
+setting vcs.allow_force_push | VersionControl | false
+setting vcs.protected_branches | VersionControl | "release/*"
+setting git.ssh.allowClassicKexForAzureDevOps | VersionControl | false
+setting ssh.allowOwnProxyCommand | VersionControl | true
+setting code_style.right_margin | CodeStyle | 121
+setting code_style.show_right_margin | CodeStyle | false
+setting code_style.indents.Python | CodeStyle | {"indent": 2, "tab": 3, "use_tabs": true}
+setting mcp.http | Ai | true
+setting database.report_url | Advanced | "off"
+setting ui.driver.external | Ai | true
+setting project_view.compact_middle_packages | Advanced | false
+setting system.confirm_quit | SystemSettings | true
+setting system.reopen_last_project | SystemSettings | false
+setting system.save_on_frame_deactivation | SystemSettings | true
+setting notifications.log_info | Notifications | false
+setting intentions.disabled | (a list on Editor, switched back on there) | ["Add Javadoc"]
+label Appearance | Theme
+label Appearance | Editor color scheme
+label Appearance | Sync with OS
+label Appearance | Compact mode
+label Appearance | Startup animation
+label Appearance | Ferris IDEA Dark
+label Appearance | Ferris IDEA Light
+label Appearance | Islands Dark
+label Appearance | Islands Light
+label Appearance | Dark
+label Appearance | Light
+label Appearance | Darcula
+label Appearance | High Contrast
+label Appearance | Catppuccin Latte
+label Appearance | Catppuccin Mocha
+label Appearance | Dracula
+label Appearance | GitHub Dark
+label Appearance | GitHub Light
+label Appearance | Gruvbox Dark
+label Appearance | Nord
+label Appearance | One Dark
+label Appearance | Solarized Dark
+label Appearance | Solarized Light
+label Appearance | Tokyo Night
+label SystemSettings | Confirm before quitting
+label SystemSettings | Reopen the last project at start-up
+label SystemSettings | Save files when the window loses the focus
+label Notifications | Keep informational notes in the Notifications tool window
+label Editor | On Save
+label Editor | Remove trailing spaces on save (not on the caret line)
+label Editor | Ensure every saved file ends with a line break
+label Editor | Code Insight
+label Editor | Semantic highlighting from the language server
+label Editor | Show parameter name hints
+label Editor | Show usages of declarations
+label Editor | Show usages above the declaration (else at the line end)
+label Editor | Show code author
+label Editor | Code Folding
+label Editor | Fold one-line methods when a file opens
+label Editor | Fold the imports of Java and Kotlin files when a file opens
+label Editor | Show configuration values in place of ${…} placeholders
+label Font | Font
+label Font | Size
+label Font | Line spacing
+label Font | Enable ligatures
+label EditorTabs | Tab placement
+label EditorTabs | Tabs that do not fit
+label EditorTabs | Pinned tabs in a separate row
+label EditorTabs | Show file icon
+label EditorTabs | Show file extension
+label EditorTabs | Show the folder for equal names
+label EditorTabs | Mark modified tabs with *
+label EditorTabs | Show the full path on hover
+label EditorTabs | Close button position
+label EditorTabs | Close button on
+label EditorTabs | Sort tabs alphabetically
+label EditorTabs | Open new tabs at the end
+label EditorTabs | Preview tab (single click in the project tree)
+label EditorTabs | Tab limit
+label EditorTabs | When the limit is reached
+label EditorTabs | When the active tab closes, activate
+label CodeStyle | Hard wrap at
+label CodeStyle | Show the right margin in the editor
+label CodeStyle | Indentation
+label CodeStyle | Default
+label CodeStyle | C/C++
+label CodeStyle | CSS
+label CodeStyle | Go
+label CodeStyle | HTML
+label CodeStyle | Java
+label CodeStyle | JavaScript
+label CodeStyle | JSON
+label CodeStyle | Kotlin
+label CodeStyle | Less
+label CodeStyle | Markdown
+label CodeStyle | Python
+label CodeStyle | Ruby
+label CodeStyle | Rust
+label CodeStyle | SCSS
+label CodeStyle | SQL
+label CodeStyle | TypeScript
+label CodeStyle | YAML
+label Grammar | Commit messages
+label Grammar | Comments
+label Grammar | Documentation
+label Grammar | String literals
+label Plugins | Installed
+label Plugins | Install Plugin from Disk…
+label VersionControl | Update method
+label VersionControl | Allow force push (with lease)
+label VersionControl | Protected branches
+label VersionControl | Allow a classical SSH key exchange for Azure DevOps
+label VersionControl | Allow a ProxyCommand from the SSH configuration
+label DevContainers | Debugger: add SYS_PTRACE for this project
+label DevContainers | sudo: leave out no-new-privileges for this project
+label DevContainers | Feature registries
+label Terminal | Shell path
+label Ai | Use AI features
+label Ai | Claude
+label Ai | Connect with
+label Ai | My Claude plan
+label Ai | Anthropic API key
+label Ai | Chat
+label Ai | Chat uses
+label Ai | OpenAI-compatible API
+label Ai | Service
+label Ai | Endpoint
+label Ai | Model
+label Ai | API key
+label Ai | Inline completion
+label Ai | Suggest code at the caret
+label Ai | Request style
+label Ai | Completion uses
+label Ai | Agents
+label Ai | Find Agents on This Computer…
+label Ai | Edit Agent Configuration
+label Ai | Automation
+label Ai | Serve MCP to local agents over HTTP
+label Ai | Allow agents and scripts to operate the window
+label Ai | Terminal lines to attach
+label Advanced | Compact middle packages in the project tree
+label Advanced | Largest chat attachment
+label Advanced | Address for database problem reports
+label Appearance | Button Names
+label Appearance | Language
+label Editor | Highlight usages of the symbol at the caret
+label Editor | Show code folding arrows: on hover
+label Editor | Show code folding arrows: always
+label Editor | Disabled Intentions
+label Ai | Completion model
+label Ai | Completion endpoint
+label Ai | Sessions and agents
+label Ai | Notify when a session needs me
+label Ai | Notify when a turn ends
+label Ai | Approve with the keyboard
+label Ai | Show No sign of life after

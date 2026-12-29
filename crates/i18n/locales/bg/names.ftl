@@ -2,7 +2,7 @@
 ### needs native review
 
 window-project = Проект
-window-commit = Комит
+window-commit = Къмит
 window-git = Git
 window-problems = Проб{"\u00AD"}леми
 window-run = Изпъл{"\u00AD"}нение

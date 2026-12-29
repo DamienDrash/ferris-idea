@@ -220,7 +220,7 @@ pub fn inspect(doc: &SyntaxDocument) -> Vec<Finding> {
         let mut cursor = QueryCursor::new();
         let mut matches = cursor.matches(&query, doc.tree().root_node(), text.as_bytes());
         while let Some(m) = matches.next() {
-            for c in m.captures.iter().filter(|c| c.index == at) {
+            for c in m.captures().iter().filter(|c| c.index == at) {
                 if (i.check)(&c.node, text) {
                     out.push(Finding {
                         id: i.id,

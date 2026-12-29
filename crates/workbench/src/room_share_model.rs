@@ -6,7 +6,7 @@
 
 use std::collections::BTreeSet;
 
-use ferris_idea_i18n::t;
+use ferris_idea_i18n::protected;
 use serde_json::{Value, json};
 
 use crate::room_model::{RoomView, shown_name};
@@ -575,9 +575,9 @@ impl ShareModel {
     pub fn summary(&self) -> String {
         if let Some(local) = &self.local {
             return match &local.at {
-                None => t!("share-nobody"),
-                Some((at, false)) => t!("share-on-computer", address = at.as_str()),
-                Some((at, true)) => t!("share-on-network", address = at.as_str()),
+                None => protected!("share-nobody").into(),
+                Some((at, false)) => protected!("share-on-computer", address = at.as_str()).into(),
+                Some((at, true)) => protected!("share-on-network", address = at.as_str()).into(),
             };
         }
         match (&self.room, self.known) {

@@ -87,6 +87,8 @@ pub const ICONS: &[Icon] = &[
     icon!("ferris-idea/star"),
     // The private terminal tab (SPEC-0368 behaviour 12a).
     icon!("ferris-idea/lock"),
+    // What safe mode holds back (SPEC-0278 v12 behaviour 5e).
+    icon!("ferris-idea/shield"),
     icon!("ferris-idea/starOutline"),
     // The build tools window's toolbar, the folder roles of Maven and Gradle modules and the POM
     // file icon (SPEC-0100 v2, SPEC-0048 v3).
@@ -355,11 +357,13 @@ mod tests {
 
     #[test]
     fn every_icon_has_both_variants_and_files_map_to_bundled_icons() {
-        assert_eq!(ICONS.len(), 189);
+        assert_eq!(ICONS.len(), 190);
         // SPEC-0368 v2.5 behaviour 12a: the lock of the private terminal tab, light and dark.
         assert!(
             svg("ferris-idea/lock", true).is_some() && svg("ferris-idea/lock", false).is_some()
         );
+        // SPEC-0278 v12 behaviour 5e: the shield of what safe mode holds back.
+        assert!(svg("ferris-idea/shield", true) != svg("ferris-idea/shield", false));
         // SPEC-0068 v8 AK-15: the favourite stars, light and dark.
         assert!(
             svg("ferris-idea/star", true).is_some()

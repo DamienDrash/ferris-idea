@@ -148,7 +148,7 @@ impl Repo {
             return Ok(Vec::new());
         };
         let mut folders = Vec::new();
-        if let Ok(main) = self.repo.main_repo()
+        if let Some(main) = crate::work_tree::main_of(&self.repo)
             && let Some(w) = main.workdir()
         {
             folders.push((String::new(), real(w)));

@@ -11,6 +11,100 @@ are pull requests; a short hash marks a commit made without one.
 
 ## Unreleased
 
+## Ferris IDEA v1.19.0 — 2026-12-29
+
+Stage: stable
+
+**Updating is recommended**, above all if you let agents work or use a Git repository that keeps its files in another folder.
+
+- **Agents end when you end them.** Stopping an agent, closing its project window and quitting Ferris IDEA now also end the
+  programs the agent started.
+- **Git actions** work on the right repository when it keeps its files in another folder.
+- **Debug** asks for trust in every project you have not trusted.
+
+**What changes for you**
+
+- **Intel Macs** have a download, `FerrisIDEA-1.19.0-macos-x86_64.dmg`, signed and notarized. It is Experimental: a
+  contributor, pengpercy, tested a test build of it on a MacBook Pro (15,1) with macOS 15.8.5; it is not tested on our own
+  hardware.
+- **Menus, tooltips, breakpoints, run configurations and the merge view** speak German, Simplified Chinese and
+  Bulgarian. Much of the window is still English, and native speakers have not proofread these texts yet.
+- **Safe mode** says before the press that Run, Debug and Commit are held back.
+- **Empty places** in Run, Database and Search say what to do next.
+- **Settings:** the search finds words in any order, and a text not saved yet is marked "not applied".
+- **Settings** name the last change at the foot, and Undo takes it back.
+- **Bring Back:** after a delete in the Project tree, a button in the status bar puts the files back.
+- **Search Everywhere** tells screen readers what its field, tabs and results are, and the marked result is no longer cut off.
+- **Replace in Files:** Replace, Replace All and Close can be reached with Tab.
+- **Most text fields and tick boxes** have clearer borders in Ferris IDEA Dark and Light.
+- A `settings.toml` that is a symbolic link stays one.
+- **The notice at the end of a turn** stays until you are back, and the focus outline shows in Darcula.
+- **Agents** find six short guides over MCP for work in several steps; a guide grants no right.
+- **Agents** can ask for an overview of the project's sessions with the new tool `projects_overview`.
+- **The caret** in an empty field stands before the hint. Reported by ekovovo.
+- **Libraries** for Git, XML, system information and syntax parsing were updated to new major versions.
+
+**Still limited**
+
+- **Windows** stays an unsigned preview without an installer, tried only in virtual machines, not on a
+  Windows 11 PC. Agents that Ferris IDEA hosts, the link to Claude Code, most debuggers and a local Docker
+  engine do not work there yet.
+  [The full list](https://github.com/DamienDrash/ferris-idea/blob/v1.19.0/docs/PACKAGING.md#windows-preview).
+- **Linux:** the packages are unsigned, and the window was not checked on a real desktop, only on virtual ones.
+- **Agents on Linux** need user namespaces. Ubuntu needs a restart or one command after the Debian
+  package is installed; with the AppImage it is not possible there.
+  [How](https://github.com/DamienDrash/ferris-idea/blob/v1.19.0/packaging/linux/README.md#ai-agents-and-apparmor).
+- The sandbox for agents that need the network was tested on Linux with a made-up agent, not with a real
+  one from an installed package.
+- **Phones:** the apps were tested on a simulator, an emulator and, as development builds, on one iPhone.
+  The iPhone app is not offered in France.
+- **Screen readers** get only parts of the window; the editor's text is not among them.
+
+### Added
+- **Bring Back**: after a delete in the Project tree the status bar has a button that puts the files back (SPEC-0275) (#2428)
+- Settings: a line at the foot names the last change with both values and the file it is saved in, and Undo takes it back (SPEC-0388) (#2421)
+- **MCP tool `projects_overview`** — every agent session of the project with its state, changes, recorded checks and cost. Other projects are listed only with the right `portfolio`, by folder name and with numbers only (SPEC-0392) (#2413)
+- **A download for Intel Macs** (`FerrisIDEA-<version>-macos-x86_64.dmg`), signed and notarized. It is Experimental: a contributor tested a test build of it on a MacBook Pro (15,1) with macOS 15.8.5; it is not tested on our own hardware (#2406)
+- The MCP server offers six short guides (skills) for work in several steps, such as renaming with a preview, narrowing down a fault at a breakpoint or changing a database table; clients such as Claude Code list and load them, each names the rights it needs, and none grants one (SPEC-0391) (#2404)
+
+### Changed
+- The merge view speaks the language of the window: German, Simplified Chinese and Bulgarian (SPEC-0369) (#2431)
+- The dialog Run/Debug Configurations speaks the language of the window: German, Simplified Chinese and Bulgarian (SPEC-0369) (#2430)
+- The breakpoint popup and the Breakpoints dialog speak the language of the window: German, Simplified Chinese and Bulgarian (SPEC-0369) (#2427)
+- Ferris IDEA Dark and Ferris IDEA Light: the borders of text fields and tick boxes are easy to see, at least 3 : 1 against what is beside them (#2426)
+- **Search Everywhere for screen readers**: the field, tabs, switches and results have roles, names and states (SPEC-0067) (#2424)
+- The tooltips of the buttons speak the language of the window: German, Simplified Chinese and Bulgarian (SPEC-0369) (#2423)
+- The menus speak the language of the window: German, Simplified Chinese and Bulgarian (SPEC-0369) (#2422)
+- Settings: "Reset Page…" (was "Restore defaults") asks first, says how many settings it resets and can be undone (SPEC-0388) (#2421)
+- Settings: the search matches each word by itself, in any order and also in the plural, together with the page's name: "size font" goes to the font size, "warnings" to Inspections, "dark mode" to Appearance (SPEC-0388) (#2417)
+- Settings: the title, the search field, "Revert changes", "Restore defaults" and the close button follow the interface language; the names and texts of most pages are still English (SPEC-0388) (#2412)
+- **Empty Run window** says what to do and has a button for it: choose what to run, or add a run configuration (SPEC-0087) (#2409)
+- **Search Everywhere without a result** offers the next place to look; Enter or a click takes it (SPEC-0067) (#2409)
+- **Empty Database window** speaks the language of the window (SPEC-0089) (#2409)
+- In a project in safe mode, Run, Debug, Commit, Commit and Push… and Rollback carry a shield and say before you press them that they are held back; the Commit window says it above the message. The press refuses at once, saves and asks nothing, and offers "Trust Project…", which only asks (SPEC-0278, SPEC-0063) (#2396)
+- The safe mode banner is two lines high at most and names the key for "Trust Project…" in your language (SPEC-0278) (#2396)
+- The trust question offers "Trust Project" before the wider "Trust Every Project in …" (SPEC-0278) (#2396)
+- The questions before a rollback and about deleting a merged branch are written in the normal text color (SPEC-0061) (#2396)
+
+### Fixed
+- Replace in Files: Replace, Replace All and Close are reached with Tab and pressed with Enter or Space; until now they needed the mouse (#2425)
+- **Search Everywhere**: the marked result keeps its right edge inside the list (SPEC-0067) (#2424)
+- **Screen readers on Windows and Linux** get the words of plain labels, such as the state of a pairing or of an agent; they had no name there (SPEC-0319) (#2418)
+- Settings: Protected branches and Shell path are saved when you leave the field, and text not saved yet is marked "not applied", so no branch looks protected that is not. Esc restores the saved value (SPEC-0129) (#2416)
+- Settings: the Language row no longer says "100 % translated" for a program that is mostly English; it names the share of the texts prepared for translation and which parts those are (SPEC-0369) (#2415)
+- Closing a project window always ends its agents, as the question before it says (#2414)
+- Git actions also work in a repository that keeps its files in another folder (#2411)
+- Notify when a turn ends: the notice of the session shown stays until you are back in the window; until now it went again at once (SPEC-0388) (#2408)
+- Settings: the outline of the control that has the keys can be seen in the Darcula theme too (SPEC-0388) (#2408)
+- Stopping an agent also ends the programs it started, and quitting Ferris IDEA ends every agent hosted by it (SPEC-0393) (#2405)
+- **The caret** of an empty search field stands before the hint, not inside its first letter; reported by ekovovo (#2403)
+- A `settings.toml` that is a symbolic link, for example into a folder of dotfiles, stays a link: a changed setting is written to the file it leads to, and one that leads nowhere is left alone with the reason in the status bar (SPEC-0129) (#2402)
+- When the window loses the focus and a file could not be saved, the status bar now always says so and names the file, also while the project's session is busy (SPEC-0026) (#2396)
+
+### Security
+- Settings: agents and scripts that operate the window can no longer switch on by "Revert changes" or "Restore defaults" what only you may switch on (SPEC-0388) (#2421)
+- Debug asks for trust in every untrusted project (SPEC-0278) (#2396)
+
 ## Ferris IDEA v1.18.0 — 2026-12-29
 
 Stage: stable

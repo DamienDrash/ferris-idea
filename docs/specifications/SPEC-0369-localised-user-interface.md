@@ -1,6 +1,7 @@
 # SPEC-0369: Localised user interface — languages, message files, language setting, right-to-left, own languages
 
-- **Version:** 2 · **Date:** 2026-12-26 (v2: the Project Owner's order of 2026-12-26: the whole
+- **Version:** 2.1 · **Date:** 2026-12-29 (v2.1: the Language row says what is translated,
+  behaviour 8, AK-2) · 2026-12-26 (v2: the Project Owner's order of 2026-12-26: the whole
   interface becomes multilingual with the redesign, and a person can import languages of their own
   or change existing ones: behaviours 23 to 45, AK-15 to AK-32; behaviours 5, 8, 10, 19, 21 and 22
   changed) · 2026-12-06 (v1: the Project Owner's decisions of 2026-12-04: UI
@@ -79,6 +80,10 @@ security always stay Ferris IDEA's own.
    translates and, when marked, "needs review". Choosing saves the setting. **v2:** the person's own
    languages follow after the bundled ones, each marked as the person's (behaviour 36); the setting
    names one as `own:<file name without .ftl>`. `system` never chooses one of them. [GEN]
+   **v2.1:** the share counts the texts in the message files alone, so it is named as the share of
+   the texts prepared for translation, never as the share of the program. A line under the row
+   says that only parts of the window are prepared, names some of them, and that everything else is
+   in English; it goes when nothing in English is left. [GEN]
 9. **Following the system:** the system's preferred languages are tried in order; the first that
    a shipped language serves wins: the same tag; else the tag of its language alone (`de-AT` →
    `de`); Chinese in simplified script (`zh`, `zh-Hans…`, `zh-CN`, `zh-SG`) → `zh-CN`, traditional
@@ -364,7 +369,8 @@ security always stay Ferris IDEA's own.
 - **AK-2** Given this build, when the languages are listed, then English comes first and German
   (`Deutsch`), Bulgarian (`Български`) and Simplified Chinese (`简体中文`) follow with their share
   of translated messages; Bulgarian and Chinese are marked for review until a native speaker has
-  read them (behaviours 6–8).
+  read them (behaviours 6–8). (v2.1) The Language row names the share as that of the prepared
+  texts and the line under it names the parts, in each language.
 - **AK-3** Given the system languages `de-AT`, `zh-Hans-CN`, `zh-TW, de`, `bg_BG.UTF-8` or
   `ja-JP`, when the setting is `system`, then the window speaks German, Simplified Chinese,
   German, Bulgarian or English; a chosen language beats the system; `FERRIS_IDEA_LANG` beats both;

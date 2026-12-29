@@ -102,6 +102,9 @@
   "ui": {
     "*": {
       "foreground": "text-default"
+    },
+    "FerrisIDEA": {
+      "controlBorderColor": "#6F7A90"
     }
   }
 }

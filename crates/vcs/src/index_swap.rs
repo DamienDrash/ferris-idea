@@ -85,9 +85,6 @@ impl Repo {
         stdin: &[u8],
     ) -> Result<Vec<u8>, GitError> {
         let mut cmd = crate::remote::git_cmd(self.for_git()?);
-        for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX"] {
-            cmd.env_remove(name);
-        }
         let mut child = cmd
             .args(args)
             .envs(env.iter().copied())

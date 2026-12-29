@@ -206,7 +206,7 @@ pub fn field_frame() -> Div {
         .cursor_text()
         .rounded(px(CONTROL_CORNER))
         .border_1()
-        .border_color(c(p.separator))
+        .border_color(c(p.field_border()))
         // White on a light grey dialog, as on an island (SPEC-0060 v15 behaviour 20).
         .bg(c(p.island))
 }

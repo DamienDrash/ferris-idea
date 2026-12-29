@@ -8,6 +8,7 @@ use quick_xml::events::{BytesStart, Event};
 use serde::Serialize;
 
 use crate::buildtools::{FolderInfo, FolderRole};
+use crate::xml_error::xml_reason;
 
 /// Folder of the project files, relative to the project root.
 pub const IDEA_DIR: &str = ".idea";
@@ -556,10 +557,10 @@ fn element(start: &BytesStart) -> Result<Element, String> {
         ..Element::default()
     };
     for a in start.attributes() {
-        let a = a.map_err(|e| e.to_string())?;
+        let a = a.map_err(|e| xml_reason(&e))?;
         let value = a
             .normalized_value(quick_xml::XmlVersion::Implicit1_0)
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| xml_reason(&e))?;
         e.attrs
             .push((a.key.as_ref().to_owned(), value.into_owned()));
     }
@@ -570,7 +571,7 @@ fn parse_xml(text: &str) -> Result<Element, String> {
     let mut reader = Reader::from_str(text);
     let mut stack = vec![Element::default()];
     loop {
-        match reader.read_event().map_err(|e| e.to_string())? {
+        match reader.read_event().map_err(|e| xml_reason(&e))? {
             Event::Start(s) => stack.push(element(&s)?),
             Event::Empty(s) => {
                 let e = element(&s)?;
@@ -592,7 +593,7 @@ fn parse_xml(text: &str) -> Result<Element, String> {
             Event::GeneralRef(r) => {
                 let text = if r.is_char_ref() {
                     r.resolve_char_ref()
-                        .map_err(|e| e.to_string())?
+                        .map_err(|e| xml_reason(&e))?
                         .map(String::from)
                         .unwrap_or_default()
                 } else {

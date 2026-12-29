@@ -203,7 +203,7 @@ graph TD
 | `crates/sdk` | `ferris-idea-sdk` | early preview: call Ferris IDEA's capabilities from Rust over stdio, with stable error codes; the API will change | JSON over standard input and output |
 | `crates/refactoring` | `ferris-idea-refactoring` | empty placeholder: LSP refactorings and undo groups live in `languages` and `editor`, SQL rename in `database` | — |
 | `crates/workbench` | `ferris-idea-workbench` | window, editor view, project tree, tabs, tool windows, dialogs and popups | `gpui` (ADR-0003) |
-| `crates/mcp` | `ferris-idea-mcp` | MCP server: agents use the IDE as a tool (`SPEC-0006`, 507 tools in v1.18.0, ADR-0008) | `rmcp`; stdio, and Streamable HTTP on loopback over `hyper` (`SPEC-0221`) |
+| `crates/mcp` | `ferris-idea-mcp` | MCP server: agents use the IDE as a tool (`SPEC-0006`, 508 tools in v1.19.0, ADR-0008) | `rmcp`; stdio, and Streamable HTTP on loopback over `hyper` (`SPEC-0221`) |
 | `crates/app` | `ferris-idea` | binary: CLI, composition root, window self-test, MCP HTTP server of the running window | `gpui`, `tokio` |
 | `crates/bench` | `ferris-idea-bench` | performance budgets and the headless benchmark harness (`SPEC-0260`); not part of the product | `toml`; measures `editor` and `languages` directly |
 | `crates/hardening` | `ferris-idea-hardening` | fuzz targets for parsers and protocol decoders and the long-session MCP soak test (M8.2); not part of the product | depends on the domain crates and `mcp` it exercises; `cargo-fuzz` project beside it |

@@ -7,7 +7,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use ferris_idea_i18n::t;
+use ferris_idea_i18n::{Protected, protected};
 use ferris_idea_remote::LiveProject;
 use ferris_idea_remote::accept::{self, ACCESS_OFF, Access};
 use ferris_idea_remote::local::LOCAL;
@@ -302,7 +302,7 @@ impl WorkbenchView {
     pub(super) fn end_guest_dialog(&mut self) {
         if let Some(d) = self.pair_dialog.as_mut().filter(|d| d.model.guest) {
             d.model.abandon();
-            d.model.step = Step::Ended(t!("share-over"));
+            d.model.step = Step::Ended(protected!("share-over").into());
         }
     }
 
@@ -450,18 +450,18 @@ impl WorkbenchView {
         let m = &d.model;
         let p = Palette::current();
         let (_, controls, _) = d.controls();
-        let node = |role: Role, id: &str, name: &str| {
+        let node = |role: Role, id: &str, name: &Protected| {
             let decides = controls.iter().any(|x| x.id == id && x.decides);
             let effect = if decides { Effect::Trust } else { Effect::None };
             Semantics::new(role)
-                .name(name)
+                .name(name.as_str())
                 .test_id(id)
                 .focused(d.keys.focused() == Some(id))
                 .effects(&[effect])
                 .action(AxAction::Click)
         };
-        let button = |id: &'static str, label: String, primary: bool| {
-            let control = crate::metrics::button(id, label.clone(), primary)
+        let button = |id: &'static str, label: Protected, primary: bool| {
+            let control = crate::metrics::button(id, label.to_string(), primary)
                 .relative()
                 .semantics(node(Role::Button, id, &label))
                 .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
@@ -469,7 +469,7 @@ impl WorkbenchView {
                 }));
             d.keys.framed(id, control)
         };
-        let check = |id: String, label: String, on: bool, fixed: bool| {
+        let check = |id: String, label: Protected, on: bool, fixed: bool| {
             let pressed = id.clone();
             let control = div()
                 .id(gpui::SharedString::from(id.clone()))
@@ -487,13 +487,14 @@ impl WorkbenchView {
                 });
             d.keys.framed(&id, control)
         };
-        let title = if m.guest {
-            t!("share-title")
+        let title: Protected = if m.guest {
+            protected!("share-title")
         } else {
             "Pair a Device".into()
         };
         // A line of its own that agents and VoiceOver read, too.
-        let line = |id: &'static str, text: String, color| {
+        let line = |id: &'static str, text: Protected, color| {
+            let text = String::from(text);
             div()
                 .id(id)
                 .relative()
@@ -506,7 +507,7 @@ impl WorkbenchView {
             .relative()
             .semantics(
                 Semantics::new(Role::Dialog)
-                    .name(title.clone())
+                    .name(title.to_string())
                     .test_id("pair-dialog"),
             )
             .track_focus(&d.focus)
@@ -522,36 +523,45 @@ impl WorkbenchView {
             .border_color(c(p.separator))
             .rounded(px(8.))
             .shadow_lg()
-            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(title));
+            .child(
+                div()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(title.to_string()),
+            );
         let (code, link, last) = d.bridge.snapshot();
         let mut buttons = div().flex().gap_2().pt_1().child(div().flex_1());
         match &m.step {
             Step::Setup if m.guest => {
                 let ip = m.network_ip.map(|ip| ip.to_string());
                 let network = match ip.as_deref() {
-                    Some(ip) => t!("share-network", address = ip),
-                    None => t!("share-network-none"),
+                    Some(ip) => protected!("share-network", address = ip),
+                    None => protected!("share-network-none"),
                 };
                 let reach = match ip.as_deref().filter(|_| m.network) {
-                    Some(ip) => t!("share-reach-network", address = ip),
-                    None => t!("share-reach-computer"),
+                    Some(ip) => protected!("share-reach-network", address = ip),
+                    None => protected!("share-reach-computer"),
                 };
                 let color = if m.network { p.error_text } else { p.ui_text };
                 body = body
                     .child(line("pair-reach", reach, color))
                     .when(self.remote_access_state().is_some(), |b| {
-                        let text = t!("share-access-goes-off");
+                        let text = protected!("share-access-goes-off");
                         b.child(line("pair-access-goes-off", text, p.ui_muted))
                     })
                     .child(check("pair-network".into(), network, m.network, false))
-                    .child(check("pair-use-qr".into(), t!("share-qr"), m.qr, false));
+                    .child(check(
+                        "pair-use-qr".into(),
+                        protected!("share-qr"),
+                        m.qr,
+                        false,
+                    ));
                 buttons = buttons
-                    .child(button("pair-cancel", t!("share-cancel"), false))
-                    .child(button("pair-start", t!("share-start"), true));
+                    .child(button("pair-cancel", protected!("share-cancel"), false))
+                    .child(button("pair-start", protected!("share-start"), true));
             }
             Step::Setup => {
                 let network = match m.network_ip {
-                    Some(ip) => format!("Reachable from the network ({ip})"),
+                    Some(ip) => Protected::english(format!("Reachable from the network ({ip})")),
                     None => "Reachable from the network (no network address)".into(),
                 };
                 body = body
@@ -589,7 +599,7 @@ impl WorkbenchView {
                 let addr = m.listening.map(|a| a.to_string()).unwrap_or_default();
                 if m.qr {
                     body = body.child(div().text_color(c(p.ui_muted)).child(if m.guest {
-                        t!("share-invite-qr")
+                        String::from(protected!("share-invite-qr"))
                     } else {
                         "Scan this code on the device within 5 minutes; it works once.".into()
                     }));
@@ -599,7 +609,7 @@ impl WorkbenchView {
                 } else if let Some(code) = code {
                     body = body
                         .child(div().text_color(c(p.ui_muted)).child(if m.guest {
-                            t!("share-invite-code")
+                            String::from(protected!("share-invite-code"))
                         } else {
                             "On the device, enter this address and code within 5 minutes:".into()
                         }))
@@ -631,21 +641,23 @@ impl WorkbenchView {
                 fingerprint,
                 digits,
             } => {
-                let (asks, compare) = if m.guest {
+                let (asks, compare): (_, Protected) = if m.guest {
                     let (name, fp) = (device.as_str(), fingerprint.as_str());
                     (
-                        t!("share-digits-ask", name = name, fingerprint = fp),
-                        t!("share-digits-compare"),
+                        protected!("share-digits-ask", name = name, fingerprint = fp),
+                        protected!("share-digits-compare"),
                     )
                 } else {
                     (
-                        format!("Device “{device}” ({fingerprint}) wants to pair."),
+                        Protected::english(format!(
+                            "Device “{device}” ({fingerprint}) wants to pair."
+                        )),
                         "Check that the device shows the same six digits:".into(),
                     )
                 };
                 body = body
                     .child(line("pair-asks", asks, p.ui_text))
-                    .child(div().text_color(c(p.ui_muted)).child(compare))
+                    .child(div().text_color(c(p.ui_muted)).child(compare.to_string()))
                     .child(
                         div()
                             .id("pair-digits")
@@ -668,7 +680,7 @@ impl WorkbenchView {
                 for r in Right::ALL {
                     body = body.child(check(
                         format!("pair-right-{}", r.name()),
-                        right_line(r).to_owned(),
+                        right_line(r).into(),
                         m.granted(r),
                         r == Right::View,
                     ));
@@ -681,20 +693,28 @@ impl WorkbenchView {
                 let name = device.as_str();
                 body = body.child(line(
                     "pair-role-ask",
-                    t!("share-role-ask", name = name),
+                    protected!("share-role-ask", name = name),
                     p.ui_text,
                 ));
                 for r in GUEST_ROLES {
-                    let label = format!("{} – {}", role_label(r), role_line(r));
+                    let label = Protected::english(format!("{} – {}", role_label(r), role_line(r)));
                     body = body.child(check(role_id(r).into(), label, m.role == r, false));
                 }
                 if m.role == GuestRole::Runner {
-                    let warning = t!("share-runner-warning", name = name);
+                    let warning = protected!("share-runner-warning", name = name);
                     body = body.child(line("pair-runner-warning", warning, p.error_text));
                 }
                 buttons = buttons
-                    .child(button("pair-let-in", t!("share-let-in-button"), false))
-                    .child(button("pair-role-cancel", t!("share-cancel"), false));
+                    .child(button(
+                        "pair-let-in",
+                        protected!("share-let-in-button"),
+                        false,
+                    ))
+                    .child(button(
+                        "pair-role-cancel",
+                        protected!("share-cancel"),
+                        false,
+                    ));
             }
             Step::Ended(what) => {
                 body = body.child(

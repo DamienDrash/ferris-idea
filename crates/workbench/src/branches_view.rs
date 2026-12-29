@@ -942,21 +942,7 @@ impl Render for BranchesView {
                             .flex_1()
                             .h(px(18.))
                             .overflow_hidden()
-                            .child(self.filter.clone())
-                            .when(empty, |d| {
-                                d.child(
-                                    div()
-                                        .absolute()
-                                        .top_0()
-                                        // Where the text starts, as in the other fields.
-                                        .left(px(8.))
-                                        .h(px(18.))
-                                        .flex()
-                                        .items_center()
-                                        .text_color(c(p.ui_dim))
-                                        .child(placeholder),
-                                )
-                            }),
+                            .child(crate::field_hint::with_hint(&self.filter, placeholder, cx)),
                     )
                     .when(!empty, |d| {
                         d.child(

@@ -50,8 +50,8 @@ zeroize = "1"
 # checks and indexes a received pack while it streams, with a limit for one object. rustls carries
 # the connection, and the platform decides about the certificate (behaviour 89), so no list of
 # roots comes along.
-gix = { version = "0.90", default-features = false, features = ["excludes", "revision", "sha1"] }
-gix-pack = { version = "0.77", default-features = false, features = ["sha1", "streaming-input"] }
+gix = { version = "0.91", default-features = false, features = ["excludes", "revision", "sha1"] }
+gix-pack = { version = "0.78", default-features = false, features = ["sha1", "streaming-input"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
 [dev-dependencies]

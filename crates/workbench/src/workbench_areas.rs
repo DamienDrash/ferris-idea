@@ -85,7 +85,6 @@ impl WorkbenchView {
     /// The areas shown now, in the order of the key.
     pub fn areas(&self, cx: &App) -> Vec<Area> {
         let bars = self.tool_layout.stripes;
-        let safe_mode = self.remote_untrusted() || self.safe_mode && !self.files_elsewhere();
         let panels = [Side::Left, Side::Bottom, Side::Right].map(|side| {
             self.shown_tool_windows().into_iter().filter(move |w| {
                 self.tool_layout.side(*w) == side
@@ -95,7 +94,7 @@ impl WorkbenchView {
         });
         [
             (Area::Header, true),
-            (Area::SafeMode, safe_mode),
+            (Area::SafeMode, self.in_safe_mode()),
             (Area::LeftBar, bars),
             (Area::RightBar, bars),
         ]

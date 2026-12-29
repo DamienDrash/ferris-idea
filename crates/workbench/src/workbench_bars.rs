@@ -49,7 +49,7 @@ enum Part {
 }
 
 /// The width of a text of `size` in the window's font.
-fn measure(window: &Window, size: f32) -> impl Fn(&str) -> f32 + use<> {
+pub(super) fn measure(window: &Window, size: f32) -> impl Fn(&str) -> f32 + use<> {
     let system = window.text_system().clone();
     let font = window.text_style().font();
     move |text| {

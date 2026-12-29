@@ -10,13 +10,16 @@
 
 use std::path::PathBuf;
 
+use ferris_idea_ui::tooltip::{self, Tip};
 use ferris_idea_workbench::appearance::{IdeSettingsFile, ThemeFile, ide_settings};
 use ferris_idea_workbench::keymaps::UserKeymapFile;
 use ferris_idea_workbench::language;
 use ferris_idea_workbench::project_windows::{QuitsInHarness, RecentProjectsFile};
+use ferris_idea_workbench::semantics;
 use ferris_idea_workbench::settings_model::Page;
+use ferris_idea_workbench::tips::{self, Tipped, declared};
 use ferris_idea_workbench::welcome_view::{WelcomePluginsDir, WelcomeView, show, welcome_window};
-use gpui::{AppContext, TestAppContext, WindowHandle};
+use gpui::{AppContext, InteractiveElement, TestAppContext, WindowHandle};
 
 fn folder() -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
@@ -41,6 +44,7 @@ fn drawn(handle: WindowHandle<WelcomeView>, cx: &mut TestAppContext) -> String {
 /// SPEC-0369 AK-6, AK-7, AK-12, AK-14.
 #[gpui::test]
 fn a_chosen_language_shows_at_the_next_frame(cx: &mut TestAppContext) {
+    semantics::set_consumer(semantics::Consumer::SelfTest, true);
     let dir = folder();
     let file = dir.join("settings.toml");
     {
@@ -76,6 +80,26 @@ fn a_chosen_language_shows_at_the_next_frame(cx: &mut TestAppContext) {
         assert_eq!(drawn(handle, cx), title, "{tag}");
     }
 
+    // The tooltips of the buttons, with their shortcut; what agents read of them stays English.
+    ferris_idea_i18n::set_language("de");
+    let run = declared!(MAIN_TOOLBAR, "run-button");
+    let more = declared!(MAIN_TOOLBAR, "run-more");
+    let keymap = ferris_idea_workbench::keymaps::current();
+    let (german, english) = (tips::of(run), Tip::of(run, &keymap, true));
+    assert_eq!(german.title, "Ausführen");
+    assert_eq!((german.shortcut, "Run"), (english.shortcut, run.title));
+    let detail = "Die aktuelle Datei profilen, ausführen oder debuggen";
+    assert_eq!(tips::of(more).details, [detail]);
+    let _ = gpui::div().id("a").tip(more);
+    let _ = gpui::div()
+        .id("b")
+        .tip_with("run-button", move || tips::of(run));
+    for control in [run, more] {
+        let read = tooltip::declared_text(control.name, &keymap, true).unwrap();
+        assert!(read.starts_with(control.title), "{read}");
+    }
+    ferris_idea_i18n::set_language("en");
+
     // Settings › Appearance › Language: System first; a step saves the next choice.
     handle
         .update(cx, |view, window, cx| {
@@ -89,6 +113,27 @@ fn a_chosen_language_shows_at_the_next_frame(cx: &mut TestAppContext) {
         .read_with(cx, |view, _| view.settings_dialog())
         .unwrap()
         .expect("the settings dialog");
+    // The frame of the dialog speaks the window's language too (SPEC-0388 behaviour 77).
+    let before = ferris_idea_i18n::current_language();
+    for (tag, search, close) in [
+        ("de", "Einstellungen durchsuchen", "Schließen"),
+        ("en", "Search settings", "Close"),
+    ] {
+        ferris_idea_i18n::set_language(tag);
+        cx.update(|cx| cx.refresh_windows());
+        drawn(handle, cx);
+        let names = cx
+            .update_window(handle.into(), |_, window, _| {
+                let tree = semantics::tree(semantics::window_id(window)).expect("the tree");
+                ["settings-search", "settings-close"].map(|id| {
+                    let node = tree.iter().find(|n| n.test_id() == Some(id));
+                    node.and_then(|n| n.name()).unwrap_or_default().to_owned()
+                })
+            })
+            .unwrap();
+        assert_eq!(names, [search, close].map(str::to_owned), "{tag}");
+    }
+    ferris_idea_i18n::set_language(&before);
     dialog.update(cx, |v, cx| {
         v.step_language(1, cx);
         v.step_language(1, cx);

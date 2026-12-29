@@ -197,5 +197,24 @@ fn header_keeps_tabs_whole_and_the_note_on_one_line(cx: &mut TestAppContext) {
             "{width} points: Close in view"
         );
     }
+    // SPEC-0369 behaviour 14: where the words do not fit beside each other (a long language, a high
+    // zoom), the buttons take lines of their own and every one stays in view.
+    for width in [700., 520., 360.] {
+        cx.simulate_resize(gpui::size(px(width), px(640.)));
+        draw(cx);
+        for id in [
+            "merge-resolve-simple",
+            "merge-accept-left",
+            "merge-accept-right",
+            "merge-apply",
+            "merge-close",
+        ] {
+            assert!(
+                shown(id, cx).is_some_and(|s| s.1),
+                "{width} points: {id} in view"
+            );
+        }
+        tabs_keep_their_width(width, cx);
+    }
     let _ = std::fs::remove_dir_all(&settings);
 }

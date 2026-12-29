@@ -21,8 +21,8 @@ ignore = "0.4"
 # The files Git tracks are the project's own even when an ignore rule matches them (SPEC-0148 v4
 # behaviour 7): the index is read from the file, no git process. Already in the tree through
 # `gix` of ferris-idea-vcs, same version.
-gix-index = { version = "0.58", default-features = false, features = ["sha1"] }
-quick-xml = "0.42"
+gix-index = { version = "0.59", default-features = false, features = ["sha1"] }
+quick-xml = "0.43"
 regex = "1"
 # The knowledge graph's store in format 2 (SPEC-0372 v1.5 open point 30): the SQLite crate of the
 # database tools, same version and its one feature `bundled` (the pinned SQLite compiled in, no

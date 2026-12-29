@@ -8,6 +8,7 @@
 
 use std::collections::BTreeMap;
 
+use ferris_idea_core::xml_error::xml_reason;
 use quick_xml::Reader;
 use quick_xml::events::Event;
 use serde::Serialize;
@@ -325,7 +326,7 @@ pub fn parse_schemes(xml: &str) -> Result<Vec<SchemeFile>, ThemeError> {
     loop {
         let event = reader
             .read_event()
-            .map_err(|e| ThemeError::Xml(e.to_string()))?;
+            .map_err(|e| ThemeError::Xml(xml_reason(&e)))?;
         let (start, empty) = match &event {
             Event::Start(e) => (Some(e.clone()), false),
             Event::Empty(e) => (Some(e.clone()), true),
@@ -337,7 +338,7 @@ pub fn parse_schemes(xml: &str) -> Result<Vec<SchemeFile>, ThemeError> {
                 attrs.insert(
                     a.key.as_ref().to_owned(),
                     a.normalized_value(quick_xml::XmlVersion::Implicit1_0)
-                        .map_err(|e| ThemeError::Xml(e.to_string()))?
+                        .map_err(|e| ThemeError::Xml(xml_reason(&e)))?
                         .into_owned(),
                 );
             }

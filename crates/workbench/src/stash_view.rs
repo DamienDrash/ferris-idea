@@ -316,7 +316,6 @@ impl Render for StashDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::current();
         let check = |on: bool| if on { "☑" } else { "☐" };
-        let empty = self.message.read(cx).state.buffer.is_empty();
         div()
             .id("stash-dialog")
             .occlude()
@@ -343,20 +342,11 @@ impl Render for StashDialog {
                         .flex_1()
                         // The field needs a height of its own, or its text is cut off.
                         .h(px(18.))
-                        .child(self.message.clone())
-                        .when(empty, |d| {
-                            d.child(
-                                div()
-                                    .absolute()
-                                    .top_0()
-                                    .left(px(8.))
-                                    .h_full()
-                                    .flex()
-                                    .items_center()
-                                    .text_color(c(p.ui_dim))
-                                    .child("Message (↑/↓ earlier messages)"),
-                            )
-                        }),
+                        .child(crate::field_hint::with_hint(
+                            &self.message,
+                            "Message (↑/↓ earlier messages)",
+                            cx,
+                        )),
                 ),
             )
             .child(

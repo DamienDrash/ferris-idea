@@ -34,6 +34,7 @@ What differs from the published crates, and nothing else, each place marked with
 - Change 22: the desktop portals on Linux speak zbus 6 ([`0022-portals-zbus6.patch`](../gpui-patches/0022-portals-zbus6.patch))
 - Change 23: the content view of a macOS window keeps its class ([`0023-content-view-class.patch`](../gpui-patches/0023-content-view-class.patch))
 - Change 24: a new window on Wayland fits the usable area of its screen ([`0024-first-size.patch`](../gpui-patches/0024-first-size.patch))
+- Change 25: the Window menu of macOS may have a translated name ([`0025-window-menu-name.patch`](../gpui-patches/0025-window-menu-name.patch))
 
 `scripts/gpui-vendor.sh --verify` shows that the folders are the release plus these patches.
 Why the crates are vendored: `docs/architecture/GPUI_UPSTREAM_MIGRATION.md`, sections 3 and 4.

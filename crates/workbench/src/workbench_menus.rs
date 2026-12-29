@@ -1851,7 +1851,11 @@ impl WorkbenchView {
                     }
                 }
             }
-            if deleted.len() == plans.len() {
+            // Several deleted items are one step (v16 behaviour 37).
+            self.file_undo.join_last(kept);
+            if deleted.len() == plans.len() && !remote && not_kept.is_none() {
+                self.answer_deleted(cx);
+            } else if deleted.len() == plans.len() {
                 let what = match deleted.as_slice() {
                     [one] => one
                         .file_name()
@@ -1859,17 +1863,11 @@ impl WorkbenchView {
                         .unwrap_or_default(),
                     many => format!("{} items", many.len()),
                 };
-                self.status = Some(if remote {
-                    format!("Deleted {what} on the host")
-                } else {
-                    match not_kept {
-                        None => format!("Deleted {what} (kept in Local History)"),
-                        Some(why) => format!("Deleted {what}: {why}"),
-                    }
+                self.status = Some(match not_kept {
+                    Some(why) => format!("Deleted {what}: {why}"),
+                    None => format!("Deleted {what} on the host"),
                 });
             }
-            // Several deleted items are one step (v16 behaviour 37).
-            self.file_undo.join_last(kept);
             self.relist(&deleted);
             self.tree = self.tree.reloaded();
         }

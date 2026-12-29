@@ -7,6 +7,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use ferris_idea_ui::theme::Rgba;
+use ferris_idea_ui::tooltip::Tip;
 use ferris_idea_vcs::{CommitOptions, Repo};
 use gpui::{Context, Entity, FocusHandle, KeyDownEvent, Window, div, prelude::*, px, rgb, rgba};
 
@@ -20,6 +21,7 @@ use ferris_idea_core::changelists::Changelists;
 
 mod changelists;
 mod keys;
+use crate::held_back::{self, Held};
 use crate::icon_images::icon;
 use crate::palette::Palette;
 use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
@@ -80,6 +82,8 @@ pub enum CommitEvent {
     RolledBack(Vec<PathBuf>),
     /// Escape in a field: the keyboard goes back to the editor (v14 behaviour 25).
     FocusEditor,
+    /// A press on what safe mode holds back (v15 behaviour 26).
+    HeldBack,
     /// A text for the status bar (v10 behaviour 22: the message history).
     Status(String),
 }
@@ -105,6 +109,8 @@ pub enum CommitPlace {
 /// Changes of the repository at the workspace root and the message for the next commit.
 pub struct CommitView {
     root: PathBuf,
+    /// The project is in safe mode, so Git changes nothing (v15 behaviour 26).
+    held: bool,
     list: CommitList,
     /// The row last clicked (SPEC-0084 behaviour 1).
     current: Option<String>,
@@ -216,6 +222,7 @@ impl CommitView {
         cx.observe(&list_name, |_, _, cx| cx.notify()).detach();
         let mut view = Self {
             root: root.to_path_buf(),
+            held: false,
             list: CommitList::default(),
             current: None,
             unsaved: Vec::new(),
@@ -351,12 +358,43 @@ impl CommitView {
     /// Whether Commit has something to do; else says in the view what is missing (`SPEC-0389`
     /// behaviour 58).
     fn ready_to_commit(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.refused(cx) {
+            return false;
+        }
         let ready = self.amend || !self.list.selected().is_empty();
         if !ready {
             self.note = Some(("Check at least one file to commit it".into(), false));
             cx.notify();
         }
         ready && !self.committing
+    }
+
+    /// Whether safe mode holds Commit and Rollback back.
+    pub fn held(&self) -> bool {
+        self.held
+    }
+
+    /// The project got or lost its trust; an open question of Rollback goes with it.
+    pub fn set_held(&mut self, held: bool, cx: &mut Context<Self>) {
+        self.held = held;
+        if held {
+            self.rollback = None;
+        }
+        cx.notify();
+    }
+
+    /// Refuses a press in safe mode; whether it did. The trust of a project on this machine is read
+    /// again, it may have changed outside the window.
+    fn refused(&self, cx: &mut Context<Self>) -> bool {
+        let held = if self.files_elsewhere() {
+            self.held
+        } else {
+            !ferris_idea_core::trust::allows_project_code(&self.root)
+        };
+        if held {
+            cx.emit(CommitEvent::HeldBack);
+        }
+        held
     }
 
     /// Focus handle of the message field.
@@ -706,6 +744,9 @@ impl CommitView {
 
     /// Asks the workbench to save the open files and commit (behaviour 5).
     pub fn commit(&mut self, cx: &mut Context<Self>) {
+        if self.refused(cx) {
+            return;
+        }
         self.push_after = false;
         cx.emit(CommitEvent::Commit);
     }
@@ -774,6 +815,9 @@ impl CommitView {
 
     /// Asks to roll back the checked changes, or the selected row (v5 behaviour 10).
     pub fn ask_rollback(&mut self, cx: &mut Context<Self>) {
+        if self.refused(cx) {
+            return;
+        }
         let targets = self.list.rollback_targets(self.current.as_deref());
         if targets.is_empty() {
             self.note = Some(("No changes to roll back".into(), false));
@@ -1024,6 +1068,7 @@ impl CommitView {
             .name
             .strip_prefix("commit-tool-")
             .unwrap_or(control.name);
+        let held = (self.held && id == "rollback").then_some(Held::Git);
         div()
             .id(control.name)
             .size(px(24.))
@@ -1034,8 +1079,24 @@ impl CommitView {
             .text_color(c(p.ui_muted))
             .when(on, |d| d.bg(c(p.tree_selection)))
             .hover(|s| s.bg(c(p.toolbar_hover)))
-            .child(icon(icon_key))
-            .tip(control)
+            .child(held_back::marked(icon(icon_key), held))
+            .map(|d| match held {
+                None => d.tip(control),
+                Some(_) => d
+                    .tip_with(control.name, move || {
+                        let keys = crate::keymaps::current();
+                        held_back::tip(Tip::of(control, &keys, crate::tips::macos()), held)
+                    })
+                    .relative()
+                    .semantics(held_back::described(
+                        Semantics::new(Role::Button)
+                            .name(control.title)
+                            .test_id(control.name)
+                            .action(AxAction::Click)
+                            .effects(&[Effect::VcsWrite]),
+                        held,
+                    )),
+            })
             .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
                 this.press(id, cx);
             }))
@@ -1374,22 +1435,13 @@ impl CommitView {
                             .h(px(24.))
                             .rounded(px(4.))
                             .border_1()
-                            .border_color(c(p.separator))
+                            .border_color(c(p.field_border()))
                             .overflow_hidden()
-                            .child(self.author.clone())
-                            .when(self.author(cx).is_empty(), |d| {
-                                d.child(
-                                    div()
-                                        .absolute()
-                                        .top_0()
-                                        .left(px(4.))
-                                        .h(px(22.))
-                                        .flex()
-                                        .items_center()
-                                        .text_color(c(p.ui_dim))
-                                        .child("Name <email>"),
-                                )
-                            }),
+                            .child(crate::field_hint::with_hint(
+                                &self.author,
+                                "Name <email>",
+                                cx,
+                            )),
                     ),
             )
     }
@@ -1521,6 +1573,22 @@ fn button(id: &'static str, label: &'static str, primary: bool) -> gpui::Statefu
         .child(label)
 }
 
+/// `button` with the shield before its word and the words in its tooltip while `held`.
+fn held_button(
+    button: gpui::Stateful<gpui::Div>,
+    name: &'static str,
+    held: Option<Held>,
+) -> gpui::Stateful<gpui::Div> {
+    if held.is_none() {
+        return button;
+    }
+    button
+        .flex_row_reverse()
+        .gap(px(5.))
+        .child(held_back::shield(14.))
+        .tip_text(name, held_back::tip(Tip::default(), held))
+}
+
 /// The border of the button that has the keyboard focus.
 fn ring(style: gpui::StyleRefinement) -> gpui::StyleRefinement {
     style.border_color(c(Palette::current().ui_text))
@@ -1535,7 +1603,11 @@ fn checkbox(state: Option<bool>) -> gpui::Div {
         .flex_none()
         .rounded(px(3.))
         .border_1()
-        .border_color(if on { c(p.accent) } else { c(p.ui_dim) })
+        .border_color(if on {
+            c(p.accent)
+        } else {
+            c(p.box_border(p.ui_dim))
+        })
         .when(on, |d| d.bg(c(p.accent)))
         .flex()
         .items_center()
@@ -1567,7 +1639,10 @@ impl CommitView {
         let p = Palette::current();
         let rows: Vec<gpui::AnyElement> = self.rows().iter().map(|r| self.row(r, cx)).collect();
         let empty = rows.is_empty();
-        let can_commit = (self.amend || !self.list.selected().is_empty()) && !self.committing;
+        let held = self.held.then_some(Held::Git);
+        // Held back, a press says why.
+        let can_commit =
+            self.held || (self.amend || !self.list.selected().is_empty()) && !self.committing;
         let placeholder = self.placeholder_shown(cx);
         let amend = self.amend;
         let has_last = self.last.is_some();
@@ -1632,6 +1707,26 @@ impl CommitView {
                     .on_click(cx.listener(move |this, _, _, cx| this.set_amend(!amend, cx))),
             )
             .when_some(self.history_list(cx), |d, list| d.child(list))
+            .when(self.held, |d| {
+                let words = ferris_idea_i18n::t!("trust-held-commit");
+                d.child(
+                    div()
+                        .id("commit-held")
+                        .flex_none()
+                        .relative()
+                        .flex()
+                        .gap(px(6.))
+                        .px_3()
+                        .pb_2()
+                        .semantics(
+                            Semantics::new(Role::Status)
+                                .name(words.clone())
+                                .test_id("commit-held"),
+                        )
+                        .child(held_back::shield(16.))
+                        .child(div().flex_1().min_w_0().child(words)),
+                )
+            })
             .child(
                 div()
                     .relative()
@@ -1640,7 +1735,7 @@ impl CommitView {
                     .mx_2()
                     .rounded(px(6.))
                     .border_1()
-                    .border_color(c(p.separator))
+                    .border_color(c(p.field_border()))
                     .overflow_hidden()
                     .map(|d| {
                         if live {
@@ -1652,8 +1747,7 @@ impl CommitView {
                             div()
                                 .id("commit-message-shown")
                                 .size_full()
-                                .px(px(6.))
-                                .pt(px(4.))
+                                .px(px(crate::editor_view::TEXT_PADDING))
                                 .child(text)
                                 .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
                                     window.focus(&focus, cx);
@@ -1661,14 +1755,7 @@ impl CommitView {
                         )
                     })
                     .when(placeholder, |d| {
-                        d.child(
-                            div()
-                                .absolute()
-                                .top(px(4.))
-                                .left(px(6.))
-                                .text_color(c(p.ui_dim))
-                                .child(MESSAGE_PLACEHOLDER),
-                        )
+                        d.child(crate::field_hint::hint_over(MESSAGE_PLACEHOLDER))
                     }),
             )
             .when_some(self.hook_output.clone(), |d, out| {
@@ -1711,10 +1798,11 @@ impl CommitView {
                             } else {
                                 "Commit"
                             },
-                            true,
+                            !self.held,
                         )
+                        .map(|d| held_button(d, "commit-button", held))
                         .relative()
-                        .semantics(
+                        .semantics(held_back::described(
                             Semantics::new(Role::Button)
                                 .name(if amend { "Amend Commit" } else { "Commit" })
                                 .test_id("commit-button")
@@ -1722,7 +1810,8 @@ impl CommitView {
                                 .busy(self.committing)
                                 .action(AxAction::Click)
                                 .effects(&[Effect::VcsWrite]),
-                        )
+                            held,
+                        ))
                         .when(!can_commit, |d| d.opacity(0.5))
                         .when(live, |d| {
                             d.track_focus(&self.stops.commit).border_1().focus(ring)
@@ -1735,15 +1824,17 @@ impl CommitView {
                     )
                     .child(
                         button("commit-and-push-button", "Commit and Push…", false)
+                            .map(|d| held_button(d, "commit-and-push-button", held))
                             .relative()
-                            .semantics(
+                            .semantics(held_back::described(
                                 Semantics::new(Role::Button)
                                     .name("Commit and Push…")
                                     .test_id("commit-and-push-button")
                                     .enabled(can_commit)
                                     .action(AxAction::Click)
                                     .effects(&[Effect::VcsWrite, Effect::Remote]),
-                            )
+                                held,
+                            ))
                             .when(!can_commit, |d| d.opacity(0.5))
                             .when(live, |d| d.track_focus(&self.stops.push).focus(ring))
                             .on_click(cx.listener(|this, _, _, cx| {

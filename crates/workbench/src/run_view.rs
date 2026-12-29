@@ -1,6 +1,7 @@
 //! The Run tool window and the run configuration chooser (`SPEC-0087`).
 
 use crate::semantics::{Annotated, Role, Semantics};
+use ferris_idea_i18n::t;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -69,6 +70,8 @@ pub enum RunViewEvent {
     OpenSource(PathBuf, usize),
     /// Say this in the status bar.
     Status(String),
+    /// The button of the empty window (behaviour 21): carry out this action.
+    Offer(&'static str),
 }
 
 /// What the test results tree of a tab shows, for checks.
@@ -280,6 +283,10 @@ pub struct RunView {
     polling: bool,
     scroll: UniformListScrollHandle,
     focus: FocusHandle,
+    /// The button of the empty window.
+    offer: FocusHandle,
+    /// Whether the project has a run configuration.
+    configured: bool,
     /// When the tabs were last published for `run_output` (`SPEC-0313` behaviour 9).
     published: Option<std::time::Instant>,
     /// Scroll to End: new lines scroll the console down (`SPEC-0087` v6 behaviour 12).
@@ -302,11 +309,51 @@ impl RunView {
             polling: false,
             scroll: UniformListScrollHandle::new(),
             focus: cx.focus_handle(),
+            offer: cx.focus_handle(),
+            configured: false,
             published: None,
             follow: true,
             soft_wrap: false,
             menu_open: None,
         }
+    }
+
+    /// What gets the focus when the window is opened or activated: in an empty window its button
+    /// (behaviour 21).
+    pub fn entry_focus(&self) -> FocusHandle {
+        match self.tabs.is_empty() {
+            true => self.offer.clone(),
+            false => self.focus.clone(),
+        }
+    }
+
+    /// Notes whether the project has a run configuration: the empty window offers to choose one,
+    /// else to add the first.
+    pub(crate) fn set_configured(&mut self, configured: bool) {
+        self.configured = configured;
+    }
+
+    /// The sentence and the button of the window before anything ran.
+    fn empty(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let (sentence, words, action) = match self.configured {
+            true => (
+                t!("empty-run"),
+                t!("empty-run-choose"),
+                "ChooseRunConfiguration",
+            ),
+            false => (
+                t!("empty-run-none"),
+                t!("empty-run-add"),
+                "editRunConfigurations",
+            ),
+        };
+        let button = crate::empty_place::button("run-empty-button", words)
+            .track_focus(&self.offer)
+            .map(crate::welcome_view::stop)
+            .on_click(cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
+                cx.emit(RunViewEvent::Offer(action));
+            }));
+        crate::empty_place::place("run-empty", sentence, button).flex_1()
     }
 
     fn tab_index(&mut self, name: &str) -> usize {
@@ -964,7 +1011,12 @@ impl RunView {
 }
 
 impl Render for RunView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The button goes with the first run; its focus goes to the console.
+        if !self.tabs.is_empty() && self.offer.is_focused(window) {
+            let console = self.focus.clone();
+            window.defer(cx, move |window, cx| window.focus(&console, cx));
+        }
         // The "More" tooltip stayed next to the open ⋮ menu (SPEC-0294 v4 behaviour 11).
         if self.menu_open.is_some() {
             ferris_idea_ui::tooltip::hold_this_frame();
@@ -1021,7 +1073,9 @@ impl Render for RunView {
         ]));
         // Soft-Wrap gives lines of different heights, so the wrapped console is a plain scrolled
         // column (v6 behaviour 12); without it the fixed-height list draws only what is visible.
-        let console = if self.soft_wrap {
+        let console = if self.tabs.is_empty() {
+            self.empty(cx).into_any_element()
+        } else if self.soft_wrap {
             // Keyed by the selected row: another test's details start at the top (v5
             // behaviour 13).
             let row = tab.and_then(|t| t.tests.as_ref()).map_or(0, |t| t.selected);

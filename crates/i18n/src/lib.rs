@@ -16,8 +16,11 @@ use std::{
 use fluent_bundle::{FluentArgs, FluentResource, FluentValue, concurrent::FluentBundle};
 use unic_langid::LanguageIdentifier;
 
+mod protected;
 mod pseudo;
 pub mod syntax;
+
+pub use protected::{MARK, Protected};
 
 include!(concat!(env!("OUT_DIR"), "/files.rs"));
 
@@ -103,6 +106,11 @@ impl<'a> From<&'a String> for Arg<'a> {
 impl From<String> for Arg<'_> {
     fn from(v: String) -> Self {
         Arg::Text(Cow::Owned(v))
+    }
+}
+impl<'a> From<&'a Protected> for Arg<'a> {
+    fn from(v: &'a Protected) -> Self {
+        Arg::Text(Cow::Borrowed(v.as_str()))
     }
 }
 impl<'a> From<Cow<'a, str>> for Arg<'a> {
@@ -276,8 +284,28 @@ fn english() -> Arc<Catalog> {
     EN.get_or_init(|| Arc::new(Catalog::new(SOURCE))).clone()
 }
 
+thread_local! {
+    static ENGLISH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// What `make` gives while this thread reads English messages: for the texts agents and scripts
+/// read, made by the same code as the ones the window shows.
+pub fn in_english<T>(make: impl FnOnce() -> T) -> T {
+    struct Back(bool);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            ENGLISH.set(self.0);
+        }
+    }
+    let _back = Back(ENGLISH.replace(true));
+    make()
+}
+
 /// The catalogue in use: English until a language is chosen.
 pub fn current() -> Arc<Catalog> {
+    if ENGLISH.get() {
+        return english();
+    }
     CURRENT
         .read()
         .ok()

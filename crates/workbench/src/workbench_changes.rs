@@ -15,6 +15,7 @@ use gpui::{Context, Entity, Pixels, Point, Window, div, prelude::*, px};
 use super::WorkbenchView;
 use crate::EditorView;
 use crate::change_bar_model;
+use crate::held_back::Held;
 use crate::palette::Palette;
 use crate::workbench_view::c;
 
@@ -523,6 +524,7 @@ impl WorkbenchView {
             return;
         }
         match item {
+            "rollback" if self.refuses(cx) => self.refuse_held(Held::Git, cx),
             "commit-file" | "rollback" => {
                 if !self.show_commit {
                     self.toggle_commit(window, cx);

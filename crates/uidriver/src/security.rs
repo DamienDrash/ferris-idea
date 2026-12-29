@@ -309,6 +309,8 @@ pub fn effects_of_action(id: &str) -> Option<Vec<Effect>> {
         | "NewElement"
         | "NewElementSamePlace"
         | "NewFile"
+        // Puts a deleted file back (SPEC-0275 v31 behaviour 51).
+        | "FerrisIDEA.BringBack"
         | "$Undo"
         | "$Redo" => vec![Write],
         // Tool window layouts (SPEC-0333 behaviour 14): the default layout shows nothing new;

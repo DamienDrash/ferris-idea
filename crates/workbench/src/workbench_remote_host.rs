@@ -19,7 +19,6 @@ use serde_json::{Value, json};
 use super::{WorkbenchView, c};
 use crate::TerminalView;
 use crate::palette::Palette;
-use crate::semantics::{Annotated, AxAction, Effect, Reserved, Role, Semantics};
 use crate::status_note_model::StatusAnswer;
 
 /// A host function the views ask through the session (`SPEC-0318`): method and parameters in, the
@@ -695,68 +694,11 @@ impl WorkbenchView {
     // ---------------------------------------------------------------------------------------
     // Trust (v2 detail 12)
 
-    fn remote_trust_text(&self) -> String {
+    pub(super) fn remote_trust_text(&self) -> String {
         let (host, folder) = self.remote_project().unwrap_or_default();
         let name = ferris_idea_remote::folder_name(&folder).unwrap_or("/");
         format!(
             "{name} on {host} is not trusted: nothing of it runs on the host — run configurations and Git hooks are skipped, language servers run in their safe configuration"
-        )
-    }
-
-    /// The safe-mode banner of an untrusted host project.
-    pub(super) fn remote_trust_banner(
-        &self,
-        cx: &mut Context<Self>,
-    ) -> Option<gpui::Stateful<gpui::Div>> {
-        if !self.remote_untrusted() {
-            return None;
-        }
-        let p = Palette::current();
-        Some(
-            div()
-                .id("safe-mode-banner")
-                .px_3()
-                .py_1()
-                .flex()
-                .items_center()
-                .gap_2()
-                .bg(c(p.popup))
-                .border_b_1()
-                .border_color(c(p.separator))
-                .children(crate::hit_targets::mark("safe-mode-banner"))
-                .semantics(
-                    Semantics::new(Role::Status)
-                        .name(self.remote_trust_text())
-                        .test_id("safe-mode-banner"),
-                )
-                .child(div().text_color(c(p.accent)).child("⚠"))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_sm()
-                        .text_color(c(p.ui_text))
-                        .child(self.remote_trust_text()),
-                )
-                .child(
-                    crate::metrics::button(
-                        "trust-project",
-                        ferris_idea_i18n::t!("answer-trust"),
-                        false,
-                    )
-                    .map(crate::welcome_view::stop)
-                    .semantics(
-                        Semantics::new(Role::Button)
-                            .name(ferris_idea_i18n::t!("answer-trust"))
-                            .test_id("trust-project")
-                            .action(AxAction::Click)
-                            .effects(&[Effect::Trust])
-                            .reserved(Reserved::Trust),
-                    )
-                    .on_click(cx.listener(
-                        |this, _: &gpui::ClickEvent, window, cx| this.remote_ask_trust(window, cx),
-                    )),
-                ),
         )
     }
 

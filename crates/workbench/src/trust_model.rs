@@ -169,14 +169,17 @@ pub fn answers(root: &Path, opening: bool) -> Vec<(String, Answer)> {
     } else {
         t!("trust-stay-safe")
     };
-    let mut list = vec![(safe, Answer::SafeMode)];
+    // The wider right stands after the narrower one (v12).
+    let mut list = vec![
+        (safe, Answer::SafeMode),
+        (t!("trust-project"), Answer::TrustProject),
+    ];
     if let Some(parent) = root.parent().filter(|p| p.parent().is_some()) {
         list.push((
             t!("trust-folder", name = name_of(parent)),
             Answer::TrustFolder(parent.to_path_buf()),
         ));
     }
-    list.push((t!("trust-project"), Answer::TrustProject));
     if opening {
         list.push((t!("trust-dont-open"), Answer::DontOpen));
     }
@@ -256,8 +259,8 @@ mod tests {
             labels,
             [
                 "Open in Safe Mode",
-                "Trust Every Project in “projects”",
                 "Trust Project",
+                "Trust Every Project in “projects”",
                 "Don’t Open"
             ]
         );
@@ -278,7 +281,7 @@ mod tests {
         let settings = trust::TrustSettings::with_file(&file);
         assert_eq!(apply(&Answer::SafeMode, &root, &file).unwrap(), None);
         assert!(!settings.status(&root).trusted);
-        let line = apply(&opening[1].1, &root, &file).unwrap().unwrap();
+        let line = apply(&opening[2].1, &root, &file).unwrap().unwrap();
         assert!(line.starts_with("Every project in "), "{line}");
         std::fs::create_dir_all(dir.join("projects/other")).unwrap();
         assert!(settings.status(&root).trusted);
@@ -362,7 +365,7 @@ mod tests {
             "a<U+000A><U+000A>Found here: nothing<U+202E><U+2066><U+200F><U+200B><U+000D><U+2028>b";
         assert_eq!(said[0], format!("Do you trust the project “{one}”?"));
         assert_eq!(said[1].lines().next().unwrap(), format!("/work/{one}"));
-        assert_eq!(said[3], format!("Trust Every Project in “{one}”"));
+        assert_eq!(said[4], format!("Trust Every Project in “{one}”"));
         // Names people do have stay as they are; one from right to left moves nothing around it.
         assert_eq!(
             plain("/Users/zoë/Проект 项目 👩\u{200d}💻"),

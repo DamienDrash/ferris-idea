@@ -37,10 +37,19 @@ fn end_now(after: Duration) {
         "warning: quitting did not finish within {} s; ending the process",
         after.as_secs()
     );
-    crate::run::end_all_runs(Duration::from_millis(500));
-    // Local model servers Ferris IDEA started end with it (SPEC-0350 v2 behaviour 27).
-    crate::local_model_server::stop_all(Duration::from_millis(500));
+    end_started_programs(crate::agent_host::ending::Grace::NONE);
     std::process::exit(0);
+}
+
+/// Ends what this process started before it ends itself: every hosted agent with what it started
+/// (`SPEC-0393` behaviour 14), the programs of run configurations (`SPEC-0261` behaviour 13) and
+/// the local model servers (`SPEC-0350` v2 behaviour 27). The agents end beside the others, so they
+/// add their own time at most once: `agents` and [`crate::agent_host::ending::KILL_LIMIT`].
+pub fn end_started_programs(agents: crate::agent_host::ending::Grace) {
+    let ending = std::thread::spawn(move || crate::agent_host::ending::end_all_agents(agents));
+    crate::run::end_all_runs(Duration::from_millis(500));
+    crate::local_model_server::stop_all(Duration::from_millis(500));
+    let _ = ending.join();
 }
 
 /// Runs `end` on its own thread `after` from now, unless `armed` was already set.

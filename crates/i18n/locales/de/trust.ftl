@@ -16,8 +16,15 @@ trust-done-folder = Jedes Projekt in { $path } ist jetzt vertraut, auch später 
 trust-not-kept = Das Projekt bleibt im sicheren Modus: Ihre Antwort ließ sich nicht speichern ({ $why })
 trust-no-folder = Das Projekt bleibt im sicheren Modus: Ferris IDEA hat keinen Einstellungsordner für Ihre Antwort
 trust-banner = Sicherer Modus: Sie können lesen, bearbeiten und speichern. Bis Sie diesem Projekt vertrauen, startet Ferris IDEA keines seiner Programme, und Git ändert nichts.
+trust-banner-short = Sicherer Modus: Programme und Git-Änderungen sind aus
+# The title is the one Find Action lists.
+trust-by-key = { $key }, dann „{ $title }“
 trust-refused = Nicht gestartet: Dieses Projekt ist im sicheren Modus, Ferris IDEA startet keines seiner Programme
 trust-refused-git = Nicht ausgeführt: Dieses Projekt ist im sicheren Modus, Git ändert hier nichts. Git könnte Programme starten, die das Projekt nennt. Ihre Dateien sind unverändert
+trust-held = Zurückgehalten: Das Projekt ist im sicheren Modus
+trust-held-start = Ferris IDEA startet keines seiner Programme
+trust-held-git = Git ändert hier nichts
+trust-held-commit = Sicherer Modus: Git ändert hier nichts, darum sind Commit und Rollback zurückgehalten.
 
 trust-runs-cargo = Programme, die beim Bauen oder Prüfen des Projekts laufen, eigene und die der Abhängigkeiten (Build-Skripte, Makros)
 trust-runs-build-rs = ein Programm, das beim Bauen oder Prüfen des Projekts läuft

@@ -132,6 +132,9 @@ impl WorkbenchView {
                     this.open_at_line(path, *line, window, cx);
                     this.focus_active(window, cx);
                 }
+                RunViewEvent::Offer(action) => {
+                    this.menu_action(action, window, cx);
+                }
                 RunViewEvent::Status(text) => {
                     this.status = Some(text.clone());
                     cx.notify();
@@ -169,6 +172,16 @@ impl WorkbenchView {
     pub fn run_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.next_action();
         self.reload_run_configs();
+        // First of all, and before any question (SPEC-0278 behaviour 5e).
+        if self.refuses_here(cx) {
+            match self.run_selected.clone() {
+                Some(name) => {
+                    self.refuse_run(&name, ferris_idea_core::trust::NOTHING_RUNS, window, cx);
+                }
+                None => self.refuse_held(crate::held_back::Held::Start, cx),
+            }
+            return;
+        }
         if let Some(problem) = self.run_problem() {
             self.set_answer(StatusAnswer::failure(problem), cx);
             return;
@@ -234,7 +247,7 @@ impl WorkbenchView {
     }
 
     /// Answers that configuration `name` cannot start, and why.
-    fn answer_cannot_start(&mut self, name: &str, reason: &str, cx: &mut Context<Self>) {
+    pub(super) fn answer_cannot_start(&mut self, name: &str, reason: &str, cx: &mut Context<Self>) {
         let why = crate::run_model::cannot_start(name, reason);
         self.answer_refused_start(why, cx);
     }

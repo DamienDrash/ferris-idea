@@ -535,8 +535,7 @@ impl Repo {
     /// The repository with its whole configuration, whatever the trust: only for
     /// [`Repo::discover`] and [`Repo::discover_reading`], which cuts it.
     pub(crate) fn discover_whole(path: &Path) -> Result<Self, GitError> {
-        let mut repo = gix::discover(path)
-            .map_err(|_| GitError::NotARepository(path.display().to_string()))?;
+        let mut repo = crate::work_tree::discover(path)?;
         fallback_identity(&mut repo);
         Ok(Self {
             repo,
@@ -583,7 +582,7 @@ impl Repo {
         } else {
             gix::status::Submodule::default()
         };
-        let iter = self
+        let mut iter = self
             .repo
             .status(gix::progress::Discard)
             .map_err(git)?
@@ -592,7 +591,7 @@ impl Repo {
             .untracked_files(gix::status::UntrackedFiles::Files)
             .into_iter(Vec::<gix::bstr::BString>::new())
             .map_err(git)?;
-        for item in iter {
+        for item in iter.by_ref() {
             let item = item.map_err(git)?;
             let path = item.location().to_string();
             let entry = by_path.entry(path.clone()).or_insert(FileStatus {
@@ -634,6 +633,16 @@ impl Repo {
                     });
                 }
             }
+        }
+        // `gix` leaves out what is in a folder it cannot read and only counts the folder. A switch
+        // or a merge would take the files there for absent and write over them.
+        let walked = iter
+            .outcome_mut()
+            .and_then(|o| o.index_worktree.dirwalk.as_ref());
+        if walked.is_none_or(|w| w.read_dir_errors > 0) {
+            return Err(GitError::Git(
+                "a folder of the working tree cannot be read, so its files are not known".into(),
+            ));
         }
         let status = by_path
             .into_values()
@@ -1487,7 +1496,8 @@ impl Repo {
         }
         let _remove = Remove(&index);
         let git_with_index = |args: &[&str]| -> Result<String, GitError> {
-            let out = ferris_idea_core::program_path::command("git", &workdir)
+            let out = workdir
+                .command()
                 .env(
                     "GIT_INDEX_FILE",
                     ferris_idea_core::verbatim::for_program(&index),
@@ -2362,7 +2372,8 @@ impl Repo {
             return Err(GitError::Rejected(format!("{path} has no merge conflict")));
         }
         std::fs::write(workdir.join(path), text).map_err(git)?;
-        let out = ferris_idea_core::program_path::command("git", &workdir)
+        let out = workdir
+            .command()
             .args(["add", "--", path])
             .env("GIT_TERMINAL_PROMPT", "0")
             .output()

@@ -32,6 +32,7 @@ pub use register::{
     AgentRegister, NO_DATA, REGISTER_HEADINGS, row_cells, row_detail, source_lines,
 };
 
+// not-shown-from: agents read these; the window shows tooltips.ftl (SPEC-0369), compared in tips.rs.
 static REFRESH: Control = Control::new("cockpit-refresh", "Refresh")
     .detail("Computes the cockpit again; fetches connected pull requests");
 static EXPORT: Control = Control::new("cockpit-export", "Export")
@@ -42,6 +43,14 @@ static REGISTER: Control = Control::new("cockpit-register-toggle", "Agents")
     .detail("Shows what was measured of each agent in this project instead of the tiles");
 static CUSTOMIZE: Control = Control::new("cockpit-customize", "Customize")
     .detail("Chooses the tiles, their order, the period and the thresholds");
+
+// not-shown-to-here
+
+/// Every control above, for the test of the tooltips' texts.
+#[cfg(test)]
+pub(crate) fn controls() -> [&'static Control; 5] {
+    [&REFRESH, &EXPORT, &PORTFOLIO, &REGISTER, &CUSTOMIZE]
+}
 
 /// What the window asks the workbench to do.
 #[derive(Debug, Clone, PartialEq)]
@@ -888,7 +897,7 @@ impl Render for CockpitToolView {
         let refresh = self
             .button(
                 REFRESH.name.into(),
-                REFRESH.title.into(),
+                crate::tips::title(&REFRESH),
                 false,
                 cx,
                 |_, cx| cx.emit(CockpitEvent::Refresh(true)),
@@ -897,7 +906,7 @@ impl Render for CockpitToolView {
         let customize = self
             .button(
                 CUSTOMIZE.name.into(),
-                CUSTOMIZE.title.into(),
+                crate::tips::title(&CUSTOMIZE),
                 customizing,
                 cx,
                 move |this, cx| this.set_customizing(!customizing, cx),
@@ -907,7 +916,7 @@ impl Render for CockpitToolView {
         let export = self
             .button(
                 EXPORT.name.into(),
-                EXPORT.title.into(),
+                crate::tips::title(&EXPORT),
                 exporting,
                 cx,
                 move |this, cx| {
@@ -920,7 +929,7 @@ impl Render for CockpitToolView {
         let register = self
             .button(
                 REGISTER.name.into(),
-                REGISTER.title.into(),
+                crate::tips::title(&REGISTER),
                 listing,
                 cx,
                 move |this, cx| this.show_register(!listing, cx),
@@ -930,7 +939,7 @@ impl Render for CockpitToolView {
         let portfolio = self
             .button(
                 PORTFOLIO.name.into(),
-                PORTFOLIO.title.into(),
+                crate::tips::title(&PORTFOLIO),
                 showing,
                 cx,
                 move |this, cx| this.show_portfolio(!showing, cx),

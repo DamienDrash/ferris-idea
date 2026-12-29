@@ -24,6 +24,7 @@ pub fn follow_setting(
 ) {
     if before.appearance.language != settings.appearance.language {
         i18n::apply(&settings.appearance.language);
+        crate::menu_bar::follow_language(cx);
         cx.refresh_windows();
     }
 }
@@ -92,6 +93,19 @@ pub fn step(current: &str, by: isize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SPEC-0369 v2.1 behaviour 8: the share is that of the prepared texts, not of the program.
+    #[test]
+    fn the_share_says_what_it_counts() {
+        let german = shown("de");
+        assert!(german.starts_with("Deutsch · "), "{german}");
+        assert!(german.contains("% of the prepared texts"), "{german}");
+        let scope = i18n::t!("settings-appearance-language-scope");
+        assert!(
+            scope.contains("Welcome window") && scope.contains("English"),
+            "{scope}"
+        );
+    }
 
     /// SPEC-0369 behaviour 8: System first, then the shipped languages; stepping wraps.
     #[test]

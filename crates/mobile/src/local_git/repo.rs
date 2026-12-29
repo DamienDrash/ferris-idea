@@ -213,8 +213,7 @@ pub(crate) fn open(root: &Path) -> Result<Repository, MobileError> {
     let repo: Repository = gix::open::Options::isolated()
         .open_path_as_is(true)
         .open(&dot)
-        .map_err(|e| git_error("the repository cannot be opened", e))?
-        .into();
+        .map_err(|e| git_error("the repository cannot be opened", e))?;
     {
         let config = repo.config_snapshot();
         let config = config.plumbing();

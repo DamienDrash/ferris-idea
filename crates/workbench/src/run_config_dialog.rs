@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use ferris_idea_core::{RunConfig, RunField, RunTemplate};
+use ferris_idea_i18n::{self as i18n, t};
 use gpui::{
     Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, Subscription, Window, div,
     prelude::*, px,
@@ -76,21 +77,25 @@ fn control(role: Role, id: impl Into<String>, name: impl Into<String>) -> Semant
         .effects(&[Effect::None])
 }
 
-/// The form's text fields, in Tab order.
-const FIELDS: [&str; 12] = [
-    "Name",
-    "Command line",
-    "Working directory",
-    "Environment",
-    "Report format",
-    "Report file",
-    "Timeout (seconds)",
-    "Folder",
-    "Before-launch tasks",
-    "Interpreter",
-    "Options",
-    "Folder name",
+/// The form's text fields, in Tab order: the name tests use and the message of the label.
+// not-shown-from: the window shows the messages
+const FIELDS: [(&str, &str); 12] = [
+    ("Name", "run-config-name"),
+    ("Command line", "run-config-command"),
+    ("Working directory", "run-config-cwd"),
+    ("Environment", "run-config-environment"),
+    ("Report format", "run-config-report"),
+    ("Report file", "run-config-report-file"),
+    ("Timeout (seconds)", "run-config-timeout"),
+    ("Folder", "run-config-folder"),
+    ("Before-launch tasks", "run-config-tasks"),
+    ("Interpreter", "run-config-interpreter"),
+    ("Options", "run-config-options"),
+    ("Folder name", "run-config-folder-name"),
 ];
+// not-shown-to-here
+// i18n-id: run-config-name run-config-command run-config-cwd run-config-environment run-config-report run-config-report-file
+// i18n-id: run-config-timeout run-config-folder run-config-tasks run-config-interpreter run-config-options run-config-folder-name
 const NAME: usize = 0;
 const COMMAND: usize = 1;
 const CWD: usize = 2;
@@ -515,7 +520,7 @@ impl RunConfigDialog {
 
     /// Sets the text of field `label` (one of the form's labels) as typing would.
     pub fn set_field(&mut self, label: &str, text: &str, cx: &mut Context<Self>) {
-        if let Some(i) = FIELDS.iter().position(|f| *f == label) {
+        if let Some(i) = FIELDS.iter().position(|f| f.0 == label) {
             self.fields[i].update(cx, |f, cx| f.set_text(text, cx));
             self.sync_form(cx);
             cx.notify();
@@ -769,9 +774,7 @@ impl RunConfigDialog {
             return;
         }
         if self.model.template_mode || self.model.selected_folder.is_some() {
-            cx.emit(RunConfigDialogEvent::Status(
-                "Select a configuration to run".into(),
-            ));
+            cx.emit(RunConfigDialogEvent::Status(t!("run-config-select-first")));
             return;
         }
         if let Some(e) = self.model.current() {
@@ -931,13 +934,16 @@ impl Render for RunConfigDialog {
                 )
         };
         // A text button of the toolbar, known to the UI driver by its test id.
-        let text_tool = |id: &'static str, label: &'static str, width: f32| {
+        let text_tool = |id: &'static str, label: String, width: f32| {
             crate::metrics::header_button(id)
+                .flex_none()
                 .relative()
-                .w(px(width))
+                .w_auto()
+                .min_w(px(width))
+                .px(px(4.))
                 .when(locked, |d| d.opacity(0.4))
                 .text_xs()
-                .child(label)
+                .child(label.clone())
                 .semantics(control(Role::Button, id, label).enabled(!locked))
         };
         let toolbar = if template_mode {
@@ -948,13 +954,15 @@ impl Render for RunConfigDialog {
                 .child(
                     crate::metrics::header_button("run-config-configurations")
                         .relative()
-                        .w(px(120.))
+                        .w_auto()
+                        .min_w(px(120.))
+                        .px(px(4.))
                         .text_xs()
-                        .child("‹ Configurations")
+                        .child(t!("run-config-back"))
                         .semantics(control(
                             Role::Button,
                             "run-config-configurations",
-                            "Configurations",
+                            t!("run-config-back-name"),
                         ))
                         .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
                             this.show_templates(false, cx);
@@ -966,32 +974,44 @@ impl Render for RunConfigDialog {
                         .flex_1()
                         .text_xs()
                         .text_color(c(p.ui_muted))
-                        .child("Templates"),
+                        .child(t!("run-config-templates")),
                 )
         } else {
             div()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .gap_1()
                 .child(
-                    tool("run-config-add", "general/add", &keys("Add ⌘N")).on_click(cx.listener(
+                    tool(
+                        "run-config-add",
+                        "general/add",
+                        &keys(&t!("run-config-add")),
+                    )
+                    .on_click(cx.listener(
                         |this, _: &gpui::ClickEvent, window, cx| this.open_templates(window, cx),
                     )),
                 )
                 .child(
-                    tool("run-config-remove", "general/delete", &keys("Remove ⌫"))
-                        .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.remove(cx))),
+                    tool(
+                        "run-config-remove",
+                        "general/delete",
+                        &keys(&t!("run-config-remove")),
+                    )
+                    .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.remove(cx))),
                 )
                 .child(
                     crate::metrics::header_button("run-config-copy")
-                        .w(px(40.))
+                        .w_auto()
+                        .min_w(px(40.))
+                        .px(px(4.))
                         .when(locked, |d| d.opacity(0.4))
                         .text_xs()
-                        .child("Copy")
+                        .child(t!("common-copy"))
                         .tip_text(
                             "run-config-copy",
                             ferris_idea_ui::tooltip::Tip {
-                                title: keys("Copy ⌘D"),
+                                title: keys(&t!("run-config-copy")),
                                 shortcut: String::new(),
                                 details: Vec::new(),
                             },
@@ -999,21 +1019,28 @@ impl Render for RunConfigDialog {
                         .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.copy(cx))),
                 )
                 .child(
-                    tool("run-config-up", "general/up", &keys("Move Up ⌥↑")).on_click(cx.listener(
-                        |this, _: &gpui::ClickEvent, _, cx| this.move_selected(true, cx),
-                    )),
-                )
-                .child(
-                    tool("run-config-down", "general/down", &keys("Move Down ⌥↓")).on_click(
+                    tool("run-config-up", "general/up", &keys(&t!("run-config-up"))).on_click(
                         cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                            this.move_selected(false, cx)
+                            this.move_selected(true, cx)
                         }),
                     ),
                 )
                 .child(
-                    text_tool("run-config-new-folder", "New Folder", 72.).on_click(cx.listener(
-                        |this, _: &gpui::ClickEvent, window, cx| this.new_folder(window, cx),
+                    tool(
+                        "run-config-down",
+                        "general/down",
+                        &keys(&t!("run-config-down")),
+                    )
+                    .on_click(cx.listener(
+                        |this, _: &gpui::ClickEvent, _, cx| this.move_selected(false, cx),
                     )),
+                )
+                .child(
+                    text_tool("run-config-new-folder", t!("run-config-new-folder"), 72.).on_click(
+                        cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+                            this.new_folder(window, cx)
+                        }),
+                    ),
                 )
         };
         // Below the list: the way to the templates per type (v3 behaviour 16).
@@ -1030,11 +1057,11 @@ impl Render for RunConfigDialog {
                 .hover(|s| s.bg(c(p.tree_hover)))
                 .text_xs()
                 .text_color(c(p.ui_muted))
-                .child("Edit templates per type…")
+                .child(t!("run-config-edit-templates"))
                 .semantics(control(
                     Role::Button,
                     "run-config-templates",
-                    "Edit templates per type",
+                    t!("run-config-edit-templates-name"),
                 ))
                 .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
                     this.show_templates(true, cx);
@@ -1046,25 +1073,30 @@ impl Render for RunConfigDialog {
         } else {
             self.list_rows(selected, cx)
         };
-        let empty = (self.model.entries.is_empty()
-            && self.model.folders().is_empty()
-            && !template_mode)
-            .then(|| {
-                div()
-                    .p_3()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .items_start()
-                    .text_color(c(p.ui_muted))
-                    .child("No run configurations")
-                    .child(
-                        crate::metrics::button("run-config-empty-add", "Add Configuration…", true)
-                            .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
-                                this.open_templates(window, cx)
-                            })),
-                    )
-            });
+        let empty =
+            (self.model.entries.is_empty() && self.model.folders().is_empty() && !template_mode)
+                .then(|| {
+                    div()
+                        .p_3()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .items_start()
+                        .text_color(c(p.ui_muted))
+                        .child(t!("run-config-no-configurations"))
+                        .child(
+                            crate::metrics::button(
+                                "run-config-empty-add",
+                                t!("run-config-add-first"),
+                                true,
+                            )
+                            .on_click(cx.listener(
+                                |this, _: &gpui::ClickEvent, window, cx| {
+                                    this.open_templates(window, cx)
+                                },
+                            )),
+                        )
+                });
         let left = div()
             .w(px(260.))
             .flex_none()
@@ -1132,7 +1164,7 @@ impl Render for RunConfigDialog {
                         .px_1()
                         .text_xs()
                         .text_color(c(p.ui_muted))
-                        .child("Add New Configuration"),
+                        .child(t!("run-config-add-new")),
                 )
                 .child(crate::metrics::field_frame().child(self.template_filter.clone()))
                 .children(shown.into_iter().enumerate().map(|(k, t)| {
@@ -1160,7 +1192,7 @@ impl Render for RunConfigDialog {
                         }))
                 }))
         });
-        let button = |id: &'static str, label: &'static str, primary: bool| {
+        let button = |id: &'static str, label: String, primary: bool| {
             crate::metrics::button(id, label, primary)
                 .tip_text(id, ferris_idea_ui::tooltip::Tip::default())
         };
@@ -1172,7 +1204,7 @@ impl Render for RunConfigDialog {
             .border_t_1()
             .border_color(c(p.separator))
             .child(
-                button("run-config-run", "Run", false)
+                button("run-config-run", t!("run-config-kind-run"), false)
                     .when(locked, |d| d.opacity(0.4))
                     .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
                         trace("click run-config-run: start");
@@ -1180,7 +1212,7 @@ impl Render for RunConfigDialog {
                     })),
             )
             .child(
-                button("run-config-debug", "Debug", false)
+                button("run-config-debug", t!("names-debug"), false)
                     .when(locked, |d| d.opacity(0.4))
                     .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
                         trace("click run-config-debug: start");
@@ -1189,7 +1221,7 @@ impl Render for RunConfigDialog {
             )
             .child(div().flex_1())
             .child(
-                button("run-config-cancel", "Cancel", false).on_click(cx.listener(
+                button("run-config-cancel", t!("common-cancel"), false).on_click(cx.listener(
                     |this, _: &gpui::ClickEvent, _, cx| {
                         trace("click run-config-cancel: cancel");
                         this.cancel(cx)
@@ -1197,18 +1229,20 @@ impl Render for RunConfigDialog {
                 )),
             )
             .child(
-                button("run-config-apply", "Apply", false)
+                button("run-config-apply", t!("common-apply"), false)
                     .when(locked, |d| d.opacity(0.4))
                     .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
                         this.apply(cx);
                     })),
             )
-            .child(button("run-config-ok", "OK", true).on_click(cx.listener(
-                |this, _: &gpui::ClickEvent, _, cx| {
-                    trace("click run-config-ok: ok");
-                    this.ok(cx)
-                },
-            )));
+            .child(
+                button("run-config-ok", t!("common-ok"), true).on_click(cx.listener(
+                    |this, _: &gpui::ClickEvent, _, cx| {
+                        trace("click run-config-ok: ok");
+                        this.ok(cx)
+                    },
+                )),
+            );
         div()
             .id("run-config-dialog")
             // The dialog itself holds the list's focus, so it never points at nothing.
@@ -1232,7 +1266,7 @@ impl Render for RunConfigDialog {
             .child(
                 div()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("Run/Debug Configurations"),
+                    .child(t!("run-config-title")),
             )
             .children(self.read_only.clone().map(|why| {
                 div()
@@ -1338,13 +1372,18 @@ impl RunConfigDialog {
                                     .child(name.clone()),
                             )
                             .when(members == 0, |d| {
-                                d.child(div().text_xs().text_color(c(p.ui_dim)).child("empty"))
+                                d.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(c(p.ui_dim))
+                                        .child(t!("run-config-empty")),
+                                )
                             })
                             .semantics(
                                 control(
                                     Role::ListItem,
                                     format!("run-config-folder-{name}"),
-                                    format!("Folder {name}"),
+                                    t!("run-config-folder-of", name = name.as_str()),
                                 )
                                 .selected(on),
                             )
@@ -1446,7 +1485,7 @@ impl RunConfigDialog {
                         control(
                             Role::ListItem,
                             format!("run-config-type-{}", kind.key()),
-                            format!("Template {}", kind.label()),
+                            t!("run-config-template-name", kind = kind.label()),
                         )
                         .selected(on),
                     )
@@ -1482,7 +1521,7 @@ impl RunConfigDialog {
             .relative()
             .semantics(
                 Semantics::new(Role::MultilineTextInput)
-                    .name(FIELDS[ENV])
+                    .name(i18n::message(FIELDS[ENV].1))
                     .test_id("run-config-environment")
                     .value(if empty { "" } else { "•" })
                     .effects(&[Effect::None])
@@ -1491,7 +1530,7 @@ impl RunConfigDialog {
         self.labelled(
             ENV,
             frame,
-            "one NAME=value per line",
+            &t!("run-config-environment-hint"),
             true,
             locked,
             problems,
@@ -1518,7 +1557,11 @@ impl RunConfigDialog {
             .flex()
             .flex_col()
             .gap_0p5()
-            .child(div().text_color(c(p.ui_muted)).child(FIELDS[k]))
+            .child(
+                div()
+                    .text_color(c(p.ui_muted))
+                    .child(i18n::message(FIELDS[k].1)),
+            )
             .child(frame.when(locked, |d| d.opacity(0.6)))
             .children(under(problems, field_of(k)))
             .when(!hint.is_empty(), |d| {
@@ -1601,9 +1644,13 @@ impl RunConfigDialog {
                 .border_color(c(p.separator))
                 .children(
                     [
-                        ("Build", "build", "build"),
-                        ("Run external tool…", "tool ", "tool"),
-                        ("Open browser…", "browser http://localhost:", "browser"),
+                        (t!("run-config-task-build"), "build", "build"),
+                        (t!("run-config-task-tool"), "tool ", "tool"),
+                        (
+                            t!("run-config-task-browser"),
+                            "browser http://localhost:",
+                            "browser",
+                        ),
                     ]
                     .into_iter()
                     .enumerate()
@@ -1614,7 +1661,7 @@ impl RunConfigDialog {
                             .px_1()
                             .rounded(px(3.))
                             .hover(|s| s.bg(c(p.tree_hover)))
-                            .child(label)
+                            .child(label.clone())
                             .semantics(control(
                                 Role::ListItem,
                                 format!("run-config-task-{key}"),
@@ -1653,7 +1700,11 @@ impl RunConfigDialog {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().text_color(c(p.ui_muted)).child("Before launch"))
+                    .child(
+                        div()
+                            .text_color(c(p.ui_muted))
+                            .child(t!("run-config-before")),
+                    )
                     .child(
                         div()
                             .id("run-config-before-add")
@@ -1665,7 +1716,7 @@ impl RunConfigDialog {
                             .semantics(control(
                                 Role::Button,
                                 "run-config-before-add",
-                                "Add before-launch task",
+                                t!("run-config-before-add"),
                             ))
                             .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
                                 if this.read_only.is_none() {
@@ -1677,13 +1728,7 @@ impl RunConfigDialog {
             )
             .children(before_rows)
             .children(picker)
-            .child(self.field_el(
-                TASKS,
-                "one per line, run in this order after the configurations above: build · tool [cwd=folder] command line · browser [wait=port] URL (opened after the start; with wait= once that local port answers)",
-                true,
-                locked,
-                problems,
-            ))
+            .child(self.field_el(TASKS, &t!("run-config-tasks-hint"), true, locked, problems))
             .children(under(problems, Some(RunField::Before)))
     }
 
@@ -1692,32 +1737,47 @@ impl RunConfigDialog {
         let p = Palette::current();
         div()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap_2()
-            .child(div().text_color(c(p.ui_muted)).child("Instances"))
             .child(
-                crate::metrics::button("run-config-single-instance", "One at a time", !multiple)
-                    .relative()
-                    .semantics(
-                        control(Role::Button, "run-config-single-instance", "One at a time")
-                            .selected(!multiple),
+                div()
+                    .text_color(c(p.ui_muted))
+                    .child(t!("run-config-instances")),
+            )
+            .child(
+                crate::metrics::button(
+                    "run-config-single-instance",
+                    t!("run-config-single"),
+                    !multiple,
+                )
+                .flex_none()
+                .relative()
+                .semantics(
+                    control(
+                        Role::Button,
+                        "run-config-single-instance",
+                        t!("run-config-single"),
                     )
-                    .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                        this.set_allow_multiple(false, cx)
-                    })),
+                    .selected(!multiple),
+                )
+                .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                    this.set_allow_multiple(false, cx)
+                })),
             )
             .child(
                 crate::metrics::button(
                     "run-config-allow-multiple",
-                    "Allow multiple instances",
+                    t!("run-config-multiple"),
                     multiple,
                 )
+                .flex_none()
                 .relative()
                 .semantics(
                     control(
                         Role::Button,
                         "run-config-allow-multiple",
-                        "Allow multiple instances",
+                        t!("run-config-multiple"),
                     )
                     .selected(multiple),
                 )
@@ -1750,11 +1810,9 @@ impl RunConfigDialog {
             .flatten();
         let members = self.model.folder_members(folder);
         let about = if members.is_empty() {
-            "No configuration is in this folder yet. It is written to run.toml with its first \
-             configuration: select a configuration and choose the folder under Folder."
-                .to_owned()
+            t!("run-config-folder-empty")
         } else {
-            format!("In this folder: {}", members.join(", "))
+            t!("run-config-folder-members", names = members.join(", "))
         };
         let can_rename = !locked && typed != folder && problem.is_none();
         div()
@@ -1767,7 +1825,7 @@ impl RunConfigDialog {
             .child(
                 div()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(format!("Folder {folder}")),
+                    .child(t!("run-config-folder-of", name = folder)),
             )
             .child(
                 div()
@@ -1776,16 +1834,26 @@ impl RunConfigDialog {
                     .gap_2()
                     .child(self.field_el(FOLDER_NAME, "", false, locked, &[]).flex_1())
                     .child(
-                        crate::metrics::button("run-config-folder-rename", "Rename", false)
-                            .relative()
-                            .when(!can_rename, |d| d.opacity(0.4))
-                            .semantics(
-                                control(Role::Button, "run-config-folder-rename", "Rename")
-                                    .enabled(can_rename),
+                        crate::metrics::button(
+                            "run-config-folder-rename",
+                            t!("common-rename"),
+                            false,
+                        )
+                        .relative()
+                        .when(!can_rename, |d| d.opacity(0.4))
+                        .semantics(
+                            control(
+                                Role::Button,
+                                "run-config-folder-rename",
+                                t!("common-rename"),
                             )
-                            .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                            .enabled(can_rename),
+                        )
+                        .on_click(cx.listener(
+                            |this, _: &gpui::ClickEvent, _, cx| {
                                 this.rename_folder(cx);
-                            })),
+                            },
+                        )),
                     ),
             )
             .children(problem.map(|q| div().text_xs().text_color(c(p.error_text)).child(q)))
@@ -1801,17 +1869,27 @@ impl RunConfigDialog {
                     .items_center()
                     .gap_2()
                     .child(
-                        crate::metrics::button("run-config-folder-remove", "Remove Folder", false)
-                            .relative()
-                            .when(locked, |d| d.opacity(0.4))
-                            .semantics(
-                                control(Role::Button, "run-config-folder-remove", "Remove Folder")
-                                    .enabled(!locked),
+                        crate::metrics::button(
+                            "run-config-folder-remove",
+                            t!("run-config-folder-remove"),
+                            false,
+                        )
+                        .relative()
+                        .when(locked, |d| d.opacity(0.4))
+                        .semantics(
+                            control(
+                                Role::Button,
+                                "run-config-folder-remove",
+                                t!("run-config-folder-remove"),
                             )
-                            .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+                            .enabled(!locked),
+                        )
+                        .on_click(cx.listener(
+                            |this, _: &gpui::ClickEvent, window, cx| {
                                 this.remove_folder(cx);
                                 window.focus(&this.focus, cx);
-                            })),
+                            },
+                        )),
                     )
                     .child(
                         div()
@@ -1819,7 +1897,7 @@ impl RunConfigDialog {
                             .whitespace_normal()
                             .text_xs()
                             .text_color(c(p.ui_dim))
-                            .child("Its configurations stay; they are listed without a folder."),
+                            .child(t!("run-config-folder-remove-hint")),
                     ),
             )
             .into_any_element()
@@ -1856,25 +1934,35 @@ impl RunConfigDialog {
                         div()
                             .flex_1()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(format!("Template: {}", kind.label())),
+                            .child(t!("run-config-template-of", kind = kind.label())),
                     )
                     .child(
-                        crate::metrics::button("run-config-template-reset", "Reset", false)
-                            .relative()
-                            .when(!reset, |d| d.opacity(0.4))
-                            .semantics(
-                                control(Role::Button, "run-config-template-reset", "Reset")
-                                    .enabled(reset),
+                        crate::metrics::button(
+                            "run-config-template-reset",
+                            t!("common-reset"),
+                            false,
+                        )
+                        .relative()
+                        .when(!reset, |d| d.opacity(0.4))
+                        .semantics(
+                            control(
+                                Role::Button,
+                                "run-config-template-reset",
+                                t!("common-reset"),
                             )
-                            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                                this.reset_template(kind, cx)
-                            })),
+                            .enabled(reset),
+                        )
+                        .on_click(cx.listener(
+                            move |this, _: &gpui::ClickEvent, _, cx| this.reset_template(kind, cx),
+                        )),
                     ),
             )
-            .child(div().whitespace_normal().text_color(c(p.ui_muted)).child(
-                "A new configuration of this type starts as a copy of this template. \
-                         Configurations that exist are not changed. Stored in .ferris-idea/run.toml.",
-            ))
+            .child(
+                div()
+                    .whitespace_normal()
+                    .text_color(c(p.ui_muted))
+                    .child(t!("run-config-template-about")),
+            )
             .when_some(program, |d, program| {
                 d.child(
                     div()
@@ -1884,7 +1972,7 @@ impl RunConfigDialog {
                         .child(
                             self.field_el(
                                 INTERPRETER,
-                                &format!("in place of `{program}`; empty for `{program}`"),
+                                &t!("run-config-interpreter-hint", program = program),
                                 false,
                                 locked,
                                 &problems,
@@ -1895,7 +1983,7 @@ impl RunConfigDialog {
                         .child(
                             self.field_el(
                                 OPTIONS,
-                                "placed right after the program, quoted as in a shell",
+                                &t!("run-config-options-hint"),
                                 false,
                                 locked,
                                 &problems,
@@ -1922,7 +2010,7 @@ impl RunConfigDialog {
                             .gap_2()
                             .child(self.field_el(
                                 CWD,
-                                "relative to the workspace; ${workspace} is allowed",
+                                &t!("run-config-cwd-hint"),
                                 false,
                                 locked,
                                 &problems,
@@ -1930,7 +2018,7 @@ impl RunConfigDialog {
                             .child(self.env_el(locked, &problems, cx))
                             .child(self.field_el(
                                 TIMEOUT,
-                                "empty for 600",
+                                &t!("run-config-timeout-hint"),
                                 false,
                                 locked,
                                 &problems,
@@ -1970,7 +2058,7 @@ impl RunConfigDialog {
             return div()
                 .flex_1()
                 .text_color(c(p.ui_muted))
-                .child(keys("Select a configuration, or add one with ⌘N"))
+                .child(keys(&t!("run-config-choose")))
                 .into_any_element();
         };
         let entry = self.model.entries[i].clone();
@@ -1981,16 +2069,18 @@ impl RunConfigDialog {
             .flex()
             .items_center()
             .gap_2()
-            .child(div().text_color(c(p.ui_muted)).child("Kind"))
+            .child(div().text_color(c(p.ui_muted)).child(t!("run-config-kind")))
             .child(
-                crate::metrics::button("run-config-kind-run", "Run", !test).on_click(
-                    cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.set_test(false, cx)),
-                ),
+                crate::metrics::button("run-config-kind-run", t!("run-config-kind-run"), !test)
+                    .on_click(
+                        cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.set_test(false, cx)),
+                    ),
             )
             .child(
-                crate::metrics::button("run-config-kind-test", "Test", test).on_click(
-                    cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.set_test(true, cx)),
-                ),
+                crate::metrics::button("run-config-kind-test", t!("run-config-kind-test"), test)
+                    .on_click(
+                        cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.set_test(true, cx)),
+                    ),
             );
         let candidates = self.before_candidates(Some(i), &entry.form.before);
         let before_box =
@@ -2024,7 +2114,7 @@ impl RunConfigDialog {
                     .child(
                         chip(
                             ("run-config-move-out", 0),
-                            "No folder".into(),
+                            t!("run-config-no-folder"),
                             "run-config-move-out".into(),
                             current.is_none(),
                         )
@@ -2058,9 +2148,11 @@ impl RunConfigDialog {
             .flex_col()
             .gap_2()
             .when(entry.source == Source::Detected, |d| {
-                d.child(div().text_color(c(p.ui_muted)).child(keys(
-                    "Detected from the build files: Copy (⌘D) makes an editable configuration.",
-                )))
+                d.child(
+                    div()
+                        .text_color(c(p.ui_muted))
+                        .child(keys(&t!("run-config-detected"))),
+                )
             })
             .when(temporary, |d| {
                 d.child(
@@ -2072,12 +2164,12 @@ impl RunConfigDialog {
                             div()
                                 .flex_1()
                                 .text_color(c(p.ui_muted))
-                                .child("Temporary: kept for this session only."),
+                                .child(t!("run-config-temporary")),
                         )
                         .child(
                             crate::metrics::button(
                                 "run-config-save-temporary",
-                                "Save Configuration",
+                                t!("run-config-save-temporary"),
                                 false,
                             )
                             .on_click(cx.listener(
@@ -2089,7 +2181,7 @@ impl RunConfigDialog {
             .child(self.field_el(NAME, "", false, locked, &problems))
             .child(self.field_el(
                 FOLDER,
-                "groups the configuration in the lists; empty for none",
+                &t!("run-config-folder-hint"),
                 false,
                 locked,
                 &problems,
@@ -2097,7 +2189,7 @@ impl RunConfigDialog {
             .children(chips)
             .child(self.field_el(
                 COMMAND,
-                "the program and its arguments, quoted as in a shell: node main.js \"two words\"",
+                &t!("run-config-command-hint"),
                 false,
                 locked,
                 &problems,
@@ -2119,7 +2211,7 @@ impl RunConfigDialog {
                             .gap_2()
                             .child(self.field_el(
                                 CWD,
-                                "relative to the workspace; ${workspace} is allowed",
+                                &t!("run-config-cwd-hint"),
                                 false,
                                 locked,
                                 &problems,
@@ -2128,14 +2220,14 @@ impl RunConfigDialog {
                             .when(test, |d| {
                                 d.child(self.field_el(
                                     REPORT,
-                                    "libtest, tap or junit",
+                                    &t!("run-config-report-hint"),
                                     false,
                                     locked,
                                     &problems,
                                 ))
                                 .child(self.field_el(
                                     REPORT_FILE,
-                                    "JUnit file written by the tool, relative to the workspace",
+                                    &t!("run-config-report-file-hint"),
                                     false,
                                     locked,
                                     &problems,
@@ -2143,7 +2235,7 @@ impl RunConfigDialog {
                             })
                             .child(self.field_el(
                                 TIMEOUT,
-                                "empty for 600",
+                                &t!("run-config-timeout-hint"),
                                 false,
                                 locked,
                                 &problems,

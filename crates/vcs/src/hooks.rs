@@ -43,7 +43,8 @@ impl Repo {
     /// is executable.
     pub fn hook_path(&self, name: &str) -> Option<PathBuf> {
         let dir = self.for_git().ok()?;
-        let out = ferris_idea_core::program_path::command("git", &dir)
+        let out = dir
+            .command()
             .args(["rev-parse", "--git-path", &format!("hooks/{name}")])
             .stdin(Stdio::null())
             .stderr(Stdio::null())
@@ -89,11 +90,14 @@ impl Repo {
             return Ok(None);
         };
         let dir = self.for_git()?;
+        let named = dir.name();
+        let named = named.iter().map(|(key, dir)| (*key, dir.as_path()));
+        let env: Vec<_> = env.iter().copied().chain(named).collect();
         Ok(Some(run_program(
             &path,
             name,
             args,
-            env,
+            &env,
             &dir,
             HOOK_TIMEOUT,
         )))

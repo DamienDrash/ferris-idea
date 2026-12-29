@@ -290,3 +290,40 @@ fn an_open_dialog_follows_and_keeps_typing(cx: &mut TestAppContext) {
         ferris_idea_core::UpdateMethod::Rebase
     );
 }
+
+/// Undo takes back only the change made in the dialog: one from outside after it stays
+/// (`SPEC-0388` behaviour 20), and a value somebody set again since has nothing to undo.
+#[gpui::test]
+fn undo_leaves_a_change_from_outside(cx: &mut TestAppContext) {
+    let dir = started("undo", HEAD, cx);
+    let (bench, mut cx) = window(&dir, "one", cx);
+    look(&mut cx);
+    bench.update_in(&mut cx, |b, window, cx| {
+        b.open_settings(Page::Font, window, cx)
+    });
+    cx.run_until_parked();
+    let view = bench.read_with(&cx, |b, _| b.settings_dialog()).unwrap();
+    view.update(&mut cx, |v, cx| {
+        v.change_ide(|s| s.editor.font_size = 18.0, cx)
+    });
+    cx.run_until_parked();
+    // Force push is switched off by hand: undoing the font size must not switch it on again.
+    let with = |size: &str, vcs: &str| format!("{HEAD}\n[editor]\nfont_size = {size}\n{vcs}");
+    let off = "[vcs]\nallow_force_push = false\n";
+    by_hand(&dir, &with("18.0", off), &mut cx);
+    view.update_in(&mut cx, |v, window, cx| v.undo_last(window, cx));
+    cx.run_until_parked();
+    let saved = load_ide_settings(&dir.file());
+    let default = ferris_idea_core::IdeSettings::default();
+    assert_eq!(saved.editor.font_size, default.editor.font_size);
+    assert!(!saved.vcs.allow_force_push, "the change from outside stays");
+
+    view.update(&mut cx, |v, cx| {
+        v.change_ide(|s| s.editor.font_size = 18.0, cx)
+    });
+    cx.run_until_parked();
+    by_hand(&dir, &with("22.0", off), &mut cx);
+    view.update_in(&mut cx, |v, window, cx| v.undo_last(window, cx));
+    cx.run_until_parked();
+    assert_eq!(load_ide_settings(&dir.file()).editor.font_size, 22.0);
+}

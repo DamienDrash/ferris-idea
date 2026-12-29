@@ -1,5 +1,26 @@
 use crate::{Action, App, Platform, SharedString};
 
+// Ferris IDEA change 25: the name of the menu macOS lists the open windows in; `None` is "Window".
+static WINDOW_MENU: std::sync::RwLock<Option<SharedString>> = std::sync::RwLock::new(None);
+
+/// Ferris IDEA change 25: names the menu that macOS lists the open windows in, "Window" until then.
+/// Call it before [`App::set_menus`] when the menus are translated.
+pub fn set_window_menu_name(name: impl Into<SharedString>) {
+    *WINDOW_MENU
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(name.into());
+}
+
+/// Ferris IDEA change 25: whether the menu `name` is the one macOS lists the open windows in.
+pub fn is_window_menu(name: &str) -> bool {
+    WINDOW_MENU
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .as_ref()
+        .map_or("Window", |set| set.as_ref())
+        == name
+}
+
 /// A menu of the application, either a main menu or a submenu
 pub struct Menu {
     /// The name of the menu

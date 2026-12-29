@@ -37,3 +37,7 @@ labels that are cut off and texts that do not come from these files yet.
 
 `cargo test -p ferris-idea-i18n` finds syntax errors, ids defined twice, ids English no longer
 has and placeholders English does not pass.
+
+A file whose English head has the line `### protected: bundled texts only` holds the texts of questions
+about security. Take special care with them: when a sentence is not certain, leave it out, and the
+English one is shown.

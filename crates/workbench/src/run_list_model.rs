@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use ferris_idea_core::RunConfig;
+use ferris_idea_i18n::t;
 
 /// The row that opens the configuration editor (behaviour 9, `SPEC-0327`).
 pub const EDIT_CONFIGURATIONS: &str = "Edit Configurations…";
@@ -416,11 +417,14 @@ pub fn menu(row: &ListRow) -> Vec<RowAction> {
 /// The confirmation before Delete (behaviour 10): headline and detail naming the configuration.
 pub fn delete_question(name: &str, temporary: bool) -> (String, String) {
     (
-        format!("Delete run configuration \"{name}\"?"),
+        t!("run-config-ask-delete", name = name),
         if temporary {
-            "The temporary configuration is removed from this session.".into()
+            t!("run-config-ask-delete-temporary")
         } else {
-            format!("It is removed from {}.", ferris_idea_core::RUN_FILE)
+            t!(
+                "run-config-ask-delete-file",
+                file = ferris_idea_core::RUN_FILE
+            )
         },
     )
 }

@@ -1,4 +1,5 @@
 ### Sharing a project of this computer with guests (SPEC-0323 behaviours 107 to 113).
+### protected: bundled texts only
 
 ## Before anything listens.
 

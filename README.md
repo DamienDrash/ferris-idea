@@ -82,7 +82,9 @@ open your own files. What you type is gone when you close the page.
 
 ## Install
 
-macOS on Apple Silicon, signed and notarized:
+macOS on Apple Silicon and on Intel, signed and notarized. The download for Intel Macs is Experimental: a
+contributor tested a test build of it on a MacBook Pro (15,1) with macOS 15.8.5; it is not tested on our
+own hardware.
 
 ```sh
 brew install --cask damiendrash/tap/ferris-idea
@@ -103,17 +105,17 @@ servers and debug adapters are not included; Ferris IDEA names the install comma
 
 <a id="whats-new"></a><a id="whats-new-in-15"></a>
 
-## What's New in 1.18
+## What's New in 1.19
 
-Released on 2026-12-29. **Update if you use an earlier version:** it repairs a rare fault in which a commit or a
-branch switch could lose changes.
+Released on 2026-12-29.
 
-- A change made within a second of staging is no longer missed, and what another program stages during a commit
-  or branch switch stays in the index.
-- In Rust, Generate… writes `new`, getters and setters, and Optimize Imports sorts imports and removes unused ones
-  when a fresh `cargo check` proves them unused.
-- Menus open right under their buttons, and a second click closes them.
-- The mouse has the text pointer over text, and the branch popup shows long names.
+- Intel Macs have a download. It is Experimental: a contributor tested a test build of it on a MacBook Pro (15,1)
+  with macOS 15.8.5; it is not tested on our own hardware.
+- Stopping an agent also ends the programs it started, and quitting ends every agent that Ferris IDEA hosts.
+- In safe mode, Run, Debug and Commit say before you press them that they are held back.
+- An empty Run window and a search without a result have a button for the next step.
+- The MCP server offers six short guides for work in several steps; a guide grants no right.
+- The caret in an empty field stands before the hint.
 
 In plain words: [What's new](https://damiendrash.github.io/ferris-idea/whats-new/). Every change:
 [CHANGELOG.md](CHANGELOG.md).
@@ -208,7 +210,7 @@ line in a local log. [Grant rights to an agent](https://damiendrash.github.io/fe
 > database included, goes to the provider of its model.
 > [Every known limit](https://damiendrash.github.io/ferris-idea/explanation/security-and-privacy/#known-limits)
 
-Ferris IDEA offers 507 MCP tools. Counted with v1.18.0 on 2026-12-29. A count says nothing about depth:
+Ferris IDEA offers 508 MCP tools. Counted with v1.19.0 on 2026-12-29. A count says nothing about depth:
 [all tools with their rights](https://damiendrash.github.io/ferris-idea/reference/mcp-tools/).
 
 ## Use It, or Not Yet

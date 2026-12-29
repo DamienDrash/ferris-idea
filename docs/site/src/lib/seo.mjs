@@ -57,7 +57,7 @@ export function structuredData({ path, title, description, lang, url }) {
         applicationCategory: 'DeveloperApplication',
         applicationSubCategory: 'Integrated development environment',
         // The desktop systems of the install page: macOS, Linux, and Windows as a preview.
-        operatingSystem: 'macOS (Apple Silicon), Linux, Windows 11 (preview)',
+        operatingSystem: 'macOS (Apple Silicon and Intel), Linux, Windows 11 (preview)',
         offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
         isAccessibleForFree: true,
         license: 'https://www.apache.org/licenses/LICENSE-2.0',

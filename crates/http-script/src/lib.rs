@@ -543,6 +543,15 @@ fn run_process(program: &std::path::Path, args: &[OsString], input: &ScriptInput
         Ok(w) if w.len() <= MAX_WIRE => w,
         _ => return fail("The script and the response are too large to hand over.".into()),
     };
+    // Without it nothing holds the script to its memory limit, so none runs.
+    let mut system = match sysinfo::System::new() {
+        Ok(s) => s,
+        Err(e) => {
+            return fail(format!(
+                "The script was not run: its memory use cannot be watched on this system ({e})."
+            ));
+        }
+    };
     let (mut child, isolation) = match spawn(program, args) {
         Ok(c) => c,
         Err(e) => return fail(e),
@@ -573,7 +582,6 @@ fn run_process(program: &std::path::Path, args: &[OsString], input: &ScriptInput
         out
     });
     let started = Instant::now();
-    let mut system = sysinfo::System::new();
     let stopped = loop {
         match child.try_wait() {
             Ok(Some(status)) => {

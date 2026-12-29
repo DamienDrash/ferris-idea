@@ -1,8 +1,9 @@
 //! Writing `settings.toml` (`SPEC-0129` v9 behaviour 12): a change writes only what it changed into
 //! the file as it is at that moment, one writer at a time. Other people's changes, keys this version
-//! does not know and comments stay; a file that cannot be read is never replaced.
+//! does not know and comments stay; a file that cannot be read is never replaced, and a symbolic
+//! link stays one (v12).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use toml_edit::{Array, DocumentMut, Item, Table, TableLike, Value};
 
@@ -195,6 +196,24 @@ fn renew(doc: &mut DocumentMut) {
     }
 }
 
+/// The file at the end of the symbolic link `file`, over further links too; none when `file` is no
+/// link. A link that leads to no file is an error that says where it leads.
+fn end_of_link(file: &Path) -> Result<Option<PathBuf>, String> {
+    if !std::fs::symlink_metadata(file).is_ok_and(|m| m.is_symlink()) {
+        return Ok(None);
+    }
+    let to = std::fs::read_link(file).unwrap_or_default();
+    let wrong = |what: String| format!("it is a link to {}, {what}", to.display());
+    let end = file.canonicalize().map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => wrong("which leads to nothing".into()),
+        _ => wrong(format!("which cannot be followed: {e}")),
+    })?;
+    if !end.is_file() {
+        return Err(wrong("which is not a file".into()));
+    }
+    Ok(Some(end))
+}
+
 /// Changes `file` under its lock: `change` gets the settings the file holds, none without a file,
 /// and returns the settings before and after the change; only the difference is written, in one step.
 fn change(
@@ -211,7 +230,8 @@ fn change(
         std::fs::create_dir_all(dir)?;
     }
     let _held = crate::file_lock::beside(file).map_err(failed)?;
-    let (text, there) = match std::fs::read_to_string(file) {
+    let link = end_of_link(file).map_err(failed)?;
+    let (text, there) = match std::fs::read_to_string(link.as_deref().unwrap_or(file)) {
         Ok(text) => (text, true),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => (String::new(), false),
         Err(e) => return Err(failed(e.to_string())),
@@ -238,7 +258,12 @@ fn change(
     if new != text {
         // The text is read again before it replaces anything.
         toml::from_str::<toml::Table>(&new).map_err(|e| failed(e.to_string()))?;
-        crate::write_atomic(file, &new)?;
+        match &link {
+            // The person's own file, in a folder of their own: as private as it was.
+            Some(end) => crate::file_properties::write_atomic_keeping_mode(end, new.as_bytes())
+                .map_err(|e| failed(format!("{} cannot be written: {e}", end.display())))?,
+            None => crate::write_atomic(file, &new)?,
+        }
     }
     Ok(load_ide_settings(file))
 }

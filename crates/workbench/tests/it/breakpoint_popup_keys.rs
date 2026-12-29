@@ -338,7 +338,10 @@ fn the_popup_shows_kind_rows_and_history(cx: &mut TestAppContext) {
         .read_with(cx, |b, _| b.breakpoint_popup())
         .expect("the popup is open");
     let (kind, place) = popup.read_with(cx, |p, _| title_of(p.target()));
-    assert_eq!((kind, place.as_str()), ("Line breakpoint", "loop.py:2"));
+    assert_eq!(
+        (kind.as_str(), place.as_str()),
+        ("Line breakpoint", "loop.py:2")
+    );
     let rows = popup.read_with(cx, |p, _| p.state().rows());
     let all = rows.iter().find(|r| r.label == "All").expect("All");
     assert!(
@@ -402,7 +405,7 @@ fn the_popup_shows_kind_rows_and_history(cx: &mut TestAppContext) {
         .expect("the method popup is open");
     let (kind, place) = popup.read_with(cx, |p, _| title_of(p.target()));
     assert_eq!(
-        (kind, place.as_str()),
+        (kind.as_str(), place.as_str()),
         ("Method breakpoint", "shop.Cart.total")
     );
     let labels: Vec<_> = popup.read_with(cx, |p, _| {

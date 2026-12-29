@@ -1,5 +1,5 @@
 ---
-# translation-of: docs/site/src/content/docs/start/install.mdx blob: 9f50f0abb3bbd2c16dfdd0c7c7631dce96d3bd82 review: needed
+# translation-of: docs/site/src/content/docs/start/install.mdx blob: f2a650abded15388cb8cf3c3f37e6022a94dd2c6 review: needed
 title: Ferris IDEA'yı kur
 seoTitle: Ferris IDEA'yı macOS, Linux veya Windows'a kur
 description: İmzalı macOS uygulamasını, Linux paketlerini, Windows önizlemesini ya da başsız MCP sunucusunu konteyner olarak kur ve indirdiğin şeyi denetle.
@@ -10,31 +10,33 @@ import Command from '../../../../components/Command.astro';
 import Status from '../../../../components/Status.astro';
 
 Ferris IDEA hesap, lisans anahtarı veya oturum açma gerektirmez. Aşağıdan platformunu seç; seçimin bu sitedeki her komuta taşınır. Dosya adları
-1.18.0 (2026-12-29) sürümününkilerdir; hepsi o sürümün
-[sürüm sayfasındadır](https://github.com/DamienDrash/ferris-idea/releases/tag/v1.18.0). Durum etiketleri İngilizce görünür: Works (Çalışıyor),
+1.19.0 (2026-12-29) sürümününkilerdir; hepsi o sürümün
+[sürüm sayfasındadır](https://github.com/DamienDrash/ferris-idea/releases/tag/v1.19.0). Durum etiketleri İngilizce görünür: Works (Çalışıyor),
 Experimental (Deneysel), In progress (Geliştiriliyor).
 
 | Platform | Sürümdeki dosya | İmzalı | İndirme |
 |---|---|---|---|
-| Apple silicon üzerinde macOS | `FerrisIDEA-1.18.0-macos-arm64.dmg` | Developer ID, Apple tarafından noter onaylı | <Status is="works" /> |
-| Debian 13, Ubuntu 24.04 veya sonrası | `ferris-idea_1.18.0_amd64-unsigned.deb`, `…_arm64-unsigned.deb` | hayır | <Status is="works" /> |
-| glibc 2.39 veya sonrası olan diğer Linux'lar | `ferris-idea-1.18.0-x86_64-unsigned.AppImage`, `…-aarch64-unsigned.AppImage` | hayır | <Status is="works" /> |
-| Aynısı, açılmış hâlde | `ferris-idea-1.18.0-linux-x86_64-unsigned.tar.gz`, `…-aarch64-unsigned.tar.gz` | hayır | <Status is="works" /> |
-| x64 üzerinde Windows 11 | `ferris-idea-1.18.0-windows-x86_64-unsigned.zip` | hayır | <Status is="experimental" /> |
-| Konteyner, penceresiz | `ghcr.io/damiendrash/ferris-idea:1.18.0` | hayır | <Status is="works" /> |
-| Android 9 veya sonrası, arm64 | `ferris-idea-1.18.0-android-arm64.apk` | projenin kendi anahtarıyla | <Status is="experimental" /> |
-| iPhone ve iPad, iOS 17 veya sonrası | [TestFlight](https://testflight.apple.com/join/9FNfcATK), `ferris-idea-1.18.0-ios-unsigned.ipa` | TestFlight: evet; dosya: hayır, kendin imzalarsın | <Status is="experimental" /> |
+| Apple silicon üzerinde macOS | `FerrisIDEA-1.19.0-macos-arm64.dmg` | Developer ID, Apple tarafından noter onaylı | <Status is="works" /> |
+| Intel üzerinde macOS | `FerrisIDEA-1.19.0-macos-x86_64.dmg` | Developer ID, Apple tarafından noter onaylı | <Status is="experimental" /> |
+| Debian 13, Ubuntu 24.04 veya sonrası | `ferris-idea_1.19.0_amd64-unsigned.deb`, `…_arm64-unsigned.deb` | hayır | <Status is="works" /> |
+| glibc 2.39 veya sonrası olan diğer Linux'lar | `ferris-idea-1.19.0-x86_64-unsigned.AppImage`, `…-aarch64-unsigned.AppImage` | hayır | <Status is="works" /> |
+| Aynısı, açılmış hâlde | `ferris-idea-1.19.0-linux-x86_64-unsigned.tar.gz`, `…-aarch64-unsigned.tar.gz` | hayır | <Status is="works" /> |
+| x64 üzerinde Windows 11 | `ferris-idea-1.19.0-windows-x86_64-unsigned.zip` | hayır | <Status is="experimental" /> |
+| Konteyner, penceresiz | `ghcr.io/damiendrash/ferris-idea:1.19.0` | hayır | <Status is="works" /> |
+| Android 9 veya sonrası, arm64 | `ferris-idea-1.19.0-android-arm64.apk` | projenin kendi anahtarıyla | <Status is="experimental" /> |
+| iPhone ve iPad, iOS 17 veya sonrası | [TestFlight](https://testflight.apple.com/join/9FNfcATK), `ferris-idea-1.19.0-ios-unsigned.ipa` | TestFlight: evet; dosya: hayır, kendin imzalarsın | <Status is="experimental" /> |
 
 Son sütun pencereyle değil, indirmeyle ilgilidir: pencere yalnızca macOS'ta doğrulandı ve telefon uygulamaları Deneysel (Experimental;
-[Durum ve bilinen sınırlar](/tr/start/status-and-limits/#platforms), İngilizce). Intel işlemcili Mac'ler için derleme yoktur; Arm üzerinde
-Windows için de yoktur.
+[Durum ve bilinen sınırlar](/tr/start/status-and-limits/#platforms), İngilizce). Intel Mac'ler için indirme Deneysel
+durumdadır: bir katkıda bulunan, deneme derlemesini macOS 15.8.5 çalıştıran bir MacBook Pro (15,1)
+üzerinde denedi; kendi donanımımızda denenmedi. Arm üzerinde Windows için derleme yoktur.
 
 ## Kur
 
 <Command
   macos="brew install --cask damiendrash/tap/ferris-idea"
-  linux={'# Debian and Ubuntu; on an Arm machine replace amd64 by arm64\ncurl -LO https://github.com/DamienDrash/ferris-idea/releases/download/v1.18.0/ferris-idea_1.18.0_amd64-unsigned.deb\nsudo apt install ./ferris-idea_1.18.0_amd64-unsigned.deb'}
-  container={'docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea:1.18.0'}
+  linux={'# Debian and Ubuntu; on an Arm machine replace amd64 by arm64\ncurl -LO https://github.com/DamienDrash/ferris-idea/releases/download/v1.19.0/ferris-idea_1.19.0_amd64-unsigned.deb\nsudo apt install ./ferris-idea_1.19.0_amd64-unsigned.deb'}
+  container={'docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea:1.19.0'}
 />
 
 ### Homebrew olmadan macOS
@@ -47,9 +49,9 @@ Elle kurulumdan sonra komut `/Applications/FerrisIDEA.app/Contents/MacOS/ferris-
 Tek dosya, kurulacak bir şey yok:
 
 ```sh
-curl -LO https://github.com/DamienDrash/ferris-idea/releases/download/v1.18.0/ferris-idea-1.18.0-x86_64-unsigned.AppImage
-chmod +x ferris-idea-1.18.0-x86_64-unsigned.AppImage
-./ferris-idea-1.18.0-x86_64-unsigned.AppImage
+curl -LO https://github.com/DamienDrash/ferris-idea/releases/download/v1.19.0/ferris-idea-1.19.0-x86_64-unsigned.AppImage
+chmod +x ferris-idea-1.19.0-x86_64-unsigned.AppImage
+./ferris-idea-1.19.0-x86_64-unsigned.AppImage
 ```
 
 ### Taşınabilir arşiv
@@ -57,8 +59,8 @@ chmod +x ferris-idea-1.18.0-x86_64-unsigned.AppImage
 Arşiv, açtığın yerde çalışır ya da yönetici hakkı olmadan kendi kullanıcın için kurulur:
 
 ```sh
-tar xzf ferris-idea-1.18.0-linux-x86_64-unsigned.tar.gz
-cd ferris-idea-1.18.0-linux-x86_64
+tar xzf ferris-idea-1.19.0-linux-x86_64-unsigned.tar.gz
+cd ferris-idea-1.19.0-linux-x86_64
 ./install.sh
 ```
 
@@ -89,13 +91,13 @@ karşılaştır. Tasdik (attestation), Linux ve Windows dosyalarını projenin s
 
 <Command
   macos={'codesign --verify --deep --strict --verbose=2 /Applications/FerrisIDEA.app\nspctl --assess --type execute --verbose /Applications/FerrisIDEA.app'}
-  linux={'curl -LO https://github.com/DamienDrash/ferris-idea/releases/download/v1.18.0/SHA256SUMS\nsha256sum -c --ignore-missing SHA256SUMS\ngh attestation verify ferris-idea_1.18.0_amd64-unsigned.deb --repo DamienDrash/ferris-idea'}
-  windows={'(Get-FileHash -Algorithm SHA256 .\\ferris-idea-1.18.0-windows-x86_64-unsigned.zip).Hash.ToLower()\nGet-Content .\\ferris-idea-1.18.0-windows-x86_64-unsigned.sha256'}
-  container="gh attestation verify oci://ghcr.io/damiendrash/ferris-idea:1.18.0 --repo DamienDrash/ferris-idea"
+  linux={'curl -LO https://github.com/DamienDrash/ferris-idea/releases/download/v1.19.0/SHA256SUMS\nsha256sum -c --ignore-missing SHA256SUMS\ngh attestation verify ferris-idea_1.19.0_amd64-unsigned.deb --repo DamienDrash/ferris-idea'}
+  windows={'(Get-FileHash -Algorithm SHA256 .\\ferris-idea-1.19.0-windows-x86_64-unsigned.zip).Hash.ToLower()\nGet-Content .\\ferris-idea-1.19.0-windows-x86_64-unsigned.sha256'}
+  container="gh attestation verify oci://ghcr.io/damiendrash/ferris-idea:1.19.0 --repo DamienDrash/ferris-idea"
 />
 
 Windows'ta iki satır da aynı değeri göstermelidir. APK'nın sertifikası, projenin
-[güvenlik politikasındaki](https://github.com/DamienDrash/ferris-idea/blob/v1.18.0/SECURITY.md#verifying-a-download) sertifikayla karşılaştırılabilir.
+[güvenlik politikasındaki](https://github.com/DamienDrash/ferris-idea/blob/v1.19.0/SECURITY.md#verifying-a-download) sertifikayla karşılaştırılabilir.
 
 ## İlk kez başlat
 
@@ -107,10 +109,10 @@ Windows'ta iki satır da aynı değeri göstermelidir. APK'nın sertifikası, pr
   macos="/Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea --version"
   linux="ferris-idea --version"
   windows=".\ferris-idea.exe --version"
-  container="docker run --rm ghcr.io/damiendrash/ferris-idea:1.18.0 --version"
+  container="docker run --rm ghcr.io/damiendrash/ferris-idea:1.19.0 --version"
 />
 
-Yanıt `ferris-idea 1.18.0 (stable)` olur.
+Yanıt `ferris-idea 1.19.0 (stable)` olur.
 
 Tamamlama, gezinme ve hata ayıklama, dil başına bir kez kurduğun programlardan gelir, örneğin bir dil sunucusundan.
 [İlk on dakikan](/tr/start/first-ten-minutes/) (İngilizce) bunu küçük bir projeyle yapar.

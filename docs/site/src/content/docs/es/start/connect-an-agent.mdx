@@ -1,5 +1,5 @@
 ---
-# translation-of: docs/site/src/content/docs/start/connect-an-agent.mdx blob: 5545992e80ad09ff50a0486060ca3eddb988cb80 review: needed
+# translation-of: docs/site/src/content/docs/start/connect-an-agent.mdx blob: 645b991130594099a9e674fa7d70c519bf075498 review: needed
 title: Conectar un agente de IA
 seoTitle: "Conectar Claude Code o Cursor mediante MCP"
 description: Conecta Claude Code, Cursor u otro cliente MCP a un proyecto, ve cómo se rechaza su primer cambio, concede el derecho y localiza la llamada en el registro.
@@ -35,7 +35,7 @@ Las dos primeras no necesitan ninguna ventana abierta: el cliente inicia él mis
      macos='claude mcp add ferris-idea -- /Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea mcp "$PWD"'
      linux='claude mcp add ferris-idea -- /usr/bin/ferris-idea mcp "$PWD"'
      container={'claude mcp add ferris-idea -- docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea'}
-     windows={'claude mcp add ferris-idea -- C:\\Tools\\ferris-idea-1.18.0-windows-x86_64\\ferris-idea.exe mcp "$PWD"'}
+     windows={'claude mcp add ferris-idea -- C:\\Tools\\ferris-idea-1.19.0-windows-x86_64\\ferris-idea.exe mcp "$PWD"'}
      note="Windows: en PowerShell, con la carpeta en la que descomprimiste el ZIP; esta forma no se ha probado. La forma de macOS se probó con la v1.16.0 y Claude Code 2.1.341 el 2026-12-27."
    />
 
@@ -90,8 +90,8 @@ En `.vscode/mcp.json`:
 </TabItem>
 <TabItem label="Claude Desktop">
 
-Descarga `ferris-idea-mcp-1.18.0.mcpb` de la
-[página de publicación](https://github.com/DamienDrash/ferris-idea/releases/tag/v1.18.0) y ábrelo. Claude
+Descarga `ferris-idea-mcp-1.19.0.mcpb` de la
+[página de publicación](https://github.com/DamienDrash/ferris-idea/releases/tag/v1.19.0) y ábrelo. Claude
 Desktop pide el **Project folder** (carpeta del proyecto). El paquete inicia el Ferris IDEA que has
 instalado; si no está en el lugar habitual, define **Ferris IDEA program** en los ajustes de la extensión.
 

@@ -49,3 +49,39 @@ fn the_emergency_stop_stops_running_agents_and_refuses_new_ones() {
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&settings);
 }
+
+/// `SPEC-0393` AK-4: Stop ends what the agent started too, also where no sandbox can be applied and
+/// so no namespace does it (this crate's unit tests only, `SPEC-0347` v3.2 behaviour 14a).
+#[cfg(unix)]
+#[test]
+fn stop_ends_what_the_agent_started() {
+    let root = test_folder("ferris-idea-stop-tree");
+    let host = Arc::new(host(&root));
+    let mut d = fake(AdapterSettings::default());
+    let script = d.args.remove(0);
+    d.args = vec![
+        "-c".into(),
+        "/bin/sleep 304 & a=$!; (trap '' TERM; exec /bin/sleep 305) & echo $a $! > pids.txt; /bin/sh \"$0\""
+            .into(),
+        script,
+    ];
+    let id = host
+        .start(&d, plan(&d, &root, |n| std::env::var_os(n)).unwrap(), 4)
+        .unwrap();
+    assert_eq!(settled(&host, &id).state, AgentState::WaitingForInput);
+    let running = |pid: &str| {
+        let out = std::process::Command::new("/bin/ps")
+            .args(["-o", "stat=", "-p", pid])
+            .output()
+            .unwrap();
+        let stat = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+        !stat.is_empty() && !stat.starts_with('Z')
+    };
+    let pids = std::fs::read_to_string(root.join("pids.txt")).unwrap();
+    // In a sandbox of Linux these are numbers of its own namespace: nothing to look for here.
+    let seen = !(cfg!(target_os = "linux") && super::sandbox_ready().is_ok());
+    assert!(!seen || pids.split_whitespace().all(running), "{pids}");
+    assert!(host.stop(&id).unwrap().exited);
+    assert!(!seen || !pids.split_whitespace().any(running), "{pids}");
+    let _ = std::fs::remove_dir_all(&root);
+}

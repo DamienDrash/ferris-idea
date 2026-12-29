@@ -67,6 +67,9 @@ const fn c(name: &'static str, title: &'static str) -> Control {
     Control::new(name, title)
 }
 
+// not-shown-from: agents read the tables; the window shows tooltips.ftl (SPEC-0369), and a test of
+// crates/workbench/src/tips.rs compares the two.
+
 /// The main toolbar (`SPEC-0061`, `SPEC-0087`).
 pub const MAIN_TOOLBAR: &[Control] = &[
     // SPEC-0124 v23 behaviour 24: where the system has no menu bar.
@@ -505,6 +508,8 @@ pub const AREAS: &[Area] = &[
         controls: TOOL_WINDOW_HEADER,
     },
 ];
+
+// not-shown-to-here
 
 const fn same(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());

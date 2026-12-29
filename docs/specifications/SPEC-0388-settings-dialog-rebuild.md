@@ -1,6 +1,7 @@
 # SPEC-0388: Settings dialog, rebuilt: page tree, search that lands on the control, honest rows, agent rights
 
-- **Version:** 1.1 · **Date:** 2026-12-23
+- **Version:** 1.2 · **Date:** 2026-12-23 (v1.2: behaviour 70, an outline that can be seen where the
+  theme's focus colour cannot; v1.1: behaviours 1 and 1a, leaving the dialog; v1: 2026-12-21)
 - **Sources:** GEN (a settings dialog with a page tree, a search, per-row state and reset; common
   knowledge about desktop programs); STD (WCAG 2.2: 1.3.1, 1.4.1, 1.4.3, 1.4.11, 2.1.1, 2.4.3,
   2.4.7, 2.4.11, 2.5.8, 3.2.1, 4.1.2, 4.1.3); the inventory of the dialog as it is today
@@ -345,7 +346,8 @@ of the search-first draft; the rights table over all projects; no motto-like gro
 70. **Focus is visible and in view.** Exactly one control has the focus; it is drawn with an
     outline of 2 px in the theme's focus colour with at least 3:1 against what is beside it, in
     light and dark, and is fully in view after every key: the page, the tree, Keymap, Inspections
-    and every table scroll to it. A page row is not filled when current; only lists of things keep
+    and every table scroll to it. **v1.2:** where the theme's focus colour stays below 3:1 on the
+    dialog or an island, the outline takes the accent, else the text colour of the theme (IMP-0612). A page row is not filled when current; only lists of things keep
     a row fill. [STD]
 71. **Name, role, value, state.** Every control exposes name, role, value and state; the row's
     help, scope, "changed, default …", badges and waiting reason are its description. The dialog
@@ -685,6 +687,9 @@ None taken from an observation: this specification rests on Ferris IDEA's own di
 drafts. Where SPEC-0337 behaviour 1 followed the reference's outline, this outline departs from
 it for the reasons of the reviews (pages without content, agents' rights without a place, three
 ways to apply); look and feel stay with ADR-0009.
+
+**v1.2:** the open Darcula theme's focus colour has 1.64:1 against its dialogs; behaviour 70 does
+not take it over for the outline (IMP-0612).
 
 ## Open questions
 - Tasks 1, 11 and 15 keep today's number of steps (AK-4): each is already open, go, change. They

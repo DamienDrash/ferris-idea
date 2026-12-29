@@ -109,7 +109,8 @@ when the draft's bundle changes.
 
 ## The optional download for Intel Macs
 
-**Planned:** no release has this file yet. The same script builds it on the same Mac, Apple silicon
+**Experimental,** since v1.19.0. A contributor tested a test build on a MacBook Pro (15,1) with
+macOS 15.8.5; it is not tested on the project's own hardware. The same script builds it on the same Mac, Apple silicon
 included, after the DMG for Apple silicon and before the finalize step:
 
 1. Once per Mac, and again after a change of the Rust version: `rustup target add x86_64-apple-darwin`.
@@ -129,8 +130,7 @@ included, after the DMG for Apple silicon and before the finalize step:
 4. If the app does not work there, remove both files from the draft
    (`gh release delete-asset v<version> <file>`) and release without them. The finalize step takes
    both Intel files or neither; the DMG for Apple silicon stays required.
-5. In the first release that has the file: move the Intel entry of [PACKAGING.md](PACKAGING.md) from
-   "Not in a release yet" to the table of files, and add the file to the download pages. The Homebrew
+5. For a release without the file, take its rows out of the download pages. The Homebrew
    cask needs nothing: `scripts/packaging/generate.py` writes both processors into it when the
    release has both DMGs.
 

@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::SystemTime;
 
+use ferris_idea_core::xml_error::xml_reason;
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 
@@ -103,10 +104,10 @@ type Attrs = (Option<String>, Option<bool>, Option<Level>);
 fn attributes(e: &BytesStart) -> Result<Attrs, String> {
     let (mut class, mut enabled, mut level) = (None, None, None);
     for a in e.attributes() {
-        let a = a.map_err(|e| e.to_string())?;
+        let a = a.map_err(|e| xml_reason(&e))?;
         let value = a
             .normalized_value(quick_xml::XmlVersion::Implicit1_0)
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| xml_reason(&e))?;
         match a.key.as_ref() {
             "class" => class = Some(value.into_owned()),
             "enabled" => enabled = Some(value.trim() != "false"),
@@ -142,8 +143,9 @@ impl Profile {
             let before = usize::try_from(reader.buffer_position()).unwrap_or(usize::MAX);
             let event = reader.read_event().map_err(|e| {
                 format!(
-                    "not readable as XML at byte {}: {e}",
-                    reader.error_position()
+                    "not readable as XML at byte {}: {}",
+                    reader.error_position(),
+                    xml_reason(&e)
                 )
             })?;
             let after = usize::try_from(reader.buffer_position()).unwrap_or(usize::MAX);

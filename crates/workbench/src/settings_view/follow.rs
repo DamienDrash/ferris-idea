@@ -29,6 +29,8 @@ impl SettingsView {
         if let Ok(opened) = with_changes(&self.opened, &was, &self.ide) {
             self.opened = opened;
         }
+        self.theme_shown = crate::palette::current_theme();
+        self.undo_keeps(&was);
         if let Some(draft) = self.ai_sessions_draft.take() {
             let mut whole = self.ide.clone();
             whole.ai.sessions = draft.clone();

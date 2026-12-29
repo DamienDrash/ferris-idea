@@ -14,12 +14,17 @@ use crate::find_bar::toggle_button;
 use crate::find_in_files_model::{ResultList, ResultRow, Scope, SearchRequest};
 use crate::icon_images::icon;
 use crate::palette::Palette;
+use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
 use crate::tips::Tipped;
 use crate::workbench_view::c;
 use ferris_idea_languages::syntax::SearchContext;
 
 /// Most matches listed (SPEC-0029 behaviour 5).
 const MAX_MATCHES: usize = 1000;
+
+/// The buttons Tab reaches after the fields (`SPEC-0066` v8 behaviour 20), in its order. Close is the
+/// last one, so Shift+Tab from the query does not land on Replace All.
+const STOPS: [&str; 3] = ["fif-replace", "fif-replace-all", "fif-close"];
 
 /// What the panel asks the workbench to do.
 pub enum FindInFilesEvent {
@@ -79,6 +84,8 @@ pub struct FindInFilesView {
     /// The "Replace with" field and whether it is shown (Replace in Files).
     replacement: Entity<EditorView>,
     replacing: bool,
+    /// The focus of each button of [`STOPS`].
+    stops: [FocusHandle; 3],
     match_case: bool,
     whole_words: bool,
     regex: bool,
@@ -211,6 +218,7 @@ impl FindInFilesView {
             preview_cache: None,
             replacement,
             replacing: false,
+            stops: STOPS.map(|_| cx.focus_handle()),
             match_case: false,
             whole_words: false,
             regex: false,
@@ -555,6 +563,11 @@ impl FindInFilesView {
         .detach();
     }
 
+    /// The fields of the search text and of the file mask.
+    pub fn text_fields(&self) -> [Entity<EditorView>; 2] {
+        [self.query.clone(), self.mask.clone()]
+    }
+
     fn open_selected(&mut self, cx: &mut Context<Self>) {
         if let Some((path, range)) = self.list.selected_hit() {
             cx.emit(FindInFilesEvent::Open(
@@ -568,24 +581,35 @@ impl FindInFilesView {
     /// Up/Down move through the matches, Enter opens one, Escape closes (behaviours 3 and 5).
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &event.keystroke;
-        // Tab and Shift+Tab move between search text, replacement and file mask.
+        // Tab and Shift+Tab move between search text, replacement, file mask and the buttons.
         if k.key == "tab" && !k.modifiers.control && !k.modifiers.alt && !k.modifiers.platform {
-            let mut fields = vec![self.query.read(cx).focus()];
+            let mut stops = vec![self.query.read(cx).focus()];
             if self.replacing {
-                fields.push(self.replacement.read(cx).focus());
+                stops.push(self.replacement.read(cx).focus());
             }
-            fields.push(self.mask.read(cx).focus());
-            let at = fields
-                .iter()
-                .position(|f| f.is_focused(window))
-                .unwrap_or(0);
-            let n = fields.len();
+            stops.push(self.mask.read(cx).focus());
+            let buttons = if self.replacing { 0.. } else { 2.. };
+            stops.extend_from_slice(&self.stops[buttons]);
+            let at = stops.iter().position(|f| f.is_focused(window)).unwrap_or(0);
+            let n = stops.len();
             let next = if k.modifiers.shift {
                 (at + n - 1) % n
             } else {
                 (at + 1) % n
             };
-            window.focus(&fields[next], cx);
+            window.focus(&stops[next], cx);
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        // Enter and Space press the button with the focus, a held key once.
+        if matches!(k.key.as_str(), "enter" | "space")
+            && !k.modifiers.modified()
+            && let Some(id) = self.focused_button(window)
+        {
+            if !event.is_held {
+                self.press(id, cx);
+            }
             cx.stop_propagation();
             return;
         }
@@ -629,6 +653,60 @@ impl FindInFilesView {
         cx.notify();
     }
 
+    /// The button that has the focus.
+    pub fn focused_button(&self, window: &Window) -> Option<&'static str> {
+        let at = self.stops.iter().position(|f| f.is_focused(window))?;
+        Some(STOPS[at])
+    }
+
+    /// Does what the button `id` is for, pressed by mouse or key.
+    fn press(&mut self, id: &str, cx: &mut Context<Self>) {
+        match id {
+            "fif-replace" => self.replace(false, cx),
+            "fif-replace-all" => self.replace(true, cx),
+            _ => cx.emit(FindInFilesEvent::Close),
+        }
+    }
+
+    /// `el` as the button `STOPS[i]`: Tab reaches it, an outline shows the focus. A click does not
+    /// give it the focus, so Enter after a click never replaces once more.
+    fn stop(
+        &self,
+        i: usize,
+        el: gpui::Stateful<gpui::Div>,
+        name: &str,
+        effect: Effect,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let focused = self.stops[i].is_focused(window);
+        el.relative()
+            .track_focus(&self.stops[i])
+            .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
+                window.prevent_default()
+            })
+            .on_click(cx.listener(move |this, _, _, cx| this.press(STOPS[i], cx)))
+            .debug_selector(move || STOPS[i].into())
+            .semantics(
+                Semantics::new(Role::Button)
+                    .name(name)
+                    .test_id(STOPS[i])
+                    .focused(focused)
+                    .effects(&[effect])
+                    .action(AxAction::Click),
+            )
+            .when(focused, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .inset(px(-3.))
+                        .rounded(px(6.))
+                        .border_2()
+                        .border_color(c(Palette::current().focus_outline())),
+                )
+            })
+    }
+
     fn flip(&mut self, which: u8, cx: &mut Context<Self>) {
         match which {
             0 => self.match_case = !self.match_case,
@@ -646,8 +724,6 @@ impl Render for FindInFilesView {
         let rows = self.list.rows.clone();
         let no_rows = rows.is_empty();
         let query_empty = self.query.read(cx).state.buffer.is_empty();
-        let replacement_empty = self.replacement.read(cx).state.buffer.is_empty();
-        let mask_empty = self.mask.read(cx).state.buffer.is_empty();
         let focused = |f: &Entity<EditorView>| f.read(cx).focus().is_focused(window);
         let (query_on, replacement_on, mask_on) = (
             focused(&self.query),
@@ -668,7 +744,7 @@ impl Render for FindInFilesView {
             .count()
             .clamp(1, 4) as f32;
         let field_box =
-            |field: Entity<EditorView>, placeholder: &'static str, empty: bool, on: bool| {
+            |cx: &gpui::App, field: Entity<EditorView>, placeholder: &'static str, on: bool| {
                 let lines = if field == query_entity {
                     query_lines
                 } else {
@@ -681,7 +757,7 @@ impl Render for FindInFilesView {
                     .px_1()
                     .rounded(px(5.))
                     .border_1()
-                    .border_color(if on { c(p.focus) } else { c(p.separator) })
+                    .border_color(if on { c(p.focus) } else { c(p.field_border()) })
                     .bg(gpui::rgb(p.background))
                     .child(
                         div()
@@ -689,20 +765,7 @@ impl Render for FindInFilesView {
                             .flex_1()
                             .h(px(24. * lines))
                             .overflow_hidden()
-                            .child(field)
-                            .when(empty, |d| {
-                                d.child(
-                                    div()
-                                        .absolute()
-                                        .top_0()
-                                        .left(px(4.))
-                                        .h(px(24.))
-                                        .flex()
-                                        .items_center()
-                                        .text_color(c(p.ui_dim))
-                                        .child(placeholder),
-                                )
-                            }),
+                            .child(crate::field_hint::with_hint(&field, placeholder, cx)),
                     )
             };
         let label = |text: &'static str| {
@@ -740,7 +803,6 @@ impl Render for FindInFilesView {
                 .child(label)
                 .on_click(cx.listener(move |this, _, _, cx| this.set_scope(tab, cx)))
         };
-        let directory_empty = self.directory.read(cx).state.buffer.is_empty();
         let directory_on = focused(&self.directory);
         let scope_row = div()
             .flex_none()
@@ -756,9 +818,9 @@ impl Render for FindInFilesView {
             .when(self.scope_tab == ScopeTab::Directory, |d| {
                 d.child(
                     field_box(
+                        cx,
                         self.directory.clone(),
                         "Folder, relative to the project",
-                        directory_empty,
                         directory_on,
                     )
                     .w(px(260.))
@@ -978,12 +1040,18 @@ impl Render for FindInFilesView {
                             })),
                     )
                     .child(
-                        div()
-                            .id("fif-close")
-                            .tip(crate::tips::declared!(FIND_BAR, "fif-close"))
-                            .size(px(16.))
-                            .child(icon("general/closeSmall"))
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(FindInFilesEvent::Close))),
+                        self.stop(
+                            2,
+                            div()
+                                .id("fif-close")
+                                .tip(crate::tips::declared!(FIND_BAR, "fif-close"))
+                                .size(px(16.))
+                                .child(icon("general/closeSmall")),
+                            "Close",
+                            Effect::None,
+                            window,
+                            cx,
+                        ),
                     ),
             )
             .child(
@@ -997,9 +1065,9 @@ impl Render for FindInFilesView {
                     .child(label("Find"))
                     .child(
                         field_box(
+                            cx,
                             self.query.clone(),
                             "Text to find in all files of the project",
-                            query_empty,
                             query_on,
                         )
                         .flex_1()
@@ -1032,16 +1100,16 @@ impl Render for FindInFilesView {
                         |this: &mut Self, cx| this.flip(2, cx),
                     ))
                     .child(
-                        field_box(self.mask.clone(), "Files, e.g. *.cpp", mask_empty, mask_on)
+                        field_box(cx, self.mask.clone(), "Files, e.g. *.cpp", mask_on)
                             .w(px(150.))
                             .flex_none(),
                     ),
             )
             .child(scope_row)
             .when(self.replacing, |d| {
-                let button = |id: &'static str, label: &'static str, all: bool| {
-                    div()
-                        .id(id)
+                let mut button = |i: usize, label: &'static str| {
+                    let el = div()
+                        .id(STOPS[i])
                         .px_3()
                         .h(px(24.))
                         .flex()
@@ -1050,11 +1118,10 @@ impl Render for FindInFilesView {
                         .border_1()
                         .border_color(c(p.separator))
                         .hover(|s| s.bg(c(p.tree_hover)))
-                        .child(label)
-                        .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                            this.replace(all, cx)
-                        }))
+                        .child(label);
+                    self.stop(i, el, label, Effect::Write, window, cx)
                 };
+                let buttons = [button(0, "Replace"), button(1, "Replace All")];
                 d.child(
                     div()
                         .flex_none()
@@ -1066,16 +1133,15 @@ impl Render for FindInFilesView {
                         .child(label("Replace"))
                         .child(
                             field_box(
+                                cx,
                                 self.replacement.clone(),
                                 "Replacement text",
-                                replacement_empty,
                                 replacement_on,
                             )
                             .flex_1()
                             .min_w_0(),
                         )
-                        .child(button("fif-replace", "Replace", false))
-                        .child(button("fif-replace-all", "Replace All", true)),
+                        .children(buttons),
                 )
                 .child(
                     div()

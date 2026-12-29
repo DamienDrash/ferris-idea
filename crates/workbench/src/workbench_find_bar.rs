@@ -4,6 +4,11 @@
 use super::*;
 
 impl WorkbenchView {
+    /// The search field of the find bar, while it is open.
+    pub fn find_field(&self) -> Option<Entity<EditorView>> {
+        Some(self.find.as_ref()?.query.clone())
+    }
+
     /// The Find in Files panel, if it was opened.
     pub fn find_in_files(&self) -> Option<Entity<FindInFilesView>> {
         self.find_in_files.clone()
@@ -174,7 +179,7 @@ impl WorkbenchView {
                 .px_1()
                 .rounded(px(5.))
                 .border_1()
-                .border_color(c(p.separator))
+                .border_color(c(p.field_border()))
                 .bg(rgb(p.background))
                 .when(history, |d| {
                     d.child(
@@ -200,20 +205,7 @@ impl WorkbenchView {
                         .flex_1()
                         .h(px(FIELD_HEIGHT * lines))
                         .overflow_hidden()
-                        .child(field)
-                        .when(empty, |d| {
-                            d.child(
-                                div()
-                                    .absolute()
-                                    .top_0()
-                                    .left(px(4.))
-                                    .h(px(FIELD_HEIGHT))
-                                    .flex()
-                                    .items_center()
-                                    .text_color(c(p.ui_dim))
-                                    .child(placeholder),
-                            )
-                        }),
+                        .child(crate::field_hint::with_hint(&field, placeholder, cx)),
                 )
                 .when(!empty, |d| d.child(clear))
                 .child(newline)

@@ -1,6 +1,7 @@
 //! The Search Everywhere popup (`SPEC-0067`): one field for files, classes, symbols, actions,
 //! text and HTTP endpoints.
 
+use ferris_idea_i18n::t;
 use std::collections::BTreeSet;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -19,11 +20,14 @@ use gpui::{
 
 use crate::EditorView;
 use crate::code_preview::{ExcerptLine, excerpt};
+use crate::everywhere_described::{control, row as describe};
 use crate::everywhere_model::{Filter, Results, Row};
 use crate::icon_images::icon;
 use crate::palette::Palette;
+use crate::semantics::{Annotated, Role, Semantics};
 use crate::tips::{Tipped, declared};
 use crate::workbench_view::c;
+use ferris_idea_ui::tooltip::Control;
 
 /// Id prefix of the settings pages offered among the actions (`SPEC-0067` v5 behaviour 16).
 pub const SETTINGS_PREFIX: &str = "Settings:";
@@ -98,6 +102,8 @@ pub struct EverywhereView {
     text_options: TextOptions,
     /// File types turned off in the filter (v5 behaviour 14).
     hidden_types: BTreeSet<String>,
+    /// The rows answer what was asked last; false while a search is on its way.
+    settled: bool,
     /// Groups of the All tab turned off in the filter.
     hidden_groups: BTreeSet<&'static str>,
     /// Whether the preview is shown (v5 behaviour 12).
@@ -202,6 +208,39 @@ fn host_hits(
 /// Groups of the All tab the filter can turn off.
 const GROUPS: [&str; 5] = ["Files", "Symbols", "Actions", "Text", "Calculator"];
 
+/// What the button of the empty list does (v16 behaviour 25).
+#[derive(Clone, Copy, PartialEq)]
+enum Offer {
+    /// The same query on the tab All.
+    Everything,
+    /// The same query, items outside the project included.
+    Outside,
+    /// The same query without the filter of the All tab.
+    Kinds,
+    /// Another query.
+    Clear,
+}
+
+impl Offer {
+    fn words(self) -> String {
+        match self {
+            Offer::Everything => t!("empty-everything"),
+            Offer::Outside => t!("empty-outside"),
+            Offer::Kinds => t!("empty-kinds"),
+            Offer::Clear => t!("empty-clear"),
+        }
+    }
+}
+
+/// `query` on one line, at most 60 characters.
+fn short(query: &str) -> String {
+    let line = query.split_whitespace().collect::<Vec<_>>().join(" ");
+    match line.char_indices().nth(60) {
+        Some((at, _)) => format!("{}…", &line[..at]),
+        None => line,
+    }
+}
+
 impl EverywhereView {
     /// A popup searching the workspace at `root`.
     pub fn new(root: PathBuf, cx: &mut Context<Self>) -> Self {
@@ -227,6 +266,7 @@ impl EverywhereView {
             everything: false,
             text_options: TextOptions::default(),
             hidden_types: BTreeSet::new(),
+            settled: false,
             hidden_groups: BTreeSet::new(),
             preview: false,
             filter_menu: false,
@@ -341,6 +381,11 @@ impl EverywhereView {
         self.search(cx);
     }
 
+    /// The field of the query.
+    pub fn query_field(&self) -> Entity<EditorView> {
+        self.query.clone()
+    }
+
     /// Current tab.
     pub fn filter(&self) -> Filter {
         self.filter
@@ -426,6 +471,7 @@ impl EverywhereView {
             return;
         }
         self.searched = Some(key);
+        self.settled = false;
         if let Some(old) = self.running.take() {
             old.store(true, Ordering::Relaxed);
         }
@@ -556,6 +602,7 @@ impl EverywhereView {
                     this.not_listed = found.not_listed.clone();
                     this.goto = (found.line, found.column);
                     this.results = Results::from(found, filter, &this.hidden_types);
+                    this.settled = true;
                     this.preview_cache = None;
                     this.preview_asked = None;
                     this.scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
@@ -596,6 +643,7 @@ impl EverywhereView {
                     this.not_listed = None;
                     this.goto = (None, None);
                     this.results = Results::of_endpoints(hits, &this.hidden_types);
+                    this.settled = true;
                     this.preview_cache = None;
                     this.preview_asked = None;
                     this.scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
@@ -622,8 +670,52 @@ impl EverywhereView {
         Some((path, line, column))
     }
 
+    /// The sentence of the empty list and what its button does (v16 behaviour 25); `None` while there
+    /// are rows, nothing is asked, or the answer is still on its way: Enter typed right after the
+    /// query does nothing then.
+    fn empty(&self, cx: &gpui::App) -> Option<(String, Offer)> {
+        let query = self.query.read(cx).state.buffer.text();
+        let command = crate::everywhere_model::complete_command(&query).is_some();
+        if !self.settled || !self.results.rows.is_empty() || command {
+            return None;
+        }
+        let none = self.filter == Filter::Endpoints
+            && self.endpoints.as_ref().is_some_and(|e| e.is_empty());
+        if none {
+            return Some((t!("empty-endpoints"), Offer::Everything));
+        }
+        let query = (!query.trim().is_empty()).then(|| short(&query))?;
+        Some(if self.filter != Filter::All {
+            (t!("empty-search-here", query = query), Offer::Everything)
+        } else if !self.hidden_groups.is_empty() || !self.hidden_types.is_empty() {
+            (t!("empty-search-here", query = query), Offer::Kinds)
+        } else if !self.everything {
+            (t!("empty-search-project", query = query), Offer::Outside)
+        } else {
+            (t!("empty-search", query = query), Offer::Clear)
+        })
+    }
+
+    fn take_offer(&mut self, offer: Offer, cx: &mut Context<Self>) {
+        match offer {
+            Offer::Everything => self.set_filter(Filter::All, cx),
+            Offer::Outside => self.toggle_everything(cx),
+            Offer::Kinds => {
+                self.hidden_groups.clear();
+                self.hidden_types.clear();
+                self.searched = None;
+                self.search(cx);
+            }
+            Offer::Clear => self.query.update(cx, |q, cx| q.set_text("", cx)),
+        }
+        cx.notify();
+    }
+
     fn choose(&mut self, right: bool, cx: &mut Context<Self>) {
         let Some(row) = self.results.selected_row().cloned() else {
+            if let Some((_, offer)) = self.empty(cx) {
+                self.take_offer(offer, cx);
+            }
             return;
         };
         let event = match &row {
@@ -903,7 +995,7 @@ impl EverywhereView {
         let p = Palette::current();
         let entry = |id: String, label: String, on: bool| {
             div()
-                .id(gpui::SharedString::from(id))
+                .id(gpui::SharedString::from(id.clone()))
                 .flex()
                 .items_center()
                 .gap_2()
@@ -912,7 +1004,8 @@ impl EverywhereView {
                 .rounded(px(4.))
                 .hover(|s| s.bg(c(p.tree_hover)))
                 .child(div().w(px(14.)).child(if on { "☑" } else { "☐" }))
-                .child(label)
+                .child(label.clone())
+                .semantics(control(Role::CheckBox, id, label).checked(on))
         };
         let items: Vec<gpui::AnyElement> = if self.filter == Filter::All {
             GROUPS
@@ -972,6 +1065,12 @@ impl EverywhereView {
         };
         div()
             .id("ew-filter-menu")
+            .semantics(
+                Semantics::new(Role::Group)
+                    .name(t!("search-filters"))
+                    .test_id("ew-filter-menu")
+                    .overlay(true),
+            )
             .absolute()
             .top(px(34.))
             .right(px(8.))
@@ -1015,8 +1114,7 @@ impl Render for EverywhereView {
                             .overflow_hidden()
                             .whitespace_nowrap();
                         let hit = |d: gpui::Stateful<gpui::Div>| {
-                            d.mx_2()
-                                .rounded(px(4.))
+                            d.rounded(px(4.))
                                 .when(on, |d| d.bg(c(p.tree_selection)))
                                 .when(!on, |d| d.hover(|s| s.bg(c(p.tree_hover))))
                                 .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
@@ -1033,9 +1131,9 @@ impl Render for EverywhereView {
                                 .map(|n| n.to_string_lossy().into_owned())
                                 .unwrap_or_default()
                         };
-                        match &rows[i] {
+                        let said = describe(&rows[i], i, on);
+                        let shown = match &rows[i] {
                             Row::Header(title) => row
-                                .mx_2()
                                 .mt_1()
                                 .text_size(px(11.))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
@@ -1151,7 +1249,14 @@ impl Render for EverywhereView {
                                             .child(format!("{name} {}", t.line + 1)),
                                     ))
                             }
-                        }
+                        };
+                        // The space beside a row is this box's: a margin on a row as wide as the
+                        // list pushed it out of the list on the right.
+                        div()
+                            .w_full()
+                            .h(px(ROW))
+                            .px_2()
+                            .child(shown.semantics(said))
                     })
                     .collect::<Vec<_>>()
             }),
@@ -1171,11 +1276,23 @@ impl Render for EverywhereView {
                 .when(!on, |d| d.text_color(c(p.ui_muted)))
                 .hover(|s| s.bg(c(p.toolbar_hover)))
                 .child(f.label())
+                .semantics(
+                    control(Role::Tab, format!("ew-tab-{}", f.label()), f.label()).selected(on),
+                )
                 .on_click(cx.listener(move |this, _, _, cx| this.set_filter(f, cx)))
         };
-        let tool = |id: &'static str, key: &'static str, on: bool| {
+        let title = |id: &str| {
+            let known = ferris_idea_ui::tooltip::FIND_BAR
+                .iter()
+                .find(|c| c.name == id);
+            known.map(|c| c.title).unwrap_or_default()
+        };
+        // The description comes after the tooltip: of two nodes with one id the later stays, and the
+        // tooltip's mark has no role.
+        let tool = |tip: &'static Control, key: &'static str, on: bool, pressed: bool| {
             div()
-                .id(id)
+                .id(tip.name)
+                .tip(tip)
                 .size(px(22.))
                 .flex()
                 .items_center()
@@ -1184,10 +1301,18 @@ impl Render for EverywhereView {
                 .when(on, |d| d.bg(c(p.tab_selected)))
                 .hover(|s| s.bg(c(p.toolbar_hover)))
                 .child(icon(key))
+                .map(|d| {
+                    let said = control(Role::Button, tip.name, tip.title);
+                    d.semantics(match pressed {
+                        true => said.checked(on),
+                        false => said,
+                    })
+                })
         };
-        let toggle = |id: &'static str, label: &'static str, on: bool| {
+        let toggle = |tip: &'static Control, label: &'static str, on: bool| {
             div()
-                .id(id)
+                .id(tip.name)
+                .tip(tip)
                 .px_1()
                 .h(px(20.))
                 .flex()
@@ -1198,10 +1323,10 @@ impl Render for EverywhereView {
                 .when(!on, |d| d.text_color(c(p.ui_muted)))
                 .hover(|s| s.bg(c(p.toolbar_hover)))
                 .child(label)
+                .semantics(control(Role::CheckBox, tip.name, tip.title).checked(on))
         };
         let query_text = self.query.read(cx).state.buffer.text();
         let query_lines = query_text.split('\n').count().clamp(1, 4) as f32;
-        let empty_query = query_text.is_empty();
         let text_tab = self.filter == Filter::Text;
         // Header and footer on the theme's header colour, light grey in Islands Light (L7).
         let header = div()
@@ -1212,13 +1337,28 @@ impl Render for EverywhereView {
             .pt_2()
             .pb_1()
             .bg(c(p.popup_header))
-            .children(Filter::ALL.map(|f| tab(f, cx)))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .semantics(
+                        Semantics::new(Role::TabList)
+                            .name(t!("search-tabs"))
+                            .test_id("ew-tabs"),
+                    )
+                    .children(Filter::ALL.map(|f| tab(f, cx))),
+            )
             .child(div().flex_1())
             .when(self.filter.has_scope(), |d| {
                 d.child(
                     div()
                         .id("ew-scope")
                         .tip(declared!(FIND_BAR, "ew-scope"))
+                        .semantics(
+                            control(Role::CheckBox, "ew-scope", title("ew-scope"))
+                                .checked(self.everything),
+                        )
                         .flex()
                         .items_center()
                         .gap_1()
@@ -1233,31 +1373,50 @@ impl Render for EverywhereView {
                 )
             })
             .child(
-                tool("ew-preview", "ferris-idea/preview", self.preview)
-                    .tip(declared!(FIND_BAR, "ew-preview"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.preview = !this.preview;
-                        cx.notify();
-                    })),
+                tool(
+                    declared!(FIND_BAR, "ew-preview"),
+                    "ferris-idea/preview",
+                    self.preview,
+                    true,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.preview = !this.preview;
+                    cx.notify();
+                })),
             )
             .when(self.filter != Filter::Actions, |d| {
                 d.child(
-                    tool("ew-filter", "ferris-idea/filter", self.filter_menu)
-                        .tip(declared!(FIND_BAR, "ew-filter"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.filter_menu = !this.filter_menu;
-                            cx.notify();
-                        })),
+                    tool(
+                        declared!(FIND_BAR, "ew-filter"),
+                        "ferris-idea/filter",
+                        self.filter_menu,
+                        true,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.filter_menu = !this.filter_menu;
+                        cx.notify();
+                    })),
                 )
             })
             .when(text_tab, |d| {
                 d.child(
-                    tool("ew-find-window", "ferris-idea/openInFind", false)
-                        .tip(declared!(FIND_BAR, "ew-find-window"))
-                        .on_click(cx.listener(|this, _, _, cx| this.open_in_find_window(cx))),
+                    tool(
+                        declared!(FIND_BAR, "ew-find-window"),
+                        "ferris-idea/openInFind",
+                        false,
+                        false,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.open_in_find_window(cx))),
                 )
             });
         let options = self.text_options;
+        let hint = if text_tab {
+            "Text in project files"
+        } else if self.filter == Filter::Endpoints {
+            "Path, handler, or a method and a path: GET /users"
+        } else {
+            "Name, Name:line, *part or package.Name"
+        };
         let field = div()
             .m_2()
             .min_h(px(28.))
@@ -1269,6 +1428,13 @@ impl Render for EverywhereView {
             .rounded(px(6.))
             .border_1()
             .border_color(c(p.focus))
+            .semantics(
+                Semantics::new(Role::TextInput)
+                    .name(t!("search-query"))
+                    .description(hint)
+                    .value(query_text.clone())
+                    .test_id("ew-query"),
+            )
             .child(icon("general/search"))
             .child(
                 div()
@@ -1276,56 +1442,34 @@ impl Render for EverywhereView {
                     .flex_1()
                     .h(px(18. * query_lines))
                     .overflow_hidden()
-                    .child(self.query.clone())
-                    .when(empty_query, |d| {
-                        d.child(
-                            div()
-                                .absolute()
-                                .top_0()
-                                .left(px(4.))
-                                .h(px(18.))
-                                .flex()
-                                .items_center()
-                                .text_color(c(p.ui_dim))
-                                .child(if text_tab {
-                                    "Text in project files"
-                                } else if self.filter == Filter::Endpoints {
-                                    "Path, handler, or a method and a path: GET /users"
-                                } else {
-                                    "Name, Name:line, *part or package.Name"
-                                }),
-                        )
-                    }),
+                    .child(crate::field_hint::with_hint(&self.query, hint, cx)),
             )
             .when(text_tab, |d| {
                 d.child(
-                    toggle("ew-case", "Cc", options.match_case)
-                        .tip(declared!(FIND_BAR, "ew-case"))
-                        .on_click(cx.listener(|this, _, _, cx| {
+                    toggle(declared!(FIND_BAR, "ew-case"), "Cc", options.match_case).on_click(
+                        cx.listener(|this, _, _, cx| {
                             this.text_options.match_case = !this.text_options.match_case;
                             this.search(cx);
-                        })),
+                        }),
+                    ),
                 )
                 .child(
-                    toggle("ew-words", "W", options.whole_words)
-                        .tip(declared!(FIND_BAR, "ew-words"))
-                        .on_click(cx.listener(|this, _, _, cx| {
+                    toggle(declared!(FIND_BAR, "ew-words"), "W", options.whole_words).on_click(
+                        cx.listener(|this, _, _, cx| {
                             this.text_options.whole_words = !this.text_options.whole_words;
                             this.search(cx);
-                        })),
+                        }),
+                    ),
                 )
                 .child(
-                    toggle("ew-regex", ".*", options.regex)
-                        .tip(declared!(FIND_BAR, "ew-regex"))
-                        .on_click(cx.listener(|this, _, _, cx| {
+                    toggle(declared!(FIND_BAR, "ew-regex"), ".*", options.regex).on_click(
+                        cx.listener(|this, _, _, cx| {
                             this.text_options.regex = !this.text_options.regex;
                             this.search(cx);
-                        })),
+                        }),
+                    ),
                 )
             });
-        let endpoints_tab = self.filter == Filter::Endpoints;
-        // The Endpoints tab also says so when the project has no endpoint at all.
-        let no_endpoints = endpoints_tab && self.endpoints.as_ref().is_some_and(|e| e.is_empty());
         // The commands a `/` query may complete to (v14 behaviour 24), named with Tab's key.
         let command_hint = crate::everywhere_model::command_hint(
             &query_text,
@@ -1335,7 +1479,7 @@ impl Render for EverywhereView {
                 .map(|s| s.display(cfg!(target_os = "macos")))
                 .unwrap_or_else(|| "Tab".into()),
         );
-        let nothing = row_count == 0 && (!empty_query || no_endpoints);
+        let empty = self.empty(cx);
         let preview = if self.preview {
             self.ask_host_preview(cx);
             self.excerpt()
@@ -1349,6 +1493,12 @@ impl Render for EverywhereView {
             .is_some_and(|r| r.path().is_some());
         div()
             .id("everywhere-popup")
+            .semantics(
+                Semantics::new(Role::Dialog)
+                    .name(t!("search-popup"))
+                    .test_id("everywhere-popup")
+                    .overlay(true),
+            )
             .occlude()
             .relative()
             // Wide enough for the seven tabs beside the scope checkbox and the tools.
@@ -1367,6 +1517,11 @@ impl Render for EverywhereView {
             .children(command_hint.map(|hint| {
                 div()
                     .id("ew-command-hint")
+                    .semantics(
+                        Semantics::new(Role::Label)
+                            .name(hint.clone())
+                            .test_id("ew-command-hint"),
+                    )
                     .border_t_1()
                     .border_color(c(p.separator))
                     .px_3()
@@ -1381,29 +1536,26 @@ impl Render for EverywhereView {
                         .border_t_1()
                         .border_color(c(p.separator))
                         .py_1()
+                        .semantics(
+                            Semantics::new(Role::List)
+                                .name(t!("search-results"))
+                                .test_id("ew-results"),
+                        )
                         .child(list),
                 )
             })
-            .when(nothing, |d| {
-                d.child(
-                    div()
-                        .border_t_1()
-                        .border_color(c(p.separator))
-                        .px_3()
-                        .py_2()
-                        .text_color(c(p.ui_muted))
-                        .child(if no_endpoints {
-                            "No endpoints found in this project".to_owned()
-                        } else if endpoints_tab {
-                            "No endpoint found".to_owned()
-                        } else if self.filter == Filter::Text || self.everything {
-                            "Nothing found".to_owned()
-                        } else {
-                            "Nothing found. Include non-project items or search the Text tab."
-                                .to_owned()
-                        }),
-                )
-            })
+            .children(empty.map(|(sentence, offer)| {
+                let key = crate::keymaps::label(crate::everywhere_model::SELECT_ITEM);
+                let button = crate::empty_place::button("ew-empty-button", offer.words())
+                    .gap_2()
+                    .child(div().text_xs().text_color(c(p.ui_muted)).child(key))
+                    .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                        this.take_offer(offer, cx);
+                    }));
+                crate::empty_place::place("ew-empty", sentence, button)
+                    .border_t_1()
+                    .border_color(c(p.separator))
+            }))
             // What the files left out, in one line (v6 behaviour 13).
             .children(
                 self.not_listed
@@ -1412,6 +1564,11 @@ impl Render for EverywhereView {
                     .map(|line| {
                         div()
                             .id("ew-not-listed")
+                            .semantics(
+                                Semantics::new(Role::Label)
+                                    .name(line.clone())
+                                    .test_id("ew-not-listed"),
+                            )
                             .border_t_1()
                             .border_color(c(p.separator))
                             .px_3()
@@ -1424,6 +1581,11 @@ impl Render for EverywhereView {
             .children(preview.map(|lines| {
                 div()
                     .id("ew-preview-pane")
+                    .semantics(
+                        Semantics::new(Role::Group)
+                            .name(t!("search-preview"))
+                            .test_id("ew-preview-pane"),
+                    )
                     .border_t_1()
                     .border_color(c(p.separator))
                     .bg(gpui::rgb(p.background))
@@ -1448,6 +1610,11 @@ impl Render for EverywhereView {
                                 .flex_1()
                                 .overflow_hidden()
                                 .whitespace_nowrap()
+                                .semantics(
+                                    Semantics::new(Role::Label)
+                                        .name(footer.clone())
+                                        .test_id("ew-footer"),
+                                )
                                 .child(footer),
                         )
                         .when(path_row, |d| {
@@ -1455,6 +1622,11 @@ impl Render for EverywhereView {
                                 div()
                                     .id("ew-right-split")
                                     .tip(declared!(FIND_BAR, "ew-right-split"))
+                                    .semantics(control(
+                                        Role::Button,
+                                        "ew-right-split",
+                                        title("ew-right-split"),
+                                    ))
                                     .text_color(c(p.link))
                                     .child("Open in Right Split ⇧⏎")
                                     .on_click(cx.listener(|this, _, _, cx| this.choose(true, cx))),

@@ -3235,7 +3235,7 @@ impl ServicesView {
                 .tip(control)
                 .semantics(
                     Semantics::new(Role::Button)
-                        .name(control.title)
+                        .name(crate::tips::title(control))
                         .enabled(on)
                         .test_id(control.name)
                         .action(AxAction::Click)

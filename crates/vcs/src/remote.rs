@@ -180,7 +180,7 @@ pub struct PushPreview {
 }
 
 pub(crate) fn git_cmd(workdir: GitDir<'_>) -> Command {
-    let mut cmd = ferris_idea_core::program_path::command("git", &workdir);
+    let mut cmd = workdir.command();
     // Never ask for anything: no terminal prompt, no askpass program, SSH in batch mode.
     cmd.env("GIT_TERMINAL_PROMPT", "0")
         .env("GCM_INTERACTIVE", "never")

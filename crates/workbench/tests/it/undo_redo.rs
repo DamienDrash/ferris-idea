@@ -178,9 +178,14 @@ fn menu(bench: &Bench, cx: &mut VisualTestContext, action: &str) {
     cx.run_until_parked();
 }
 
+/// The answer in the status bar, which stands beside the problem at the caret (`SPEC-0070` behaviour
+/// 4d); without one the bar's other text.
 pub(crate) fn status(bench: &Bench, cx: &mut VisualTestContext) -> String {
     bench
-        .read_with(cx, |b, cx| b.status_message(cx))
+        .read_with(cx, |b, cx| {
+            let answer = b.status_answer().map(|a| a.text);
+            answer.or_else(|| b.status_message(cx))
+        })
         .unwrap_or_default()
 }
 

@@ -1,6 +1,8 @@
 # SPEC-0319: UI driver and semantic interface tree
 
-- **Version:** 17 · **Date:** 2026-12-28 (v17: a macOS window's link to screen readers never changes the
+- **Version:** 19 · **Date:** 2026-12-29 (v19: the tree of the system says which sentence is spoken, and the words
+  of a label are its value there, behaviour 45d, AK-31); 2026-12-29 (v18: a sentence can say that a screen reader speaks it when it
+  comes or changes, behaviour 45c, AK-30); 2026-12-28 (v17: a macOS window's link to screen readers never changes the
   class of a view, behaviour 45b, AK-29); 2026-12-27 (v16: `run` and `debug` count only in a trusted project,
   behaviour 34); 2026-12-25 (v15: a key in a dialog or popup has the effect of the
   control it triggers, and each key of a call is judged when it goes — behaviours 56f to 56h, section
@@ -320,6 +322,24 @@ Ferris IDEA can use it unless the user switches it on and grants the right.
     Touch Bar always, and finds its observers by the class of the view: with another class it does not
     find them, and that ends the app when the window closes. [GEN: crash report of 2026-12-28 from a
     MacBookPro15,1, public issue 57; STD: key-value observing]
+45c. **Spoken sentences (v18):** a view can describe a sentence as live: a screen reader then speaks
+    it when it appears or changes, wherever the focus is, *politely* (after what is being read) or
+    *assertively* (at once). `Semantics::spoken` takes the test id, the sentence and the urgency. In
+    the tree it is a label whose **value** is the sentence, without a name: macOS speaks the value of
+    a live node, Windows and Linux its name, and the name of a label there is its value. With the
+    sentence as the name it would be silent. The test id keeps it one node while the sentence
+    changes. A live node has **no children**, whatever is drawn within its bounds: platforms pass the
+    property on to children, so the button beside an answer would be spoken with it. The sentence of
+    a secret stays out of the tree and is not spoken. `ui_find` and `ui_snapshot` show `live`
+    (`polite` or `assertive`). The same sentence said again changes nothing and is not spoken again;
+    a view that needs that gives it another test id. [STD: ARIA live regions; OSS: AccessKit's
+    adapters for macOS, Windows and AT-SPI]
+45d. **The words of a label (v19):** the adapters for Windows and Linux take the name of a label from its
+    value. A label that a view describes by its name alone therefore goes to the system with these
+    words as its value and without a name, so that every platform has them and none has them twice. A
+    label with a name and a value keeps both; there Windows and Linux say the value only. The
+    driver's tree and its locators keep the name as the view gives it. [OSS: AccessKit's consumer
+    tree]
 
 ## Acceptance criteria
 - **AK-1** *Locators:* given a fixture tree with two buttons "Commit" and "Commit and Push", when
@@ -366,6 +386,12 @@ Ferris IDEA can use it unless the user switches it on and grants the right.
   tree agree for every node with a test id (role, name, id, actions; no action where behaviour 45a
   holds it back, v14); the safe-mode banner, the
   drawn Delete confirmation and the Project tree of #277 are among them.
+- **AK-30** (v18) *Spoken sentences:* a sentence described as live is a label in the driver's tree with
+  the sentence as its value and its urgency; a button drawn within its bounds is not its child; a
+  changed sentence is the same node and the only one that changed; a secret has no words. The tree the
+  system gets has the same property for the same node.
+- **AK-31** (v19) *The words of a label:* a label described by its name alone has these words as its value in the
+  tree the system gets, and no name there; one with a name and a value has both.
 
 ### Security tests (mandatory)
 | ID | Test | Expected |
@@ -968,6 +994,8 @@ element known only by its test id has neither role nor name.
   (ADR-0008).
 
 ## Open points
+- **(v19) Not heard yet:** what VoiceOver, NVDA and Orca say to a spoken sentence and to a label. The tree the
+  system gets is tested, the voice is not; no view describes a sentence as live before slice 16.
 - **Known limit of behaviour 41, all nodes moving (2026-12-26):** the 1 ms of the tree holds for a frame in
   which the nodes stay where they are (0.46 to 0.75 ms p95 at 5 000 nodes). When every node moves,
   as in a scrolled list of that size, building takes 2.7 to 3.2 ms p95 with the driver and 5.5 to

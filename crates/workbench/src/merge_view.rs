@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use ferris_idea_editor::Motion;
+use ferris_idea_i18n::t;
 use ferris_idea_vcs::{ChunkKind, Conflict, Operation, Outcome, Repo, Resolution};
 use gpui::{
     ClipboardItem, Context, EventEmitter, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent,
@@ -149,11 +150,14 @@ impl MergeView {
         let sides = if rebasing {
             let branch = repo.as_ref().and_then(|r| r.rebasing_branch());
             (
-                branch.map_or("Yours (rebased)".into(), |b| format!("Yours ({b})")),
-                "Theirs (rebase target)".into(),
+                branch.map_or_else(
+                    || t!("merge-yours-rebased"),
+                    |b| t!("merge-yours-branch", branch = b),
+                ),
+                t!("merge-theirs-rebase"),
             )
         } else {
-            ("Yours (HEAD)".into(), "Theirs".into())
+            (t!("merge-yours-head"), t!("merge-theirs"))
         };
         Self {
             root: root.to_path_buf(),
@@ -310,9 +314,8 @@ impl MergeView {
     pub fn resolve_simple(&mut self, cx: &mut Context<Self>) -> usize {
         let n = self.change(cx, MergeSession::resolve_simple);
         self.note = Some(match n {
-            0 => "No simple conflicts".to_owned(),
-            1 => "1 simple conflict resolved".to_owned(),
-            n => format!("{n} simple conflicts resolved"),
+            0 => t!("merge-no-simple"),
+            n => t!("merge-simple-resolved", n = n),
         });
         n
     }
@@ -327,9 +330,9 @@ impl MergeView {
         let moved = self.change(cx, |s| s.step(forward));
         self.note = (!moved).then(|| {
             if forward {
-                "No change after this one".to_owned()
+                t!("merge-no-next")
             } else {
-                "No change before this one".to_owned()
+                t!("merge-no-previous")
             }
         });
         moved
@@ -371,7 +374,7 @@ impl MergeView {
     pub fn apply(&mut self, cx: &mut Context<Self>) -> bool {
         let open = self.open_conflicts();
         if open > 0 {
-            self.error = Some(format!("{open} conflict(s) still open"));
+            self.error = Some(t!("merge-still-open", n = open));
             cx.notify();
             return false;
         }
@@ -391,7 +394,7 @@ impl MergeView {
         // The text of the result column, or the side a whole-side file takes: never a text built
         // from a binary or deleted side (v6 behaviour 12).
         let Some(outcome) = session.outcome() else {
-            self.error = Some("1 conflict(s) still open".to_owned());
+            self.error = Some(t!("merge-still-open", n = 1_usize));
             cx.notify();
             return false;
         };
@@ -402,7 +405,7 @@ impl MergeView {
         if let Some(target) = self.target.clone() {
             // Plain texts: the workbench takes the result over; nothing is written here.
             let Some(text) = text else {
-                self.error = Some("Take a side or edit the result first".to_owned());
+                self.error = Some(t!("merge-take-first"));
                 cx.notify();
                 return false;
             };
@@ -620,7 +623,7 @@ impl Render for MergeView {
         let whole = self.whole_side();
         let focused = self.focus.is_focused(window);
         let advance = crate::fonts::editor_advance();
-        let button = |id: &'static str, label: &'static str, on: bool| {
+        let button = |id: &'static str, label: String, on: bool| {
             div()
                 .id(id)
                 .flex_none()
@@ -631,7 +634,7 @@ impl Render for MergeView {
                 .border_color(c(p.separator))
                 .when(!on, |d| d.opacity(0.4))
                 .when(on, |d| d.hover(|s| s.bg(c(p.tree_hover))))
-                .child(label)
+                .child(label.clone())
                 // The UI driver finds the button by its id (SPEC-0319 behaviour 44). Apply
                 // writes the file and the index; so may the answer to a question.
                 .relative()
@@ -724,7 +727,7 @@ impl Render for MergeView {
                 let gutter = |left: bool, cx: &mut Context<Self>| {
                     let take = session.can_accept(k, left);
                     let skip = session.can_ignore(k, left);
-                    let control = |name: &'static str, label: &'static str, says: &str| {
+                    let control = |name: &'static str, label: &'static str, says: String| {
                         div()
                             .id((name, k))
                             .relative()
@@ -739,7 +742,7 @@ impl Render for MergeView {
                             // Changes the result in memory only (v7 behaviour 21).
                             .semantics(
                                 Semantics::new(Role::Button)
-                                    .name(format!("{says} of region {}", k + 1))
+                                    .name(says)
                                     .test_id(format!("{name}-{k}"))
                                     .action(AxAction::Click)
                                     .effects(&[Effect::None]),
@@ -754,9 +757,9 @@ impl Render for MergeView {
                             },
                             if left { "»" } else { "«" },
                             if left {
-                                "Take the left side"
+                                t!("merge-take-left", n = k + 1)
                             } else {
-                                "Take the right side"
+                                t!("merge-take-right", n = k + 1)
                             },
                         )
                         .on_click(cx.listener(
@@ -775,9 +778,9 @@ impl Render for MergeView {
                             },
                             "×",
                             if left {
-                                "Ignore the left side"
+                                t!("merge-ignore-left", n = k + 1)
                             } else {
-                                "Ignore the right side"
+                                t!("merge-ignore-right", n = k + 1)
                             },
                         )
                         .on_click(cx.listener(
@@ -960,23 +963,9 @@ impl Render for MergeView {
         let question = self.ask.map(|ask| match ask {
             MergeAsk::Close => {
                 let n = dirty.iter().filter(|d| **d).count();
-                (
-                    if n == 1 {
-                        "Choices or edits of 1 file are not applied. Close and discard them?"
-                            .to_owned()
-                    } else {
-                        format!(
-                            "Choices or edits of {n} files are not applied. Close and discard them?"
-                        )
-                    },
-                    "Discard and Close (D)",
-                )
+                (t!("merge-ask-close", n = n), t!("merge-ask-close-yes"))
             }
-            MergeAsk::Markers => (
-                "The result still has conflict markers (<<<<<<<, =======, >>>>>>>). Apply it as it is?"
-                    .to_owned(),
-                "Apply Anyway (A)",
-            ),
+            MergeAsk::Markers => (t!("merge-ask-markers"), t!("merge-ask-markers-yes")),
         });
         div()
             .id("merge-view")
@@ -994,108 +983,138 @@ impl Render for MergeView {
             .flex_col()
             .child(
                 div()
-                    .h(px(36.))
+                    .min_h(px(36.))
                     .flex_none()
                     .flex()
+                    .flex_wrap()
                     .items_center()
-                    .gap_2()
+                    .gap_x_2()
                     .px_3()
                     .border_b_1()
                     .border_color(c(p.separator))
+                    // Where the words do not fit beside each other, the buttons take lines of their own.
                     .child(
                         div()
-                            .flex_none()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child("Merge Conflicts"),
-                    )
-                    // The file tabs give way, so the count and the buttons (Apply, Close) always
-                    // stay in the header, also next to an open side window (SPEC-0101 v5
-                    // behaviour 10, OBS-0022 L3). They give way as a row that rolls; each tab
-                    // keeps the width of its name (v8 behaviour 28).
-                    .child(
-                        div()
-                            .id("merge-files")
-                            .flex_initial()
-                            .min_w(px(shown_tab))
-                            .overflow_x_scroll()
-                            .track_scroll(&self.tabs_scroll)
+                            .flex_1()
+                            .h(px(35.))
                             .flex()
                             .items_center()
                             .gap_2()
-                            .children(names.into_iter().enumerate().map(|(i, name)| {
+                            .child(
                                 div()
-                                    .id(("merge-file", i))
                                     .flex_none()
-                                    .whitespace_nowrap()
-                                    .px_2()
-                                    .py(px(2.))
-                                    .rounded(px(4.))
-                                    .when(i == shown, |d| d.bg(c(p.tree_selection)))
-                                    .when(i != shown, |d| {
-                                        d.text_color(c(p.ui_muted)).hover(|s| s.bg(c(p.tree_hover)))
-                                    })
-                                    .child(name.clone())
-                                    .relative()
-                                    .semantics(
-                                        Semantics::new(Role::Tab)
-                                            .name(name)
-                                            .test_id(format!("merge-file-{i}"))
-                                            .selected(i == shown)
-                                            .action(AxAction::Click)
-                                            .effects(&[Effect::None]),
-                                    )
-                                    .on_click(cx.listener(
-                                        move |this, _: &gpui::ClickEvent, _, cx| {
-                                            this.select_file(i, cx)
-                                        },
-                                    ))
-                            })),
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .child(t!("merge-title")),
+                            )
+                            // The file tabs give way, so the count and the buttons (Apply, Close) always
+                            // stay in the header, also next to an open side window (SPEC-0101 v5
+                            // behaviour 10, OBS-0022 L3). They give way as a row that rolls; each tab
+                            // keeps the width of its name (v8 behaviour 28).
+                            .child(
+                                div()
+                                    .id("merge-files")
+                                    .flex_initial()
+                                    .min_w(px(shown_tab))
+                                    .overflow_x_scroll()
+                                    .track_scroll(&self.tabs_scroll)
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .children(names.into_iter().enumerate().map(|(i, name)| {
+                                        div()
+                                            .id(("merge-file", i))
+                                            .flex_none()
+                                            .whitespace_nowrap()
+                                            .px_2()
+                                            .py(px(2.))
+                                            .rounded(px(4.))
+                                            .when(i == shown, |d| d.bg(c(p.tree_selection)))
+                                            .when(i != shown, |d| {
+                                                d.text_color(c(p.ui_muted))
+                                                    .hover(|s| s.bg(c(p.tree_hover)))
+                                            })
+                                            .child(name.clone())
+                                            .relative()
+                                            .semantics(
+                                                Semantics::new(Role::Tab)
+                                                    .name(name)
+                                                    .test_id(format!("merge-file-{i}"))
+                                                    .selected(i == shown)
+                                                    .action(AxAction::Click)
+                                                    .effects(&[Effect::None]),
+                                            )
+                                            .on_click(cx.listener(
+                                                move |this, _: &gpui::ClickEvent, _, cx| {
+                                                    this.select_file(i, cx)
+                                                },
+                                            ))
+                                    })),
+                            )
+                            // The note and the count share the room the tabs leave, each on one line and
+                            // cut with "…" (v8 behaviour 28); what is left stays empty before the buttons.
+                            .when_some(self.note.clone(), |d, note| {
+                                d.child(
+                                    one_line(div())
+                                        .text_color(c(p.ui_muted))
+                                        .child(note.clone())
+                                        .relative()
+                                        .semantics(
+                                            Semantics::new(Role::Status)
+                                                .name(note)
+                                                .test_id("merge-note"),
+                                        ),
+                                )
+                            })
+                            .child(one_line(div()).text_color(c(p.ui_muted)).child(count)),
                     )
-                    // The note and the count share the room the tabs leave, each on one line and
-                    // cut with "…" (v8 behaviour 28); what is left stays empty before the buttons.
-                    .when_some(self.note.clone(), |d, note| {
-                        d.child(
-                            one_line(div())
-                                .text_color(c(p.ui_muted))
-                                .child(note.clone())
-                                .relative()
-                                .semantics(
-                                    Semantics::new(Role::Status)
-                                        .name(note)
-                                        .test_id("merge-note"),
+                    .child(
+                        div()
+                            .max_w_full()
+                            .ml_auto()
+                            .min_h(px(35.))
+                            .py(px(3.))
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_end()
+                            .gap_2()
+                            .child(
+                                button(
+                                    "merge-resolve-simple",
+                                    t!("merge-resolve-simple"),
+                                    open > 0 && !whole,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _: &gpui::ClickEvent, _, cx| {
+                                        this.resolve_simple(cx);
+                                    },
+                                )),
+                            )
+                            .child(
+                                button("merge-accept-left", t!("merge-accept-left"), open > 0)
+                                    .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                                        this.accept_all(true, cx)
+                                    })),
+                            )
+                            .child(
+                                button("merge-accept-right", t!("merge-accept-right"), open > 0)
+                                    .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                                        this.accept_all(false, cx)
+                                    })),
+                            )
+                            .child(
+                                button("merge-apply", t!("common-apply"), open == 0).on_click(
+                                    cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                                        this.apply(cx);
+                                    }),
                                 ),
-                        )
-                    })
-                    .child(one_line(div()).text_color(c(p.ui_muted)).child(count))
-                    .child(div().flex_1())
-                    .child(
-                        button("merge-resolve-simple", "Resolve Simple", open > 0 && !whole)
-                            .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                                this.resolve_simple(cx);
-                            })),
-                    )
-                    .child(
-                        button("merge-accept-left", "Accept Left", open > 0).on_click(cx.listener(
-                            |this, _: &gpui::ClickEvent, _, cx| this.accept_all(true, cx),
-                        )),
-                    )
-                    .child(
-                        button("merge-accept-right", "Accept Right", open > 0).on_click(
-                            cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                                this.accept_all(false, cx)
-                            }),
-                        ),
-                    )
-                    .child(
-                        button("merge-apply", "Apply", open == 0).on_click(cx.listener(
-                            |this, _: &gpui::ClickEvent, _, cx| {
-                                this.apply(cx);
-                            },
-                        )),
-                    )
-                    .child(button("merge-close", "Close", true).on_click(
-                        cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.request_close(cx)),
-                    )),
+                            )
+                            .child(button("merge-close", t!("common-close"), true).on_click(
+                                cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                                    this.request_close(cx)
+                                }),
+                            )),
+                    ),
             )
             .when_some(question, |d, (text, yes)| {
                 d.child(
@@ -1113,7 +1132,7 @@ impl Render for MergeView {
                         .child(button("merge-ask-yes", yes, true).on_click(
                             cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.answer(true, cx)),
                         ))
-                        .child(button("merge-ask-no", "Keep Resolving", true).on_click(
+                        .child(button("merge-ask-no", t!("merge-ask-no"), true).on_click(
                             cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.answer(false, cx)),
                         )),
                 )
@@ -1135,7 +1154,7 @@ impl Render for MergeView {
                     .text_color(c(p.ui_muted))
                     .child(div().flex_1().px_2().child(self.sides.0.clone()))
                     .child(div().w(px(GUTTER)).flex_none())
-                    .child(div().flex_1().px_2().child("Result"))
+                    .child(div().flex_1().px_2().child(t!("merge-result")))
                     .child(div().w(px(GUTTER)).flex_none())
                     .child(div().flex_1().px_2().child(self.sides.1.clone())),
             )

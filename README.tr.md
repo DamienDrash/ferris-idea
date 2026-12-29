@@ -1,4 +1,4 @@
-<!-- translation-of: README.md blob: 6ef5dd52c4d28540015e9c1320333294e25f2635 review: needed -->
+<!-- translation-of: README.md blob: e6888176e07566531513d4c47bc49b1d90958872 review: needed -->
 <!-- Bu dosya README.md dosyasının Türkçe çevirisidir. İkisi birbirinden farklı olduğunda İngilizce sürüm geçerlidir. Üstteki satır, hangi İngilizce sürümün (Git blob) çevrildiğini kaydeder. -->
 <p align="center">
   <picture>
@@ -91,7 +91,9 @@ dosyalarınızı da açamazsınız. Yazdıklarınız sayfayı kapattığınızda
 
 ## Kurulum
 
-Apple Silicon üzerinde macOS, imzalı ve noter onaylı:
+Apple Silicon ve Intel üzerinde macOS, imzalı ve noter onaylı. Intel Mac'ler için indirme Deneysel
+durumdadır: bir katkıda bulunan, deneme derlemesini macOS 15.8.5 çalıştıran bir MacBook Pro (15,1)
+üzerinde denedi; kendi donanımımızda denenmedi.
 
 ```sh
 brew install --cask damiendrash/tap/ferris-idea
@@ -112,17 +114,17 @@ bağdaştırıcıları (debug adapter) dahil değildir; eksik olanın kurulum ko
 
 <a id="whats-new"></a><a id="whats-new-in-15"></a>
 
-## 1.18'deki yenilikler
+## 1.19'deki yenilikler
 
-2026-12-29'da yayımlandı. **Daha eski bir sürüm kullanıyorsan güncelle:** bir commit'in veya dal değişiminin nadiren
-değişiklikleri kaybetmesine yol açabilen bir hatayı düzeltir.
+2026-12-29'da yayımlandı.
 
-- Dizine eklendikten sonraki bir saniye içinde yapılan değişiklik artık gözden kaçmaz; bir commit veya dal değişimi
-  sırasında başka bir programın dizine eklediği de orada kalır.
-- Rust'ta Generate… `new`, getter ve setter yazar; Optimize Imports içe aktarmaları sıralar ve yeni bir
-  `cargo check` kullanılmadıklarını kanıtlarsa kullanılmayanları kaldırır.
-- Menüler düğmelerinin hemen altında açılır, ikinci tıklama onları kapatır.
-- Fare metnin üzerinde metin imlecini gösterir, dal penceresi uzun adları gösterir.
+- Intel Mac'ler için bir indirme var. Deneysel durumdadır: bir katkıda bulunan, deneme derlemesini macOS 15.8.5
+  çalıştıran bir MacBook Pro (15,1) üzerinde denedi; kendi donanımımızda denenmedi.
+- Bir ajanı durdurmak başlattığı programları da sonlandırır; çıkışta Ferris IDEA'nın barındırdığı tüm ajanlar biter.
+- Güvenli modda Run, Debug ve Commit, basmadan önce engellendiklerini söyler.
+- Boş bir Run penceresinde ve sonuçsuz bir aramada sonraki adım için bir düğme vardır.
+- MCP sunucusu çok adımlı işler için altı kısa kılavuz sunar; kılavuz hiçbir hak vermez.
+- Boş bir alandaki imleç ipucu metninin önünde durur.
 
 Sade bir dille: [Yenilikler](https://damiendrash.github.io/ferris-idea/whats-new/) (İngilizce). Tüm değişiklikler:
 [CHANGELOG.md](CHANGELOG.md) (İngilizce).
@@ -219,7 +221,7 @@ için 4 yetki vardır ve bir şeyi değiştiren her çağrı yerel bir günlükt
 > modelinin sağlayıcısına gider.
 > [Bilinen her sınır](https://damiendrash.github.io/ferris-idea/explanation/security-and-privacy/#known-limits) (İngilizce)
 
-Ferris IDEA 507 MCP aracı sunar. v1.18.0 ile 2026-12-29'da sayıldı. Sayı derinlik hakkında bir şey söylemez:
+Ferris IDEA 508 MCP aracı sunar. v1.19.0 ile 2026-12-29'da sayıldı. Sayı derinlik hakkında bir şey söylemez:
 [tüm araçlar ve yetkileri](https://damiendrash.github.io/ferris-idea/reference/mcp-tools/) (İngilizce).
 
 <a id="use-it-or-not-yet"></a>

@@ -1,6 +1,7 @@
 //! The Database tool window (`SPEC-0089`): the workspace's connections with their tables, views,
 //! columns, keys and indexes, read in the background when a connection is expanded.
 
+use ferris_idea_i18n::t;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -1841,6 +1842,7 @@ impl Render for DatabaseView {
             window.defer(cx, move |window, cx| window.focus(&tree, cx));
         }
         let add = self.is_empty().then(|| {
+            let words = t!("empty-database-new");
             let button = div()
                 .id(ADD_BUTTON)
                 .px_3()
@@ -1849,7 +1851,7 @@ impl Render for DatabaseView {
                 .border_1()
                 .border_color(c(p.popup_border))
                 .hover(|s| s.bg(c(p.tree_hover)))
-                .child("New Data Source…");
+                .child(words.clone());
             div()
                 .px_3()
                 .py_2()
@@ -1857,20 +1859,14 @@ impl Render for DatabaseView {
                 .flex_col()
                 .items_start()
                 .gap_2()
-                .child("No database connections yet")
-                .child(self.stop(
-                    button,
-                    ADD_BUTTON,
-                    quiet_button("New Data Source…"),
-                    window,
-                    cx,
-                ))
+                .child(t!("empty-database"))
+                .child(self.stop(button, ADD_BUTTON, quiet_button(&words), window, cx))
                 .child(
                     div()
                         .text_xs()
                         .text_color(c(p.ui_muted))
                         .whitespace_normal()
-                        .child(format!("Connections are kept in {PROFILE_FILE}")),
+                        .child(t!("empty-database-file", file = PROFILE_FILE)),
                 )
         });
         // Without a selected row nothing else shows that the tree has the keys.

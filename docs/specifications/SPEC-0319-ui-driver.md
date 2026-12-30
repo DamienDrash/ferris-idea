@@ -1,6 +1,6 @@
 # SPEC-0319: UI driver and semantic interface tree
 
-- **Version:** 19 · **Date:** 2026-12-29 (v19: the tree of the system says which sentence is spoken, and the words
+- **Version:** 20 · **Date:** 2026-12-29 (v20: each answer of the window is spoken once, behaviour 45e, AK-32); 2026-12-29 (v19: the tree of the system says which sentence is spoken, and the words
   of a label are its value there, behaviour 45d, AK-31); 2026-12-29 (v18: a sentence can say that a screen reader speaks it when it
   comes or changes, behaviour 45c, AK-30); 2026-12-28 (v17: a macOS window's link to screen readers never changes the
   class of a view, behaviour 45b, AK-29); 2026-12-27 (v16: `run` and `debug` count only in a trusted project,
@@ -340,6 +340,15 @@ Ferris IDEA can use it unless the user switches it on and grants the right.
     label with a name and a value keeps both; there Windows and Linux say the value only. The
     driver's tree and its locators keep the name as the view gives it. [OSS: AccessKit's consumer
     tree]
+45e. **Each answer once (v20):** an answer of the window (SPEC-0061 behaviour 74) is spoken **exactly once**, when it
+    is first shown: a refusal at once (assertive), an outcome after what is being read (polite).
+    - It is spoken whole, also where the status bar holds only a part of it (200 %, long languages).
+    - It is not spoken again while it stands, whatever is drawn or pressed meanwhile. Given again, such as a run
+      refused a second time, it is spoken again.
+    - What is not shown is not spoken: a success while Success Notes is off, a passing hint.
+    - The sentence stands in the tree of the system as an element of its own without a look, `spoken-<number>`. The
+      drawn answer is not live, so nothing says it twice; its button and its cross are reached as before.
+    [GEN; STD: ARIA status messages, WCAG 2.2 4.1.3]
 
 ## Acceptance criteria
 - **AK-1** *Locators:* given a fixture tree with two buttons "Commit" and "Commit and Push", when
@@ -392,6 +401,10 @@ Ferris IDEA can use it unless the user switches it on and grants the right.
   system gets has the same property for the same node.
 - **AK-31** (v19) *The words of a label:* a label described by its name alone has these words as its value in the
   tree the system gets, and no name there; one with a name and a value has both.
+- **AK-32** (v20) *Each answer once:* in a window of the test harness a refused run puts one live sentence into the tree,
+  assertive and with all its words; keys and new frames leave it the same element; refused again it is another one;
+  an outcome is polite and replaces it; a success is not in the tree while Success Notes is off. At 200 % a German
+  answer that is longer than the bar is whole in the tree.
 
 ### Security tests (mandatory)
 | ID | Test | Expected |

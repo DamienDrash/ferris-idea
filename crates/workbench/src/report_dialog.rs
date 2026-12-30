@@ -249,7 +249,7 @@ impl Render for ReportDialog {
                     .gap_2()
                     .child(div().flex_1())
                     .child(
-                        button("report-cancel", "Cancel".into(), false).on_click(cx.listener(
+                        crate::modal_layer::dialog_button("report-cancel", ferris_idea_i18n::t!("common-cancel"), false).on_click(cx.listener(
                             |_, _: &gpui::ClickEvent, _, cx| cx.emit(ReportDialogEvent::Close),
                         )),
                     )

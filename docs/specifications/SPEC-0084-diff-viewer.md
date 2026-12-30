@@ -1,6 +1,6 @@
 # SPEC-0084: Diff viewer
 
-- **Version:** 6 · **Date:** 2026-11-14 (v6: a file that comes to the front by any way closes the viewer, not only a click on its tab, behaviour 6, AK-18; second window check of 2026-11-14); 2026-11-13 (v5: taking a change over in both directions with the rules for what may be written, the current pane, the next and previous file, the settings popup, `compare_files` lists and takes changes, behaviours 17–24; v4: the viewer's actions under their keymap ids, comparing two files of the Project tree, MCP `compare_files`, behaviours 14–16; docs/research/KEYMAP_COVERAGE.md; v3 2026-11-06: changed words stand out in the unified view, behaviour 13; v1: 2026-10-31; v2: the viewer as a tab of the editor area,
+- **Version:** 7 · **Date:** 2026-12-30 (v7: one click in the Commit window shows the difference, behaviour 1); 2026-11-14 (v6: a file that comes to the front by any way closes the viewer, not only a click on its tab, behaviour 6, AK-18; second window check of 2026-11-14); 2026-11-13 (v5: taking a change over in both directions with the rules for what may be written, the current pane, the next and previous file, the settings popup, `compare_files` lists and takes changes, behaviours 17–24; v4: the viewer's actions under their keymap ids, comparing two files of the Project tree, MCP `compare_files`, behaviours 14–16; docs/research/KEYMAP_COVERAGE.md; v3 2026-11-06: changed words stand out in the unified view, behaviour 13; v1: 2026-10-31; v2: the viewer as a tab of the editor area,
   syntax colours, changed words, rollback arrows, the unified view and comparing with a branch,
   behaviours 6–12; OBS-0022 item 8, L22)
 - **Sources:** GEN (two versions of a file side by side with changed lines coloured, next/previous
@@ -32,7 +32,8 @@ See exactly what changed in a file before committing it.
 
 ## Behaviour
 1. **Open:** a double-click on a file in the Commit tool window, or ⌘D (Ctrl+D) on its selected row,
-   opens the diff of that file. [GEN, OSS]
+   opens the diff of that file and gives it the keyboard. **v7:** a single click shows the diff too, and
+   the keyboard stays in the list (SPEC-0063 AK-21). [GEN, OSS]
 2. **View:** the viewer replaces the editor area until it is closed. A header names the file and the
    number of differences; columns "HEAD" and "Working copy" show the two versions with line numbers in
    the editor font. The working copy is the open editor's text when the file is open (unsaved changes

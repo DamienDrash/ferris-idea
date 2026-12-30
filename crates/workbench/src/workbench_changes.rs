@@ -15,7 +15,6 @@ use gpui::{Context, Entity, Pixels, Point, Window, div, prelude::*, px};
 use super::WorkbenchView;
 use crate::EditorView;
 use crate::change_bar_model;
-use crate::held_back::Held;
 use crate::palette::Palette;
 use crate::workbench_view::c;
 
@@ -208,8 +207,10 @@ impl WorkbenchView {
 
     /// A file tab of the main group comes to the front, however it got there (a click on its
     /// tab, Go to File, the Project tree, a navigation, the next or previous tab, the switcher):
-    /// the diff viewer and its tab close (`SPEC-0084` v6 behaviour 6).
+    /// the diff viewer and its tab close (`SPEC-0084` v6 behaviour 6). The overview's tab stays,
+    /// behind it (`SPEC-0392` behaviour 22).
     pub(super) fn close_diff_for_file_tab(&mut self) {
+        self.hide_overview();
         self.diff = None;
         self.diff_file = None;
         self.diff_sides = None;
@@ -495,14 +496,9 @@ impl WorkbenchView {
         }
     }
 
-    /// The file items of the Git submenu (`SPEC-0275` v8 behaviour 14c): `commit-file`,
-    /// `rollback`, `history`, `diff`, `compare-branch`, for the active file.
-    pub(super) fn vcs_file_item(
-        &mut self,
-        item: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// Compare with Branch… of the Git submenu, for the active file (`SPEC-0084` v2 behaviour 11).
+    /// The submenu's other file items run through `vcs_file_action`.
+    pub(super) fn ask_compare_branch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = self.active_path() else {
             self.status = Some("Open a file first".into());
             cx.notify();
@@ -518,55 +514,20 @@ impl WorkbenchView {
                 .status()
                 .ok()
                 .is_some_and(|s| s.iter().any(|f| f.path == rel && f.staged.is_some()));
-        if !tracked && item != "commit-file" {
+        if !tracked {
             self.status = Some(format!("{rel} is not tracked by Git"));
             cx.notify();
             return;
         }
-        match item {
-            "rollback" if self.refuses(cx) => self.refuse_held(Held::Git, cx),
-            "commit-file" | "rollback" => {
-                if !self.show_commit {
-                    self.toggle_commit(window, cx);
-                }
-                if let Some(commit) = self.commit.clone() {
-                    commit.update(cx, |c, cx| {
-                        c.refresh();
-                        if item == "commit-file" {
-                            c.check_only(&[rel.as_str()], cx);
-                        }
-                        c.click(&rel, false, cx);
-                        if item == "rollback" {
-                            c.ask_rollback(cx);
-                        }
-                    });
-                }
-            }
-            "history" => {
-                if self.git_log.is_none() {
-                    self.toggle_git_log(window, cx);
-                }
-                if let Some(log) = self.git_log.clone() {
-                    log.update(cx, |l, cx| {
-                        l.update_filter(|f| f.paths = vec![rel.clone()], cx)
-                    });
-                    window.focus(&log.read(cx).focus(), cx);
-                }
-            }
-            "diff" => self.show_diff(&rel, window, cx),
-            "compare-branch" => {
-                let branches: Vec<String> = repo
-                    .branches()
-                    .map(|b| b.branches.into_iter().map(|b| b.name).collect())
-                    .unwrap_or_default();
-                if branches.is_empty() {
-                    self.status = Some("No branches to compare with".into());
-                } else {
-                    self.compare_branch = Some((rel, branches.clone()));
-                    self.show_compare_branches(branches, window, cx);
-                }
-            }
-            _ => {}
+        let branches: Vec<String> = repo
+            .branches()
+            .map(|b| b.branches.into_iter().map(|b| b.name).collect())
+            .unwrap_or_default();
+        if branches.is_empty() {
+            self.status = Some("No branches to compare with".into());
+        } else {
+            self.compare_branch = Some((rel, branches.clone()));
+            self.show_compare_branches(branches, window, cx);
         }
         cx.notify();
     }

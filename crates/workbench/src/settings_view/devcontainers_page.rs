@@ -8,10 +8,12 @@ use std::path::PathBuf;
 
 use gpui::{Context, Window, div, prelude::*, px};
 
-use super::options::Mark;
+use super::options::{Mark, row_label};
 use super::{SettingsView, hit_label};
 use crate::palette::Palette;
 use crate::semantics::{Annotated, AxAction, Effect, Reserved, Role, Semantics};
+use crate::settings_model::Page;
+use crate::settings_rows::label_at;
 use crate::workbench_view::c;
 use ferris_idea_containers::devcontainer::{
     FEATURES_FILE, HARDENING_FILE, Switches, check_registry, read_registries, read_switches,
@@ -154,6 +156,7 @@ impl SettingsView {
             };
         let registries = self.devc_registries.clone();
         let selected = self.selected;
+        let feature = label_at(Page::DevContainers, 2);
         div()
             .flex()
             .flex_col()
@@ -167,7 +170,7 @@ impl SettingsView {
                 ("settings-devc", 0),
                 "settings-devc-0".into(),
                 Mark::Check(s.debugger),
-                "Debugger: add SYS_PTRACE for this project",
+                label_at(Page::DevContainers, 0),
                 cx,
             ))
             .child(warning(
@@ -180,7 +183,7 @@ impl SettingsView {
                 ("settings-devc", 1),
                 "settings-devc-1".into(),
                 Mark::Check(s.sudo),
-                "sudo: leave out no-new-privileges for this project",
+                label_at(Page::DevContainers, 1),
                 cx,
             ))
             .child(warning(
@@ -190,7 +193,7 @@ impl SettingsView {
                 "Off: nothing in the container can gain privileges; lifecycle commands that need root run as root.",
             ))
             .child(div().h(px(8.)))
-            .child(div().child(hit_label("Feature registries", &self.label_query(), p)))
+            .child(div().child(row_label(feature, hit_label(feature, &self.label_query(), p))))
             .child(div().text_xs().text_color(c(p.ui_muted)).child(
                 "A feature is installed only when its registry path is listed here and its digest is pinned. \
                  Delete removes the selected entry.",
@@ -212,6 +215,7 @@ impl SettingsView {
                     .when(on, |d| d.bg(c(p.tree_selection)).child(self.row_in_view()))
                     .when(!on, |d| d.hover(|s| s.bg(c(p.tree_hover))))
                     .child(div().flex_1().min_w_0().truncate().child(r.clone()))
+                    .children(self.row_button_elements(row, r, cx))
                     .semantics(person(
                         Semantics::new(Role::ListItem)
                             .name(r.clone())

@@ -160,6 +160,37 @@ fn a_window_that_closes_before_the_agent_is_listed_leaves_none() {
     closes_at(Stage::Unlisted);
 }
 
+/// Closed without a question, since no agent was at work: the start under way ends, an agent that
+/// was there stays.
+#[test]
+fn a_start_nobody_was_asked_about_ends() {
+    use crate::agent_keeper::{AtClose, kept, window_closed, window_opened};
+    for stage in [Stage::NoProcess, Stage::Unlisted] {
+        let (root, host) = project("ferris-idea-late-unasked");
+        let (there, late) = (mark(), mark());
+        let id = start(&host, &root, &there).unwrap();
+        let held = Held::at(stage, &host, &root, &late);
+        window_closed(&root, AtClose::KeepWaiting);
+        let started = held.goes_on();
+        gone(&late);
+        assert!(started.unwrap_err().contains("window was closed"));
+        // The late one was listed before it was ended, and its end is noted after its process is gone:
+        // the list is waited for and not read at once.
+        let ids = || -> Vec<String> {
+            let at_root = kept().into_iter().find(|k| k.root == root);
+            let agents = at_root.map(|k| k.agents).unwrap_or_default();
+            agents.into_iter().map(|a| a.id).collect()
+        };
+        until("the late one is noted as ended", || ids().len() < 2);
+        assert_eq!(ids(), [id.as_str()]);
+        assert!(running(&there) > 0);
+        window_opened(&root);
+        assert!(!host.snapshot(&id).unwrap().exited);
+        clean(&root);
+        gone(&there);
+    }
+}
+
 /// The start belongs to the window that closed, not to the project opened again meanwhile.
 #[test]
 fn a_start_from_before_does_not_go_on_in_the_project_opened_again() {

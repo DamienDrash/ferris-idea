@@ -26,8 +26,49 @@ settings-appearance-language-override = { $value } ist in der Umgebungsvariablen
 ## The frame of the dialog (SPEC-0388 behaviours 1, 1a).
 
 settings-title = Einstellungen
-settings-search = Einstellungen durchsuchen
+settings-search = Suchen
 settings-revert = Änderungen verwerfen
 settings-reset-page = Seite zurücksetzen…
 settings-close = Schließen
-settings-close-first = Zuerst die Einstellungen schließen
+dialog-close-first = Zuerst den Dialog schließen
+
+## Buttons of the dialogs that had none before (SPEC-0275 behaviour 28e).
+
+dialog-attach = Anhängen
+dialog-do-refactor = Refactoring ausführen
+dialog-stash = Stash anlegen
+
+## Settings › Appearance & Behavior › Keymap (SPEC-0105 behaviours 4, 18, 19). $keys is a shortcut, $action an action's name.
+
+settings-keymap-change = Ändern…
+settings-keymap-restore = Wiederherstellen
+settings-keymap-recording = Tastenkürzel drücken (Escape bricht ab)
+settings-keymap-press = Taste drücken…
+settings-keymap-added = { $keys } zu { $action } hinzugefügt
+settings-keymap-added-shared = { $keys } zu { $action } hinzugefügt; auch verwendet von { $others }
+settings-keymap-taken = ; macOS nimmt es selbst ({ $what }), es kommt also nicht an
+settings-keymap-restored = { $action }: mitgelieferte Tastenkürzel wiederhergestellt
+settings-keymap-removed = { $action }: Tastenkürzel entfernt
+settings-keymap-help = Ändern… oder Enter fügt ein Tastenkürzel hinzu · Entfernen oder Entf nimmt alle weg · Wiederherstellen oder Umschalt+Entf holt die mitgelieferten zurück · ←/→ führen zu den Knöpfen
+
+## Settings › Editor › Code Style and numbers with − and + (SPEC-0150 behaviour 2).
+
+settings-decrease = { $field } verringern
+settings-increase = { $field } erhöhen
+settings-style-columns = Spalten
+settings-style-spaces = Leerzeichen
+settings-style-tabs = Tabs
+settings-style-width = Einzug von { $language }
+settings-style-tab-width = Tab { $n }
+settings-style-help = − und + oder Links/Rechts ändern die Zahl, Leertaste oder Enter wechselt zwischen Tabs und Leerzeichen. Eine .editorconfig geht für ihre Dateien vor; Reformat Code und Tab verwenden diese Werte.
+
+## A text or number typed into a field and not saved yet (SPEC-0388 behaviour 17). $field is the label.
+
+settings-unsaved = ● nicht angewendet
+settings-unsaved-name = { $field } nicht angewendet
+
+# Closing while AI fields are not applied (SPEC-0138 v11 behaviour 13h).
+settings-close-ask = Noch nicht angewendet: { $fields }. Trotzdem schließen?
+settings-close-stay = Weiter bearbeiten
+settings-close-discard = Verwerfen
+settings-close-apply = Anwenden und schließen

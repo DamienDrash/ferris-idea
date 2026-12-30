@@ -218,6 +218,9 @@ pub const MENUS: &[(&str, &[Entry])] = &[
         "View",
         &[
             Sub("Tool Windows", TOOL_WINDOWS),
+            // SPEC-0392 behaviour 22.
+            // not-shown: the window shows menu-ferris-idea-overview
+            A("Overview", "FerrisIDEA.Overview"),
             Sub(
                 "Appearance",
                 &[

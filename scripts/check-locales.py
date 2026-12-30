@@ -4,6 +4,7 @@
   scripts/check-locales.py            check: ids the code asks for exist in English, every English
                                       id is asked for, translations name no id English lacks and
                                       use no variable their English message does not pass; the
+                                      texts still fixed in the views only fall (fixed-texts.py);
                                       the texts of questions about security stay protected
   scripts/check-locales.py status     the share of English each language translates (Markdown)
   scripts/check-locales.py selftest   the script's own tests in a temporary folder
@@ -19,6 +20,7 @@ and with nothing else. crates/workbench/tests/protected_questions.txt names ever
 a control as the person's own decision.
 Syntax errors and terms are the crate's tests' (`cargo test -p ferris-idea-i18n`).
 """
+import importlib.util
 import pathlib
 import re
 import sys
@@ -42,6 +44,14 @@ VIEWS = pathlib.Path('crates/workbench/src')
 QUESTIONS = pathlib.Path('crates/workbench/tests/protected_questions.txt')
 DECISION = re.compile(r'Effect::Trust\b|Reserved::(?:Decision|Trust|Settings|Keychain|Secret)\b')
 UNIT_TESTS = re.compile(r'^#\[cfg\(test\)\]\s*mod \w+ \{.*?^\}', re.M | re.S)
+
+
+def fixed_texts():
+    """The counter of the texts still fixed in the views, scripts/fixed-texts.py."""
+    spec = importlib.util.spec_from_file_location('fixed_texts', pathlib.Path(__file__).with_name('fixed-texts.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def parse(text):
@@ -268,6 +278,7 @@ def main(argv):
     cmd = argv[0] if argv else 'check'
     if cmd == 'selftest':
         selftest()
+        fixed_texts().selftest()
         return 0
     if cmd == 'status':
         print(status(root))
@@ -275,9 +286,9 @@ def main(argv):
     if cmd != 'check':
         print(__doc__, file=sys.stderr)
         return 2
-    errors = check(root)
+    errors = check(root) + fixed_texts().check(root)
     for e in errors:
-        print(f'ERROR: {e}')
+        print(e if e.startswith('  ') else f'ERROR: {e}')
     cat = catalogue(root)
     print(f'locales: {len(cat)} language(s), {len(cat.get(SOURCE, {}))} English message(s), '
           f'{len(errors)} error(s)')

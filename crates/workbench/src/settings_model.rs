@@ -2,6 +2,7 @@
 //! outline (`SPEC-0337` behaviour 1) and the keymap and Advanced Settings rows that match the search
 //! text.
 
+use ferris_idea_i18n::t;
 use ferris_idea_ui::keymap::{Keymap, Shortcut};
 
 /// A page of the dialog.
@@ -158,136 +159,41 @@ impl Page {
         }
     }
 
-    /// The labels the page draws for its settings and that never change (`SPEC-0105` v5
-    /// behaviour 3b); `settings_view` draws exactly these texts.
-    pub fn fixed_labels(self) -> &'static [&'static str] {
+    /// What the page draws beside its settings: headings, the columns of a table, buttons. The
+    /// settings themselves are [`crate::settings_rows`].
+    pub fn sections(self) -> &'static [&'static str] {
         match self {
-            Page::Appearance => &[
-                "Theme",
-                "Editor color scheme",
-                "Sync with OS",
-                "Compact mode",
-                "Startup animation",
-                "Button Names",
-                "Language",
-            ],
-            Page::SystemSettings => &[
-                "Confirm before quitting",
-                "Reopen the last project at start-up",
-                "Save files when the window loses the focus",
-            ],
-            Page::Notifications => &["Keep informational notes in the Notifications tool window"],
             Page::Editor => &[
                 "On Save",
-                "Remove trailing spaces on save (not on the caret line)",
-                "Ensure every saved file ends with a line break",
                 "Code Insight",
-                "Semantic highlighting from the language server",
-                "Show parameter name hints",
-                "Show usages of declarations",
-                "Show usages above the declaration (else at the line end)",
-                "Show code author",
-                "Highlight usages of the symbol at the caret",
                 "Code Folding",
-                "Fold one-line methods when a file opens",
-                "Fold the imports of Java and Kotlin files when a file opens",
-                "Show configuration values in place of ${…} placeholders",
-                "Show code folding arrows: on hover",
-                "Show code folding arrows: always",
                 "Disabled Intentions",
             ],
-            Page::Font => &["Font", "Size", "Line spacing", "Enable ligatures"],
-            Page::CodeStyle => &[
-                "Hard wrap at",
-                "Show the right margin in the editor",
-                "Indentation",
-            ],
+            Page::CodeStyle => &["Indentation"],
             Page::Plugins => &["Installed", "Install Plugin from Disk…"],
-            Page::VersionControl => &[
-                "Update method",
-                "Allow force push (with lease)",
-                "Protected branches",
-                "Allow a classical SSH key exchange for Azure DevOps",
-                "Allow a ProxyCommand from the SSH configuration",
-            ],
-            Page::Terminal => &["Shell path"],
             Page::Ai => &[
-                "Use AI features",
                 "Claude",
-                "Connect with",
-                "My Claude plan",
-                "Anthropic API key",
                 "Chat",
-                "Chat uses",
                 "OpenAI-compatible API",
-                "Service",
-                "Endpoint",
-                "Model",
-                "API key",
                 "Inline completion",
-                "Suggest code at the caret",
-                "Request style",
-                "Completion uses",
-                "Completion model",
-                "Completion endpoint",
                 "Agents",
                 "Find Agents on This Computer…",
                 "Edit Agent Configuration",
                 "Sessions and agents",
-                "Notify when a session needs me",
-                "Notify when a turn ends",
-                "Approve with the keyboard",
-                "Show No sign of life after",
                 "Automation",
-                "Serve MCP to local agents over HTTP",
-                "Allow agents and scripts to operate the window",
-                "Terminal lines to attach",
             ],
-            Page::DevContainers => &[
-                "Debugger: add SYS_PTRACE for this project",
-                "sudo: leave out no-new-privileges for this project",
-                "Feature registries",
-            ],
-            Page::Grammar => &[
-                "Commit messages",
-                "Comments",
-                "Documentation",
-                "String literals",
-            ],
-            Page::Keymap
-            | Page::EditorTabs
-            | Page::NaturalLanguages
-            | Page::Inspections
-            | Page::BuildTools
-            | Page::TrustedLocations
-            | Page::Languages
-            | Page::Advanced => &[],
+            Page::Grammar => &["Comments", "Documentation", "String literals"],
+            _ => &[],
         }
     }
 
-    /// Every label of a setting on the page: the fixed ones and the rows that come from a list
-    /// (theme names, the Editor Tabs rows, the Code Style languages). The search finds the page
-    /// by each of them (behaviour 3b).
+    /// Every label of the page: its settings with the other words for them, and its sections. The
+    /// search finds the page by each of them (`SPEC-0105` v5 behaviour 3b).
     pub fn labels(self) -> Vec<&'static str> {
-        let mut labels = self.fixed_labels().to_vec();
-        match self {
-            Page::Appearance => {
-                labels.extend(ferris_idea_ui::theme::ThemeId::ALL.iter().map(|t| t.name()))
-            }
-            Page::EditorTabs => labels.extend(
-                tab_setting_rows(&ferris_idea_core::EditorTabSettings::default())
-                    .into_iter()
-                    .map(|(label, _)| label),
-            ),
-            Page::CodeStyle => labels.extend(ferris_idea_core::CODE_STYLE_LANGUAGES),
-            Page::Advanced => labels.extend(
-                ferris_idea_core::advanced_settings::ADVANCED
-                    .iter()
-                    .map(|a| a.label),
-            ),
-            _ => {}
-        }
-        labels
+        crate::settings_rows::of(self)
+            .flat_map(|r| [r.label].into_iter().chain(r.also.iter().copied()))
+            .chain(self.sections().iter().copied())
+            .collect()
     }
 
     /// The group the reference shows the page under, for the page list.
@@ -1278,76 +1184,51 @@ pub fn tab_setting_rows(s: &ferris_idea_core::EditorTabSettings) -> Vec<(&'stati
         ActivateOnClose, CloseButtonPlace, TabLimitRule, TabPlacement, TabRows,
     };
     let on = |b: bool| if b { "☑" } else { "☐" }.to_owned();
-    vec![
-        (
-            "Tab placement",
-            match s.placement {
-                TabPlacement::Top => "Top",
-                TabPlacement::None => "None",
-            }
-            .into(),
-        ),
-        (
-            "Tabs that do not fit",
-            match s.rows {
-                TabRows::Scroll => "One row, scrolling",
-                TabRows::Squeeze => "One row, squeezed",
-                TabRows::Wrap => "Multiple rows",
-            }
-            .into(),
-        ),
-        ("Pinned tabs in a separate row", on(s.pinned_row)),
-        ("Show file icon", on(s.show_icon)),
-        ("Show file extension", on(s.show_extension)),
-        (
-            "Show the folder for equal names",
-            on(s.show_folder_for_equal_names),
-        ),
-        ("Mark modified tabs with *", on(s.mark_modified)),
-        ("Show the full path on hover", on(s.path_tooltip)),
-        (
-            "Close button position",
-            match s.close_button {
-                CloseButtonPlace::Right => "Right",
-                CloseButtonPlace::Left => "Left",
-                CloseButtonPlace::None => "None",
-            }
-            .into(),
-        ),
-        (
-            "Close button on",
-            if s.close_button_on_all {
-                "Every tab"
-            } else {
-                "Active and hovered tab"
-            }
-            .into(),
-        ),
-        ("Sort tabs alphabetically", on(s.sort_alphabetically)),
-        ("Open new tabs at the end", on(s.open_at_end)),
-        (
-            "Preview tab (single click in the project tree)",
-            on(s.preview_tab),
-        ),
-        ("Tab limit", s.limit.to_string()),
-        (
-            "When the limit is reached",
-            match s.limit_rule {
-                TabLimitRule::CloseUnchanged => "Close unchanged",
-                TabLimitRule::CloseUnused => "Close unused (saved first)",
-            }
-            .into(),
-        ),
-        (
-            "When the active tab closes, activate",
-            match s.activate_on_close {
-                ActivateOnClose::Recent => "Most recently opened",
-                ActivateOnClose::Left => "The tab on the left",
-                ActivateOnClose::Right => "The tab on the right",
-            }
-            .into(),
-        ),
-    ]
+    let values: Vec<String> = vec![
+        match s.placement {
+            TabPlacement::Top => t!("settings-tabs-top"),
+            TabPlacement::None => t!("settings-tabs-none"),
+        },
+        match s.rows {
+            TabRows::Scroll => t!("settings-tabs-scroll"),
+            TabRows::Squeeze => t!("settings-tabs-squeeze"),
+            TabRows::Wrap => t!("settings-tabs-wrap"),
+        },
+        on(s.pinned_row),
+        on(s.show_icon),
+        on(s.show_extension),
+        on(s.show_folder_for_equal_names),
+        on(s.mark_modified),
+        on(s.path_tooltip),
+        match s.close_button {
+            CloseButtonPlace::Right => t!("settings-tabs-right"),
+            CloseButtonPlace::Left => t!("settings-tabs-left"),
+            CloseButtonPlace::None => t!("settings-tabs-close-none"),
+        },
+        if s.close_button_on_all {
+            t!("settings-tabs-every")
+        } else {
+            t!("settings-tabs-active")
+        },
+        on(s.sort_alphabetically),
+        on(s.open_at_end),
+        on(s.preview_tab),
+        s.limit.to_string(),
+        match s.limit_rule {
+            TabLimitRule::CloseUnchanged => t!("settings-tabs-close-unchanged"),
+            TabLimitRule::CloseUnused => t!("settings-tabs-close-unused"),
+        },
+        match s.activate_on_close {
+            ActivateOnClose::Recent => t!("settings-tabs-recent"),
+            ActivateOnClose::Left => t!("settings-tabs-to-left"),
+            ActivateOnClose::Right => t!("settings-tabs-to-right"),
+        },
+    ];
+    values
+        .into_iter()
+        .enumerate()
+        .map(|(i, v)| (crate::settings_rows::label_at(Page::EditorTabs, i), v))
+        .collect()
 }
 
 /// Changes row `row` of the Editor Tabs page: a switch toggles, a choice moves by `step` (0 is

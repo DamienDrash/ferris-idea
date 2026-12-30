@@ -1,6 +1,6 @@
 # SPEC-0150: Font family, Code Style and Version Control settings
 
-- **Version:** 7 · **Date:** 2026-11-24 (v7: an `.ipr` project's scheme is a third level too; the project
+- **Version:** 8 · **Date:** 2026-12-29 (v8: the numbers and choices of Code Style have buttons, behaviour 2, AK-12); 2026-11-24 (v7: an `.ipr` project's scheme is a third level too; the project
   of a file is the nearest folder with `.idea` or an `.ipr`, behaviour 8, AK-11; gap CS3 of SPEC-0049 v9);
   2026-11-19 (v6: the project's own code scheme in `.idea/codeStyles`
   between `.editorconfig` and Code Style, behaviour 8, AK-8 to AK-10; gap CS1 of OBS-0109, L2 of OBS-0085,
@@ -34,7 +34,9 @@ force pushes.
    JSON, YAML, Ruby, SCSS and Less, four spaces otherwise; "Default" applies to languages
    without a style of their own. Tab, automatic indentation and Reformat Code use the file's
    style; an `.editorconfig` property wins over it. Open editors follow at once. [GEN, OSS,
-   SPEC-0137] (v3) Until v2 SCSS and Less files followed the CSS row and so were indented with
+   SPEC-0137] (v8) The right margin and each language's width stand between − and +, "Spaces" and
+   "Tabs" are two buttons with the one in use marked; a press selects the row and changes the value
+   as its key does. Until v8 a click only selected the row. [GEN] (v3) Until v2 SCSS and Less files followed the CSS row and so were indented with
    four spaces; next to the reference, in a project without settings, a reformatted SCSS and
    Less file has two and a CSS file four (OBS-0036 FM1). The built-in table is the one place
    every default indentation comes from, also what `format_file` asks formatters with
@@ -166,6 +168,9 @@ force pushes.
   a file under a folder with an `.ipr` whose component switches the scheme on gets the scheme's Java
   indent and right margin; a changed `.ipr` changes the stamp and the indent; switched off nothing
   applies; with `.idea` beside it the `.ipr` is not read.
+- **AK-12 (v8, behaviour 2)** In a window of the test harness, once by clicks alone and once by keys
+  alone: Rust to tabs of width 8 and the right margin to 100, read back from the file, and no other
+  setting changed (`crates/workbench/tests/it/settings_numbers_by_mouse.rs`).
 
 ## Out of scope
 Code Style's wrapping, spaces, blank lines and arrangement options; editing the project's code

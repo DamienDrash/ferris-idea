@@ -37,8 +37,8 @@ impl SettingsView {
                     .cursor_pointer()
                     .when(on, |d| d.child(self.row_in_view()))
                     .when(!on, |d| d.hover(|s| s.bg(c(p.tree_hover))))
-                    .child(div().w(px(150.)).child(super::hit_label(
-                        label.clone(),
+                    .child(div().w(px(150.)).child(super::setting_label(
+                        "appearance.language",
                         &self.label_query(),
                         p,
                     )))

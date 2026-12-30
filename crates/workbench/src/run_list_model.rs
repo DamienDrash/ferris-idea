@@ -9,18 +9,14 @@ use std::path::{Path, PathBuf};
 use ferris_idea_core::RunConfig;
 use ferris_idea_i18n::t;
 
-/// The row that opens the configuration editor (behaviour 9, `SPEC-0327`).
-pub const EDIT_CONFIGURATIONS: &str = "Edit Configurations…";
-/// The row that selects running the file of the focused editor (behaviour 9).
-pub const CURRENT_FILE: &str = "Current File";
-/// The chooser's footer (behaviour 9).
-pub const FOOTER: &str = "Hold ⇧ to debug the chosen configuration";
-/// The footer of the chooser opened for debugging (`SPEC-0087` v8 behaviour 16).
-pub const FOOTER_DEBUG: &str = "Hold ⇧ to run the chosen configuration";
-
-/// The chooser's footer: it names the way of starting that ⇧ gives.
-pub fn footer(debug_first: bool) -> &'static str {
-    if debug_first { FOOTER_DEBUG } else { FOOTER }
+/// The chooser's footer (behaviour 9): it names the way of starting that ⇧ gives, also in the
+/// chooser opened for debugging (`SPEC-0087` v8 behaviour 16).
+pub fn footer(debug_first: bool) -> String {
+    if debug_first {
+        t!("run-list-hold-to-run")
+    } else {
+        t!("run-list-hold-to-debug")
+    }
 }
 
 /// Whether a choice debugs: with ⇧ in the chooser, without it in the chooser opened for debugging
@@ -29,15 +25,14 @@ pub fn footer(debug_first: bool) -> &'static str {
 pub fn debug_asked(debug_first: bool, shift: bool) -> bool {
     debug_first != shift
 }
-/// Heading of pinned configurations (behaviour 10).
-pub const PINNED: &str = "Pinned";
-/// Heading of the configurations of `run.toml` below pinned ones, so they do not look pinned
-/// (window check of #485, finding a).
-pub const PROJECT: &str = "Run Configurations";
 /// Heading of the configurations made by Run Current File (behaviour 11).
-pub const TEMPORARY: &str = "Temporary";
+pub fn temporary_heading() -> String {
+    t!("run-list-temporary")
+}
 /// Heading of the configurations detected from build files (behaviour 8).
-pub const DETECTED: &str = "Detected from build files";
+pub fn detected_heading() -> String {
+    t!("run-list-detected")
+}
 
 /// Where a configuration comes from, which decides its heading and its actions.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,6 +72,8 @@ pub enum RowKind {
 pub struct ListRow {
     /// What it stands for.
     pub kind: RowKind,
+    /// The label: the configuration's name or the entry's text.
+    pub text: String,
     /// The heading shown above it, for the first row of a section with one.
     pub heading: Option<String>,
     /// The digit that picks it (behaviour 9).
@@ -93,11 +90,7 @@ pub struct ListRow {
 impl ListRow {
     /// The label: the configuration's name or the entry's text.
     pub fn label(&self) -> &str {
-        match &self.kind {
-            RowKind::Config { name, .. } => name,
-            RowKind::CurrentFile => CURRENT_FILE,
-            RowKind::EditConfigurations => EDIT_CONFIGURATIONS,
-        }
+        &self.text
     }
 
     /// The configuration's name, for a configuration row.
@@ -142,10 +135,10 @@ impl ListInput<'_> {
 
 fn heading(section: &Section) -> Option<String> {
     match section {
-        Section::Pinned => Some(PINNED.into()),
+        Section::Pinned => Some(t!("run-list-pinned")),
         Section::Project => None,
-        Section::Temporary => Some(TEMPORARY.into()),
-        Section::Detected => Some(DETECTED.into()),
+        Section::Temporary => Some(temporary_heading()),
+        Section::Detected => Some(detected_heading()),
         Section::Plugin(h) => Some(h.clone()),
     }
 }
@@ -161,6 +154,7 @@ pub fn rows(input: &ListInput) -> Vec<ListRow> {
             section,
             origin,
         },
+        text: c.name.clone(),
         heading: None,
         digit: None,
         command: if c.command.is_empty() {
@@ -217,6 +211,7 @@ pub fn rows(input: &ListInput) -> Vec<ListRow> {
     }
     out.push(ListRow {
         kind: RowKind::CurrentFile,
+        text: t!("run-list-current-file"),
         heading: None,
         digit: None,
         command: String::new(),
@@ -232,7 +227,9 @@ pub fn rows(input: &ListInput) -> Vec<ListRow> {
             if last.as_ref() != Some(&group) {
                 row.heading = match (section, &row.folder, last.as_ref().map(|l| &l.0)) {
                     (Section::Project, Some(folder), _) => Some(folder.clone()),
-                    (Section::Project, None, Some(Section::Pinned)) => Some(PROJECT.into()),
+                    // Below pinned ones they get a heading, so they do not look pinned
+                    // (window check of #485, finding a).
+                    (Section::Project, None, Some(Section::Pinned)) => Some(t!("run-list-title")),
                     _ => heading(section),
                 };
             }
@@ -244,6 +241,7 @@ pub fn rows(input: &ListInput) -> Vec<ListRow> {
     }
     out.push(ListRow {
         kind: RowKind::EditConfigurations,
+        text: t!("run-list-edit"),
         heading: None,
         digit: Some(0),
         command: String::new(),
@@ -294,7 +292,9 @@ pub fn row_for_digit(rows: &[ListRow], digit: u8) -> Option<usize> {
 }
 
 /// What the chooser shows when the typed text leaves no row (`SPEC-0087` v7 behaviour 15).
-pub const NOTHING_MATCHES: &str = "No matching configuration";
+pub fn nothing_matches() -> String {
+    t!("run-list-nothing")
+}
 
 /// The rows a typed `filter` leaves (`SPEC-0087` v7 behaviour 15): those whose label contains it,
 /// ignoring case, in their order — "Current File" and "Edit Configurations…" by their text like
@@ -376,14 +376,14 @@ pub enum RowAction {
 
 impl RowAction {
     /// Its label in the ⋮ menu.
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            RowAction::Edit => "Edit…",
-            RowAction::Delete => "Delete",
-            RowAction::Pin => "Pin",
-            RowAction::Unpin => "Unpin",
-            RowAction::SaveConfiguration => "Save Configuration",
-            RowAction::CopyToRunToml => "Copy to run.toml",
+            RowAction::Edit => t!("run-list-do-edit"),
+            RowAction::Delete => t!("common-delete"),
+            RowAction::Pin => t!("run-list-do-pin"),
+            RowAction::Unpin => t!("run-list-do-unpin"),
+            RowAction::SaveConfiguration => t!("run-config-save-temporary"),
+            RowAction::CopyToRunToml => t!("run-list-do-copy", file = "run.toml"),
         }
     }
 }
@@ -514,13 +514,13 @@ mod tests {
         assert_eq!(
             summary(&rows),
             [
-                (Some(1), Some(PINNED), "tests"),
-                (Some(2), Some(PROJECT), "app"),
-                (Some(3), Some(TEMPORARY), "hello.py"),
-                (Some(4), Some(DETECTED), "cargo build"),
+                (Some(1), Some("Pinned"), "tests"),
+                (Some(2), Some("Run Configurations"), "app"),
+                (Some(3), Some("Temporary"), "hello.py"),
+                (Some(4), Some("Detected from build files"), "cargo build"),
                 (Some(5), Some("Lint plugin · ESLint"), "lint"),
-                (Some(6), None, CURRENT_FILE),
-                (Some(0), None, EDIT_CONFIGURATIONS),
+                (Some(6), None, "Current File"),
+                (Some(0), None, "Edit Configurations…"),
             ]
         );
         // The command is shown shell-quoted (behaviour 13), the warning carries the reason.
@@ -683,7 +683,7 @@ mod tests {
         for shift in [true, false] {
             assert_eq!(pick(edit, true, shift), Choice::EditConfigurations);
         }
-        assert_eq!(footer(false), FOOTER);
+        assert_eq!(footer(false), "Hold ⇧ to debug the chosen configuration");
         assert_eq!(footer(true), "Hold ⇧ to run the chosen configuration");
     }
 
@@ -783,7 +783,7 @@ mod tests {
         // Without pins the configurations of run.toml need no heading.
         assert_eq!(rows[0].heading, None);
         assert_eq!(rows[9].digit, None);
-        assert_eq!(rows[12].label(), CURRENT_FILE);
+        assert_eq!(rows[12].label(), "Current File");
         assert_eq!(rows[12].digit, None);
         assert_eq!(rows[13].digit, Some(0));
     }

@@ -62,9 +62,9 @@ everything in `.ferris-idea/` and `.git/`.
 ## Where the records are
 
 The records lie in the project, in `.ferris-idea/attribution.json`: names of agents, times and a
-fingerprint of each line, never the text. The file is not in the `.gitignore` that Ferris IDEA writes, so
-Git lists it as a new file. Commit it if others should see the authors too, or add it to your own
-`.gitignore`.
+fingerprint of each line, never the text. The `.ferris-idea/.gitignore` that Ferris IDEA writes keeps
+the file out of Git. If others should see the authors too, add the line `!attribution.json` at its end
+and commit the file.
 
 ## If it does not work
 

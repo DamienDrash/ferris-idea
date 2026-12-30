@@ -2,7 +2,7 @@
 //! one is, and the DAP `attach` request for it.
 
 use std::collections::BTreeMap;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -209,11 +209,12 @@ pub fn classify(name: &str, args: &[&str]) -> (Runtime, Option<u16>) {
 }
 
 fn ps(field: &str) -> BTreeMap<u32, String> {
-    let out = Command::new("ps")
-        .args(["-x", "-o", &format!("pid=,{field}=")])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output();
+    let out = crate::programs::system("ps").and_then(|mut c| {
+        c.args(["-x", "-o", &format!("pid=,{field}=")])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+    });
     let Ok(out) = out else {
         return BTreeMap::new();
     };
@@ -332,19 +333,23 @@ pub fn attach(
     String,
 > {
     let arguments = attach_arguments(runtime, target, cwd)?;
+    // Attaching asks for no trust, so nothing of an untrusted project runs with the adapter.
+    let programs = crate::Programs::for_project(cwd);
     let started = match (runtime, target) {
         (Runtime::Java, _) => return Err("Java attaches through jdtls".into()),
-        (Runtime::Node, _) => crate::JsDebugServer::start(adapter).and_then(|server| {
-            let address = server.address();
-            DebugSession::launch_js(
-                &address,
-                "attach",
-                arguments,
-                breakpoints,
-                special,
-                Box::new(server),
-            )
-        }),
+        (Runtime::Node, _) => {
+            crate::JsDebugServer::start_from(&programs, adapter).and_then(|server| {
+                let address = server.address();
+                DebugSession::launch_js(
+                    &address,
+                    "attach",
+                    arguments,
+                    breakpoints,
+                    special,
+                    Box::new(server),
+                )
+            })
+        }
         (Runtime::Python, Target::Address { host, port }) => {
             DapClient::connect(&format!("{host}:{port}"), None).and_then(|client| {
                 DebugSession::attach_on(client, "debugpy", arguments, breakpoints, special)
@@ -362,15 +367,12 @@ pub fn attach(
                 })
         }
         (Runtime::Go, Target::Pid(_)) => {
-            crate::delve::attach_go(adapter, arguments, breakpoints, special)
+            crate::delve::attach_go(&programs, adapter, arguments, breakpoints, special)
         }
-        _ => DebugSession::attach(
-            adapter,
-            runtime.adapter_name(),
-            arguments,
-            breakpoints,
-            special,
-        ),
+        _ => DapClient::start_from(&programs, adapter).and_then(|client| {
+            let id = runtime.adapter_name();
+            DebugSession::attach_on(client, id, arguments, breakpoints, special)
+        }),
     };
     started.map_err(|e| format!("cannot attach to {target}: {e}"))
 }

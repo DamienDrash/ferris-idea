@@ -1,5 +1,6 @@
 //! Rows, dates and the filter of the Git log tool window (`SPEC-0086`), free of the UI toolkit.
 
+use ferris_idea_i18n::t;
 use ferris_idea_vcs::CommitInfo;
 
 /// Seconds east of UTC of the local time zone, as `date +%z` reports it (0 when unknown).
@@ -288,8 +289,8 @@ pub fn date_text(time: i64, now: i64, zone: &LocalZone, style: &DateStyle) -> St
     let today = (now + zone.offset_at(now)).div_euclid(86_400);
     let clock = style.clock(local.rem_euclid(86_400) / 60);
     match today - day {
-        0 => format!("Today {clock}"),
-        1 => format!("Yesterday {clock}"),
+        0 => t!("git-log-today", clock = clock),
+        1 => t!("git-log-yesterday", clock = clock),
         _ => {
             let comma = if style.comma { "," } else { "" };
             format!("{}{comma} {clock}", style.date(day))
@@ -372,13 +373,13 @@ impl DateRange {
     pub const ALL: [Self; 5] = [Self::All, Self::Day, Self::Week, Self::Month, Self::Year];
 
     /// Name in the menu and on the filter button.
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Self::All => "All",
-            Self::Day => "Last 24 hours",
-            Self::Week => "Last 7 days",
-            Self::Month => "Last 30 days",
-            Self::Year => "Last 365 days",
+            Self::All => t!("git-log-filter-all"),
+            Self::Day => t!("git-log-filter-day"),
+            Self::Week => t!("git-log-filter-week"),
+            Self::Month => t!("git-log-filter-month"),
+            Self::Year => t!("git-log-filter-year"),
         }
     }
 

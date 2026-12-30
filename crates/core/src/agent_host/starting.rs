@@ -124,7 +124,7 @@ pub(super) fn wait_for_unlisted(until: Instant) {
 
 /// The window of the project at `root` (canonical) closed: no agent starts there until
 /// [`project_opened`].
-pub(super) fn project_closed(root: &Path) {
+pub(crate) fn project_closed(root: &Path) {
     let closed = &mut lock(&STATE).closed;
     match closed.iter_mut().find(|c| c.root == root) {
         Some(c) => {

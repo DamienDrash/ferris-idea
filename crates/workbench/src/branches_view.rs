@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 use std::ops::Range;
 
+use ferris_idea_i18n::t;
 use ferris_idea_vcs::Branch;
 use gpui::{
     Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, Subscription,
@@ -12,8 +13,8 @@ use gpui::{
 
 use crate::EditorView;
 use crate::branches_model::{
-    BranchAction, BranchList, BranchRow, FOOTER, Group, OpAction, PopupData, branch_actions,
-    folder_key, initially_collapsed, row_name, short_label,
+    BranchAction, BranchList, BranchRow, Group, OpAction, PopupData, branch_actions, folder_key,
+    footer, heading, initially_collapsed, row_name, short_label,
 };
 use crate::icon_images::icon;
 use crate::palette::Palette;
@@ -535,23 +536,25 @@ impl BranchesView {
 
     fn placeholder(&self) -> String {
         match &self.naming {
-            Some(Naming::NewBranch(None)) => "Name of the new branch, then Enter".into(),
+            Some(Naming::NewBranch(None)) => t!("branches-name-new"),
             Some(Naming::NewBranch(Some(from))) => {
-                format!("Name of the new branch from '{from}', then Enter")
+                t!("branches-name-new-from", from = from)
             }
-            Some(Naming::Rename(old)) => format!("New name of '{old}', then Enter"),
-            Some(Naming::Revision) => "Tag, branch or commit to check out, then Enter".into(),
-            None => ferris_idea_i18n::t!("branches-filter"),
+            Some(Naming::Rename(old)) => t!("branches-name-rename", old = old),
+            Some(Naming::Revision) => t!("branches-name-revision"),
+            None => t!("branches-filter"),
         }
     }
 
     fn confirm_label(&self, text: &str) -> String {
         match &self.naming {
-            Some(Naming::NewBranch(Some(from))) => format!("New Branch '{text}' from '{from}'"),
-            Some(Naming::Rename(old)) => format!("Rename '{old}' to '{text}'"),
-            Some(Naming::Revision) => format!("Checkout '{text}' (detached HEAD)"),
-            _ if text.is_empty() => "New Branch…".to_owned(),
-            _ => format!("New Branch '{text}'"),
+            Some(Naming::NewBranch(Some(from))) => {
+                t!("branches-do-new-from", name = text, from = from)
+            }
+            Some(Naming::Rename(old)) => t!("branches-do-rename", old = old, name = text),
+            Some(Naming::Revision) => t!("branches-do-revision", name = text),
+            _ if text.is_empty() => t!("branches-new"),
+            _ => t!("branches-do-new", name = text),
         }
     }
 }
@@ -722,11 +725,13 @@ impl Render for BranchesView {
                         // What a click does is not declared: most rows change the repository.
                         let mut said = Semantics::new(Role::ListItem)
                             .name(match &rows[i] {
-                                BranchRow::Header(title) => (*title).to_owned(),
+                                BranchRow::Header(title) => heading(title),
                                 BranchRow::New(_) => labels[i].clone(),
                                 BranchRow::Op(_, label) => label.clone(),
-                                BranchRow::Action(a) => a.label().to_owned(),
-                                BranchRow::Folder(Group::Tags, ..) => format!("Tags ({tag_count})"),
+                                BranchRow::Action(a) => a.label(),
+                                BranchRow::Folder(Group::Tags, ..) => {
+                                    t!("branches-tags-count", n = tag_count)
+                                }
                                 BranchRow::Folder(_, prefix, _) => prefix.clone(),
                                 BranchRow::Tag(t) => t.name.clone(),
                                 BranchRow::Branch(b) => b.name.clone(),
@@ -789,7 +794,7 @@ impl Render for BranchesView {
                                 .text_size(px(11.))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(c(p.ui_muted))
-                                .child(*title),
+                                .child(heading(title)),
                             BranchRow::New(_) => pick(
                                 row.child(div().w(px(16.)).flex_none().child(icon("general/add")))
                                     .child(shortened(labels[i].clone(), None, false, note)),
@@ -812,8 +817,8 @@ impl Render for BranchesView {
                                     .unwrap_or_default();
                                 pick(
                                     row.child(icon(a.icon()))
-                                        .child(div().flex_1().child(a.label()))
-                                        .child(div().text_color(hint).child(shortcut)),
+                                        .child(div().flex_1().min_w_0().truncate().child(a.label()))
+                                        .child(div().flex_none().text_color(hint).child(shortcut)),
                                 )
                             }
                             BranchRow::Folder(group, prefix, open) => pick(
@@ -829,7 +834,7 @@ impl Render for BranchesView {
                                 }))
                                 .child(shortened(
                                     if *group == Group::Tags {
-                                        format!("Tags ({tag_count})")
+                                        t!("branches-tags-count", n = tag_count)
                                     } else {
                                         prefix.clone()
                                     },
@@ -890,7 +895,10 @@ impl Render for BranchesView {
                                         ))
                                         .when(b.current, |d| {
                                             d.child(
-                                                div().flex_none().text_color(hint).child("current"),
+                                                div()
+                                                    .flex_none()
+                                                    .text_color(hint)
+                                                    .child(t!("branches-current")),
                                             )
                                         })
                                         .child(
@@ -950,7 +958,7 @@ impl Render for BranchesView {
                                 .id("branches-field-clear")
                                 .semantics(
                                     Semantics::new(Role::Button)
-                                        .name("Clear")
+                                        .name(t!("branches-clear"))
                                         .test_id("branches-field-clear")
                                         .action(AxAction::Click)
                                         .effects(&[Effect::None]),
@@ -998,7 +1006,7 @@ impl Render for BranchesView {
                         .text_size(px(11.))
                         .text_color(c(p.ui_muted))
                         .child(ferris_idea_ui::keymap::local_keys(
-                            FOOTER,
+                            &footer(),
                             cfg!(target_os = "macos"),
                         )),
                 )
@@ -1088,7 +1096,7 @@ mod tests {
         ] {
             assert!(!merges(&key(other), false), "{other}");
         }
-        let footer = ferris_idea_ui::keymap::local_keys(FOOTER, false);
+        let footer = ferris_idea_ui::keymap::local_keys(&footer(), false);
         assert!(footer.contains("Ctrl+Enter Merge into current"), "{footer}");
     }
 

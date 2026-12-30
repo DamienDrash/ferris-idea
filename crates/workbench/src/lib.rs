@@ -83,6 +83,8 @@ pub mod list_nav;
 mod mouse;
 pub mod nav_model;
 pub mod occurrence_model;
+pub mod overview_model;
+pub mod overview_waiting_model;
 pub mod pair_device_model;
 pub mod palette;
 pub mod plan_view_model;
@@ -114,11 +116,14 @@ pub mod run_editor_model;
 pub mod run_list_model;
 pub mod run_model;
 mod screen_reader;
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+mod second_click;
 pub mod semantic_model;
 pub mod semantics;
 pub mod session_history_model;
 pub mod settings_model;
 pub mod settings_outside;
+pub mod settings_rows;
 pub mod speed_search;
 pub mod split_model;
 pub mod sql_console_model;
@@ -181,6 +186,8 @@ mod er_view;
 mod everywhere_described;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod everywhere_view;
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+mod everywhere_will;
 mod field_hint;
 pub mod file_type_icons;
 mod find_bar;
@@ -214,6 +221,8 @@ pub mod merge_session;
 mod merge_view;
 pub mod metrics;
 mod modal_layer;
+mod overview_feed;
+pub mod overview_view;
 mod plugin_network_dialog;
 mod plugin_run_dialog;
 pub mod profile_lines_model;
@@ -350,7 +359,7 @@ pub use projects_view::{Form as ProjectForm, ProjectsEvent, ProjectsView};
 pub use python_view::{FAILURE_LINES, InstallFailure, PythonEvent, PythonView};
 pub use rebase_view::{RebaseEvent, RebaseView};
 pub use remote_view::{
-    Pending as RemotePending, RemoteEvent, RemoteView, THIS_COMPUTER_ROW, this_computer_field,
+    Pending as RemotePending, RemoteEvent, RemoteView, this_computer_field, this_computer_row,
 };
 pub use rename_preview::{RenamePreview, RenamePreviewEvent};
 pub use report_dialog::{ReportDialog, ReportDialogEvent};

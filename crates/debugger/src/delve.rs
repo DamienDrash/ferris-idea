@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 
 use serde_json::{Value, json};
 
@@ -356,6 +356,14 @@ pub struct DelveServer {
 impl DelveServer {
     /// Starts `command` (`dlv dap`) and waits until it listens.
     pub fn start(command: &[String]) -> Result<Self, DapError> {
+        Self::start_from(&crate::Programs::default(), command)
+    }
+
+    /// Like [`DelveServer::start`], with the programs it may use.
+    pub(crate) fn start_from(
+        programs: &crate::Programs,
+        command: &[String],
+    ) -> Result<Self, DapError> {
         use std::io::BufRead;
         let (program, args) = command
             .split_first()
@@ -367,6 +375,8 @@ impl DelveServer {
                 "dlv is not supported on this platform yet: it cannot listen privately".into(),
             ));
         }
+        let failed = |e| DapError::Start(format!("{program}: {e}"));
+        let mut command = programs.command(program).map_err(failed)?;
         #[cfg(unix)]
         let folder = Some(private_folder()?);
         #[cfg(not(unix))]
@@ -375,7 +385,6 @@ impl DelveServer {
             Some(dir) => format!("--listen=unix:{}", dir.join("dap.sock").display()),
             None => "--listen=127.0.0.1:0".to_owned(),
         };
-        let mut command = Command::new(program);
         command
             .args(args)
             .arg(listen)
@@ -391,7 +400,7 @@ impl DelveServer {
                 if let Some(dir) = &folder {
                     let _ = std::fs::remove_dir_all(dir);
                 }
-                return Err(DapError::Start(format!("{program}: {e}")));
+                return Err(failed(e));
             }
         };
         let stdout = child.stdout.take();
@@ -487,13 +496,14 @@ pub fn launch_go(
 
 /// Starts Delve and attaches it to a running Go process (`attach` from
 /// [`crate::attach_arguments`]); ending the session detaches and ends Delve only.
-pub fn attach_go(
+pub(crate) fn attach_go(
+    programs: &crate::Programs,
     adapter: &[String],
     attach: Value,
     breakpoints: &BTreeMap<PathBuf, Vec<SourceBreakpoint>>,
     special: &SpecialBreakpoints,
 ) -> Result<Started, DapError> {
-    let server = DelveServer::start(adapter)?;
+    let server = DelveServer::start_from(programs, adapter)?;
     let address = server.address().to_owned();
     let client = DapClient::connect(&address, Some(Box::new(server)))?;
     DebugSession::attach_on(client, "dlv", attach, breakpoints, special)

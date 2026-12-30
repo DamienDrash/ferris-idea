@@ -50,7 +50,7 @@ fn role_id(role: GuestRole) -> &'static str {
 pub(crate) struct PairDialog {
     pub model: PairModel,
     bridge: PairBridge,
-    focus: FocusHandle,
+    pub(super) focus: FocusHandle,
     keys: DialogKeys,
 }
 

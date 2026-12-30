@@ -28335,3 +28335,53 @@ async fn ai_assistant_names_a_refused_endpoint() {
         assert_eq!(std::fs::read_to_string(&settings).unwrap(), text);
     }
 }
+
+/// SPEC-0063 v16 AK-20 (behaviour 27): `git_rollback` of files that are not open keeps their text in
+/// the local history first; one it cannot keep refuses the whole call unless told otherwise.
+#[tokio::test]
+async fn git_rollback_keeps_the_text_of_files_that_are_not_open() {
+    let (mut client, root) = connect_with(&[ferris_idea_core::Grant::VcsWrite]).await;
+    if !git_in(&root, &["init", "-q", "-b", "main"]) {
+        return skip("git");
+    }
+    std::fs::write(root.join("big.txt"), "base\n").unwrap();
+    for args in [
+        &["config", "user.name", "T"][..],
+        &["config", "user.email", "t@example.invalid"],
+        &["config", "commit.gpgsign", "false"],
+        &["add", "."],
+        &["commit", "-q", "-m", "base"],
+    ] {
+        assert!(git_in(&root, args), "git {args:?}");
+    }
+    let big = "x".repeat(ferris_idea_core::MAX_RECORDED_BYTES as usize + 1);
+    std::fs::write(root.join("README.md"), "# mine").unwrap();
+    std::fs::write(root.join("big.txt"), &big).unwrap();
+    let disk = |name: &str| std::fs::read_to_string(root.join(name)).unwrap();
+    let both = json!(["README.md", "big.txt"]);
+    let refused = client
+        .call("git_rollback", json!({"paths": both, "dry_run": false}))
+        .await;
+    assert!(is_error(&refused), "{refused}");
+    let said = refused.to_string();
+    assert!(said.contains("cannot keep the text of big.txt"), "{said}");
+    assert_eq!((disk("README.md"), disk("big.txt")), ("# mine".into(), big));
+
+    let args = json!({"paths": both, "dry_run": false, "without_history": true});
+    let done = json_text(&client.call("git_rollback", args).await);
+    assert_eq!(done["done"], true);
+    assert_ne!(disk("README.md"), "# mine");
+    assert_eq!(disk("big.txt"), "base\n");
+    let history = ferris_idea_core::LocalHistory::open(&root).unwrap();
+    let revisions = history.revisions("README.md");
+    assert!(
+        revisions
+            .iter()
+            .any(|r| r.label.as_deref() == Some("Before Rollback")),
+        "{revisions:?}"
+    );
+    assert!(revisions.iter().any(|r| {
+        let text = history.content("README.md", r.id).ok().flatten();
+        text.as_deref() == Some(b"# mine")
+    }));
+}

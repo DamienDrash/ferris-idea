@@ -57,7 +57,7 @@ impl Global for JoinOpener {}
 pub(crate) struct JoinDialog {
     /// What it shows; the pasted link lives only here.
     pub model: JoinModel,
-    focus: FocusHandle,
+    pub(super) focus: FocusHandle,
 }
 
 /// What the Share dialog knows of its host to make a full link.

@@ -1,6 +1,6 @@
 # SPEC-0105: Settings dialog and keymap settings
 
-- **Version:** 13 · **Date:** 2026-12-04 (v13: behaviour 1 lists the 19 pages of today's page list,
+- **Version:** 14 · **Date:** 2026-12-29 (v14: Change…, Remove, Restore and Cancel are buttons of a keymap row, behaviour 19, AK-21); 2026-12-04 (v13: behaviour 1 lists the 19 pages of today's page list,
   behaviour 5 names the keymap file `keymaps/FerrisIDEA.toml` of SPEC-0303 behaviour 14; both still
   said what v1 had; no change of behaviour); 2026-11-23 (v12: the keymap page marks a shortcut that macOS takes
   itself, behaviour 18, AK-20; OBS-0119 K5, IMP-0544); 2026-11-19 (v11: the options of every page switch by a click on their label as on their box and select their row, the page then takes Space, Enter and ⌫, the search only the keys it has; a search never starts with a space; behaviour 17, window check of 2026-11-18 G1; v10: a page's note goes when another page is shown; on the keymap page a click on a row or Tab from the search gives the keys to the list, so ⌫ removes and Escape goes back to the search; behaviours 15, 16, window check of 2026-11-18 S8 and K1; v9: each page says whether its settings belong to the IDE or to the project and where they are kept, project pages are marked in the list; File › Manage IDE Settings imports and exports a settings file; behaviours 13, 14; v8: Select All, Copy, Cut, Paste, Undo and Redo act on
@@ -215,6 +215,15 @@ apply at once in every window and are kept in the reference's keymap format.
     system's settings); the mark says what macOS does by default. The default keymap marks
     nothing. The reference says only in a general notification that some shortcuts conflict with
     macOS (IMP-0544). [OBS-0119 K5, GEN]
+19. **v14 – Buttons of a keymap row:** every row has "Change…", the selected one also "Remove" while
+    the action has shortcuts and "Restore" while they differ from the bundled ones. "Change…"
+    selects the row and records: the next keystroke is added as in behaviour 4, the row says "Press
+    a key…" and has only "Cancel". Cancel, Escape and a click on another row, the search or the page
+    list end the recording without a change, so a key never goes to another action than the one
+    chosen. With the keys on the row, → and ← go over its buttons and back, Enter and Space press
+    the one with the focus outline, ↑ and ↓ leave them; Enter, Delete and ⇧Delete on the row keep
+    their meaning. Until v14 the shortcuts could only be changed by keyboard, and a click on another
+    row during a recording gave it the key. [GEN, SPEC-0388 findings 7 and 33]
 
 ## Acceptance criteria
 - **AK-1** Keystrokes and user keymaps round-trip through text and XML, with keyboard, two-stroke,
@@ -325,6 +334,10 @@ apply at once in every window and are kept in the reference's keymap format.
   first taken shortcut; in the bundled macOS keymap the row of basic completion is marked and that
   of Insert Live Template is not; the default keymap marks nothing. The mark on the page and the
   recording note: to be seen in the window.
+- **AK-21 (v14, behaviour 19)** In a window of the test harness with a keymap file of its own: a
+  shortcut is added, all are removed and the bundled ones restored, each read back from the file,
+  once by clicks alone and once by keys alone; Cancel, Escape and a click on another row change
+  nothing (`crates/workbench/tests/settings_window_checks.rs`).
 
 ## Out of scope
 Further pages (editor font, code style, version control, plugins …), (v9) project-level

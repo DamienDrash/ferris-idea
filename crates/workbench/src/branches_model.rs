@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 
 use ferris_idea_core::{fuzzy_match, rank};
+use ferris_idea_i18n::{protected, t};
 use ferris_idea_vcs::{Branch, Operation, Tag, Tracking};
 
 /// What a row of a waiting operation does (`SPEC-0068` v3 behaviour 11).
@@ -41,23 +42,56 @@ pub enum BranchRow {
 
 /// Heading and rows of a waiting operation (v3 behaviour 11).
 pub fn operation_rows(op: Operation) -> (&'static str, Vec<BranchRow>) {
-    let (title, noun) = match op {
-        Operation::Rebase => ("Rebase in progress", "Rebase"),
-        Operation::CherryPick => ("Cherry-pick in progress", "Cherry-pick"),
-        Operation::Merge => ("Merge in progress", "Merge"),
+    // Aborting drops the conflicts solved so far, so its words are protected (`SPEC-0369`
+    // behaviour 33). The headings are the names [`heading`] translates.
+    let (title, go_on, abort) = match op {
+        Operation::Rebase => (
+            "Rebase in progress", // not-shown: a key of `heading`
+            t!("branches-continue-rebase"),
+            protected!("git-asks-abort-rebase"),
+        ),
+        Operation::CherryPick => (
+            "Cherry-pick in progress", // not-shown: a key of `heading`
+            t!("branches-continue-cherry-pick"),
+            protected!("git-asks-abort-cherry-pick"),
+        ),
+        Operation::Merge => (
+            "Merge in progress", // not-shown: a key of `heading`
+            t!("branches-continue-merge"),
+            protected!("git-asks-abort-merge"),
+        ),
     };
     let mut rows = vec![
-        BranchRow::Op(OpAction::Continue, format!("Continue {noun}")),
-        BranchRow::Op(OpAction::Abort, format!("Abort {noun}")),
+        BranchRow::Op(OpAction::Continue, go_on),
+        BranchRow::Op(OpAction::Abort, abort.into()),
     ];
     if op != Operation::Merge {
-        rows.push(BranchRow::Op(OpAction::Skip, "Skip Commit".into()));
+        rows.push(BranchRow::Op(OpAction::Skip, t!("branches-skip")));
     }
     (title, rows)
 }
 
+/// The heading of [`BranchRow::Header`] in the window's language; the row keeps the English name,
+/// so the list finds it in every language.
+pub fn heading(english: &str) -> String {
+    match english {
+        // not-shown-from: the keys
+        "Recent" => t!("branches-recent"),
+        "Local" => t!("branches-local"),
+        "Remote" => t!("branches-remote"),
+        "Tags" => t!("branches-tags"),
+        "Rebase in progress" => t!("branches-rebase-waits"),
+        "Cherry-pick in progress" => t!("branches-cherry-pick-waits"),
+        "Merge in progress" => t!("branches-merge-waits"),
+        other => other.to_owned(),
+        // not-shown-to-here
+    }
+}
+
 /// The key line at the bottom of the popup (v3 behaviour 12, v5 behaviour 20).
-pub const FOOTER: &str = "↩ Checkout · → More · ⌥↩ Rebase onto · ⌘↩ Merge into current";
+pub fn footer() -> String {
+    t!("branches-keys")
+}
 
 /// What the branch widget says (v3 behaviour 10): the branch with `↑n ↓m`, or the waiting
 /// operation; `None` without branch and operation (detached HEAD). The flag asks for the warning
@@ -67,12 +101,18 @@ pub fn widget_label(state: &ferris_idea_vcs::BranchState) -> Option<(String, boo
         return Some((
             match op {
                 Operation::Rebase => {
-                    format!("Rebasing {}", state.rebasing.as_deref().unwrap_or("HEAD"))
+                    t!(
+                        "branches-rebasing",
+                        branch = state.rebasing.as_deref().unwrap_or("HEAD")
+                    )
                 }
                 Operation::Merge => {
-                    format!("Merging {}", state.branch.as_deref().unwrap_or("HEAD"))
+                    t!(
+                        "branches-merging",
+                        branch = state.branch.as_deref().unwrap_or("HEAD")
+                    )
                 }
-                Operation::CherryPick => "Cherry-picking".to_owned(),
+                Operation::CherryPick => t!("branches-cherry-picking"),
             },
             true,
         ));
@@ -137,7 +177,7 @@ impl PopupData {
         let t = self.tracking.iter().find(|t| t.branch == name)?;
         let upstream = t.upstream.as_deref()?;
         if t.gone {
-            return Some(format!("{upstream} (gone)"));
+            return Some(t!("branches-gone", upstream = upstream));
         }
         let mut hint = String::new();
         if t.ahead > 0 {
@@ -166,12 +206,17 @@ pub enum PopupAction {
 
 impl PopupAction {
     /// The row's text.
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
+        // The first three are entries of the menus too and have their names there.
+        let menu =
+            |english: &str| crate::menu_texts::entry(self.action().unwrap_or_default(), english);
         match self {
-            Self::Update => "Update Project…",
-            Self::Commit => "Commit…",
-            Self::Push => "Push…",
-            Self::CheckoutRevision => "Checkout Tag or Revision…",
+            // not-shown-from: the names in the tables of the menus
+            Self::Update => menu("Update Project…"),
+            Self::Commit => menu("Commit…"),
+            Self::Push => menu("Push…"),
+            // not-shown-to-here
+            Self::CheckoutRevision => t!("branches-checkout-revision"),
         }
     }
 
@@ -245,11 +290,11 @@ pub enum BranchAction {
 }
 
 /// The label of the favourite entry of a branch's submenu (v8 behaviour 29).
-pub fn favorite_label(favorite: bool) -> &'static str {
+pub fn favorite_label(favorite: bool) -> String {
     if favorite {
-        "Unmark as Favorite"
+        t!("branches-unfavorite")
     } else {
-        "Mark as Favorite"
+        t!("branches-favorite")
     }
 }
 
@@ -262,7 +307,7 @@ pub fn branch_actions(
 ) -> Vec<(BranchAction, String)> {
     let mut items = branch_entries(row, current);
     if matches!(row, BranchRow::Branch(_)) {
-        items.push((BranchAction::Favorite, favorite_label(favorite).into()));
+        items.push((BranchAction::Favorite, favorite_label(favorite)));
     }
     items
 }
@@ -273,73 +318,76 @@ fn branch_entries(row: &BranchRow, current: Option<&str>) -> Vec<(BranchAction, 
         BranchRow::Branch(b) if b.current => vec![
             (
                 BranchAction::NewBranchFrom,
-                format!("New Branch from '{}'…", b.name),
+                t!("branches-new-from", branch = &b.name),
             ),
-            (BranchAction::Push, "Push…".into()),
-            (BranchAction::Rename, "Rename…".into()),
+            (BranchAction::Push, PopupAction::Push.label()),
+            (BranchAction::Rename, t!("branches-rename")),
         ],
         BranchRow::Branch(b) if b.remote => vec![
-            (BranchAction::Checkout, "Checkout".into()),
+            (BranchAction::Checkout, t!("branches-checkout")),
             (
                 BranchAction::NewBranchFrom,
-                format!("New Branch from '{}'…", b.name),
+                t!("branches-new-from", branch = &b.name),
             ),
             (
                 BranchAction::RebaseOnto,
-                format!("Rebase '{cur}' onto '{}'", b.name),
+                t!("branches-rebase-onto", current = cur, branch = &b.name),
             ),
             (
                 BranchAction::MergeInto,
-                format!("Merge '{}' into '{cur}'", b.name),
+                t!("branches-merge-into", branch = &b.name, current = cur),
             ),
-            (BranchAction::CompareWith, format!("Compare with '{cur}'")),
             (
-                BranchAction::DiffWorkingTree,
-                "Show Diff with Working Tree".into(),
+                BranchAction::CompareWith,
+                t!("branches-compare", current = cur),
             ),
+            (BranchAction::DiffWorkingTree, t!("branches-diff-tree")),
         ],
         BranchRow::Branch(b) => vec![
-            (BranchAction::Checkout, "Checkout".into()),
+            (BranchAction::Checkout, t!("branches-checkout")),
             (
                 BranchAction::NewBranchFrom,
-                format!("New Branch from '{}'…", b.name),
+                t!("branches-new-from", branch = &b.name),
             ),
             (
                 BranchAction::CheckoutAndRebase,
-                format!("Checkout and Rebase onto '{cur}'"),
+                t!("branches-checkout-rebase", current = cur),
             ),
             (
                 BranchAction::RebaseOnto,
-                format!("Rebase '{cur}' onto '{}'", b.name),
+                t!("branches-rebase-onto", current = cur, branch = &b.name),
             ),
             (
                 BranchAction::MergeInto,
-                format!("Merge '{}' into '{cur}'", b.name),
+                t!("branches-merge-into", branch = &b.name, current = cur),
             ),
-            (BranchAction::CompareWith, format!("Compare with '{cur}'")),
             (
-                BranchAction::DiffWorkingTree,
-                "Show Diff with Working Tree".into(),
+                BranchAction::CompareWith,
+                t!("branches-compare", current = cur),
             ),
-            (BranchAction::Push, "Push…".into()),
-            (BranchAction::Rename, "Rename…".into()),
-            (BranchAction::Delete, "Delete".into()),
+            (BranchAction::DiffWorkingTree, t!("branches-diff-tree")),
+            (BranchAction::Push, PopupAction::Push.label()),
+            (BranchAction::Rename, t!("branches-rename")),
+            (
+                BranchAction::Delete,
+                protected!("git-asks-delete-branch").into(),
+            ),
         ],
         BranchRow::Tag(t) => vec![
-            (BranchAction::Checkout, "Checkout".into()),
+            (BranchAction::Checkout, t!("branches-checkout")),
             (
                 BranchAction::NewBranchFrom,
-                format!("New Branch from '{}'…", t.name),
+                t!("branches-new-from", branch = &t.name),
             ),
             (
                 BranchAction::MergeInto,
-                format!("Merge '{}' into '{cur}'", t.name),
+                t!("branches-merge-into", branch = &t.name, current = cur),
             ),
-            (BranchAction::CompareWith, format!("Compare with '{cur}'")),
             (
-                BranchAction::DiffWorkingTree,
-                "Show Diff with Working Tree".into(),
+                BranchAction::CompareWith,
+                t!("branches-compare", current = cur),
             ),
+            (BranchAction::DiffWorkingTree, t!("branches-diff-tree")),
         ],
         _ => Vec::new(),
     }
@@ -471,15 +519,18 @@ impl BranchList {
                 .filter_map(|n| local.iter().find(|b| &b.name == n))
                 .collect();
             if !recent.is_empty() {
+                // not-shown: a key of `heading`
                 list.push(BranchRow::Header("Recent"), 0);
                 for b in recent {
                     list.push(BranchRow::Branch(b.clone()), 0);
                 }
             }
+            // not-shown-from: keys of `heading`
             for (title, group, items) in [
                 ("Local", Group::Local, &local),
                 ("Remote", Group::Remote, &remote),
             ] {
+                // not-shown-to-here
                 if items.is_empty() {
                     continue;
                 }
@@ -521,6 +572,7 @@ impl BranchList {
             if !exists && valid_branch_name(filter) {
                 list.push(BranchRow::New(filter.to_owned()), 0);
             }
+            // not-shown: keys of `heading`
             for (title, group) in [("Local", local), ("Remote", remote)] {
                 if !group.is_empty() {
                     list.push(BranchRow::Header(title), 0);
@@ -536,6 +588,7 @@ impl BranchList {
                 .collect();
             tags.sort_by(|a, b| rank((a.0, &a.1.name), (b.0, &b.1.name)));
             if !tags.is_empty() {
+                // not-shown: a key of `heading`
                 list.push(BranchRow::Header("Tags"), 0);
                 for (_, t) in tags {
                     list.push(BranchRow::Tag(t.clone()), 0);
@@ -677,7 +730,7 @@ mod tests {
         let filtered =
             BranchList::build_with(&[b("main", false, true)], "ma", Some(Operation::Merge));
         assert!(!filtered.rows.iter().any(|r| matches!(r, BranchRow::Op(..))));
-        assert!(FOOTER.contains("⌘↩ Merge into current") && FOOTER.contains("→ More"));
+        assert!(footer().contains("⌘↩ Merge into current") && footer().contains("→ More"));
         let mut s = BranchState {
             branch: Some("main".into()),
             ..Default::default()

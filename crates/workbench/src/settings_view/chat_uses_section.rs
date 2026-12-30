@@ -10,6 +10,7 @@ use ferris_idea_ai::subscription::{Cli, Login};
 use ferris_idea_core::ClaudeBackend;
 use gpui::{AnyElement, Context, div, prelude::*, px};
 
+use super::ai_sessions_section::{NEEDS_ME_ROW, SILENCE_ROW};
 use super::completion_uses_section::{COMPLETION_USES_ITEMS, CompletionUses};
 use super::{
     AI_COMPLETION_ENDPOINT, AI_COMPLETION_MODEL, AI_COMPLETION_USES_ROW, AI_ENDPOINT, AI_KEY,
@@ -202,6 +203,7 @@ impl SettingsView {
         if self.completion_endpoint_shown() {
             order.push(field(AI_COMPLETION_ENDPOINT));
         }
+        order.extend(NEEDS_ME_ROW..=SILENCE_ROW);
         order.extend([4, 6, 5]);
         order.retain(|r| *r < n);
         order
@@ -334,7 +336,7 @@ impl SettingsView {
                     div()
                         .w(px(80.))
                         .text_color(c(p.ui_muted))
-                        .child("Chat uses"),
+                        .child(super::setting_label("ai.subscription", "", p)),
                 )
                 .child(
                     crate::metrics::button("settings-ai-chat-uses-value", now.label(), false)
@@ -511,7 +513,12 @@ impl SettingsView {
                         .action(AxAction::Click)
                         .effects(&[Effect::None]),
                 )
-                .child(div().w(px(80.)).text_color(c(p.ui_muted)).child("Service"))
+                .child(
+                    div()
+                        .w(px(80.))
+                        .text_color(c(p.ui_muted))
+                        .child(super::options::row_label("Service", "Service")),
+                )
                 .child(
                     crate::metrics::button("settings-ai-service-value", now, false)
                         .child(if open { " ▴" } else { " ▾" }),

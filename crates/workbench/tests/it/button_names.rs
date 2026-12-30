@@ -187,7 +187,8 @@ fn save_in_the_header_saves(cx: &mut TestAppContext) {
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "xone\n");
     typed(cx, "y");
     to_area(&bench, cx, Area::Header);
-    // The stops before it: the project, no branch here.
+    // The stops before it: the overview and the project, no branch here.
+    keys(cx, "tab");
     keys(cx, "tab");
     press(cx, "enter");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "xyone\n");

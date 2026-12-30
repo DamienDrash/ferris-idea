@@ -689,6 +689,48 @@ fn session_budgets_end_the_turn_refuse_prompts_and_are_kept() {
     }
 }
 
+/// SPEC-0393 AK-7: a turn in which the agent reports nothing ends at the cap of running time, without
+/// anybody asking about it, and its session takes no further prompt; a session without that cap
+/// goes on beside it.
+#[test]
+fn a_silent_turn_ends_at_the_cap_of_running_time() {
+    let agent = fake(AdapterSettings::default());
+    let silent = |limits: &str| {
+        let (root, settings) = folders();
+        assert_eq!(file(&settings, &root, limits), None);
+        let host = host(&root);
+        let id = start(&host, &root, &agent).unwrap();
+        host.prompt(&id, "hang").unwrap();
+        (host, id, [root, settings])
+    };
+    let (free, other, free_dirs) = silent("[budget]\nsession_calls = 100\n");
+    let (host, id, dirs) = silent("[budget]\nsession_seconds = 2\n");
+    let begun = std::time::Instant::now();
+    let s = host
+        .wait(&id, std::time::Duration::from_secs(30), |s| {
+            s.state != AgentState::Working
+        })
+        .unwrap();
+    assert_eq!(s.state, AgentState::Idle, "{s:?}");
+    assert!(s.detail.contains("seconds of running time"), "{s:?}");
+    println!("ended {:?} after the prompt", begun.elapsed());
+    let e = host.prompt(&id, "hello").unwrap_err();
+    assert!(e.contains("seconds of running time"), "{e}");
+    let logged = refusals(&dirs[0]);
+    assert!(
+        logged
+            .iter()
+            .any(|(a, what, _, why)| *a == id && what == "call" && why.contains("running time")),
+        "{logged:?}"
+    );
+    assert_eq!(free.snapshot(&other).unwrap().state, AgentState::Working);
+    host.stop(&id).unwrap();
+    free.stop(&other).unwrap();
+    for d in dirs.iter().chain(&free_dirs) {
+        let _ = std::fs::remove_dir_all(d);
+    }
+}
+
 /// SPEC-0367 v2 AK-6: each agent a conductor starts gets its share of the conductor's
 /// unallocated budget; a delegate past its share takes no prompt; a start finds no share while
 /// the running delegates hold the rest, and an ended delegate gives its share back.

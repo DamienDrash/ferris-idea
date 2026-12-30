@@ -250,28 +250,81 @@ pub struct ActionState {
     pub enabled: bool,
     /// Why not, when it cannot (IMP-0278: a disabled entry names its reason).
     pub reason: Option<String>,
+    /// The same as a kind, for the window.
+    #[serde(skip)]
+    pub why: Option<Why>,
+}
+
+/// Why an action of the commit menu cannot be chosen: the window words it in its own language,
+/// agents read [`Why::text`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Why {
+    /// The commit is not reachable from HEAD.
+    NotOnBranch,
+    /// Rewriting it would change published history.
+    Pushed,
+    /// Merge commits follow it.
+    MergesAfter,
+    /// It has more than one parent.
+    Merge,
+    /// It has no parent.
+    Root,
+    /// Nothing to cherry-pick.
+    AlreadyThere,
+    /// Reset on a detached HEAD.
+    NoBranchToReset,
+    /// Reset to where the branch is.
+    AlreadyHere,
+    /// Undo of an older commit.
+    OnlyLatest,
+    /// Undo of a pushed commit.
+    PushedRevert,
+    /// Push on a detached HEAD.
+    NoBranchToPush,
+    /// Nothing to push.
+    PushedAlready,
+    /// No child is listed.
+    NoChild,
+}
+
+impl Why {
+    /// The reason in English.
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::NotOnBranch => "the commit is not on the current branch",
+            Self::Pushed => {
+                "the commit is pushed already; rewriting it would change published history"
+            }
+            Self::MergesAfter => {
+                "merge commits follow it on the branch; interactive rebase keeps only linear history"
+            }
+            Self::Merge => "it is a merge commit",
+            Self::Root => "the first commit has no parent",
+            Self::AlreadyThere => "the commit is already on the current branch",
+            Self::NoBranchToReset => "HEAD is detached: there is no branch to reset",
+            Self::AlreadyHere => "the current branch already points at this commit",
+            Self::OnlyLatest => "only the latest commit of the current branch can be undone",
+            Self::PushedRevert => "the commit is pushed already; revert it instead",
+            Self::NoBranchToPush => "HEAD is detached: there is no branch to push",
+            Self::PushedAlready => "the commit is pushed already",
+            Self::NoChild => "no listed commit is a child of it",
+        }
+    }
 }
 
 /// Why `action` is not available for a commit with `facts`; `None` when it is.
-pub fn unavailable(action: CommitAction, f: &CommitFacts) -> Option<&'static str> {
-    const NOT_ON_BRANCH: &str = "the commit is not on the current branch";
-    const PUSHED: &str =
-        "the commit is pushed already; rewriting it would change published history";
-    const MERGES_AFTER: &str =
-        "merge commits follow it on the branch; interactive rebase keeps only linear history";
-    const MERGE: &str = "it is a merge commit";
-    const ROOT: &str = "the first commit has no parent";
+pub fn unavailable(action: CommitAction, f: &CommitFacts) -> Option<Why> {
     let rewrite = || {
         if !f.on_current_branch {
-            Some(NOT_ON_BRANCH)
+            Some(Why::NotOnBranch)
         } else if f.pushed {
-            Some(PUSHED)
+            Some(Why::Pushed)
         } else if f.merge {
-            Some(MERGE)
+            Some(Why::Merge)
         } else if f.merges_after {
-            Some(MERGES_AFTER)
+            Some(Why::MergesAfter)
         } else if f.root {
-            Some(ROOT)
+            Some(Why::Root)
         } else {
             None
         }
@@ -285,40 +338,32 @@ pub fn unavailable(action: CommitAction, f: &CommitFacts) -> Option<&'static str
         | CommitAction::CompareLocal
         | CommitAction::NewBranch
         | CommitAction::NewTag => None,
-        CommitAction::CherryPick if f.on_current_branch => {
-            Some("the commit is already on the current branch")
-        }
-        CommitAction::CherryPick if f.merge => Some(MERGE),
+        CommitAction::CherryPick if f.on_current_branch => Some(Why::AlreadyThere),
+        CommitAction::CherryPick if f.merge => Some(Why::Merge),
         CommitAction::CherryPick => None,
-        CommitAction::Reset if f.detached => Some("HEAD is detached: there is no branch to reset"),
-        CommitAction::Reset if f.is_head => {
-            Some("the current branch already points at this commit")
-        }
+        CommitAction::Reset if f.detached => Some(Why::NoBranchToReset),
+        CommitAction::Reset if f.is_head => Some(Why::AlreadyHere),
         CommitAction::Reset => None,
-        CommitAction::Revert if !f.on_current_branch => Some(NOT_ON_BRANCH),
-        CommitAction::Revert if f.merge => Some(MERGE),
+        CommitAction::Revert if !f.on_current_branch => Some(Why::NotOnBranch),
+        CommitAction::Revert if f.merge => Some(Why::Merge),
         CommitAction::Revert => None,
-        CommitAction::Undo if !f.is_head || f.detached => {
-            Some("only the latest commit of the current branch can be undone")
-        }
-        CommitAction::Undo if f.pushed => Some("the commit is pushed already; revert it instead"),
-        CommitAction::Undo if f.merge => Some(MERGE),
-        CommitAction::Undo if f.root => Some(ROOT),
+        CommitAction::Undo if !f.is_head || f.detached => Some(Why::OnlyLatest),
+        CommitAction::Undo if f.pushed => Some(Why::PushedRevert),
+        CommitAction::Undo if f.merge => Some(Why::Merge),
+        CommitAction::Undo if f.root => Some(Why::Root),
         CommitAction::Undo => None,
         CommitAction::EditMessage
         | CommitAction::Fixup
         | CommitAction::SquashInto
         | CommitAction::Drop
         | CommitAction::RebaseFromHere => rewrite(),
-        CommitAction::PushUpTo if f.detached => {
-            Some("HEAD is detached: there is no branch to push")
-        }
-        CommitAction::PushUpTo if !f.on_current_branch => Some(NOT_ON_BRANCH),
-        CommitAction::PushUpTo if f.pushed => Some("the commit is pushed already"),
+        CommitAction::PushUpTo if f.detached => Some(Why::NoBranchToPush),
+        CommitAction::PushUpTo if !f.on_current_branch => Some(Why::NotOnBranch),
+        CommitAction::PushUpTo if f.pushed => Some(Why::PushedAlready),
         CommitAction::PushUpTo => None,
-        CommitAction::GoToChild if !f.has_child => Some("no listed commit is a child of it"),
+        CommitAction::GoToChild if !f.has_child => Some(Why::NoChild),
         CommitAction::GoToChild => None,
-        CommitAction::GoToParent if f.root => Some(ROOT),
+        CommitAction::GoToParent if f.root => Some(Why::Root),
         CommitAction::GoToParent => None,
     }
 }
@@ -329,14 +374,15 @@ pub fn commit_actions(facts: &CommitFacts) -> Vec<ActionState> {
     CommitAction::ALL
         .into_iter()
         .map(|action| {
-            let reason = unavailable(action, facts);
+            let why = unavailable(action, facts);
             ActionState {
                 action,
                 id: action.id(),
                 label: action.label(),
                 shortcut: action.shortcut(),
-                enabled: reason.is_none(),
-                reason: reason.map(str::to_owned),
+                enabled: why.is_none(),
+                reason: why.map(|w| w.text().to_owned()),
+                why,
             }
         })
         .collect()
@@ -413,7 +459,11 @@ impl Repo {
     /// Refuses `action` on `rev` with the menu's reason when it is not available.
     pub fn check_commit_action(&self, rev: &str, action: CommitAction) -> Result<(), GitError> {
         match unavailable(action, &self.commit_facts(rev)?) {
-            Some(why) => Err(GitError::Rejected(format!("{}: {why}", action.label()))),
+            Some(why) => Err(GitError::Rejected(format!(
+                "{}: {}",
+                action.label(),
+                why.text()
+            ))),
             None => Ok(()),
         }
     }
@@ -615,7 +665,7 @@ mod tests {
     use super::*;
 
     fn state(f: &CommitFacts, a: CommitAction) -> Option<&'static str> {
-        unavailable(a, f)
+        unavailable(a, f).map(Why::text)
     }
 
     #[test]

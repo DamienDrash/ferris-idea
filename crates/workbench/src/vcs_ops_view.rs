@@ -2,11 +2,14 @@
 //! Update Project dialog (`SPEC-0144`).
 
 use ferris_idea_core::UpdateMethod;
+use ferris_idea_i18n::{Protected, protected, t};
 use ferris_idea_vcs::{Outgoing, PushOptions};
 use gpui::{Context, EventEmitter, FocusHandle, KeyDownEvent, Window, div, prelude::*, px};
 
 use crate::palette::Palette;
-use crate::vcs_ops_model::{OPERATIONS, operation_digit, operation_for_digit, push_creates_branch};
+use crate::vcs_ops_model::{
+    OPERATIONS, keys, operation_digit, operation_for_digit, operation_title, push_creates_branch,
+};
 use crate::workbench_view::c;
 
 /// What the popup asks the workbench to do.
@@ -44,9 +47,12 @@ impl VcsOpsView {
         OPERATIONS
             .iter()
             .enumerate()
-            .map(|(i, (title, _))| match operation_digit(i) {
-                Some(d) => format!("{d}. {title}"),
-                None => (*title).to_owned(),
+            .map(|(i, (english, action))| {
+                let title = operation_title(action, english);
+                match operation_digit(i) {
+                    Some(d) => format!("{d}. {title}"),
+                    None => title,
+                }
             })
             .collect()
     }
@@ -111,7 +117,7 @@ impl Render for VcsOpsView {
                     .pb_1()
                     .text_xs()
                     .text_color(c(p.ui_dim))
-                    .child("VCS Operations"),
+                    .child(t!("git-ops-title")),
             )
             .children(self.rows().into_iter().enumerate().map(|(i, row)| {
                 div()
@@ -120,17 +126,20 @@ impl Render for VcsOpsView {
                     .when(i == 10, |d| {
                         d.mt_1().border_t_1().border_color(c(p.separator))
                     })
-                    .h(px(26.))
+                    // A long title takes a second line; its shortcut stays whole beside it.
+                    .min_h(px(26.))
                     .mx_1()
                     .px_2()
                     .flex()
                     .items_center()
+                    .gap_2()
                     .rounded(px(4.))
                     .when(i == selected, |d| d.bg(c(p.tree_selection)))
                     .when(i != selected, |d| d.hover(|s| s.bg(c(p.tree_hover))))
-                    .child(div().flex_1().child(row))
+                    .child(div().flex_1().min_w_0().child(row))
                     .child(
                         div()
+                            .flex_none()
                             .text_color(c(p.ui_muted))
                             .child(shortcuts.get(i).cloned().unwrap_or_default()),
                     )
@@ -159,7 +168,7 @@ pub struct PushView {
     /// Force push and protected branches of Settings › Version Control (`SPEC-0150`).
     vcs: ferris_idea_core::VcsSettings,
     /// Why a force push was refused.
-    refusal: Option<String>,
+    refusal: Option<Protected>,
     /// The commit whose files are shown (v2 behaviour 7).
     selected: usize,
     focus: FocusHandle,
@@ -193,24 +202,44 @@ impl PushView {
     /// The dialog's title: branch, remote and the target branch as typed (hand test 70: the
     /// title kept the local name after the target was changed).
     pub fn title(&self, cx: &gpui::App) -> String {
-        match &self.outgoing {
-            Ok(o) => {
-                let target = self.target_branch(cx);
-                // Only a branch the remote lacks is new (OBS-0022 L24).
-                let new = if push_creates_branch(o, &target) {
-                    " (new)"
-                } else {
-                    ""
-                };
-                // Push All up to Here names the last commit pushed (SPEC-0086 v8).
-                let upto = o
-                    .up_to
-                    .as_deref()
-                    .map(|id| format!(" up to {}", &id[..id.len().min(7)]))
-                    .unwrap_or_default();
-                format!("Push {}{upto} → {}/{target}{new}", o.branch, o.remote)
-            }
-            Err(_) => "Push".into(),
+        self.heading(cx).into()
+    }
+
+    fn heading(&self, cx: &gpui::App) -> Protected {
+        let Ok(o) = &self.outgoing else {
+            return protected!("git-asks-push");
+        };
+        let (branch, remote, target) = (&o.branch, &o.remote, &self.target_branch(cx));
+        // Only a branch the remote lacks is new (OBS-0022 L24).
+        let new = push_creates_branch(o, target);
+        // Push All up to Here names the last commit pushed (SPEC-0086 v8).
+        match (o.up_to.as_deref().map(|id| &id[..id.len().min(7)]), new) {
+            (None, false) => protected!(
+                "git-asks-push-title",
+                branch = branch,
+                remote = remote,
+                target = target
+            ),
+            (None, true) => protected!(
+                "git-asks-push-title-new",
+                branch = branch,
+                remote = remote,
+                target = target
+            ),
+            (Some(commit), false) => protected!(
+                "git-asks-push-title-upto",
+                branch = branch,
+                commit = commit,
+                remote = remote,
+                target = target
+            ),
+            (Some(commit), true) => protected!(
+                "git-asks-push-title-upto-new",
+                branch = branch,
+                commit = commit,
+                remote = remote,
+                target = target
+            ),
         }
     }
 
@@ -224,13 +253,14 @@ impl PushView {
     }
 
     /// Why force pushing to the target is not allowed, if it is not (`SPEC-0150` behaviour 4).
-    fn force_refusal(&self, cx: &gpui::App) -> Option<String> {
+    fn force_refusal(&self, cx: &gpui::App) -> Option<Protected> {
         let branch = self.target_branch(cx);
         if !self.vcs.allow_force_push {
-            Some("Force push is switched off in Settings › Version Control".into())
+            Some(protected!("git-asks-push-force-off"))
         } else if !self.vcs.may_force_push(&branch) {
-            Some(format!(
-                "{branch} is a protected branch and is never force pushed (Settings › Version Control)"
+            Some(protected!(
+                "git-asks-push-force-protected",
+                branch = &branch
             ))
         } else {
             None
@@ -239,7 +269,7 @@ impl PushView {
 
     /// Why the last force push was refused.
     pub fn refusal(&self) -> Option<&str> {
-        self.refusal.as_deref()
+        self.refusal.as_ref().map(Protected::as_str)
     }
 
     /// Focus handle of the dialog.
@@ -399,12 +429,13 @@ impl PushView {
 }
 
 impl Render for PushView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::current();
-        let title = self.title(cx);
+        let macos = cfg!(target_os = "macos");
+        let title = self.heading(cx);
         let selected = self.selected;
         let files = self.selected_files();
-        let (rows, note): (Vec<String>, Option<String>) = match &self.outgoing {
+        let (rows, note): (Vec<String>, Option<Protected>) = match &self.outgoing {
             Ok(o) => (
                 o.commits
                     .iter()
@@ -412,9 +443,10 @@ impl Render for PushView {
                     .collect(),
                 o.commits
                     .is_empty()
-                    .then(|| "No commits to push (as of the last fetch)".to_owned()),
+                    .then(|| protected!("git-asks-push-none")),
             ),
-            Err(e) => (Vec::new(), Some(e.clone())),
+            // Git's own words.
+            Err(e) => (Vec::new(), Some(Protected::english(e.as_str()))),
         };
         div()
             .id("push-dialog")
@@ -423,7 +455,7 @@ impl Render for PushView {
             // Seen before the target field, so Enter pushes instead of breaking the line
             // (hand test 70, D19 pattern).
             .capture_key_down(cx.listener(Self::on_key))
-            .w(px(760.))
+            .w(fitting(760., window))
             .p_3()
             .flex()
             .flex_col()
@@ -433,7 +465,7 @@ impl Render for PushView {
             .border_color(c(p.separator))
             .rounded(px(8.))
             .shadow_lg()
-            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(title))
+            .child(words(title).font_weight(gpui::FontWeight::SEMIBOLD))
             .child(
                 // Commits left, the selected commit's files right (v2 behaviour 7).
                 div()
@@ -443,6 +475,7 @@ impl Render for PushView {
                         div()
                             .id("push-commits")
                             .flex_1()
+                            .min_w_0()
                             .max_h(px(300.))
                             .overflow_y_scroll()
                             .children(rows.into_iter().enumerate().map(|(i, r)| {
@@ -467,6 +500,7 @@ impl Render for PushView {
                                 div()
                                     .id("push-files")
                                     .w(px(300.))
+                                    .max_w(gpui::relative(0.4))
                                     .max_h(px(300.))
                                     .overflow_y_scroll()
                                     .border_l_1()
@@ -482,11 +516,9 @@ impl Render for PushView {
                         },
                     ),
             )
-            .when_some(note, |d, n| {
-                d.child(div().text_color(c(p.ui_muted)).child(n))
-            })
+            .when_some(note, |d, n| d.child(words(n).text_color(c(p.ui_muted))))
             .when_some(self.refusal.clone(), |d, n| {
-                d.child(div().text_color(c(p.ui_muted)).child(n))
+                d.child(words(n).text_color(c(p.ui_muted)))
             })
             .when(self.outgoing.is_ok(), |d| {
                 let check = |on: bool| if on { "☑" } else { "☐" };
@@ -495,7 +527,11 @@ impl Render for PushView {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(div().text_color(c(p.ui_muted)).child("Target branch"))
+                        .child(
+                            words(protected!("git-asks-push-target"))
+                                .flex_none()
+                                .text_color(c(p.ui_muted)),
+                        )
                         .child(
                             crate::metrics::field_frame()
                                 .flex_1()
@@ -503,13 +539,21 @@ impl Render for PushView {
                         ),
                 )
                 .child(
+                    // The two switches stand under each other where they do not fit in one line.
                     div()
                         .flex()
-                        .gap_4()
+                        .flex_wrap()
+                        .gap_x_4()
+                        .gap_y_1()
                         .child(
                             div()
                                 .id("push-tags")
-                                .child(format!("{} {}", check(self.tags), keys("Push tags (⌥T)")))
+                                .max_w_full()
+                                .child(format!(
+                                    "{} {}",
+                                    check(self.tags),
+                                    keys(&protected!("git-asks-push-tags"), macos)
+                                ))
                                 .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
                                     this.toggle_tags(cx)
                                 })),
@@ -517,10 +561,11 @@ impl Render for PushView {
                         .child(
                             div()
                                 .id("push-force")
+                                .max_w_full()
                                 .child(format!(
                                     "{} {}",
                                     check(self.force_with_lease),
-                                    keys("Force push, only if unchanged since fetch (⌥F)")
+                                    keys(&protected!("git-asks-push-force"), macos)
                                 ))
                                 .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
                                     this.toggle_force(cx)
@@ -534,32 +579,28 @@ impl Render for PushView {
                     .gap_2()
                     .child(div().flex_1())
                     .child(
-                        div()
-                            .id("push-cancel")
-                            .px_2()
-                            .rounded(px(4.))
-                            .border_1()
-                            .border_color(c(p.separator))
-                            .hover(|s| s.bg(c(p.tree_hover)))
-                            .child("Cancel")
-                            .on_click(cx.listener(|_, _: &gpui::ClickEvent, _, cx| {
-                                cx.emit(PushEvent::Close)
-                            })),
+                        crate::modal_layer::dialog_button(
+                            "push-cancel",
+                            String::from(protected!("git-asks-cancel")),
+                            false,
+                        )
+                        .debug_selector(|| "push-cancel".into())
+                        .on_click(
+                            cx.listener(|_, _: &gpui::ClickEvent, _, cx| cx.emit(PushEvent::Close)),
+                        ),
                     )
                     .child(
-                        div()
-                            .id("push-button")
-                            .px_2()
-                            .rounded(px(4.))
-                            .bg(c(p.tree_selection))
-                            .child(if self.force_with_lease {
-                                "Force Push"
+                        crate::modal_layer::dialog_button(
+                            "push-button",
+                            String::from(if self.force_with_lease {
+                                protected!("git-asks-push-forced")
                             } else {
-                                "Push"
-                            })
-                            .on_click(
-                                cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.push(cx)),
-                            ),
+                                protected!("git-asks-push")
+                            }),
+                            true,
+                        )
+                        .debug_selector(|| "push-button".into())
+                        .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.push(cx))),
                     ),
             )
     }
@@ -676,24 +717,19 @@ impl UpdateView {
 }
 
 impl Render for UpdateView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::current();
+        let macos = cfg!(target_os = "macos");
         let choices = [
-            (
-                UpdateMethod::Merge,
-                "Merge incoming changes into the current branch (⌥M)",
-            ),
-            (
-                UpdateMethod::Rebase,
-                "Rebase the current branch on top of incoming changes (⌥R)",
-            ),
+            (UpdateMethod::Merge, protected!("git-asks-update-merge")),
+            (UpdateMethod::Rebase, protected!("git-asks-update-rebase")),
         ];
         div()
             .id("update-dialog")
             .track_focus(&self.focus)
             .occlude()
             .on_key_down(cx.listener(Self::on_key))
-            .w(px(460.))
+            .w(fitting(460., window))
             .p_3()
             .flex()
             .flex_col()
@@ -704,26 +740,32 @@ impl Render for UpdateView {
             .rounded(px(8.))
             .shadow_lg()
             .child(
-                div()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("Update Project"),
+                words(protected!("git-asks-update-title")).font_weight(gpui::FontWeight::SEMIBOLD),
             )
             .children(choices.into_iter().enumerate().map(|(i, (m, label))| {
                 let on = m == self.method && !self.reset;
                 div()
                     .id(("update-method", i))
                     .px_2()
-                    .h(px(24.))
+                    .py_1()
+                    .min_h(px(24.))
                     .flex()
-                    .items_center()
+                    .items_start()
                     .gap_2()
                     .rounded(px(4.))
                     .when(on, |d| d.bg(c(p.tree_selection)))
                     .child(if on { "◉" } else { "○" })
-                    .child(keys(label))
-                    .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                        this.select(m, cx)
-                    }))
+                    // As the reset below, a long label wraps inside the popup.
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .whitespace_normal()
+                            .child(keys(&label, macos)),
+                    )
+                    .on_click(
+                        cx.listener(move |this, _: &gpui::ClickEvent, _, cx| this.select(m, cx)),
+                    )
             }))
             .child(
                 div()
@@ -744,45 +786,92 @@ impl Render for UpdateView {
                             .flex_1()
                             .min_w_0()
                             .whitespace_normal()
-                            .child(crate::vcs_ops_model::reset_choice_label(
-                                self.ahead,
-                                cfg!(target_os = "macos"),
-                            )),
+                            .child(crate::vcs_ops_model::reset_choice_label(self.ahead, macos)),
                     )
-                    .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                        this.select_reset(cx)
-                    })),
+                    .on_click(
+                        cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.select_reset(cx)),
+                    ),
             )
             .child(
-                div()
+                words(protected!("git-asks-update-note"))
                     .text_xs()
-                    .text_color(c(p.ui_dim))
-                    .child("Local changes are stashed and restored around a rebase or reset. Enter updates, Escape cancels."),
+                    .text_color(c(p.ui_dim)),
             )
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .justify_end()
                     .gap_2()
                     .pt_1()
                     .child(
-                        crate::metrics::button("update-cancel", "Cancel", false).debug_selector(|| "update-cancel".into()).on_click(
+                        crate::modal_layer::dialog_button(
+                            "update-cancel",
+                            String::from(protected!("git-asks-cancel")),
+                            false,
+                        )
+                        .debug_selector(|| "update-cancel".into())
+                        .on_click(
                             cx.listener(|_, _: &gpui::ClickEvent, _, cx| {
                                 cx.emit(UpdateEvent::Close)
                             }),
                         ),
                     )
                     .child(
-                        crate::metrics::button("update-run", "Update", true).debug_selector(|| "update-run".into()).on_click(
-                            cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.run(cx)),
-                        ),
+                        crate::modal_layer::dialog_button(
+                            "update-run",
+                            String::from(protected!("git-asks-update")),
+                            true,
+                        )
+                        .debug_selector(|| "update-run".into())
+                        .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.run(cx))),
                     ),
             )
     }
 }
 
-/// A shortcut of this dialog written for the platform: ⌘ is Ctrl and ⌥ is Alt outside macOS
-/// (`SPEC-0028` v8 behaviour 13).
-fn keys(text: &str) -> String {
-    ferris_idea_ui::keymap::local_keys(text, cfg!(target_os = "macos"))
+/// A text of these dialogs as it is drawn. They can lose work, so only bundled texts come here
+/// (`SPEC-0369` behaviours 33 and 34).
+fn words(text: Protected) -> gpui::Div {
+    div().min_w_0().child(String::from(text))
+}
+
+/// The width of a dialog that wants `width`: less where the window is narrower or its zoom high, so
+/// both edges and the buttons stay in view.
+pub(crate) fn fitting(width: f32, window: &Window) -> gpui::Pixels {
+    px(width).min(window.viewport_size().width - px(24.))
+}
+
+#[cfg(test)]
+mod tests {
+    #[cfg(target_os = "macos")]
+    use super::*;
+
+    /// SPEC-0369 behaviour 14: the buttons of the Push dialog stay inside a window narrower than
+    /// the dialog wants to be.
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn the_push_dialog_fits_a_narrow_window(cx: &mut gpui::TestAppContext) {
+        let outgoing = Outgoing {
+            branch: "main".into(),
+            remote: "origin".into(),
+            has_upstream: true,
+            commits: Vec::new(),
+            files: Default::default(),
+            remote_branches: vec!["main".into()],
+            up_to: None,
+        };
+        let (_, cx) = cx.add_window_view(|_, cx| PushView::new(Ok(outgoing), cx));
+        for width in [500., 1200.] {
+            cx.simulate_resize(gpui::size(px(width), px(600.)));
+            cx.run_until_parked();
+            for button in ["push-cancel", "push-button"] {
+                let at = cx.debug_bounds(button).expect(button);
+                assert!(
+                    at.left() >= px(0.) && at.right() <= px(width),
+                    "{button} at {at:?} in {width}"
+                );
+            }
+        }
+    }
 }

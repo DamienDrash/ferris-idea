@@ -5,6 +5,7 @@
 //! (`db_compare_model::plan_rows`).
 
 use ferris_idea_database::{Plan, PlanNode};
+use ferris_idea_i18n::t;
 
 /// The views of the Plan tab, in the order ⌥R goes through them (v13 behaviour 19).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -36,6 +37,16 @@ impl PlanMode {
             PlanMode::Diagram => "Diagram",
             PlanMode::Flame => "Flame",
             PlanMode::Raw => "Raw",
+        }
+    }
+
+    /// The name in the window's language; [`Self::label`] is the one for programs and ids.
+    pub fn words(self) -> String {
+        match self {
+            PlanMode::Tree => t!("services-plan-tree"),
+            PlanMode::Diagram => t!("services-plan-diagram"),
+            PlanMode::Flame => t!("services-plan-flame"),
+            PlanMode::Raw => t!("services-plan-raw"),
         }
     }
 
@@ -73,6 +84,15 @@ impl FlameMetric {
             FlameMetric::Total => "Total cost",
             FlameMetric::Startup => "Startup cost",
             FlameMetric::Time => "Time",
+        }
+    }
+
+    /// The name in the window's language; [`Self::label`] is the one for programs and ids.
+    pub fn words(self) -> String {
+        match self {
+            FlameMetric::Total => t!("services-plan-total"),
+            FlameMetric::Startup => t!("services-plan-startup"),
+            FlameMetric::Time => t!("services-plan-time"),
         }
     }
 
@@ -297,9 +317,8 @@ pub fn shown_hints(hints: &[String], open: bool) -> &[String] {
 pub fn hint_toggle(hints: usize, open: bool) -> Option<String> {
     match (hints, open) {
         (0 | 1, _) => None,
-        (2, false) => Some("1 more hint ▾".into()),
-        (n, false) => Some(format!("{} more hints ▾", n - 1)),
-        (_, true) => Some("fewer hints ▴".into()),
+        (n, false) => Some(t!("services-plan-more-hints", n = n - 1)),
+        (_, true) => Some(t!("services-plan-fewer-hints")),
     }
 }
 
@@ -421,9 +440,13 @@ pub fn properties(plan: &Plan, step: usize) -> Vec<(String, String)> {
         .map(|p| (p.name.clone(), p.value.clone()))
         .collect();
     if let Some(share) = n.cost_share {
-        out.push(("Share of the plan's cost".into(), share_text(share)));
+        out.push((t!("services-plan-share"), share_text(share)));
     }
-    out.extend(n.hints.iter().map(|h| ("⚠ Hint".to_owned(), h.clone())));
+    out.extend(
+        n.hints
+            .iter()
+            .map(|h| (t!("services-plan-hint"), h.clone())),
+    );
     out
 }
 

@@ -94,10 +94,22 @@ impl WorkbenchView {
                 }
             },
         };
-        let Some((kind, interpreter, program, args)) = planned else {
+        let Some((kind, mut interpreter, program, args)) = planned else {
             return;
         };
-        let adapter = match debug_adapter(kind) {
+        // A script without an interpreter in its command runs with the project's.
+        if kind == crate::debug_model::Kind::Python && interpreter.is_none() {
+            interpreter =
+                ferris_idea_languages::python_server::interpreter(&self.root).map(|(p, _)| p);
+        }
+        // The project's trust was asked for above, so its own interpreter may be asked for debugpy.
+        let adapter = match &interpreter {
+            Some(python) => {
+                ferris_idea_debugger::debugpy_for(python).map_err(|why| cannot_debug_python(&why))
+            }
+            None => debug_adapter(kind, &self.root),
+        };
+        let adapter = match adapter {
             Ok(a) => a,
             Err(e) => {
                 self.status = Some(e);
@@ -307,7 +319,7 @@ impl WorkbenchView {
         let adapter = if listening {
             Ok(Vec::new())
         } else {
-            debug_adapter(kind)
+            debug_adapter(kind, &self.root)
         };
         let adapter = match adapter {
             Ok(a) => a,
@@ -888,5 +900,45 @@ impl WorkbenchView {
             .ok()?;
         let below = e.point_below(offset)?;
         Some(gpui::point(e.painted_bounds().origin.x, below.y))
+    }
+}
+
+#[cfg(all(test, unix))]
+#[path = "../../debugger/tests/planted/mod.rs"]
+mod planted;
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::{debug_adapter, planted};
+
+    /// SPEC-0039 v11 AK-19: Attach to Process, which asks for no trust, looks for its adapter
+    /// without running anything of the project.
+    #[test]
+    fn looking_for_the_adapter_runs_nothing_of_the_project() {
+        if let Some(project) = planted::project() {
+            ferris_idea_core::trust::enforce();
+            let _ = debug_adapter(crate::debug_model::Kind::Python, &project);
+            assert_eq!(planted::ran(&project), Vec::<String>::new());
+            return;
+        }
+        if !planted::has_python() {
+            assert!(
+                ferris_idea_core::product_var_os("FERRIS_IDEA_REQUIRE_TOOLS").is_none(),
+                "required tool missing: python3"
+            );
+            eprintln!("skipped: python3 is missing");
+            return;
+        }
+        let name = concat!(
+            module_path!(),
+            "::looking_for_the_adapter_runs_nothing_of_the_project"
+        );
+        let name = name.split_once("::").unwrap().1;
+        for own in [false, true] {
+            let project = planted::folder("window-adapters");
+            planted::plant(&project);
+            planted::run_in(&project, name, own);
+            std::fs::remove_dir_all(project).unwrap();
+        }
     }
 }

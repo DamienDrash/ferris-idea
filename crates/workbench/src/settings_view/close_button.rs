@@ -28,7 +28,7 @@ impl SettingsView {
             .hover(|s| s.bg(c(p.tree_hover)))
             .child(crate::icon_images::icon("general/closeSmall"))
             .when(has_keys, |d| d.child(focus_outline()))
-            .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.close(cx)))
+            .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| this.close(window, cx)))
             .semantics(
                 Semantics::new(Role::Button)
                     .name(t!("settings-close"))

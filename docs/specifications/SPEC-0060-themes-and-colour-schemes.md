@@ -1,6 +1,7 @@
 # SPEC-0060: Themes and editor colour schemes
 
-- **Version:** 17 · **Date:** 2026-12-29 (v17: borders of fields, tick boxes and radio buttons in
+- **Version:** 18 · **Date:** 2026-12-30 (v18: the line the debugger paused at reads in Ferris IDEA's own
+  themes, behaviour 16, AK-26); 2026-12-29 (v17: borders of fields, tick boxes and radio buttons in
   Ferris IDEA's own two themes, behaviour 22, AK-25, roadmap M25.5); 2026-12-22 (v16.1: an own palette theme takes a value of its own
   where its palette has none or one below the limit, behaviour 21); 2026-12-21 (v16: a catalogue of clearly different themes — the classics
   `Darcula` and `High Contrast` from the open sources, eleven own themes from public MIT palettes —
@@ -212,6 +213,13 @@ from the reference's own open theme files instead of hand-picked values.
       background, the 256-colour cube and direct colours are drawn as the program sent them. Views
       that write in a terminal colour (failed rows, added and removed lines) use the readable one.
       [GEN, IMP-0402]
+    - **The line the debugger paused at (v18):** in Ferris IDEA's own themes (the two brand themes and
+      the eleven from public palettes) the code on that line, the debugger's values and the other
+      notes after it reach 4.5 : 1 on its background; where the plain text colour does not reach it
+      either, the colour moves on towards black or white. A light own scheme draws the background as
+      a tint, a quarter of the scheme's `EXECUTIONPOINT_ATTRIBUTES` colour over the editor's. Until v17
+      dark text stood on dark blue in `Ferris IDEA Light`. The open themes taken over unchanged are
+      drawn as their files say. [GEN, STD]
     - **Diff rows** of the diff, merge, rebase, schema comparison and local changes views take the
       scheme's `DIFF_INSERTED`, `DIFF_DELETED`, `DIFF_MODIFIED` and `DIFF_CONFLICT` from one place.
     [GEN]
@@ -570,6 +578,9 @@ error text on the dark window background (3.97, used on islands only).
 - **AK-25 (v17, behaviour 22)** `palette::tests::contrast_table` measures the borders of fields and
   boxes in the two own themes on the five grounds at 3 : 1 or more;
   `palette::tests::only_the_own_themes_have_control_borders`: no other bundled theme changes.
+- **AK-26 (v18, behaviour 16)** `palette::tests::the_paused_line_reads_in_the_own_themes`: in the 13 own
+  themes every syntax colour and the debugger's values reach 4.5 : 1 on the line the debugger paused
+  at, and the line differs from the editor and the caret's row; the other themes are unchanged.
 
 ## Out of scope
 Brand typography (Inter) in the application, a brand splash or about screen, a window icon on

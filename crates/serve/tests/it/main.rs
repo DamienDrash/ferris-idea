@@ -4,6 +4,8 @@
 mod capabilities_stdio;
 mod every_host;
 mod help_cli;
+#[cfg(unix)]
+mod leaving;
 mod oidc_process;
 mod operations_cli;
 mod people_cli;

@@ -1,4 +1,4 @@
-<!-- translation-of: README.md blob: 2dd16a1803b0a5f2388d1f64acaab18d00826c1e review: needed -->
+<!-- translation-of: README.md blob: edcbeb48c95d8aeec79b135ffc3de690bc31ad5d review: needed -->
 <!-- Ce fichier est une traduction française de README.md. En cas de divergence, la version anglaise fait foi. -->
 <p align="center">
   <picture>
@@ -116,18 +116,18 @@ commande d'installation de celui qui manque.
 
 <a id="whats-new"></a><a id="whats-new-in-15"></a>
 
-## Nouveautés de la 1.19
+## Nouveautés de la 1.20
 
-Publiée le 2026-12-29.
+Publiée le 2026-12-30.
 
-- Un téléchargement existe pour les Mac Intel. Il est au stade Expérimental : un contributeur en a testé une version
-  d'essai sur un MacBook Pro (15,1) sous macOS 15.8.5 ; il n'est pas testé sur notre propre matériel.
-- Arrêter un agent termine aussi les programmes qu'il a lancés, et quitter met fin à tous les agents hébergés par
-  Ferris IDEA.
-- En mode sans échec, Run, Debug et Commit indiquent avant l'appui qu'ils sont retenus.
-- Une fenêtre Run vide et une recherche sans résultat proposent un bouton pour la suite.
-- Le serveur MCP propose six courts guides pour les tâches en plusieurs étapes ; un guide ne donne aucun droit.
-- Le curseur d'un champ vide se place avant le texte d'indication.
+- Un nouvel onglet, Overview, présente vos projets avec les tâches de leurs agents : état, dernier message,
+  modifications, vérifications et coût.
+- La vue d'ensemble commence par chaque demande qui vous attend ; une commande peut y être autorisée une fois.
+- Rollback, dans la fenêtre Commit, nomme les fichiers et conserve d'abord leur texte dans Local History.
+- Un fichier supprimé garde sa ligne dans l'arborescence du projet, barrée, avec un bouton qui le rétablit.
+- La fenêtre Commit, le journal Git, les branches et les conteneurs parlent allemand, chinois simplifié et bulgare.
+- Les raccourcis, les plugins et les emplacements approuvés ont des boutons sur leurs lignes, à la souris et au clavier.
+- Un clic ouvre un résultat de Search Everywhere.
 
 En clair : [What's new](https://damiendrash.github.io/ferris-idea/whats-new/) (en anglais). Toutes les
 modifications : [CHANGELOG.md](CHANGELOG.md) (en anglais).
@@ -230,7 +230,7 @@ modifie quelque chose laisse une ligne dans un journal local.
 > son modèle.
 > [Toutes les limites connues](https://damiendrash.github.io/ferris-idea/explanation/security-and-privacy/#known-limits) (en anglais)
 
-Ferris IDEA offre 508 outils MCP. Comptés avec la v1.19.1 le 2026-12-29. Un nombre ne dit rien de la
+Ferris IDEA offre 508 outils MCP. Comptés avec la v1.20.0 le 2026-12-30. Un nombre ne dit rien de la
 profondeur : [tous les outils avec leurs droits](https://damiendrash.github.io/ferris-idea/reference/mcp-tools/) (en anglais).
 
 ## L'utiliser, ou pas encore

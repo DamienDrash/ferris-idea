@@ -5,6 +5,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use ferris_idea_i18n::t;
+
 /// What a row of the tree stands for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TreeItem {
@@ -32,7 +34,9 @@ pub struct TreeRow {
 }
 
 /// Text of the first row while a branch is checked out (`SPEC-0086` v7 behaviour 16).
-pub const CURRENT_ROW: &str = "HEAD (Current Branch)";
+pub fn current_row() -> String {
+    t!("git-log-current")
+}
 
 /// A branch of the repository as the pane needs it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -154,7 +158,7 @@ pub fn tree_rows_with(
         // The reference names the row "HEAD (Current Branch)" (`SPEC-0086` v7 behaviour 16).
         Some(name) if keep(name) => out.push(TreeRow {
             depth: 0,
-            text: CURRENT_ROW.into(),
+            text: current_row(),
             item: TreeItem::Branch(name.to_owned()),
             current: true,
             open: false,
@@ -170,7 +174,10 @@ pub fn tree_rows_with(
         }),
         _ => {}
     }
-    for (remote, key, title) in [(false, "local", "Local"), (true, "remote", "Remote")] {
+    for (remote, key, title) in [
+        (false, "local", t!("branches-local")),
+        (true, "remote", t!("branches-remote")),
+    ] {
         let mut root = Node::default();
         for b in branches
             .iter()
@@ -185,7 +192,7 @@ pub fn tree_rows_with(
         let open = filtering || !closed.contains(key);
         out.push(TreeRow {
             depth: 0,
-            text: title.into(),
+            text: title,
             item: TreeItem::Folder(key.into()),
             current: false,
             open,
@@ -236,7 +243,7 @@ mod tests {
         assert_eq!(
             texts(&rows),
             [
-                CURRENT_ROW,
+                current_row().as_str(),
                 "Local",
                 "  feature",
                 "    api",
@@ -268,7 +275,7 @@ mod tests {
         assert_eq!(
             texts(&rows),
             [
-                CURRENT_ROW,
+                current_row().as_str(),
                 "Local",
                 "  feature",
                 "  bugfix",
@@ -328,7 +335,7 @@ mod tests {
         assert_eq!(
             texts(&rows),
             [
-                CURRENT_ROW,
+                current_row().as_str(),
                 "Local",
                 "  main",
                 "  feature",
@@ -363,7 +370,7 @@ mod tests {
         assert_eq!(
             texts(&rows),
             [
-                CURRENT_ROW,
+                current_row().as_str(),
                 "Local",
                 "  feature",
                 "    discount",

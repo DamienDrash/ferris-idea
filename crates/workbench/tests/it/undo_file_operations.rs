@@ -643,3 +643,125 @@ fn the_keys_undo_and_redo_in_the_tree_without_a_menu_bar(cx: &mut TestAppContext
         done(&root);
     }
 }
+
+/// `SPEC-0275` AK-56 (v32, behaviour 52): what was deleted keeps its row in the tree, struck and
+/// named as deleted; its button, or Enter on the row, puts this one item back, whatever was
+/// deleted with it or done since, and never over another file. Once by mouse, once by keys.
+#[gpui::test]
+fn a_deleted_file_keeps_its_row_with_the_way_back(cx: &mut TestAppContext) {
+    use ferris_idea_workbench::semantics::{self, Consumer, Effect};
+    let files = [
+        ("a.txt", "alpha\n"),
+        ("b.txt", "beta\n"),
+        ("dir/c.txt", "gamma\n"),
+    ];
+    semantics::set_consumer(Consumer::SelfTest, true);
+    let find = |cx: &mut VisualTestContext, id: &str| -> Option<_> {
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let tree = semantics::tree(semantics::window_id(window)).unwrap();
+            tree.iter().find(|n| n.test_id() == Some(id)).cloned()
+        })
+    };
+    let rows = |bench: &Bench, cx: &mut VisualTestContext| -> Vec<(String, String, bool)> {
+        let tree = bench.update(cx, |b, cx| {
+            b.project_tree_call(&serde_json::json!({"action": "list"}), cx)
+                .unwrap()
+        });
+        let text = |v: &serde_json::Value| v.as_str().unwrap_or_default().to_owned();
+        tree["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| ![".", ".ferris-idea"].contains(&r["path"].as_str().unwrap_or(".")))
+            .map(|r| {
+                let at = r["selected"].as_bool().unwrap();
+                (text(&r["path"]), text(&r["kind"]), at)
+            })
+            .collect()
+    };
+    let row = |path: &str, kind: &str, selected| (path.to_owned(), kind.to_owned(), selected);
+    let said = |bench: &Bench, cx: &mut VisualTestContext| {
+        bench
+            .read_with(cx, |b, _| b.status_answer())
+            .map(|a| a.text)
+            .unwrap_or_default()
+    };
+    for mouse in [true, false] {
+        let root = workspace(&format!("struck-{mouse}"), &files, &[]);
+        cx.update(|cx| cx.set_global(ferris_idea_workbench::dialogs::DrawnConfirmations));
+        let (bench, cx) = window(&root, cx);
+        // The mouse goes to the button of the row, the keys go to the row from the top.
+        let press = |bench: &Bench, cx: &mut VisualTestContext, path: &str| {
+            if mouse {
+                let button = find(cx, &format!("project-bring-back-{path}")).unwrap();
+                let line = find(cx, &format!("project-row-{path}")).unwrap();
+                let (x, _) = button.visible_bounds.unwrap().centre();
+                // The button takes the whole height of its row: also its first pixel is a hit.
+                let y = line.visible_bounds.unwrap().y + 0.5;
+                cx.simulate_click(gpui::point(px(x), px(y)), gpui::Modifiers::none());
+                cx.run_until_parked();
+            } else {
+                focus_tree(bench, cx);
+                key(cx, "home");
+                let mut steps = 0;
+                while !rows(bench, cx).iter().any(|r| r.0 == path && r.2) {
+                    key(cx, "down");
+                    steps += 1;
+                    assert!(steps < 12, "the arrows reach {path}");
+                }
+                key(cx, "enter");
+            }
+        };
+
+        // Two at once: both rows stay where they were, and the first is selected.
+        delete(&bench, cx, &[root.join("b.txt"), root.join("dir")]);
+        assert!(!root.join("b.txt").exists() && !root.join("dir").exists());
+        let shown = rows(&bench, cx);
+        assert_eq!(shown[0].0, "dir");
+        assert_eq!(shown[0].1, "deleted");
+        assert_eq!(shown[1], row("a.txt", "file", false));
+        assert_eq!((&*shown[2].0, &*shown[2].1), ("b.txt", "deleted"));
+        let line = find(cx, "project-row-b.txt").unwrap();
+        assert_eq!(line.name(), Some("b.txt, deleted"));
+        let button = find(cx, "project-bring-back-b.txt").unwrap();
+        assert_eq!(button.name(), Some("Bring Back b.txt"));
+        assert_eq!(button.effects, Some(vec![Effect::Write]));
+
+        // Something else happened since: only the item of the row comes back.
+        new_item(&bench, cx, NewKind::File, "m.txt");
+        press(&bench, cx, "b.txt");
+        assert_eq!(read(&root, "b.txt"), "beta\n", "mouse: {mouse}");
+        assert_eq!(question(&bench, cx), None);
+        assert_eq!(said(&bench, cx), "b.txt is back.");
+        assert!(root.join("m.txt").is_file() && !root.join("dir").exists());
+        assert!(rows(&bench, cx).contains(&row("b.txt", "file", true)));
+        assert!(find(cx, "project-bring-back-b.txt").is_none());
+
+        // Another file takes the place: it keeps its bytes.
+        std::fs::write(root.join("dir"), "someone else's").unwrap();
+        press(&bench, cx, "dir");
+        assert_eq!(read(&root, "dir"), "someone else's");
+        assert!(said(&bench, cx).contains("something else is at dir now"));
+        assert!(rows(&bench, cx).contains(&row("dir", "file", true)));
+        std::fs::remove_file(root.join("dir")).unwrap();
+        bench.update_in(cx, |b, window, cx| b.menu_action("Synchronize", window, cx));
+        press(&bench, cx, "dir");
+        assert_eq!(read(&root, "dir/c.txt"), "gamma\n", "{}", said(&bench, cx));
+
+        // Nothing but the way back works on the row, which is selected as the file was.
+        select(&bench, cx, "a.txt");
+        let open_before = tabs(&bench, cx);
+        delete(&bench, cx, &[root.join("a.txt")]);
+        assert!(rows(&bench, cx).contains(&row("a.txt", "deleted", true)));
+        for stroke in ["delete", "shift-f6", "f4"] {
+            key(cx, stroke);
+            assert_eq!(question(&bench, cx), None, "{stroke}");
+            assert_eq!(tabs(&bench, cx), open_before, "{stroke}");
+        }
+        press(&bench, cx, "a.txt");
+        assert_eq!(read(&root, "a.txt"), "alpha\n");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

@@ -5,12 +5,14 @@
 use std::path::Path;
 
 use ferris_idea_core::changelists::{CHANGELISTS_FILE, Changelists, ListError};
+use ferris_idea_i18n::t;
 use gpui::{Context, Window, div, prelude::*, px};
 
-use super::{CommitEvent, CommitView, button, c, checkbox};
+use super::{CommitEvent, CommitView, button, c, checkbox, pressed};
 use crate::changelist_model::{self as model, ListOp, ListStrip};
 use crate::commit_model::Row;
 use crate::palette::Palette;
+use crate::semantics::{Annotated, Effect, Role, Semantics};
 
 /// Modification time and size of the state file, to see that another program changed it.
 fn stamp(root: &Path) -> Option<(std::time::SystemTime, u64)> {
@@ -184,6 +186,10 @@ impl CommitView {
     /// asked, else by opening its strip. Without something to act on the status bar says so.
     pub fn changelist_action(&mut self, op: ListOp, window: &mut Window, cx: &mut Context<Self>) {
         self.lists_menu = false;
+        // The entry pressed goes with the menu: the list has the keyboard, or the strip takes it.
+        if self.stops.menu.iter().any(|f| f.is_focused(window)) {
+            window.focus(&self.focus, cx);
+        }
         if self.files_elsewhere() {
             return self.say(model::NO_REMOTE_CHANGELISTS, cx);
         }
@@ -327,7 +333,7 @@ impl CommitView {
         let said = match Self::apply_strip(&strip, &name, &mut next) {
             Ok(said) => said,
             Err(e) => {
-                self.list_error = Some(e.to_string());
+                self.list_error = Some(model::refused(&e));
                 cx.notify();
                 return;
             }
@@ -426,12 +432,18 @@ impl CommitView {
     ) -> gpui::AnyElement {
         let p = Palette::current();
         let count = row.paths.len();
-        let count_text = format!("{count} file{}", if count == 1 { "" } else { "s" });
+        let count_text = t!("changelists-files", n = count);
         let name = row.label.clone();
         let selected = self.current_list.as_deref() == Some(name.as_str());
         let paths = row.paths.clone();
         div()
             .id(gpui::SharedString::from(format!("changelist-{name}")))
+            .relative()
+            .semantics(
+                self.node(row)
+                    .test_id(format!("changelist-{name}"))
+                    .selected(selected),
+            )
             .flex()
             .items_center()
             .gap_1()
@@ -441,10 +453,12 @@ impl CommitView {
             .rounded(px(4.))
             .when(selected, |d| d.bg(c(p.tree_selection)))
             .when(!selected, |d| d.hover(|s| s.bg(c(p.tree_hover))))
-            .child(self.chevron(&row.key, cx))
+            .child(self.chevron(&row.key, &row.label, cx))
             .child(
                 div()
                     .id(gpui::SharedString::from(format!("changelist-check-{name}")))
+                    .relative()
+                    .semantics(self.ticked(row).test_id(format!("changelist-check-{name}")))
                     .child(checkbox(self.list.paths_checked(&row.paths)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
@@ -453,11 +467,14 @@ impl CommitView {
                     })),
             )
             .child(
+                // A long name gives way, so the count beside it stays in view.
                 div()
+                    .min_w_0()
+                    .truncate()
                     .when(active, |d| d.font_weight(gpui::FontWeight::BOLD))
                     .child(row.label.clone()),
             )
-            .child(div().text_color(c(p.ui_dim)).child(count_text))
+            .child(div().flex_none().text_color(c(p.ui_dim)).child(count_text))
             .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
                 window.focus(&this.focus, cx);
                 this.select_list(&name, cx);
@@ -478,16 +495,24 @@ impl CommitView {
             .border_1()
             .border_color(c(p.popup_border))
             .bg(c(p.popup))
-            .children(ListOp::ALL.into_iter().enumerate().map(|(i, (op, title))| {
+            .children(ListOp::ALL.into_iter().enumerate().map(|(i, op)| {
                 div()
                     .id(("commit-changelists-menu-item", i))
+                    .relative()
+                    .semantics(
+                        pressed(Role::Button, op.title())
+                            .test_id(format!("commit-changelists-menu-item-{i}")),
+                    )
+                    .track_focus(&self.stops.menu[i])
+                    .focus(|s| s.bg(c(p.tree_selection)))
                     .flex()
                     .items_center()
                     .px_2()
-                    .h(px(24.))
+                    // A long title takes a second line instead of losing its end.
+                    .min_h(px(24.))
                     .rounded(px(4.))
                     .hover(|s| s.bg(c(p.tree_hover)))
-                    .child(title)
+                    .child(div().flex_1().min_w_0().child(op.title()))
                     .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
                         this.changelist_action(op, window, cx);
                     }))
@@ -517,6 +542,12 @@ impl CommitView {
             .map(|(i, list)| {
                 div()
                     .id(("changelist-choice", i))
+                    .relative()
+                    .semantics(
+                        pressed(Role::ListItem, list.clone())
+                            .test_id(format!("changelist-choice-{i}"))
+                            .selected(chosen == Some(i)),
+                    )
                     .flex_none()
                     .px_2()
                     .h(px(24.))
@@ -535,6 +566,12 @@ impl CommitView {
         Some(
             div()
                 .id("commit-changelist-strip")
+                .relative()
+                .semantics(
+                    Semantics::new(Role::Group)
+                        .name(strip.title())
+                        .test_id("commit-changelist-strip"),
+                )
                 .flex_none()
                 .mx_2()
                 .mb_2()
@@ -555,6 +592,13 @@ impl CommitView {
                             .gap_2()
                             .child(
                                 div()
+                                    .relative()
+                                    .semantics(
+                                        Semantics::new(Role::TextInput)
+                                            .name(strip.title())
+                                            .value(name.clone())
+                                            .test_id("changelist-name"),
+                                    )
                                     .flex_1()
                                     .h(px(24.))
                                     .rounded(px(4.))
@@ -564,7 +608,12 @@ impl CommitView {
                                     .child(self.list_name.clone()),
                             )
                             .when(is_new, |d| {
-                                d.child(div().flex_none().text_color(c(p.ui_muted)).child("New"))
+                                d.child(
+                                    div()
+                                        .flex_none()
+                                        .text_color(c(p.ui_muted))
+                                        .child(t!("changelists-is-new")),
+                                )
                             }),
                     )
                 })
@@ -583,37 +632,69 @@ impl CommitView {
                     d.child(
                         div()
                             .id("changelist-set-active")
+                            .relative()
+                            .semantics(
+                                pressed(Role::CheckBox, t!("changelists-make-active"))
+                                    .test_id("changelist-set-active")
+                                    .enabled(free)
+                                    .checked(on),
+                            )
                             .flex()
                             .items_center()
                             .gap_1()
                             .when(!free, |d| d.opacity(0.5))
                             .child(checkbox(Some(on)))
-                            .child("Set active")
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(t!("changelists-make-active")),
+                            )
                             .on_click(
                                 cx.listener(|this, _, _, cx| this.toggle_list_strip_active(cx)),
                             ),
                     )
                 })
                 .when_some(self.list_error.clone(), |d, error| {
-                    d.child(div().text_color(c(p.error_text)).child(error))
+                    d.child(
+                        div()
+                            .relative()
+                            .semantics(
+                                Semantics::new(Role::Label)
+                                    .value(error.clone())
+                                    .test_id("changelist-error"),
+                            )
+                            .text_color(c(p.error_text))
+                            .child(error),
+                    )
                 })
                 .child(
                     div()
                         .flex()
+                        .flex_wrap()
                         .gap_2()
                         .child(
-                            button("changelist-ok", strip.confirm_label(), true).on_click(
-                                cx.listener(|this, _, window, cx| {
+                            button("changelist-ok", strip.confirm_label(), true)
+                                .relative()
+                                .semantics(
+                                    pressed(Role::Button, strip.confirm_label().to_string())
+                                        .test_id("changelist-ok")
+                                        .effects(&[Effect::Write]),
+                                )
+                                .on_click(cx.listener(|this, _, window, cx| {
                                     this.confirm_list_strip(window, cx)
-                                }),
-                            ),
+                                })),
                         )
                         .child(
-                            button("changelist-cancel", "Cancel", false).on_click(cx.listener(
-                                |this, _, window, cx| {
+                            button("changelist-cancel", t!("common-cancel"), false)
+                                .relative()
+                                .semantics(
+                                    pressed(Role::Button, t!("common-cancel"))
+                                        .test_id("changelist-cancel"),
+                                )
+                                .on_click(cx.listener(|this, _, window, cx| {
                                     this.cancel_list_strip(window, cx);
-                                },
-                            )),
+                                })),
                         ),
                 ),
         )

@@ -7,6 +7,7 @@ use std::ops::Range;
 
 use ferris_idea_containers::details::ContainerDetails;
 use ferris_idea_containers::logs::{LogBook, LogRow, LogSearch, hits};
+use ferris_idea_i18n::t;
 use gpui::UniformListScrollHandle;
 
 /// Height of a pane row in pixels.
@@ -175,6 +176,7 @@ impl Pane {
         entries: Result<Vec<ferris_idea_containers::files::FileEntry>, String>,
     ) -> Self {
         Self::with(
+            // not-shown: shown_title words it
             format!("Files: {container}"),
             Body::Files {
                 container,
@@ -302,31 +304,30 @@ impl Pane {
             ..
         } = &self.body
         {
-            parts.push(
-                match (live, self.follow) {
-                    (true, true) => "Following",
-                    (true, false) => "Paused (End follows)",
-                    (false, _) => "Not running",
-                }
-                .into(),
-            );
+            parts.push(match (live, self.follow) {
+                (true, true) => t!("containers-pane-following"),
+                (true, false) => t!("containers-pane-paused"),
+                (false, _) => t!("containers-pane-stopped"),
+            });
         }
         if self.searching || !self.search.pattern.is_empty() {
             let count: usize = rows.iter().map(|r| r.hits.len()).sum();
             parts.push(match error {
                 Some(e) => e,
-                None if self.search.pattern.is_empty() => "Search: ".into(),
-                None => format!(
-                    "Search: {} — {count} match{}",
-                    self.search.pattern,
-                    if count == 1 { "" } else { "es" }
+                None if self.search.pattern.is_empty() => t!("containers-pane-search", text = ""),
+                None => t!(
+                    "containers-pane-matches",
+                    text = &self.search.pattern,
+                    n = count
                 ),
             });
+            let only_matching = t!("containers-pane-only-matching");
             let flags: Vec<&str> = [
+                // not-shown: a sign like the ones beside it
                 (self.search.case_sensitive, "Aa"),
                 (self.search.whole_word, "W"),
                 (self.search.regex, ".*"),
-                (self.only_matching, "matching lines only"),
+                (self.only_matching, only_matching.as_str()),
             ]
             .into_iter()
             .filter_map(|(on, name)| on.then_some(name))
@@ -604,6 +605,46 @@ impl Pane {
     }
 }
 
+/// The title as the window shows it. The title itself stays English: it tells the panes apart, and the
+/// image or the file name of a saved log are read from it. A title not listed here is a name.
+pub fn shown_title(title: &str) -> String {
+    let rest = |start: &str| title.strip_prefix(start);
+    if let Some(name) = rest("Logs: service ") {
+        return t!("containers-title-logs-service", name = name);
+    }
+    if let Some(name) = rest("Logs: ") {
+        return t!("containers-title-logs", name = name);
+    }
+    if let Some(name) = rest("Details: ") {
+        return t!("containers-title-details", name = name);
+    }
+    if let Some(name) = rest("Image: ") {
+        return t!("containers-title-image", name = name);
+    }
+    if let Some(name) = rest("Files: ") {
+        return t!("containers-title-files", name = name);
+    }
+    if let Some(name) = rest("Pull: ") {
+        return t!("containers-title-pull", name = name);
+    }
+    if let Some(name) = rest("Network: ") {
+        return t!("containers-title-network", name = name);
+    }
+    if let Some(name) = rest("Volume: ") {
+        return t!("containers-title-volume", name = name);
+    }
+    if let Some(name) = rest("Processes: ") {
+        return t!("containers-title-processes", name = name);
+    }
+    if let Some(name) = rest("File: ") {
+        return t!("containers-title-file", name = name);
+    }
+    if let Some(name) = rest("Describe: ") {
+        return t!("containers-title-describe", name = name);
+    }
+    title.to_owned()
+}
+
 /// The rows of an image's details.
 fn image_rows(d: &ferris_idea_containers::images::ImageDetails) -> Vec<(String, PaneRowKind)> {
     use PaneRowKind::{Heading, Line};
@@ -614,21 +655,39 @@ fn image_rows(d: &ferris_idea_containers::images::ImageDetails) -> Vec<(String, 
             Heading,
         ),
         (format!("  ID {}", d.id), Line),
-        (format!("  Size {mb:.1} MB"), Line),
-        (format!("  Platform {}", d.platform), Line),
         (
             format!(
-                "  Created {}",
-                d.created.get(..19).unwrap_or(&d.created).replace('T', " ")
+                "  {}",
+                t!("containers-pane-size", size = format!("{mb:.1}"))
             ),
             Line,
         ),
-        (format!("Tags ({})", d.tags.len()), Heading),
+        (
+            format!(
+                "  {}",
+                t!("containers-pane-platform", platform = &d.platform)
+            ),
+            Line,
+        ),
+        (
+            format!(
+                "  {}",
+                t!(
+                    "containers-pane-created",
+                    time = d.created.get(..19).unwrap_or(&d.created).replace('T', " ")
+                )
+            ),
+            Line,
+        ),
+        (t!("containers-pane-tags", n = d.tags.len()), Heading),
     ];
     out.extend(d.tags.iter().map(|t| (format!("  {t}"), Line)));
-    out.push((format!("Digests ({})", d.digests.len()), Heading));
+    out.push((t!("containers-pane-digests", n = d.digests.len()), Heading));
     out.extend(d.digests.iter().map(|t| (format!("  {t}"), Line)));
-    out.push((format!("Used by ({})", d.containers.len()), Heading));
+    out.push((
+        t!("containers-pane-used-by", n = d.containers.len()),
+        Heading,
+    ));
     out.extend(
         d.containers
             .iter()
@@ -657,11 +716,15 @@ fn detail_rows(d: &ContainerDetails, json: bool) -> Vec<(String, PaneRowKind)> {
                 String::new()
             } else {
                 format!(
-                    " · started {}",
-                    d.started_at
-                        .get(..19)
-                        .unwrap_or(&d.started_at)
-                        .replace('T', " ")
+                    " · {}",
+                    t!(
+                        "containers-pane-started",
+                        time = d
+                            .started_at
+                            .get(..19)
+                            .unwrap_or(&d.started_at)
+                            .replace('T', " ")
+                    )
                 )
             }
         ),
@@ -670,28 +733,35 @@ fn detail_rows(d: &ContainerDetails, json: bool) -> Vec<(String, PaneRowKind)> {
     if !d.command.is_empty() {
         out.push((format!("  {}", d.command.join(" ")), Line));
     }
-    out.push((format!("Environment ({})", d.env.len()), Heading));
+    out.push((t!("containers-pane-environment", n = d.env.len()), Heading));
     out.extend(d.env.iter().map(|e| {
         (
             format!(
                 "  {}={}{}",
                 e.name,
                 e.value,
-                if e.masked { "  (masked)" } else { "" }
+                if e.masked {
+                    format!("  {}", t!("containers-pane-masked"))
+                } else {
+                    String::new()
+                }
             ),
             Line,
         )
     }));
-    out.push((format!("Ports ({})", d.ports.len()), Heading));
+    out.push((t!("containers-pane-ports", n = d.ports.len()), Heading));
     out.extend(d.ports.iter().map(|p| {
         let text = match (&p.published, &p.url) {
             (Some(at), Some(url)) => format!("  {} → {at}  {url}", p.container),
             (Some(at), None) => format!("  {} → {at}", p.container),
-            (None, _) => format!("  {} (not published)", p.container),
+            (None, _) => format!(
+                "  {}",
+                t!("containers-pane-not-published", port = &p.container)
+            ),
         };
         (text, p.url.clone().map_or(Line, Link))
     }));
-    out.push((format!("Mounts ({})", d.mounts.len()), Heading));
+    out.push((t!("containers-pane-mounts", n = d.mounts.len()), Heading));
     out.extend(d.mounts.iter().map(|m| {
         (
             format!(
@@ -709,9 +779,12 @@ fn detail_rows(d: &ContainerDetails, json: bool) -> Vec<(String, PaneRowKind)> {
             Line,
         )
     }));
-    out.push((format!("Labels ({})", d.labels.len()), Heading));
+    out.push((t!("containers-pane-labels", n = d.labels.len()), Heading));
     out.extend(d.labels.iter().map(|(k, v)| (format!("  {k}={v}"), Line)));
-    out.push((format!("Networks ({})", d.networks.len()), Heading));
+    out.push((
+        t!("containers-pane-networks", n = d.networks.len()),
+        Heading,
+    ));
     out.extend(
         d.networks
             .iter()
@@ -768,6 +841,27 @@ mod tests {
         assert_eq!(p.key("tab", false, false, false), PaneKey::Leave);
         p.set_live(false);
         assert_eq!(p.status(), "Not running");
+    }
+
+    /// SPEC-0369: in English the shown title is the title.
+    #[test]
+    fn titles_read_the_same_in_english() {
+        for title in [
+            "Logs: service web",
+            "Logs: web",
+            "Details: web",
+            "Image: web",
+            "Files: web",
+            "Pull: web",
+            "Network: web",
+            "Volume: web",
+            "Processes: web",
+            "File: web",
+            "Describe: web",
+            "YAML: Pod web",
+        ] {
+            assert_eq!(shown_title(title), title);
+        }
     }
 
     #[test]

@@ -1,6 +1,7 @@
 # SPEC-0138: AI Assistant with an endpoint of the user's choice
 
-- **Version:** 10 · **Date:** 2026-12-27 (v10: plain `http` only to this computer, checked in one
+- **Version:** 11 · **Date:** 2026-12-29 (v11: Enter takes its own field, closing asks while a field is not
+  applied, behaviours 1, 13a and 13h, AK-20, roadmap M25.3) · 2026-12-27 (v10: plain `http` only to this computer, checked in one
   place before anything is sent and said where the address is entered; behaviour 14, AK-16 to
   AK-19; found while the documentation was written) · 2026-12-14 (v9.1: AK-15 for v9 behaviour 1) · 2026-12-13 (v9: "Enable AI Assistant" becomes **Use AI features**
   and also gates every agent start, with SPEC-0357 v5.4 and SPEC-0363 v1.6; the page is ordered in
@@ -52,7 +53,7 @@ goes decided by the user alone. Ferris IDEA ships no provider, no account and no
    access, allow it)", and the window draws again when it becomes active (SPEC-0108 v4 behaviour 12).
    The model list is fetched after the key is stored. [STD, SPEC-0108, OBS-0026 L26]
    **v7:** Enter is no longer the only way to apply and the key no longer vanishes without a
-   trace: behaviour 13. Enter in any of the page's text fields still applies every field of the
+   trace: behaviour 13. Until v10 Enter in any of the page's text fields applied every field of the
    page that is not applied.
    **v9: Use AI features, and the page in sections.** The checkbox is named **Use AI features**
    with the line "Chat, Explain Code, inline completion and agents. While this is off, nothing is
@@ -176,7 +177,9 @@ goes decided by the user alone. Ferris IDEA ships no provider, no account and no
        leading and trailing blanks) differs from the saved value — for the API key: while
        something is typed. Apply takes that field alone; the key's Apply also takes a changed
        Endpoint first, since the key belongs to the endpoint's host and must never go to the
-       host saved before. Enter in a field applies every field not applied (behaviour 1).
+       host saved before. **v11:** Enter in a field does what Apply beside it does; what is half
+       typed in another field stays there, still marked. In an unchanged field other than the API
+       key it changes nothing and asks the endpoint for its models again, as before v11.
     b. A field that differs is marked beside its label with a dot and "not applied", and has
        **Revert** beside Apply. Revert, or **Escape** in the field, drops the change: the field
        shows the saved value again (the key field empties) and Escape leaves the field. Escape in
@@ -211,6 +214,10 @@ goes decided by the user alone. Ferris IDEA ships no provider, no account and no
        `settings-ai-key-masked`, `settings-ai-key-replace`, `settings-ai-key-remove`,
        `settings-ai-key-remove-confirm`, `settings-ai-key-remove-cancel`,
        `settings-ai-key-confirmation`, `settings-ai-unsaved-<label>`). [GEN, SPEC-0108, SPEC-0319]
+    h. **(v11)** Closing Settings while a field shown is not applied asks in the status line:
+       "Not applied yet: <fields>. Close anyway?" with Keep Editing, Discard, and Apply and Close.
+       The keys are on Keep Editing, which goes back into the first of these fields, as Escape
+       does. A typed key is therefore never stored and never lost without a word. [GEN]
 
 14. **(v10) Plain `http` only to this computer.** An endpoint is asked over `https`, or over `http`
     when its host is this computer. This is the rule of SPEC-0350 behaviour 4, now for every
@@ -325,6 +332,10 @@ goes decided by the user alone. Ferris IDEA ships no provider, no account and no
   the same line, applying gives the sentence as the note
   (`crates/workbench/tests/it/ai_settings_apply.rs`); `ai_assistant` reports it
   (`crates/mcp/tests/it/protocol.rs`: `ai_assistant_names_a_refused_endpoint`).
+- **AK-20** (v11, behaviours 1 and 13h) Window test: Enter in Model saves the model and leaves a half
+  typed endpoint marked; closing asks and names it, by click and by Escape; Keep Editing and Escape
+  go back into the field, Discard keeps the saved value, Apply and Close saves the new one
+  (`crates/workbench/tests/it/ai_settings_apply.rs`).
 
 ## Out of scope
 Inline completion, commit messages, several providers at once, rating answers (thumbs: no

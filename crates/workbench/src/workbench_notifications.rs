@@ -7,6 +7,7 @@
 use ferris_idea_core::notifications::{Kind, Notification, NotificationRegistry};
 use gpui::{Context, KeyDownEvent, ScrollHandle, Window, div, prelude::*, px};
 
+use super::spoken::Urgency;
 use super::{WorkbenchView, answer, c};
 use crate::icon_images::icon;
 use crate::palette::Palette;
@@ -32,6 +33,8 @@ pub(super) struct NotificationsState {
     /// The answer last given as data (SPEC-0070 v15 behaviour 4e). It describes the status note as
     /// long as that note is its sentence; any other note is a plain one.
     given: Option<StatusAnswer>,
+    /// An answer was given since the last frame, perhaps with the words of the one before.
+    anew: bool,
     /// The log of an earlier window of the same project was dropped (a new window starts empty).
     started: bool,
     /// The highlighted row by its text and time; the newest one while it is not in the list.
@@ -81,6 +84,7 @@ impl WorkbenchView {
         let answer = answer.into();
         self.status = Some(answer.text.clone());
         self.notifications.given = Some(answer);
+        self.notifications.anew = true;
         cx.notify();
     }
 
@@ -120,6 +124,10 @@ impl WorkbenchView {
             *given = None;
         }
         let note = self.status_answer();
+        let anew = std::mem::take(&mut self.notifications.anew);
+        if anew || note != self.notifications.logged {
+            self.speak_answer(cx);
+        }
         if note == self.notifications.logged {
             return;
         }
@@ -135,6 +143,19 @@ impl WorkbenchView {
             }
         }
         self.notifications.logged = note;
+    }
+
+    /// A screen reader speaks the answer that is shown now, once and whole, however much of it the
+    /// status bar holds (`SPEC-0319` v20 behaviour 45e): a refusal at once, an outcome after what
+    /// is being read.
+    fn speak_answer(&mut self, cx: &gpui::App) {
+        if let Some(answer) = self.shown_answer(cx) {
+            let urgency = match answer.kind {
+                Kind::Error => Urgency::Assertive,
+                Kind::Info => Urgency::Polite,
+            };
+            self.announcer.say(answer.text, urgency);
+        }
     }
 
     /// The notifications of this window, newest first (MCP, tests).

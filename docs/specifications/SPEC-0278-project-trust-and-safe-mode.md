@@ -169,7 +169,7 @@ until then opens it in safe mode: files open and can be edited, nothing of the p
 8. **Managing trust.** Settings › Appearance & Behavior › Trusted Locations (v3; until v2 under
    Build, Execution, Deployment) lists the
    entries (path, project or folder) and whether the current project is trusted and through which
-   entry; Delete removes the selected entry. Windows check their trust again when they become
+   entry; Delete, or the button Remove on its row (SPEC-0126 v3 behaviour 3), removes an entry. Windows check their trust again when they become
    active, so a removed entry puts its projects back into safe mode. [DOC]
 9. **Language servers in safe mode (v7)** (SPEC-0042). A server starts in an untrusted project only
    when it is known to run no program, script or module of the project; a server nobody has checked

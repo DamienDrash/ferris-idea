@@ -281,7 +281,7 @@ fn app_menu() -> Menu {
                 },
             ),
             MenuItem::separator(),
-            MenuItem::os_submenu("Services", SystemMenuType::Services),
+            MenuItem::os_submenu(t!("menu-services"), SystemMenuType::Services),
             MenuItem::separator(),
             MenuItem::action(t!("menu-quit"), QuitIde),
         ],

@@ -1,6 +1,6 @@
 # SPEC-0028: Keymaps
 
-- **Version:** 15 · **Date:** 2026-12-27 (v15: the key of the answer's button, behaviour 20 — redesign slice
+- **Version:** 16 · **Date:** 2026-12-29 (v16: the key of the overview, behaviour 21 — SPEC-0392); 2026-12-27 (v15: the key of the answer's button, behaviour 20 — redesign slice
   8); 2026-12-26 (v14: the keys of the next and the previous area, behaviour 19 —
   redesign slice 5); 2026-12-26 (v13: Alt+Shift+1, 2 and 3 for Notifications, AI Chat and
   Database, and the digit key found on more keyboards, behaviour 18 — redesign slice 2); 2026-12-26 (v12: the list of keys to keep, behaviour 16, and Ctrl+Shift+` for the branches, behaviour 17 — redesign slice 1); 2026-12-26 (v11: a character typed with AltGr is text, behaviour 15 — release rehearsal on Windows with a German layout, where `~` and `µ` started commands); 2026-11-24 (v10: the editor asks the keymap for a digit with Shift first as
@@ -293,6 +293,13 @@ memory, and answer "which keys run this action" and "what does this key do".
 20. **The button of the answer (v15).** Alt+A, on macOS ⌥⌘A, is the key of `FerrisIDEA.PressAnswer` (SPEC-0061
     behaviour 74). Both upstream keymaps leave it free. In the terminal Alt+A stays the shell's
     (SPEC-0062 behaviour 8). [GEN]
+21. **The overview (v16).** Ctrl+Shift+Y, on macOS ⌥⌘9, is the key of `FerrisIDEA.Overview` (SPEC-0392
+    behaviour 22): it opens the overview of all projects and tasks and leads back. Both upstream keymaps
+    leave these keys free. ⌥⌘9 goes with the other windows' ⌥⌘1 to ⌥⌘3 and types nothing. On Linux and
+    Windows no digit does it: Alt+Shift+9 arrives from a German keyboard as `)`, which stands for
+    Alt+Shift+0 (behaviour 10). Ctrl+Shift with a letter is the same key on every Latin layout, types nothing,
+    and no shell can tell it from Ctrl with the letter, so the terminal leaves it to the IDE (SPEC-0062
+    behaviour 8). [GEN]
 
 ## Acceptance criteria
 - **AK-1** Keystroke parsing incl. `ctrl`/`control`, lower-case key names, `pressed`, invalid input.
@@ -397,6 +404,8 @@ memory, and answer "which keys run this action" and "what does this key do".
   no system takes them. (Hand test, open.)
 - **AK-25 (v15, behaviour 20)** Both bundled keymaps bind the key to this action alone
   (`keymap::tests::the_answer_has_a_key_of_its_own`); from a terminal Alt+A reaches the shell.
+- **AK-26 (v16)** ⌥⌘9 in the macOS keymap and Ctrl+Shift+Y in the other run `FerrisIDEA.Overview` and nothing
+  else, the latter also as a German keyboard sends it and from the terminal.
 
 ## Out of scope
 The other upstream keymaps (Emacs, Sublime Text, GNOME/KDE, XWin, macOS system shortcuts) — later, same
@@ -433,6 +442,7 @@ The bindings are the upstream files. Action ids only take effect where Ferris ID
 | `Hotswap` | ⌃⌥⇧F9 | (b) no key upstream | SPEC-0091 |
 | `FerrisIDEA.Database.ShowDdl` | ⌥⇧⌘D | (b) Ferris IDEA's own action | SPEC-0089 |
 | `FerrisIDEA.AiNextNeedsYou`, `FerrisIDEA.AiPreviousNeedsYou` | F2 and ⇧F2 | (d) share the keys of `GotoNextError` and `GotoPreviousError`; they run while the AI Chat window has the focus | SPEC-0363 |
+| `FerrisIDEA.Overview` | ⌥⌘9 | (b) Ferris IDEA's own action | SPEC-0392 |
 | `FerrisIDEA.AiStop` | ⌘F2 | (d) shares the key of `Stop`; it runs while the AI Chat window has the focus | SPEC-0363 |
 | `ReopenClosedTab` | ⇧⌘T | (b), (d): no key upstream; of the chord's upstream actions `ServiceView.ShowServices` is not carried out and `GotoTest` yields the chord: it runs from the Navigate menu and Find Action (SPEC-0071 v10 behaviour 16) | SPEC-0059 |
 | `MaximizeEditorInSplit` | ⇧⌘' | (d) shares the key of `MaximizeToolWindow`, the focused part decides | SPEC-0059 |

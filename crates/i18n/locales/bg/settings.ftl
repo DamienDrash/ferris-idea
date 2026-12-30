@@ -26,8 +26,49 @@ settings-appearance-language-override = { $value } е зададено в про
 ## The frame of the dialog (SPEC-0388 behaviours 1, 1a).
 
 settings-title = Настройки
-settings-search = Търсене в настройките
+settings-search = Търсене
 settings-revert = Отмяна на промените
 settings-reset-page = Нулиране на страницата…
 settings-close = Затваряне
-settings-close-first = Първо затворете настройките
+dialog-close-first = Първо затворете диалога
+
+## Buttons of the dialogs that had none before (SPEC-0275 behaviour 28e).
+
+dialog-attach = Прикачване
+dialog-do-refactor = Изпълнение на рефакторинга
+dialog-stash = Скътване (stash)
+
+## Settings › Appearance & Behavior › Keymap (SPEC-0105 behaviours 4, 18, 19). $keys is a shortcut, $action an action's name.
+
+settings-keymap-change = Промяна…
+settings-keymap-restore = Възстановяване
+settings-keymap-recording = Натиснете клавишната комбинация (Escape отказва)
+settings-keymap-press = Натиснете клавиш…
+settings-keymap-added = { $keys } е добавена към { $action }
+settings-keymap-added-shared = { $keys } е добавена към { $action }; използва се и от { $others }
+settings-keymap-taken = ; macOS я взема за себе си ({ $what }), затова няма да пристигне
+settings-keymap-restored = { $action }: вградените комбинации са възстановени
+settings-keymap-removed = { $action }: комбинациите са премахнати
+settings-keymap-help = Промяна… или Enter добавя комбинация · Премахване или Delete маха всички · Възстановяване или Shift+Delete връща вградените · ←/→ водят до бутоните
+
+## Settings › Editor › Code Style and numbers with − and + (SPEC-0150 behaviour 2).
+
+settings-decrease = Намаляване: { $field }
+settings-increase = Увеличаване: { $field }
+settings-style-columns = колони
+settings-style-spaces = Интервали
+settings-style-tabs = Табулации
+settings-style-width = Отстъп за { $language }
+settings-style-tab-width = табулация { $n }
+settings-style-help = − и + или стрелките наляво и надясно променят числото, интервал или Enter превключва между табулации и интервали. Файл .editorconfig има предимство за своите файлове; Reformat Code и Tab използват тези стойности.
+
+## A text or number typed into a field and not saved yet (SPEC-0388 behaviour 17). $field is the label.
+
+settings-unsaved = ● не е приложено
+settings-unsaved-name = { $field }: не е приложено
+
+# Closing while AI fields are not applied (SPEC-0138 v11 behaviour 13h).
+settings-close-ask = Още неприложено: { $fields }. Да се затвори ли въпреки това?
+settings-close-stay = Продължаване на редактирането
+settings-close-discard = Отхвърляне
+settings-close-apply = Прилагане и затваряне

@@ -40,7 +40,7 @@ The reference's macOS keymap binds **419** actions.
 | **action present** | **384** | **91.6 %** | 100.0 % |
 
 Chords on which Ferris IDEA's keymap binds an action the reference keymap does not bind there: 8
-(table below). Shortcuts of Ferris IDEA on chords the reference keymap leaves free: 22.
+(table below). Shortcuts of Ferris IDEA on chords the reference keymap leaves free: 23.
 
 | Area | Bound in the reference | same | different shortcut | exists without shortcut | missing | present |
 |---|---:|---:|---:|---:|---:|---:|
@@ -86,6 +86,7 @@ Every shortcut by which the bundled keymap differs from the upstream files
 | `FerrisIDEA.AiStop` | add | `meta F2` | SPEC-0363 | Stop of the AI Chat window shares the key of Stop; it runs while that window has the focus. |
 | `FerrisIDEA.Database.ShowDdl` | add | `alt shift meta D` | SPEC-0089 | An action of Ferris IDEA's own: the key of Edit Source already opens the properties in the Database tool window. |
 | `FerrisIDEA.NextArea` | add | `alt F6` | SPEC-0028 | An action of Ferris IDEA's own; F6 alone is Move. |
+| `FerrisIDEA.Overview` | add | `alt meta 9` | SPEC-0392 | An action of Ferris IDEA's own: it opens the overview of all projects and tasks and leads back. |
 | `FerrisIDEA.PressAnswer` | add | `alt meta A` | SPEC-0028 | An action of Ferris IDEA's own: it presses the button of the answer in the status bar. |
 | `FerrisIDEA.PreviousArea` | add | `alt shift F6` | SPEC-0028 | An action of Ferris IDEA's own; F6 alone is Move. |
 | `Git.Branches` | add | `control shift BACK_QUOTE` | SPEC-0028 | The reference declares Control+Shift+` with the action and leaves it without a key on macOS, where the converted key is Previous Window. |
@@ -133,6 +134,7 @@ Free in the keymap files; the reference's plugins may still use them.
 | `alt meta 1` | `ActivateNotificationsToolWindow` | SPEC-0028 |
 | `alt meta 2` | `FerrisIDEA.AiChat` | SPEC-0028 |
 | `alt meta 3` | `ActivateDatabaseToolWindow` | SPEC-0028 |
+| `alt meta 9` | `FerrisIDEA.Overview` | SPEC-0392 |
 | `alt meta A` | `FerrisIDEA.PressAnswer` | SPEC-0028 |
 | `alt shift BACK_SLASH` | `CallInlineCompletionAction` | SPEC-0162 |
 | `alt shift F6` | `FerrisIDEA.PreviousArea` | SPEC-0028 |

@@ -669,9 +669,16 @@ impl Render for DbRenameDialog {
                             .child("Runs the statement on the connection, then changes the files"),
                     )
                     .child(div().flex_1())
-                    .child(button("db-rename-cancel", "Cancel", false).on_click(
-                        cx.listener(|_, _: &gpui::ClickEvent, _, cx| cx.emit(DbRenameEvent::Close)),
-                    ))
+                    .child(
+                        crate::modal_layer::dialog_button(
+                            "db-rename-cancel",
+                            ferris_idea_i18n::t!("common-cancel"),
+                            false,
+                        )
+                        .on_click(cx.listener(
+                            |_, _: &gpui::ClickEvent, _, cx| cx.emit(DbRenameEvent::Close),
+                        )),
+                    )
                     .child(
                         button("db-rename-do", "Refactor", true).on_click(
                             cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.apply(cx)),

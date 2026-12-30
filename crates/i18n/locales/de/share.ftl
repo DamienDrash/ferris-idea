@@ -10,7 +10,7 @@ share-network-none = Aus dem Netzwerk erreichbar (keine Netzwerkadresse)
 share-qr = QR-Code statt des kurzen Codes zeigen
 share-start = Teilen starten
 share-cancel = Abbrechen
-share-invite-code = Geben Sie Ihrem Gast diese Adresse und diesen Code. Er gibt beides unter File › Remote Development… ein; der Code gilt einmal und 5 Minuten lang.
+share-invite-code = Geben Sie Ihrem Gast diese Adresse und diesen Code. Er gibt beides unter Datei › Remote-Entwicklung… (File › Remote Development…) ein; der Code gilt einmal und 5 Minuten lang.
 share-invite-qr = Lassen Sie Ihren Gast diesen Code innerhalb von 5 Minuten scannen; er gilt einmal.
 share-digits-ask = „{ $name }“ ({ $fingerprint }) möchte herein.
 share-digits-compare = Lassen Sie sich von Ihrem Gast die sechs Ziffern auf seinem Bildschirm nennen und vergleichen Sie sie mit diesen:
@@ -47,4 +47,4 @@ share-status = { $guests ->
 }
 share-status-waiting = Geteilt: jemand möchte herein
 share-status-tip = Dieses Projekt ist unter { $address } geteilt. Klicken Sie, um zu sehen, wer hier ist, einzuladen oder zu beenden.
-share-needs-project = Dieses Fenster hat kein Projekt dieses Computers zum Teilen; öffnen Sie den Ordner mit File › Open.
+share-needs-project = Dieses Fenster hat kein Projekt dieses Computers zum Teilen; öffnen Sie den Ordner mit Datei › Öffnen….

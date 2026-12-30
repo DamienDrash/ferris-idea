@@ -87,7 +87,7 @@ Copies the switch brings side by side, none of them a licence question:
 | Crate | Versions | What to do |
 |---|---|---|
 | `oo7` (Linux) | 0.5.0 (ours), 0.7.3 (`gpui_platform_linux`) | done 2026-12-27: ours is 0.7.3 as well, one Secret Service client |
-| `zbus` (Linux) | 5.13 (`accesskit_unix`, our `oo7`), 6.6 | since 2026-12-27: 6.9, and 5.13 only for `accesskit_unix` (change 22; exception for RUSTSEC-2026-0724 in `deny.toml`) |
+| `zbus` (Linux) | 5.13 (`accesskit_unix`, our `oo7`), 6.6 | since 2026-12-30: 6.10, and 5.19 only for `accesskit_unix` (change 22); both have the fixes of RUSTSEC-2026-0724 and -0740 |
 | `accesskit` | 0.25.2 (`crates/uidriver`), 0.24.1 (`gpui`) | step 5 needs one schema: `uidriver` takes the version of `gpui` |
 
 `NOTICE` and `THIRD-PARTY-NOTICES.md` keep naming GPUI (Apache-2.0, Zed Industries). The vendored
@@ -232,7 +232,7 @@ upstream sets none, so the first answer is focused) is part of patch 2 (section 
 | The Windows backend was never built (0.2.2 or upstream) | W3 starts from zero either way | unchanged by the switch; built in the Windows virtual machine in W3 at the pin |
 | A 0.x release: the next one may break the API again | every raise is porting work | small patches, breaks fixed by script where only the form changes, deliberate raises (step 8) |
 | A patch is lost or half ported | Space grants an agent's right (2), or a program's key approves one (12) | both land with the switch, each with a test that is red without it |
-| Two copies of `zbus` | larger binary; `zbus` 5 has no fix for RUSTSEC-2026-0724 | only the screen reader link uses `zbus` 5, and `[bans]` in `deny.toml` refuses a second path (section 2) |
+| Two copies of `zbus` | larger binary; the helper crates of `zbus` 5 are unmaintained | only the screen reader link uses `zbus` 5, and `[bans]` in `deny.toml` refuses a second path (section 2) |
 
 ## 8. Rollback
 

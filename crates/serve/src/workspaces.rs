@@ -33,7 +33,7 @@ use serde_json::{Value, json};
 
 mod agents;
 mod ai;
-mod ending;
+pub(crate) mod ending;
 mod guarding;
 mod inside;
 mod limits;

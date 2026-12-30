@@ -1,0 +1,25 @@
+[package]
+name = "ferris-idea-preview"
+description = "What the preview beside the code shows, without an interface: JSON as tree and table, CSV, pictures, SVG and Markdown (SPEC-0394)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+ferris-idea-core.workspace = true
+# The Markdown reader and its links (SPEC-0326 v13 behaviours 76 to 80).
+ferris-idea-languages.workspace = true
+thiserror.workspace = true
+# Only the four kinds a preview shows; no threads of its own.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+# As in ferris-idea-database, with pictures inside a drawing; without svgz.
+resvg = { version = "0.51", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

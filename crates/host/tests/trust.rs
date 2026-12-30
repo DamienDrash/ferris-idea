@@ -10,6 +10,10 @@ use ferris_idea_session::{
 };
 use serde_json::json;
 
+#[cfg(unix)]
+#[path = "../../debugger/tests/planted/mod.rs"]
+mod planted;
+
 fn connect(b: &Backend) -> Transport {
     let (window, server) = in_process();
     let b = b.clone();
@@ -271,4 +275,73 @@ fn an_untrusted_project_refuses_a_debug_launch_not_an_attach() {
     )
     .unwrap();
     let _ = s.bye();
+}
+
+/// SPEC-0039 v11 AK-19 on a host: the list of adapters and an attach, which need no trust, run
+/// nothing of the project, neither from the current folder nor from the search paths.
+#[cfg(unix)]
+#[test]
+fn the_adapters_of_an_untrusted_host_project_are_not_its_own() {
+    let name = "the_adapters_of_an_untrusted_host_project_are_not_its_own";
+    let Some(project) = planted::project() else {
+        if !planted::has_python() {
+            assert!(std::env::var_os("FERRIS_IDEA_REQUIRE_TOOLS").is_none());
+            eprintln!("skipped: python3 is missing");
+            return;
+        }
+        for own in [false, true] {
+            let project = planted::folder("host-adapters");
+            planted::plant(&project);
+            planted::run_in(&project, name, own);
+            std::fs::remove_dir_all(project).unwrap();
+        }
+        return;
+    };
+    ferris_idea_core::trust::enforce();
+    let state = planted::folder("host-adapters-state");
+    let done = state.join("done");
+    let script = format!(
+        "python3 -m debugpy.adapter; {}; : > '{}'",
+        planted::PLANTED,
+        done.display()
+    );
+    let backend = Backend::new(BackendConfig {
+        state_dir: Some(state.join("backend")),
+        rights: Right::ALL.to_vec(),
+        ..BackendConfig::default()
+    });
+    ferris_idea_host::bind(
+        &backend,
+        HostOptions {
+            language_servers: false,
+            extra_adapters: vec![("script".into(), vec!["/bin/sh".into(), "-c".into(), script])],
+            ..HostOptions::default()
+        },
+    );
+    let mut s = ClientSession::open(
+        connect(&backend),
+        &project.display().to_string(),
+        "test",
+        "testhost",
+        None,
+    )
+    .unwrap();
+    let wait = Duration::from_secs(60);
+    s.call_within("dap.adapters", json!({}), wait).unwrap();
+    s.call_within("dap.processes", json!({}), wait).unwrap();
+    // No such container: only which program is asked matters.
+    let docker = json!({ "adapter": "script", "mode": "attach",
+        "attach": { "kind": "docker", "container": "ferris-idea-none", "port": 1 } });
+    assert!(s.call_within("dap.start", docker, wait).is_err());
+    let pid = json!({ "adapter": "script", "mode": "attach",
+        "attach": { "kind": "pid", "pid": 1 } });
+    s.call_within("dap.start", pid, wait).unwrap();
+    let until = std::time::Instant::now() + wait;
+    while !done.exists() && std::time::Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(done.exists(), "the adapter did not run");
+    assert_eq!(planted::ran(&project), Vec::<String>::new());
+    let _ = s.bye();
+    let _ = std::fs::remove_dir_all(state);
 }

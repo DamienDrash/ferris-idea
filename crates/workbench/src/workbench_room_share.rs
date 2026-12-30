@@ -6,7 +6,7 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use ferris_idea_i18n::{Protected, protected};
+use ferris_idea_i18n::{Protected, protected, t};
 use ferris_idea_remote::ConnState;
 use ferris_idea_session::room::access::runner_warning;
 use ferris_idea_session::{ErrorCode, RpcError};
@@ -32,7 +32,7 @@ const SHARE_LIMIT: Duration = Duration::from_secs(10);
 pub(crate) struct ShareDialog {
     /// What it shows; the link made last lives only here.
     pub model: ShareModel,
-    focus: FocusHandle,
+    pub(super) focus: FocusHandle,
     keys: DialogKeys,
     /// A call is under way; buttons wait.
     busy: bool,
@@ -605,12 +605,10 @@ impl WorkbenchView {
                 .children(crate::title_bar::control())
                 .tip_text(
                     "room-share-button",
-                    ferris_idea_ui::tooltip::Tip::plain(
-                        "Share this project: start a room, make links, see who is here",
-                    ),
+                    ferris_idea_ui::tooltip::Tip::plain(t!("frame-share-tip")),
                 )
                 .on_click(cx.listener(|this, _, window, cx| this.open_share_dialog(window, cx)))
-                .child("Share")
+                .child(t!("frame-share"))
                 .into_any_element(),
         )
     }

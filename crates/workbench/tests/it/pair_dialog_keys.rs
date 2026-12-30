@@ -85,6 +85,81 @@ fn pair_keys_child(cx: &mut TestAppContext) {
     clicks_refuse_keep_and_leave(&bench, &root, vcx);
 }
 
+#[test]
+fn keys_from_outside_the_dialog_confirm_nothing() {
+    in_a_child("pair_dialog_keys::pair_outside_child");
+}
+
+/// `SPEC-0275` behaviour 28e with this dialog: the focus is in the editor below, and a key that
+/// comes back to the dialog is still a held key or a program's.
+#[gpui::test]
+fn pair_outside_child(cx: &mut TestAppContext) {
+    let Some(root) = std::env::var_os(CHILD).map(PathBuf::from) else {
+        return;
+    };
+    cx.executor().allow_parking();
+    semantics::set_consumer(semantics::Consumer::SelfTest, true);
+    let project = private(&root.join("inproc"));
+    let bench = open(&project, true, cx);
+    let vcx = visual(&bench, cx);
+    bench.update_in(vcx, |b, window, cx| {
+        b.open(&project.join("project/a.txt"), window, cx)
+    });
+    vcx.run_until_parked();
+    let outside = |cx: &mut VisualTestContext| {
+        bench.update_in(cx, |b, window, cx| b.focus_editor(window, cx));
+        cx.run_until_parked();
+        assert!(!focused(cx).starts_with("pair-"), "the focus is outside");
+    };
+    let program = |key: &'static str, cx: &mut VisualTestContext| {
+        let key = Keystroke::parse(key).unwrap();
+        cx.update(|window, cx| semantics::synthesizing(|| window.dispatch_keystroke(key, cx)));
+        cx.run_until_parked();
+    };
+
+    menu("Remote.PairDevice", vcx);
+    click("pair-start", vcx);
+    let (_, device, _, pending) = device_reads_code(&bench, &root.join("one"), "one", vcx);
+    let refused = std::thread::spawn(move || pending.confirm(&device).is_err());
+    settle(vcx);
+    outside(vcx);
+    held(vcx);
+    assert!(asks_digits(&bench, vcx), "a held key");
+    for key in ["enter", "space"] {
+        outside(vcx);
+        program(key, vcx);
+        assert!(asks_digits(&bench, vcx), "a program's {key}");
+        // One meant for the editor answers nothing either; it only brings the focus back.
+        outside(vcx);
+        keys(key, vcx);
+        assert!(asks_digits(&bench, vcx), "{key} typed for the editor");
+    }
+    // Tab brings the focus back to a control; there the same keys still confirm nothing.
+    outside(vcx);
+    keys("tab", vcx);
+    assert_eq!(focused(vcx), "pair-match");
+    held(vcx);
+    program("enter", vcx);
+    program("space", vcx);
+    assert!(asks_digits(&bench, vcx), "on They match");
+    outside(vcx);
+    keys("escape", vcx);
+    assert_eq!(step(&bench, vcx), None, "Escape closes from outside");
+    assert!(refused.join().unwrap(), "and declines the device");
+    assert_eq!(stored(&root), 0);
+    menu("Remote.AccessOff", vcx);
+
+    // Each of the two dialogs takes the place of the other.
+    menu("Remote.PairDevice", vcx);
+    menu("Remote.Devices", vcx);
+    assert_eq!(step(&bench, vcx), None);
+    assert!(bench.read_with(vcx, |b, _| b.devices_shown().is_some()));
+    menu("Remote.PairDevice", vcx);
+    assert_eq!(step(&bench, vcx), Some(Step::Setup));
+    assert!(bench.read_with(vcx, |b, _| b.devices_shown().is_none()));
+    click("pair-cancel", vcx);
+}
+
 /// Set-up by keys; the digits open on the refusing answer, which Enter presses.
 fn enter_does_not_confirm_the_digits(
     bench: &Entity<WorkbenchView>,

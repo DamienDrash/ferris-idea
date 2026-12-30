@@ -521,7 +521,7 @@ impl WorkbenchView {
                     .map(|c| format!("{}  {}", c.status, c.path))
                     .collect();
                 let paths: Vec<String> = changes.into_iter().map(|c| c.path).collect();
-                let title = format!("Differences between {short} and the working tree");
+                let title = ferris_idea_i18n::t!("diff-with-worktree", revision = &short);
                 let on_choose: super::revisions::OnChoose = Rc::new(move |this, i, window, cx| {
                     let Some(path) = paths.get(i).cloned() else {
                         return;

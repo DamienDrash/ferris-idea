@@ -174,7 +174,7 @@ pub const COLUMN_MODE: &str = "EditorToggleColumnMode";
 pub const COMPARE_CLIPBOARD: &str = "CompareClipboardWithSelection";
 /// Commit only this file from the Commit tool window (v8 behaviour 14c).
 pub const VCS_COMMIT_FILE: &str = "CheckinFiles";
-/// Roll this file back, after the Commit tool window's question (v8 behaviour 14c).
+/// Roll this file back: the list of `SPEC-0109` behaviour 12 with only this file checked.
 pub const VCS_ROLLBACK_FILE: &str = "ChangesView.Revert";
 /// The Git log filtered to this file (v8 behaviour 14c).
 pub const VCS_FILE_HISTORY: &str = "Vcs.ShowTabbedFileHistory";

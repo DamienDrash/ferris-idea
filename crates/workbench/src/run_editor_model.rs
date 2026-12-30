@@ -144,7 +144,7 @@ pub enum Row {
     /// A folder of `run.toml`, or one made in this dialog that has no configuration yet.
     Folder(String),
     /// The heading of the temporary or the detected configurations.
-    Heading(&'static str),
+    Heading(String),
     /// Entry `i`.
     Entry(usize),
 }
@@ -500,8 +500,11 @@ impl EditorModel {
             out.extend(members.into_iter().map(Row::Entry));
         }
         for (source, heading) in [
-            (Source::Temporary, crate::run_list_model::TEMPORARY),
-            (Source::Detected, crate::run_list_model::DETECTED),
+            (
+                Source::Temporary,
+                crate::run_list_model::temporary_heading(),
+            ),
+            (Source::Detected, crate::run_list_model::detected_heading()),
         ] {
             let listed: Vec<usize> = visible
                 .iter()
@@ -1176,9 +1179,9 @@ mod tests {
                 f("Backend"),
                 e(&m, "api"),
                 e(&m, "worker"),
-                Row::Heading(crate::run_list_model::TEMPORARY),
+                Row::Heading("Temporary".to_owned()),
                 e(&m, "tmp.js"),
-                Row::Heading(crate::run_list_model::DETECTED),
+                Row::Heading("Detected from build files".to_owned()),
                 e(&m, "npm run dev"),
             ]
         );
@@ -1226,7 +1229,7 @@ mod tests {
                 f("Services"),
                 e(&m, "worker"),
                 f("New Folder (2)"),
-                Row::Heading(crate::run_list_model::TEMPORARY),
+                Row::Heading("Temporary".to_owned()),
             ]
         );
         // The filter shows a folder only above what it keeps.

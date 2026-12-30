@@ -377,6 +377,8 @@ pub const UNBOUND_ACTIONS: &[&str] = &[
     "Spring.GotoBean",
     "FerrisIDEA.AiChat",
     "FerrisIDEA.AgentInbox",
+    // The overview of all projects and tasks (SPEC-0392 behaviour 22).
+    "FerrisIDEA.Overview",
     "FerrisIDEA.AiExplainCode",
     "FerrisIDEA.SendToClaudeCode",
     "FerrisIDEA.AiExplainTerminal",
@@ -568,6 +570,8 @@ pub const ACTION_TITLES: &[(&str, &str, &str)] = &[
         "Keyboard Diagnostics",
         "Diagnostics",
     ),
+    // SPEC-0392 behaviour 22.
+    ("FerrisIDEA.Overview", "Overview", "View"),
     ("FerrisIDEA.StopUiAutomation", "Stop UI Automation", "Tools"),
     ("FerrisIDEA.StopAllAgents", "Stop All Agents", "Tools"),
     ("FerrisIDEA.ResumeAgents", "Resume Agents", "Tools"),

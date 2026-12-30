@@ -171,6 +171,8 @@ behaviour 13, SPEC-0318 v8 behaviour 13).**
   and a held Enter replace nothing more; Close by Enter gives the editor the focus. With the mouse
   alone: both buttons and Close, and the focus does not move to the button
   (`crates/workbench/tests/it/replace_in_files_keys.rs`).
+- **AK-12 (v3, behaviour 10)** ⌘↩ on macOS and Ctrl+Enter elsewhere pin the results and open the match;
+  the key of the other system does nothing.
 
 ## Out of scope
 Replace in Files for a remote project (since v6 its search follows behaviours 14 to 16). Files whose matches are only in unsaved editor text (the files to search are read on disk; since v7 the matches of a listed file come from its editor), a replace preview per match,

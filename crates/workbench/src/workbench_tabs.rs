@@ -1003,6 +1003,10 @@ impl WorkbenchView {
     /// `CloseContent` on the focused group's active tab, by its key or from the menu bar: asks as the
     /// close button does (`SPEC-0059` v9.13 behaviour 5).
     pub(super) fn close_active_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.overview_shown() {
+            self.close_overview(window, cx);
+            return;
+        }
         let gid = self.focused_group;
         if let Some(index) = self.group_tabs(gid).and_then(|t| t.active()) {
             self.close_tab_asking(gid, index, window, cx);
@@ -1696,6 +1700,7 @@ impl WorkbenchView {
                     tabs.activate(i);
                 }
                 if gid == MAIN {
+                    self.hide_overview();
                     self.diff = None;
                     self.diff_file = None;
                 }
@@ -2037,7 +2042,7 @@ impl WorkbenchView {
         // Active colours only while the keyboard focus is in this group's editor (SPEC-0061 v19
         // behaviour 6a).
         let focused = self.focused_group == gid && self.tabs_have_focus;
-        let diff_open = main && self.diff.is_some();
+        let diff_open = main && (self.diff.is_some() || self.overview_shown());
         let rel: Vec<String> = paths
             .iter()
             .map(|p| {
@@ -2165,6 +2170,7 @@ impl WorkbenchView {
                 .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
                     if gid == MAIN {
                         // A file tab closes the diff viewer's tab (SPEC-0084 v2 behaviour 6).
+                        this.hide_overview();
                         this.diff = None;
                         this.diff_file = None;
                     }
@@ -2283,7 +2289,10 @@ impl WorkbenchView {
             .flex_col()
             .flex_none()
             .children(pinned_row)
-            .child(bar.child(row))
+            .child(
+                bar.children(main.then(|| self.overview_tab(cx)).flatten())
+                    .child(row),
+            )
             .into_any_element()
     }
 
@@ -2417,6 +2426,7 @@ impl WorkbenchView {
             t.activate(index);
         }
         if gid == MAIN {
+            self.hide_overview();
             self.diff = None;
             self.diff_file = None;
         }

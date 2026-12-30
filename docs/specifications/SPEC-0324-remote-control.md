@@ -1,6 +1,7 @@
 # SPEC-0324: Remote control of the local machine (first slice of M16)
 
-- **Version:** 13 · **Date:** 2026-12-22 (v13: tools that can rewrite Git history serve a device
+- **Version:** 14 · **Date:** 2026-12-29 (v14: how long a device's agent goes on, on a host and in a
+  window, behaviour 9b); 2026-12-22 (v13: tools that can rewrite Git history serve a device
   for everything else where the host refuses the rewriting itself, behaviour 9a, AK-31);
   2026-12-22 (v12: security fix — a device's agents are its own over
   every call and connection, known by the device's key; every device may stop an agent; behaviours
@@ -222,9 +223,12 @@ part of it (see "Out of scope").
    after a reconnect and under another name; another device, and a client that only calls itself
    like the device, does not. The record ends with the host's process, and a revocation takes the
    device's agents from it at once: they run on, but no device has them (SPEC-0349 behaviours 6a to
-   6d). The host keeps each project's agent host for the life of its process,
+   6d). The host keeps each project's agent host beyond the call,
    so an agent outlives the call that started it (an agent host stops its agents with its last
-   holder, and each call's MCP server ends with the call). [ADR-0025 §4; GEN]
+   holder, and each call's MCP server ends with the call). **(v14)** `ferris-idea serve` keeps it
+   until the program ends, and ends its agents then (SPEC-0393 behaviour 14). A window that serves
+   devices (SPEC-0376) keeps it until the project's window closes: the agents of its devices end with
+   that window like all others there (SPEC-0393 AK-2). [ADR-0025 §4; GEN]
    What the person started in the window, every device with `agents` still reads and steers
    (SPEC-0349 behaviour 6). The right `ui` is not narrowed by this: such a device operates the
    person's window and sees what it shows.

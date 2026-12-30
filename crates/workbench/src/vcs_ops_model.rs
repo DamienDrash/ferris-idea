@@ -1,11 +1,14 @@
 //! The VCS operations popup and the status of fetch, pull and push (`SPEC-0109`), without drawing.
 
+use ferris_idea_i18n::{Protected, protected, t};
 use ferris_idea_vcs::{
     GitError, MergeKind, Outgoing, PullOutcome, RemoteOutcome, Stash, UpdateInfo,
 };
 
 /// The entries of the VCS operations popup: title and action, in the reference's order; the first
-/// ten carry the digits 1–9 and 0 (`SPEC-0109` v2 behaviour 6, OBS-0022 L13).
+/// ten carry the digits 1–9 and 0 (`SPEC-0109` v2 behaviour 6, OBS-0022 L13). The popup shows
+/// [`operation_title`].
+// not-shown-from: the English names beside the actions; the popup asks for the message
 pub const OPERATIONS: [(&str, &str); 16] = [
     ("Commit…", "CheckinProject"),
     ("Commit File…", "CheckinFiles"),
@@ -24,6 +27,23 @@ pub const OPERATIONS: [(&str, &str); 16] = [
     ("Copy Branch Name", "Git.CopyBranchName"),
     ("Local History", "LocalHistory.ShowHistory"),
 ];
+// not-shown-to-here
+
+/// The title of the operation `action` in the window's language; `english` is its name in
+/// [`OPERATIONS`], which the menus use too where they have the action.
+pub fn operation_title(action: &str, english: &str) -> String {
+    match action {
+        "CheckinFiles" => t!("git-ops-commit-file"),
+        "ChangesView.Revert" => t!("git-ops-rollback"),
+        "Vcs.ShowTabbedFileHistory" => t!("git-ops-history"),
+        "Compare.SameVersion" => t!("git-ops-diff"),
+        "ChangesView.AddUnversioned" => t!("git-ops-add"),
+        "Git.CopyBranchName" => t!("git-ops-copy-branch"),
+        // The menus call this action Show History, inside Local History.
+        "LocalHistory.ShowHistory" => t!("git-ops-local-history"),
+        _ => crate::menu_texts::entry(action, english),
+    }
+}
 
 /// The digit of entry `i`: 1–9, then 0 for the tenth, none after it.
 pub fn operation_digit(i: usize) -> Option<char> {
@@ -77,10 +97,10 @@ pub fn stash_message_history(typed: &[String], stashes: &[Stash]) -> Vec<String>
 /// The rows of the Update Info popup and its title (`SPEC-0144` v4 behaviour 8): the commits,
 /// newest first, then the files with Git's status letter.
 pub fn update_info_rows(info: &UpdateInfo) -> (String, Vec<String>) {
-    let title = format!(
-        "Update Info: {} commit(s), {} file(s) — Enter opens",
-        info.commits.len(),
-        info.files.len()
+    let title = t!(
+        "git-ops-update-info",
+        commits = info.commits.len(),
+        files = info.files.len()
     );
     let rows = info
         .commits
@@ -98,12 +118,13 @@ pub fn update_info_rows(info: &UpdateInfo) -> (String, Vec<String>) {
 /// The reset choice of Update Project, naming what it gives up (`SPEC-0144` v4 behaviour 9,
 /// IMP-0322), its shortcut written for the platform (`SPEC-0028` v8 behaviour 13).
 pub fn reset_choice_label(ahead: usize, macos: bool) -> String {
-    let text = match ahead {
-        0 => "Reset the current branch to its upstream (no local commits to lose) (⌥E)".into(),
-        1 => "Reset the current branch to its upstream, giving up 1 local commit (⌥E)".into(),
-        n => format!("Reset the current branch to its upstream, giving up {n} local commits (⌥E)"),
-    };
-    ferris_idea_ui::keymap::local_keys(&text, macos)
+    keys(&protected!("git-asks-update-reset", n = ahead), macos)
+}
+
+/// A text of a question about losing work, its shortcuts written for the platform: ⌘ is Ctrl and
+/// ⌥ is Alt outside macOS (`SPEC-0028` v8 behaviour 13).
+pub fn keys(text: &Protected, macos: bool) -> String {
+    ferris_idea_ui::keymap::local_keys(text.as_str(), macos)
 }
 
 /// Status text after a reset to the upstream (`SPEC-0144` v4 behaviour 9).
@@ -304,12 +325,12 @@ fn pull_text(done: &Result<PullOutcome, GitError>) -> String {
 pub fn stash_diff_rows(files: &[ferris_idea_vcs::StashFile]) -> Vec<ferris_idea_vcs::DiffRow> {
     let mut rows = Vec::new();
     for f in files {
-        let what = match (f.old.is_empty(), f.new.is_empty()) {
-            (true, false) => " (new)",
-            (false, true) => " (deleted)",
-            _ => "",
+        let name = match (f.old.is_empty(), f.new.is_empty()) {
+            (true, false) => t!("git-ops-stash-file-new", path = &f.path),
+            (false, true) => t!("git-ops-stash-file-deleted", path = &f.path),
+            _ => f.path.clone(),
         };
-        let header = format!("── {}{what}", f.path);
+        let header = format!("── {name}");
         rows.push(ferris_idea_vcs::DiffRow {
             kind: None,
             left: Some((0, header.clone())),
@@ -376,19 +397,41 @@ pub fn rollback_rows(
 }
 
 /// The confirmation of Rollback, naming the number of files (behaviour 12); one file by name.
-pub fn rollback_question(paths: &[String]) -> String {
+pub fn rollback_question(paths: &[String]) -> Protected {
     match paths {
-        [one] => format!("Roll back the changes of {one}?"),
-        _ => format!("Roll back the changes of {} files?", paths.len()),
+        [one] => protected!("git-asks-rollback-one", file = one),
+        _ => protected!("git-asks-rollback-many", n = paths.len()),
     }
 }
 
-/// The first row of the confirmation (behaviour 12).
-pub fn rollback_button(n: usize) -> String {
-    match n {
-        1 => "Rollback 1 file".into(),
-        n => format!("Rollback {n} files"),
+/// The names a question lists before it says how many more there are.
+const NAMED: usize = 8;
+
+/// The files of a question about losing their text (`SPEC-0063` v16 behaviour 10): their names, and
+/// from the ninth on how many more. A name cannot change what the question appears to say.
+pub fn rollback_names(paths: &[String]) -> Protected {
+    let first: Vec<String> = paths
+        .iter()
+        .take(NAMED)
+        .map(|p| crate::trust_model::plain(p))
+        .collect();
+    let files = first.join(", ");
+    match paths.len().saturating_sub(NAMED) {
+        0 => Protected::english(files),
+        n => protected!("git-asks-rollback-more", files = &files, n = n),
     }
+}
+
+/// The question once the Local History could not keep the texts of `paths` (`SPEC-0063` v16
+/// behaviour 27).
+pub fn rollback_unkept(paths: &[String]) -> Protected {
+    let files = rollback_names(paths);
+    protected!("git-asks-rollback-unkept", files = files.as_str())
+}
+
+/// The first row of the confirmation (behaviour 12).
+pub fn rollback_button(n: usize) -> Protected {
+    protected!("git-asks-rollback-files", n = n)
 }
 
 #[cfg(test)]
@@ -415,19 +458,36 @@ mod tests {
         let (_, none) = rollback_rows(&status, Some("new.txt"));
         assert!(none.iter().all(|c| !c));
         assert_eq!(
-            rollback_question(&["a".into()]),
+            rollback_question(&["a".into()]).as_str(),
             "Roll back the changes of a?"
         );
         assert_eq!(
-            rollback_question(&["a".into(), "b".into()]),
+            rollback_question(&["a".into(), "b".into()]).as_str(),
             "Roll back the changes of 2 files?"
         );
-        assert_eq!(rollback_button(1), "Rollback 1 file");
-        assert_eq!(rollback_button(3), "Rollback 3 files");
+        assert_eq!(rollback_button(1).as_str(), "Rollback 1 file");
+        assert_eq!(rollback_button(3).as_str(), "Rollback 3 files");
+        // SPEC-0063 v16 behaviour 10: names, then how many more; no name bends the question.
+        let many: Vec<String> = (1..=10).map(|i| format!("f{i}")).collect();
+        let names = |n: usize| String::from(rollback_names(&many[..n]));
+        assert_eq!(names(2), "f1, f2");
+        assert_eq!(names(8), "f1, f2, f3, f4, f5, f6, f7, f8");
+        assert_eq!(names(10), "f1, f2, f3, f4, f5, f6, f7, f8 and 2 more");
+        let bent = rollback_names(&["a\n\u{202e}b".into()]);
+        assert!(!bent.as_str().contains(['\n', '\u{202e}']), "{bent}");
     }
 
     use super::*;
     use ferris_idea_vcs::RefUpdate;
+
+    /// SPEC-0369 behaviours 2 and 7: every operation has a message, and its English is the name
+    /// in the table.
+    #[test]
+    fn every_operation_has_its_message() {
+        for (english, action) in OPERATIONS {
+            assert_eq!(operation_title(action, english), english);
+        }
+    }
 
     fn outcome(ok: bool, updates: &[(&str, &str)], messages: &str) -> RemoteOutcome {
         RemoteOutcome {

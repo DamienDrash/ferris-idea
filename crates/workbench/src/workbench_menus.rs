@@ -840,7 +840,11 @@ impl WorkbenchView {
     pub fn open_new_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // An extra node or a library has no folder: new files go to the project folder
         // (SPEC-0061 v4 behaviour 16).
-        let path = if self.tree.is_virtual(self.tree.selected) {
+        let path = if self.tree.is_deleted(self.tree.selected) {
+            // Beside the deleted item (SPEC-0275 v32 behaviour 52).
+            let was = self.tree.selected_path();
+            was.parent().unwrap_or(&self.root).to_path_buf()
+        } else if self.tree.is_virtual(self.tree.selected) {
             self.root.clone()
         } else {
             self.tree.selected_path().to_path_buf()
@@ -1869,6 +1873,7 @@ impl WorkbenchView {
                 });
             }
             self.relist(&deleted);
+            self.keep_deleted_rows();
             self.tree = self.tree.reloaded();
         }
         window.focus(&self.tree_focus, cx);
@@ -2246,16 +2251,23 @@ impl WorkbenchView {
         }
     }
 
-    /// A small frame near the top of the window, as the reference's popups for names.
+    /// A small frame near the top of the window, as the reference's popups for names, on a layer
+    /// over the whole window: a press beside it does nothing (`SPEC-0275` behaviour 28e).
     fn popup(&self, id: &'static str) -> gpui::Stateful<gpui::Div> {
         let p = Palette::current();
         div()
             .id(id)
             .absolute()
-            .top(px(96.))
-            .left_0()
-            .right_0()
+            .inset_0()
+            .pt(px(96.))
+            .occlude()
+            .on_any_mouse_down(|_, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+            })
+            .on_scroll(|_, _, cx| cx.stop_propagation())
             .flex()
+            .items_start()
             .justify_center()
             .text_color(c(p.ui_text))
     }
@@ -2352,7 +2364,37 @@ impl WorkbenchView {
                 .child(match &prompt.error {
                     Some(e) => div().text_color(c(p.error_text)).child(e.clone()),
                     None => div().text_color(c(p.ui_dim)).child(hint),
-                }),
+                })
+                .child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap_2()
+                        .child(
+                            crate::modal_layer::dialog_button(
+                                "name-cancel",
+                                ferris_idea_i18n::t!("common-cancel"),
+                                false,
+                            )
+                            .on_click(cx.listener(
+                                |this, _: &ClickEvent, window, cx| {
+                                    this.finish_name_prompt(false, window, cx)
+                                },
+                            )),
+                        )
+                        .child(
+                            crate::modal_layer::dialog_button(
+                                "name-ok",
+                                ferris_idea_i18n::t!("common-ok"),
+                                true,
+                            )
+                            .on_click(cx.listener(
+                                |this, _: &ClickEvent, window, cx| {
+                                    this.finish_name_prompt(true, window, cx)
+                                },
+                            )),
+                        ),
+                ),
         )
     }
 

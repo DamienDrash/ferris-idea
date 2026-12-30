@@ -41,17 +41,18 @@ debugpy. Python support is <Status is="works" />; its limits are listed under
   In a project you have not trusted, only pyright starts, and it uses the Python on your `PATH`
   instead of the project's environment. basedpyright and pylsp wait until you trust the project.
 
-- **debugpy** for debugging, in the `python3` that is first on your `PATH` (the debug adapter
-  is started with it):
+- **debugpy** for debugging, in the project's environment:
 
   <Command
-    macos="python3 -m pip install debugpy"
-    linux="python3 -m pip install debugpy"
+    macos=".venv/bin/python -m pip install debugpy"
+    linux=".venv/bin/python -m pip install debugpy"
   />
 
-  The Python of Homebrew, Debian and Ubuntu refuses this with `externally-managed-environment`. Then
-  put the tools in [a folder of their own](/start/first-ten-minutes/#2-install-the-language-server-and-the-debugger) and
-  start Ferris IDEA with that folder first on the `PATH`.
+  Without it there, Ferris IDEA uses the debugpy of the `python3` that is first on your `PATH`. The
+  Python of Homebrew, Debian and Ubuntu refuses an installation with `externally-managed-environment`;
+  use an environment of the project, or
+  [a folder of their own](/start/first-ten-minutes/#2-install-the-language-server-and-the-debugger)
+  for the tools.
 
 - Optionally **ruff** or **black** for formatting, and **pytest** for the test tree, in the
   project's environment.
@@ -150,13 +151,12 @@ Rename comes from the server.
 - The ruff linter is not run; Ferris IDEA's own Python inspections (unused import and variable,
   bare `except`, shadowed names, unresolved names, method could be static) and the server's
   diagnostics are.
-- The debug adapter runs with `python3` from the `PATH`, not with the selected interpreter.
 
 ## When it does not work
 
 - **"No Python language server: … not found"**: install one of the three servers.
-- **"Cannot debug Python: debugpy is not installed (pip install debugpy)"**: install debugpy into
-  the `python3` on your `PATH`, not only into the project's environment.
+- **"Cannot debug Python: debugpy is not installed for …"**: run the command the message names. It
+  installs debugpy into the interpreter the project uses.
 - **Imports are marked unresolved**: the selected interpreter is not the one with the packages;
   click the interpreter in the status bar and choose the project's environment. In a project you
   have not trusted, packages of its environment stay unresolved until you trust it.

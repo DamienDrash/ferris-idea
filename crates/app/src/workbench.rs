@@ -1305,7 +1305,7 @@ impl SelfTest {
                     Box::new(|b, _| {
                         let hints = b.empty_editor_hints();
                         !b.tool_window_shown(ferris_idea_workbench::tool_windows::ToolWindow::Project)
-                            || hints.last().is_some_and(|(label, _)| *label == "Navigation Bar")
+                            || hints.last().is_some_and(|(label, _)| label == "Navigation Bar")
                     }),
                 ),
                 Step::WaitFor(
@@ -3195,7 +3195,7 @@ impl SelfTest {
                             let v = v.read(cx);
                             let rows = v.branch_rows();
                             rows.first().is_some_and(|r| {
-                                r.current && r.text == ferris_idea_workbench::git_branch_tree::CURRENT_ROW
+                                r.current && r.text == ferris_idea_workbench::git_branch_tree::current_row()
                             }) && rows.iter().any(|r| r.text == "Local")
                                 && rows.iter().any(|r| r.text == "log-side" && r.depth == 1)
                         })
@@ -3438,7 +3438,7 @@ impl SelfTest {
                                 && rows.iter().any(|r| r.text == "log-side" && r.favorite)
                                 && !rows.iter().any(|r| r.text == "selftest-new")
                                 && rows.first().is_some_and(|r| {
-                                    r.text == ferris_idea_workbench::git_branch_tree::CURRENT_ROW
+                                    r.text == ferris_idea_workbench::git_branch_tree::current_row()
                                 })
                         })
                     }),
@@ -17412,7 +17412,7 @@ fn db_compare_steps() -> Vec<Step> {
                     v.read(cx)
                         .schema_diff()
                         .and_then(|d| d.choice.as_ref()?.confirmation())
-                        .is_some_and(|t| t.contains("all rows of table extra"))
+                        .is_some_and(|t| t.as_str().contains("all rows of table extra"))
                 })
             }),
         ),

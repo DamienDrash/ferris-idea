@@ -2,7 +2,7 @@
 ### needs native review
 
 run-config-title = Run-/Debug-Konfigurationen
-run-config-select-first = Wähle eine Konfiguration zum Ausführen
+run-config-select-first = Wählen Sie eine Konfiguration zum Ausführen
 run-config-remote = Die Konfigurationen eines entfernten Projekts liegen auf seinem Host; hier werden sie nur zum Lesen gezeigt.
 
 run-config-back = ‹ Konfigurationen
@@ -23,7 +23,7 @@ run-config-empty = leer
 run-config-folder-of = Ordner { $name }
 run-config-template-name = Vorlage { $kind }
 
-run-config-folder-empty = In diesem Ordner ist noch keine Konfiguration. Er wird mit der ersten in run.toml geschrieben: Wähle eine Konfiguration und dort unter „Ordner“ diesen Ordner.
+run-config-folder-empty = In diesem Ordner ist noch keine Konfiguration. Er wird mit der ersten in run.toml geschrieben: Wählen Sie eine Konfiguration und dort unter „Ordner“ diesen Ordner.
 run-config-folder-members = In diesem Ordner: { $names }
 run-config-folder-remove = Ordner entfernen
 run-config-folder-remove-hint = Seine Konfigurationen bleiben; sie stehen dann ohne Ordner in der Liste.
@@ -34,7 +34,7 @@ run-config-template-about = Eine neue Konfiguration dieses Typs beginnt als Kopi
 run-config-interpreter-hint = anstelle von `{ $program }`; leer für `{ $program }`
 run-config-options-hint = steht direkt nach dem Programm, Anführungszeichen wie in einer Shell
 
-run-config-choose = Wähle eine Konfiguration oder füge mit ⌘N eine hinzu
+run-config-choose = Wählen Sie eine Konfiguration oder fügen Sie mit ⌘N eine hinzu
 run-config-detected = Aus den Build-Dateien erkannt: Kopieren (⌘D) macht daraus eine bearbeitbare Konfiguration.
 run-config-temporary = Temporär: nur für diese Sitzung behalten.
 run-config-save-temporary = Konfiguration speichern

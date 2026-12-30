@@ -215,6 +215,60 @@ impl LocalHistory {
         Ok(())
     }
 
+    /// The history at `place` beneath the project folder `root`, both as for [`Self::record_saved`].
+    pub fn beneath(root: &Path, place: &Path) -> Result<Self, HistoryError> {
+        Self::at(root, root.to_path_buf(), place.to_path_buf())
+    }
+
+    /// Records what `files` (relative to `folder`) hold on the disk and labels it `label`, before
+    /// something throws it away (`SPEC-0063` v16 behaviour 27). Gives back the files whose contents
+    /// are not kept: too large, outside of the project, no regular file, or not read or written. A
+    /// file that is not there has nothing to lose.
+    pub fn keep(&mut self, folder: &Path, files: &[String], label: &str) -> Vec<String> {
+        let kept = |file: &&String, history: &mut Self| {
+            let file = folder.join(file.as_str());
+            if let Err(e) = std::fs::symlink_metadata(&file)
+                && beneath::is_gone(&e)
+            {
+                return true;
+            }
+            let Ok(place) = file.strip_prefix(&history.root) else {
+                return false;
+            };
+            let path = place.to_string_lossy().replace('\\', "/");
+            let read = beneath::Entry::inside(&history.root, place, false)
+                .and_then(|e| e.read(MAX_RECORDED_BYTES));
+            read.is_ok_and(|(_, bytes)| {
+                history
+                    .add(&path, now_ms(), RevisionKind::Change, Some(&bytes))
+                    .and_then(|_| history.label_once(&path, label))
+                    .is_ok()
+            })
+        };
+        files.iter().filter(|f| !kept(f, self)).cloned().collect()
+    }
+
+    /// Labels the newest contents of `path`, once however often it is asked for.
+    fn label_once(&mut self, path: &str, label: &str) -> Result<(), HistoryError> {
+        let newest = self
+            .entries
+            .iter()
+            .rev()
+            .find(|e| e.path.as_deref() == Some(path));
+        if newest.is_some_and(|e| e.label.as_deref() == Some(label)) {
+            return Ok(());
+        }
+        self.append(Entry {
+            id: None,
+            path: Some(path.to_owned()),
+            time: now_ms(),
+            hash: None,
+            size: 0,
+            label: Some(label.to_owned()),
+            kind: RevisionKind::Label,
+        })
+    }
+
     fn at(root: &Path, base: PathBuf, place: PathBuf) -> Result<Self, HistoryError> {
         let mut history = Self {
             root: root.to_path_buf(),

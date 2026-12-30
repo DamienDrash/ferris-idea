@@ -28,16 +28,19 @@ pub enum Section {
     Plugins,
     /// Ferris IDEA's own material (behaviour 19).
     Learn,
+    /// All projects and tasks (`SPEC-0392` behaviour 22).
+    Overview,
 }
 
 impl Section {
-    /// Every section, in the column's order; ⌘1 to ⌘5 choose them (behaviour 11, v3).
-    pub const ALL: [Section; 5] = [
+    /// Every section, in the column's order; ⌘1 to ⌘6 choose them (behaviour 11, v7).
+    pub const ALL: [Section; 6] = [
         Section::Projects,
         Section::Ssh,
         Section::Customize,
         Section::Plugins,
         Section::Learn,
+        Section::Overview,
     ];
 
     /// The section's name in the column.
@@ -48,6 +51,7 @@ impl Section {
             Section::Customize => "Customize",
             Section::Plugins => "Plugins",
             Section::Learn => "Learn",
+            Section::Overview => "Overview", // not-shown: the window says overview-title
         }
     }
 
@@ -59,6 +63,7 @@ impl Section {
             Section::Customize => "fileTypes/config",
             Section::Plugins => "nodes/module",
             Section::Learn => "status/info",
+            Section::Overview => "ferris-idea/overview",
         }
     }
 
@@ -449,7 +454,7 @@ mod tests {
         assert!(filter(&rows, "zzz").is_empty());
     }
 
-    /// SPEC-0355 AK-1: ↓ and ↑ wrap; the sections in their order with ⌘1 to ⌘5 (v3).
+    /// SPEC-0355 AK-1: ↓ and ↑ wrap; the sections in their order with ⌘1 to ⌘6 (v3, v7).
     #[test]
     fn steps_wrap_and_digits_choose_sections() {
         assert_eq!(step(0, 3, true), 1);
@@ -458,14 +463,22 @@ mod tests {
         assert_eq!(step(0, 0, true), 0);
         assert_eq!(
             Section::ALL.map(Section::title),
-            ["Projects", "SSH", "Customize", "Plugins", "Learn"]
+            [
+                "Projects",
+                "SSH",
+                "Customize",
+                "Plugins",
+                "Learn",
+                "Overview"
+            ]
         );
         assert_eq!(Section::Ssh.group(), Some("Remote Development"));
         assert_eq!(Section::Projects.group(), None);
         assert_eq!(Section::of_digit("1"), Some(Section::Projects));
         assert_eq!(Section::of_digit("2"), Some(Section::Ssh));
         assert_eq!(Section::of_digit("5"), Some(Section::Learn));
-        assert_eq!(Section::of_digit("6"), None);
+        assert_eq!(Section::of_digit("6"), Some(Section::Overview));
+        assert_eq!(Section::of_digit("7"), None);
         assert_eq!(Section::of_digit("0"), None);
     }
 

@@ -5,6 +5,7 @@
 
 use gpui::{Context, Window, div, prelude::*, px};
 
+use super::ai_sessions_section::{NEEDS_ME_ROW, TURN_END_ROW};
 use super::{SettingsView, hit_label};
 use crate::palette::Palette;
 use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
@@ -46,6 +47,22 @@ pub(super) fn help_line(test_id: &'static str, text: &'static str) -> gpui::Div 
         .relative()
         .semantics(Semantics::new(Role::Label).name(text).test_id(test_id))
         .child(text)
+}
+
+/// The label of a setting whose row is no option, a node of the semantic tree as the options'
+/// labels are; `shown` is what is drawn.
+pub(super) fn row_label(name: &str, shown: impl IntoElement) -> gpui::Div {
+    let id = name
+        .to_lowercase()
+        .replace(|c: char| !c.is_alphanumeric(), "-");
+    div()
+        .relative()
+        .semantics(
+            Semantics::new(Role::Label)
+                .name(name)
+                .test_id(format!("settings-{id}-label")),
+        )
+        .child(shown)
 }
 
 impl SettingsView {
@@ -94,7 +111,9 @@ impl SettingsView {
             .gap_2()
             .rounded(px(4.))
             .cursor_pointer()
-            .when(on, |d| d.child(self.row_in_view()))
+            .when(on && !self.font_preview_keys, |d| {
+                d.child(self.row_in_view())
+            })
             .when(!on, |d| d.hover(|s| s.bg(c(p.tree_hover))))
             .child(div().flex_none().child(mark.glyph()))
             .child(
@@ -125,13 +144,19 @@ impl SettingsView {
     /// takes Space, Enter or ⌫ until it is clicked, typed into or the page changes (behaviour 17,
     /// as the keymap list in behaviour 16).
     pub(super) fn give_page_keys(&mut self, i: usize, window: &mut Window, cx: &mut gpui::App) {
+        if self.selected != i {
+            self.keep_plugin();
+        }
         self.selected = i;
+        // On Keep while a plugin's row asks.
+        self.row_cell = if self.removing.is_some() { 2 } else { 0 };
         self.row_chosen = true;
         self.list_keys = true;
         self.list_has_keys = false;
         self.search_keys = false;
         self.header_at = None;
         self.status_at = None;
+        self.font_step = None;
         self.query_marked = false;
         window.focus(&self.focus, cx);
     }
@@ -157,6 +182,9 @@ impl SettingsView {
             Page::Ai if row == 2 => self.toggle_inline_completion(cx),
             Page::Ai if row == 4 => self.toggle_mcp_http(cx),
             Page::Ai if row == 6 => self.toggle_ui_driver_external(cx),
+            Page::Ai if matches!(row, NEEDS_ME_ROW | TURN_END_ROW) => {
+                self.toggle_session_notice(row, cx)
+            }
             Page::Advanced => self.step_advanced(0, cx),
             Page::DevContainers if row < super::devcontainers_page::SWITCH_ROWS => {
                 self.toggle_devc_switch(row, cx)
@@ -169,13 +197,12 @@ impl SettingsView {
 
 /// Whether option `row` of `page` weakens a protection or lets others in: a classical SSH key
 /// exchange or an own ProxyCommand (ADR-0025), MCP over HTTP, agents operating the window
-/// (`SPEC-0319`), and every row of Dev Containers (`SPEC-0371` v7). These are the user's own: their row declares the effect reserved for the user,
-/// so UI automation cannot switch them (`SPEC-0105` v11 behaviour 17).
+/// (`SPEC-0319`), and every row of Dev Containers (`SPEC-0371` v7). These are the user's own: their
+/// row declares the effect reserved for the user, so UI automation cannot switch them (`SPEC-0105`
+/// v11 behaviour 17).
 pub(super) fn user_only(page: Page, row: usize) -> bool {
-    matches!(
-        (page, row),
-        (Page::VersionControl, 3 | 4) | (Page::Ai, 4 | 6) | (Page::DevContainers, _)
-    )
+    page == Page::DevContainers
+        || crate::settings_rows::of(page).any(|r| r.at == Some(row) && r.guarded)
 }
 
 /// Whether a key goes on with the search: printable text while the search holds text and has the

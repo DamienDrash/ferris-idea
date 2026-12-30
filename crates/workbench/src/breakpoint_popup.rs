@@ -617,10 +617,12 @@ impl Render for BreakpointPopup {
                     )
                     .child(div().flex_1())
                     .child(
-                        crate::metrics::button("breakpoint-popup-done", t!("common-done"), true)
-                            .on_click(
-                                cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.done(cx)),
-                            ),
+                        crate::modal_layer::dialog_button(
+                            "breakpoint-popup-done",
+                            t!("common-done"),
+                            true,
+                        )
+                        .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.done(cx))),
                     ),
             )
     }

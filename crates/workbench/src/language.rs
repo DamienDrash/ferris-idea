@@ -25,7 +25,24 @@ pub fn follow_setting(
     if before.appearance.language != settings.appearance.language {
         i18n::apply(&settings.appearance.language);
         crate::menu_bar::follow_language(cx);
+        // Later: the window whose settings page changed it is being updated now.
+        cx.defer(retitle);
         cx.refresh_windows();
+    }
+}
+
+/// Gives the open project windows their title in the language in use.
+fn retitle(cx: &mut App) {
+    for window in cx.windows() {
+        let Some(window) = window.downcast::<crate::WorkbenchView>() else {
+            continue;
+        };
+        // A window that closed meanwhile needs no title.
+        let _ = window.update(cx, |bench, window, _| {
+            if let Some(title) = bench.remote_title() {
+                window.set_window_title(&title);
+            }
+        });
     }
 }
 

@@ -59,7 +59,7 @@ breakpoints-field-condition = Bedingung des Feldes
 breakpoints-only-when-true = nur anhalten, wenn wahr
 breakpoints-field-stop = Anhalten bei: { $access }
 
-breakpoints-no-lines = Keine Zeilenhaltepunkte. Klicke auf eine Zeilennummer, um einen hinzuzufügen.
+breakpoints-no-lines = Keine Zeilenhaltepunkte. Klicken Sie auf eine Zeilennummer, um einen hinzuzufügen.
 breakpoints-line-group = Zeilenhaltepunkte
 breakpoints-go-to-source = Zum Quellcode (F4)
 breakpoints-add-method = + Methodenhaltepunkt (⌘N)

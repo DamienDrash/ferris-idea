@@ -4,9 +4,9 @@
 merge-title = Merge-Konflikte
 merge-result = Ergebnis
 
-merge-yours-branch = Deine ({ $branch })
-merge-yours-rebased = Deine (beim Rebase)
-merge-yours-head = Deine (HEAD)
+merge-yours-branch = Ihre ({ $branch })
+merge-yours-rebased = Ihre (beim Rebase)
+merge-yours-head = Ihre (HEAD)
 merge-theirs = Andere
 merge-theirs-rebase = Andere (Ziel des Rebase)
 
@@ -31,7 +31,7 @@ merge-still-open =
         [one] 1 Konflikt noch offen
        *[other] { $n } Konflikte noch offen
     }
-merge-take-first = Übernimm zuerst eine Seite oder bearbeite das Ergebnis
+merge-take-first = Übernehmen Sie zuerst eine Seite oder bearbeiten Sie das Ergebnis
 merge-all-resolved = Alle Konflikte gelöst
 merge-open-of = { $open } von { $all } Konflikten offen
 merge-changes =

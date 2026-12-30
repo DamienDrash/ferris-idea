@@ -105,17 +105,17 @@ servers and debug adapters are not included; Ferris IDEA names the install comma
 
 <a id="whats-new"></a><a id="whats-new-in-15"></a>
 
-## What's New in 1.19
+## What's New in 1.20
 
-Released on 2026-12-29.
+Released on 2026-12-30.
 
-- Intel Macs have a download. It is Experimental: a contributor tested a test build of it on a MacBook Pro (15,1)
-  with macOS 15.8.5; it is not tested on our own hardware.
-- Stopping an agent also ends the programs it started, and quitting ends every agent that Ferris IDEA hosts.
-- In safe mode, Run, Debug and Commit say before you press them that they are held back.
-- An empty Run window and a search without a result have a button for the next step.
-- The MCP server offers six short guides for work in several steps; a guide grants no right.
-- The caret in an empty field stands before the hint.
+- A new tab, Overview, lists your projects with their agent tasks: state, last message, changes, checks and cost.
+- The overview starts with every request that waits for you; a command can be allowed once right there.
+- Rollback in the Commit window names the files and first keeps their text in the Local History.
+- A deleted file keeps its row in the Project tree, struck through, with a button that brings it back.
+- The Commit window, the Git log, branches and containers speak German, Simplified Chinese and Bulgarian.
+- Shortcuts, plugins and trusted locations in Settings have buttons on their rows, for mouse and keyboard.
+- One click opens a result of Search Everywhere.
 
 In plain words: [What's new](https://damiendrash.github.io/ferris-idea/whats-new/). Every change:
 [CHANGELOG.md](CHANGELOG.md).
@@ -210,7 +210,7 @@ line in a local log. [Grant rights to an agent](https://damiendrash.github.io/fe
 > database included, goes to the provider of its model.
 > [Every known limit](https://damiendrash.github.io/ferris-idea/explanation/security-and-privacy/#known-limits)
 
-Ferris IDEA offers 508 MCP tools. Counted with v1.19.1 on 2026-12-29. A count says nothing about depth:
+Ferris IDEA offers 508 MCP tools. Counted with v1.20.0 on 2026-12-30. A count says nothing about depth:
 [all tools with their rights](https://damiendrash.github.io/ferris-idea/reference/mcp-tools/).
 
 ## Use It, or Not Yet

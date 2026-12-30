@@ -7,7 +7,8 @@
 //! dictionary or registry lives in a file of its own: its note stands here without Undo.
 
 use ferris_idea_core::IdeSettings;
-use gpui::{Context, Window, div, prelude::*, px};
+use ferris_idea_i18n::t;
+use gpui::{Context, SharedString, Window, div, prelude::*, px};
 
 use super::{KeyZone, SettingsView, change_words};
 use crate::palette::{Palette, Status};
@@ -36,6 +37,10 @@ pub(super) enum StatusButton {
     /// The answers to Reset Page…
     Keep,
     Reset,
+    /// The answers before closing with AI fields not applied.
+    Stay,
+    Discard,
+    Apply,
 }
 
 impl SettingsView {
@@ -44,6 +49,7 @@ impl SettingsView {
     pub(super) fn remember(&mut self, before: IdeSettings) {
         self.note = None;
         self.asking_reset = None;
+        self.asking_close = false;
         self.undo = change_words::change(&before, &self.ide).map(|text| Undo {
             page: self.page,
             row: self.selected,
@@ -126,7 +132,13 @@ impl SettingsView {
 
     /// The buttons the line shows now, in their order.
     pub(super) fn status_buttons(&self) -> Vec<StatusButton> {
-        if self.asking_reset.is_some() {
+        if self.asking_close {
+            vec![
+                StatusButton::Stay,
+                StatusButton::Discard,
+                StatusButton::Apply,
+            ]
+        } else if self.asking_reset.is_some() {
             vec![StatusButton::Keep, StatusButton::Reset]
         } else if self.undo_offered().is_some() {
             vec![StatusButton::Undo]
@@ -137,6 +149,13 @@ impl SettingsView {
 
     /// The text of the line and whether it is an error.
     pub fn status_text(&self, cx: &gpui::App) -> (String, bool) {
+        if self.asking_close {
+            let open = self.ai_unapplied(cx);
+            let names: Vec<&str> = (open.iter())
+                .map(|i| crate::settings_rows::label_at(Page::Ai, super::AI_OPTION_ROWS + i))
+                .collect();
+            return (t!("settings-close-ask", fields = names.join(", ")), false);
+        }
         if let Some(n) = self.asking_reset {
             let (what, to) = (
                 change_words::settings_words(n),
@@ -249,6 +268,7 @@ impl SettingsView {
                 );
                 self.leave_button(window, cx);
             }
+            Some(b) => self.answer_close(*b, window, cx),
             None => {}
         }
         cx.notify();
@@ -263,14 +283,23 @@ impl SettingsView {
             None => self.undo.as_ref().is_some_and(|u| u.guarded),
         };
         let change = self.undo.as_ref().map_or("", |u| u.text.as_str());
+        let plain =
+            |id: &'static str, label: String| (id, SharedString::from(label.clone()), label);
         let button = |(i, b): (usize, StatusButton)| {
             let (id, label, name) = match b {
-                StatusButton::Undo => ("settings-undo", "Undo", format!("Undo: {change}")),
-                StatusButton::Keep => ("settings-reset-keep", "Keep", "Keep".to_owned()),
-                StatusButton::Reset => ("settings-reset-page", "Reset", "Reset".to_owned()),
+                StatusButton::Undo => ("settings-undo", "Undo".into(), format!("Undo: {change}")),
+                StatusButton::Keep => ("settings-reset-keep", "Keep".into(), "Keep".to_owned()),
+                StatusButton::Reset => ("settings-reset-page", "Reset".into(), "Reset".to_owned()),
+                StatusButton::Stay => plain("settings-close-stay", t!("settings-close-stay")),
+                StatusButton::Discard => {
+                    plain("settings-close-discard", t!("settings-close-discard"))
+                }
+                StatusButton::Apply => plain("settings-close-apply", t!("settings-close-apply")),
             };
             let effect = match b {
-                StatusButton::Keep => Effect::None,
+                StatusButton::Keep | StatusButton::Stay | StatusButton::Discard => Effect::None,
+                // As Apply beside a field: an address may be asked.
+                StatusButton::Apply => Effect::Http,
                 _ if guarded => Effect::Trust,
                 _ => Effect::Write,
             };

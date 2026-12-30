@@ -17,7 +17,10 @@ pub struct Group<K> {
 
 /// Estimated width of a text button with `label` (8 px padding on both sides, 4 px gap).
 pub fn text_width(label: &str) -> f32 {
-    label.chars().count() as f32 * 7.5 + 20.0
+    // A Chinese character is about as wide as it is high.
+    let wide = |c: char| c >= '\u{2E80}';
+    let of = |c| if wide(c) { 13.5 } else { 7.5 };
+    label.chars().map(of).sum::<f32>() + 20.0
 }
 
 /// The keys of `groups` that stay in the row and those that go into the ⋮ menu, both in row

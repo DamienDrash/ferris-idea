@@ -1,6 +1,6 @@
 # SPEC-0054: Debugging through MCP
 
-- **Version:** 7 · **Date:** 2026-12-04 (v7: behaviour 5 says that `debug_stop` checks the right
+- **Version:** 8 · **Date:** 2026-12-30 (v8: debugpy of the selected interpreter, behaviour 6, AK-9); 2026-12-04 (v7: behaviour 5 says that `debug_stop` checks the right
   `debug`, as it has since SPEC-0053 v8 (#724); no change of behaviour); 2026-11-16 (v6: registers, memory and disassembly of a stopped native session, behaviour 11, AK-6–8, OBS-0071 O5); 2026-11-16 (v5: `debug_sessions` lists the open sessions, behaviour 10, AK-5, OBS-0071 G5; deviation IMP-0446); 2026-11-13 (v4: Go programs and tests with Delve; v3: Python scripts through debugpy, waiting for a program that still runs, inspecting is logged; v2: pending breakpoints in the state, `source_map`)
 - **Sources:** GEN (agents set breakpoints, run to them, step and inspect variables; F-070, F-071), STD
   (Debug Adapter Protocol: `launch`, `setBreakpoints`, `stopped`/`exited`/`terminated` events,
@@ -36,7 +36,10 @@ variables, expressions — under the user's `debug` right.
    session ends a process), and an agent without it gets the refusal of SPEC-0053. [GEN, SPEC-0053]
 6. **Python (v3):** a program ending in `.py` is started with debugpy (`type` `python`, the
    internal console, only the project's own code) and the workspace's selected interpreter, as
-   the window's Debug action does (SPEC-0091 v2); Developer Mode is not needed for it. Before,
+   the window's Debug action does (SPEC-0091 v2). **(v8)** debugpy is looked for as in the window
+   (SPEC-0091 v25): in that interpreter, else in `python3` on the search path, after the right and the
+   project's trust were checked; the refusal names the interpreter and the command that installs it.
+   Developer Mode is not needed for it. Before,
    `debug_start` handed a Python script to lldb-dap, which refused it as not executable, and an
    agent could reach Python only by attaching. [STD, GEN]
 7. **A program that still runs (v3):** when a wait ends first the state is `running` and no
@@ -131,6 +134,10 @@ variables, expressions — under the user's `debug` right.
   capabilities is refused with the three reasons and gets no request
   (`an_adapter_without_native_reads_is_refused_with_a_reason`). Over MCP without the `debug`
   right all three tools are refused (`protocol.rs` `debugging_needs_the_debug_right`).
+- **AK-9 (v8, behaviour 6)** In a project with a `.venv`, `debug_start` starts the environment's
+  adapter, names the interpreter and the command when debugpy is missing, and does not start the
+  interpreter while the project is not trusted
+  (`safe_mode_debug::python_is_debugged_with_the_environment_of_the_project`).
 - **AK-8 (v6)** With lldb-dap and a real C program (skipped without lldb-dap, a C compiler or
   unattended debugging): stopped at a breakpoint, the registers of the top frame hold the program
   counter equal to the frame's instruction address, `readMemory` of a known 32-byte buffer at the

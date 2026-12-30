@@ -1,6 +1,7 @@
 # SPEC-0129: Editor, Font, Build Tools, Languages and Terminal settings
 
-- **Version:** 13 · **Date:** 2026-12-29 (v13: Shell path and Protected branches apply when the field is
+- **Version:** 14 · **Date:** 2026-12-29 (v14: every control of the Font page by Tab, behaviour 10,
+  AK-17, roadmap M25.5; v13: Shell path and Protected branches apply when the field is
   left, behaviour 6, AK-16; v12: a settings file that is a symbolic link is written through, behaviour 12, AK-15); 2026-12-26 (v11: the shell of an empty setting on Windows, behaviour 6, AK-14); 2026-12-23 (v10: an open window takes over a change of the file, behaviours
   7 and 13, AK-13; v9: a change writes only what it changed, behaviour 12,
   AK-12; v8, 2026-11-16: the pages' fields take Select All and the clipboard
@@ -104,6 +105,15 @@ next start.
     line spacing; it starts with a sample and can be edited, Escape and Tab leave it; it is not
     saved. The list entries, fields and preview are nodes of the semantic tree. Typography
     settings are not offered (Known deviations). [OBS, GEN]
+    (v14) Tab goes through the page in reading order: the families, −, field and + of Size, the same
+    of Line spacing, the ligatures, the preview, then the next part of the dialog; Shift+Tab goes
+    back. The one with the keys has the one focus outline and rolls into view (SPEC-0388 behaviours
+    67, 68, 70). Enter and Space press − and +; a field reached by Tab has its value selected, so
+    typing replaces it; Up and Down in it go one step; Enter on a number row goes into its field.
+    Leaving a field applies the number typed, with Tab, with a click, with another page or by closing
+    the dialog; until then "● not applied" stands at the end of the row, so that no control moves
+    while one types (SPEC-0388 behaviour 17); − and + step from the number typed. Escape drops it. ↑
+    and ↓ still go through the rows and ← and → change the value. [GEN]
 
 11. **Fields and tall pages (v8, OBS-0062 S6, S7):** the Size and Line spacing fields, the
     preview, the shell path and the protected branches take Select All, Copy, Cut, Paste, Undo
@@ -270,6 +280,12 @@ next start.
   branches is marked "not applied" and not in the file; after Tab, after a click beside the field,
   after another page was chosen and after the close button it is in the file and the mark is gone;
   Escape restores the saved list. The same for Shell path.
+
+- **AK-17 (v14, behaviour 10)** In a window lower than the page: Tab and Shift+Tab stand on each of
+  the nine controls of the Font page in order and change nothing, with one focus outline, on the
+  control and in view; size and line spacing by −, + and field with the keyboard alone; the same
+  controls with the mouse alone, where a click out of a field applies the number typed, marked "not
+  applied" until then; after a change Tab also reaches Undo (`crates/workbench/tests/it/settings_font_page_keys.rs`).
 
 ## Out of scope
 Font family choice, ligatures, the console font, code style, soft wraps, whitespace display, project

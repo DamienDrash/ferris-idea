@@ -293,7 +293,18 @@ fn protected_texts_have_a_type_of_their_own() {
         .filter(|(tag, _, src)| *tag == SOURCE && src.lines().any(|l| l.trim() == MARK))
         .map(|(_, file, _)| *file)
         .collect();
-    assert_eq!(marked, ["share.ftl"]);
+    assert_eq!(
+        marked,
+        [
+            "containers-asks.ftl",
+            "diff-asks.ftl",
+            "git-asks.ftl",
+            "overview-ask.ftl",
+            "rights.ftl",
+            "services-asks.ftl",
+            "share.ftl"
+        ]
+    );
     let role = crate::protected!("share-role-viewer");
     let text = crate::protected!("share-let-in", name = "Mia", role = &role);
     assert_eq!(text.as_str(), "“Mia” can open this project now, as Viewer.");

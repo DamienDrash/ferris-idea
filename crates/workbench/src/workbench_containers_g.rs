@@ -153,6 +153,7 @@ impl WorkbenchView {
             MoreEvent::NetworkDetails(name) => {
                 let host = docker.expect("checked");
                 self.containers_text(
+                    // not-shown: shown_title words it
                     format!("Network: {name}"),
                     move || {
                         host.network_details(&name)
@@ -165,6 +166,7 @@ impl WorkbenchView {
             MoreEvent::VolumeDetails(name) => {
                 let host = docker.expect("checked");
                 self.containers_text(
+                    // not-shown: shown_title words it
                     format!("Volume: {name}"),
                     move || {
                         host.volume_details(&name)
@@ -228,6 +230,7 @@ impl WorkbenchView {
                     return no_docker(self, cx);
                 };
                 self.containers_text(
+                    // not-shown: shown_title words it
                     format!("Processes: {name}"),
                     move || {
                         host.top(&name)
@@ -261,6 +264,7 @@ impl WorkbenchView {
                     return no_docker(self, cx);
                 };
                 self.containers_text(
+                    // not-shown: shown_title words it
                     format!("File: {name}:{path}"),
                     move || {
                         host.read_file(&name, &path)
@@ -302,6 +306,7 @@ impl WorkbenchView {
             MoreEvent::Describe(kind, name) => {
                 let k = kubectl.expect("checked");
                 self.containers_text(
+                    // not-shown: shown_title words it
                     format!("Describe: {kind} {name}"),
                     move || {
                         k.describe_object(&context, &namespace, &kind, &name)

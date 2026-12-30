@@ -71,6 +71,16 @@ min_os=$(otool -l "$binary" | awk '$1 == "cmd" { cmd = $2 }
   (cmd == "LC_BUILD_VERSION" && $1 == "minos") || (cmd == "LC_VERSION_MIN_MACOSX" && $1 == "version") { print $2; exit }')
 [ -n "$min_os" ] || fail "cannot read the minimum macOS version of $binary"
 
+# The interface languages (SPEC-0369): the folders of the message files, English first. macOS words its own
+# menu entries and file dialogs in one of these only; without the list everything of its own is English.
+[ -d crates/i18n/locales/en ] || fail "no message files in crates/i18n/locales"
+localizations="<string>en</string>"
+for folder in crates/i18n/locales/*/; do
+  tag=$(basename "$folder")
+  case "$tag" in en) continue ;; zh-CN) tag=zh-Hans ;; esac
+  localizations="$localizations<string>$tag</string>"
+done
+
 app="$out/FerrisIDEA.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
@@ -122,6 +132,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <dict>
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
+  <key>CFBundleLocalizations</key>
+  <array>$localizations</array>
   <key>CFBundleName</key>
   <string>Ferris IDEA</string>
   <key>CFBundleDisplayName</key>
@@ -253,6 +265,8 @@ cmp -s "$app/Contents/Resources/FerrisIDEA.icns" packaging/icons/macos/FerrisIDE
 types=$(plutil -extract UTExportedTypeDeclarations raw "$app/Contents/Info.plist")
 [ "$types" = "$(printf '%s\n' "$kinds" | grep -c .)" ] || fail "Info.plist declares $types exported types, the script lists $(printf '%s\n' "$kinds" | grep -c .)"
 plutil -extract CFBundleDocumentTypes.2.LSItemContentTypes.0 raw "$app/Contents/Info.plist" | grep -qx dev.ferrisidea.run || fail "the run configuration document type is missing"
+listed=$(plutil -extract CFBundleLocalizations raw "$app/Contents/Info.plist")
+[ "$listed" = "$(find crates/i18n/locales -mindepth 1 -maxdepth 1 -type d | grep -c .)" ] || fail "Info.plist names $listed languages, crates/i18n/locales has others"
 plist_version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
 started="checks passed"
 if cannot_start "$arch" "$app/Contents/MacOS/ferris-idea"; then

@@ -38,6 +38,10 @@ labels that are cut off and texts that do not come from these files yet.
 `cargo test -p ferris-idea-i18n` finds syntax errors, ids defined twice, ids English no longer
 has and placeholders English does not pass.
 
+`scripts/fixed-texts.py` counts the texts of the window that are still fixed English in the code. The
+number per file stands in `scripts/fixed-texts.txt` and only falls: a new text is a message here. After
+moving texts, `scripts/fixed-texts.py lower` writes the new numbers.
+
 A file whose English head has the line `### protected: bundled texts only` holds the texts of questions
 about security. Take special care with them: when a sentence is not certain, leave it out, and the
 English one is shown.

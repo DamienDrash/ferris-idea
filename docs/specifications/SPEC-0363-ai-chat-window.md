@@ -1,6 +1,7 @@
 # SPEC-0363: AI Chat window — sessions, needs-you dock, queue and agent inbox
 
-- **Version:** 1.14 · **Date:** 2026-12-25 (v1.14, hand test 223: the session switcher, Find
+- **Version:** 1.15 · **Date:** 2026-12-29 (v1.15: Sessions and agents applies at once, by mouse and by
+  keys, and asks before the keyboard may approve, behaviour 72, AK-55, roadmap M25.3); 2026-12-25 (v1.14, hand test 223: the session switcher, Find
   Agents, the start card, Continue, Run once and Start in a confined terminal work with the
   keyboard, and Tab goes the whole round while a request waits; behaviours 3, 13, 15, 29, 57, 69,
   AK-50 to AK-54) · 2026-12-24 (v1.13, hand test 223: the message field wraps long
@@ -864,8 +865,12 @@ sessions and tickets is gathered in an agent inbox, without making the tool wind
 72. **Settings › Tools › AI Assistant** gains a section "Sessions and agents": "Notify when a
     session needs me" (on), "Notify when a turn ends" (off), "Approve with the keyboard" (Pointer
     only / Space twice / System check, behaviour 30), "Show No sign of life after" (30 s, 15–600).
-    Each field follows SPEC-0138 behaviour 13 (Apply and Revert). The keyboard setting's choices
-    other than Pointer only and its Apply carry `Effect::Trust`. [Q1, Q2]
+    **v1.15:** each is a row of the page, reached with ↑ and ↓, and applies at once (SPEC-0388
+    behaviours 17 and 68); until v1.14 the section was a draft with Apply and Revert. Space or Enter
+    switches a notice, ← and → choose the approval and step the seconds by 15. A choice other than
+    Pointer only asks in the row first (SPEC-0388 behaviours 48 and 51): the sentence "Exposes: …",
+    Keep Off, which has the keys, and Turn On; Escape keeps it off. These choices and Turn On carry
+    `Effect::Trust`, Turn On is reserved for the person. [Q1, Q2, rule 12]
 
 ### MCP (ADR-0008)
 73. **`ai_sessions`** (reads, no right): every session of the workspace with `id`, `kind` (`chat`,
@@ -1191,6 +1196,10 @@ sessions and tickets is gathered in an agent inbox, without making the tool wind
 - **AK-54 (v1.14)** With the keyboard alone an earlier Claude Code session is continued, a headless
   CLI run once and a confined terminal started, and each of the three dialogs is cancelled; a held
   Return and one a program sent start nothing; the same with the mouse alone (behaviours 3, 15, 29).
+- **AK-55 (v1.15, behaviour 72)** By clicks alone and by keys alone: both notices and the seconds are
+  changed and saved at once; Space twice only asks, Keep Off, a repeated Enter and Escape leave
+  Pointer only, Turn On switches it, back to Pointer only asks nothing
+  (`crates/workbench/tests/it/ai_settings_apply.rs`).
 
 ## Out of scope
 - Chat sessions and queues kept across a restart; searching across sessions.

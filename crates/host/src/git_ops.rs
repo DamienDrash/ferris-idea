@@ -92,7 +92,7 @@ pub(crate) fn tidy(v: &mut Value, prefix: &str, project: &Path) {
                     }
                     (
                         "conflicts" | "restored" | "unstaged" | "deleted" | "local_conflicts"
-                        | "merge_conflicts" | "unsaved" | "held",
+                        | "merge_conflicts" | "unsaved" | "held" | "unkept",
                         Value::Array(a),
                     ) => {
                         for p in a.iter_mut() {
@@ -409,6 +409,31 @@ fn network(backend: &Backend) {
     });
 }
 
+/// Puts the files a rollback restores or deletes into the project's local history, labelled `label`;
+/// gives back those it could not keep (behaviour 55).
+fn keep(
+    call: &Call,
+    repo: &Repo,
+    plan: &ferris_idea_vcs::RollbackOutcome,
+    label: &str,
+) -> Vec<String> {
+    let files: Vec<String> = plan.restored.iter().chain(&plan.deleted).cloned().collect();
+    let real = |p: &Path| p.canonicalize().unwrap_or(p.to_path_buf());
+    let root = real(&call.root);
+    let folder = real(repo.workdir().unwrap_or(&call.root));
+    let history = crate::resolve(&root, ferris_idea_core::HISTORY_DIR)
+        .ok()
+        .and_then(|at| Some(at.strip_prefix(&root).ok()?.to_owned()))
+        .and_then(|place| ferris_idea_core::LocalHistory::beneath(&root, &place).ok());
+    match history {
+        Some(mut h) => h.keep(&folder, &files, label),
+        None => files
+            .into_iter()
+            .filter(|f| folder.join(f).symlink_metadata().is_ok())
+            .collect(),
+    }
+}
+
 fn rollback_and_stash(backend: &Backend) {
     // The Git library only: no process starts, so it needs no trust (behaviour 39).
     add(
@@ -419,24 +444,56 @@ fn rollback_and_stash(backend: &Backend) {
         true,
         |call| {
             let (repo, _, prefix) = open(&backend_of(call)?)?;
-            let paths: Vec<String> = call.params["paths"]
-                .as_array()
-                .ok_or_else(|| invalid("`paths` is missing"))?
-                .iter()
-                .map(|p| {
-                    let p = p.as_str().ok_or_else(|| invalid("`paths` holds no text"))?;
-                    let doc = ferris_idea_session::paths::check_relative(p)?;
-                    crate::resolve(&call.root, &doc)?;
-                    Ok(to_repo(&prefix, &doc))
-                })
-                .collect::<Result<_, RpcError>>()?;
-            let done = repo
-                .rollback(
-                    &paths,
-                    call.params["delete_added"].as_bool() == Some(true),
-                    call.params["dry_run"].as_bool() == Some(true),
+            let listed = |key: &str| -> Result<Vec<String>, RpcError> {
+                call.params[key]
+                    .as_array()
+                    .ok_or_else(|| invalid(format!("`{key}` is missing")))?
+                    .iter()
+                    .map(|p| {
+                        let none = || invalid(format!("`{key}` holds no text"));
+                        let doc = ferris_idea_session::paths::check_relative(
+                            p.as_str().ok_or_else(none)?,
+                        )?;
+                        crate::resolve(&call.root, &doc)?;
+                        Ok(to_repo(&prefix, &doc))
+                    })
+                    .collect()
+            };
+            let paths = listed("paths")?;
+            let delete = call.params["delete_added"].as_bool() == Some(true);
+            let plan = repo.rollback(&paths, delete, true).map_err(git_error)?;
+            if call.params["dry_run"].as_bool() == Some(true) {
+                return finish(plan, &prefix, &call.root);
+            }
+            // The Local History keeps what goes (behaviour 55). A caller that gives `unkept`, the
+            // files its user gave up, is asked about others; any other caller is refused.
+            let asks = !call.params["unkept"].is_null();
+            let accepted = if asks { listed("unkept")? } else { Vec::new() };
+            let unkept = keep(call, &repo, &plan, "Before Rollback");
+            if unkept.iter().any(|f| !accepted.contains(f)) {
+                if asks {
+                    return finish(
+                        json!({ "done": false, "unkept": unkept }),
+                        &prefix,
+                        &call.root,
+                    );
+                }
+                let names: Vec<String> = unkept.iter().map(|f| shown_path(f, &prefix)).collect();
+                return Err(RpcError::new(
+                    ErrorCode::Conflict,
+                    format!(
+                        "nothing was rolled back: the local history cannot keep the text of {}",
+                        names.join(", ")
+                    ),
                 )
-                .map_err(git_error)?;
+                .hint("name these files in `unkept` to lose their text"));
+            }
+            let done = repo.rollback(&paths, delete, false).map_err(git_error)?;
+            let after = ferris_idea_vcs::RollbackOutcome {
+                deleted: Vec::new(),
+                ..done.clone()
+            };
+            keep(call, &repo, &after, "Rollback");
             finish(done, &prefix, &call.root)
         },
     );

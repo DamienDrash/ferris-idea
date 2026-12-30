@@ -30,6 +30,7 @@ pub(super) struct SideBar {
 /// The words the header has room for, and whether the Save button is there.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct HeaderWords {
+    pub(super) overview: Option<String>,
     pub(super) save_button: bool,
     pub(super) save: Option<String>,
     pub(super) run: Option<String>,
@@ -41,6 +42,7 @@ pub(super) struct HeaderWords {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Part {
     Fixed,
+    Overview,
     SaveButton,
     Save,
     Run,
@@ -205,8 +207,8 @@ impl WorkbenchView {
         };
         let running = self.run_view.as_ref().is_some_and(|v| v.read(cx).running());
         let project = self.root.file_name().unwrap_or_default().to_string_lossy();
-        let config = self.run_selected.as_deref();
-        let config = config.unwrap_or(super::CURRENT_FILE_CONFIG);
+        let config = self.run_selected.clone();
+        let config = config.unwrap_or_else(|| ferris_idea_i18n::t!("run-list-current-file"));
         let menu = self.window_menu.as_ref().map_or(0., |_| m.button + 16.);
         let branch = self
             .branch_widget()
@@ -214,14 +216,16 @@ impl WorkbenchView {
         let shared = self
             .remote_project
             .as_ref()
-            .map_or(0., |_| text("Share") + 26.);
+            .map_or(0., |_| text(&ferris_idea_i18n::t!("frame-share")) + 26.);
         let people = self.room_view().map_or(0, |v| v.avatars().shown.len()) as f32 * 26.;
         // Room for the macOS window buttons, and a free part to move the window by.
-        let fixed = 83. + 32. + menu + widget(&project, 20.) + branch + shared + people;
+        let overview = m.button + 8. + self.overview_count_width(&text);
+        let fixed = 83. + 32. + menu + overview + widget(&project, 20.) + branch + shared + people;
         let icons = if running { 6. } else { 5. };
-        let right = widget(config, 0.) + icons * (m.button + 4.) + 8. + 8.;
+        let right = widget(&config, 0.) + icons * (m.button + 4.) + 8. + 8.;
         let word = |id: &str| 2. * WORD_SPACE[0] + WORD_SPACE[1] + m.icon - m.button + text(id);
-        let [save, run, debug, stop] = [
+        let [overview, save, run, debug, stop] = [
+            ferris_idea_i18n::t!("overview-title"),
             ferris_idea_i18n::t!("names-save"),
             ferris_idea_i18n::t!("names-run"),
             ferris_idea_i18n::t!("names-debug"),
@@ -234,6 +238,8 @@ impl WorkbenchView {
         };
         let mut parts = vec![
             part(Part::Fixed, fixed + right, 0),
+            // The newest word gives way first: it takes no room from the older ones.
+            part(Part::Overview, word(&overview), 6),
             part(Part::SaveButton, m.button + 8., 1),
             part(Part::Save, word(&save), 5),
             part(Part::Run, word(&run), 2),
@@ -247,6 +253,7 @@ impl WorkbenchView {
         let (shown, _) = fit_with(&parts, room, 0.);
         let has = |p| shown.contains(&p);
         HeaderWords {
+            overview: has(Part::Overview).then_some(overview),
             save_button: has(Part::SaveButton),
             save: has(Part::Save).then_some(save),
             run: has(Part::Run).then_some(run),

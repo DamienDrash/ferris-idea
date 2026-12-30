@@ -1058,13 +1058,7 @@ impl WorkbenchView {
                 cx.notify();
             });
         });
-        self.revision_popup(
-            diff_actions::SETTINGS_TITLE.into(),
-            rows,
-            on_choose,
-            window,
-            cx,
-        );
+        self.revision_popup(diff_actions::settings_title(), rows, on_choose, window, cx);
         true
     }
 
@@ -1241,9 +1235,13 @@ impl WorkbenchView {
         let (left_title, right_title) = keymap_actions::compare_titles(&self.root, &left, &right);
         let rows = ferris_idea_vcs::side_by_side(&old, &new);
         let view = cx.new(|cx| {
-            DiffView::new(format!("{left_title} vs {right_title}"), rows, cx)
-                .with_sides(&left_title, &right_title)
-                .with_texts(&right, &old, &new)
+            DiffView::new(
+                ferris_idea_i18n::t!("diff-versus", left = &left_title, right = &right_title),
+                rows,
+                cx,
+            )
+            .with_sides(&left_title, &right_title)
+            .with_texts(&right, &old, &new)
         });
         self.present_diff(view, window, cx);
         // Both sides are files: each takes changes of the other (`SPEC-0084` v5 behaviour 17).

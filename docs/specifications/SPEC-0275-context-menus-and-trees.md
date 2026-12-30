@@ -1,6 +1,6 @@
 # SPEC-0275: Context menus, new files and shared tree behaviour
 
-- **Version:** 31 · **Date:** 2026-12-29 (v31: the answer after a delete has the way back, behaviour 51, AK-55 — redesign slice 26); 2026-12-26 (v30: next and previous area, behaviour 28d, AK-54 — redesign slice 5); 2026-12-26 (v29: Show History is on for folders, SPEC-0085 v4 behaviour 19; v28: undo and redo by key in the Project tree also where no menu bar takes the key, behaviour 38, AK-53; v27: a rename in the Project tree leaves the keyboard on the renamed row and opens nothing, behaviour 5, AK-51; the context menu key opens the menu of what has the focus, behaviour 50, AK-52; v26: the main window always has a keyboard focus that is drawn, behaviour 28c, AK-50); 2026-11-23 (v25: the package icon is the open package node icon of
+- **Version:** 33 · **Date:** 2026-12-30 (v33: every dialog has a button that leaves it, lies on a layer of its own and keeps the keys, behaviour 28e, AK-57); 2026-12-29 (v32: a deleted item stays in the Project tree as a struck row with its way back, behaviour 52, AK-56 — redesign slice 27); 2026-12-29 (v31: the answer after a delete has the way back, behaviour 51, AK-55 — redesign slice 26); 2026-12-26 (v30: next and previous area, behaviour 28d, AK-54 — redesign slice 5); 2026-12-26 (v29: Show History is on for folders, SPEC-0085 v4 behaviour 19; v28: undo and redo by key in the Project tree also where no menu bar takes the key, behaviour 38, AK-53; v27: a rename in the Project tree leaves the keyboard on the renamed row and opens nothing, behaviour 5, AK-51; the context menu key opens the menu of what has the focus, behaviour 50, AK-52; v26: the main window always has a keyboard focus that is drawn, behaviour 28c, AK-50); 2026-11-23 (v25: the package icon is the open package node icon of
   `intellij-community` (`nodes/package`, Apache-2.0) instead of Ferris IDEA's own drawing, and a module
   file shows the open module-file icon, behaviour 30, AK-49, OBS-0093 T1 and T2); 2026-11-19 (v24: the icon of each Project tree row is in the window's semantic tree, named by its icon, so a driver tells a package, a module file and a folder apart, behaviour 30, AK-48, OBS-0093 T1 and T2); 2026-11-18 (v23: a package in a source or test folder has a package icon of Ferris IDEA's own in the Project tree, behaviour 30, AK-47, OBS-0093 T1); 2026-11-18 (v22: Move (F6) from the Project tree moves the tree's selection, a file or a folder, and is a step of the history, behaviour 49, AK-45; the checks of behaviour 40 run before the question, behaviour 38, AK-46; OBS-0088 U1, U3); 2026-11-15 (v21: `create_file` takes `text` and is a dry run unless `dry_run: false`, behaviour 13, SPEC-0006 v54); 2026-11-15 (v20: a secondary click inside a selection keeps it and the caret, behaviour 14b — OBS-0051 L8); 2026-11-14 (v19.1: outside a tree `+` and `*` are typed, behaviour 32, from the window self-test of 15:15: the terminal lost the `+` of `echo $((40+2))`); 2026-11-14 (v19: the first and the last row of a list — Home and End, and the keymap's `List-selectFirstRow` and `List-selectLastRow` — decided in one place for the lists with keyboard selection, and `List-selectFirstRowExtendSelection` and `List-selectLastRowExtendSelection` in the Project tree, behaviours 47 and 48, AK-42 and AK-43; seventh package of docs/research/KEYMAP_COVERAGE.md; v18: Show Source (`ViewSource`) opens the selection of the Project tree or of the Find tool window without moving the focus, and Copy… (`CopyElement`) copies the selected file under a new name, behaviours 45 and 46, AK-40 and AK-41; sixth package of docs/research/KEYMAP_COVERAGE.md; v17: the New popup opens with its first entry chosen, behaviour 44); 2026-11-14 (v16: the file operations of the project tree can be undone and redone from the tree, with a question first; a deleted item is kept inside the project's `.ferris-idea` folder for it; the MCP tool `file_operation_undo`; behaviours 37–43, AK-34 to AK-38, OBS-0042; v15: Path From Source Root among the tree's copy entries, behaviour 1, SPEC-0332 v2; v14: a click inside a popup never reaches what lies under it, behaviour 28b, AK-33; window check of 2026-11-14: a click on a row of Quick Switch Scheme also moved the editor's caret); 2026-11-13 (v13: the tree keys are keymap actions, Expand All and Collapse All of the focused tree, File Path, New in the same place and Open in Right Split, behaviours 32–36, docs/research/KEYMAP_COVERAGE.md; v12: a Maven or Gradle module in a sub-folder of a project without a build file of its own has its folder roles and compacted packages, SPEC-0048 v7 behaviour 10a; v11: packages are compacted and new files get their package also in source folders recognised from the files of a project without a build file, OBS-0031 finding T1, behaviours 3, 30 and 31; v10: packages in source folders compacted to one row, the option "Compact Middle Packages" and the MCP tool `project_tree`, OBS-0024 L3, behaviours 30 and 31); 2026-11-06 (v9: a submenu near the window edge moves into the window, behaviour 29; v2: Cut, Copy and Paste of files, behaviours 17–23;
   v3: several selected items in the project tree, the package of a pasted Java or Kotlin file,
@@ -297,6 +297,24 @@ way. Agents create, rename and delete files over MCP with the same rules.
     a ▶ run marker and the other Run, Debug and Generate choices, the Python interpreter, the
     comparison target, and the SQL editor's run choice, confirmation and data source). [GEN,
     window check 2026-11-14]
+28e. **Dialogs (v33):** a dialog of the project window can be left by mouse alone and by keyboard
+    alone, whatever was clicked last. It has a button that leaves it, with a name and a role in the
+    semantic tree, and so has the field that asks for a name. It lies on a layer over the whole
+    window: a press or the wheel beside it does nothing, and does not close it, so nothing typed is
+    lost (behaviour 28). The topmost dialog has the keys: a key pressed while the focus is in the
+    window below brings the focus back and acts in the dialog. It stays what it was: a key a program
+    sent comes back as one, and of a held key only the repeats after it reach the dialog, as
+    repeats, so neither confirms what only a fresh key of the person may (SPEC-0376 behaviour 14a).
+    Shortcuts and menu items for the
+    window below do nothing meanwhile and the status line says "Close the dialog first"; what
+    concerns the window or the program as a whole still works (the list of SPEC-0388 behaviour 1a),
+    and the pairing dialog and the device list each open in the place of the other.
+    The popovers at a line (a breakpoint's, a comment's) are no dialogs: the code beside them can be
+    clicked while they are open; Escape reaches them from anywhere. One list names every dialog, and
+    a test fails for a dialog that is not checked. Before v33 six dialogs could only be left with
+    Escape (resource bundle, rename preview, interactive rebase, stash, attach, and the name
+    field), and after a press beside a dialog Escape no longer reached it. [GEN, the project owner
+    2026-12-23]
 29. **v9 – Submenus stay in the window:** a submenu that would end below the window's bottom (or past its right edge) is moved up (or to the left of its entry) so all its entries are shown, 4 px from the edge. Before v9 the editor's Git submenu, opened near the bottom, showed two of its entries. [OBS-0022 Nachprüfung im Fenster 2026-11-06, L26]
 
 30. **Compacted packages (v10):** inside a source or test folder of the project model (SPEC-0048 v3
@@ -633,6 +651,26 @@ way. Agents create, rename and delete files over MCP with the same rules.
     - An item that was not kept (behaviour 41) and a delete on a host have no button and the words as before.
     - For a driver the button has the effect `write`, like Undo. [GEN: usability runs of 2026-12-26]
 
+52. **v32 – The struck row:** an item deleted in the Project tree keeps its row where it stood: the name struck
+    through, the word "deleted" behind it and the button Bring Back. The word says it to people who do not see
+    the line; the row's name for a screen reader is "b.txt, deleted".
+    - **Which rows:** every item the history of behaviour 37 can still bring back, while nothing stands at its
+      place and its folder is there. A deleted folder is one row that cannot be expanded. The rows go with the
+      window; an item that was not kept (behaviour 41), and a delete on a host, leave no row.
+    - **One row, one item:** the button puts back the item it stands beside and nothing else, also when several
+      were deleted together and when other file operations came after the delete. The rest of that delete stays
+      to be taken back. Redo deletes the item again, after its question.
+    - **Checks:** those of behaviour 40. **Nothing that exists is ever overwritten**, also when a file appears at
+      the place in the moment of the press. A missing folder above the item refuses; it is not made anew. The
+      status bar says why, and the row stays as long as nothing else is at the place.
+    - **Mouse and keyboard:** a click on the button; the arrows go through the row like any other, and Enter on
+      it presses the button. After a delete the row stays selected, so Enter brings the item back at once.
+      Afterwards the item is selected, the tree has the keyboard and the status bar says "b.txt is back.".
+    - **Nothing else works on it:** it has no menu and cannot be opened, renamed, moved, copied or deleted.
+      New makes its item in the folder of the row; Show History lists what was deleted in that folder.
+    - **Agents:** `project_tree` lists the row with the kind `deleted` and the path it had. The button has the
+      effect `write`. `file_operation_undo` still takes no path (behaviour 43). [GEN: usability runs of 2026-12-26]
+
 ## Acceptance criteria
 - **AK-1** Given the menu models, when built for a file, a folder, the project folder, the editor
   with and without selection and a runnable file, and every kind of database row, then the items and
@@ -926,12 +964,24 @@ way. Agents create, rename and delete files over MCP with the same rules.
   folder deleted together, are back with their content after one press without a question; an occupied place refuses,
   overwrites nothing and keeps the button; after a later file operation, or when the delete was undone another way, the action
   touches nothing.
+- **AK-56 (v32, behaviour 52)** In a window of the test harness, once by mouse alone and once by keyboard alone: a
+  deleted file keeps its row, struck and named as deleted, and is back with its content after one press; of two items
+  deleted together only the one of the row comes back, also after a later file operation; an occupied place refuses and
+  the other file keeps its bytes. In `file_undo`: a file that appears after the check is not overwritten, and a missing
+  folder refuses.
 - **AK-50 (v26, behaviour 28c)** In a window of the test harness
   (`crates/workbench/tests/it/focus_always.rs`), given each of: the Project window hidden without an
   editor; a start with it hidden; after each of these a click into the empty editor area; a question the toolkit draws in the window answered (as on
   Linux); the last tab closed; the window made active again without a focus; a focus set on
   something not shown — then something drawn has the focus, Find Action opens, keeps its focus over
   a redraw and closes with Escape, and the key of the Project window shows it.
+- **AK-57 (v33, behaviour 28e)** Given a project window and each of its dialogs in turn, when its
+  leaving button is clicked, then it closes; when a tool window's button beside it is clicked, then
+  the tool window does not change and the dialog stays, and both the leaving button and Escape
+  close it afterwards; when the focus was given to the editor below, then Escape closes the dialog.
+  The same holds for the field that asks for a name. A dialog without such a check fails the test.
+  When a key is held or sent by a program while the focus is below, then it confirms nothing in the
+  pairing dialog.
 
 ## Out of scope
 - (v19) Page Up and Page Down in the lists of behaviour 47; the first and last row in the

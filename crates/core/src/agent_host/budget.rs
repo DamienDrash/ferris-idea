@@ -270,6 +270,11 @@ impl Ledger {
         l.session_calls.is_some() || l.session_files.is_some() || l.session_seconds.is_some()
     }
 
+    /// Whether the running time of a session has a cap.
+    pub(super) fn has_running_time_cap(&self) -> bool {
+        self.limits().session_seconds.is_some()
+    }
+
     /// Adds `more` to the use of session `key` of hosted agent `id`, with `unkept` seconds not
     /// added yet; why the session is at a cap, logged as a refusal of its `what` (`SPEC-0367` v2
     /// behaviour 10). Use that cannot be counted or read counts as the cap reached.

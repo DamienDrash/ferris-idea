@@ -1,34 +1,88 @@
 //! Tab in the Commit window (`SPEC-0063` v12 behaviour 24): round the file list, Amend, the
-//! message, the two buttons and the open options, and the keys of the list.
+//! message, the two buttons and the open options, and the keys of the list. v18: the toolbar is one
+//! stop of the round, Left and Right go through its buttons.
 
 use gpui::{App, Context, FocusHandle, KeyDownEvent, Window};
 
 use super::{CommitEvent, CommitPlace, CommitView};
 use crate::commit_model::RowKind;
 
-/// The focus of the controls below the list.
+/// The toolbar's buttons, then the one of the options beside Commit.
+const TOOLS: [&str; 8] = [
+    "refresh",
+    "rollback",
+    "diff",
+    "group",
+    "expand",
+    "collapse",
+    "changelists",
+    "options",
+];
+const OPTIONS: usize = TOOLS.len() - 1;
+/// The most entries a menu of the toolbar has.
+const MENU: usize = 5;
+
+/// The focus of the controls around the list.
 pub(super) struct Stops {
+    /// The buttons of the toolbar and "Commit Options", in [`TOOLS`]' order.
+    pub tools: Vec<FocusHandle>,
+    /// The button of the toolbar Tab goes to: the one last used.
+    pub tool_at: usize,
+    /// The entries of the open menu of the toolbar.
+    pub menu: Vec<FocusHandle>,
+    pub hooks: FocusHandle,
     pub amend: FocusHandle,
     pub commit: FocusHandle,
     pub push: FocusHandle,
+    pub rollback_added: FocusHandle,
+    pub rollback_ok: FocusHandle,
+    pub rollback_cancel: FocusHandle,
 }
 
 impl Stops {
     pub fn new(cx: &App) -> Self {
         Self {
+            tools: TOOLS.iter().map(|_| cx.focus_handle()).collect(),
+            tool_at: 0,
+            menu: (0..MENU).map(|_| cx.focus_handle()).collect(),
+            hooks: cx.focus_handle(),
             amend: cx.focus_handle(),
             commit: cx.focus_handle(),
             push: cx.focus_handle(),
+            rollback_added: cx.focus_handle(),
+            rollback_ok: cx.focus_handle(),
+            rollback_cancel: cx.focus_handle(),
         }
+    }
+
+    /// The focus of the toolbar's button `id`.
+    pub fn tool(&self, id: &str) -> &FocusHandle {
+        let at = TOOLS.iter().position(|t| *t == id);
+        &self.tools[at.unwrap_or_default()]
     }
 }
 
 impl CommitView {
     /// Tab's round, from top to bottom. The Git workspace shows the files in a list of its own.
     fn round(&self, cx: &App) -> Vec<FocusHandle> {
-        let mut round = Vec::new();
+        let mut round = vec![self.stops.tools[self.stops.tool_at].clone()];
+        let entries = if self.group_menu {
+            2
+        } else if self.lists_menu {
+            MENU
+        } else {
+            0
+        };
+        round.extend_from_slice(&self.stops.menu[..entries]);
         if self.live == CommitPlace::ToolWindow {
             round.push(self.focus.clone());
+        }
+        if self.rollback.is_some() {
+            if self.unkept.is_empty() {
+                round.push(self.stops.rollback_added.clone());
+            }
+            round.push(self.stops.rollback_ok.clone());
+            round.push(self.stops.rollback_cancel.clone());
         }
         if self.last.is_some() {
             round.push(self.stops.amend.clone());
@@ -36,7 +90,11 @@ impl CommitView {
         round.push(self.focus(cx));
         round.push(self.stops.commit.clone());
         round.push(self.stops.push.clone());
+        round.push(self.stops.tools[OPTIONS].clone());
         if self.options_open {
+            if !self.hooks.is_empty() {
+                round.push(self.stops.hooks.clone());
+            }
             round.push(self.author.read(cx).focus());
         }
         round
@@ -54,6 +112,11 @@ impl CommitView {
             return false;
         }
         let in_list = self.focus.is_focused(window) && !m.shift;
+        let bar = &self.stops.tools[..OPTIONS];
+        let on_bar = bar.iter().position(|f| f.is_focused(window));
+        if let Some(at) = on_bar {
+            self.stops.tool_at = at;
+        }
         match event.keystroke.key.as_str() {
             "tab" => {
                 let round = self.round(cx);
@@ -66,6 +129,17 @@ impl CommitView {
                 if *to == self.focus && self.current.is_none() {
                     self.step_file(true, cx);
                 }
+            }
+            "left" | "right" if on_bar.is_some() && !m.shift => {
+                // A project on another computer has no changelists.
+                let count = OPTIONS - usize::from(self.files_elsewhere());
+                let step = if event.keystroke.key == "left" {
+                    count - 1
+                } else {
+                    1
+                };
+                self.stops.tool_at = (self.stops.tool_at + step) % count;
+                window.focus(&self.stops.tools[self.stops.tool_at], cx);
             }
             "up" | "down" if in_list => self.step_file(event.keystroke.key == "down", cx),
             "space" if in_list => {
@@ -86,6 +160,15 @@ impl CommitView {
             return false;
         }
         if self.group_menu || self.lists_menu {
+            // The button that opened it has the keyboard again.
+            if self.stops.menu.iter().any(|f| f.is_focused(window)) {
+                let id = if self.group_menu {
+                    "group"
+                } else {
+                    "changelists"
+                };
+                self.focus_later(self.stops.tool(id).clone());
+            }
             self.group_menu = false;
             self.lists_menu = false;
             cx.notify();

@@ -1,6 +1,6 @@
 # SPEC-0282: macOS app bundle and signed download
 
-- **Version:** 7 · **Date:** 2026-12-27 (v7: a second, optional DMG for Intel Macs, built on Apple silicon with a named target, behaviours 1a, 13, 14a, 16 and 17, AK-9–AK-11; proposed by the contributors pengpercy and shihuili1218 in the public pull requests 57 and 58); 2026-12-01 (v6: `--upload` adds the DMG to the draft release of its version and refuses a published one, because published releases are immutable, behaviours 15 and 16, AK-8; the project owner's decision of 2026-12-01 to make releases immutable); 2026-11-24 (v5: test bundles are signed with an Apple Development identity so the keychain's "Always allow" survives rebuilds, behaviour 4, AK-7; the project owner's decision of 2026-11-24, open question 37); 2026-11-18 (v4: without a project to reopen the Welcome window of SPEC-0355 appears instead of the folder chooser, behaviour 6); 2026-11-17 (v3: signing with an identity and the hardened runtime, the notarized and stapled DMG of a release, behaviours 4, 4a, 9–15, AK-4–AK-6; the project owner's decision of 2026-11-17 to publish 1.0 with a signed and notarized macOS download); 2026-11-15 (v2: a file opens its project and the file, SPEC-0094 v7 behaviours 18 and 19); 2026-11-04 (v1)
+- **Version:** 8 · **Date:** 2026-12-29 (v8: the Info.plist names the interface languages, behaviour 3, AK-12); 2026-12-27 (v7: a second, optional DMG for Intel Macs, built on Apple silicon with a named target, behaviours 1a, 13, 14a, 16 and 17, AK-9–AK-11; proposed by the contributors pengpercy and shihuili1218 in the public pull requests 57 and 58); 2026-12-01 (v6: `--upload` adds the DMG to the draft release of its version and refuses a published one, because published releases are immutable, behaviours 15 and 16, AK-8; the project owner's decision of 2026-12-01 to make releases immutable); 2026-11-24 (v5: test bundles are signed with an Apple Development identity so the keychain's "Always allow" survives rebuilds, behaviour 4, AK-7; the project owner's decision of 2026-11-24, open question 37); 2026-11-18 (v4: without a project to reopen the Welcome window of SPEC-0355 appears instead of the folder chooser, behaviour 6); 2026-11-17 (v3: signing with an identity and the hardened runtime, the notarized and stapled DMG of a release, behaviours 4, 4a, 9–15, AK-4–AK-6; the project owner's decision of 2026-11-17 to publish 1.0 with a signed and notarized macOS download); 2026-11-15 (v2: a file opens its project and the file, SPEC-0094 v7 behaviours 18 and 19); 2026-11-04 (v1)
 - **Sources:** STD (Apple bundle layout `Contents/{Info.plist,MacOS,Resources}`, Info.plist keys
   `CFBundleIdentifier`, `CFBundleExecutable`, `CFBundleIconFile`, `CFBundleShortVersionString`,
   `CFBundleVersion`, `LSMinimumSystemVersion`, `NSHighResolutionCapable`, privacy usage
@@ -46,7 +46,12 @@ is added to the release while it is still a draft.
    descriptions for what Ferris IDEA and the programs it starts (terminal, run configurations,
    debuggers) may ask macOS for: Desktop, Documents and Downloads folders, removable and network
    volumes, the local network (databases, containers, remote hosts), controlling other apps, the
-   microphone and the camera. Each says in plain words why.
+   microphone and the camera. Each says in plain words why. v8: `CFBundleLocalizations` names every
+   interface language of the build (SPEC-0369), English first, simplified Chinese as `zh-Hans`, so
+   macOS words what it adds itself (entries of the Window and Edit menus, file dialogs) in the
+   system's language when the build has it; before, all of that was English. The list comes from the
+   folders of `crates/i18n/locales/`. It follows the language of macOS, not the one chosen in
+   Ferris IDEA. [STD]
 4. **Signature.** Without `FERRIS_IDEA_SIGN_IDENTITY` the bundle is a test bundle for the
    machine that built it (window checks, hand tests, the window self-test), and the script says
    that it is not for distribution. [ADR-0007] (v3: the earlier reason against the hardened
@@ -208,6 +213,9 @@ is added to the release while it is still a draft.
   step takes both Intel files or none and still requires those for Apple silicon (behaviours 16, 17).
 - **AK-11** (v7) A real Intel app built on Apple silicon holds only `x86_64` code; the window opens on
   an Intel Mac.
+- **AK-12** (v8) A bundle built by the script names every folder of `crates/i18n/locales/` in
+  `CFBundleLocalizations`; the script fails otherwise. Hand check: with macOS in German the Window
+  menu of the bundle shows the entries of macOS in German.
 
 ## Out of scope
 An installer package, automatic updates, publishing the release (a separate, approved step); a

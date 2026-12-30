@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use ferris_idea_core::file_ops::DeletePlan;
+use ferris_idea_i18n::t;
 use ferris_idea_remote::{
     ConnState, DocState, DocSync, Follow, LiveProject, Restored, Synced, Timing, WORKSPACE_CHANGED,
     Workspace,
@@ -69,12 +70,21 @@ pub fn stand_in(base: &Path, host: &str, folder: &str) -> PathBuf {
 }
 
 /// The host as a window title shows it: `local://` is "This Computer" (`SPEC-0317` v12 detail 5).
-fn shown_host(host: &str) -> &str {
+fn shown_host(host: &str) -> String {
     if host == ferris_idea_remote::local::LOCAL {
-        "This Computer"
+        t!("frame-this-computer")
     } else {
-        host
+        host.to_owned()
     }
+}
+
+/// The title of the window of `live`: folder name and host (behaviour 6).
+fn title_of(live: &LiveProject) -> String {
+    format!(
+        "{} — {}",
+        folder_name(&live.folder()),
+        shown_host(&live.host())
+    )
 }
 
 fn folder_name(folder: &str) -> String {
@@ -172,7 +182,6 @@ pub(super) struct RemoteWindow {
     pub(super) stand_in: PathBuf,
     /// The window's state of the host functions: terminals, runs, ports, trust (`SPEC-0318` v2).
     pub(super) host: super::remote_host::HostState,
-    title: String,
     docs: HashMap<PathBuf, Doc>,
     states: HashMap<String, DocState>,
     listing_now: HashSet<PathBuf>,
@@ -240,16 +249,14 @@ pub fn open_live_window(live: LiveProject, cx: &mut App) -> Result<AnyWindowHand
     for dir in private {
         ferris_idea_session::reattach::private_dir(&dir).map_err(|e| e.to_string())?;
     }
-    let title = format!("{} — {}", folder_name(&folder), shown_host(&host));
+    let title = title_of(&live);
     let options = crate::project_windows::window_options(&title, cx);
     let shown = live.clone();
-    let window_title = title.clone();
     let handle = cx
         .open_window_sync(options, move |window, cx| {
             crate::x11_wake::until_first_frame(window);
-            window.set_window_title(&window_title);
-            let bench =
-                cx.new(|cx| WorkbenchView::new_remote(shown.clone(), &root, window_title, cx));
+            window.set_window_title(&title);
+            let bench = cx.new(|cx| WorkbenchView::new_remote(shown.clone(), &root, cx));
             let handle = window.window_handle();
             bench.update(cx, |b, cx| {
                 b.set_room_window(handle);
@@ -286,12 +293,7 @@ fn rpc_text(e: &RpcError) -> String {
 
 impl WorkbenchView {
     /// A project window on a remote project: the tree and the editors go through `live`.
-    pub(super) fn new_remote(
-        live: LiveProject,
-        root: &Path,
-        title: String,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub(super) fn new_remote(live: LiveProject, root: &Path, cx: &mut Context<Self>) -> Self {
         let local = live.host() == ferris_idea_remote::local::LOCAL;
         let mut b = Self::new(root, cx);
         // Nothing of the project runs on this machine; its stand-in folder holds no code. A
@@ -305,7 +307,6 @@ impl WorkbenchView {
             live,
             listing,
             stand_in: root.to_path_buf(),
-            title,
             docs: HashMap::new(),
             states: HashMap::new(),
             listing_now: HashSet::new(),
@@ -645,7 +646,7 @@ impl WorkbenchView {
 
     /// The window title of a remote project: folder name and host (behaviour 6).
     pub fn remote_title(&self) -> Option<String> {
-        self.remote_project.as_ref().map(|r| r.title.clone())
+        self.remote_project.as_ref().map(|r| title_of(&r.live))
     }
 
     /// The connection widget's text and tooltip, as the status bar shows them (behaviour 6).

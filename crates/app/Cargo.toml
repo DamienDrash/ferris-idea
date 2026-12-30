@@ -62,6 +62,10 @@ path = "../../tests/functional/main.rs"
 name = "button_names"
 harness = false
 
+[[test]]
+name = "overview_shown"
+harness = false
+
 # Windows of the real platform, never shown: on the main thread only.
 [[test]]
 name = "touch_bar"

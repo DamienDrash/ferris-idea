@@ -1,4 +1,4 @@
-<!-- translation-of: README.md blob: 2dd16a1803b0a5f2388d1f64acaab18d00826c1e review: needed -->
+<!-- translation-of: README.md blob: edcbeb48c95d8aeec79b135ffc3de690bc31ad5d review: needed -->
 <!-- Diese Datei ist eine deutsche Übersetzung von README.md. Wo beide voneinander abweichen, gilt die englische Fassung. Die Zeile darüber hält fest, welche englische Fassung (Git-Blob) übersetzt wurde. -->
 <p align="center">
   <picture>
@@ -115,18 +115,18 @@ Installationsbefehl.
 
 <a id="whats-new"></a><a id="whats-new-in-15"></a>
 
-## Neu in 1.19
+## Neu in 1.20
 
-Veröffentlicht am 2026-12-29.
+Veröffentlicht am 2026-12-30.
 
-- Für Intel-Macs gibt es einen Download. Er ist Experimentell: Ein Mitwirkender hat einen Testbuild davon auf einem
-  MacBook Pro (15,1) mit macOS 15.8.5 geprüft; auf eigener Hardware ist er nicht geprüft.
-- Das Anhalten eines Agenten beendet auch die Programme, die er gestartet hat, und beim Beenden endet jeder Agent,
-  den Ferris IDEA betreibt.
-- Im abgesicherten Modus sagen Run, Debug und Commit schon vor dem Drücken, dass sie zurückgehalten werden.
-- Ein leeres Run-Fenster und eine Suche ohne Treffer haben einen Knopf für den nächsten Schritt.
-- Der MCP-Server bietet sechs kurze Anleitungen für Arbeiten in mehreren Schritten; eine Anleitung gibt kein Recht.
-- Die Einfügemarke in einem leeren Feld steht vor dem Hinweistext.
+- Ein neuer Tab, Overview, zeigt deine Projekte mit ihren Agentenaufgaben: Zustand, letzte Nachricht, Änderungen,
+  Prüfungen und Kosten.
+- Die Übersicht beginnt mit jeder Anfrage, die auf dich wartet; ein Befehl lässt sich dort einmalig erlauben.
+- Rollback im Commit-Fenster nennt die Dateien und bewahrt ihren Text zuerst in der Local History auf.
+- Eine gelöschte Datei behält ihre Zeile im Projektbaum, durchgestrichen, mit einem Knopf, der sie zurückholt.
+- Commit-Fenster, Git-Log, Branches und Container sprechen Deutsch, vereinfachtes Chinesisch und Bulgarisch.
+- Tastenkürzel, Plugins und vertraute Orte in den Einstellungen haben Knöpfe in ihren Zeilen, für Maus und Tastatur.
+- Ein Klick öffnet ein Ergebnis von Search Everywhere.
 
 In einfachen Worten: [Was ist neu](https://damiendrash.github.io/ferris-idea/whats-new/). Jede Änderung:
 [CHANGELOG.md](CHANGELOG.md).
@@ -228,7 +228,7 @@ Recht. Es gibt 21 Rechte für ein Projekt und 4 für eine Datenbankverbindung, u
 > Zeilen einer Datenbank, geht an den Anbieter seines Modells.
 > [Jede bekannte Grenze](https://damiendrash.github.io/ferris-idea/explanation/security-and-privacy/#known-limits)
 
-Ferris IDEA bietet 508 MCP-Werkzeuge. Gezählt mit v1.19.1 am 2026-12-29. Eine Anzahl sagt nichts über die
+Ferris IDEA bietet 508 MCP-Werkzeuge. Gezählt mit v1.20.0 am 2026-12-30. Eine Anzahl sagt nichts über die
 Tiefe: [alle Werkzeuge mit ihren Rechten](https://damiendrash.github.io/ferris-idea/reference/mcp-tools/).
 
 ## Jetzt nutzen, oder noch nicht

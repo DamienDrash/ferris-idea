@@ -1,6 +1,6 @@
 # SPEC-0086: Git log tool window
 
-- **Version:** 13 · **Date:** 2026-12-23 (v13: a commit's children always stand before it, behaviour 2, AK-35; v12: `VcsHistory.ShowAllAffected` lists every file of the selected commit, behaviour 21, AK-34; eighth package of docs/research/KEYMAP_COVERAGE.md; v11: Edit Commit Message and New Branch of the selected commit under their keymap ids, behaviour 20; docs/research/KEYMAP_COVERAGE.md; v10 2026-11-06: favourite branches in the branches pane — star, favourites first, Mark/Unmark as Favorite and Show Only Favorites in the action bar, Space, behaviour 19; planned by the project owner, partly not observed yet; v9: no counters on the HEAD row, behaviour 18; v2: commits of all branches and tags, the list follows
+- **Version:** 14 · **Date:** 2026-12-30 (v14: the keys outside macOS, behaviours 5 and 13, AK-36); 2026-12-23 (v13: a commit's children always stand before it, behaviour 2, AK-35; v12: `VcsHistory.ShowAllAffected` lists every file of the selected commit, behaviour 21, AK-34; eighth package of docs/research/KEYMAP_COVERAGE.md; v11: Edit Commit Message and New Branch of the selected commit under their keymap ids, behaviour 20; docs/research/KEYMAP_COVERAGE.md; v10 2026-11-06: favourite branches in the branches pane — star, favourites first, Mark/Unmark as Favorite and Show Only Favorites in the action bar, Space, behaviour 19; planned by the project owner, partly not observed yet; v9: no counters on the HEAD row, behaviour 18; v2: commits of all branches and tags, the list follows
   changes to branches and HEAD; hand test 31, D14; v3: commit graph, the current branch marked at its
   commit, dates with time in the system's regional format, the subject uses the free width, nothing
   selected until the user chooses a commit; OBS-0013; v4: branches pane with folders and a filter,
@@ -63,7 +63,7 @@ See what happened in the repository — who changed what, when and why — witho
    commit against nothing) with their change kind in the file-status colours, and below them the hash,
    author with e-mail, date, parents and the full message. Up/Down or a click choose a commit. [GEN]
 5. **Diff:** Tab moves between the commit list and the file list. Double-click on a file, or Enter / ⌘D
-   with a file selected, shows that file before and after the commit side by side over the editor area
+   (Ctrl+D outside macOS) with a file selected, shows that file before and after the commit side by side over the editor area
    (SPEC-0084: F7/⇧F7, Escape returns to the tool window). [GEN]
 6. **Up to date:** the list is read again when the IDE itself commits, rebases, cherry-picks, stashes
    or checks out, and when a branch, tag or HEAD moves outside the IDE (looked at every 2 seconds while
@@ -130,10 +130,10 @@ See what happened in the repository — who changed what, when and why — witho
     ⌃-click) selects it and opens a menu at the pointer; ⇧F10 opens it for the selected commit.
     Up/Down move through all entries, Enter or → chooses, Escape closes; a click outside closes it.
     The entries, in groups separated by lines: [OBS-0022 L8, GEN, STD]
-    1. Copy Revision Number (⌥⇧⌘C) — the full id to the clipboard; Copy as Patch — the commit as
+    1. Copy Revision Number (⌥⇧⌘C, Ctrl+Alt+Shift+C outside macOS) — the full id to the clipboard; Copy as Patch — the commit as
        `git format-patch` text to the clipboard.
     2. Cherry-Pick (⌥↩, SPEC-0106); Checkout Revision — `git checkout --detach`, Git refuses when
-       local changes would be overwritten; Show Diff (⌘D) — the diff of the commit's first changed
+       local changes would be overwritten; Show Diff (⌘D, Ctrl+D outside macOS) — the diff of the commit's first changed
        file (behaviour 5).
     3. Reset Current Branch to Here… — a second page lists Soft, Mixed, Hard and Keep with what each
        does; Revert Commit — `git revert --no-edit`; Undo Commit — the latest commit goes back,
@@ -355,6 +355,8 @@ See what happened in the repository — who changed what, when and why — witho
 - **AK-35 (v13, behaviour 2)** Given histories whose commits share one second, whose times run
   backwards, and a branch of the year 1970 on a history of 4,000 commits, then every child in the log
   stands before its parents and a shorter page is the beginning of a longer one.
+- **AK-36 (v14, behaviours 5 and 13)** ⌘D and ⌥⇧⌘C on macOS, Ctrl+D and Ctrl+Alt+Shift+C elsewhere choose
+  Show Diff and Copy Revision Number; the key of the other system does nothing.
 
 ## Out of scope
 Several authors at once, dates typed by hand, picking paths from the project tree, merging,

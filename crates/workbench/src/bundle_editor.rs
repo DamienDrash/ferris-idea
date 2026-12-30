@@ -275,8 +275,7 @@ impl BundleEditor {
                     window.focus(&self.focus, cx);
                     cx.notify();
                 } else {
-                    self.commit(cx);
-                    cx.emit(BundleEditorEvent::Close);
+                    self.close(cx);
                 }
             }
             // Only on the key list: in a field Delete edits the text.
@@ -291,6 +290,14 @@ impl BundleEditor {
             }
         }
         cx.stop_propagation();
+    }
+}
+
+impl BundleEditor {
+    /// Escape and Close: what was typed is saved, then the editor closes.
+    fn close(&mut self, cx: &mut Context<Self>) {
+        self.commit(cx);
+        cx.emit(BundleEditorEvent::Close);
     }
 }
 
@@ -412,11 +419,28 @@ impl Render for BundleEditor {
             )
             .child(
                 div()
-                    .text_xs()
-                    .text_color(c(p.ui_dim))
-                    .child(self.note.clone().unwrap_or_else(|| {
-                        "Enter saves · ⌘N new key · Delete removes the key · Esc closes".into()
-                    })),
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_xs()
+                            .text_color(c(p.ui_dim))
+                            .child(self.note.clone().unwrap_or_else(|| {
+                                "Enter saves · ⌘N new key · Delete removes the key · Esc closes"
+                                    .into()
+                            })),
+                    )
+                    .child(
+                        crate::modal_layer::dialog_button(
+                            "bundle-close",
+                            ferris_idea_i18n::t!("common-close"),
+                            false,
+                        )
+                        .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.close(cx))),
+                    ),
             )
     }
 }

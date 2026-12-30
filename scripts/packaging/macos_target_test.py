@@ -8,6 +8,7 @@ no keychain is read.
 
 import os
 import pathlib
+import plistlib
 import re
 import shutil
 import struct
@@ -88,6 +89,10 @@ class Scripts(unittest.TestCase):
                      "packaging/macos/FerrisIDEA.entitlements"):
             (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / name, self.repo / name)
+        for tag in ("de", "en", "zh-CN"):
+            (self.repo / f"crates/i18n/locales/{tag}").mkdir(parents=True)
+            (self.repo / f"crates/i18n/locales/{tag}/meta.ftl").write_text("language-name = x\n")
+        (self.repo / "crates/i18n/locales/README.md").write_text("no language\n")
         (self.repo / ".gitignore").write_text("target\n")
         (base / "home/.cargo").mkdir(parents=True)
         # Only these variables: the caller's own CARGO_*, FERRIS_IDEA_* and MACOSX_* stay outside.
@@ -124,6 +129,14 @@ class Scripts(unittest.TestCase):
         self.assertIn("built target/bundle/macos/FerrisIDEA.app: version 1.2.3, macOS 11.0 or later, ad-hoc signed "
                       "(no test identity: runs on this Mac only, not for distribution); checks passed\n", out)
         self.assertIn("cargo build -q --release -p ferris-idea\nbuilt target= minimum= flags=\n", self.log.read_text())
+
+    def test_the_plist_names_the_languages(self):  # AK-12
+        self.bundle()
+        plist = self.repo / "target/bundle/macos/FerrisIDEA.app/Contents/Info.plist"
+        self.assertEqual(plistlib.loads(plist.read_bytes())["CFBundleLocalizations"], ["en", "de", "zh-Hans"])
+        shutil.rmtree(self.repo / "crates/i18n/locales")
+        self.assertIn("no message files", self.bundle(ok=False))
+        self.assertTrue(plist.exists())
 
     def test_explicit_arm64(self):
         self.assertIn("; checks passed\n", self.bundle("--target", ARM))

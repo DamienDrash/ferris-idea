@@ -23,6 +23,9 @@ use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, point, px};
 /// other, never side by side (a parallel run saw the other test's size).
 static FONT_SIZE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// The keymap in use is one value for the whole process: the tests that change it take turns.
+static KEYMAP: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn folder(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
         "ferris-idea-settings-window-{tag}-{}",
@@ -560,6 +563,7 @@ fn select_all_and_rolling_lists(cx: &mut TestAppContext) {
 /// back to the search instead of closing the dialog.
 #[gpui::test]
 fn keymap_rows_take_the_keys_after_a_click_or_tab(cx: &mut TestAppContext) {
+    let _keymap = KEYMAP.lock().unwrap_or_else(|e| e.into_inner());
     let settings = folder("keymap-keys");
     let file = settings.join("settings.toml");
     let root = folder("keymap-keys-project");
@@ -682,6 +686,170 @@ fn keymap_rows_take_the_keys_after_a_click_or_tab(cx: &mut TestAppContext) {
         bench.read_with(cx, |b, _| b.settings_dialog()).is_none(),
         "Escape from the search closes the dialog"
     );
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&settings);
+}
+
+/// The Keymap page in a window with "reformat" in the search and a keymap file of its own: the
+/// folders, the dialog and a row found that has a shortcut.
+fn keymap_window<'a>(
+    tag: &str,
+    cx: &'a mut TestAppContext,
+) -> (
+    [PathBuf; 2],
+    Entity<SettingsView>,
+    usize,
+    &'a mut VisualTestContext,
+) {
+    let settings = folder(tag);
+    let root = folder(&format!("{tag}-project"));
+    semantics::set_consumer(semantics::Consumer::SelfTest, true);
+    cx.update(|cx| {
+        cx.set_global(ferris_idea_workbench::keymaps::UserKeymapFile(
+            settings.join("keymaps/FerrisIDEA.toml"),
+        ));
+        cx.set_global(IdeSettingsFile(settings.join("settings.toml")));
+        cx.set_global(ThemeFile(settings.join("theme")));
+        cx.set_global(CurrentIdeSettings(ferris_idea_core::IdeSettings::default()));
+        ferris_idea_workbench::keymaps::load(cx);
+    });
+    let at = root.clone();
+    let window = cx.add_window(move |_, cx| WorkbenchView::new(&at, cx));
+    let bench = window.root(cx).unwrap();
+    let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
+    cx.simulate_resize(gpui::size(px(1372.), px(860.)));
+    bench.update_in(cx, |b, window, cx| {
+        b.open_settings(Page::Keymap, window, cx)
+    });
+    cx.run_until_parked();
+    let view = dialog(&bench, cx);
+    cx.simulate_input("reformat");
+    cx.run_until_parked();
+    let row = view
+        .read_with(cx, |v, _| {
+            v.rows().iter().position(|r| !r.shortcuts.is_empty())
+        })
+        .expect("an action with a shortcut matches \"reformat\"");
+    ([settings, root], view, row, cx)
+}
+
+/// The shortcuts of the action in the keymap file on disk; `None` when it is not in it.
+fn in_file(settings: &std::path::Path, action: &str) -> Option<usize> {
+    let file = settings.join("keymaps/FerrisIDEA.toml");
+    let user = ferris_idea_ui::keymap::KeymapFile::read_user(Some(&file));
+    user.actions.get(action).map(Vec::len)
+}
+
+/// `SPEC-0105` v14 AK-21: a shortcut is added, all are removed and the bundled ones restored by
+/// clicks alone; Cancel and a click on another row end a recording without a change.
+#[gpui::test]
+fn a_shortcut_is_changed_by_clicks_alone(cx: &mut TestAppContext) {
+    let _keymap = KEYMAP.lock().unwrap_or_else(|e| e.into_inner());
+    let ([settings, root], view, row, cx) = keymap_window("keymap-mouse", cx);
+    let action = view.read_with(cx, |v, _| v.rows()[row].action.clone());
+    let shown = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| {
+            let r = v.rows().iter().find(|r| r.action == action);
+            r.expect("the row stays listed").shortcuts.clone()
+        })
+    };
+    let recording = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.recording());
+    let bundled = shown(cx);
+    let change = format!("settings-keymap-change-{row}");
+
+    // One click on Change… of a row that is not selected yet records; Cancel ends it.
+    let other = usize::from(row == 0);
+    click(&format!("settings-keymap-row-{other}"), cx);
+    assert_eq!(view.read_with(cx, |v, _| v.selected()), other);
+    click(&change, cx);
+    assert!(recording(cx));
+    assert_eq!(view.read_with(cx, |v, _| v.selected()), row);
+    click("settings-keymap-cancel", cx);
+    assert!(!recording(cx));
+    assert_eq!(
+        (shown(cx), in_file(&settings, &action)),
+        (bundled.clone(), None)
+    );
+
+    // A click on another row ends it too: the key goes to neither.
+    let rows = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| {
+            let all = v.rows().iter().map(|r| r.shortcuts.clone());
+            all.collect::<Vec<_>>()
+        })
+    };
+    let before = rows(cx);
+    click(&change, cx);
+    click(&format!("settings-keymap-row-{other}"), cx);
+    assert!(!recording(cx));
+    keys(cx, "ctrl-alt-shift-f7");
+    assert_eq!(rows(cx), before);
+
+    // The person presses the new shortcut; nothing else is typed.
+    click(&change, cx);
+    keys(cx, "ctrl-alt-shift-f7");
+    assert!(!recording(cx));
+    let added = shown(cx);
+    assert!(added.starts_with(&bundled) && added != bundled, "{added}");
+    assert!(in_file(&settings, &action).is_some_and(|n| n > 1));
+
+    click("settings-keymap-remove", cx);
+    assert_eq!(
+        (shown(cx).as_str(), in_file(&settings, &action)),
+        ("", Some(0))
+    );
+    assert!(
+        node("settings-keymap-remove", cx).is_none(),
+        "nothing left to remove"
+    );
+    click("settings-keymap-restore", cx);
+    assert_eq!((shown(cx), in_file(&settings, &action)), (bundled, None));
+    assert!(node("settings-keymap-restore", cx).is_none());
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&settings);
+}
+
+/// `SPEC-0105` v14 AK-21: the same by keys alone. → goes to the buttons, Enter and Space press
+/// them, ↑ and ↓ leave them; Escape ends a recording.
+#[gpui::test]
+fn a_shortcut_is_changed_by_the_buttons_and_keys_alone(cx: &mut TestAppContext) {
+    let _keymap = KEYMAP.lock().unwrap_or_else(|e| e.into_inner());
+    let ([settings, root], view, row, cx) = keymap_window("keymap-buttons", cx);
+    // From the search to the rows, then to the one with a shortcut.
+    keys(cx, "enter");
+    let from = view.read_with(cx, |v, _| v.selected());
+    for _ in from..row {
+        keys(cx, "down");
+    }
+    for _ in row..from {
+        keys(cx, "up");
+    }
+    assert_eq!(view.read_with(cx, |v, _| v.selected()), row);
+    let action = view.read_with(cx, |v, _| v.rows()[row].action.clone());
+    let recording = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.recording());
+    assert!(!recording(cx), "Enter in the search records nothing");
+
+    keys(cx, "right enter");
+    assert!(recording(cx));
+    keys(cx, "escape");
+    assert!(!recording(cx));
+    assert_eq!(in_file(&settings, &action), None);
+
+    keys(cx, "right space ctrl-alt-shift-f8");
+    assert!(in_file(&settings, &action).is_some_and(|n| n > 1));
+    // Change…, Remove, Restore: the second one.
+    keys(cx, "right right enter");
+    assert_eq!(in_file(&settings, &action), Some(0));
+    // Remove is gone, the last one is Restore; one more → stays on it.
+    keys(cx, "right right right enter");
+    assert_eq!(in_file(&settings, &action), None);
+
+    // ← back to the row, where ⌫ removes and ⇧⌫ restores.
+    keys(cx, "right left backspace");
+    assert_eq!(in_file(&settings, &action), Some(0));
+    keys(cx, "shift-backspace");
+    assert_eq!(in_file(&settings, &action), None);
+    assert_eq!(value("settings-search", cx), "reformat");
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&settings);
 }

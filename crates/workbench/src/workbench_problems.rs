@@ -71,12 +71,14 @@ impl WorkbenchView {
             .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
             .unwrap_or_default();
         let right = if selected {
-            format!("{name} (selection)")
+            ferris_idea_i18n::t!("diff-selection", name = &name)
         } else {
             name.clone()
         };
         let view = cx.new(|cx| {
-            DiffView::new(format!("Clipboard vs {right}"), rows, cx).with_sides("Clipboard", &right)
+            let clipboard = ferris_idea_i18n::t!("diff-clipboard");
+            let title = ferris_idea_i18n::t!("diff-versus", left = &clipboard, right = &right);
+            DiffView::new(title, rows, cx).with_sides(&clipboard, &right)
         });
         self._diff_events = Some(cx.subscribe_in(
             &view,
@@ -207,102 +209,95 @@ impl WorkbenchView {
                 .child(label)
         };
         Some(
-            div()
-                .absolute()
-                .top(px(120.))
-                .left_0()
-                .right_0()
-                .flex()
-                .justify_center()
-                .child(
-                    self.dialog(
-                        super::dialog_keys::Dialog::Inspect,
-                        div()
-                            .id("inspect-dialog")
-                            .track_focus(&self.inspect_dialog_focus)
-                            .on_key_down(cx.listener(Self::on_inspect_dialog_key))
-                            .occlude()
-                            .w(px(460.))
-                            .p_3()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .bg(c(p.island))
-                            .border_1()
-                            .border_color(c(p.separator))
-                            .rounded(px(8.))
-                            .shadow_lg()
-                            .text_color(c(p.ui_text))
-                            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).pb_1().child(
-                                match self.inspect_only {
-                                    _ if self.copyright_dialog => {
-                                        "Update Copyright: scope".to_owned()
-                                    }
-                                    Some(id) => format!(
-                                        "Run '{}' on: scope",
-                                        ferris_idea_languages::inspections::name_of(id)
-                                    ),
-                                    None => "Inspect Code: scope".to_owned(),
-                                },
-                            ))
-                            .children(rows)
-                            .when(!self.copyright_dialog, |d| {
-                                d.child(
-                                    div()
-                                        .pt_2()
-                                        .flex()
-                                        .gap_2()
-                                        .items_center()
-                                        .child(div().text_color(c(p.ui_muted)).child("Profile:"))
-                                        .child("Project Default")
-                                        .child(
-                                            div()
-                                                .id("inspect-dialog-profile")
-                                                .text_color(c(p.link))
-                                                .cursor_pointer()
-                                                .child("Configure…")
-                                                .on_click(cx.listener(|this, _, window, cx| {
-                                                    this.inspect_dialog = None;
-                                                    this.open_inspection_settings(None, window, cx);
-                                                })),
-                                        ),
-                                )
-                            })
-                            .child(
-                                div()
-                                    .pt_2()
-                                    .flex()
-                                    .justify_end()
-                                    .gap_2()
-                                    .child(
-                                        button("inspect-dialog-cancel", "Cancel", false).on_click(
-                                            cx.listener(|this, _, window, cx| {
-                                                this.inspect_dialog = None;
-                                                this.focus_active(window, cx);
-                                                cx.notify();
-                                            }),
-                                        ),
-                                    )
-                                    .child(
-                                        button(
-                                            "inspect-dialog-analyze",
-                                            if self.copyright_dialog {
-                                                "Run"
-                                            } else {
-                                                "Analyze"
-                                            },
-                                            true,
-                                        )
-                                        .on_click(
-                                            cx.listener(|this, _, window, cx| {
-                                                this.confirm_inspect_dialog(window, cx)
-                                            }),
-                                        ),
-                                    ),
+            self.dialog_layer(
+                super::dialog_keys::Dialog::Inspect,
+                120.,
+                div()
+                    .id("inspect-dialog")
+                    .track_focus(&self.inspect_dialog_focus)
+                    .on_key_down(cx.listener(Self::on_inspect_dialog_key))
+                    .occlude()
+                    .w(px(460.))
+                    .p_3()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .bg(c(p.island))
+                    .border_1()
+                    .border_color(c(p.separator))
+                    .rounded(px(8.))
+                    .shadow_lg()
+                    .text_color(c(p.ui_text))
+                    .child(div().font_weight(gpui::FontWeight::SEMIBOLD).pb_1().child(
+                        match self.inspect_only {
+                            _ if self.copyright_dialog => "Update Copyright: scope".to_owned(),
+                            Some(id) => format!(
+                                "Run '{}' on: scope",
+                                ferris_idea_languages::inspections::name_of(id)
                             ),
-                        cx,
+                            None => "Inspect Code: scope".to_owned(),
+                        },
+                    ))
+                    .children(rows)
+                    .when(!self.copyright_dialog, |d| {
+                        d.child(
+                            div()
+                                .pt_2()
+                                .flex()
+                                .gap_2()
+                                .items_center()
+                                .child(div().text_color(c(p.ui_muted)).child("Profile:"))
+                                .child("Project Default")
+                                .child(
+                                    div()
+                                        .id("inspect-dialog-profile")
+                                        .text_color(c(p.link))
+                                        .cursor_pointer()
+                                        .child("Configure…")
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.inspect_dialog = None;
+                                            this.open_inspection_settings(None, window, cx);
+                                        })),
+                                ),
+                        )
+                    })
+                    .child(
+                        div()
+                            .pt_2()
+                            .flex()
+                            .justify_end()
+                            .gap_2()
+                            .child(
+                                crate::modal_layer::dialog_button(
+                                    "inspect-dialog-cancel",
+                                    ferris_idea_i18n::t!("common-cancel"),
+                                    false,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, window, cx| {
+                                        this.inspect_dialog = None;
+                                        this.focus_active(window, cx);
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                            .child(
+                                button(
+                                    "inspect-dialog-analyze",
+                                    if self.copyright_dialog {
+                                        "Run"
+                                    } else {
+                                        "Analyze"
+                                    },
+                                    true,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, window, cx| this.confirm_inspect_dialog(window, cx),
+                                )),
+                            ),
                     ),
-                ),
+                cx,
+            ),
         )
     }
 

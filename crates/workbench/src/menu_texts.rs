@@ -136,7 +136,15 @@ mod tests {
         }
         let ids: BTreeSet<&str> = wanted.iter().map(|(id, _)| id.as_str()).collect();
         assert_eq!(ids.len(), wanted.len(), "two texts with one id");
-        let own = ["undo-step", "redo-step", "about", "quit", "exit"].map(|i| format!("menu-{i}"));
+        let own = [
+            "undo-step",
+            "redo-step",
+            "about",
+            "services",
+            "quit",
+            "exit",
+        ]
+        .map(|i| format!("menu-{i}"));
         for id in i18n::syntax::message_ids(i18n::SOURCE) {
             if id.starts_with("menu-") && !own.contains(&id) {
                 assert!(ids.contains(id.as_str()), "{id} has no entry any more");

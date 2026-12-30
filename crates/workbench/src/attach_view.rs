@@ -332,9 +332,23 @@ impl Render for AttachView {
                 div()
                     .px_3()
                     .pb_2()
-                    .text_xs()
-                    .text_color(c(p.ui_dim))
-                    .child("Enter attaches · Stop detaches, the program goes on · Escape closes"),
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_xs()
+                            .text_color(c(p.ui_dim))
+                            .child("Enter attaches · Stop detaches, the program goes on · Escape closes"),
+                    )
+                    .child(crate::modal_layer::dialog_button("attach-cancel", ferris_idea_i18n::t!("common-cancel"), false).on_click(
+                        cx.listener(|_, _: &gpui::ClickEvent, _, cx| cx.emit(AttachEvent::Close)),
+                    ))
+                    .child(crate::modal_layer::dialog_button("attach-attach", ferris_idea_i18n::t!("dialog-attach"), true).on_click(
+                        cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.choose(cx)),
+                    )),
             )
     }
 }

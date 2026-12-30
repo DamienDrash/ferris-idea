@@ -13,6 +13,8 @@ mod f084_handtests;
 mod help_cli;
 mod helper_processes;
 mod hosted_server;
+#[cfg(unix)]
+mod leaving;
 mod no_display;
 mod open_file;
 mod remote_backend;

@@ -31,7 +31,7 @@ pub(crate) struct DevicesDialog {
     /// A revocation waiting for its second click (asks once).
     revoking: Option<String>,
     note: Option<String>,
-    focus: FocusHandle,
+    pub(super) focus: FocusHandle,
     keys: DialogKeys,
 }
 

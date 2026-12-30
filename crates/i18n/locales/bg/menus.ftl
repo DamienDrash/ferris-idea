@@ -93,6 +93,7 @@ menu-group-tool-windows = Инструментални прозорци
 menu-group-appearance = Външен вид
 menu-view-tool-buttons = Ленти на инструменталните прозорци
 menu-ferris-idea-focus-line = Ред с подсказка за фокуса
+menu-ferris-idea-overview = Преглед
 menu-ferris-idea-success-notes = Съобщения за успех
 menu-ferris-idea-button-names = Имена на бутоните
 menu-group-zoom-ide = Мащаб на IDE
@@ -391,6 +392,7 @@ menu-ferris-idea-settings-keymap = Клавишни комбинации…
 menu-undo-step = Отмяна: { $step }
 menu-redo-step = Повтаряне: { $step }
 menu-about = Относно { -product }
+menu-services = Услуги
 menu-quit = Изход от { -product }
 menu-exit = Изход
 

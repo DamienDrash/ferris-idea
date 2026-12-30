@@ -22,6 +22,7 @@ const LEAVE: &[&str] = &[
     "HideAllWindows",
     "FerrisIDEA.NextArea",
     "FerrisIDEA.PreviousArea",
+    "FerrisIDEA.Overview",
 ];
 
 /// Whether a shell or a program in it needs the key, whatever the keymap binds to it: typed
@@ -100,6 +101,7 @@ mod tests {
             "ctrl-tab",
             "ctrl-shift-tab",
             "ctrl-shift-f12",
+            "ctrl-shift-y",
             "shift-escape",
         ] {
             assert!(takes(key, &keymap), "{key}");

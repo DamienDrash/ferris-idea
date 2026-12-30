@@ -1,90 +1,269 @@
 //! Settings › Tools › AI Assistant › Sessions and agents (`SPEC-0363` behaviour 72): the
 //! notification switches, "Approve with the keyboard" (behaviour 30) and "Show No sign of life
-//! after" (behaviour 11). The section keeps a draft: Apply takes it, Revert drops it (the pattern
-//! of `SPEC-0138` behaviour 13). A keyboard choice other than Pointer only, and Apply while the
-//! draft holds one, carry `Effect::Trust`: only the person switches the keyboard path on.
+//! after" (behaviour 11). Each is a row of the page and applies at once (`SPEC-0388` behaviours 17
+//! and 68). A keyboard choice other than Pointer only lowers security: its row asks first, by
+//! mouse and by key alike (`SPEC-0388` behaviours 48 and 51), and only the person can answer.
 
 use ferris_idea_ai::presence_check;
-use ferris_idea_core::{AiSessionSettings, KeyboardApproval, NO_SIGN_OF_LIFE_SECS};
-use gpui::{AnyElement, Context, div, prelude::*, px};
+use ferris_idea_core::{KeyboardApproval, NO_SIGN_OF_LIFE_SECS};
+use ferris_idea_i18n::{protected, t};
+use gpui::{AnyElement, Context, SharedString, div, prelude::*, px};
 
-use super::SettingsView;
+use super::options::Mark;
+use super::{AI_OPTION_ROWS, SettingsView, key_zones, setting_label};
 use crate::palette::Palette;
-use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
+use crate::semantics::{Annotated, AxAction, Effect, Reserved, Role, Semantics};
+use crate::settings_model::Page;
+use crate::settings_rows::label_of;
 use crate::workbench_view::c;
 
 /// Steps of "Show No sign of life after".
-const SECONDS_STEP: u64 = 15;
+const SECONDS_STEP: i64 = 15;
+
+/// The section's rows on the AI page, after its fields.
+pub(crate) const NEEDS_ME_ROW: usize = AI_OPTION_ROWS + 5;
+pub(crate) const TURN_END_ROW: usize = NEEDS_ME_ROW + 1;
+pub(crate) const APPROVAL_ROW: usize = NEEDS_ME_ROW + 2;
+pub(crate) const SILENCE_ROW: usize = NEEDS_ME_ROW + 3;
+
+/// The question of "Approve with the keyboard": the choice asked about and whether "Turn on" has
+/// the keys; "Keep off" has them first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct ApprovalAsked {
+    to: KeyboardApproval,
+    turn_on: bool,
+}
+
+fn offered(k: KeyboardApproval) -> bool {
+    k != KeyboardApproval::SystemCheck || presence_check::system().availability().is_available()
+}
 
 impl SettingsView {
-    /// The section's values as shown: the draft, else what is saved.
-    pub fn ai_sessions_shown(&self) -> AiSessionSettings {
-        self.ai_sessions_draft
-            .clone()
-            .unwrap_or_else(|| self.ide.ai.sessions.clone())
+    /// Space, Enter or a click on one of the two switches.
+    pub(super) fn toggle_session_notice(&mut self, row: usize, cx: &mut Context<Self>) {
+        self.change_ide(
+            |s| {
+                let on = match row {
+                    NEEDS_ME_ROW => &mut s.ai.sessions.notify_needs_me,
+                    _ => &mut s.ai.sessions.notify_turn_end,
+                };
+                *on = !*on;
+            },
+            cx,
+        );
     }
 
-    /// Changes the section's draft (nothing is saved before Apply).
-    pub fn change_ai_sessions(
-        &mut self,
-        change: impl FnOnce(&mut AiSessionSettings),
-        cx: &mut Context<Self>,
-    ) {
-        let mut d = self.ai_sessions_shown();
-        change(&mut d);
-        d.no_sign_of_life_secs = d
-            .no_sign_of_life_secs
-            .clamp(NO_SIGN_OF_LIFE_SECS.0, NO_SIGN_OF_LIFE_SECS.1);
-        self.ai_sessions_draft = (d != self.ide.ai.sessions).then_some(d);
-        cx.notify();
+    fn step_silence(&mut self, by: i64, cx: &mut Context<Self>) {
+        self.change_ide(
+            |s| {
+                let to = s.ai.sessions.no_sign_of_life_secs as i64 + by * SECONDS_STEP;
+                s.ai.sessions.no_sign_of_life_secs =
+                    (to.max(0) as u64).clamp(NO_SIGN_OF_LIFE_SECS.0, NO_SIGN_OF_LIFE_SECS.1);
+            },
+            cx,
+        );
     }
 
-    /// Apply: saves the draft.
-    pub fn apply_ai_sessions(&mut self, cx: &mut Context<Self>) {
-        if let Some(d) = self.ai_sessions_draft.take() {
-            self.change_ide(|s| s.ai.sessions = d, cx);
+    /// Chooses `k`: back to Pointer only at once, anything else after the row's question.
+    fn choose_approval(&mut self, k: KeyboardApproval, cx: &mut Context<Self>) {
+        self.approval_asked = None;
+        if !offered(k) || k == self.ide.ai.sessions.keyboard_approval {
+            return;
         }
-        cx.notify();
+        if k == KeyboardApproval::Pointer {
+            self.change_ide(|s| s.ai.sessions.keyboard_approval = k, cx);
+        } else {
+            self.approval_asked = Some(ApprovalAsked {
+                to: k,
+                turn_on: false,
+            });
+        }
     }
 
-    /// Revert: drops the draft.
-    pub fn revert_ai_sessions(&mut self, cx: &mut Context<Self>) {
-        self.ai_sessions_draft = None;
-        cx.notify();
+    /// The question's answers have the keys, not the row.
+    pub(super) fn approval_answers_have_keys(&self) -> bool {
+        self.approval_asked.is_some() && self.page == Page::Ai && self.selected == APPROVAL_ROW
+    }
+
+    fn answer_approval(&mut self, turn_on: bool, cx: &mut Context<Self>) {
+        let Some(asked) = self.approval_asked.take() else {
+            return;
+        };
+        if turn_on && offered(asked.to) {
+            let before = self.ide.clone();
+            self.change_ide(|s| s.ai.sessions.keyboard_approval = asked.to, cx);
+            // The status line repeats what is exposed (SPEC-0388 behaviour 48).
+            self.say_of_change(&before, protected!("rights-approval-exposes").to_string());
+        }
+    }
+
+    /// A key on one of the section's rows; `false`: it is not theirs.
+    pub(super) fn session_row_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        if self.page != Page::Ai || self.misses() {
+            return false;
+        }
+        if self.selected == APPROVAL_ROW
+            && let Some(asked) = &mut self.approval_asked
+        {
+            match key {
+                "left" => asked.turn_on = false,
+                "right" => asked.turn_on = true,
+                "enter" | "space" => {
+                    let turn_on = asked.turn_on;
+                    self.answer_approval(turn_on, cx);
+                }
+                "escape" => self.answer_approval(false, cx),
+                // The row is left: nothing was switched.
+                "up" | "down" => {
+                    self.approval_asked = None;
+                    return false;
+                }
+                _ => return false,
+            }
+            return true;
+        }
+        match (self.selected, key) {
+            (NEEDS_ME_ROW | TURN_END_ROW, "enter" | "space") => {
+                self.toggle_session_notice(self.selected, cx)
+            }
+            (APPROVAL_ROW, "left" | "right") => {
+                let all: Vec<_> = (KeyboardApproval::ALL.into_iter())
+                    .filter(|k| offered(*k))
+                    .collect();
+                let now = self.ide.ai.sessions.keyboard_approval;
+                let at = all.iter().position(|k| *k == now).unwrap_or(0);
+                let next = if key == "left" {
+                    at.checked_sub(1)
+                } else {
+                    Some(at + 1)
+                };
+                if let Some(k) = next.and_then(|i| all.get(i)) {
+                    self.choose_approval(*k, cx);
+                }
+            }
+            (SILENCE_ROW, "left" | "-") => self.step_silence(-1, cx),
+            (SILENCE_ROW, "right" | "+" | "=") => self.step_silence(1, cx),
+            // Nothing to press on these rows themselves.
+            (APPROVAL_ROW | SILENCE_ROW, "enter" | "space") => {}
+            _ => return false,
+        }
+        true
+    }
+
+    /// A row of the section with a label and controls after it.
+    fn session_row(
+        &self,
+        row: usize,
+        key: &str,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let p = Palette::current();
+        div()
+            .id(("settings-ai", row))
+            .relative()
+            .min_h(px(28.))
+            .px_2()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .rounded(px(4.))
+            .when(self.selected == row, |d| d.child(self.row_in_view()))
+            .child(div().text_color(c(p.ui_muted)).child(setting_label(
+                key,
+                &self.label_query(),
+                p,
+            )))
+            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                this.give_page_keys(row, window, cx);
+                cx.notify();
+            }))
+    }
+
+    /// The question under "Approve with the keyboard" while a choice waits for its answer.
+    fn approval_question(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let asked = self.approval_asked?;
+        let p = Palette::current();
+        let keys = self.approval_answers_have_keys() && self.key_zone() == key_zones::KeyZone::Page;
+        let button = |id: &'static str, label: String, turn_on: bool| {
+            let on = keys && asked.turn_on == turn_on;
+            let node = Semantics::new(Role::Button)
+                .name(label.clone())
+                .test_id(id)
+                .focused(on)
+                .action(AxAction::Click);
+            crate::metrics::button(id, label, false)
+                .flex_none()
+                .relative()
+                .when(on, |d| d.child(key_zones::focus_outline()))
+                .semantics(if turn_on {
+                    node.effects(&[Effect::Trust]).reserved(Reserved::Settings)
+                } else {
+                    node.effects(&[Effect::None])
+                })
+                .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.give_page_keys(APPROVAL_ROW, window, cx);
+                    this.answer_approval(turn_on, cx);
+                    cx.notify();
+                }))
+        };
+        let exposes = protected!("rights-approval-exposes").to_string();
+        Some(
+            div()
+                .relative()
+                .when(keys, |d| {
+                    d.child(key_zones::row_in_view(
+                        self.reveal_row.clone(),
+                        self.page_scroll.clone(),
+                        false,
+                        px(0.),
+                    ))
+                })
+                .px_2()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .child(crate::icon_images::icon("status/warning"))
+                .child(
+                    div()
+                        .min_w_0()
+                        .text_color(c(p.ui_text))
+                        .relative()
+                        .semantics(
+                            Semantics::new(Role::Status)
+                                .name(exposes.clone())
+                                .test_id("settings-ai-approval-exposes"),
+                        )
+                        .child(exposes),
+                )
+                .child(button(
+                    "settings-ai-approval-keep",
+                    protected!("rights-keep-off").to_string(),
+                    false,
+                ))
+                .child(button(
+                    "settings-ai-approval-turn-on",
+                    protected!("rights-turn-on", choice = asked.to.label()).to_string(),
+                    true,
+                ))
+                .into_any_element(),
+        )
     }
 
     /// The section, drawn at the end of the AI Assistant page.
     pub(super) fn ai_sessions_section(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = Palette::current();
-        let d = self.ai_sessions_shown();
-        let pending = self.ai_sessions_draft.is_some();
+        let d = self.ide.ai.sessions.clone();
         let system = presence_check::system().availability();
-        let check = |id: &'static str, label: &'static str, on: bool| {
-            div()
-                .id(id)
-                .flex()
-                .items_center()
-                .gap_2()
-                .cursor_pointer()
-                .relative()
-                .semantics(
-                    Semantics::new(Role::CheckBox)
-                        .name(label)
-                        .checked(on)
-                        .test_id(id)
-                        .action(AxAction::Click)
-                        .effects(&[Effect::None]),
-                )
-                .child(if on { "☑" } else { "☐" })
-                .child(label)
-        };
         let mut keyboard = div().flex().flex_wrap().items_center().gap_2();
         for k in KeyboardApproval::ALL {
-            let offered = k != KeyboardApproval::SystemCheck || system.is_available();
+            let offered = offered(k);
             let id = format!("settings-ai-keyboard-{}", k.id());
             let chosen = d.keyboard_approval == k;
             keyboard = keyboard.child(
-                crate::metrics::button(gpui::SharedString::from(id.clone()), k.label(), chosen)
+                crate::metrics::button(SharedString::from(id.clone()), k.label(), chosen)
                     .when(!offered, |b| b.opacity(0.5))
                     .relative()
                     .semantics(
@@ -101,10 +280,11 @@ impl SettingsView {
                                 Effect::Trust
                             }]),
                     )
-                    .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                        if offered {
-                            this.change_ai_sessions(|s| s.keyboard_approval = k, cx);
-                        }
+                    .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.give_page_keys(APPROVAL_ROW, window, cx);
+                        this.choose_approval(k, cx);
+                        cx.notify();
                     })),
             );
         }
@@ -121,27 +301,28 @@ impl SettingsView {
             notes.push(n.to_owned());
         }
         let secs = d.no_sign_of_life_secs;
-        let step = |id: &'static str, label: &'static str, by: i64| {
+        let step = |id: &'static str,
+                    label: &'static str,
+                    name: String,
+                    by: i64,
+                    cx: &mut Context<Self>| {
             crate::metrics::button(id, label, false)
                 .relative()
                 .semantics(
                     Semantics::new(Role::Button)
-                        .name(label)
+                        .name(name)
                         .test_id(id)
                         .action(AxAction::Click)
-                        .effects(&[Effect::None]),
+                        .effects(&[Effect::Write]),
                 )
-                .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                    this.change_ai_sessions(
-                        |s| {
-                            s.no_sign_of_life_secs =
-                                (s.no_sign_of_life_secs as i64 + by).max(0) as u64;
-                        },
-                        cx,
-                    )
+                .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.give_page_keys(SILENCE_ROW, window, cx);
+                    this.step_silence(by, cx);
+                    cx.notify();
                 }))
         };
-        let trust_apply = pending && d.keyboard_approval != KeyboardApproval::Pointer;
+        let silence = label_of("ai.sessions.no_sign_of_life_secs");
         div()
             .mt_2()
             .flex()
@@ -158,38 +339,25 @@ impl SettingsView {
                     )
                     .child("Sessions and agents"),
             )
+            .child(self.option_row(
+                ("settings-ai", NEEDS_ME_ROW),
+                "settings-ai-notify-needs-me".into(),
+                Mark::Check(d.notify_needs_me),
+                label_of("ai.sessions.notify_needs_me"),
+                cx,
+            ))
+            .child(self.option_row(
+                ("settings-ai", TURN_END_ROW),
+                "settings-ai-notify-turn-end".into(),
+                Mark::Check(d.notify_turn_end),
+                label_of("ai.sessions.notify_turn_end"),
+                cx,
+            ))
             .child(
-                check(
-                    "settings-ai-notify-needs-me",
-                    "Notify when a session needs me",
-                    d.notify_needs_me,
-                )
-                .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                    this.change_ai_sessions(|s| s.notify_needs_me = !s.notify_needs_me, cx)
-                })),
-            )
-            .child(
-                check(
-                    "settings-ai-notify-turn-end",
-                    "Notify when a turn ends",
-                    d.notify_turn_end,
-                )
-                .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                    this.change_ai_sessions(|s| s.notify_turn_end = !s.notify_turn_end, cx)
-                })),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_color(c(p.ui_muted))
-                            .child("Approve with the keyboard"),
-                    )
+                self.session_row(APPROVAL_ROW, "ai.sessions.keyboard_approval", cx)
                     .child(keyboard),
             )
+            .children(self.approval_question(cx))
             .children(notes.into_iter().enumerate().map(|(i, n)| {
                 // Wrapped to the page's width (hand test 223).
                 div()
@@ -206,19 +374,13 @@ impl SettingsView {
                     .child(n)
             }))
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_color(c(p.ui_muted))
-                            .child("Show No sign of life after"),
-                    )
+                self.session_row(SILENCE_ROW, "ai.sessions.no_sign_of_life_secs", cx)
                     .child(step(
                         "settings-ai-silence-less",
                         "−",
-                        -(SECONDS_STEP as i64),
+                        t!("settings-decrease", field = silence),
+                        -1,
+                        cx,
                     ))
                     .child(
                         div()
@@ -230,63 +392,13 @@ impl SettingsView {
                             )
                             .child(format!("{secs} s")),
                     )
-                    .child(step("settings-ai-silence-more", "+", SECONDS_STEP as i64)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        crate::metrics::button("settings-ai-sessions-apply", "Apply", pending)
-                            .when(!pending, |b| b.opacity(0.5))
-                            .relative()
-                            .semantics(
-                                Semantics::new(Role::Button)
-                                    .name("Apply")
-                                    .enabled(pending)
-                                    .test_id("settings-ai-sessions-apply")
-                                    .action(AxAction::Click)
-                                    .effects(&[if trust_apply {
-                                        Effect::Trust
-                                    } else {
-                                        Effect::None
-                                    }]),
-                            )
-                            .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                                this.apply_ai_sessions(cx)
-                            })),
-                    )
-                    .child(
-                        crate::metrics::button("settings-ai-sessions-revert", "Revert", false)
-                            .when(!pending, |b| b.opacity(0.5))
-                            .relative()
-                            .semantics(
-                                Semantics::new(Role::Button)
-                                    .name("Revert")
-                                    .enabled(pending)
-                                    .test_id("settings-ai-sessions-revert")
-                                    .action(AxAction::Click)
-                                    .effects(&[Effect::None]),
-                            )
-                            .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                                this.revert_ai_sessions(cx)
-                            })),
-                    )
-                    .when(pending, |d| {
-                        d.child(
-                            div()
-                                .text_xs()
-                                .text_color(c(p.ui_muted))
-                                .relative()
-                                .semantics(
-                                    Semantics::new(Role::Status)
-                                        .name("not applied")
-                                        .test_id("settings-ai-sessions-pending"),
-                                )
-                                .child("not applied"),
-                        )
-                    }),
+                    .child(step(
+                        "settings-ai-silence-more",
+                        "+",
+                        t!("settings-increase", field = silence),
+                        1,
+                        cx,
+                    )),
             )
             .child(div().h(px(4.)))
             .into_any_element()

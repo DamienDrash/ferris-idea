@@ -91,6 +91,13 @@
     "reason": "An action of Ferris IDEA's own; F6 alone is Move."
   },
   {
+    "action": "FerrisIDEA.Overview",
+    "change": "add",
+    "shortcut": "alt meta 9",
+    "decided_by": "SPEC-0392",
+    "reason": "An action of Ferris IDEA's own: it opens the overview of all projects and tasks and leads back."
+  },
+  {
     "action": "FerrisIDEA.PressAnswer",
     "change": "add",
     "shortcut": "alt meta A",

@@ -101,6 +101,10 @@ pub struct GitRollbackArgs {
     /// Also delete files added since HEAD (default false: they stay, unversioned).
     #[serde(default)]
     pub delete_added: Option<bool>,
+    /// Go on although the local history cannot keep the text of a file that is not open (default
+    /// false: refused, naming the files).
+    #[serde(default)]
+    pub without_history: Option<bool>,
     /// Dry run (default true).
     pub dry_run: Option<bool>,
 }
@@ -346,7 +350,7 @@ impl IdeServer {
     }
 
     #[tool(
-        description = "Roll files back to HEAD, as Rollback in the Commit tool window: a file in HEAD gets its HEAD content in the working tree and the index (a file open in the window gets HEAD's text in its editor, which is saved, as one undo step: Undo gives back the earlier text, unsaved changes included, SPEC-0220 v5); a file added since HEAD leaves the index and stays on disk as unversioned, or is deleted with delete_added=true (refused while it has unsaved changes in an editor). Untracked files are refused. Dry run by default: returns restored/unstaged/deleted; dry_run=false rolls back (needs the `vcs-write` right)."
+        description = "Roll files back to HEAD, as Rollback in the Commit tool window: a file in HEAD gets its HEAD content in the working tree and the index (a file open in the window gets HEAD's text in its editor, which is saved, as one undo step: Undo gives back the earlier text, unsaved changes included, SPEC-0220 v5); a file added since HEAD leaves the index and stays on disk as unversioned, or is deleted with delete_added=true (refused while it has unsaved changes in an editor). The local history keeps the text of files that are not open, labelled \"Before Rollback\"; when it cannot, nothing is rolled back unless without_history=true. Untracked files are refused. Dry run by default: returns restored/unstaged/deleted; dry_run=false rolls back (needs the `vcs-write` right)."
     )]
     pub(crate) async fn git_rollback(
         &self,
@@ -385,6 +389,29 @@ impl IdeServer {
                     .map(|p| file_of(p))
                     .collect::<Result<Vec<_>, _>>()?;
                 self.refuse_unsaved(deleted.iter().map(|p| p.as_path()))?;
+                // What the others hold goes into the local history first (SPEC-0063 v16 behaviour 27).
+                let mut closed = Vec::new();
+                for relative in planned.restored.iter().chain(&planned.deleted) {
+                    if self.documents.get(&file_of(relative)?).is_none() {
+                        closed.push(relative.clone());
+                    }
+                }
+                let root = self.canonical_root()?;
+                let unkept = ferris_idea_languages::undo_group::keep_before(
+                    &root,
+                    repo.workdir().unwrap_or(&root),
+                    &closed,
+                    "Rollback",
+                );
+                if !unkept.is_empty() && args.without_history != Some(true) {
+                    return Err(McpError::invalid_params(
+                        format!(
+                            "nothing was rolled back: the local history cannot keep the text of {}; without_history=true loses it",
+                            unkept.join(", ")
+                        ),
+                        None,
+                    ));
+                }
                 // Open files get HEAD's text in their editors, saved, before Git restores the index
                 // and the working tree from the disk (behaviour 18).
                 let mut writes = Vec::new();

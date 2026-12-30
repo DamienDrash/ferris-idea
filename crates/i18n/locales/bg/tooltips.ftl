@@ -3,6 +3,8 @@
 
 tip-main-menu-button = Главно меню
     .detail = Alt също го отваря
+tip-overview-button = Преглед
+    .detail = Всички проекти и задачи и какво ви чака
 tip-project-widget = Скорошни проекти
     .detail = Щракнете, за да отворите или смените проект
 tip-branch-widget = Git клонове
@@ -284,7 +286,7 @@ tip-start-run = Изпълнение на „{ $name }“
 tip-start-debug = Дебъгване на „{ $name }“
 tip-start-nothing = В текущия файл няма нищо за изпълнение
 
-tip-tickets-refresh = Обновяване
+tip-tickets-refresh = Опресняване
     .detail = Прочита отново билетите на този проект
 tip-tickets-show-closed = Показване на затворените
     .detail = Показва и готовите, отменените и неуспешните билети
@@ -319,7 +321,7 @@ tip-tickets-new = Нов
 tip-tickets-edit = Редактиране
     .detail = Променя полетата на избрания билет
 
-tip-cockpit-refresh = Обновяване
+tip-cockpit-refresh = Опресняване
     .detail = Изчислява кокпита отново; изтегля свързаните заявки за сливане
 tip-cockpit-export = Експортиране
     .detail = Копира или запазва кокпита като CSV или Markdown

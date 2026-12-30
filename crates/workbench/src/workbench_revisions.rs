@@ -105,7 +105,7 @@ impl WorkbenchView {
             .collect();
         let paths: Vec<String> = changes.into_iter().map(|c| c.path).collect();
         let (rev, label) = (rev.to_owned(), label.to_owned());
-        let title = format!("Differences between {label} and the working tree");
+        let title = ferris_idea_i18n::t!("diff-with-worktree", revision = &label);
         let on_choose: OnChoose = Rc::new(move |this, i, window, cx| {
             if let Some(path) = paths.get(i) {
                 this.diff_revision_with_worktree(&rev, &label, path, window, cx);
@@ -188,7 +188,7 @@ impl WorkbenchView {
         let label = label.to_owned();
         let view = cx.new(|cx| {
             let view = crate::DiffView::new(title, rows, cx)
-                .with_sides(&label, "Working copy")
+                .with_sides(&label, &ferris_idea_i18n::t!("diff-working-copy"))
                 .with_texts(&file, old, new)
                 .with_unified(unified);
             if local { view.revertible() } else { view }

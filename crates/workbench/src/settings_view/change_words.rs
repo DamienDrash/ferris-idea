@@ -1,166 +1,31 @@
 //! A change of the settings in words with both values (`SPEC-0388` behaviour 18): "Font size is now
-//! 14 (was 13)". Every value of [`IdeSettings`] has a label here; a test fails for a new one
-//! without. The words of a choice are those its row shows.
+//! 14 (was 13)". The labels are those of [`crate::settings_rows`]; a test fails for a value
+//! of [`IdeSettings`] without one. The words of a choice are those its row shows.
 
 use std::collections::BTreeMap;
 
 use ferris_idea_core::{CODE_STYLE_LANGUAGES, IdeSettings, advanced_settings};
 use serde_json::Value;
 
-/// The label of every setting by its key in `settings.toml`, in the order they are named.
-const LABELS: &[(&str, &str)] = &[
-    ("appearance.theme", "Theme"),
+use crate::settings_rows;
+
+/// The settings that stand on no row of their own.
+const UNDRAWN: &[(&str, &str)] = &[
     ("appearance.dark_theme", "Theme while the system is dark"),
     ("appearance.light_theme", "Theme while the system is light"),
-    ("appearance.sync_with_os", "Sync with OS"),
-    ("appearance.editor_scheme", "Editor color scheme"),
-    ("appearance.compact_mode", "Compact mode"),
-    ("appearance.startup_animation", "Startup animation"),
-    ("appearance.button_names", "Button Names"),
-    ("appearance.language", "Language"),
     ("appearance.focus_line", "Focused area in the status bar"),
     (
         "appearance.success_notes",
         "Success messages in the status bar",
     ),
     ("appearance.ide_zoom", "Interface zoom"),
-    ("system.confirm_quit", "Confirm before quitting"),
-    (
-        "system.reopen_last_project",
-        "Reopen the last project at start-up",
-    ),
-    (
-        "system.save_on_frame_deactivation",
-        "Save files when the window loses the focus",
-    ),
-    (
-        "notifications.log_info",
-        "Keep informational notes in the Notifications tool window",
-    ),
-    ("editor.font_family", "Font"),
-    ("editor.font_size", "Font size"),
-    ("editor.line_spacing", "Line spacing"),
-    ("editor.ligatures", "Enable ligatures"),
-    (
-        "editor.strip_trailing_spaces",
-        "Remove trailing spaces on save",
-    ),
-    (
-        "editor.ensure_line_break_at_end",
-        "Ensure every saved file ends with a line break",
-    ),
-    (
-        "editor.semantic_highlighting",
-        "Semantic highlighting from the language server",
-    ),
-    ("editor.parameter_hints", "Show parameter name hints"),
-    ("editor.usage_counts", "Show usages of declarations"),
-    (
-        "editor.usage_counts_above",
-        "Show usages above the declaration",
-    ),
-    ("editor.code_authors", "Show code author"),
-    (
-        "editor.highlight_usages_at_caret",
-        "Highlight usages of the symbol at the caret",
-    ),
-    (
-        "editor.fold_one_line_methods",
-        "Fold one-line methods when a file opens",
-    ),
-    (
-        "editor.fold_imports",
-        "Fold the imports of Java and Kotlin files when a file opens",
-    ),
-    (
-        "editor.config_values",
-        "Show configuration values in place of ${…} placeholders",
-    ),
-    ("editor.folding_arrows", "Show code folding arrows"),
     ("editor.spelling_dictionary", "Spelling dictionary"),
-    ("editor.tabs.placement", "Tab placement"),
-    ("editor.tabs.rows", "Tabs that do not fit"),
-    ("editor.tabs.pinned_row", "Pinned tabs in a separate row"),
-    ("editor.tabs.show_icon", "Show file icon"),
-    ("editor.tabs.show_extension", "Show file extension"),
-    (
-        "editor.tabs.show_folder_for_equal_names",
-        "Show the folder for equal names",
-    ),
-    ("editor.tabs.mark_modified", "Mark modified tabs with *"),
-    ("editor.tabs.path_tooltip", "Show the full path on hover"),
-    ("editor.tabs.close_button", "Close button position"),
-    ("editor.tabs.close_button_on_all", "Close button on"),
-    (
-        "editor.tabs.sort_alphabetically",
-        "Sort tabs alphabetically",
-    ),
-    ("editor.tabs.open_at_end", "Open new tabs at the end"),
-    ("editor.tabs.preview_tab", "Preview tab"),
-    ("editor.tabs.limit", "Tab limit"),
-    ("editor.tabs.limit_rule", "When the limit is reached"),
-    (
-        "editor.tabs.activate_on_close",
-        "When the active tab closes, activate",
-    ),
-    ("editor.grammar.commit_messages", "Commit messages"),
-    ("code_style.right_margin", "Hard wrap at"),
-    (
-        "code_style.show_right_margin",
-        "Show the right margin in the editor",
-    ),
-    ("vcs.update_method", "Update method"),
-    ("vcs.allow_force_push", "Allow force push (with lease)"),
-    ("vcs.protected_branches", "Protected branches"),
-    (
-        "git.ssh.allowClassicKexForAzureDevOps",
-        "Allow a classical SSH key exchange for Azure DevOps",
-    ),
-    (
-        "ssh.allowOwnProxyCommand",
-        "Allow a ProxyCommand from the SSH configuration",
-    ),
-    ("terminal.shell", "Shell path"),
-    ("ai.enabled", "Use AI features"),
-    ("ai.subscription", "Chat uses"),
-    ("ai.claude_backend", "Connect with"),
-    ("ai.model", "Model"),
-    ("ai.endpoint", "Endpoint"),
-    ("ai.inline_completion", "Suggest code at the caret"),
-    ("ai.completion_api", "Request style"),
-    ("ai.completion_model", "Completion model"),
-    ("ai.completion_endpoint", "Completion endpoint"),
     ("ai.claude_plan_mode", "On the plan, Claude Code runs"),
     (
         "ai.claude_plan_max_sessions",
         "Claude sessions at once on the plan",
     ),
     ("ai.claude_program", "Claude Code program"),
-    ("ai.terminal_lines", "Terminal lines to attach"),
-    (
-        "ai.sessions.notify_needs_me",
-        "Notify when a session needs me",
-    ),
-    ("ai.sessions.notify_turn_end", "Notify when a turn ends"),
-    ("ai.sessions.keyboard_approval", "Approve with the keyboard"),
-    (
-        "ai.sessions.no_sign_of_life_secs",
-        "Show No sign of life after",
-    ),
-    ("mcp.http", "Serve MCP to local agents over HTTP"),
-    (
-        "ui.driver.external",
-        "Allow agents and scripts to operate the window",
-    ),
-    (
-        "project_view.compact_middle_packages",
-        "Compact middle packages in the project tree",
-    ),
-    ("ai.attachment_chars", "Largest chat attachment"),
-    (
-        "database.report_url",
-        "Address for database problem reports",
-    ),
 ];
 
 /// What a value is called where its row does not show it as it is stored.
@@ -227,16 +92,6 @@ const WORDS: &[(&str, &str, &str)] = &[
     ),
 ];
 
-/// The settings that weaken a protection or let others in: only the person changes them, also by
-/// Undo, Reset Page or Revert (`super::options::user_only`).
-const GUARDED: [&str; 5] = [
-    "git.ssh.allowClassicKexForAzureDevOps",
-    "ssh.allowOwnProxyCommand",
-    "mcp.http",
-    "ui.driver.external",
-    "ai.sessions.keyboard_approval",
-];
-
 /// The label of `key`; the keys of one language or file type name it.
 fn label(key: &str) -> Option<String> {
     if let Some(language) = key.strip_prefix("code_style.indents.") {
@@ -256,10 +111,11 @@ fn label(key: &str) -> Option<String> {
     if let Some(title) = key.strip_prefix("intentions.disabled.") {
         return Some(format!("Intention “{title}”"));
     }
-    LABELS
-        .iter()
-        .find(|(k, _)| *k == key)
-        .map(|(_, l)| (*l).to_owned())
+    let undrawn = || UNDRAWN.iter().find(|(k, _)| *k == key).map(|(_, l)| *l);
+    settings_rows::by_key(key)
+        .map(|r| r.said)
+        .or_else(undrawn)
+        .map(str::to_owned)
 }
 
 /// Every value of `ide` by its key, in words. A value that stands for the default (0, no entry) is
@@ -359,7 +215,7 @@ fn words(key: &str, value: &Value) -> String {
     }
 }
 
-/// What differs between two settings: key, value before and value now, in the order of the labels.
+/// What differs between two settings: key, value before and value now, in the order of the rows.
 fn differences(before: &IdeSettings, now: &IdeSettings) -> Vec<(String, String, String)> {
     let (old, new) = (values(before), values(now));
     let keys: std::collections::BTreeSet<&String> = old.keys().chain(new.keys()).collect();
@@ -372,7 +228,11 @@ fn differences(before: &IdeSettings, now: &IdeSettings) -> Vec<(String, String, 
         .map(|k| (k.clone(), value(&old, k), value(&new, k)))
         .filter(|(_, a, b)| a != b)
         .collect();
-    let at = |key: &str| LABELS.iter().position(|(k, _)| *k == key);
+    let at = |key: &str| {
+        settings_rows::rows()
+            .iter()
+            .position(|r| r.keys.contains(&key))
+    };
     all.sort_by_key(|(k, _, _)| at(k).unwrap_or(usize::MAX));
     all
 }
@@ -413,7 +273,7 @@ pub(super) fn change(before: &IdeSettings, now: &IdeSettings) -> Option<String> 
 pub(super) fn guarded(from: &IdeSettings, to: &IdeSettings) -> bool {
     differences(from, to)
         .iter()
-        .any(|(key, _, _)| GUARDED.contains(&key.as_str()))
+        .any(|(key, _, _)| settings_rows::by_key(key).is_some_and(|r| r.guarded))
 }
 
 #[cfg(test)]
@@ -430,11 +290,9 @@ mod tests {
         for key in all.keys() {
             assert!(label(key).is_some(), "`{key}` has no label");
         }
-        for (key, _) in LABELS {
+        let rows = settings_rows::rows().iter().flat_map(|r| r.keys);
+        for key in rows.chain(UNDRAWN.iter().map(|(k, _)| k)) {
             assert!(all.contains_key(*key), "`{key}` is no setting");
-        }
-        for key in GUARDED {
-            assert!(all.contains_key(key), "`{key}` is no setting");
         }
     }
 

@@ -101,6 +101,7 @@ menu-group-tool-windows = Tool Windows
 menu-group-appearance = Appearance
 menu-view-tool-buttons = Tool Window Bars
 menu-ferris-idea-focus-line = Focus Line
+menu-ferris-idea-overview = Overview
 menu-ferris-idea-success-notes = Success Notes
 menu-ferris-idea-button-names = Button Names
 menu-group-zoom-ide = Zoom IDE
@@ -419,6 +420,7 @@ menu-ferris-idea-settings-keymap = Keymap…
 menu-undo-step = Undo { $step }
 menu-redo-step = Redo { $step }
 menu-about = About { -product }
+menu-services = Services
 menu-quit = Quit { -product }
 menu-exit = Exit
 

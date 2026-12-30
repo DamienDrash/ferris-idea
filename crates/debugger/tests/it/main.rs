@@ -1,6 +1,10 @@
 //! The integration tests of `ferris-idea-debugger` as one test program (ADR-0030 item 7): one
 //! program to build and link instead of one per file. Each former file is a module here.
 
+#[cfg(unix)]
+#[path = "../planted/mod.rs"]
+mod planted;
+
 mod attach;
 mod breakpoint_binding;
 mod breakpoint_rules;
@@ -17,5 +21,7 @@ mod lifetime;
 mod lldb;
 mod method_exit;
 mod native_memory;
+#[cfg(unix)]
+mod programs;
 mod python_more;
 mod python_step_return;

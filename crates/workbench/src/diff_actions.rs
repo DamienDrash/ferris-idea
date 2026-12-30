@@ -6,6 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
+use ferris_idea_i18n::t;
 use ferris_idea_vcs::DiffRow;
 
 /// One of the two panes of the side-by-side view (behaviour 19).
@@ -238,14 +239,16 @@ pub fn pane_status(pane: Pane, title: &str, line: Option<usize>) -> String {
 }
 
 /// The title of the settings popup (behaviour 22).
-pub const SETTINGS_TITLE: &str = "Diff Settings";
+pub fn settings_title() -> String {
+    t!("diff-settings")
+}
 
 /// The rows of the settings popup: the two views, the current one marked (behaviour 22).
 pub fn settings_rows(unified: bool) -> Vec<String> {
     let mark = |on: bool| if on { "✓" } else { " " };
     vec![
-        format!("{} Side-by-side viewer", mark(!unified)),
-        format!("{} Unified viewer", mark(unified)),
+        format!("{} {}", mark(!unified), t!("diff-settings-side-by-side")),
+        format!("{} {}", mark(unified), t!("diff-settings-unified")),
     ]
 }
 

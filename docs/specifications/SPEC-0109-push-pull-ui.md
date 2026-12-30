@@ -35,7 +35,8 @@ it happens.
     second; it is destructive, so it is never skipped. Rolling back gives each file its HEAD
     content in the working tree and the index (an added file leaves the index and stays on disk;
     SPEC-0063 behaviour 10). Before, the Local History records each file's state under the label
-    "Before Rollback", and afterwards labels the step "Rollback", so the earlier text can be
+    "Before Rollback" (since SPEC-0063 v16 behaviour 27 a file it cannot keep stops the rollback
+    and is asked about), and afterwards labels the step "Rollback", so the earlier text can be
     restored there; open editors show the rolled-back text, discarding their unsaved edits, which
     is what rolling back means. The status bar says how many files were rolled back. With no
     change to roll back the status bar says so and no list opens. ⌥⌘Z is shared with

@@ -1390,8 +1390,8 @@ impl WorkbenchView {
             cx.stop_propagation();
             return;
         }
-        // The keys belong to Settings while it is open (SPEC-0388 behaviour 1a).
-        if self.settings_take_key(event, window, cx) {
+        // The keys belong to the dialog that is open (SPEC-0275 behaviour 28e, SPEC-0388 1a).
+        if self.dialog_takes_key(event, window, cx) {
             cx.stop_propagation();
             return;
         }

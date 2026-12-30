@@ -3,6 +3,8 @@
 
 tip-main-menu-button = Hauptmenü
     .detail = Alt öffnet es auch
+tip-overview-button = Übersicht
+    .detail = Alle Projekte und Aufgaben, und was auf dich wartet
 tip-project-widget = Zuletzt geöffnete Projekte
     .detail = Klicken, um Projekte zu öffnen oder zu wechseln
 tip-branch-widget = Git-Branches
@@ -273,7 +275,7 @@ tip-status-indent = Einrückung
     .detail = Einrückung dieser Datei
 tip-status-file-type = Dateityp
     .detail = Die Sprache, als die die Datei behandelt wird; klicken, um sie zu ändern
-tip-column-mode-widget = Spaltenauswahl
+tip-column-mode-widget = Spaltenauswahlmodus
     .detail = Klicken zum Ausschalten
 tip-overwrite-mode-widget = Überschreibmodus
     .detail = Klicken zum Ausschalten

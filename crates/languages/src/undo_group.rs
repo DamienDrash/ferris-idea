@@ -199,6 +199,26 @@ pub fn record_history_before(root: &Path, paths: &[&Path], name: &str) {
     record(root, paths, Some(&format!("Before {name}")), false);
 }
 
+/// The name of a rollback in the Local History, the same in every language.
+pub const ROLLBACK: &str = "Rollback";
+
+/// Keeps what `files` (relative to `folder`) hold on the disk under the label "Before `name`" and
+/// gives back those it could not keep (`SPEC-0063` v16 behaviour 27).
+pub fn keep_before(root: &Path, folder: &Path, files: &[String], name: &str) -> Vec<String> {
+    let real = |p: &Path| p.canonicalize().unwrap_or(p.to_path_buf());
+    let (root, folder) = (real(root), real(folder));
+    // The history is this machine's: it never turns up as files to commit.
+    ferris_idea_core::local_state::refresh_local_state_ignore(&root);
+    match ferris_idea_core::LocalHistory::open(&root) {
+        Ok(mut history) => history.keep(&folder, files, &format!("Before {name}")),
+        Err(_) => files
+            .iter()
+            .filter(|f| folder.join(f).symlink_metadata().is_ok())
+            .cloned()
+            .collect(),
+    }
+}
+
 /// The newest groups of a workspace (behaviours 3, 4, 6).
 #[derive(Debug, Clone, Default)]
 pub struct UndoGroups {
@@ -263,6 +283,16 @@ impl UndoGroups {
             tree_steps <= depth
         };
         first.then_some(i)
+    }
+
+    /// The step number `at` of the tree's history, counted from the oldest, left it from the
+    /// middle: the groups that came after it keep their place (`SPEC-0275` v32 behaviour 52).
+    pub fn tree_step_left(&mut self, at: usize) {
+        for depth in self.groups.iter_mut().filter_map(|g| g.tree_depth.as_mut()) {
+            if *depth > at {
+                *depth -= 1;
+            }
+        }
     }
 
     /// Group `i`.

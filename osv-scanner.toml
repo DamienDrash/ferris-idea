@@ -53,7 +53,7 @@ reason = "ttf-parser unmaintained: same paths and same limit as RUSTSEC-2026-020
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0371"
-reason = "zbus_names unmaintained (merged into zbus 6): only through accesskit_unix, GPUI's screen reader link on Linux; same path as RUSTSEC-2026-0724."
+reason = "zbus_names unmaintained (merged into zbus 6): only through accesskit_unix, GPUI's screen reader link on Linux, the last part on zbus 5."
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0370"
@@ -62,13 +62,6 @@ reason = "zvariant unmaintained: same path as RUSTSEC-2026-0371."
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0372"
 reason = "zvariant_derive unmaintained: same path as RUSTSEC-2026-0371."
-
-# --- A vulnerability without a fixed release for the one path that is left ---
-
-[[IgnoredVulns]]
-id = "RUSTSEC-2026-0724"
-ignoreUntil = 2027-03-31
-reason = "zbus 5.13: only through accesskit_unix, GPUI's screen reader link on Linux; everything else is on the fixed zbus 6.9, and deny.toml refuses a second path. No accesskit_unix or atspi release is on zbus 6. A program of the same user can end the link to the screen reader until Ferris IDEA restarts; nothing else is lost."
 
 # --- Unsound APIs in code that is not compiled into the program ---
 

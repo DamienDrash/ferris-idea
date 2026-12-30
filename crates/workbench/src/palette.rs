@@ -763,6 +763,48 @@ impl Palette {
         self.scheme.attributes(key).background
     }
 
+    /// Whether the editor scheme is Ferris IDEA's own; the open schemes are drawn as they are.
+    fn own_scheme(&self) -> bool {
+        ThemeId::from_name(&self.scheme.name).is_some_and(ThemeId::is_own)
+    }
+
+    /// Background of the line the debugger paused at (`SPEC-0060` v18 behaviour 16): the scheme's
+    /// colour; an own light scheme draws it as a tint, since its text is dark.
+    pub fn execution_line(&self) -> u32 {
+        let colour = self
+            .scheme_background("EXECUTIONPOINT_ATTRIBUTES")
+            .unwrap_or(0x2d4e8a);
+        match self.own_scheme() && self.light_editor() {
+            true => ferris_idea_ui::theme::mix(self.background, colour, 0.25),
+            false => colour,
+        }
+    }
+
+    /// `colour` as text on [`Self::execution_line`]: in an own scheme moved towards the plain text,
+    /// and where that is not enough towards black or white, until it reads.
+    pub fn on_execution_line(&self, colour: u32) -> u32 {
+        if !self.own_scheme() {
+            return colour;
+        }
+        use ferris_idea_ui::theme::readable;
+        let line = self.execution_line();
+        let strongest = if self.light_editor() { 0 } else { 0xffffff };
+        let near = readable(colour, line, self.text, TEXT_CONTRAST);
+        readable(near, line, strongest, TEXT_CONTRAST)
+    }
+
+    /// Colour of the values the debugger shows after the lines (`SPEC-0091` behaviour 13).
+    pub fn debugger_value(&self) -> u32 {
+        self.scheme_foreground("DEBUGGER_INLINED_VALUES")
+            .or_else(|| self.scheme_color("DEBUGGER_INLINED_VALUES"))
+            .unwrap_or(self.line_number)
+    }
+
+    fn light_editor(&self) -> bool {
+        use ferris_idea_ui::theme::contrast;
+        contrast(self.background, 0) > contrast(self.background, 0xffffff)
+    }
+
     /// Style of a syntax capture, cached per capture name.
     pub fn capture(&self, kind: &str) -> TextStyle {
         let mut cache = self.captures.lock().unwrap_or_else(|e| e.into_inner());
@@ -1018,6 +1060,90 @@ mod tests {
                     .then(|| format!("{what}: {fg:06x} on {bg:06x} is {ratio:.2} (< {min})"))
             })
             .collect()
+    }
+
+    /// One capture of every colour role of the editor.
+    const CAPTURES: [&str; 28] = [
+        "keyword",
+        "string.escape",
+        "string",
+        "comment.documentation",
+        "comment.block",
+        "comment",
+        "number",
+        "function.call",
+        "function.method",
+        "function.macro",
+        "function",
+        "type.parameter",
+        "type",
+        "variable.parameter",
+        "variable",
+        "property.static",
+        "property",
+        "constant",
+        "attribute",
+        "label",
+        "operator",
+        "punctuation.bracket",
+        "punctuation.delimiter",
+        "tag",
+        "embedded",
+        "text.title",
+        "text.literal",
+        "text.uri",
+    ];
+
+    /// SPEC-0060 v18 AK-26: on the line the debugger paused at, code of every syntax colour and the
+    /// values beside it read in all of Ferris IDEA's own themes, and the line is seen; the open
+    /// schemes are drawn as their files say.
+    #[test]
+    fn the_paused_line_reads_in_the_own_themes() {
+        use ferris_idea_ui::theme::contrast;
+        let mut own = 0;
+        for id in ThemeId::ALL {
+            let p = Palette::bundled(id);
+            let line = p.execution_line();
+            let mut colours = vec![
+                ("text".to_owned(), p.text),
+                ("values".into(), p.debugger_value()),
+                ("hints".into(), p.line_number),
+            ];
+            for name in CAPTURES {
+                let colour = p.capture(name).foreground.unwrap_or(p.text);
+                colours.push((name.to_owned(), colour));
+            }
+            if !id.is_own() {
+                assert_eq!(
+                    line,
+                    p.scheme_background("EXECUTIONPOINT_ATTRIBUTES")
+                        .unwrap_or(0x2d4e8a),
+                    "{id:?}"
+                );
+                for (what, colour) in colours {
+                    assert_eq!(p.on_execution_line(colour), colour, "{id:?}: {what}");
+                }
+                continue;
+            }
+            own += 1;
+            assert_eq!(is_light(line), !p.dark, "{id:?}: {line:06x}");
+            for (what, colour) in colours {
+                let drawn = p.on_execution_line(colour);
+                let ratio = contrast(drawn, line);
+                assert!(
+                    ratio >= TEXT_CONTRAST,
+                    "{id:?}: {what} {drawn:06x} on {line:06x} is {ratio:.2}"
+                );
+            }
+            // Seen beside the plain editor and the caret's row.
+            for other in [p.background, p.caret_row] {
+                assert!(
+                    contrast(line, other) >= 1.2,
+                    "{id:?}: {line:06x} {other:06x}"
+                );
+            }
+        }
+        assert_eq!(own, 13);
     }
 
     /// SPEC-0060 v17 AK-25: only Ferris IDEA's own two themes have borders of their own for fields and

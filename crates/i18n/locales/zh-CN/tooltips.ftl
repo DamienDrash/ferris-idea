@@ -3,6 +3,8 @@
 
 tip-main-menu-button = 主菜单
     .detail = 按 Alt 也可打开
+tip-overview-button = 概览
+    .detail = 所有项目和任务，以及等待您处理的事项
 tip-project-widget = 最近的项目
     .detail = 点击以打开或切换项目
 tip-branch-widget = Git 分支

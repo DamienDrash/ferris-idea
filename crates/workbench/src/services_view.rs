@@ -20,11 +20,12 @@ use ferris_idea_database::{
     Applied, CellState, ConnectionProfile, Dialect, EditTarget, ExportFormat, GridEdits,
     TableQuery, order_text, page_count,
 };
+use ferris_idea_i18n::{protected, t};
 
 use crate::editor_view::EditorView;
 use crate::grid_model::{
-    ALL_ROWS, GridState, PAGE_SIZE, PAGE_SIZES, numeric_columns, page_label_of, page_range_of,
-    page_size_label, pages_of, transpose, visible,
+    ALL_ROWS, GridState, PAGE_SIZE, PAGE_SIZES, numeric_columns, page_range_of, pages_of,
+    transpose, visible,
 };
 use crate::palette::Palette;
 use crate::result_model::{
@@ -541,7 +542,7 @@ impl ServicesView {
             .shown_index()
             .is_some_and(|i| self.infos[i].table.is_some());
         if column.is_some() && editor {
-            self.note = Some("A data editor filters on the server: type the WHERE clause".into());
+            self.note = Some(t!("services-note-where"));
             self.value_menu = None;
         } else {
             self.value_menu = if self.value_menu == column {
@@ -950,7 +951,7 @@ impl ServicesView {
             return;
         };
         if t.tx_open {
-            self.note = Some("Commit or roll back before changing the isolation level".into());
+            self.note = Some(t!("services-note-isolation"));
         } else if let Err(e) = ferris_idea_database::begin_statements(t.profile.dialect, level) {
             self.note = Some(e);
         } else {
@@ -990,7 +991,7 @@ impl ServicesView {
                 self.results[i].rows.len(),
                 self.table_size(i),
             ),
-            None => page_label_of(
+            None => result_label(
                 self.visible[i].len(),
                 self.results[i].rows.len(),
                 self.grids[i].page,
@@ -1073,10 +1074,7 @@ impl ServicesView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let p = Palette::current();
-        let message = format!(
-            "The response handler {} did not run. Scripts from request files run only after you approve them for this project; read it first.",
-            pending.name
-        );
+        let message = String::from(protected!("services-asks-script", name = &pending.name));
         div()
             .id("services-script-banner")
             .flex()
@@ -1119,14 +1117,14 @@ impl ServicesView {
                         .border_1()
                         .border_color(c(p.separator))
                         .hover(|s| s.bg(c(p.tree_hover)))
-                        .child("Approve and Run")
+                        .child(String::from(protected!("services-asks-approve")))
                         .on_click(cx.listener(|_, _: &gpui::ClickEvent, _, cx| {
                             cx.emit(ServicesEvent::ApproveScript)
                         }))
                         // Approving code to run is the person's: UI automation may not press it.
                         .semantics(
                             Semantics::new(Role::Button)
-                                .name("Approve and Run")
+                                .name(protected!("services-asks-approve"))
                                 .test_id("services-script-approve")
                                 .action(AxAction::Click)
                                 .effects(&[Effect::Trust]),
@@ -1177,10 +1175,10 @@ impl ServicesView {
                     .px_2()
                     .whitespace_nowrap()
                     .text_color(c(p.ui_dim))
-                    .child("HTTP environment")
+                    .child(t!("services-environment"))
                     .semantics(
                         crate::semantics::Semantics::new(crate::semantics::Role::Label)
-                            .name("HTTP environment")
+                            .name(t!("services-environment"))
                             .test_id("services-environment-title"),
                     ),
             )
@@ -1339,7 +1337,7 @@ impl ServicesView {
         let mut n = 0;
         for info in self.infos.iter_mut().filter(|t| !t.lasting()) {
             n += 1;
-            info.title = format!("Result {n}");
+            info.title = t!("services-result", n = n);
         }
         for &i in &fresh {
             self.refresh(i);
@@ -1418,11 +1416,11 @@ impl ServicesView {
     /// The selected tab's title.
     pub fn selected_tab(&self) -> String {
         if self.tab == PORTS_TAB {
-            "Ports".into()
+            t!("services-ports")
         } else if self.tab == 0 {
-            "Output".into()
+            t!("services-output")
         } else if self.tab > self.results.len() {
-            self.extra_tab().unwrap_or("Response").into()
+            self.extra_tab().unwrap_or(ExtraTab::Response).title()
         } else {
             self.infos[self.tab - 1].title.clone()
         }
@@ -1443,13 +1441,13 @@ impl ServicesView {
     }
 
     /// Title of the tab after the results: the response, the plan or the schema diff of the last run.
-    fn extra_tab(&self) -> Option<&'static str> {
+    fn extra_tab(&self) -> Option<ExtraTab> {
         if self.response.is_some() {
-            Some("Response")
+            Some(ExtraTab::Response)
         } else if self.plan.is_some() {
-            Some("Plan")
+            Some(ExtraTab::Plan)
         } else if self.schema_diff.is_some() {
-            Some("Schema Diff")
+            Some(ExtraTab::SchemaDiff)
         } else {
             None
         }
@@ -1593,7 +1591,7 @@ impl ServicesView {
 
     /// Whether the Plan tab is the one shown.
     fn plan_shown(&self) -> bool {
-        self.tab == self.results.len() + 1 && self.extra_tab() == Some("Plan")
+        self.tab == self.results.len() + 1 && self.extra_tab() == Some(ExtraTab::Plan)
     }
 
     /// The keys of the Plan and Schema Diff tabs (`SPEC-0110` v5 behaviours 10, 11, 14); true
@@ -1784,9 +1782,7 @@ impl ServicesView {
             .table
             .as_ref()
             .and_then(|t| t.read_only.clone())
-            .unwrap_or_else(|| {
-                "Read-only: the query does not select from one table with its key".into()
-            })
+            .unwrap_or_else(|| t!("services-note-one-table"))
     }
 
     /// Starts editing the selected cell with the caret behind its text (F2, `SPEC-0107` v3
@@ -1842,17 +1838,17 @@ impl ServicesView {
         match &self.edits[i] {
             None => self.note = Some(self.read_only_note(i)),
             Some(e) if !e.editable(col) => {
-                self.note = Some(format!(
-                    "`{}` is not a column of `{}`",
-                    self.results[i].columns[col],
-                    e.table()
+                self.note = Some(t!(
+                    "services-note-not-a-column",
+                    column = &self.results[i].columns[col],
+                    table = e.table()
                 ));
             }
             Some(_)
                 if self.infos[i].transposed
                     || self.infos[i].view != ferris_idea_database::grid::ResultView::Table =>
             {
-                self.note = Some("Cells are edited in the table view".into());
+                self.note = Some(t!("services-note-table-view"));
             }
             Some(_) => {
                 let text = self.value_at(i, row, col).flatten().unwrap_or_default();
@@ -1958,7 +1954,7 @@ impl ServicesView {
                 return;
             }
         };
-        self.note = Some(format!("Submitting {} change(s)…", e.count()));
+        self.note = Some(t!("services-note-submitting", n = e.count()));
         self.preview = false;
         if self.infos[i].table.is_some() {
             self.submit_table(i, set, cx);
@@ -1979,7 +1975,9 @@ impl ServicesView {
 
     /// The statements submitting would run, in order (`SPEC-0190` behaviour 7).
     pub fn preview_sql(&self) -> Result<Vec<String>, String> {
-        let i = self.shown_index().ok_or("no result")?;
+        let i = self
+            .shown_index()
+            .ok_or_else(|| t!("services-note-no-result"))?;
         let e = self.edits[i]
             .as_ref()
             .ok_or_else(|| self.read_only_note(i))?;
@@ -2070,9 +2068,10 @@ impl ServicesView {
                 .session
                 .run(|rt, s| table_session::execute(rt, s, "ROLLBACK"));
             self.output.push((
-                format!(
-                    "{}: closed with an open transaction; {} change(s) rolled back",
-                    self.infos[i].title, t.tx_changes
+                t!(
+                    "services-said-closed",
+                    n = t.tx_changes,
+                    title = &self.infos[i].title
                 ),
                 false,
             ));
@@ -2221,9 +2220,12 @@ impl ServicesView {
                 Ok(Some(t)) => (t.key.clone(), None),
                 Ok(None) => (
                     found.primary_key.clone(),
-                    Some(format!("Read-only: `{name}` is a view")),
+                    Some(t!("services-note-view", name = &name)),
                 ),
-                Err(e) => (found.primary_key.clone(), Some(format!("Read-only: {e}"))),
+                Err(e) => (
+                    found.primary_key.clone(),
+                    Some(t!("services-note-read-only", why = e.to_string())),
+                ),
             };
             let mut query = TableQuery::new(&name, key);
             query.schema = None;
@@ -2233,7 +2235,7 @@ impl ServicesView {
         });
         let task = cx.background_executor().spawn(async move {
             rx.recv()
-                .unwrap_or_else(|_| Err("the connection closed".into()))
+                .unwrap_or_else(|_| Err(t!("services-note-closed")))
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -2275,7 +2277,7 @@ impl ServicesView {
             t.total = page.total;
             t.loading = false;
             if !t.query.stable() {
-                self.note = Some("The table has no key: pages may overlap".into());
+                self.note = Some(t!("services-note-no-key"));
             }
         }
         let columns_changed = self.results[i].columns != page.columns;
@@ -2342,7 +2344,7 @@ impl ServicesView {
     ) {
         let task = cx.background_executor().spawn(async move {
             rx.recv()
-                .unwrap_or_else(|_| Err("the connection closed".into()))
+                .unwrap_or_else(|_| Err(t!("services-note-closed")))
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -2415,10 +2417,7 @@ impl ServicesView {
         if !manual && t.tx_open {
             let n = t.tx_changes;
             self.output.push((
-                format!(
-                    "{}: switched to Auto; {n} uncommitted change(s) rolled back",
-                    self.infos[i].title
-                ),
+                t!("services-said-auto", n = n, title = &self.infos[i].title),
                 false,
             ));
             self.end_transaction(i, false, cx);
@@ -2454,9 +2453,9 @@ impl ServicesView {
             table_session::load_page(rt, s, &query, page, size)
         });
         self.note = Some(if commit {
-            format!("{n} change(s) committed")
+            t!("services-note-committed", n = n)
         } else {
-            format!("{n} change(s) rolled back")
+            t!("services-note-rolled-back", n = n)
         });
         let note = self.note.clone();
         self.after(
@@ -2513,15 +2512,18 @@ impl ServicesView {
                         if let Some(t) = this.infos[i].table.as_mut() {
                             t.tx_changes += n;
                         }
-                        format!("{n} change(s) applied in the transaction; Commit or Rollback")
+                        t!("services-note-applied", n = n)
                     }
-                    Applied::Committed(n) => format!("{n} change(s) committed"),
+                    Applied::Committed(n) => t!("services-note-committed", n = n),
                     Applied::RolledBack { index, failure } => {
-                        let which = index.map_or(String::new(), |k| format!("change {} ", k + 1));
-                        if manual {
-                            format!("{which}failed; this batch was rolled back, earlier ones stay: {failure}")
-                        } else {
-                            format!("{which}failed, nothing was changed: {failure}")
+                        let why = failure.to_string();
+                        match (index.map(|k| k + 1), manual) {
+                            (Some(n), true) => {
+                                t!("services-note-batch-failed-at", n = n, why = why)
+                            }
+                            (None, true) => t!("services-note-batch-failed", why = why),
+                            (Some(n), false) => t!("services-note-failed-at", n = n, why = why),
+                            (None, false) => t!("services-note-failed", why = why),
                         }
                     }
                 };
@@ -2693,7 +2695,7 @@ impl ServicesView {
                     .run(move |rt, s| table_session::load_all(rt, s, &query));
                 if let Some(e) = self.export.as_mut() {
                     e.running = true;
-                    e.note = Some(("Reading all rows…".into(), false));
+                    e.note = Some((t!("services-export-reading"), false));
                 }
                 self.after(
                     id,
@@ -2728,12 +2730,18 @@ impl ServicesView {
                 .parent()
                 .map_or(Ok(()), std::fs::create_dir_all)
                 .and_then(|()| std::fs::write(path, &text))
-                .map(|()| format!("{rows} row(s) exported to {}", path.display()))
+                .map(|()| {
+                    t!(
+                        "services-export-done",
+                        n = rows,
+                        file = path.display().to_string()
+                    )
+                })
                 .map_err(|e| format!("{}: {e}", path.display())),
             None => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
                 self.last_copy = Some(text);
-                Ok(format!("{rows} row(s) copied to the clipboard"))
+                Ok(t!("services-export-copied", n = rows))
             }
         };
         match written {
@@ -3251,28 +3259,29 @@ impl ServicesView {
                 )
         };
         // D41: a field never shrinks below a usable width; the toolbar wraps instead.
-        let labelled_field = |label: &'static str, w: f32, field: Entity<EditorView>| {
-            div()
-                .relative()
-                .semantics(
-                    Semantics::new(Role::TextInput)
-                        .name(label)
-                        .test_id(format!("services-field-{label}")),
-                )
-                .ml_2()
-                .w(px(w))
-                .flex_none()
-                .h(px(22.))
-                .flex()
-                .items_center()
-                .gap_1()
-                .px_2()
-                .rounded(px(4.))
-                .border_1()
-                .border_color(c(p.separator))
-                .child(div().flex_none().text_color(c(p.ui_dim)).child(label))
-                .child(div().flex_1().min_w_0().h(px(18.)).child(field))
-        };
+        let labelled_field =
+            |id: &'static str, label: String, w: f32, field: Entity<EditorView>| {
+                div()
+                    .relative()
+                    .semantics(
+                        Semantics::new(Role::TextInput)
+                            .name(label.clone())
+                            .test_id(format!("services-field-{id}")),
+                    )
+                    .ml_2()
+                    .w(px(w))
+                    .flex_none()
+                    .h(px(22.))
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .px_2()
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(c(p.separator))
+                    .child(div().flex_none().text_color(c(p.ui_dim)).child(label))
+                    .child(div().flex_1().min_w_0().h(px(18.)).child(field))
+            };
         let button = |id: &'static str, label: String, cx: &mut Context<Self>| {
             let mut sem = Semantics::new(Role::Button).name(label.clone()).test_id(id);
             if !matches!(
@@ -3353,15 +3362,31 @@ impl ServicesView {
             ));
         toolbar = match table {
             Some(_) => toolbar
-                .child(labelled_field("WHERE", 240., self.where_field.clone()))
-                .child(labelled_field("ORDER BY", 180., self.order_field.clone())),
-            None => toolbar.child(labelled_field("Filter", 260., self.filter.clone())),
+                .child(labelled_field(
+                    "WHERE",
+                    "WHERE".into(),
+                    240.,
+                    self.where_field.clone(),
+                ))
+                .child(labelled_field(
+                    "ORDER BY",
+                    // not-shown: SQL
+                    "ORDER BY".into(),
+                    180.,
+                    self.order_field.clone(),
+                )),
+            None => toolbar.child(labelled_field(
+                "Filter",
+                t!("services-filter"),
+                260.,
+                self.filter.clone(),
+            )),
         };
         // SPEC-0099 v2 behaviours 5 and 7: page size and transposed view.
         if has(ToolbarGroup::PageSize) {
             let size_button = button(
                 "services-page-size",
-                format!("Page: {} ▾", page_size_label(state.size())),
+                t!("services-page-size", size = size_words(state.size())),
                 cx,
             );
             toolbar = toolbar.child(
@@ -3377,7 +3402,7 @@ impl ServicesView {
         if has(ToolbarGroup::Transpose) {
             toolbar = toolbar.child(button(
                 "services-transpose",
-                self.transpose_label(index).into(),
+                self.transpose_label(index),
                 cx,
             ));
         }
@@ -3683,17 +3708,20 @@ impl ServicesView {
                     .border_t_1()
                     .border_color(c(p.separator))
                     .text_color(c(p.ui_muted))
-                    .child(format!(
-                        "{} · {} ms{}",
-                        self.label(index),
-                        set.time.as_millis(),
-                        match (&self.note, edits, table) {
-                            (Some(n), _, _) => format!(" · {n}"),
-                            (None, _, Some(t)) if t.loading => " · loading…".into(),
-                            (None, Some(e), _) => format!(" · editing `{}`", e.table()),
-                            (None, None, _) => String::new(),
+                    .child({
+                        let ms = set.time.as_millis().to_string();
+                        let line = t!("services-line", rows = self.label(index), ms = ms);
+                        let more = match (&self.note, edits, table) {
+                            (Some(n), _, _) => Some(n.clone()),
+                            (None, _, Some(t)) if t.loading => Some(t!("services-loading")),
+                            (None, Some(e), _) => Some(t!("services-editing", table = e.table())),
+                            (None, None, _) => None,
+                        };
+                        match more {
+                            Some(more) => format!("{line} · {more}"),
+                            None => line,
                         }
-                    )),
+                    }),
             )
             .when(self.export.is_some(), |d| d.child(self.export_dialog(cx)))
     }
@@ -3768,7 +3796,7 @@ impl ServicesView {
                                 .id("services-value-apply")
                                 .text_color(c(p.link))
                                 .child(ferris_idea_ui::keymap::local_keys(
-                                    "Apply (⌘↩)",
+                                    &t!("services-value-apply"),
                                     cfg!(target_os = "macos"),
                                 ))
                                 .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
@@ -3779,7 +3807,7 @@ impl ServicesView {
                             div()
                                 .id("services-value-cancel")
                                 .text_color(c(p.ui_muted))
-                                .child("Cancel (Esc)")
+                                .child(t!("services-value-cancel"))
                                 .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
                                     this.finish_value_edit(true, window, cx)
                                 })),
@@ -3792,7 +3820,7 @@ impl ServicesView {
                     div()
                         .id("services-value-edit")
                         .text_color(c(p.link))
-                        .child("Edit")
+                        .child(t!("services-value-edit"))
                         .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
                             this.start_value_edit(window, cx)
                         })),
@@ -3963,9 +3991,14 @@ impl ServicesView {
             .rounded(px(6.))
             .shadow_lg()
             .occlude()
-            .child(div().px_2().text_color(c(p.ui_dim)).child("Rows per page"))
+            .child(
+                div()
+                    .px_2()
+                    .text_color(c(p.ui_dim))
+                    .child(t!("services-page-size-title")),
+            )
             .children(PAGE_SIZES.into_iter().enumerate().map(|(n, size)| {
-                let label = page_size_label(size);
+                let label = size_words(size);
                 div()
                     .id(("services-size", n))
                     .relative()
@@ -4028,18 +4061,15 @@ impl ServicesView {
                 div()
                     .px_2()
                     .text_color(c(p.ui_dim))
-                    .child("Transaction mode"),
+                    .child(t!("services-tx-mode")),
             )
             .children([false, true].into_iter().map(|m| {
-                item(
-                    ("services-tx-mode", m as usize),
-                    if m { "Manual" } else { "Auto" }.into(),
-                    m == manual,
+                item(("services-tx-mode", m as usize), tx_words(m), m == manual).on_click(
+                    cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                        this.tx_menu = false;
+                        this.set_manual(m, cx)
+                    }),
                 )
-                .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                    this.tx_menu = false;
-                    this.set_manual(m, cx)
-                }))
             }))
             .child(
                 div()
@@ -4048,18 +4078,23 @@ impl ServicesView {
                     .border_t_1()
                     .border_color(c(p.separator))
                     .text_color(c(p.ui_dim))
-                    .child("Isolation"),
+                    .child(t!("services-isolation")),
             )
             .children(
                 ferris_idea_database::Isolation::ALL
                     .into_iter()
                     .enumerate()
                     .map(|(n, l)| {
-                        item(("services-tx-isolation", n), l.label().into(), l == level).on_click(
-                            cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                                this.set_isolation(l, cx)
-                            }),
-                        )
+                        let words = match l {
+                            ferris_idea_database::Isolation::Default => {
+                                t!("services-isolation-default")
+                            }
+                            // The names of SQL.
+                            l => l.label().to_owned(),
+                        };
+                        item(("services-tx-isolation", n), words, l == level).on_click(cx.listener(
+                            move |this, _: &gpui::ClickEvent, _, cx| this.set_isolation(l, cx),
+                        ))
                     }),
             )
     }
@@ -4106,7 +4141,7 @@ impl ServicesView {
                     .relative()
                     .semantics(
                         Semantics::new(Role::CheckBox)
-                            .name("Header row")
+                            .name(t!("services-header-row"))
                             .checked(header)
                             .test_id("services-header"),
                     )
@@ -4114,11 +4149,7 @@ impl ServicesView {
                     .px_2()
                     .border_t_1()
                     .border_color(c(p.separator))
-                    .child(if header {
-                        "☑ Header row"
-                    } else {
-                        "☐ Header row"
-                    })
+                    .child(ticked(header, t!("services-header-row")))
                     .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
                         this.set_header(!header, cx)
                     })),
@@ -4163,7 +4194,7 @@ impl ServicesView {
                         .px_1()
                         .text_xs()
                         .text_color(c(p.link))
-                        .child("Only")
+                        .child(t!("services-values-only"))
                         .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
                             this.only_value(column, only.clone(), cx)
                         })),
@@ -4198,14 +4229,14 @@ impl ServicesView {
                         div()
                             .flex_1()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(format!("Values of {name}")),
+                            .child(t!("services-values-of", name = name)),
                     )
                     .child(
                         div()
                             .id("services-value-all")
                             .text_xs()
                             .text_color(c(p.link))
-                            .child("Select all")
+                            .child(t!("services-values-all"))
                             .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
                                 this.clear_values(Some(column), cx)
                             })),
@@ -4223,7 +4254,7 @@ impl ServicesView {
     fn preview_panel(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let p = Palette::current();
         let lines = match self.preview_sql() {
-            Ok(sql) if sql.is_empty() => vec![("No pending changes".to_owned(), true)],
+            Ok(sql) if sql.is_empty() => vec![(t!("services-pending-none"), true)],
             Ok(sql) => sql.into_iter().map(|s| (format!("{s};"), false)).collect(),
             Err(e) => vec![(e, true)],
         };
@@ -4245,21 +4276,23 @@ impl ServicesView {
                     .child(
                         div()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child("Pending statements"),
+                            .child(t!("services-pending")),
                     )
                     .child(div().flex_1())
                     .child(
-                        crate::metrics::button("services-preview-submit", "Submit", true).on_click(
-                            cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.submit(cx)),
-                        ),
+                        crate::metrics::button(
+                            "services-preview-submit",
+                            String::from(protected!("services-asks-submit")),
+                            true,
+                        )
+                        .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.submit(cx))),
                     )
                     .child(
-                        crate::metrics::button("services-preview-close", "Close", false).on_click(
-                            cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                        crate::metrics::button("services-preview-close", t!("common-close"), false)
+                            .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
                                 this.preview = false;
                                 cx.notify();
-                            }),
-                        ),
+                            })),
                     ),
             )
             .child(
@@ -4297,19 +4330,19 @@ impl ServicesView {
         let data_editor = self
             .shown_index()
             .is_some_and(|i| self.infos[i].table.is_some());
-        let choice = |id: &'static str, label: &'static str, on: bool, cx: &mut Context<Self>| {
+        let choice = |id: &'static str, label: String, on: bool, cx: &mut Context<Self>| {
             div()
                 .id(id)
                 .relative()
                 // The header row is a switch; the others pick one of their group.
                 .semantics(if id == "export-header" {
                     Semantics::new(Role::CheckBox)
-                        .name(label)
+                        .name(label.clone())
                         .checked(on)
                         .test_id(id)
                 } else {
                     Semantics::new(Role::RadioButton)
-                        .name(label)
+                        .name(label.clone())
                         .selected(on)
                         .test_id(id)
                 })
@@ -4336,27 +4369,38 @@ impl ServicesView {
                 )
         };
         let error = c(p.status_text(crate::palette::Status::Error));
+        // A label and its choices: choices that do not fit on the line wrap under each other, not
+        // under the label.
+        let line = |label: String, choices: gpui::Div| {
+            div()
+                .flex()
+                .gap_1()
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(70.))
+                        .text_color(c(p.ui_muted))
+                        .child(label),
+                )
+                .child(choices.flex_1().min_w_0().flex().flex_wrap().gap_1())
+        };
         let mut rows = div()
-            .flex()
-            .flex_wrap()
-            .gap_1()
-            .child(div().w(px(70.)).text_color(c(p.ui_muted)).child("Rows"))
             .child(choice(
                 "export-selection",
-                "Selection",
+                t!("services-export-selection"),
                 dialog.rows == ExportRows::Selection,
                 cx,
             ))
             .child(choice(
                 "export-loaded",
-                "Loaded rows",
+                t!("services-export-loaded"),
                 dialog.rows == ExportRows::Loaded,
                 cx,
             ));
         if data_editor {
             rows = rows.child(choice(
                 "export-all",
-                "All rows of the table",
+                t!("services-export-all"),
                 dialog.rows == ExportRows::All,
                 cx,
             ));
@@ -4402,7 +4446,7 @@ impl ServicesView {
             .child(
                 div()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("Export Data"),
+                    .child(t!("services-export-title")),
             )
             .child(
                 div()
@@ -4444,7 +4488,7 @@ impl ServicesView {
                     )
                     .child(crate::scroll_bar::vertical(
                         "export-formats-scrollbar",
-                        "Formats",
+                        t!("services-export-formats"),
                         &self.export_scrolls[0],
                         thumb,
                     ))
@@ -4458,38 +4502,32 @@ impl ServicesView {
                             .flex()
                             .flex_col()
                             .gap_1()
-                            .child(rows)
-                            .child(
+                            .child(line(t!("services-export-rows"), rows))
+                            .child(line(
+                                t!("services-export-options"),
+                                div().child(choice(
+                                    "export-header",
+                                    ticked(header, t!("services-header-row")),
+                                    false,
+                                    cx,
+                                )),
+                            ))
+                            .child(line(
+                                t!("services-export-to"),
                                 div()
-                                    .flex()
-                                    .gap_1()
-                                    .child(
-                                        div().w(px(70.)).text_color(c(p.ui_muted)).child("Options"),
-                                    )
                                     .child(choice(
-                                        "export-header",
-                                        if header {
-                                            "☑ Header row"
-                                        } else {
-                                            "☐ Header row"
-                                        },
-                                        false,
+                                        "export-file",
+                                        t!("services-export-file"),
+                                        dialog.to_file,
                                         cx,
-                                    )),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .gap_1()
-                                    .child(div().w(px(70.)).text_color(c(p.ui_muted)).child("To"))
-                                    .child(choice("export-file", "File", dialog.to_file, cx))
+                                    ))
                                     .child(choice(
                                         "export-clipboard",
-                                        "Clipboard",
+                                        t!("services-export-clipboard"),
                                         !dialog.to_file,
                                         cx,
                                     )),
-                            )
+                            ))
                             .when(dialog.to_file, |d| {
                                 d.child(
                                     crate::metrics::field_frame().child(
@@ -4504,7 +4542,7 @@ impl ServicesView {
                     )
                     .child(crate::scroll_bar::vertical(
                         "export-choices-scrollbar",
-                        "Export options",
+                        t!("services-export-options-name"),
                         &self.export_scrolls[1],
                         thumb,
                     ))
@@ -4516,7 +4554,12 @@ impl ServicesView {
                             .flex()
                             .flex_col()
                             .gap_1()
-                            .child(div().flex_none().text_color(c(p.ui_muted)).child("Preview"))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .text_color(c(p.ui_muted))
+                                    .child(t!("services-preview")),
+                            )
                             .child(
                                 div()
                                     .flex_1()
@@ -4528,7 +4571,7 @@ impl ServicesView {
                                             .relative()
                                             .semantics(
                                                 Semantics::new(Role::ScrollView)
-                                                    .name("Preview")
+                                                    .name(t!("services-preview"))
                                                     .test_id("export-preview"),
                                             )
                                             .flex_1()
@@ -4561,7 +4604,7 @@ impl ServicesView {
                                     )
                                     .child(crate::scroll_bar::vertical(
                                         "export-preview-scrollbar",
-                                        "Preview",
+                                        t!("services-preview"),
                                         &self.export_scrolls[2],
                                         thumb,
                                     )),
@@ -4585,11 +4628,11 @@ impl ServicesView {
                     .child(edge(true))
                     .child(div().flex_1())
                     .child(
-                        crate::metrics::button("export-cancel", "Cancel", false)
+                        crate::metrics::button("export-cancel", t!("common-cancel"), false)
                             .relative()
                             .semantics(
                                 Semantics::new(Role::Button)
-                                    .name("Cancel")
+                                    .name(t!("common-cancel"))
                                     .test_id("export-cancel"),
                             )
                             .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
@@ -4597,19 +4640,21 @@ impl ServicesView {
                             })),
                     )
                     .child(
-                        crate::metrics::button("export-run", "Export", !dialog.running)
-                            .relative()
-                            .semantics(
-                                Semantics::new(Role::Button)
-                                    .name("Export")
-                                    .enabled(!dialog.running)
-                                    .test_id("export-run"),
-                            )
-                            .on_click(
-                                cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                                    this.run_export(cx)
-                                }),
-                            ),
+                        crate::metrics::button(
+                            "export-run",
+                            t!("services-export-do"),
+                            !dialog.running,
+                        )
+                        .relative()
+                        .semantics(
+                            Semantics::new(Role::Button)
+                                .name(t!("services-export-do"))
+                                .enabled(!dialog.running)
+                                .test_id("export-run"),
+                        )
+                        .on_click(
+                            cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.run_export(cx)),
+                        ),
                     ),
             );
         div()
@@ -4629,20 +4674,78 @@ impl ServicesView {
     }
 }
 
+/// "1–500 of 1200" in the window's language.
+fn rows_range(from: usize, to: usize, total: &str) -> String {
+    t!("services-rows-range", from = from, to = to, total = total)
+}
+
+/// The paging label of a result that is all here, as `ferris_idea_database::grid::page_label_of`
+/// words it for programs.
+fn result_label(count: usize, total: usize, page: usize, size: usize) -> String {
+    let rows = if count <= size {
+        t!("services-rows", n = count)
+    } else {
+        let r = page_range_of(count, page, size);
+        rows_range(r.start + 1, r.end, &count.to_string())
+    };
+    if count < total {
+        t!("services-rows-filtered", rows = rows, total = total)
+    } else {
+        rows
+    }
+}
+
+/// The name of a page size in the size menu.
+fn size_words(size: usize) -> String {
+    match size {
+        ALL_ROWS => t!("services-page-size-all"),
+        PAGE_SIZE => t!("services-page-size-default", size = size),
+        n => n.to_string(),
+    }
+}
+
+/// The two transaction modes of a data editor.
+fn tx_words(manual: bool) -> String {
+    if manual {
+        t!("services-tx-manual")
+    } else {
+        t!("services-tx-auto")
+    }
+}
+
+/// `label` behind the sign of a check box.
+fn ticked(on: bool, label: String) -> String {
+    format!("{} {label}", if on { "☑" } else { "☐" })
+}
+
+/// The tab after the results.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ExtraTab {
+    Response,
+    Plan,
+    SchemaDiff,
+}
+
+impl ExtraTab {
+    fn title(self) -> String {
+        match self {
+            Self::Response => t!("services-response"),
+            Self::Plan => t!("services-plan"),
+            Self::SchemaDiff => t!("services-schema-diff"),
+        }
+    }
+}
+
 /// The paging label of a data editor: "1–500 of 1200", "3 rows", "0 rows".
 fn table_label(total: u64, page: usize, rows: usize, size: usize) -> String {
     let start = page.saturating_mul(size);
     if page == 0 && rows as u64 >= total {
-        return if total == 1 {
-            "1 row".into()
-        } else {
-            format!("{total} rows")
-        };
+        return t!("services-rows", n = total);
     }
     if rows == 0 {
-        return format!("0 of {total}");
+        return t!("services-rows-none", total = total);
     }
-    format!("{}–{} of {total}", start + 1, start + rows)
+    rows_range(start + 1, start + rows, &total.to_string())
 }
 
 impl ServicesView {
@@ -4719,13 +4822,13 @@ impl ServicesView {
             ToolbarGroup::Pager | ToolbarGroup::Fields => Vec::new(),
             ToolbarGroup::PageSize => vec![(
                 "services-page-size",
-                format!(
-                    "Page: {} ▾",
-                    page_size_label(self.grids.get(index).map_or(PAGE_SIZE, |s| s.size()))
+                t!(
+                    "services-page-size",
+                    size = size_words(self.grids.get(index).map_or(PAGE_SIZE, |s| s.size()))
                 ),
             )],
             ToolbarGroup::Transpose => {
-                vec![("services-transpose", self.transpose_label(index).into())]
+                vec![("services-transpose", self.transpose_label(index))]
             }
             ToolbarGroup::View => [
                 ("services-view-table", ResultView::Table),
@@ -4741,7 +4844,7 @@ impl ServicesView {
                     if current == Some(v) {
                         format!("{l} ✓")
                     } else {
-                        l.to_string()
+                        l
                     },
                 )
             })
@@ -4753,49 +4856,49 @@ impl ServicesView {
                     .and_then(Option::as_ref)
                     .map_or(0, |e| e.count());
                 vec![
-                    ("services-add-row", "+ Row".into()),
-                    ("services-delete-row", "− Row".into()),
+                    ("services-add-row", t!("services-add-row")),
+                    ("services-delete-row", t!("services-delete-row")),
                     (
                         "services-submit",
                         if pending > 0 {
-                            format!("Submit ({pending})")
+                            protected!("services-asks-submit-count", n = pending).into()
                         } else {
-                            "Submit".into()
+                            protected!("services-asks-submit").into()
                         },
                     ),
-                    ("services-revert", "Revert".into()),
-                    ("services-preview", "Preview".into()),
+                    ("services-revert", protected!("services-asks-revert").into()),
+                    ("services-preview", t!("services-preview")),
                 ]
             }
             ToolbarGroup::Tx => {
                 let Some(t) = self.infos.get(index).and_then(|i| i.table.as_ref()) else {
                     return Vec::new();
                 };
-                let mut v = vec![(
-                    "services-tx",
-                    format!("Tx: {} ▾", if t.manual { "Manual" } else { "Auto" }),
-                )];
+                let mut v = vec![("services-tx", t!("services-tx", mode = tx_words(t.manual)))];
                 if t.tx_open {
-                    v.push(("services-commit", format!("Commit ({})", t.tx_changes)));
-                    v.push(("services-rollback", "Rollback".into()));
+                    v.push((
+                        "services-commit",
+                        protected!("services-asks-commit", n = t.tx_changes).into(),
+                    ));
+                    v.push((
+                        "services-rollback",
+                        protected!("services-asks-rollback").into(),
+                    ));
                 }
                 v
             }
             ToolbarGroup::CopyAs => vec![(
                 "services-copy-as",
-                format!("Copy as: {} ▾", self.copy.format.label()),
+                t!("services-copy-as", format = self.copy.format.label()),
             )],
-            ToolbarGroup::Record => vec![("services-record", "Record".into())],
-            ToolbarGroup::Export => vec![("services-export", "Export…".into())],
+            ToolbarGroup::Record => vec![("services-record", t!("services-record"))],
+            ToolbarGroup::Export => vec![("services-export", t!("services-export"))],
         }
     }
 
-    fn transpose_label(&self, index: usize) -> &'static str {
-        if self.infos.get(index).is_some_and(|i| i.transposed) {
-            "☑ Transpose"
-        } else {
-            "☐ Transpose"
-        }
+    fn transpose_label(&self, index: usize) -> String {
+        let on = self.infos.get(index).is_some_and(|i| i.transposed);
+        ticked(on, t!("services-transpose"))
     }
 
     /// Closes the toolbar's menus (⋮, page size, transaction, copy format).
@@ -4873,14 +4976,14 @@ impl ServicesView {
         let p = Palette::current();
         let mode = self.plan_mode;
         let warn = p.console_ansi_text[3];
-        let switch = |id: String, label: &'static str, on: bool| {
+        let switch = |id: String, label: String, on: bool| {
             div()
                 .id(gpui::SharedString::from(id.clone()))
                 .px_2()
                 .rounded(px(4.))
                 .when(on, |d| d.bg(c(p.tree_selection)))
                 .when(!on, |d| d.hover(|s| s.bg(c(p.tree_hover))))
-                .child(label)
+                .child(label.clone())
                 .semantics(
                     Semantics::new(Role::Tab)
                         .name(label)
@@ -4895,7 +4998,7 @@ impl ServicesView {
             switches = switches.child(
                 switch(
                     format!("plan-{}", m.label().to_lowercase()),
-                    m.label(),
+                    m.words(),
                     mode == m,
                 )
                 .on_click(
@@ -4919,7 +5022,7 @@ impl ServicesView {
                         .to_lowercase()
                 );
                 switches = switches.child(
-                    switch(id, metric.label(), self.flame_metric == metric).on_click(cx.listener(
+                    switch(id, metric.words(), self.flame_metric == metric).on_click(cx.listener(
                         move |this, _: &gpui::ClickEvent, _, cx| this.set_flame_metric(metric, cx),
                     )),
                 );
@@ -4929,8 +5032,8 @@ impl ServicesView {
         if mode == PlanMode::Diagram {
             switches = switches.child(div().w(px(12.)));
             for (fit, label, id) in [
-                (true, "Fit", "plan-zoom-fit"),
-                (false, "100 %", "plan-zoom-100"),
+                (true, t!("services-plan-fit"), "plan-zoom-fit"),
+                (false, "100 %".to_owned(), "plan-zoom-100"),
             ] {
                 switches = switches.child(
                     switch(id.into(), label, self.plan_diagram_fit() == fit).on_click(cx.listener(
@@ -4944,15 +5047,15 @@ impl ServicesView {
         let open = self.plan_hints_open;
         let toggle = hint_toggle(hints.len(), open).filter(|_| mode.has_steps());
         let keys = if toggle.is_some() {
-            "⌥R switches · ↑↓ step · ⌘C copies · ⌥H hints"
+            t!("services-plan-keys-hints")
         } else {
-            "⌥R switches · ↑↓ step · ⌘C copies"
+            t!("services-plan-keys")
         };
         let note = plan.filter(|p| p.analyzed).map(|p| {
             if p.rolled_back {
-                "Measured; the statement's changes were rolled back"
+                t!("services-plan-rolled-back")
             } else {
-                "Measured"
+                t!("services-plan-measured")
             }
         });
         let switches = switches
@@ -5420,7 +5523,7 @@ impl ServicesView {
 
     /// Whether the Schema Diff tab is the one shown.
     fn schema_diff_shown(&self) -> bool {
-        self.tab == self.results.len() + 1 && self.extra_tab() == Some("Schema Diff")
+        self.tab == self.results.len() + 1 && self.extra_tab() == Some(ExtraTab::SchemaDiff)
     }
 
     /// Brings the Output tab to the front, as a click on it does (the window self-test).
@@ -5431,7 +5534,7 @@ impl ServicesView {
 
     /// Brings the Schema Diff tab to the front, if there is one (`SPEC-0110` v4 behaviour 7).
     pub fn show_schema_diff(&mut self, cx: &mut Context<Self>) {
-        if self.extra_tab() == Some("Schema Diff") && !self.schema_diff_shown() {
+        if self.extra_tab() == Some(ExtraTab::SchemaDiff) && !self.schema_diff_shown() {
             self.select_tab(self.results.len() + 1, cx);
         }
     }
@@ -5464,28 +5567,26 @@ impl ServicesView {
                     .as_ref()
                     .map(|c| (c.source.clone(), c.target.clone())),
                 |d, (source, target)| {
-                    let action = |id: &'static str,
-                                  label: &'static str,
-                                  action: &'static str,
-                                  effect: Effect| {
-                        div()
-                            .id(id)
-                            .px_2()
-                            .rounded(px(4.))
-                            .flex_none()
-                            .hover(|s| s.bg(c(p.tree_hover)))
-                            .child(label)
-                            .semantics(
-                                Semantics::new(Role::Button)
-                                    .name(label)
-                                    .test_id(id)
-                                    .action(AxAction::Click)
-                                    .effects(&[effect]),
-                            )
-                            .on_click(cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
-                                cx.emit(ServicesEvent::Action(action))
-                            }))
-                    };
+                    let action =
+                        |id: &'static str, label: String, action: &'static str, effect: Effect| {
+                            div()
+                                .id(id)
+                                .px_2()
+                                .rounded(px(4.))
+                                .flex_none()
+                                .hover(|s| s.bg(c(p.tree_hover)))
+                                .child(label.clone())
+                                .semantics(
+                                    Semantics::new(Role::Button)
+                                        .name(label)
+                                        .test_id(id)
+                                        .action(AxAction::Click)
+                                        .effects(&[effect]),
+                                )
+                                .on_click(cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
+                                    cx.emit(ServicesEvent::Action(action))
+                                }))
+                        };
                     d.child(
                         div()
                             .flex()
@@ -5493,20 +5594,20 @@ impl ServicesView {
                             .items_center()
                             .gap_2()
                             .pb_1()
-                            .child(
-                                div()
-                                    .text_color(c(p.ui_muted))
-                                    .child(format!("`{target}` becomes like `{source}`")),
-                            )
+                            .child(div().text_color(c(p.ui_muted)).child(t!(
+                                "services-schema-direction",
+                                target = target,
+                                source = source
+                            )))
                             .child(action(
                                 "schema-diff-swap",
-                                "Swap",
+                                t!("services-schema-swap"),
                                 "Sql.SwapComparison",
                                 Effect::Write,
                             ))
                             .child(action(
                                 "schema-diff-open-script",
-                                "Open Script",
+                                t!("services-schema-open"),
                                 "Sql.OpenMigrationScript",
                                 Effect::None,
                             )),
@@ -5514,7 +5615,7 @@ impl ServicesView {
                 },
             )
             .when(tab.lines.is_empty(), |d| {
-                d.child(div().text_color(c(p.ui_muted)).child("No differences"))
+                d.child(div().text_color(c(p.ui_muted)).child(t!("diff-none")))
             })
             .children(tab.lines.into_iter().map(|l| {
                 div()
@@ -5553,7 +5654,7 @@ impl ServicesView {
                                 div()
                                     .flex_none()
                                     .text_color(rgb(p.console_ansi_text[1]))
-                                    .child("data loss"),
+                                    .child(String::from(protected!("services-asks-loses"))),
                             )
                         })
                         .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
@@ -5574,14 +5675,14 @@ impl ServicesView {
                             .relative()
                             .semantics(
                                 crate::semantics::Semantics::new(crate::semantics::Role::Label)
-                                    .name("Data loss question")
+                                    .name(protected!("services-asks-loss-title"))
                                     .test_id("migration-confirmation"),
                             )
                             .w_full()
                             .min_w_0()
                             .whitespace_normal()
                             .text_color(rgb(p.console_ansi_text[1]))
-                            .child(text),
+                            .child(String::from(text)),
                     )
                     .child(
                         div()
@@ -5596,7 +5697,7 @@ impl ServicesView {
                                         crate::semantics::Semantics::new(
                                             crate::semantics::Role::Button,
                                         )
-                                        .name("Include")
+                                        .name(protected!("services-asks-include"))
                                         .test_id("migration-include")
                                         .action(crate::semantics::AxAction::Click)
                                         .effects(&[crate::semantics::Effect::None]),
@@ -5605,7 +5706,7 @@ impl ServicesView {
                                     .rounded(px(4.))
                                     .flex_none()
                                     .bg(c(p.tree_selection))
-                                    .child("Include (Enter)")
+                                    .child(String::from(protected!("services-asks-include-key")))
                                     .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
                                         this.change_migration(
                                             |c| {
@@ -5623,7 +5724,7 @@ impl ServicesView {
                                         crate::semantics::Semantics::new(
                                             crate::semantics::Role::Button,
                                         )
-                                        .name("Cancel")
+                                        .name(protected!("services-asks-cancel"))
                                         .test_id("migration-cancel")
                                         .action(crate::semantics::AxAction::Click)
                                         .effects(&[crate::semantics::Effect::None]),
@@ -5632,7 +5733,7 @@ impl ServicesView {
                                     .rounded(px(4.))
                                     .flex_none()
                                     .hover(|s| s.bg(c(p.tree_hover)))
-                                    .child("Cancel (Esc)")
+                                    .child(String::from(protected!("services-asks-cancel-key")))
                                     .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
                                         this.change_migration(|c| c.cancel(), cx);
                                     })),
@@ -5730,7 +5831,7 @@ impl Render for ServicesView {
                     d.child(
                         div()
                             .text_color(c(p.ui_muted))
-                            .child("Run SQL or an HTTP request from its file with ⌘↩ (Ctrl+Enter)"),
+                            .child(t!("services-output-empty")),
                     )
                 })
                 .children(self.output.iter().map(|(line, failed)| {
@@ -5758,7 +5859,7 @@ impl ServicesView {
     fn ports_body(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let p = Palette::current();
         let (host, rows) = self.ports.clone().unwrap_or_default();
-        let button = |id: (&'static str, usize), text: &'static str| {
+        let button = |id: (&'static str, usize), text: String| {
             div()
                 .id(id)
                 .ml_2()
@@ -5781,46 +5882,54 @@ impl ServicesView {
                 d.child(
                     div()
                         .text_color(c(p.ui_muted))
-                        .child(format!("No program started on {host} listens on a port")),
+                        .child(t!("services-ports-none", host = host)),
                 )
             })
             .children(rows.into_iter().enumerate().map(|(i, row)| {
                 let port = row.port;
+                let number = port.to_string();
                 let text = match (&row.forward, row.kind.as_str()) {
-                    (Some((_, local)), _) => format!("Port {port} → 127.0.0.1:{local}"),
-                    (None, "debug") => {
-                        format!(
-                            "Port {port} — debug port, reached by the debugger through the session"
-                        )
-                    }
-                    (None, kind) => format!("Port {port} — {kind} — {}", row.command),
+                    (Some((_, local)), _) => t!(
+                        "services-port-forwarded",
+                        port = number,
+                        local = format!("127.0.0.1:{local}")
+                    ),
+                    (None, "debug") => t!("services-port-debug", port = number),
+                    (None, kind) => t!(
+                        "services-port-of",
+                        port = number,
+                        kind = kind,
+                        command = &row.command
+                    ),
                 };
                 let mut line = div().flex().items_center().py(px(2.)).child(text);
                 match row.forward {
                     Some((id, local)) => {
                         line = line
                             .child(
-                                button(("services-port-open", i), "Open in Browser").on_click(
-                                    cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
-                                        cx.emit(ServicesEvent::OpenForward(local));
-                                    }),
-                                ),
+                                button(("services-port-open", i), t!("services-port-open"))
+                                    .on_click(cx.listener(
+                                        move |_, _: &gpui::ClickEvent, _, cx| {
+                                            cx.emit(ServicesEvent::OpenForward(local));
+                                        },
+                                    )),
                             )
                             .child(
-                                button(("services-port-stop", i), "Stop Forwarding").on_click(
-                                    cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
-                                        cx.emit(ServicesEvent::StopForward(id.clone()));
-                                    }),
-                                ),
+                                button(("services-port-stop", i), t!("services-port-stop"))
+                                    .on_click(cx.listener(
+                                        move |_, _: &gpui::ClickEvent, _, cx| {
+                                            cx.emit(ServicesEvent::StopForward(id.clone()));
+                                        },
+                                    )),
                             );
                     }
                     None if row.kind != "debug" => {
-                        line =
-                            line.child(button(("services-port-forward", i), "Forward").on_click(
-                                cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
+                        line = line.child(
+                            button(("services-port-forward", i), t!("services-port-forward"))
+                                .on_click(cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
                                     cx.emit(ServicesEvent::ForwardPort(port));
-                                }),
-                            ));
+                                })),
+                        );
                     }
                     None => {}
                 }
@@ -5840,7 +5949,7 @@ impl ServicesView {
                 }),
             )
         };
-        let mut tabs = vec![tab(0, cx).child("Output").into_any_element()];
+        let mut tabs = vec![tab(0, cx).child(t!("services-output")).into_any_element()];
         for i in 0..self.results.len() {
             let info = &self.infos[i];
             let title = if info.pinned {
@@ -5886,12 +5995,16 @@ impl ServicesView {
         if let Some(title) = self.extra_tab() {
             tabs.push(
                 tab(self.results.len() + 1, cx)
-                    .child(title)
+                    .child(title.title())
                     .into_any_element(),
             );
         }
         if self.ports.is_some() {
-            tabs.push(tab(PORTS_TAB, cx).child("Ports").into_any_element());
+            tabs.push(
+                tab(PORTS_TAB, cx)
+                    .child(t!("services-ports"))
+                    .into_any_element(),
+            );
         }
         tabs
     }
@@ -5915,7 +6028,7 @@ impl ServicesView {
                 div()
                     .mr_2()
                     .text_color(c(p.ui_muted))
-                    .child("Running…")
+                    .child(t!("services-running"))
                     .into_any_element(),
             );
         }
@@ -5925,7 +6038,7 @@ impl ServicesView {
             let env = self
                 .environment
                 .clone()
-                .unwrap_or_else(|| "none".to_owned());
+                .unwrap_or_else(|| t!("services-environment-none"));
             let open = self.environment_list;
             let button = div()
                 .id("services-environment")
@@ -5936,14 +6049,14 @@ impl ServicesView {
                 .border_1()
                 .border_color(c(p.separator))
                 .hover(|s| s.bg(c(p.tree_hover)))
-                .child(format!("Env: {env} ▾"))
+                .child(t!("services-environment-short", name = &env))
                 .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
                     this.environment_list = !this.environment_list;
                     cx.notify();
                 }))
                 .semantics(
                     crate::semantics::Semantics::new(crate::semantics::Role::Button)
-                        .name(format!("Environment {env}"))
+                        .name(t!("services-environment-name", name = &env))
                         .test_id("services-environment")
                         .expanded(open)
                         .action(crate::semantics::AxAction::Click)

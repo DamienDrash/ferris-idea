@@ -59,9 +59,9 @@ impl Grace {
 /// Whether this process ends its agents whichever way it ends.
 static OWN_GROUPS: AtomicBool = AtomicBool::new(false);
 
-/// Declares that this process ends its agents itself whichever way it ends, as the window does. Only
-/// then does each agent lead a process group of its own: a server in a terminal does not end them
-/// yet, and there Ctrl+C must go on to reach the agents, as members of the terminal's group.
+/// Declares that this process ends its agents itself whichever way it ends, as the window and the
+/// servers do. Only then does each agent lead a process group of its own: Ctrl+C in a terminal does
+/// not reach it there, so a program that does not catch the signal keeps its agents in its own group.
 pub fn agents_end_with_this_process() {
     OWN_GROUPS.store(true, Ordering::SeqCst);
 }

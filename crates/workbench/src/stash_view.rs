@@ -1,5 +1,6 @@
 //! The stash popup (`SPEC-0106`): stash the local changes, or apply, pop or drop a stash.
 
+use ferris_idea_i18n::{Protected, protected, t};
 use ferris_idea_vcs::Stash;
 use gpui::{Context, EventEmitter, FocusHandle, KeyDownEvent, Window, div, prelude::*, px};
 
@@ -32,12 +33,21 @@ pub struct StashView {
 impl EventEmitter<StashEvent> for StashView {}
 
 /// Rows before the stashes.
-const COMMANDS: [&str; 2] = ["Stash Changes", "Stash Changes with Untracked Files"];
+const COMMANDS: usize = 2;
+
+/// The words of the commands. The popup drops a stash at a key, so its texts are protected
+/// (`SPEC-0369` behaviour 33).
+fn commands() -> [Protected; COMMANDS] {
+    [
+        protected!("git-asks-stash-changes"),
+        protected!("git-asks-stash-untracked"),
+    ]
+}
 
 /// The row selected when the popup opens: the newest stash, or the first command without
 /// stashes (`SPEC-0106` v4 behaviour 15).
 fn first_selection(stashes: usize) -> usize {
-    if stashes == 0 { 0 } else { COMMANDS.len() }
+    if stashes == 0 { 0 } else { COMMANDS }
 }
 
 /// A shortcut of this dialog written for the platform: ⌘ is Ctrl and ⌥ is Alt outside macOS
@@ -91,22 +101,22 @@ impl StashView {
 
     /// The rows as shown: the commands, then each stash's message.
     pub fn rows(&self) -> Vec<String> {
-        COMMANDS
-            .iter()
-            .map(|c| (*c).to_owned())
+        commands()
+            .into_iter()
+            .map(String::from)
             .chain(self.stashes.iter().map(|s| s.message.clone()))
             .collect()
     }
 
     /// Selects row `i`.
     pub fn select(&mut self, i: usize, cx: &mut Context<Self>) {
-        self.selected = i.min(COMMANDS.len() + self.stashes.len() - 1);
+        self.selected = i.min(COMMANDS + self.stashes.len() - 1);
         cx.notify();
     }
 
     /// Enter on a command stashes; on a stash it applies it, with `pop` it pops it.
     pub fn choose(&mut self, pop: bool, cx: &mut Context<Self>) {
-        match self.selected.checked_sub(COMMANDS.len()) {
+        match self.selected.checked_sub(COMMANDS) {
             None => cx.emit(StashEvent::Push(self.selected == 1)),
             Some(i) => cx.emit(StashEvent::Apply(i, pop)),
         }
@@ -114,7 +124,7 @@ impl StashView {
 
     fn on_key(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let k = &event.keystroke;
-        let n = COMMANDS.len() + self.stashes.len();
+        let n = COMMANDS + self.stashes.len();
         // The first and the last row (`SPEC-0275` v19 behaviour 47).
         if let Some(to) = crate::list_nav::edge(k, n) {
             self.selected = to;
@@ -127,12 +137,12 @@ impl StashView {
             "up" => self.selected = (self.selected + n - 1) % n,
             "enter" => self.choose(k.modifiers.shift, cx),
             "d" if k.modifiers.platform || k.modifiers.control => {
-                if let Some(i) = self.selected.checked_sub(COMMANDS.len()) {
+                if let Some(i) = self.selected.checked_sub(COMMANDS) {
                     cx.emit(StashEvent::Show(i));
                 }
             }
             "delete" | "backspace" => {
-                if let Some(i) = self.selected.checked_sub(COMMANDS.len()) {
+                if let Some(i) = self.selected.checked_sub(COMMANDS) {
                     cx.emit(StashEvent::Drop(i));
                 }
             }
@@ -145,7 +155,7 @@ impl StashView {
 }
 
 impl Render for StashView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::current();
         let selected = self.selected;
         let row = |i: usize, text: String| {
@@ -161,7 +171,8 @@ impl Render for StashView {
                 .whitespace_nowrap()
                 .when(i == selected, |d| d.bg(c(p.tree_selection)))
                 .when(i != selected, |d| d.hover(|s| s.bg(c(p.tree_hover))))
-                .child(text)
+                // A long message shows that it goes on.
+                .child(div().flex_1().min_w_0().truncate().child(text))
                 .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
                     this.selected = i;
                     this.choose(false, cx);
@@ -171,7 +182,7 @@ impl Render for StashView {
             .id("stash-popup")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
-            .w(px(460.))
+            .w(crate::vcs_ops_view::fitting(460., window))
             .py_1()
             .bg(c(p.island))
             .border_1()
@@ -179,10 +190,10 @@ impl Render for StashView {
             .rounded(px(8.))
             .shadow_lg()
             .children(
-                COMMANDS
-                    .iter()
+                commands()
+                    .into_iter()
                     .enumerate()
-                    .map(|(i, t)| row(i, (*t).to_owned())),
+                    .map(|(i, t)| row(i, t.into())),
             )
             .child(
                 div()
@@ -191,17 +202,20 @@ impl Render for StashView {
                     .pb_1()
                     .text_xs()
                     .text_color(c(p.ui_dim))
-                    .child(keys(if self.stashes.is_empty() {
-                        "No stashes"
-                    } else {
-                        "Stashes · Enter applies, Shift+Enter pops, ⌘D shows changes, Delete drops"
-                    })),
+                    .child(crate::vcs_ops_model::keys(
+                        &if self.stashes.is_empty() {
+                            protected!("git-asks-stash-none")
+                        } else {
+                            protected!("git-asks-stash-keys")
+                        },
+                        cfg!(target_os = "macos"),
+                    )),
             )
             .children(
                 self.stashes
                     .iter()
                     .enumerate()
-                    .map(|(k, s)| row(k + COMMANDS.len(), s.message.clone())),
+                    .map(|(k, s)| row(k + COMMANDS, s.message.clone())),
             )
     }
 }
@@ -313,14 +327,14 @@ impl StashDialog {
 }
 
 impl Render for StashDialog {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::current();
         let check = |on: bool| if on { "☑" } else { "☐" };
         div()
             .id("stash-dialog")
             .occlude()
             .capture_key_down(cx.listener(Self::on_key))
-            .w(px(480.))
+            .w(crate::vcs_ops_view::fitting(480., window))
             .p_3()
             .flex()
             .flex_col()
@@ -333,7 +347,7 @@ impl Render for StashDialog {
             .child(
                 div()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(format!("Stash Changes on {}", self.branch)),
+                    .child(t!("git-ops-stash-title", branch = &self.branch)),
             )
             .child(
                 crate::metrics::field_frame().child(
@@ -344,7 +358,7 @@ impl Render for StashDialog {
                         .h(px(18.))
                         .child(crate::field_hint::with_hint(
                             &self.message,
-                            "Message (↑/↓ earlier messages)",
+                            t!("git-ops-stash-message"),
                             cx,
                         )),
                 ),
@@ -352,14 +366,17 @@ impl Render for StashDialog {
             .child(
                 div()
                     .flex()
-                    .gap_4()
+                    .flex_wrap()
+                    .gap_x_4()
+                    .gap_y_1()
                     .child(
                         div()
                             .id("stash-keep-index")
+                            .max_w_full()
                             .child(format!(
                                 "{} {}",
                                 check(self.keep_index),
-                                keys("Keep index (⌥K)")
+                                keys(&t!("git-ops-stash-index"))
                             ))
                             .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
                                 this.toggle_keep_index(cx)
@@ -368,10 +385,11 @@ impl Render for StashDialog {
                     .child(
                         div()
                             .id("stash-untracked")
+                            .max_w_full()
                             .child(format!(
                                 "{} {}",
                                 check(self.include_untracked),
-                                keys("Include untracked files (⌥U)")
+                                keys(&t!("git-ops-stash-untracked"))
                             ))
                             .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
                                 this.toggle_untracked(cx)
@@ -380,9 +398,33 @@ impl Render for StashDialog {
             )
             .child(
                 div()
-                    .text_xs()
-                    .text_color(c(p.ui_dim))
-                    .child("Enter stashes, Escape cancels. Unstash Changes lists the stashes."),
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_xs()
+                            .text_color(c(p.ui_dim))
+                            .child(t!("git-ops-stash-note")),
+                    )
+                    .child(
+                        crate::modal_layer::dialog_button(
+                            "stash-cancel",
+                            t!("common-cancel"),
+                            false,
+                        )
+                        .on_click(cx.listener(
+                            |_, _: &gpui::ClickEvent, _, cx| cx.emit(StashDialogEvent::Close),
+                        )),
+                    )
+                    .child(
+                        crate::modal_layer::dialog_button("stash-create", t!("dialog-stash"), true)
+                            .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                                cx.emit(StashDialogEvent::Stash(this.options(cx)))
+                            })),
+                    ),
             )
     }
 }

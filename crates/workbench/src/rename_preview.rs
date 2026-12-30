@@ -288,9 +288,26 @@ impl Render for RenamePreview {
                     .children(outside_rows),
             )
             .child(
-                div().px_3().py_2().text_xs().text_color(c(p.ui_dim)).child(
-                    "Space includes or excludes · Enter renames (Do Refactor) · Escape cancels",
-                ),
+                div()
+                    .px_3()
+                    .py_2()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_xs()
+                            .text_color(c(p.ui_dim))
+                            .child("Space includes or excludes · Enter renames (Do Refactor) · Escape cancels"),
+                    )
+                    .child(crate::modal_layer::dialog_button("rename-preview-cancel", ferris_idea_i18n::t!("common-cancel"), false).on_click(
+                        cx.listener(|_, _: &gpui::ClickEvent, _, cx| cx.emit(RenamePreviewEvent::Close)),
+                    ))
+                    .child(crate::modal_layer::dialog_button("rename-preview-apply", ferris_idea_i18n::t!("dialog-do-refactor"), true).on_click(
+                        cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.apply(cx)),
+                    )),
             )
     }
 }

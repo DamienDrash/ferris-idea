@@ -109,6 +109,8 @@ impl WorkbenchView {
                             && row.kind == crate::project_tree::NodeKind::File
                             && this.file_type_overridden(this.tree.path(row.id));
                         let id = row.id;
+                        // A deleted item that can be brought back (SPEC-0275 v32 behaviour 52).
+                        let struck = this.tree.is_deleted(id);
                         let name_color =
                             if row.dir || row.kind != crate::project_tree::NodeKind::File {
                                 None
@@ -145,18 +147,24 @@ impl WorkbenchView {
                                 };
                                 let ghost = row.name.clone();
                                 let d = d
-                                    .on_drag(
-                                        crate::remote_view::ProjectDrag(path.clone()),
-                                        move |_, _, _, cx| {
-                                            let name = ghost.clone();
-                                            cx.new(|_| crate::remote_view::DragGhost(name))
-                                        },
-                                    )
+                                    .when(!struck, |d| {
+                                        d.on_drag(
+                                            crate::remote_view::ProjectDrag(path.clone()),
+                                            move |_, _, _, cx| {
+                                                let name = ghost.clone();
+                                                cx.new(|_| crate::remote_view::DragGhost(name))
+                                            },
+                                        )
+                                    })
                                     .semantics(
                                         crate::semantics::Semantics::new(
                                             crate::semantics::Role::TreeItem,
                                         )
-                                        .name(row.name.clone())
+                                        .name(if struck {
+                                            super::struck_row::row_name(&row.name)
+                                        } else {
+                                            row.name.clone()
+                                        })
                                         .test_id(test_id)
                                         .effects(&[crate::semantics::Effect::None])
                                         .drops(
@@ -225,6 +233,7 @@ impl WorkbenchView {
                             .child(
                                 div()
                                     .flex_none()
+                                    .when(struck, super::struck_row::struck)
                                     // The project folder's name in bold (OBS-0020), and those of
                                     // module folders (SPEC-0048 v3 behaviour 10).
                                     .when(row.id == 0 || module, |d| {
@@ -237,6 +246,7 @@ impl WorkbenchView {
                                         None => row.name.clone(),
                                     }),
                             )
+                            .when(struck, |d| this.struck_row_end(d, id, &row.name, cx))
                             // Only the project folder shows its path (SPEC-0061 v4 behaviour 16),
                             // in the muted colour, readable on the selection (OBS-0020).
                             .when(row.id == 0, |d| {
@@ -436,6 +446,7 @@ impl WorkbenchView {
             // Under the controls: a double click on none of them (SPEC-0061 v30 behaviour 61).
             .children(crate::title_bar::empty())
             .children(self.window_menu.clone())
+            .child(self.overview_button(words.overview.clone(), cx))
             .child(
                 widget("project-widget")
                     .tip(declared!(MAIN_TOOLBAR, "project-widget"))
@@ -542,7 +553,7 @@ impl WorkbenchView {
             .clone()
             // Without a chosen configuration the widget names the current file, which Run and
             // Debug then start (SPEC-0061 v6 behaviour 28, OBS-0020).
-            .unwrap_or_else(|| CURRENT_FILE_CONFIG.into());
+            .unwrap_or_else(|| ferris_idea_i18n::t!("run-list-current-file"));
         let config = self.run_selected.clone();
         let debug_config = self.run_selected.clone();
         // Grey and without effect while "Current File" offers nothing to run (SPEC-0061 v17
@@ -1058,7 +1069,7 @@ impl WorkbenchView {
                                 .flex_none()
                                 .ml(px(8.))
                                 .text_color(c(p.ui_dim))
-                                .child("not in sidebar"),
+                                .child(ferris_idea_i18n::t!("frame-not-in-sidebar")),
                         )
                     })
                     .child(div().ml_auto().pl_4().text_color(c(p.ui_muted)).child(

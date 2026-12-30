@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use ferris_idea_core::buildtools::{FolderInfo, FolderRole};
+use ferris_idea_i18n::t;
 
 /// Names hidden like in the reference's default ignore list (behaviour 1).
 const IGNORED_NAMES: &[&str] = &[
@@ -47,6 +48,12 @@ pub enum NodeKind {
     /// "Resource Bundle '<base>'": the `.properties` files of one bundle (`SPEC-0212` v3
     /// behaviour 7); its path is the bundle's base file.
     Bundle,
+    /// A deleted file or folder that can be brought back (`SPEC-0275` v32 behaviour 52): its path
+    /// is the one it had, and nothing is there.
+    Deleted {
+        /// Whether it was a folder.
+        folder: bool,
+    },
 }
 
 impl NodeKind {
@@ -57,6 +64,7 @@ impl NodeKind {
             NodeKind::Libraries | NodeKind::Library => Some("nodes/library"),
             NodeKind::Scratches => Some("fileTypes/scratches"),
             NodeKind::Bundle => Some("fileTypes/properties"),
+            NodeKind::Deleted { folder } => folder.then_some("nodes/folder"),
         }
     }
 }
@@ -80,10 +88,12 @@ impl ExtraRoots {
     }
 }
 
-/// Name of the libraries node.
+/// Name of the libraries node for programs; the window shows [`ProjectTree::rows`]' words.
 pub const LIBRARIES: &str = "External Libraries";
-/// Name of the scratches node.
+/// Name of the scratches node, for programs.
 pub const SCRATCHES: &str = "Scratches and Consoles";
+/// Name of the folder of scratch files below it, for programs.
+const SCRATCH_FOLDER: &str = "Scratches";
 
 /// The entries of "External Libraries" for the project at `root` (`SPEC-0061` v4 behaviour 16):
 /// the resolved libraries of Maven and Gradle modules and the JDK's folder (`SPEC-0048` v3
@@ -246,6 +256,20 @@ struct Node {
     kind: NodeKind,
 }
 
+/// What a folder holds, before it is a node: whether a folder, its name, its path, its kind.
+type Entry = (bool, String, PathBuf, NodeKind);
+
+/// Folders first, then the files and bundles by name.
+fn sort_entries(entries: &mut [Entry]) {
+    let folder =
+        |e: &Entry| (e.0 && e.3 == NodeKind::File) || e.3 == NodeKind::Deleted { folder: true };
+    entries.sort_by(|a, b| {
+        folder(b)
+            .cmp(&folder(a))
+            .then_with(|| a.1.to_lowercase().cmp(&b.1.to_lowercase()))
+    });
+}
+
 /// One visible row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
@@ -300,23 +324,32 @@ pub struct ProjectTree {
     remote: Option<RemoteListing>,
     /// "Compact Middle Packages" (`SPEC-0275` v10 behaviour 30): on by default.
     compact: bool,
+    /// The deleted items that can be brought back, relative to the project folder, and whether
+    /// each was a folder (`SPEC-0275` v32 behaviour 52).
+    deleted: Vec<(String, bool)>,
 }
 
 impl ProjectTree {
     /// A tree rooted at `root`, with the root expanded.
     pub fn new(root: &Path) -> Self {
-        let mut tree = Self::blank(root);
-        tree.expand(0);
-        tree
+        Self::blank(root).opened()
+    }
+
+    /// The same tree with the project folder read and expanded.
+    fn opened(mut self) -> Self {
+        self.expand(0);
+        self
     }
 
     /// The tree of a remote project: `root` stands for the host folder, `listing` holds what the
     /// session listed (`SPEC-0317` v3 behaviour 7).
     pub fn remote(root: &Path, listing: RemoteListing) -> Self {
-        let mut tree = Self::blank(root);
-        tree.remote = Some(listing);
-        tree.expand(0);
-        tree
+        Self::blank(root).listed_by(listing)
+    }
+
+    fn listed_by(mut self, listing: RemoteListing) -> Self {
+        self.remote = Some(listing);
+        self.opened()
     }
 
     /// Whether this is a remote project's tree.
@@ -352,6 +385,7 @@ impl ProjectTree {
             generation: 0,
             remote: None,
             compact: true,
+            deleted: Vec::new(),
         }
     }
 
@@ -634,7 +668,12 @@ impl ProjectTree {
     /// A tree rooted at `root` with the nodes "External Libraries" and "Scratches and Consoles"
     /// below the project folder's subtree (`SPEC-0061` v4 behaviour 16).
     pub fn with_extras(root: &Path, extras: ExtraRoots) -> Self {
-        let mut tree = Self::new(root);
+        Self::new(root).with_nodes(extras)
+    }
+
+    fn with_nodes(self, extras: ExtraRoots) -> Self {
+        let mut tree = self;
+        let root = &tree.nodes[0].path.clone();
         tree.extras = Some(extras);
         // The declared roles; the folders derived from the files come from the window's
         // background reading or `reload_roles`, not from here: this runs on the UI thread.
@@ -725,6 +764,35 @@ impl ProjectTree {
         self.selection().into_iter().any(|id| self.is_fixed(id))
     }
 
+    /// The deleted items whose rows stay, as `FileUndo::deleted` names them; they show once the
+    /// tree is read again ([`Self::reloaded`]).
+    pub fn set_deleted(&mut self, deleted: Vec<(String, bool)>) {
+        self.deleted = deleted;
+    }
+
+    /// Whether node `id` is the row of a deleted item.
+    pub fn is_deleted(&self, id: usize) -> bool {
+        matches!(self.nodes[id].kind, NodeKind::Deleted { .. })
+    }
+
+    /// The rows of the deleted items that were in `folder`, but where one of `entries` is at the
+    /// place again.
+    fn deleted_in(&self, folder: &Path, entries: &[Entry]) -> Vec<Entry> {
+        let root = &self.nodes[0].path;
+        self.deleted
+            .iter()
+            .filter_map(|(path, was_folder)| {
+                let path = root.join(path);
+                let name = path.file_name()?.to_string_lossy().into_owned();
+                let there = entries.iter().any(|e| e.1 == name);
+                let kind = NodeKind::Deleted {
+                    folder: *was_folder,
+                };
+                (path.parent() == Some(folder) && !there).then_some((false, name, path, kind))
+            })
+            .collect()
+    }
+
     /// The tree read again from disk, with the same folders expanded and the same path selected
     /// where they still exist (after files were moved, SPEC-0114).
     pub fn reloaded(&self) -> Self {
@@ -749,10 +817,12 @@ impl ProjectTree {
         let selected_kind = self.nodes[self.selected].kind;
         let marked: Vec<PathBuf> = self.selected_paths();
         let anchor = self.nodes[self.anchor].path.clone();
+        let mut blank = Self::blank(&self.nodes[0].path);
+        blank.deleted = self.deleted.clone();
         let mut tree = match (&self.remote, &self.extras) {
-            (Some(listing), _) => Self::remote(&self.nodes[0].path, listing.clone()),
-            (None, Some(extras)) => Self::with_extras(&self.nodes[0].path, extras.clone()),
-            (None, None) => Self::new(&self.nodes[0].path),
+            (Some(listing), _) => blank.listed_by(listing.clone()),
+            (None, Some(extras)) => blank.opened().with_nodes(extras.clone()),
+            (None, None) => blank.opened(),
         };
         tree.project_files = self.project_files;
         tree.compact = self.compact;
@@ -946,7 +1016,7 @@ impl ProjectTree {
                     .iter()
                     .flat_map(|e| {
                         [
-                            ("Scratches", e.scratches.clone()),
+                            (SCRATCH_FOLDER, e.scratches.clone()),
                             ("Database Consoles", Some(e.consoles.clone())),
                         ]
                     })
@@ -959,7 +1029,7 @@ impl ProjectTree {
                 return;
             }
             // Its files were added with it.
-            NodeKind::File | NodeKind::Library | NodeKind::Bundle => {}
+            NodeKind::File | NodeKind::Library | NodeKind::Bundle | NodeKind::Deleted { .. } => {}
         }
         if let Some(listing) = &self.remote {
             let dir = self.nodes[id].path.clone();
@@ -1006,8 +1076,10 @@ impl ProjectTree {
     /// `<base>.properties` with at least one `<base>_<locale>.properties` — under one node
     /// "Resource Bundle '<base>'" placed among the files by that name, its files below it, the
     /// base file first (`SPEC-0212` v3 behaviour 7).
-    fn add_grouped(&mut self, id: usize, entries: Vec<(bool, String, PathBuf, NodeKind)>) {
+    fn add_grouped(&mut self, id: usize, mut entries: Vec<Entry>) {
         use ferris_idea_languages::properties::bundle_name;
+        // The rows of deleted items are no part of a bundle (SPEC-0275 v32 behaviour 52).
+        let deleted = self.deleted_in(&self.nodes[id].path, &entries);
         let named: Vec<Option<(String, String)>> = entries
             .iter()
             .map(|(dir, _, path, _)| (!dir).then(|| bundle_name(path)).flatten())
@@ -1034,11 +1106,15 @@ impl ProjectTree {
             bundles.push((base.clone(), members));
         }
         if bundles.is_empty() {
+            if !deleted.is_empty() {
+                entries.extend(deleted);
+                sort_entries(&mut entries);
+            }
             self.add_children(id, entries);
             return;
         }
         let grouped: HashSet<usize> = bundles.iter().flat_map(|(_, m)| m.clone()).collect();
-        let mut top: Vec<(bool, String, PathBuf, NodeKind)> = entries
+        let mut top: Vec<Entry> = entries
             .iter()
             .enumerate()
             .filter(|(i, _)| !grouped.contains(i))
@@ -1052,13 +1128,8 @@ impl ProjectTree {
                 NodeKind::Bundle,
             ));
         }
-        // Folders first, then the files and bundles by name.
-        let folder = |e: &(bool, String, PathBuf, NodeKind)| e.0 && e.3 == NodeKind::File;
-        top.sort_by(|a, b| {
-            folder(b)
-                .cmp(&folder(a))
-                .then_with(|| a.1.to_lowercase().cmp(&b.1.to_lowercase()))
-        });
+        top.extend(deleted);
+        sort_entries(&mut top);
         self.add_children(id, top);
         for child in self.nodes[id].children.clone().unwrap_or_default() {
             if self.nodes[child].kind != NodeKind::Bundle {
@@ -1082,7 +1153,7 @@ impl ProjectTree {
         }
     }
 
-    fn add_children(&mut self, id: usize, entries: Vec<(bool, String, PathBuf, NodeKind)>) {
+    fn add_children(&mut self, id: usize, entries: Vec<Entry>) {
         let depth = self.nodes[id].depth + 1;
         let mut children = Vec::with_capacity(entries.len());
         for (dir, name, path, kind) in entries {
@@ -1173,6 +1244,23 @@ impl ProjectTree {
         }
     }
 
+    /// What the window calls an entry that is no file of the project: the two extra nodes and the
+    /// folders below the second one. `None` for everything named by the disk.
+    fn words(&self, id: usize) -> Option<String> {
+        let n = &self.nodes[id];
+        match n.kind {
+            NodeKind::Libraries => Some(t!("frame-tree-libraries")),
+            NodeKind::Scratches => Some(t!("frame-tree-extras")),
+            NodeKind::File if self.nodes[n.parent?].kind == NodeKind::Scratches => {
+                Some(match n.name.as_str() {
+                    SCRATCH_FOLDER => t!("frame-tree-scratches"),
+                    _ => t!("frame-tree-consoles"),
+                })
+            }
+            _ => None,
+        }
+    }
+
     /// Visible rows in display order.
     pub fn rows(&self) -> Vec<Row> {
         let mut out = Vec::new();
@@ -1182,7 +1270,9 @@ impl ProjectTree {
             // A package that holds nothing but one sub-package shares its row with it: the row is
             // the innermost folder's, named with dots (`SPEC-0275` v10 behaviour 30).
             let mut id = head;
-            let mut name = self.nodes[head].name.clone();
+            let mut name = self
+                .words(head)
+                .unwrap_or_else(|| self.nodes[head].name.clone());
             while let Some(next) = self.joined(id) {
                 id = next;
                 name.push('.');
@@ -1372,7 +1462,11 @@ impl ProjectTree {
                 let n = &self.nodes[r.id];
                 let file = n.kind == NodeKind::File && !n.path.as_os_str().is_empty();
                 let mut row = serde_json::json!({
-                    "name": r.name,
+                    // A program reads the same name whatever the window's language is.
+                    "name": match self.words(r.id) {
+                        Some(_) => n.name.clone(),
+                        None => r.name,
+                    },
                     "depth": r.depth,
                     "kind": match (n.kind, n.dir) {
                         (NodeKind::File, true) => "folder",
@@ -1381,11 +1475,12 @@ impl ProjectTree {
                         (NodeKind::Library, _) => "library",
                         (NodeKind::Scratches, _) => "scratches",
                         (NodeKind::Bundle, _) => "bundle",
+                        (NodeKind::Deleted { .. }, _) => "deleted",
                     },
                     "selected": selection.contains(&r.id),
                 });
                 // A bundle names its base file (SPEC-0212 v3 behaviour 7).
-                if file || n.kind == NodeKind::Bundle {
+                if file || matches!(n.kind, NodeKind::Bundle | NodeKind::Deleted { .. }) {
                     row["path"] = shown(&n.path).into();
                 }
                 if n.dir {
@@ -1478,6 +1573,8 @@ impl ProjectTree {
                                 .flatten()
                                 .filter_map(|&m| entry(&self.nodes[m]))
                                 .collect::<Vec<_>>(),
+                            // Not on the disk (SPEC-0275 v32 behaviour 52).
+                            NodeKind::Deleted { .. } => Vec::new(),
                             _ => entry(child).into_iter().collect(),
                         }
                     })

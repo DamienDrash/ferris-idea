@@ -24,7 +24,7 @@ trust-refused-git = Nicht ausgeführt: Dieses Projekt ist im sicheren Modus, Git
 trust-held = Zurückgehalten: Das Projekt ist im sicheren Modus
 trust-held-start = Ferris IDEA startet keines seiner Programme
 trust-held-git = Git ändert hier nichts
-trust-held-commit = Sicherer Modus: Git ändert hier nichts, darum sind Commit und Rollback zurückgehalten.
+trust-held-commit = Sicherer Modus: Git ändert hier nichts, darum sind Committen und Zurücksetzen zurückgehalten.
 
 trust-runs-cargo = Programme, die beim Bauen oder Prüfen des Projekts laufen, eigene und die der Abhängigkeiten (Build-Skripte, Makros)
 trust-runs-build-rs = ein Programm, das beim Bauen oder Prüfen des Projekts läuft

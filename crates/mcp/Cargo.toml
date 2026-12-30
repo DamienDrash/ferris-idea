@@ -40,6 +40,8 @@ ferris-idea-vault.workspace = true
 ferris-idea-identity.workspace = true
 # MCP tools of the workspace network, previews and credentials (SPEC-0387, M18.5).
 ferris-idea-netguard.workspace = true
+# `preview_file` (SPEC-0394 behaviour 23).
+ferris-idea-preview.workspace = true
 zeroize = "1"
 rmcp = { version = "3.9", features = ["server", "macros", "transport-io", "transport-streamable-http-server"] }
 # Streamable HTTP for the running window (SPEC-0221).

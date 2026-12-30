@@ -20,8 +20,8 @@ pub(crate) fn control(role: Role, id: impl Into<String>, name: impl Into<String>
         .effects(&[Effect::None])
 }
 
-/// Row `i` of the results: its name is what was found, its description where. A click selects it; what
-/// a double click does is the person's, unless it only goes somewhere.
+/// Row `i` of the results: its name is what was found, its description where. A click chooses it, and that is
+/// the person's unless it only goes somewhere.
 pub(crate) fn row(row: &Row, i: usize, selected: bool) -> Semantics {
     let id = format!("ew-row-{i}");
     let place =
@@ -37,7 +37,7 @@ pub(crate) fn row(row: &Row, i: usize, selected: bool) -> Semantics {
     match row {
         Row::Header(title) => Semantics::new(Role::Heading).name(*title).test_id(id),
         Row::Calculator(value) => {
-            hit(format!("= {value}"), Vec::new()).opens_reserved(Reserved::Clipboard)
+            hit(format!("= {value}"), Vec::new()).reserved(Reserved::Clipboard)
         }
         Row::File(f) => {
             let folder = Path::new(&f.path).parent().map(|d| d.display().to_string());
@@ -67,7 +67,7 @@ pub(crate) fn row(row: &Row, i: usize, selected: bool) -> Semantics {
                 None => said,
             };
             match opening(&a.id) {
-                Some(why) => said.opens_reserved(why),
+                Some(why) => said.reserved(why),
                 None => said,
             }
         }
@@ -87,7 +87,7 @@ pub(crate) fn row(row: &Row, i: usize, selected: bool) -> Semantics {
     }
 }
 
-/// Why running the action or opening the settings page `id` by a double click is the person's; `None`
+/// Why running the action or opening the settings page `id` by a click is the person's; `None`
 /// for an action known to change nothing. A program has `invoke`, `choose` and `settings`, which
 /// check it (`SPEC-0319` behaviours 48, 49 and 51).
 fn opening(id: &str) -> Option<Reserved> {
@@ -98,7 +98,7 @@ fn opening(id: &str) -> Option<Reserved> {
     reserved_action(id).or((!harmless).then_some(Reserved::Decision))
 }
 
-fn file_name(path: &str) -> String {
+pub(crate) fn file_name(path: &str) -> String {
     Path::new(path)
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -109,7 +109,7 @@ fn file_name(path: &str) -> String {
 mod tests {
     use super::*;
 
-    /// SPEC-0067 AK-17: a double click on a row is not a way round the rights of an action.
+    /// SPEC-0067 AK-17: a click on a row is not a way round the rights of an action.
     #[test]
     fn only_harmless_actions_open_for_a_program() {
         assert_eq!(opening("GotoFile"), None);

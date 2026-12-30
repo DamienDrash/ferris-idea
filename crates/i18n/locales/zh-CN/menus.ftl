@@ -93,6 +93,7 @@ menu-group-tool-windows = 工具窗口
 menu-group-appearance = 外观
 menu-view-tool-buttons = 工具窗口栏
 menu-ferris-idea-focus-line = 焦点提示行
+menu-ferris-idea-overview = 概览
 menu-ferris-idea-success-notes = 成功提示
 menu-ferris-idea-button-names = 按钮名称
 menu-group-zoom-ide = 缩放 IDE
@@ -391,6 +392,7 @@ menu-ferris-idea-settings-keymap = 键盘映射…
 menu-undo-step = 撤销：{ $step }
 menu-redo-step = 重做：{ $step }
 menu-about = 关于 { -product }
+menu-services = 服务
 menu-quit = 退出 { -product }
 menu-exit = 退出
 

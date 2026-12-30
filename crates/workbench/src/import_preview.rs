@@ -174,7 +174,12 @@ impl Render for ImportPreview {
                         )),
                     )
                     .child(
-                        button("import-cancel", "Cancel", true, false).on_click(cx.listener(
+                        crate::modal_layer::dialog_button(
+                            "import-cancel",
+                            ferris_idea_i18n::t!("common-cancel"),
+                            false,
+                        )
+                        .on_click(cx.listener(
                             |_, _: &gpui::ClickEvent, _, cx| cx.emit(ImportPreviewEvent::Close),
                         )),
                     )

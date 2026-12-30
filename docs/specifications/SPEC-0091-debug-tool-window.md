@@ -1,6 +1,6 @@
 # SPEC-0091: Debugging in the window
 
-- **Version:** 24 · **Date:** 2026-12-04 (v24: behaviour 9 names where breakpoints are kept since
+- **Version:** 25 · **Date:** 2026-12-30 (v25: debugpy of the project's interpreter, behaviour 2, AK-30); 2026-12-04 (v24: behaviour 9 names where breakpoints are kept since
   SPEC-0303 behaviour 14, `.ferris-idea/breakpoints.toml`; no change of behaviour); 2026-12-04 (v23: Step Over on a Python line that leaves its function stops in the caller, behaviour 47, AK-29; found while writing the documentation site); 2026-11-16 (v22 (v20 and v21 are taken by #891 and #902): a value with line breaks after a line of code is put on one line too, behaviour 13, AK-27; hand test 20 of the beta of workflow (a); v20: Jump to Type Source from the Variables list, behaviour 45, AK-28 (AK-25 is taken by v13, AK-26 by #902, AK-27 by v22); eleventh package of docs/research/KEYMAP_COVERAGE.md); 2026-11-16 (v21: the expression field's history with ↑ and ↓,
   behaviour 46, AK-26, and a condition that cannot be evaluated told in the window with a real
   debugpy; F-071 checked without a screen; behaviour 45 belongs to v20 on another branch); 2026-11-14 (v19: Quick Evaluate Expression, behaviour 44, AK-24; eighth package of docs/research/KEYMAP_COVERAGE.md; v18: Go files and Go tests through Delve, SPEC-0039 v7; v17: a breakpoint the session cannot bind is hollow, SPEC-0127 v5, OBS-0035 L14; v16: JVM values in one form with the size of collections, no `this` row in a frame without a receiver, OBS-0035 L11 and L12; v15: values at the end of a line are placed one after the other; v14: a value with line breaks stays on one row; v2: Python scripts through debugpy; v3: evaluate expression,
@@ -69,9 +69,13 @@ the editor.
    is not built first. [GEN, OSS]
    **v2:** a command that starts with a `python…` interpreter (the script is the next word, relative to
    the working directory) or with a `.py` file debugs the script through debugpy. The interpreter is the
-   one named, else debugpy's own. The output goes to the Console tab, only the user's code is stepped
+   one named, else the workspace's selected one (SPEC-0050 behaviour 3). **(v25)** debugpy is taken
+   from that interpreter, such as the project's `.venv`, else from `python3` on the search path. The
+   interpreter is asked for it only after the project's trust, since asking runs it (SPEC-0278
+   behaviour 5). Nothing is downloaded or installed. The output goes to the Console tab, only the user's code is stepped
    ("just my code"), and the environment is passed on. Without debugpy the status bar says "Cannot debug
-   Python: debugpy is not installed (pip install debugpy)"; Developer Mode is needed only for native
+   Python: debugpy is not installed for <interpreter>; install it with: <interpreter> -m pip install
+   debugpy" (v25: before, it named no interpreter); Developer Mode is needed only for native
    programs. [GEN, STD]
 3. **Tool window:** the Debug tool window (`ActivateDebugToolWindow`, ⌘5 / Alt+5; a stripe button
    appears after the first session) has:
@@ -580,6 +584,11 @@ the editor.
   shows its values after the lines (`workflow_a_beta_handtests.rs::hand_test_20_debug_node`, with
   js-debug). In the window on the screen: hand test 20.
 - **AK-28 (v20, behaviour 45)** Unit test `workbench_keymap_eleventh::tests::the_type_to_look_for`.
+- **AK-30 (v25, behaviour 2)** Debug on a configuration `python main.py` of a project with a `.venv`:
+  not trusted, the environment's interpreter is not started; with debugpy in it, its adapter
+  starts; without, the status bar names the interpreter and the command
+  (`crates/workbench/tests/debug_python_interpreter.rs`, macOS;
+  `crates/debugger/tests/it/programs.rs::debugpy_comes_from_the_programs_interpreter`).
 - **AK-29 (v23, behaviour 47)** Unit test `session::tests::python_lines_that_leave_their_function`
   (return, last line, loop, `try`, class body, module level); with a real debugpy
   `crates/debugger/tests/it/python_step_return.rs`: Step Over on the `return` of a function

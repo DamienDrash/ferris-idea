@@ -211,10 +211,10 @@ fn tab_reaches_every_control_of_the_welcome_window(cx: &mut TestAppContext) {
     presses(any, "tab enter", cx);
     assert_eq!(names(handle, cx), ["one"]);
 
-    // Shift+Tab from the search field goes backwards: the gear, then the sections.
+    // Shift+Tab from the search field goes backwards: the gear, then the sections, Overview first.
     presses(any, "shift-tab enter", cx);
     assert!(handle.update(cx, |v, _, _| v.gear_open()).unwrap());
-    presses(any, "escape shift-tab shift-tab enter", cx);
+    presses(any, "escape shift-tab shift-tab shift-tab enter", cx);
     assert_eq!(section(cx), Section::Learn);
     presses(any, "shift-tab shift-tab space", cx);
     assert_eq!(section(cx), Section::Customize);

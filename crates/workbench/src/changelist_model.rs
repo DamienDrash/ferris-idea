@@ -1,7 +1,11 @@
 //! The changelist actions of the Commit tool window without toolkit (`SPEC-0335` behaviours
 //! 8–12): what an action acts on, what its strip holds and what the window says.
 
-use ferris_idea_core::changelists::{CHANGELISTS_FILE, Changelists, Deleted, Moved, Unreadable};
+use ferris_idea_core::changelists::{
+    CHANGELISTS_FILE, Changelists, Deleted, ListError, MAX_LISTS, MAX_NAME_CHARS, Moved, NameError,
+    Unreadable,
+};
+use ferris_idea_i18n::t;
 
 /// A changelist action (`SPEC-0335` behaviours 8–12).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,14 +23,25 @@ pub enum ListOp {
 }
 
 impl ListOp {
-    /// The five actions with their titles, in the order of the window's menu.
-    pub const ALL: [(ListOp, &'static str); 5] = [
-        (ListOp::New, "New Changelist…"),
-        (ListOp::Edit, "Edit Changelist…"),
-        (ListOp::SetActive, "Set Active Changelist"),
-        (ListOp::Delete, "Delete Changelist"),
-        (ListOp::Move, "Move to Another Changelist…"),
+    /// The five actions in the order of the window's menu.
+    pub const ALL: [ListOp; 5] = [
+        ListOp::New,
+        ListOp::Edit,
+        ListOp::SetActive,
+        ListOp::Delete,
+        ListOp::Move,
     ];
+
+    /// The action's title in the menu, in the window's language.
+    pub fn title(self) -> String {
+        match self {
+            ListOp::New => t!("changelists-new"),
+            ListOp::Edit => t!("changelists-edit"),
+            ListOp::SetActive => t!("changelists-set-active"),
+            ListOp::Delete => t!("changelists-delete"),
+            ListOp::Move => t!("changelists-move"),
+        }
+    }
 }
 
 /// The strip an action shows in the Commit tool window.
@@ -116,50 +131,53 @@ impl ListStrip {
     /// What the strip asks.
     pub fn title(&self) -> String {
         match self {
-            ListStrip::New { .. } => "New changelist".into(),
-            ListStrip::Edit { list, .. } => format!("Edit changelist '{list}'"),
+            ListStrip::New { .. } => t!("changelists-ask-new"),
+            ListStrip::Edit { list, .. } => t!("changelists-ask-edit", list = list),
             ListStrip::Delete {
                 list,
                 files,
                 choose,
                 ..
             } => {
-                let none = *files == 0;
-                let files = count(*files);
                 if choose.is_empty() {
-                    format!(
-                        "Delete changelist '{list}'? Its {files} will be moved to the active \
-                         changelist."
-                    )
-                } else if none {
-                    format!(
-                        "Delete the active changelist '{list}'? Select the changelist to make \
-                         active:"
-                    )
+                    t!("changelists-ask-delete", list = list, n = *files)
+                } else if *files == 0 {
+                    t!("changelists-ask-delete-active-empty", list = list)
                 } else {
-                    format!(
-                        "Delete the active changelist '{list}'? Select the changelist its \
-                         {files} move to; it becomes active:"
-                    )
+                    t!("changelists-ask-delete-active", list = list, n = *files)
                 }
             }
-            ListStrip::Move { files, .. } => {
-                format!("Move {} to the changelist:", count(files.len()))
-            }
+            ListStrip::Move { files, .. } => t!("changelists-ask-move", n = files.len()),
         }
     }
 
     /// The label of the confirming button.
-    pub fn confirm_label(&self) -> &'static str {
+    pub fn confirm_label(&self) -> String {
         match self {
-            ListStrip::New { .. } => "Create",
-            ListStrip::Edit { .. } => "OK",
-            ListStrip::Delete { .. } => "Delete",
-            ListStrip::Move { .. } => "Move",
+            ListStrip::New { .. } => t!("changelists-create"),
+            ListStrip::Edit { .. } => t!("common-ok"),
+            ListStrip::Delete { .. } => t!("common-delete"),
+            ListStrip::Move { .. } => t!("changelists-move-files"),
         }
     }
 }
 
+/// Why the rules refuse a name or a change, as the strip says it in the window's language; the
+/// command line and MCP keep the English of [`ListError`].
+pub fn refused(why: &ListError) -> String {
+    match why {
+        ListError::Name(NameError::Blank) => t!("changelists-name-blank"),
+        ListError::Name(NameError::TooLong) => t!("changelists-name-long", max = MAX_NAME_CHARS),
+        ListError::Name(NameError::Control) => t!("changelists-name-control"),
+        ListError::Name(NameError::Taken(list)) => t!("changelists-name-taken", list = list),
+        ListError::Unknown(list) => t!("changelists-unknown", list = list),
+        ListError::TooMany => t!("changelists-too-many", max = MAX_LISTS),
+        ListError::NeedsNewActive => t!("changelists-needs-active"),
+        ListError::SameList => t!("changelists-same-list"),
+    }
+}
+
+/// The number of files in a sentence of the status bar, which stays English for now.
 fn count(files: usize) -> String {
     format!("{files} file{}", if files == 1 { "" } else { "s" })
 }
@@ -417,5 +435,22 @@ mod tests {
         };
         assert_eq!(moved("Api", &m), "1 file moved to the new changelist 'Api'");
         assert_eq!(ListOp::ALL.len(), 5);
+    }
+
+    /// SPEC-0369 behaviours 7 and 22: in English the strip says what the rules of the lists say.
+    #[test]
+    fn a_refusal_reads_in_english_as_the_rules_say_it() {
+        for why in [
+            ListError::Name(NameError::Blank),
+            ListError::Name(NameError::TooLong),
+            ListError::Name(NameError::Control),
+            ListError::Name(NameError::Taken("Cart".into())),
+            ListError::Unknown("Cart".into()),
+            ListError::TooMany,
+            ListError::NeedsNewActive,
+            ListError::SameList,
+        ] {
+            assert_eq!(refused(&why), why.to_string());
+        }
     }
 }

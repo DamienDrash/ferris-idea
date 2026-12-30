@@ -928,6 +928,8 @@ impl Keymap {
         keymap.add_if_free("FerrisIDEA.PreviousArea", "control alt PAGE_UP");
         // The button of the answer in the status bar (SPEC-0028 v15 behaviour 20).
         keymap.add_if_free("FerrisIDEA.PressAnswer", "alt A");
+        // The overview of all projects and tasks (SPEC-0392 behaviour 22).
+        keymap.add_if_free("FerrisIDEA.Overview", "control shift Y");
         // Search in selection of the find bar (SPEC-0065 v4 behaviour 12). The upstream files give
         // this key to `ToggleFindInSelection`, the same command under the reference's id, so the
         // key is shared (SPEC-0028 v4 behaviour 8); `add_if_free` never bound it.
@@ -997,6 +999,8 @@ impl Keymap {
         keymap.add_if_free("FerrisIDEA.PreviousArea", "alt shift F6");
         // The button of the answer in the status bar (SPEC-0028 v15 behaviour 20).
         keymap.add_if_free("FerrisIDEA.PressAnswer", "alt meta A");
+        // The overview of all projects and tasks (see `bundled_default`).
+        keymap.add_if_free("FerrisIDEA.Overview", "alt meta 9");
         // Search in selection of the find bar (see `bundled_default`).
         keymap.add_shared("ToggleInSelection", "control alt E");
         // Sync the changed build files (see `bundled_default`).
@@ -2377,6 +2381,26 @@ mod tests {
         ] {
             let on = keymap.actions_for(&Keystroke::parse(key).unwrap(), None);
             assert_eq!(on, ["FerrisIDEA.PressAnswer"]);
+        }
+    }
+
+    /// SPEC-0028 AK-26: the key of the overview is its alone, and the same on a German keyboard.
+    #[test]
+    fn the_overview_has_a_key_of_its_own() {
+        for (keymap, key) in [
+            (Keymap::bundled_macos(), "alt meta 9"),
+            (Keymap::bundled_default(), "control shift Y"),
+        ] {
+            let on = keymap.actions_for(&Keystroke::parse(key).unwrap(), None);
+            assert_eq!(on, ["FerrisIDEA.Overview"], "{key}");
+        }
+        // What a keyboard sends for it, whichever case the system gives the letter in.
+        let keymap = Keymap::bundled_default();
+        let none: Option<&Layout> = None;
+        for letter in ["y", "Y"] {
+            let sent = EventStrokes::of(letter, true, false, true, false, none);
+            let stroke = sent.resolve(&keymap).expect("the key resolves");
+            assert_eq!(keymap.actions_for(&stroke, None), ["FerrisIDEA.Overview"]);
         }
     }
 

@@ -276,7 +276,7 @@ interface only.
     state means; while a switch is on it is shown as a warning. Without a project the rows switch
     nothing and say why. [GEN]
 46. **Allow list:** under "Feature registries" each entry of behaviour 35 is a row; Delete removes
-    the selected one. A field takes a new entry, a registry host with an optional path; Enter or
+    the selected one, the button Remove that of its row (SPEC-0126 v3 behaviour 3). A field takes a new entry, a registry host with an optional path; Enter or
     Add checks it with the rules of behaviour 33 for host and path (a trailing `/` dropped) and
     stores it, and a refused or repeated entry is named with its reason. [GEN]
 47. **The person's only:** both files are written readable by the person only (mode 0600) and

@@ -1389,11 +1389,13 @@ impl Render for BreakpointDialog {
                     )
                     .child(div().flex_1())
                     .child(
-                        button("breakpoint-done", t!("common-done"), true)
-                            .debug_selector(|| "breakpoint-done".into())
-                            .on_click(
-                                cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.done(cx)),
-                            ),
+                        crate::modal_layer::dialog_button(
+                            "breakpoint-done",
+                            t!("common-done"),
+                            true,
+                        )
+                        .debug_selector(|| "breakpoint-done".into())
+                        .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.done(cx))),
                     ),
             )
     }

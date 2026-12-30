@@ -68,4 +68,4 @@ welcome-learn-docs = 文档
 welcome-learn-release-notes = 发行说明
     .description = 每个版本的变更内容
 welcome-learn-report = 报告问题
-    .description = 创建 issue；在你提交之前不会发送任何内容
+    .description = 创建 issue；在您提交之前不会发送任何内容

@@ -5,6 +5,7 @@
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
+use ferris_idea_i18n::{Protected, protected, t};
 use ferris_idea_vcs::{
     DiffRow, LineChange, LineChangeKind, UnifiedRow, WordRanges, change_of_rows, change_starts,
     changed_words, unified_rows,
@@ -121,7 +122,7 @@ impl DiffView {
         let starts = change_starts(&rows);
         let mut view = Self {
             title,
-            sides: ("HEAD".into(), "Working copy".into()),
+            sides: ("HEAD".into(), t!("diff-working-copy")),
             words: words_of(&rows),
             unified: unified_rows(&rows),
             rows,
@@ -708,7 +709,7 @@ impl Render for DiffView {
         let stepping = self.stepping;
         let step_button = |id: &'static str,
                            glyph: &'static str,
-                           name: &'static str,
+                           name: String,
                            forward: bool,
                            cx: &mut Context<Self>| {
             div()
@@ -734,7 +735,7 @@ impl Render for DiffView {
         };
         let decision = self.decision;
         let decide_button =
-            |id: &'static str, label: &'static str, accept: bool, cx: &mut Context<Self>| {
+            |id: &'static str, label: Protected, accept: bool, cx: &mut Context<Self>| {
                 div()
                     .id(id)
                     .px_2()
@@ -744,7 +745,7 @@ impl Render for DiffView {
                     .border_color(c(p.separator))
                     .text_color(c(p.ui_text))
                     .hover(|s| s.bg(c(p.toolbar_hover)))
-                    .child(label)
+                    .child(String::from(label.clone()))
                     .on_click(cx.listener(move |this, _, _, cx| this.decide(accept, cx)))
                     .semantics(
                         Semantics::new(Role::Button)
@@ -759,7 +760,7 @@ impl Render for DiffView {
                             }),
                     )
             };
-        let switch = |id: &'static str, label: &'static str, on: bool, cx: &mut Context<Self>| {
+        let switch = |id: &'static str, label: String, on: bool, cx: &mut Context<Self>| {
             div()
                 .id(id)
                 .px_2()
@@ -787,14 +788,18 @@ impl Render for DiffView {
             .on_key_down(cx.listener(Self::on_key))
             .child(
                 div()
-                    .h(px(36.))
+                    // A second line where the words do not fit beside each other (SPEC-0369
+                    // behaviour 14).
+                    .min_h(px(36.))
                     .flex_none()
                     .flex()
+                    .flex_wrap()
                     .items_center()
-                    .gap_3()
+                    .gap_x_3()
                     .px_3()
                     .child(
                         div()
+                            .min_w_0()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .child(self.title.clone()),
                     )
@@ -802,14 +807,14 @@ impl Render for DiffView {
                         d.child(step_button(
                             "diff-previous",
                             "↑",
-                            "Previous Difference",
+                            t!("diff-previous"),
                             false,
                             cx,
                         ))
                         .child(step_button(
                             "diff-next",
                             "↓",
-                            "Next Difference",
+                            t!("diff-next"),
                             true,
                             cx,
                         ))
@@ -818,33 +823,38 @@ impl Render for DiffView {
                         div()
                             .text_color(c(p.ui_muted))
                             .child(match count {
-                                0 => "No differences".to_owned(),
-                                1 => "1 difference".to_owned(),
-                                n => format!("{n} differences"),
+                                0 => t!("diff-none"),
+                                n => t!("diff-some", n = n),
                             })
                             .semantics(
                                 Semantics::new(Role::Status)
-                                    .name("Differences")
+                                    .name(t!("diff-count"))
                                     .test_id("diff-count"),
                             ),
                     )
                     .child(div().flex_1())
                     .when(decision, |d| {
-                        d.child(decide_button("diff-accept", "Accept", true, cx))
-                            .child(decide_button("diff-reject", "Reject", false, cx))
+                        d.child(decide_button(
+                            "diff-accept",
+                            protected!("diff-asks-accept"),
+                            true,
+                            cx,
+                        ))
+                        .child(decide_button(
+                            "diff-reject",
+                            protected!("diff-asks-reject"),
+                            false,
+                            cx,
+                        ))
                     })
                     .child(switch(
                         "diff-side-by-side",
-                        "Side-by-side",
+                        t!("diff-side-by-side"),
                         !unified_view,
                         cx,
                     ))
-                    .child(switch("diff-unified", "Unified", unified_view, cx))
-                    .child(
-                        div()
-                            .text_color(c(p.ui_dim))
-                            .child("F7 / ⇧F7 next / previous · U view · Esc closes"),
-                    ),
+                    .child(switch("diff-unified", t!("diff-unified"), unified_view, cx))
+                    .child(div().text_color(c(p.ui_dim)).child(t!("diff-keys"))),
             )
             .when_some(self.banner.clone(), |d, text| {
                 d.child(
@@ -872,11 +882,11 @@ impl Render for DiffView {
                                 .border_1()
                                 .border_color(c(p.separator))
                                 .hover(|s| s.bg(c(p.toolbar_hover)))
-                                .child("Back to the request")
+                                .child(t!("diff-back"))
                                 .on_click(cx.listener(|_, _, _, cx| cx.emit(DiffBack)))
                                 .semantics(
                                     Semantics::new(Role::Button)
-                                        .name("Back to the request")
+                                        .name(t!("diff-back"))
                                         .test_id("diff-back")
                                         .action(AxAction::Click)
                                         .effects(&[Effect::None]),

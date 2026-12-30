@@ -4,6 +4,7 @@
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 
 use ferris_idea_core::verbatim::{shown, simplified};
+use ferris_idea_i18n::t;
 
 /// Initials of a project name for the project widget: first letters of the first two words (split at
 /// `-`, `_`, `.` and spaces), else the first two letters, upper case (behaviour 2).
@@ -106,9 +107,9 @@ pub fn breadcrumbs(root: &Path, file: Option<&Path>, symbols: &[String]) -> Vec<
 /// Status bar label of an indentation unit: `4 spaces`, `Tab` (behaviour 5).
 pub fn indent_label(unit: &str) -> String {
     if unit == "\t" {
-        "Tab".into()
+        t!("frame-status-tab")
     } else {
-        format!("{} spaces", unit.chars().count())
+        t!("frame-status-spaces", n = unit.chars().count())
     }
 }
 
@@ -120,15 +121,15 @@ pub fn empty_editor_hints(
     keymap: &ferris_idea_ui::keymap::Keymap,
     macos: bool,
     tree_shown: bool,
-) -> Vec<(&'static str, String)> {
-    let mut lines = vec![("Search Everywhere", "SearchEverywhere")];
+) -> Vec<(String, String)> {
+    let mut lines = vec![(t!("menu-search-everywhere"), "SearchEverywhere")];
     if !tree_shown {
-        lines.push(("Project View", "ActivateProjectToolWindow"));
+        lines.push((t!("frame-empty-project"), "ActivateProjectToolWindow"));
     }
     lines.extend([
-        ("Go to File", "GotoFile"),
-        ("Recent Files", "RecentFiles"),
-        ("Navigation Bar", "ShowNavBar"),
+        (t!("frame-empty-file"), "GotoFile"),
+        (t!("menu-recent-files"), "RecentFiles"),
+        (t!("frame-empty-nav-bar"), "ShowNavBar"),
     ]);
     lines
         .into_iter()
@@ -141,7 +142,7 @@ pub fn empty_editor_hints(
             // A double-modifier gesture reads "⇧ ⇧" on macOS (OBS-0020), "Double Shift" elsewhere.
             let shortcut = match shortcut.strip_prefix("double ") {
                 Some(key) if macos && key.eq_ignore_ascii_case("shift") => "⇧ ⇧".to_owned(),
-                Some(key) => format!("Double {key}"),
+                Some(key) => t!("frame-empty-double", key = key),
                 None => shortcut,
             };
             (label, shortcut)
@@ -150,7 +151,9 @@ pub fn empty_editor_hints(
 }
 
 /// The line under the hints of the empty editor area.
-pub const DROP_HINT: &str = "Drop files here to open them";
+pub fn drop_hint() -> String {
+    t!("frame-empty-drop")
+}
 
 /// The files of a drop to open, in order; folders are left out (`SPEC-0059` v5 behaviour 11).
 pub fn dropped_files(paths: &[PathBuf]) -> Vec<PathBuf> {
@@ -232,13 +235,16 @@ mod tests {
     #[test]
     fn navigation_bar_instead_of_project_view_while_the_tree_is_shown() {
         let mac = empty_editor_hints(&ferris_idea_ui::keymap::Keymap::bundled_macos(), true, true);
-        assert_eq!(mac[3], ("Navigation Bar", "⌘↑".to_owned()));
+        assert_eq!(mac[3], ("Navigation Bar".to_owned(), "⌘↑".to_owned()));
         let default = empty_editor_hints(
             &ferris_idea_ui::keymap::Keymap::bundled_default(),
             false,
             true,
         );
-        assert_eq!(default[3], ("Navigation Bar", "Alt+Home".to_owned()));
+        assert_eq!(
+            default[3],
+            ("Navigation Bar".to_owned(), "Alt+Home".to_owned())
+        );
         let hidden = empty_editor_hints(
             &ferris_idea_ui::keymap::Keymap::bundled_macos(),
             true,
@@ -246,8 +252,8 @@ mod tests {
         );
         // SPEC-0061 v6 behaviour 29 (OBS-0020): with the tree hidden "Project View" follows
         // Search Everywhere and the navigation bar line stays.
-        assert_eq!(hidden[1], ("Project View", "⌘1".to_owned()));
-        assert!(hidden.iter().any(|(l, _)| *l == "Navigation Bar"));
+        assert_eq!(hidden[1], ("Project View".to_owned(), "⌘1".to_owned()));
+        assert!(hidden.iter().any(|(l, _)| l == "Navigation Bar"));
     }
 
     // SPEC-0059 v6 AK-9.
@@ -300,7 +306,7 @@ mod tests {
             true,
             false,
         );
-        let labels: Vec<&str> = mac.iter().map(|(l, _)| *l).collect();
+        let labels: Vec<&str> = mac.iter().map(|(l, _)| l.as_str()).collect();
         assert_eq!(
             labels,
             [

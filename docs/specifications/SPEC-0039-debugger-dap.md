@@ -1,6 +1,6 @@
 # SPEC-0039: Debugger — Debug Adapter Protocol client and session model
 
-- **Version:** 10 · **Date:** 2026-12-08 (v10: the program's output java-debug sends after `exited` is kept, behaviour 3b, AK-18); 2026-11-18 (v9: js-debug's own module entry pause, when it reaches the client, is continued, AK-17); 2026-11-17 (v8: Step Into a call in the arguments of another call with js-debug, AK-16, beta finding B4 of hand test 20); 2026-11-13 (v7: Go programs and tests under Delve; v6: a condition or log message the adapter fails to evaluate is told, also for java-debug and debugpy; what each adapter does with a failure, a hit count and a log message; v2: conditional breakpoints, hit counts, logpoints; v3: launching through MCP with SPEC-0054; v4: pending breakpoints and source maps, IMP-0030; v5: js-debug with child sessions)
+- **Version:** 11 · **Date:** 2026-12-30 (v11: where the search for adapters and the adapters run, behaviour 6a, AK-19); 2026-12-08 (v10: the program's output java-debug sends after `exited` is kept, behaviour 3b, AK-18); 2026-11-18 (v9: js-debug's own module entry pause, when it reaches the client, is continued, AK-17); 2026-11-17 (v8: Step Into a call in the arguments of another call with js-debug, AK-16, beta finding B4 of hand test 20); 2026-11-13 (v7: Go programs and tests under Delve; v6: a condition or log message the adapter fails to evaluate is told, also for java-debug and debugpy; what each adapter does with a failure, a hit count and a log message; v2: conditional breakpoints, hit counts, logpoints; v3: launching through MCP with SPEC-0054; v4: pending breakpoints and source maps, IMP-0030; v5: js-debug with child sessions)
 - **Sources:** GEN (IDEs launch a program under a debugger, stop at line breakpoints, show threads, call
   stack, variables, evaluate expressions and step over/into/out; F-070), STD (Debug Adapter Protocol
   specification: base protocol with `Content-Length` framing, requests/responses/events, `initialize`,
@@ -86,6 +86,13 @@ Drive any debug adapter so the IDE can debug programs in every language that has
 6. Known adapters are detected: `lldb-dap` (C, C++, Rust, Swift; on the PATH or through `xcrun` on macOS),
    `dlv dap` (Go; v7: `FERRIS_IDEA_DLV`, else `dlv` on the PATH, else where `go install` puts it: `$GOBIN`,
    `$GOPATH/bin`, `~/go/bin`), `debugpy` (Python, `python3 -m debugpy.adapter`). [GEN]
+   **6a. (v11) Where they run.** The search and every adapter Ferris IDEA starts on this computer, and
+   on a host the search and the adapter of an attach, run in a folder without project content, as
+   language servers do in safe mode (SPEC-0278 behaviour 9a). A program is taken from the search
+   path by its full path; empty and relative entries are passed over. While the project is not
+   trusted, its own folders are passed over too, on `PATH` and on `PYTHONPATH`, in the search and for
+   the adapter of an attach, which asks for no trust. Everything else of the user's environment
+   stays. The debugged program starts in the folder of its launch, as before. [GEN, SPEC-0278, rule 12]
 7. MCP tool `debug_adapters` listing the known adapters, their languages, command and whether they are
    installed. Launching and stepping through MCP: SPEC-0054. [ADR-0008]
 8. Breakpoints the adapter reports as unverified are tracked through its `breakpoint` events (macOS
@@ -201,6 +208,12 @@ Drive any debug adapter so the IDE can debug programs in every language that has
   program's `y=42` is in the output when the end is reported
   (`crates/remote/tests/it/host_debug_real.rs::java_debug_on_the_host_with_a_break`, 20 runs
   under load on the server CI).
+- **AK-19 (v11, behaviour 6a)** With files of the names the search uses in the project, on relative
+  entries of the search paths and on full ones: none of them runs in the search, with the adapter of
+  an attach, through the MCP tools, on a host and for the window's Attach to Process; a trusted
+  project keeps its programs (`crates/debugger/tests/it/programs.rs`,
+  `crates/mcp/tests/it/safe_mode_debug.rs`, `crates/host/tests/trust.rs`,
+  `crates/workbench/src/workbench_debug_session.rs`; skipped without `python3`).
 - **AK-11 (v6)** Against a scripted adapter (`crates/debugger/tests/it/condition_errors.rs`): a
   `usernotification` reaches the console on a line of its own; an adapter with the id `debugpy`
   gets `setDebuggerProperty` with both lists empty before `setBreakpoints`, another adapter does

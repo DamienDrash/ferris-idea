@@ -2,6 +2,7 @@
 //! text that matches no setting, the nearest words the search knows, Clear Search, and the same
 //! text as a search among the actions. The page shown before stays and comes back.
 
+use ferris_idea_i18n::t;
 use gpui::{Context, Window, div, prelude::*, px};
 
 use super::{SettingsEvent, SettingsView};
@@ -93,14 +94,14 @@ impl SettingsView {
 
     pub(super) fn miss_page(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let p = Palette::current();
-        let text = format!("No setting matches “{}”", self.query.trim());
+        let text = t!("settings-miss", query = self.query.trim());
         let offers = self.miss_offers();
         let words = offers.iter().any(|o| matches!(o, MissOffer::Word(_)));
         let button = |(i, o): (usize, MissOffer)| {
             let label = match &o {
                 MissOffer::Word(w) => w.clone(),
-                MissOffer::Clear => "Clear Search".to_owned(),
-                MissOffer::Actions => format!("Search Actions for “{}”", self.query.trim()),
+                MissOffer::Clear => t!("empty-clear"),
+                MissOffer::Actions => t!("settings-miss-actions", query = self.query.trim()),
             };
             let on = i == self.selected && self.key_zone() == super::key_zones::KeyZone::Page;
             crate::metrics::button(("settings-miss", i), label.clone(), false)
@@ -144,7 +145,11 @@ impl SettingsView {
                         .flex_wrap()
                         .items_center()
                         .gap(px(8.))
-                        .child(div().text_color(c(p.ui_muted)).child("Similar words:"))
+                        .child(
+                            div()
+                                .text_color(c(p.ui_muted))
+                                .child(t!("settings-miss-similar")),
+                        )
                         .children(near.into_iter().map(button)),
                 )
             })

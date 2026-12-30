@@ -5,10 +5,11 @@ use ferris_idea_core::advanced_settings::{AdvancedSetting, Kind, Value};
 use gpui::{Context, Window, div, prelude::*, px};
 
 use super::SettingsView;
-use super::options::Mark;
+use super::options::{Mark, row_label};
 use crate::palette::{EDITOR_SCHEMES, Palette};
 use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
 use crate::settings_model::Page;
+use crate::settings_rows::label_of;
 use crate::workbench_view::c;
 
 /// What the scheme row shows for an empty choice.
@@ -39,7 +40,7 @@ impl SettingsView {
         let s = &self.ide.system;
         [
             (
-                "Confirm before quitting",
+                label_of("system.confirm_quit"),
                 s.confirm_quit,
                 // ⌘Q is a fixed key of the macOS application menu; other systems have no quit
                 // key in the bundled keymap (`SPEC-0028` v9 behaviour 14).
@@ -50,12 +51,12 @@ impl SettingsView {
                 },
             ),
             (
-                "Reopen the last project at start-up",
+                label_of("system.reopen_last_project"),
                 s.reopen_last_project,
                 "off: Ferris IDEA asks for a folder when it starts without one",
             ),
             (
-                "Save files when the window loses the focus",
+                label_of("system.save_on_frame_deactivation"),
                 s.save_on_frame_deactivation,
                 "saves the window's modified files as Save All does; off by default",
             ),
@@ -133,6 +134,8 @@ impl SettingsView {
                 .px_2()
                 .py(px(2.))
                 .rounded(px(4.))
+                .flex_none()
+                .whitespace_nowrap()
                 // White with a grey border on the dialog colour (SPEC-0060 v15 behaviour 20).
                 .bg(c(p.island))
                 .border_1()
@@ -168,6 +171,7 @@ impl SettingsView {
             .border_color(c(p.separator))
             .child(
                 div()
+                    .flex_none()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(self.page.title()),
             )
@@ -177,9 +181,10 @@ impl SettingsView {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
+                    // Two lines beside the buttons rather than half a sentence.
+                    .line_clamp(2)
                     .text_xs()
+                    .line_height(px(14.))
                     .text_color(c(p.ui_muted))
                     .child(scope)
                     .semantics(
@@ -321,7 +326,14 @@ impl SettingsView {
                         )
                         .h_auto()
                         .min_h(px(28.))
-                        .child(div().text_xs().text_color(c(p.ui_muted)).child(hint))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_xs()
+                                .text_color(c(p.ui_muted))
+                                .child(hint),
+                        )
                     }),
             )
             .child(div().pt_2().text_xs().text_color(c(p.ui_muted)).child(
@@ -348,7 +360,7 @@ impl SettingsView {
                     ("settings-notifications", 0),
                     "settings-notifications-0".into(),
                     Mark::Check(self.ide.notifications.log_info),
-                    "Keep informational notes in the Notifications tool window",
+                    label_of("notifications.log_info"),
                     cx,
                 )
                 .h_auto()
@@ -368,8 +380,8 @@ impl SettingsView {
             .child(
                 row(("settings-theme", i), i == self.selected, p)
                     .when(i == self.selected, |d| d.child(self.row_in_view()))
-                    .child(div().w(px(150.)).child(super::hit_label(
-                        ferris_idea_i18n::t!("settings-appearance-editor-scheme"),
+                    .child(div().w(px(150.)).child(super::setting_label(
+                        "appearance.editor_scheme",
                         &self.label_query(),
                         p,
                     )))
@@ -476,7 +488,7 @@ impl SettingsView {
                             .items_center()
                             .gap_2()
                             .w_full()
-                            .child(div().flex_1().min_w_0().child(a.label))
+                            .child(div().flex_1().min_w_0().child(row_label(a.label, a.label)))
                             .when(number, |d| {
                                 d.child(super::small_button(("advanced-less", i), "‹", p).on_click(
                                     cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {

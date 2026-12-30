@@ -1,0 +1,123 @@
+### 服务工具窗口：查询结果、数据编辑器、响应、端口（SPEC-0021、SPEC-0099、SPEC-0190）。
+### needs native review
+
+services-output = 输出
+services-ports = 端口
+services-response = 响应
+services-plan = 执行计划
+services-schema-diff = 架构差异
+services-result = 结果 { $n }
+services-running = 正在运行…
+services-output-empty = 在文件中按 ⌘↩ (Ctrl+Enter) 运行 SQL 或 HTTP 请求
+services-environment = HTTP 环境
+services-environment-short = 环境：{ $name } ▾
+services-environment-name = 环境 { $name }
+services-environment-none = 无
+
+services-ports-none = 在 { $host } 上启动的程序都没有监听端口
+services-port-forwarded = 端口 { $port } → { $local }
+services-port-debug = 端口 { $port } — 调试端口，调试器通过会话访问
+services-port-of = 端口 { $port } — { $kind } — { $command }
+services-port-open = 在浏览器中打开
+services-port-stop = 停止转发
+services-port-forward = 转发
+
+services-rows = { $n } 行
+services-rows-range = { $from }–{ $to }，共 { $total } 行
+services-rows-none = 0，共 { $total } 行
+services-rows-filtered = { $rows }（从 { $total } 行中筛选）
+services-filter = 筛选
+services-page-size = 每页：{ $size } ▾
+services-page-size-title = 每页行数
+services-page-size-all = 全部
+services-page-size-default = { $size }（默认）
+services-transpose = 转置
+services-view-table = 表格
+services-view-tree = 树
+services-view-text = 文本
+services-add-row = + 行
+services-delete-row = − 行
+services-preview = 预览
+services-copy-as = 复制为：{ $format } ▾
+services-record = 记录
+services-export = 导出…
+services-header-row = 标题行
+services-tx = 事务：{ $mode } ▾
+services-tx-mode = 事务模式
+services-tx-auto = 自动
+services-tx-manual = 手动
+services-isolation = 隔离级别
+services-isolation-default = 数据库默认值
+
+services-values-of = { $name } 的值
+services-values-only = 仅此
+services-values-all = 全选
+
+services-side-value = 值
+services-side-summary = 摘要
+services-value-edit = 编辑
+services-value-apply = 应用 (⌘↩)
+services-value-cancel = 取消 (Esc)
+
+services-line = { $rows } · { $ms } 毫秒
+services-loading = 正在加载…
+services-editing = 正在编辑 `{ $table }`
+services-note-where = 数据编辑器在服务器上筛选：请输入 WHERE 子句
+services-note-isolation = 更改隔离级别前，请先提交或回滚
+services-note-one-table = 只读：该查询不是从单个表中连同其键一起选取的
+services-note-view = 只读：`{ $name }` 是视图
+services-note-read-only = 只读：{ $why }
+services-note-not-a-column = `{ $column }` 不是 `{ $table }` 的列
+services-note-table-view = 请在表格视图中编辑单元格
+services-note-no-result = 没有结果
+services-note-no-key = 该表没有键：各页可能重叠
+services-note-closed = 连接已关闭
+services-note-submitting = 正在写入 { $n } 处更改…
+services-note-committed = 已提交 { $n } 处更改
+services-note-rolled-back = 已回滚 { $n } 处更改
+services-note-applied = 已在事务中应用 { $n } 处更改；请提交或回滚
+services-note-batch-failed = 失败；本批已回滚，之前的批次保留：{ $why }
+services-note-batch-failed-at = 第 { $n } 处更改失败；本批已回滚，之前的批次保留：{ $why }
+services-note-failed = 失败，未做任何更改：{ $why }
+services-note-failed-at = 第 { $n } 处更改失败，未做任何更改：{ $why }
+services-said-closed = { $title }：关闭时有未完成的事务；已回滚 { $n } 处更改
+services-said-auto = { $title }：已切换为自动；已回滚 { $n } 处未提交的更改
+services-pending = 待执行的语句
+services-pending-none = 没有待写入的更改
+
+services-export-title = 导出数据
+services-export-formats = 格式
+services-export-rows = 行
+services-export-selection = 选定内容
+services-export-loaded = 已加载的行
+services-export-all = 表的所有行
+services-export-options = 选项
+services-export-options-name = 导出选项
+services-export-to = 目标
+services-export-file = 文件
+services-export-clipboard = 剪贴板
+services-export-do = 导出
+services-export-reading = 正在读取所有行…
+services-export-done = 已将 { $n } 行导出到 { $file }
+services-export-copied = 已将 { $n } 行复制到剪贴板
+
+services-plan-tree = 树
+services-plan-diagram = 图
+services-plan-flame = 火焰图
+services-plan-raw = 原文
+services-plan-total = 总成本
+services-plan-startup = 启动成本
+services-plan-time = 时间
+services-plan-fit = 适应窗口
+services-plan-keys = ⌥R 切换 · ↑↓ 步骤 · ⌘C 复制
+services-plan-keys-hints = ⌥R 切换 · ↑↓ 步骤 · ⌘C 复制 · ⌥H 提示
+services-plan-measured = 已实测
+services-plan-rolled-back = 已实测；该语句的更改已回滚
+services-plan-more-hints = 还有 { $n } 条提示 ▾
+services-plan-fewer-hints = 收起提示 ▴
+services-plan-share = 占计划成本的比例
+services-plan-hint = ⚠ 提示
+
+services-schema-direction = `{ $target }` 将变得与 `{ $source }` 一致
+services-schema-swap = 交换
+services-schema-open = 打开脚本

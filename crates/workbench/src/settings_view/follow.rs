@@ -17,8 +17,8 @@ impl SettingsView {
         self.protected.update(cx, |f, cx| f.set_text(text, cx));
     }
 
-    /// Takes the settings in effect when somebody else changed them. "Revert changes" and the draft
-    /// of Sessions and agents take that change too, so neither puts it back.
+    /// Takes the settings in effect when somebody else changed them. "Revert changes" takes
+    /// that change too, so it does not put it back.
     pub(super) fn follow_settings(&mut self, cx: &mut Context<Self>) {
         let was = self.ide.clone();
         self.ide = crate::appearance::ide_settings(cx);
@@ -31,12 +31,6 @@ impl SettingsView {
         }
         self.theme_shown = crate::palette::current_theme();
         self.undo_keeps(&was);
-        if let Some(draft) = self.ai_sessions_draft.take() {
-            let mut whole = self.ide.clone();
-            whole.ai.sessions = draft.clone();
-            let draft = with_changes(&whole, &was, &self.ide).map_or(draft, |s| s.ai.sessions);
-            self.ai_sessions_draft = (draft != self.ide.ai.sessions).then_some(draft);
-        }
         self.fields_follow(&was, cx);
         cx.notify();
     }

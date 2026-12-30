@@ -1,6 +1,7 @@
 # SPEC-0067: Search Everywhere popup
 
-- **Version:** 17 · **Date:** 2026-12-29 (v17: everything the popup shows is described for screen readers, behaviour
+- **Version:** 18 · **Date:** 2026-12-29 (v18: one click chooses a result, the rest of a double click reaches
+  nothing, and a line says beforehand what Return does, behaviours 4 and 27, AK-18); 2026-12-29 (v17: everything the popup shows is described for screen readers, behaviour
   26, AK-17); 2026-12-29 (v16: a list without a result has one sentence and one button, behaviour 25,
   AK-16); 2026-12-28 (v15: text from an input method ends a tap, behaviour 1, AK-15); 2026-11-26 (v14: a `/` command per tab, completed by
   `SearchEverywhere.CompleteCommand`, Tab, behaviour 24, AK-14; thirteenth package of
@@ -45,6 +46,9 @@ Everywhere.
    the start of its line; an action runs as if its shortcut had been pressed (editor actions on the
    active editor first, then workbench actions); an action Ferris IDEA does not have yet reports so in the
    status bar. The popup closes. [GEN]
+   **v18:** one click chooses, as Enter does; until v17 the first click only selected. A list that closes at a click must
+   not hand on what follows: further presses that the system counts to the same click reach nothing in the window, so a
+   double click leaves the caret on the hit. The same holds for "Open in Right Split", the button to the Find window and the button of an empty list (behaviour 25). [GEN]
 5. **Close:** Escape closes the popup and returns focus to the editor. [GEN]
 6. The MCP counterpart is `search_everywhere` (SPEC-0031); both use the same function
    `ferris_idea_languages::everywhere::search_everywhere`. [ADR-0008, ADR-0012]
@@ -219,10 +223,17 @@ Everywhere.
     the UI driver (SPEC-0319), in the language of the window. The popup is a dialog over the window; the field has its
     text as the value and its hint as the description; the tabs, the results and the filter are groups, each tab
     and row says whether it is chosen, each switch whether it is on. A row's name is what was found, its
-    description where: the folder, the container, file and line, the group of an action, its keys. A click on a
-    row changes nothing but the choice. For a program, a double click is reserved for the person on the calculator,
+    description where: the folder, the container, file and line, the group of an action, its keys. For a
+    program, a click on a row is reserved for the person on the calculator (v18; until then a double click),
     a settings page and every action not known to change nothing: `invoke`, `choose` and `settings` check
     those (SPEC-0319 behaviours 48, 49 and 51). [GEN; STD: ARIA roles]
+27. **What Return does (v18):** the line under the list starts with it: "Return will: open zoo.py at line 2", "copy 42",
+    "run “Save All”", "open “…”" for an action that asks first, "open the settings page “…”", "attach … to the chat"
+    while the AI chat chooses. The key is the one the keymap has for `SearchEverywhere.SelectItem`; without one it says
+    "A click will: …". For an action that safe mode refuses whatever is open (Run, Debug, Rollback) it adds, with the shield, "will be refused:
+    safe mode" (SPEC-0278 behaviour 5e). The path or id of behaviour 11 follows it, muted. A screen reader speaks the
+    line when it changes (SPEC-0319 behaviour 45c), so ↑ and ↓ are heard while the focus stays in the field. Deviation:
+    the reference shows only the path. [GEN]
 
 ## Acceptance criteria
 - **AK-1** Rows grouped with empty groups hidden, selection skipping headings and wrapping, tab
@@ -311,10 +322,11 @@ Everywhere.
   without endpoints.
 - **AK-17 (v17, behaviour 26)** In a window of the test harness: nothing in the popup that can be pressed or has a test id is without a
   role and a name, on the tabs All, Text and Actions, with filter, preview and command line; field, tabs, rows and
-  switches say their state before and after a press; a double click on an action is reserved.
-
-**Open (v17):** while ↑ and ↓ move the choice the focus stays in the field, and a screen reader is not told the
-new row: its place in the tree changes, nothing speaks it. That comes with the spoken line of slice 24.
+  switches say their state before and after a press; choosing an action by mouse is reserved.
+- **AK-18 (v18, behaviours 4 and 27)** In a window of the test harness: one, two and three clicks on a text hit open the file with the
+  caret on the hit and nothing selected; the next click there reaches the text; the second press on the button of an
+  empty list opens none of the results that came up below it. The line names a file, a place, a value and an action, and
+  changes with every ↓. In an untrusted project it says the refusal for Run, Debug and Rollback, and Return is refused.
 
 ## Out of scope
 Until v11 jumping to the next or previous group of results, until v14 completing a command with

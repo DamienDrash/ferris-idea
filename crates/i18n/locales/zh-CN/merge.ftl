@@ -4,9 +4,9 @@
 merge-title = 合并冲突
 merge-result = 结果
 
-merge-yours-branch = 你的（{ $branch }）
-merge-yours-rebased = 你的（变基中）
-merge-yours-head = 你的（HEAD）
+merge-yours-branch = 您的（{ $branch }）
+merge-yours-rebased = 您的（变基中）
+merge-yours-head = 您的（HEAD）
 merge-theirs = 对方的
 merge-theirs-rebase = 对方的（变基目标）
 

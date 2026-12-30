@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use ferris_idea_workbench::appearance::{CurrentIdeSettings, IdeSettingsFile, ThemeFile};
 use ferris_idea_workbench::settings_model::{self, Page};
-use ferris_idea_workbench::{KeyZone, SettingsView, WorkbenchView, semantics};
+use ferris_idea_workbench::{KeyZone, SettingsView, WorkbenchView, semantics, settings_rows};
 use gpui::{Entity, TestAppContext, VisualTestContext, px};
 
 /// The words a person might type for the fifteen tasks of the inventory of the dialog.
@@ -505,6 +505,55 @@ fn every_drawn_label_is_found(cx: &mut TestAppContext) {
     assert_eq!(d.node("settings-hit").expect("the mark").0, "Size");
 }
 
+/// Behaviour 7 (P9): the rows are what the pages draw, both ways: no setting is drawn that the rows
+/// do not know, and none stands in the rows that no page draws.
+#[gpui::test]
+fn the_rows_are_what_is_drawn(cx: &mut TestAppContext) {
+    use std::collections::BTreeSet;
+    let mut d = Dialog::new("rows", cx);
+    // Service, Endpoint and API key are drawn while the chat uses an address, Completion endpoint
+    // while inline completion has one of its own.
+    d.cx.update(|_, cx| {
+        let mut ide = ferris_idea_core::IdeSettings::default();
+        ide.ai.endpoint = "http://127.0.0.1:9/v1".into();
+        ide.ai.completion_endpoint = "http://127.0.0.1:9/v2".into();
+        cx.set_global(CurrentIdeSettings(ide));
+    });
+    let mut wrong = Vec::new();
+    for page in Page::ALL {
+        d.open(page);
+        d.cx.run_until_parked();
+        let drawn: BTreeSet<String> = d.cx.update(|window, _| {
+            let tree = semantics::tree(semantics::window_id(window)).expect("the tree");
+            tree.iter()
+                .filter(|n| {
+                    let id = n.test_id().unwrap_or_default();
+                    id.starts_with("settings-") && id.ends_with("-label")
+                })
+                .filter_map(|n| n.name().map(str::to_owned))
+                .collect()
+        });
+        let known: BTreeSet<String> = settings_rows::of(page).map(|r| r.shown()).collect();
+        // The arrows' row says its value after its label.
+        let name = |l: &String| match l.strip_prefix("Show code folding arrows: ") {
+            Some(_) => "Show code folding arrows".to_owned(),
+            None => l.clone(),
+        };
+        let drawn: BTreeSet<String> = drawn.iter().map(name).collect();
+        wrong.extend(
+            drawn
+                .difference(&known)
+                .map(|l| format!("{page:?}: no row for {l}")),
+        );
+        wrong.extend(
+            known
+                .difference(&drawn)
+                .map(|l| format!("{page:?}: not drawn: {l}")),
+        );
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// The effects of the button `id` in the semantic tree.
 fn effects(d: &mut Dialog, id: &str) -> Vec<semantics::Effect> {
     d.cx.run_until_parked();
@@ -549,11 +598,18 @@ fn the_status_line_names_a_change_and_undoes_it(cx: &mut TestAppContext) {
         (Page::Advanced, 0, "space", "Compact middle packages"),
         (Page::Terminal, 0, "enter", "Shell path"),
     ] {
-        // The field of Terminal keeps the first Tab for itself.
-        let tab = if page == Page::Terminal {
-            "tab tab"
-        } else {
-            "tab"
+        // The field of Terminal keeps the first Tab for itself. On Font Tab goes from Size over its
+        // +, the −, field and + of Line spacing, the ligatures and the preview (SPEC-0129 AK-17).
+        let tab = match page {
+            Page::Terminal => "tab tab",
+            Page::Font => "tab tab tab tab tab tab tab",
+            _ => "tab",
+        };
+        // Those Tabs went to the end of the Font page: after a reset the keys are on its last row,
+        // the ligatures, before the preview.
+        let tab_after_reset = match page {
+            Page::Font => "tab tab",
+            _ => tab,
         };
         let v = d.open(page);
         assert_eq!(d.status(), "", "{page:?}: nothing changed yet");
@@ -611,7 +667,8 @@ fn the_status_line_names_a_change_and_undoes_it(cx: &mut TestAppContext) {
         let said = d.status();
         let reset = format!("1 setting of {} reset to its default", page.title());
         assert!(said.starts_with(&reset), "{said}");
-        d.keys(tab);
+        d.keys(tab_after_reset);
+        assert_eq!(d.read(|v| v.key_zone()), KeyZone::Status(0), "{page:?}");
         d.keys("enter");
         assert!(d.read(|v| *v.ide() == changed), "{page:?}: reset undone");
         // The next page starts from the defaults.

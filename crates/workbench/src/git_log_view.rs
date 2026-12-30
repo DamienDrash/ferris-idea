@@ -10,8 +10,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
+use ferris_idea_i18n::{Protected, protected, t};
 use ferris_idea_vcs::{
-    ActionState, CommitAction, CommitDetails, CommitInfo, Repo, ResetMode, commit_actions,
+    ActionState, CommitAction, CommitDetails, CommitInfo, Repo, ResetMode, Why, commit_actions,
 };
 use gpui::{
     Context, EventEmitter, FocusHandle, KeyDownEvent, PathBuilder, Pixels, Point, Window, canvas,
@@ -104,12 +105,6 @@ pub enum NameKind {
     BranchFrom(String),
     /// The new name of this branch (a branch page's Rename…).
     Rename(String),
-}
-
-impl NameKind {
-    fn noun(&self) -> &'static str {
-        if *self == Self::Tag { "tag" } else { "branch" }
-    }
 }
 
 /// A row of the commit menu's main page: an entry, or the page of a branch at the commit (v8).
@@ -652,7 +647,7 @@ impl GitLogView {
         let at = self
             .branch_rows()
             .iter()
-            .position(|r| r.item == item && r.text != crate::git_branch_tree::CURRENT_ROW);
+            .position(|r| r.item == item && r.text != crate::git_branch_tree::current_row());
         if let Some(at) = at {
             self.tree_row = at;
             self.in_branches = true;
@@ -709,7 +704,7 @@ impl GitLogView {
         if name == "HEAD" {
             return;
         }
-        let head_row = rows[row].text == crate::git_branch_tree::CURRENT_ROW;
+        let head_row = rows[row].text == crate::git_branch_tree::current_row();
         let remote = row_is_remote(&rows, row);
         let favorite = !self.favorites.is_favorite(&name, remote);
         self.set_favorite(&name, remote, favorite, cx);
@@ -721,7 +716,7 @@ impl GitLogView {
         let item = TreeItem::Branch(name);
         if let Some(at) = (0..rows.len()).find(|&i| {
             rows[i].item == item
-                && rows[i].text != crate::git_branch_tree::CURRENT_ROW
+                && rows[i].text != crate::git_branch_tree::current_row()
                 && row_is_remote(&rows, i) == remote
         }) {
             self.tree_row = at;
@@ -901,15 +896,17 @@ impl GitLogView {
         let q = menu.query.trim().to_lowercase();
         let keep = |s: &str| q.is_empty() || s.to_lowercase().contains(&q);
         match menu.kind {
-            FilterKind::Branch => std::iter::once(("All".to_owned(), MenuItem::AllBranches))
-                .chain(
-                    self.branches
-                        .iter()
-                        .filter(|b| keep(&b.name))
-                        .map(|b| (b.name.clone(), MenuItem::Branch(b.name.clone()))),
-                )
-                .collect(),
-            FilterKind::User => std::iter::once(("All".to_owned(), MenuItem::AllUsers))
+            FilterKind::Branch => {
+                std::iter::once((t!("git-log-filter-all"), MenuItem::AllBranches))
+                    .chain(
+                        self.branches
+                            .iter()
+                            .filter(|b| keep(&b.name))
+                            .map(|b| (b.name.clone(), MenuItem::Branch(b.name.clone()))),
+                    )
+                    .collect()
+            }
+            FilterKind::User => std::iter::once((t!("git-log-filter-all"), MenuItem::AllUsers))
                 .chain(
                     self.authors
                         .iter()
@@ -919,23 +916,26 @@ impl GitLogView {
                 .collect(),
             FilterKind::Date => DateRange::ALL
                 .iter()
-                .filter(|d| keep(d.label()))
-                .map(|&d| (d.label().to_owned(), MenuItem::Date(d)))
+                .filter(|d| keep(&d.label()))
+                .map(|&d| (d.label(), MenuItem::Date(d)))
                 .collect(),
             FilterKind::Paths => {
                 let typed = menu.query.trim();
                 let mut items = Vec::new();
                 if !typed.is_empty() {
-                    items.push((format!("Add {typed}"), MenuItem::AddPath(typed.to_owned())));
+                    items.push((
+                        t!("git-log-filter-add-path", path = typed),
+                        MenuItem::AddPath(typed.to_owned()),
+                    ));
                 }
-                items.extend(
-                    self.filter
-                        .paths
-                        .iter()
-                        .map(|p| (format!("Remove {p}"), MenuItem::RemovePath(p.clone()))),
-                );
+                items.extend(self.filter.paths.iter().map(|p| {
+                    (
+                        t!("git-log-filter-remove-path", path = p),
+                        MenuItem::RemovePath(p.clone()),
+                    )
+                }));
                 if !self.filter.paths.is_empty() {
-                    items.push(("Clear".to_owned(), MenuItem::ClearPaths));
+                    items.push((t!("git-log-filter-clear"), MenuItem::ClearPaths));
                 }
                 items
             }
@@ -1251,28 +1251,16 @@ impl GitLogView {
                 return;
             }
         }
-        // ⇧F10 opens the menu of the selected commit; ⌥⇧⌘C copies its id; ⌘D shows its diff;
-        // ← and → go to the child and the parent (v7 behaviour 13).
+        // ⇧F10 opens the menu of the selected commit (v7 behaviour 13).
         if !self.in_files && !self.in_branches {
-            let m = &k.modifiers;
-            let only = |shift: bool, alt: bool, cmd: bool| {
-                m.shift == shift && m.alt == alt && m.platform == cmd && !m.control
-            };
-            let action = match k.key.as_str() {
-                "f10" if only(true, false, false) => {
-                    if let Some(row) = self.selected {
-                        self.open_commit_menu(row, None, cx);
-                    }
-                    cx.stop_propagation();
-                    return;
+            if k.key == "f10" && plain && k.modifiers.shift {
+                if let Some(row) = self.selected {
+                    self.open_commit_menu(row, None, cx);
                 }
-                "c" if only(true, true, true) => Some(CommitAction::CopyRevision),
-                "d" if only(false, false, true) => Some(CommitAction::ShowDiff),
-                "left" if only(false, false, false) => Some(CommitAction::GoToChild),
-                "right" if only(false, false, false) => Some(CommitAction::GoToParent),
-                _ => None,
-            };
-            if let Some(action) = action {
+                cx.stop_propagation();
+                return;
+            }
+            if let Some(action) = commit_key(k, cfg!(target_os = "macos")) {
                 match (action, self.selected_commit().map(|c| c.id.clone())) {
                     (CommitAction::GoToChild | CommitAction::GoToParent, Some(id)) => {
                         self.go_to_relative(&id, action == CommitAction::GoToChild, cx)
@@ -1325,7 +1313,7 @@ impl GitLogView {
             cx.stop_propagation();
             return;
         }
-        if k.modifiers.platform && k.key == "d" && self.in_files {
+        if self.in_files && shows_diff(k, cfg!(target_os = "macos")) {
             self.open_file(cx);
         } else if k.modifiers.control || k.modifiers.alt || k.modifiers.platform {
             return;
@@ -1408,18 +1396,18 @@ impl GitLogView {
             return div()
                 .p_3()
                 .text_color(c(p.ui_muted))
-                .child("Loading…")
+                .child(t!("git-log-loading"))
                 .into_any_element();
         };
         if self.shown.is_empty() {
             let text = if self.filtering_paths() {
-                "Filtering…".to_owned()
+                t!("git-log-filtering")
             } else if let Some(e) = &self.text_error {
-                format!("Invalid regular expression: {e}")
+                t!("git-log-bad-regex", error = e.to_string())
             } else if self.filter.active() || self.branch_filter.is_some() {
-                "No commits match the filters".to_owned()
+                t!("git-log-none-match")
             } else {
-                self.error.clone().unwrap_or_else(|| "No commits".into())
+                self.error.clone().unwrap_or_else(|| t!("git-log-none"))
             };
             return div()
                 .p_3()
@@ -1561,9 +1549,9 @@ impl GitLogView {
         let Some(d) = &self.details else {
             // Nothing is selected until the user chooses a commit (`SPEC-0086` v3 behaviour 2).
             let hint = if self.selected.is_none() && !self.shown.is_empty() {
-                "Select a commit to see its changes and details"
+                t!("git-log-select")
             } else {
-                ""
+                String::new()
             };
             return div()
                 .size_full()
@@ -1645,23 +1633,26 @@ impl GitLogView {
                             .whitespace_normal()
                             .child(d.message.trim_end().to_owned()),
                     )
-                    .child(div().text_color(c(p.ui_muted)).child(format!(
-                        "{} {} <{}> on {date}",
-                        d.info.short_id, d.info.author, d.info.email
+                    .child(div().text_color(c(p.ui_muted)).child(t!(
+                        "git-log-written",
+                        commit = &d.info.short_id,
+                        author = &d.info.author,
+                        email = &d.info.email,
+                        date = date
                     )))
                     // Who committed it, when not the author (`SPEC-0086` v7 behaviour 15).
                     .when_some(d.info.committer.clone(), |e, by| {
                         e.child(
                             div()
                                 .text_color(c(p.ui_muted))
-                                .child(format!("committed by {by}")),
+                                .child(t!("git-log-committed-by", name = by)),
                         )
                     })
                     .when(!parents.is_empty(), |e| {
                         e.child(
                             div()
                                 .text_color(c(p.ui_dim))
-                                .child(format!("Parents: {parents}")),
+                                .child(t!("git-log-parents", parents = parents)),
                         )
                     }),
             )
@@ -1676,14 +1667,14 @@ impl GitLogView {
         let rows = self.branch_rows();
         let field = match &self.tree_new {
             // The new-branch field of the action bar (`SPEC-0086` v7 behaviour 16).
-            Some(name) if name.is_empty() => div().text_color(c(p.ui_dim)).child(format!(
-                "New branch from {}",
-                self.highlighted_branch().unwrap_or_else(|| "HEAD".into())
+            Some(name) if name.is_empty() => div().text_color(c(p.ui_dim)).child(t!(
+                "git-log-new-branch-from",
+                start = self.highlighted_branch().unwrap_or_else(|| "HEAD".into())
             )),
             Some(name) => div().child(name.clone()),
-            None if self.tree_filter.is_empty() => {
-                div().text_color(c(p.ui_dim)).child("Filter branches")
-            }
+            None if self.tree_filter.is_empty() => div()
+                .text_color(c(p.ui_dim))
+                .child(t!("git-log-filter-branches")),
             None => div().child(self.tree_filter.clone()),
         };
         let tracking = self.tracking.clone();
@@ -1729,7 +1720,7 @@ impl GitLogView {
                         // The "HEAD (Current Branch)" row has none: its branch row shows them, and the
                         // reference leaves them out there (they cut the row's name).
                         let counts = match &row.item {
-                            TreeItem::Branch(_) if row.text == crate::git_branch_tree::CURRENT_ROW => None,
+                            TreeItem::Branch(_) if row.text == crate::git_branch_tree::current_row() => None,
                             TreeItem::Branch(b) => tracking.get(b).copied(),
                             TreeItem::Folder(_) => None,
                         }
@@ -1814,8 +1805,13 @@ impl GitLogView {
 }
 
 /// The filter's name in lower case, from its control name (`git-log-filter-user` → `user`).
-fn name_lower(name: &str) -> &str {
-    name.rsplit('-').next().unwrap_or(name)
+fn filter_by(kind: FilterKind) -> String {
+    match kind {
+        FilterKind::Branch => t!("git-log-filter-by-branch"),
+        FilterKind::User => t!("git-log-filter-by-user"),
+        FilterKind::Date => t!("git-log-filter-by-date"),
+        FilterKind::Paths => t!("git-log-filter-by-paths"),
+    }
 }
 
 impl GitLogView {
@@ -1850,25 +1846,25 @@ impl GitLogView {
     fn filter_button(&self, kind: FilterKind, cx: &mut Context<Self>) -> gpui::AnyElement {
         let p = Palette::current();
         let (name, choice) = match kind {
-            FilterKind::Branch => ("Branch", self.branch_filter.clone()),
-            FilterKind::User => ("User", self.filter.author.clone()),
+            FilterKind::Branch => (t!("git-log-filter-branch"), self.branch_filter.clone()),
+            FilterKind::User => (t!("git-log-filter-user"), self.filter.author.clone()),
             FilterKind::Date => (
-                "Date",
-                (self.filter.date != DateRange::All).then(|| self.filter.date.label().to_owned()),
+                t!("git-log-filter-date"),
+                (self.filter.date != DateRange::All).then(|| self.filter.date.label()),
             ),
             FilterKind::Paths => (
-                "Paths",
+                t!("git-log-filter-paths"),
                 match self.filter.paths.as_slice() {
                     [] => None,
                     [one] => Some(one.clone()),
-                    many => Some(format!("{} paths", many.len())),
+                    many => Some(t!("git-log-filter-many-paths", n = many.len())),
                 },
             ),
         };
         let set = choice.is_some();
         let label = match &choice {
-            Some(c) => format!("{name}: {c}"),
-            None => name.to_owned(),
+            Some(c) => t!("git-log-filter-set", filter = name, choice = c),
+            None => name,
         };
         let open = self.menu.as_ref().is_some_and(|m| m.kind == kind);
         let menu = open.then(|| self.menu_list(cx));
@@ -1881,8 +1877,8 @@ impl GitLogView {
         // The whole choice, also when the button cuts it short (`SPEC-0294` behaviour 1).
         let tip = match &choice {
             Some(_) => ferris_idea_ui::tooltip::Tip::plain(label.clone())
-                .with_detail("Click to change; × removes this filter"),
-            None => ferris_idea_ui::tooltip::Tip::plain(format!("Filter by {}", name_lower(name))),
+                .with_detail(t!("git-log-filter-change")),
+            None => ferris_idea_ui::tooltip::Tip::plain(filter_by(kind)),
         };
         div()
             .id(name)
@@ -1939,15 +1935,10 @@ impl GitLogView {
             return div().into_any_element();
         };
         let hint = match menu.kind {
-            FilterKind::Paths => "Type a path, Enter adds it",
-            _ => "Type to narrow",
+            FilterKind::Paths => t!("git-log-filter-type-path"),
+            _ => t!("git-log-filter-narrow"),
         };
-        let name = match menu.kind {
-            FilterKind::Branch => "Filter by branch",
-            FilterKind::User => "Filter by user",
-            FilterKind::Date => "Filter by date",
-            FilterKind::Paths => "Filter by paths",
-        };
+        let name = filter_by(menu.kind);
         let query = if menu.query.is_empty() {
             div().text_color(c(p.ui_dim)).child(hint)
         } else {
@@ -2120,9 +2111,9 @@ impl GitLogView {
                 .map(|r| match r {
                     MenuRow::Entry(i) => {
                         let e = &menu.entries[*i];
-                        (row_label(e, &menu.checkout), e.enabled, e.reason.clone())
+                        (row_label(e, &menu.checkout), e.enabled, e.why.map(why_text))
                     }
-                    MenuRow::Branch(name, _) => (format!("Branch '{name}'"), true, None),
+                    MenuRow::Branch(name, _) => (t!("git-log-branch", branch = name), true, None),
                 })
                 .collect(),
         )
@@ -2276,7 +2267,7 @@ impl GitLogView {
         };
         menu.cursor = menu.rows.iter().position(|r| *r == MenuRow::Entry(pos));
         if !menu.entries[pos].enabled {
-            menu.note = menu.entries[pos].reason.clone();
+            menu.note = menu.entries[pos].why.map(why_text);
             cx.notify();
             return;
         }
@@ -2366,16 +2357,24 @@ impl GitLogView {
             return;
         };
         let name = text.trim().to_owned();
-        let kind = purpose.noun();
-        let exists = if *purpose == NameKind::Tag {
+        let tag = *purpose == NameKind::Tag;
+        let exists = if tag {
             all.contains(&name) && !branches.contains(&name)
         } else {
             branches.contains(&name)
         };
         if !ferris_idea_vcs::valid_branch_name(&name) {
-            *error = Some(format!("\"{name}\" is not a valid {kind} name"));
+            *error = Some(if tag {
+                t!("git-log-bad-tag", name = name)
+            } else {
+                t!("git-log-bad-branch", name = name)
+            });
         } else if exists {
-            *error = Some(format!("the {kind} {name} already exists"));
+            *error = Some(if tag {
+                t!("git-log-tag-exists", name = name)
+            } else {
+                t!("git-log-branch-exists", name = name)
+            });
         } else {
             let commit = menu.commit.clone();
             let purpose = purpose.clone();
@@ -2539,7 +2538,7 @@ impl GitLogView {
                 .px_2()
                 .py_1()
                 .text_color(c(p.ui_muted))
-                .whitespace_nowrap()
+                .whitespace_normal()
                 .child(text)
         };
         let mut body: Vec<gpui::AnyElement> = Vec::new();
@@ -2562,7 +2561,7 @@ impl GitLogView {
                     )
                     .justify_between()
                     .gap_4()
-                    .whitespace_nowrap();
+                    .whitespace_normal();
                     let item = match row {
                         MenuRow::Entry(e) => {
                             let e = &menu.entries[*e];
@@ -2570,9 +2569,11 @@ impl GitLogView {
                             let page =
                                 action == CommitAction::Checkout && !menu.checkout.is_empty();
                             item.when(!e.enabled, |d| d.text_color(c(p.ui_dim)))
-                                .child(row_label(e, &menu.checkout))
+                                .child(div().min_w_0().child(row_label(e, &menu.checkout)))
                                 .children(
-                                    e.shortcut.map(|s| div().text_color(c(p.ui_dim)).child(s)),
+                                    e.shortcut.map(|s| {
+                                        div().flex_none().text_color(c(p.ui_dim)).child(s)
+                                    }),
                                 )
                                 .when(page, |d| d.child(div().text_color(c(p.ui_dim)).child("›")))
                                 .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
@@ -2582,7 +2583,7 @@ impl GitLogView {
                         }
                         MenuRow::Branch(name, _) => {
                             let name = name.clone();
-                            item.child(format!("Branch '{name}'"))
+                            item.child(div().min_w_0().child(t!("git-log-branch", branch = &name)))
                                 .child(div().text_color(c(p.ui_dim)).child("›"))
                                 .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
                                     cx.stop_propagation();
@@ -2595,7 +2596,7 @@ impl GitLogView {
                 // A disabled entry says why (IMP-0278): the highlighted one, or the one chosen.
                 let why = menu.note.clone().or_else(|| {
                     match menu.cursor.and_then(|i| menu.rows.get(i)) {
-                        Some(MenuRow::Entry(e)) => menu.entries[*e].reason.clone(),
+                        Some(MenuRow::Entry(e)) => menu.entries[*e].why.map(why_text),
                         _ => None,
                     }
                 });
@@ -2617,12 +2618,19 @@ impl GitLogView {
             }
             MenuPage::Reset(cursor) => {
                 let branch = self.current.clone().unwrap_or_else(|| "HEAD".into());
-                body.push(header(format!("Reset {branch} to {short}")).into_any_element());
+                body.push(
+                    header(String::from(protected!(
+                        "git-asks-log-reset-title",
+                        branch = branch,
+                        commit = short
+                    )))
+                    .into_any_element(),
+                );
                 for (i, mode) in ResetMode::ALL.into_iter().enumerate() {
                     body.push(
                         crate::metrics::menu_item(("git-log-reset-mode", i), *cursor == i)
-                            .whitespace_nowrap()
-                            .child(mode.label())
+                            .whitespace_normal()
+                            .child(div().min_w_0().child(String::from(mode_text(mode))))
                             .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
                                 cx.stop_propagation();
                                 this.choose_reset_mode(mode, cx)
@@ -2633,15 +2641,15 @@ impl GitLogView {
             }
             MenuPage::Checkout(cursor) | MenuPage::Branch { cursor, .. } => {
                 let title = match &menu.page {
-                    MenuPage::Branch { name, .. } => format!("Branch '{name}'"),
-                    _ => format!("Checkout at {short}"),
+                    MenuPage::Branch { name, .. } => t!("git-log-branch", branch = name),
+                    _ => t!("git-log-checkout-at", commit = short),
                 };
                 body.push(header(title).into_any_element());
                 for (i, label) in self.commit_menu_page_items().into_iter().enumerate() {
                     body.push(
                         crate::metrics::menu_item(("git-log-page-item", i), *cursor == i)
-                            .whitespace_nowrap()
-                            .child(label)
+                            .whitespace_normal()
+                            .child(div().min_w_0().child(label))
                             .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
                                 cx.stop_propagation();
                                 this.choose_page_item(i, cx)
@@ -2655,17 +2663,21 @@ impl GitLogView {
                 text,
                 error,
             } => {
-                let kind = purpose.noun();
                 let title = match purpose {
-                    NameKind::BranchFrom(start) => format!("New branch from {start}"),
-                    NameKind::Rename(old) => format!("Rename {old}"),
-                    _ => format!("New {kind} at {short}"),
+                    NameKind::BranchFrom(start) => t!("git-log-new-branch-from", start = start),
+                    NameKind::Rename(old) => t!("git-log-rename", branch = old),
+                    NameKind::Tag => t!("git-log-new-tag-at", commit = short),
+                    NameKind::Branch => t!("git-log-new-branch-at", commit = short),
                 };
                 body.push(header(title).into_any_element());
                 let field = if text.is_empty() {
                     div()
                         .text_color(c(p.ui_dim))
-                        .child(format!("Name of the {kind}"))
+                        .child(if *purpose == NameKind::Tag {
+                            t!("git-log-tag-name")
+                        } else {
+                            t!("git-log-branch-name")
+                        })
                 } else {
                     div().child(text.clone())
                 };
@@ -2686,11 +2698,7 @@ impl GitLogView {
                         } else {
                             p.ui_dim
                         }))
-                        .child(
-                            error
-                                .clone()
-                                .unwrap_or_else(|| "Enter creates · Escape goes back".into()),
-                        )
+                        .child(error.clone().unwrap_or_else(|| t!("git-log-name-keys")))
                         .into_any_element(),
                 );
             }
@@ -2959,7 +2967,9 @@ impl Render for GitLogView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::current();
         let filter = if self.filter.text.is_empty() {
-            div().text_color(c(p.ui_dim)).child("Text or hash")
+            div()
+                .text_color(c(p.ui_dim))
+                .child(t!("git-log-filter-text"))
         } else {
             div()
                 .when(self.text_error.is_some(), |d| d.text_color(c(p.error_text)))
@@ -3009,6 +3019,7 @@ impl Render for GitLogView {
                             ))
                             .child(self.toggle(
                                 declared!(GIT_LOG_TOOLBAR, "git-log-case"),
+                                // not-shown: a sign like the .* beside it, the same in every language
                                 "Cc",
                                 self.filter.case,
                                 |f| f.case = !f.case,
@@ -3101,12 +3112,55 @@ fn menu_rows(entries: &[ActionState], branches: &[(String, bool)]) -> Vec<MenuRo
     rows
 }
 
+/// The label of an action of the commit menu; `CommitAction::label` is the English one of the agents.
+fn action_text(action: CommitAction) -> String {
+    // i18n-id: git-log-do-copy-revision git-log-do-copy-patch git-log-do-cherry-pick git-log-do-checkout
+    // i18n-id: git-log-do-show-repository git-log-do-compare-local git-log-do-show-diff git-log-do-revert
+    // i18n-id: git-log-do-undo git-log-do-edit-message git-log-do-fixup git-log-do-squash
+    // i18n-id: git-log-do-rebase-from-here git-log-do-push-up-to git-log-do-new-branch git-log-do-new-tag
+    // i18n-id: git-log-do-go-to-child git-log-do-go-to-parent
+    match action {
+        CommitAction::Reset => protected!("git-asks-log-reset").into(),
+        CommitAction::Drop => protected!("git-asks-log-drop").into(),
+        _ => ferris_idea_i18n::message(&format!("git-log-do-{}", action.id())),
+    }
+}
+
+/// A way of Reset, with what it does.
+fn mode_text(mode: ResetMode) -> Protected {
+    match mode {
+        ResetMode::Soft => protected!("git-asks-log-soft"),
+        ResetMode::Mixed => protected!("git-asks-log-mixed"),
+        ResetMode::Hard => protected!("git-asks-log-hard"),
+        ResetMode::Keep => protected!("git-asks-log-keep"),
+    }
+}
+
+/// Why an action cannot be chosen.
+fn why_text(why: Why) -> String {
+    match why {
+        Why::NotOnBranch => t!("git-log-why-not-on-branch"),
+        Why::Pushed => t!("git-log-why-pushed"),
+        Why::MergesAfter => t!("git-log-why-merges-after"),
+        Why::Merge => t!("git-log-why-merge"),
+        Why::Root => t!("git-log-why-root"),
+        Why::AlreadyThere => t!("git-log-why-already-there"),
+        Why::NoBranchToReset => t!("git-log-why-no-branch-to-reset"),
+        Why::AlreadyHere => t!("git-log-why-already-here"),
+        Why::OnlyLatest => t!("git-log-why-only-latest"),
+        Why::PushedRevert => t!("git-log-why-pushed-revert"),
+        Why::NoBranchToPush => t!("git-log-why-no-branch-to-push"),
+        Why::PushedAlready => t!("git-log-why-pushed-already"),
+        Why::NoChild => t!("git-log-why-no-child"),
+    }
+}
+
 /// An entry's label; Checkout Revision is "Checkout" when it opens a page (v8).
 fn row_label(e: &ActionState, checkout: &[String]) -> String {
     if e.action == CommitAction::Checkout && !checkout.is_empty() {
-        "Checkout".into()
+        t!("git-log-checkout")
     } else {
-        e.label.to_owned()
+        action_text(e.action)
     }
 }
 
@@ -3115,9 +3169,9 @@ fn checkout_items(branches: &[String], commit: &str) -> Vec<String> {
     branches
         .iter()
         .cloned()
-        .chain(std::iter::once(format!(
-            "Revision '{}'",
-            &commit[..commit.len().min(7)]
+        .chain(std::iter::once(t!(
+            "git-log-revision",
+            commit = &commit[..commit.len().min(7)]
         )))
         .collect()
 }
@@ -3211,9 +3265,58 @@ fn graph_cell(row: GraphRow, width: f32, colors: std::rc::Rc<[u32]>) -> gpui::An
         .into_any_element()
 }
 
+/// What a key does to the selected commit (v7 behaviour 13): ⌥⇧⌘C copies its id, ⌘D shows its diff
+/// (Ctrl+Alt+Shift+C and Ctrl+D outside macOS), ← and → go to the child and the parent.
+fn commit_key(k: &gpui::Keystroke, macos: bool) -> Option<CommitAction> {
+    let m = &k.modifiers;
+    let primary = crate::keymaps::primary_held(m, macos);
+    let none = !(m.control || m.alt || m.shift || m.platform);
+    match k.key.as_str() {
+        "c" if primary && m.shift && m.alt => Some(CommitAction::CopyRevision),
+        "d" if shows_diff(k, macos) => Some(CommitAction::ShowDiff),
+        "left" if none => Some(CommitAction::GoToChild),
+        "right" if none => Some(CommitAction::GoToParent),
+        _ => None,
+    }
+}
+
+/// Whether these keys show the diff of the selected commit or file: ⌘D, elsewhere Ctrl+D
+/// (behaviours 5 and 13).
+fn shows_diff(k: &gpui::Keystroke, macos: bool) -> bool {
+    let m = &k.modifiers;
+    k.key == "d" && crate::keymaps::primary_held(m, macos) && !m.shift && !m.alt
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SPEC-0086 AK-36 (behaviours 5 and 13): the keys of Copy Revision Number and Show Diff on the
+    /// Mac and elsewhere; the other system's key does nothing.
+    #[test]
+    fn the_keys_of_a_commit_on_each_system() {
+        let key = |s: &'static str| gpui::Keystroke::parse(s).unwrap();
+        for (macos, copy, diff) in [
+            (true, "cmd-alt-shift-c", "cmd-d"),
+            (false, "ctrl-alt-shift-c", "ctrl-d"),
+        ] {
+            assert_eq!(
+                commit_key(&key(copy), macos),
+                Some(CommitAction::CopyRevision)
+            );
+            assert_eq!(commit_key(&key(diff), macos), Some(CommitAction::ShowDiff));
+            assert!(shows_diff(&key(diff), macos));
+            assert_eq!(commit_key(&key(copy), !macos), None, "{copy}");
+            assert_eq!(commit_key(&key(diff), !macos), None, "{diff}");
+            assert!(!shows_diff(&key(diff), !macos));
+            for other in ["d", "ctrl-cmd-d", "ctrl-shift-d", "cmd-alt-d", "ctrl-c"] {
+                assert_eq!(commit_key(&key(other), macos), None, "{other}");
+            }
+            let to = commit_key(&key("left"), macos);
+            assert_eq!(to, Some(CommitAction::GoToChild));
+            assert_eq!(commit_key(&key("ctrl-left"), macos), None);
+        }
+    }
 
     #[test]
     fn menu_rows_put_branch_pages_before_new_branch() {
@@ -3254,6 +3357,35 @@ mod tests {
                 .any(|(a, _)| *a == PopupBranchAction::CompareWith)
         );
         assert!(!page.iter().any(|(a, _)| *a == PopupBranchAction::Delete));
+    }
+
+    /// SPEC-0369 behaviours 2 and 14: the window's English for actions, ways of Reset and reasons is
+    /// what agents read of them.
+    #[test]
+    fn every_entry_and_reason_has_a_text() {
+        for action in CommitAction::ALL {
+            assert_eq!(action_text(action), action.label());
+        }
+        for mode in ResetMode::ALL {
+            assert_eq!(mode_text(mode).as_str(), mode.label());
+        }
+        for why in [
+            Why::NotOnBranch,
+            Why::Pushed,
+            Why::MergesAfter,
+            Why::Merge,
+            Why::Root,
+            Why::AlreadyThere,
+            Why::NoBranchToReset,
+            Why::AlreadyHere,
+            Why::OnlyLatest,
+            Why::PushedRevert,
+            Why::NoBranchToPush,
+            Why::PushedAlready,
+            Why::NoChild,
+        ] {
+            assert_eq!(why_text(why), why.text());
+        }
     }
 
     /// SPEC-0086 v10 AK-31: a branch page ends with Mark/Unmark as Favorite, as the popup's

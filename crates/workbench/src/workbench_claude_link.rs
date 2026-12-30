@@ -11,6 +11,7 @@ use ferris_idea_claude_link::{
     Diagnostic, DiffDecision, DiffProposal, OpenEditor, OpenRequest, Position, Selection, Severity,
 };
 use ferris_idea_editor::documents::DocumentRegistry;
+use ferris_idea_i18n::protected;
 use gpui::{App, Context, Entity, Global, WeakEntity, Window, div, prelude::*};
 
 use super::WorkbenchView;
@@ -327,10 +328,18 @@ impl WorkbenchView {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let left = if p.new_file { "New file" } else { "Current" };
+        let left = if p.new_file {
+            protected!("diff-asks-new-file")
+        } else {
+            protected!("diff-asks-current")
+        };
+        // The program's own name.
+        let program = "Claude Code";
+        let title = protected!("diff-asks-title", program = program, file = &name);
+        let right = protected!("diff-asks-proposed", program = program);
         let view = cx.new(|cx| {
-            DiffView::new(format!("Claude Code proposes a change to {name}"), rows, cx)
-                .with_sides(left, "Proposed by Claude Code")
+            DiffView::new(title.into(), rows, cx)
+                .with_sides(left.as_str(), right.as_str())
                 .with_texts(&p.path, &p.old_text, &p.new_text)
                 .with_decision()
         });

@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use ferris_idea_ui::tooltip;
 use ferris_idea_workbench::WorkbenchView;
 use ferris_idea_workbench::appearance::{CurrentIdeSettings, IdeSettingsFile, ThemeFile};
+use ferris_idea_workbench::everywhere_model::Row;
 use ferris_idea_workbench::semantics::{self, Consumer};
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, point, px, size};
 
@@ -279,5 +280,68 @@ fn the_banner_has_two_lines_at_most(cx: &mut TestAppContext) {
         let [_, _, wide, high] = place(cx, "safe-mode-banner").unwrap();
         assert!(high <= 54., "{width}: {high} high, {wide} wide");
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// SPEC-0067 v18 AK-18: Search Everywhere says beforehand that safe mode refuses an action, and it does.
+#[gpui::test]
+fn the_search_says_the_refusal_before_return(cx: &mut TestAppContext) {
+    let (dir, bench, cx) = open("search", cx);
+    bench.update(cx, |b, cx| b.select_run_configuration("hello", cx));
+    let will = |cx: &mut VisualTestContext| {
+        draw(cx);
+        cx.update(|window, _| {
+            let tree = semantics::tree(semantics::window_id(window)).unwrap();
+            let line = tree.iter().find(|n| n.test_id() == Some("ew-will"));
+            line.and_then(|n| n.raw_value())
+                .unwrap_or_default()
+                .to_owned()
+        })
+    };
+    let ask = |id: &str, cx: &mut VisualTestContext| {
+        bench.update_in(cx, |b, window, cx| b.menu_action("GotoAction", window, cx));
+        let popup = bench.read_with(cx, |b, _| b.everywhere()).unwrap();
+        popup.update(cx, |v, cx| v.set_query(id, cx));
+        for _ in 0..600 {
+            draw(cx);
+            // Down to the action itself, whatever else matches.
+            let there = |r: &Row| matches!(r, Row::Action(a) if a.id == id);
+            let (at, on) = popup.read_with(cx, |v, _| {
+                (
+                    v.results().rows.iter().position(there),
+                    v.results().selected,
+                )
+            });
+            if let (Some(at), Some(on)) = (at, on) {
+                (on..at).for_each(|_| cx.simulate_keystrokes("down"));
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        panic!("{id} is not found");
+    };
+    for (id, words) in [
+        ("Run", "Not started: this project is in safe mode"),
+        ("Debug", "Not started: this project is in safe mode"),
+        (
+            "ChangesView.Revert",
+            "Not done: this project is in safe mode",
+        ),
+    ] {
+        ask(id, cx);
+        assert!(
+            will(cx).ends_with("will be refused: safe mode"),
+            "{id}: {}",
+            will(cx)
+        );
+        cx.simulate_keystrokes("enter");
+        refused(&bench, cx, words);
+    }
+    ask("SaveAll", cx);
+    assert_eq!(will(cx), "Return will: run “Save All”");
+    cx.simulate_keystrokes("escape");
+    trust(&dir.join("project"), &bench, cx);
+    ask("Run", cx);
+    assert!(!will(cx).contains("refused"), "{}", will(cx));
     let _ = std::fs::remove_dir_all(&dir);
 }

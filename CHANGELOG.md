@@ -11,6 +11,125 @@ are pull requests; a short hash marks a commit made without one.
 
 ## Unreleased
 
+## Ferris IDEA v1.20.0 — 2026-12-30
+
+Stage: stable
+
+**All your projects and their agents in one place**, a rollback that keeps a copy first, and more of the window in your
+language.
+
+- **Overview:** a new tab lists your projects with their agent tasks: state, last message, changes, recorded checks and cost.
+  Open it with the button left of the project's name or with Ctrl+Shift+Y (macOS: ⌥⌘9). A click takes you to a task or a
+  project, and no other agent stops.
+- **Waiting for you:** the overview starts with every request, question, sign-in and error that waits for you, the longest
+  wait first. A command can be allowed once right there, when all of it is in view, and only by your own click or key.
+- **Group and filter** the overview by project, state, computer or agent. The Welcome window has it too.
+- **Rollback** in the Commit window names the files it takes back and first keeps their text in the Local History. If it
+  cannot keep one, for example a file over 2 MB, it says which before anything changes.
+- **Commit window:** one click on a file shows its difference, and the question of Rollback can be answered with the
+  keyboard.
+- **Deleted files** keep their row in the Project tree, struck through, with a button that brings them back.
+- **Search Everywhere** opens a result with one click and says under the list what Return will do.
+
+**What changes for you**
+
+- **The Commit window, the Git log, branches, push and update, and the Containers window** speak German, Simplified Chinese
+  and Bulgarian. Parts of the window are still English, and native speakers have not proofread these texts yet.
+- **The empty editor, the diff viewer and the list of run configurations** speak these languages too.
+- **The Services window** with results, data editor and export speaks these languages too.
+- **Settings by mouse and by keyboard:** shortcuts, plugins, trusted locations and dictionaries have buttons on their rows,
+  and margins and indentation have − and +. "Sessions and agents" applies at once.
+- **AI Assistant settings:** Enter saves only the field you are in, and closing asks while a field is not applied.
+- **Dialogs:** more of them have buttons, a click beside a dialog no longer reaches the window below, and Escape closes it.
+- **Screen readers** get each answer of the status bar once and in full. This was tested by program, not yet heard with VoiceOver.
+- **Agents of a server:** `ferris-idea serve` and `ferris-idea mcp` end the agents they host when they end.
+- **Commit window:** the toolbar and its menus now work by keyboard alone, and screen readers get names for files, tick boxes and buttons.
+- **Debugging Python** takes debugpy from your project's environment, such as `.venv`. If it is missing, the message names the command that installs it.
+- **On Linux and Windows** Ctrl+D shows the diff in the Git log, Ctrl+Alt+Shift+C copies the revision number, and Ctrl+Enter in Find in Files opens the match and keeps the results.
+- **Debugger:** the line where the program paused can be read well in Ferris IDEA's own light and dark themes.
+- **Breakpoints and author records** no longer show up as files to commit. To share breakpoints, write `!breakpoints.toml` into `.ferris-idea/.gitignore`.
+- **Security:** looking for debuggers no longer runs anything from the project's folder.
+- **Limits and permissions** of agents and plugins are applied more reliably. Updating is recommended if you use them.
+- **Linux:** the library zbus, used for the desktop's message bus, was updated because of the advisories
+  RUSTSEC-2026-0740 and RUSTSEC-2026-0741.
+
+**Still limited**
+
+- **Agents end with their project window.** Closing the window or quitting Ferris IDEA stops them. You are asked first while one is
+  still working.
+- **The overview** does not show the agents of paired computers yet.
+- **A deleted file's row** stays until the file is back or the window closes; many rows cannot be cleared at once yet.
+- **Windows** stays an unsigned preview without an installer, tried only in virtual machines, not on a
+  Windows 11 PC. Agents that Ferris IDEA hosts, the link to Claude Code, most debuggers and a local Docker
+  engine do not work there yet.
+  [The full list](https://github.com/DamienDrash/ferris-idea/blob/v1.20.0/docs/PACKAGING.md#windows-preview).
+- **Intel Macs:** the download is Experimental. A contributor tested a test build of 1.19.0; it is not tested on our own hardware.
+- **Linux:** the packages are unsigned, and the window was not checked on a real desktop, only on virtual ones.
+- **Agents on Linux** need user namespaces. Ubuntu needs a restart or one command after the Debian
+  package is installed; with the AppImage it is not possible there.
+  [How](https://github.com/DamienDrash/ferris-idea/blob/v1.20.0/packaging/linux/README.md#ai-agents-and-apparmor).
+- The sandbox for agents that need the network was tested on Linux with a made-up agent, not with a real
+  one from an installed package.
+- **Phones:** the apps were tested on a simulator, an emulator and, as development builds, on one iPhone.
+  The iPhone app is not offered in France.
+- **Screen readers** get only parts of the window; the editor's text is not among them.
+
+Thank you to the project's very first sponsor.
+
+### Added
+- **Group and filter the overview, also in the Welcome window** — tasks stand by project, state, computer or agent, and a filter leaves those with your words; the grouping and what you folded are kept. *Waiting for you* is never shortened by it. The Welcome window has the overview as its last section, with the number of tasks that wait (SPEC-0392, SPEC-0355) (#2471)
+- **Waiting for you, across all projects** — the overview starts with every request, question, sign-in and error that waits for you, the longest wait first. A command can be allowed once right there, when all of it is in view; only your own click or key allows it, never a message, a tool or a second click on a list that just moved (SPEC-0392) (#2469)
+- Settings: plugins, trusted locations, feature registries and dictionaries have buttons on their rows to switch, remove and take back permissions, by mouse or with the arrow keys (#2457)
+- **Overview of all projects and tasks** — a button left of the project's name, or Ctrl+Shift+Y (macOS: ⌥⌘9), opens a tab that lists every project with its agent tasks: state, last message, changes, recorded checks and cost. A click or Return brings a task or a project to the front, and no other agent stops (SPEC-0392) (#2454)
+- **Commit window**: Rollback names the files it takes back and first keeps their text in the Local History, also for a project on another computer; if it cannot keep one, it says which before anything changes (SPEC-0063, SPEC-0318) (#2453)
+- MCP: `git_rollback` keeps the text of files that are not open in the local history; `without_history` goes on when it cannot (SPEC-0063) (#2453)
+- Screen readers speak each answer of the status bar once, as soon as it comes and in full (SPEC-0319) (#2450)
+- A deleted file keeps its row in the Project tree, struck through, with a button that brings it back (SPEC-0275) (#2446)
+- Settings, Keymap: a shortcut is added, removed and restored with buttons on its row, by mouse or with the arrow keys (#2441)
+- Settings, Code Style and AI Assistant: the right margin, the indentation of each language and the terminal lines to attach have − and +, tabs and spaces two buttons; until now they changed by keyboard only (#2441)
+
+### Changed
+- **Commit window**: the toolbar works without a mouse: Tab reaches it, Left and Right go through its buttons, Space or Enter presses. Its menus open with the keyboard in them, and Escape leads back to the button (SPEC-0063) (#2473)
+- **Commit window**: files, folders, tick boxes, buttons and fields have names for screen readers, and a tick box above several files tells them how many are ticked (SPEC-0063) (#2473)
+- The Services tool window (results, data editor, export, plan, schema diff, ports), the values of the settings page Editor Tabs and a settings search without a result speak the language of the window (SPEC-0369) (#2472)
+- The empty editor, the project tree's own entries, the list of run configurations, the status bar's indentation and the diff viewer speak the language of the window (SPEC-0369) (#2470)
+- **Commit window**: one click on a file shows its difference while the keyboard stays in the list, and the folder stands below the name (SPEC-0063, SPEC-0084) (#2465)
+- **Commit window**: the question of Rollback can be answered with the keyboard; Cancel is selected first (SPEC-0063) (#2465)
+- Settings, AI Assistant: "Sessions and agents" applies at once and is reached with the arrow keys; approving with the keyboard is switched on only after a question that names the risk (#2457)
+- Logs, details and files beside the list of the Containers tool window speak the language of the window (SPEC-0369) (#2445)
+- The Containers tool window speaks the language of the window: list, menu, fields and what asks before it removes something; that question stands whole under the header now (SPEC-0369) (#2445)
+- The window title of a project on this computer, the line that says where the keyboard is, the Share button and Services in the macOS menu speak the language of the window (SPEC-0369) (#2444)
+- The Git log speaks the language of the window: filters, list, details, the branches pane and the menu of a commit with the ways of Reset (SPEC-0369) (#2444)
+- **Search Everywhere**: one click opens a result, and the second click of a double click no longer moves the caret (SPEC-0067) (#2439)
+- **Search Everywhere** says under the list what Return will do, and that safe mode will refuse it (SPEC-0067) (#2439)
+- The branch popup and what can be done with a branch speak the language of the window: German, Simplified Chinese and Bulgarian (SPEC-0369) (#2437)
+- The Commit tool window speaks the language of the window: German, Simplified Chinese and Bulgarian (SPEC-0369) (#2437)
+- The Push and Update Project dialogs, the questions of a rollback and of deleting a merged branch, and the stash popup speak the language of the window: German, Simplified Chinese and Bulgarian (SPEC-0369) (#2437)
+- The VCS Operations popup, the list of what an update brought, the stash dialog and the interactive rebase speak the language of the window: German, Simplified Chinese and Bulgarian (SPEC-0369) (#2437)
+- The German, Simplified Chinese and Bulgarian texts use one word for one thing and one form of address (SPEC-0369) (#2437)
+- The changelists of the Commit tool window speak the language of the window: German, Simplified Chinese and Bulgarian (SPEC-0369) (#2435)
+
+### Fixed
+- Debugging Python uses the debugpy of your project's environment, such as `.venv`, and no longer only the one of the `python3` on your `PATH`. If debugpy is missing, the message names the Python and the command that installs it (#2474)
+- Git log on Linux and Windows: Ctrl+D shows the diff and Ctrl+Alt+Shift+C copies the revision number; until now only the Mac keys worked (#2474)
+- Find in Files on Linux and Windows: Ctrl+Enter pins the results and opens the match (#2474)
+- Debugger: the code on the line where the program paused, and the values beside it, can be read in Ferris IDEA's own light and dark themes (#2474)
+- Breakpoints and the record of who changed which line (`breakpoints.toml`, `attribution.json`) no longer show up as files to commit; lines you added to `.ferris-idea/.gitignore` stay, and `!breakpoints.toml` there keeps sharing the breakpoints (#2474)
+- Resource bundle editor, rename preview, interactive rebase, Stash Changes, Attach to Process and the field for a new name have buttons: until now they could only be left, and most only be confirmed, by keyboard (SPEC-0275) (#2464)
+- A click beside any dialog no longer reaches the window below, and Escape closes the dialog whatever was clicked last (SPEC-0275) (#2464)
+- Settings, AI Assistant: Enter in a field no longer saves what is half typed in another one, and closing asks while a field is not applied (#2457)
+- Settings, Plugins: a plugin with only some of its permissions can lose them without getting the others first (#2457)
+- Settings: the page header, the help texts of System Settings and the search field are no longer cut off at a larger zoom or in German and Bulgarian (#2457)
+- `ferris-idea serve` and `ferris-idea mcp` end the agents they host, with the programs those started, when they end themselves (SPEC-0393) (#2452)
+- Settings, Font: Tab reaches the size, the line spacing, their − and +, the ligatures and the preview, and the one with the focus is outlined; a number typed is applied when its field is left, by Tab or by a click, and marked "not applied" until then; the list of fonts and the preview have a border that can be seen (#2441)
+- Settings, Keymap: a click on another row while a shortcut is recorded ends the recording; until now the other action got the key (#2441)
+- macOS shows its own entries of the Window menu and its file dialogs in the system's language when Ferris IDEA has it, instead of always in English (SPEC-0282) (#2436)
+- The cap on the running time of an agent session (`session_seconds`) also ends a turn in which the agent reports nothing (SPEC-0393) (#2434)
+
+### Security
+- Looking for debuggers no longer runs anything from the project's folder (#2474)
+- Linux: a faulty message on the desktop's message bus can no longer use up the memory of Ferris IDEA or cut it off from the keyring, file dialogs and the screen reader (RUSTSEC-2026-0740, RUSTSEC-2026-0741) (#2456)
+
 ## Ferris IDEA v1.19.1 — 2026-12-29
 
 Stage: stable

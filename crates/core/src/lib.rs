@@ -8,6 +8,7 @@ pub mod advanced_settings;
 pub mod agent_control;
 pub mod agent_detect;
 pub mod agent_host;
+pub mod agent_keeper;
 pub mod agent_limits;
 pub mod agent_open_url;
 pub mod agent_stop;

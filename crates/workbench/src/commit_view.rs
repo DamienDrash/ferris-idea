@@ -6,6 +6,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
+use ferris_idea_i18n::{protected, t};
 use ferris_idea_ui::theme::Rgba;
 use ferris_idea_ui::tooltip::Tip;
 use ferris_idea_vcs::{CommitOptions, Repo};
@@ -30,9 +31,6 @@ use crate::tips::{Tipped, declared};
 fn c(color: Rgba) -> gpui::Hsla {
     rgba((color.rgb << 8) | u32::from(color.alpha)).into()
 }
-
-/// The placeholder of the empty message field (v5 behaviour 14).
-pub const MESSAGE_PLACEHOLDER: &str = "Commit message";
 
 /// The toolbar's buttons with their icons, in order (`SPEC-0063` v7 behaviour 25: icons, no text
 /// glyphs; OBS-0022 L15).
@@ -68,6 +66,8 @@ pub enum CommitEvent {
     /// Show the changes of a file (path relative to the repository root) in the diff viewer
     /// (SPEC-0084).
     ShowDiff(String),
+    /// Show the diff of the file; the keyboard stays in the list (`SPEC-0084` v7 behaviour 1).
+    PreviewDiff(String),
     /// Open the file (path relative to the repository root) in the editor: F4 or ⌘↓ on a row
     /// (`EditSource`, SPEC-0063 v8).
     OpenFile(String),
@@ -141,8 +141,13 @@ pub struct CommitView {
     folded: BTreeSet<String>,
     /// Module folder of each listed file, when grouping by module.
     modules: HashMap<String, String>,
+    /// Takes the keyboard at the next frame.
+    focus_next: Option<FocusHandle>,
     /// Files waiting for the rollback confirmation (v5 behaviour 10).
     rollback: Option<Vec<String>>,
+    /// Files whose text the Local History could not keep: the strip says so, and only "Roll Back
+    /// Anyway" goes on (v16 behaviour 27).
+    unkept: Vec<String>,
     /// "Delete local copies of added files" in the confirmation.
     delete_added: bool,
     /// The amend switch (v5 behaviour 13).
@@ -240,7 +245,9 @@ impl CommitView {
             group_menu: false,
             folded: BTreeSet::new(),
             modules: HashMap::new(),
+            focus_next: None,
             rollback: None,
+            unkept: Vec::new(),
             delete_added: false,
             amend: false,
             amend_message: AmendMessage::default(),
@@ -363,7 +370,7 @@ impl CommitView {
         }
         let ready = self.amend || !self.list.selected().is_empty();
         if !ready {
-            self.note = Some(("Check at least one file to commit it".into(), false));
+            self.note = Some((t!("commit-check-one"), false));
             cx.notify();
         }
         ready && !self.committing
@@ -400,6 +407,11 @@ impl CommitView {
     /// Focus handle of the message field.
     pub fn focus(&self, cx: &gpui::App) -> FocusHandle {
         self.message.read(cx).focus()
+    }
+
+    /// Focus of the file list.
+    pub fn list_focus(&self) -> FocusHandle {
+        self.focus.clone()
     }
 
     /// The message field (for the input method and for tests).
@@ -820,9 +832,12 @@ impl CommitView {
         }
         let targets = self.list.rollback_targets(self.current.as_deref());
         if targets.is_empty() {
-            self.note = Some(("No changes to roll back".into(), false));
+            self.note = Some((t!("commit-nothing-to-roll-back"), false));
         } else {
             self.rollback = Some(targets);
+            self.unkept.clear();
+            // The answer that changes nothing has the keyboard (v17 behaviour 24).
+            self.focus_later(self.stops.rollback_cancel.clone());
             self.delete_added = false;
             // One strip at a time (`SPEC-0335`).
             self.list_strip = None;
@@ -833,24 +848,49 @@ impl CommitView {
     /// Ticks or unticks "Delete local copies of added files" in the confirmation.
     pub fn set_delete_added(&mut self, on: bool, cx: &mut Context<Self>) {
         self.delete_added = on;
+        self.unkept.clear();
         cx.notify();
+    }
+
+    /// The files the Local History could not keep, once the confirmation says so.
+    pub fn rollback_unkept(&self) -> &[String] {
+        &self.unkept
+    }
+
+    /// The Local History could not keep `unkept`: nothing was rolled back, the strip asks again.
+    fn ask_unkept(&mut self, paths: Vec<String>, unkept: Vec<String>) {
+        self.rollback = Some(paths);
+        self.unkept = unkept;
+        self.focus_later(self.stops.rollback_cancel.clone());
+    }
+
+    /// Gives the keyboard to `to` at the next frame. The Git workspace keeps its focus itself.
+    fn focus_later(&mut self, to: FocusHandle) {
+        if self.live == CommitPlace::ToolWindow {
+            self.focus_next = Some(to);
+        }
     }
 
     /// Closes the confirmation without rolling back.
     pub fn cancel_rollback(&mut self, cx: &mut Context<Self>) {
         self.rollback = None;
+        self.unkept.clear();
+        self.focus_later(self.focus.clone());
         cx.notify();
     }
 
-    /// Rolls back the confirmed files (v5 behaviour 10).
+    /// Rolls back the confirmed files (v5 behaviour 10), once the Local History keeps their text or
+    /// the strip has said whose text it cannot keep (v16 behaviour 27).
     pub fn confirm_rollback(&mut self, cx: &mut Context<Self>) {
         let Some(paths) = self.rollback.take() else {
             return;
         };
+        let accepted = std::mem::take(&mut self.unkept);
+        self.focus_later(self.focus.clone());
         if let Some(host) = self.remote.clone() {
             // On the host; open documents follow through the session (`SPEC-0318` v5 behaviour 35).
             let params = serde_json::json!({
-                "paths": paths, "delete_added": self.delete_added,
+                "paths": paths, "delete_added": self.delete_added, "unkept": accepted,
             });
             let task = cx
                 .background_executor()
@@ -858,13 +898,27 @@ impl CommitView {
             cx.spawn(async move |this, cx| {
                 let done = task.await;
                 let _ = this.update(cx, |this, cx| {
+                    let unkept: Vec<String> = done
+                        .as_ref()
+                        .ok()
+                        .filter(|v| v["done"] == false)
+                        .and_then(|v| serde_json::from_value(v["unkept"].clone()).ok())
+                        .unwrap_or_default();
                     match done {
+                        Ok(_) if !unkept.is_empty() => {
+                            // Whoever works elsewhere by now keeps the keyboard there.
+                            let here = this.list_focused || this.focus_next.is_some();
+                            this.ask_unkept(paths, unkept);
+                            if !here {
+                                this.focus_next = None;
+                            }
+                        }
                         Ok(v) => {
                             let count: usize = ["restored", "unstaged", "deleted"]
                                 .iter()
                                 .map(|k| v[*k].as_array().map_or(0, Vec::len))
                                 .sum();
-                            this.note = Some((format!("Rolled back {count} file(s)"), true));
+                            this.note = Some((t!("commit-rolled-back", n = count), true));
                             this.unsaved.retain(|u| !paths.contains(u));
                             this.refresh();
                         }
@@ -878,13 +932,28 @@ impl CommitView {
         }
         let result = Repo::discover(&self.root).and_then(|r| {
             let workdir = r.workdir().map(Path::to_path_buf);
+            let plan = r.rollback(&paths, self.delete_added, true)?;
+            let unkept = keep_before_rollback(&self.root, &r, &plan);
+            if unkept.iter().any(|f| !accepted.contains(f)) {
+                return Ok(Err(unkept));
+            }
             r.rollback(&paths, self.delete_added, false)
-                .map(|o| (o, workdir))
+                .map(|o| Ok((o, workdir)))
         });
         match result {
-            Ok((outcome, workdir)) => {
+            Ok(Err(unkept)) => self.ask_unkept(paths, unkept),
+            Ok(Ok((outcome, workdir))) => {
+                let there: Vec<PathBuf> = outcome
+                    .restored
+                    .iter()
+                    .filter_map(|p| Some(workdir.as_ref()?.join(p)))
+                    .filter(|p| p.exists())
+                    .collect();
+                let there: Vec<&Path> = there.iter().map(PathBuf::as_path).collect();
+                let label = Some(ferris_idea_languages::undo_group::ROLLBACK);
+                ferris_idea_languages::undo_group::record_history(&self.root, &there, label);
                 let count = outcome.restored.len() + outcome.unstaged.len() + outcome.deleted.len();
-                self.note = Some((format!("Rolled back {count} file(s)"), true));
+                self.note = Some((t!("commit-rolled-back", n = count), true));
                 self.unsaved.retain(|u| !paths.contains(u));
                 if let Some(workdir) = workdir {
                     cx.emit(CommitEvent::RolledBack(
@@ -909,8 +978,18 @@ impl CommitView {
                     cx.emit(CommitEvent::ShowDiff(path));
                 }
             }
-            "group" => self.group_menu = !self.group_menu,
-            "changelists" => self.lists_menu = !self.lists_menu,
+            "group" => {
+                self.group_menu = !self.group_menu;
+                if self.group_menu {
+                    self.focus_later(self.stops.menu[0].clone());
+                }
+            }
+            "changelists" => {
+                self.lists_menu = !self.lists_menu;
+                if self.lists_menu {
+                    self.focus_later(self.stops.menu[0].clone());
+                }
+            }
             "expand" => self.expand_all(cx),
             "collapse" => self.collapse_all(cx),
             "options" => self.options_open = !self.options_open,
@@ -1022,7 +1101,7 @@ impl CommitView {
                 status,
                 output,
             }) => {
-                self.note = Some((format!("Commit blocked by {hook} hook ({status})"), false));
+                self.note = Some((t!("commit-blocked", hook = hook, status = status), false));
                 self.hook_output = Some(output).filter(|o| !o.is_empty());
             }
             Ok(outcome) => {
@@ -1030,11 +1109,13 @@ impl CommitView {
                     .commit
                     .map(|c| format!("{} — {}", &c.id[..7.min(c.id.len())], c.summary))
                     .unwrap_or_default();
-                let what = if self.amend { "Amended" } else { "Committed" };
-                self.note = Some((
-                    format!("{what} {} file(s): {summary}", outcome.changes.len()),
-                    true,
-                ));
+                let n = outcome.changes.len();
+                let said = if self.amend {
+                    t!("commit-done-amended", n = n, summary = summary)
+                } else {
+                    t!("commit-done", n = n, summary = summary)
+                };
+                self.note = Some((said, true));
                 let shown: Vec<String> = outcome
                     .hooks
                     .iter()
@@ -1069,6 +1150,22 @@ impl CommitView {
             .strip_prefix("commit-tool-")
             .unwrap_or(control.name);
         let held = (self.held && id == "rollback").then_some(Held::Git);
+        let open = match id {
+            "group" => self.group_menu,
+            _ => on,
+        };
+        let effects: &[Effect] = match id {
+            "rollback" => &[Effect::VcsWrite],
+            _ => &[Effect::None],
+        };
+        let mut said = Semantics::new(Role::Button)
+            .name(crate::tips::title(control))
+            .test_id(control.name)
+            .action(AxAction::Click)
+            .effects(effects);
+        if matches!(id, "group" | "changelists" | "options") {
+            said = said.expanded(open);
+        }
         div()
             .id(control.name)
             .size(px(24.))
@@ -1082,21 +1179,17 @@ impl CommitView {
             .child(held_back::marked(icon(icon_key), held))
             .map(|d| match held {
                 None => d.tip(control),
-                Some(_) => d
-                    .tip_with(control.name, move || {
-                        let keys = crate::keymaps::current();
-                        held_back::tip(Tip::of(control, &keys, crate::tips::macos()), held)
-                    })
-                    .relative()
-                    .semantics(held_back::described(
-                        Semantics::new(Role::Button)
-                            .name(control.title)
-                            .test_id(control.name)
-                            .action(AxAction::Click)
-                            .effects(&[Effect::VcsWrite]),
-                        held,
-                    )),
+                Some(_) => d.tip_with(control.name, move || {
+                    let keys = crate::keymaps::current();
+                    held_back::tip(Tip::of(control, &keys, crate::tips::macos()), held)
+                }),
             })
+            .relative()
+            .semantics(held_back::described(said, held))
+            .track_focus(self.stops.tool(id))
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .focus(ring)
             .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
                 this.press(id, cx);
             }))
@@ -1126,14 +1219,22 @@ impl CommitView {
 
     fn group_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::current();
-        let item = |id: &'static str, label: &'static str, on: bool, cx: &mut Context<Self>| {
+        let item = |at: usize, id: &'static str, label: String, on, cx: &mut Context<Self>| {
             div()
                 .id(id)
+                .relative()
+                .semantics(
+                    pressed(Role::CheckBox, label.clone())
+                        .test_id(id)
+                        .checked(on),
+                )
+                .track_focus(&self.stops.menu[at])
+                .focus(|s| s.bg(c(p.tree_selection)))
                 .flex()
                 .items_center()
                 .gap_2()
                 .px_2()
-                .h(px(24.))
+                .min_h(px(24.))
                 .rounded(px(4.))
                 .hover(|s| s.bg(c(p.tree_hover)))
                 .child(checkbox(Some(on)))
@@ -1158,14 +1259,16 @@ impl CommitView {
             .border_color(c(p.popup_border))
             .bg(c(p.popup))
             .child(item(
+                0,
                 "commit-group-directory",
-                "Directory",
+                t!("commit-group-directory"),
                 self.group_by.directory,
                 cx,
             ))
             .child(item(
+                1,
                 "commit-group-module",
-                "Module",
+                t!("commit-group-module"),
                 self.group_by.module,
                 cx,
             ))
@@ -1194,6 +1297,12 @@ impl CommitView {
                 .children(rows.into_iter().enumerate().map(|(i, row)| {
                     div()
                         .id(("commit-message-history-row", i))
+                        .relative()
+                        .semantics(
+                            pressed(Role::ListItem, row.clone())
+                                .test_id(format!("commit-message-history-row-{i}"))
+                                .selected(i == selected),
+                        )
                         .flex_none()
                         .px_2()
                         .h(px(24.))
@@ -1212,11 +1321,17 @@ impl CommitView {
         )
     }
 
-    fn chevron(&self, key: &str, cx: &mut Context<Self>) -> impl IntoElement {
+    fn chevron(&self, key: &str, label: &str, cx: &mut Context<Self>) -> impl IntoElement {
         let open = !self.folded.contains(key);
         let fold = key.to_owned();
         div()
             .id(gpui::SharedString::from(format!("fold-{key}")))
+            .relative()
+            .semantics(
+                pressed(Role::Button, label.to_owned())
+                    .test_id(format!("fold-{key}"))
+                    .expanded(open),
+            )
             .child(icon(if open {
                 "general/chevronDown"
             } else {
@@ -1228,16 +1343,36 @@ impl CommitView {
             }))
     }
 
+    /// The words of a row above files: its name and how many files are below it.
+    fn node(&self, row: &Row) -> Semantics {
+        pressed(Role::ListItem, row.label.clone())
+            .description(t!("commit-files", n = row.paths.len()))
+    }
+
+    /// The words of the tick box of `row`: ticked when every file below it is; with some of them,
+    /// how many.
+    fn ticked(&self, row: &Row) -> Semantics {
+        let all = row.paths.len();
+        let some = row.paths.iter().filter(|p| self.list.is_checked(p)).count();
+        let said = pressed(Role::CheckBox, row.label.clone()).checked(all > 0 && some == all);
+        if all < 2 {
+            return said;
+        }
+        said.description(t!("commit-files-ticked", ticked = some, n = all))
+    }
+
     fn row(&self, row: &Row, cx: &mut Context<Self>) -> gpui::AnyElement {
         let p = Palette::current();
         let indent = px(4. + 16. * row.depth as f32);
         let count = row.paths.len();
-        let count_text = format!("{count} file{}", if count == 1 { "" } else { "s" });
+        let count_text = t!("commit-files", n = count);
         match &row.kind {
             RowKind::Group { unversioned } => {
                 let unversioned = *unversioned;
                 div()
                     .id(gpui::SharedString::from(group_id(unversioned)))
+                    .relative()
+                    .semantics(self.ticked(row).test_id(group_id(unversioned)))
                     .flex()
                     .items_center()
                     .gap_1()
@@ -1246,7 +1381,7 @@ impl CommitView {
                     .pl(indent)
                     .rounded(px(4.))
                     .hover(|s| s.bg(c(p.tree_hover)))
-                    .child(self.chevron(&row.key, cx))
+                    .child(self.chevron(&row.key, &row.label, cx))
                     .child(checkbox(self.list.group_checked(unversioned)))
                     .child(row.label.clone())
                     .child(div().text_color(c(p.ui_dim)).child(count_text))
@@ -1262,6 +1397,12 @@ impl CommitView {
                 let key = row.key.clone();
                 div()
                     .id(gpui::SharedString::from(format!("node-{}", row.key)))
+                    .relative()
+                    .semantics(
+                        self.node(row)
+                            .test_id(format!("node-{}", row.key))
+                            .expanded(!self.folded.contains(&row.key)),
+                    )
                     .flex()
                     .items_center()
                     .gap_1()
@@ -1270,10 +1411,12 @@ impl CommitView {
                     .pl(indent)
                     .rounded(px(4.))
                     .hover(|s| s.bg(c(p.tree_hover)))
-                    .child(self.chevron(&row.key, cx))
+                    .child(self.chevron(&row.key, &row.label, cx))
                     .child(
                         div()
                             .id(gpui::SharedString::from(format!("node-check-{}", row.key)))
+                            .relative()
+                            .semantics(self.ticked(row).test_id(format!("node-check-{}", row.key)))
                             .child(checkbox(self.list.paths_checked(&row.paths)))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
@@ -1306,7 +1449,24 @@ impl CommitView {
                     .flex()
                     .items_center()
                     .gap_1()
-                    .h(px(p.tree_row_height))
+                    // The folder stands below the name, so neither cuts the other (v17
+                    // behaviour 1).
+                    .h(px(if dir.is_some() {
+                        p.tree_row_height + FOLDER_LINE
+                    } else {
+                        p.tree_row_height
+                    }))
+                    .relative()
+                    .semantics(
+                        Semantics::new(Role::ListItem)
+                            .name(row.label.clone())
+                            .description(dir.clone().unwrap_or_default())
+                            .test_id(format!("commit-row-{path}"))
+                            .selected(current)
+                            .checked(checked)
+                            .action(AxAction::Click)
+                            .effects(&[Effect::None]),
+                    )
                     .mx_2()
                     .pl(indent + px(20.))
                     .rounded(px(4.))
@@ -1316,6 +1476,8 @@ impl CommitView {
                     .child(
                         div()
                             .id(gpui::SharedString::from(format!("check-{path}")))
+                            .relative()
+                            .semantics(self.ticked(row).test_id(format!("check-{path}")))
                             .child(checkbox(Some(checked)))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
@@ -1324,18 +1486,38 @@ impl CommitView {
                             })),
                     )
                     .child(icon(ferris_idea_ui::icons::file_icon(&row.label)))
-                    .child(div().text_color(rgb(color)).child(row.label.clone()))
-                    .when_some(dir.clone(), |d, dir| {
-                        d.child(div().text_color(c(p.ui_dim)).child(dir))
-                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_color(rgb(color))
+                                    .child(row.label.clone()),
+                            )
+                            .when_some(dir.clone(), |d, dir| {
+                                d.child(
+                                    div()
+                                        .truncate()
+                                        .text_size(px(11.))
+                                        .line_height(px(FOLDER_LINE))
+                                        .text_color(c(p.ui_dim))
+                                        .child(dir),
+                                )
+                            }),
+                    )
                     .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
-                        // A click selects the row, a double-click shows its diff (SPEC-0084
-                        // behaviour 1). A single click takes the focus into the list, so its keys
-                        // (⌘D, F4, ⌘↓) reach it instead of the field or editor that had it.
-                        if e.click_count() == 1 {
+                        // A click selects the row and shows its diff; a double-click goes into the
+                        // diff (SPEC-0084 v7 behaviour 1). The single click leaves the keyboard in
+                        // the list, so its keys (⌘D, F4, ⌘↓) reach it instead of the field or
+                        // editor that had it.
+                        let once = e.click_count() == 1;
+                        if once {
                             window.focus(&this.focus, cx);
+                            cx.emit(CommitEvent::PreviewDiff(chosen.clone()));
                         }
-                        this.click(&chosen, e.click_count() > 1, cx);
+                        this.click(&chosen, !once, cx);
                     }))
                     .into_any_element()
             }
@@ -1344,11 +1526,39 @@ impl CommitView {
 
     fn rollback_strip(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let p = Palette::current();
-        let count = self.rollback.as_ref()?.len();
+        let files = self.rollback.as_ref()?;
         let delete_added = self.delete_added;
+        let again = !self.unkept.is_empty();
+        let lines = if again {
+            vec![crate::vcs_ops_model::rollback_unkept(&self.unkept)]
+        } else {
+            vec![
+                protected!("git-asks-rollback-lost", n = files.len()),
+                crate::vcs_ops_model::rollback_names(files),
+            ]
+        };
+        let lines: Vec<String> = lines.into_iter().map(String::from).collect();
+        let go = String::from(if again {
+            protected!("git-asks-rollback-anyway")
+        } else {
+            protected!("git-asks-rollback")
+        });
+        let stay = String::from(protected!("git-asks-cancel"));
+        let press = |id: &'static str, name: &str| {
+            Semantics::new(Role::Button)
+                .name(name.to_owned())
+                .test_id(id)
+                .action(AxAction::Click)
+        };
         Some(
             div()
                 .id("commit-rollback-confirm")
+                .relative()
+                .semantics(
+                    Semantics::new(Role::Group)
+                        .name(lines.join(" "))
+                        .test_id("commit-rollback-confirm"),
+                )
                 .flex_none()
                 .mx_2()
                 .mb_2()
@@ -1360,32 +1570,66 @@ impl CommitView {
                 .border_1()
                 .border_color(c(p.popup_border))
                 .bg(c(p.popup))
-                .child(format!(
-                    "Roll back {count} file{} to the last commit? Local changes are lost.",
-                    if count == 1 { "" } else { "s" }
-                ))
-                .child(
+                .children(lines.into_iter().map(|line| div().child(line)))
+                .children((!again).then(|| {
                     div()
                         .id("commit-rollback-delete-added")
+                        .relative()
+                        .semantics(
+                            Semantics::new(Role::CheckBox)
+                                .name(String::from(protected!("git-asks-rollback-added")))
+                                .test_id("commit-rollback-delete-added")
+                                .checked(delete_added)
+                                .action(AxAction::Click)
+                                .effects(&[Effect::None]),
+                        )
+                        .track_focus(&self.stops.rollback_added)
+                        .rounded(px(4.))
+                        .focus(|s| s.bg(c(p.tree_selection)))
                         .flex()
                         .items_center()
                         .gap_1()
                         .child(checkbox(Some(delete_added)))
-                        .child("Delete local copies of added files")
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(String::from(protected!("git-asks-rollback-added"))),
+                        )
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.set_delete_added(!delete_added, cx)
-                        })),
-                )
+                        }))
+                }))
                 .child(
                     div()
                         .flex()
+                        .flex_wrap()
                         .gap_2()
                         .child(
-                            button("commit-rollback-ok", "Rollback", true)
-                                .on_click(cx.listener(|this, _, _, cx| this.confirm_rollback(cx))),
+                            button("commit-rollback-ok", go.clone(), true)
+                                .relative()
+                                .semantics(
+                                    press("commit-rollback-ok", &go).effects(&[Effect::VcsWrite]),
+                                )
+                                .track_focus(&self.stops.rollback_ok)
+                                .border_1()
+                                .focus(ring)
+                                .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
+                                    // The second click of a double click on Rollback is no yes to
+                                    // the question that has taken its place.
+                                    if !again || e.click_count() == 1 {
+                                        this.confirm_rollback(cx);
+                                    }
+                                })),
                         )
                         .child(
-                            button("commit-rollback-cancel", "Cancel", false)
+                            button("commit-rollback-cancel", stay.clone(), false)
+                                .relative()
+                                .semantics(
+                                    press("commit-rollback-cancel", &stay).effects(&[Effect::None]),
+                                )
+                                .track_focus(&self.stops.rollback_cancel)
+                                .focus(ring)
                                 .on_click(cx.listener(|this, _, _, cx| this.cancel_rollback(cx))),
                         ),
                 ),
@@ -1412,11 +1656,20 @@ impl CommitView {
                 d.child(
                     div()
                         .id("commit-run-hooks")
+                        .relative()
+                        .semantics(
+                            pressed(Role::CheckBox, t!("commit-hooks"))
+                                .test_id("commit-run-hooks")
+                                .checked(run_hooks),
+                        )
+                        .track_focus(&self.stops.hooks)
+                        .rounded(px(4.))
+                        .focus(|s| s.bg(c(p.tree_selection)))
                         .flex()
                         .items_center()
                         .gap_1()
                         .child(checkbox(Some(run_hooks)))
-                        .child("Run Git hooks")
+                        .child(div().flex_1().min_w_0().child(t!("commit-hooks")))
                         .on_click(
                             cx.listener(|this, _, _, cx| this.set_run_hooks(!this.run_hooks, cx)),
                         ),
@@ -1427,10 +1680,22 @@ impl CommitView {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().text_color(c(p.ui_muted)).child("Author"))
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(c(p.ui_muted))
+                            .child(t!("commit-author")),
+                    )
                     .child(
                         div()
                             .relative()
+                            .semantics(
+                                Semantics::new(Role::TextInput)
+                                    .name(t!("commit-author"))
+                                    .description(t!("commit-author-form"))
+                                    .value(self.author(cx))
+                                    .test_id("commit-author"),
+                            )
                             .flex_1()
                             .h(px(24.))
                             .rounded(px(4.))
@@ -1439,7 +1704,7 @@ impl CommitView {
                             .overflow_hidden()
                             .child(crate::field_hint::with_hint(
                                 &self.author,
-                                "Name <email>",
+                                t!("commit-author-form"),
                                 cx,
                             )),
                     ),
@@ -1527,6 +1792,11 @@ impl CommitView {
         if event.keystroke.key == "escape" && self.rollback.is_some() {
             cx.stop_propagation();
             self.cancel_rollback(cx);
+            // Escape in a field leaves the caret there.
+            let author = self.author.read(cx).focus().is_focused(window);
+            if typing_message || author {
+                self.focus_next = None;
+            }
             return;
         }
         if event.keystroke.key == "escape" && !m.modified() && self.escape_key(window, cx) {
@@ -1550,12 +1820,45 @@ impl CommitView {
     }
 }
 
+/// Puts what a rollback throws away into the Local History, under the label "Before Rollback";
+/// gives back the files it could not keep (v16 behaviour 27).
+pub(crate) fn keep_before_rollback(
+    root: &Path,
+    repo: &Repo,
+    plan: &ferris_idea_vcs::RollbackOutcome,
+) -> Vec<String> {
+    let lost: Vec<String> = plan.restored.iter().chain(&plan.deleted).cloned().collect();
+    let folder = repo.workdir().unwrap_or(root);
+    use ferris_idea_languages::undo_group::{ROLLBACK, keep_before};
+    keep_before(root, folder, &lost, ROLLBACK)
+}
+
+/// Something that is pressed and changes nothing outside the window.
+fn pressed(role: Role, name: String) -> Semantics {
+    Semantics::new(role)
+        .name(name)
+        .action(AxAction::Click)
+        .effects(&[Effect::None])
+}
+
+/// Height of the line with the folder below a file's name.
+const FOLDER_LINE: f32 = 14.;
+
 fn group_id(unversioned: bool) -> &'static str {
-    crate::commit_model::group_title(unversioned)
+    // The id of the element, the same in every language.
+    if unversioned {
+        "commit-group-unversioned"
+    } else {
+        "commit-group-changes"
+    }
 }
 
 /// A push button: the accent one or a plain one.
-fn button(id: &'static str, label: &'static str, primary: bool) -> gpui::Stateful<gpui::Div> {
+fn button(
+    id: &'static str,
+    label: impl Into<gpui::SharedString>,
+    primary: bool,
+) -> gpui::Stateful<gpui::Div> {
     let p = Palette::current();
     div()
         .id(id)
@@ -1570,7 +1873,7 @@ fn button(id: &'static str, label: &'static str, primary: bool) -> gpui::Statefu
                 .border_color(c(p.separator))
                 .hover(|s| s.bg(c(p.toolbar_hover)))
         })
-        .child(label)
+        .child(label.into())
 }
 
 /// `button` with the shield before its word and the words in its tooltip while `held`.
@@ -1627,6 +1930,9 @@ impl gpui::Focusable for CommitView {
 
 impl Render for CommitView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(to) = self.focus_next.take() {
+            window.focus(&to, cx);
+        }
         self.list_focused = self.focus.is_focused(window);
         self.body(CommitPlace::ToolWindow, cx)
     }
@@ -1646,6 +1952,11 @@ impl CommitView {
         let placeholder = self.placeholder_shown(cx);
         let amend = self.amend;
         let has_last = self.last.is_some();
+        let commit_label = if amend {
+            t!("commit-do-amend")
+        } else {
+            t!("commit-do")
+        };
         let amend_target = self.amend_target();
         div()
             .size_full()
@@ -1668,7 +1979,18 @@ impl CommitView {
                     .overflow_y_scroll()
                     .pt_1()
                     .when(empty, |d| {
-                        d.child(div().px_3().text_color(c(p.ui_dim)).child("No changes"))
+                        d.child(
+                            div()
+                                .relative()
+                                .semantics(
+                                    Semantics::new(Role::Label)
+                                        .value(t!("commit-no-changes"))
+                                        .test_id("commit-no-changes"),
+                                )
+                                .px_3()
+                                .text_color(c(p.ui_dim))
+                                .child(t!("commit-no-changes")),
+                        )
                     })
                     .children(rows),
             )
@@ -1679,6 +2001,14 @@ impl CommitView {
             .child(
                 div()
                     .id("commit-amend")
+                    .relative()
+                    .semantics(
+                        pressed(Role::CheckBox, t!("commit-amend"))
+                            .description(amend_target.clone().unwrap_or_default())
+                            .test_id("commit-amend")
+                            .enabled(has_last)
+                            .checked(amend),
+                    )
                     .flex_none()
                     .flex()
                     .items_center()
@@ -1692,7 +2022,8 @@ impl CommitView {
                             .focus(|s| s.bg(c(p.tree_selection)))
                     })
                     .child(checkbox(Some(amend)))
-                    .child(div().flex_none().child("Amend last commit"))
+                    // A long label takes a second line; the commit beside it gives way first.
+                    .child(div().min_w_0().child(t!("commit-amend")))
                     .when_some(amend_target, |d, t| {
                         d.child(
                             div()
@@ -1730,6 +2061,12 @@ impl CommitView {
             .child(
                 div()
                     .relative()
+                    .semantics(
+                        Semantics::new(Role::MultilineTextInput)
+                            .name(t!("commit-message"))
+                            .value(self.message.read(cx).state.buffer.text())
+                            .test_id("commit-message"),
+                    )
                     .h(px(120.))
                     .flex_none()
                     .mx_2()
@@ -1755,13 +2092,19 @@ impl CommitView {
                         )
                     })
                     .when(placeholder, |d| {
-                        d.child(crate::field_hint::hint_over(MESSAGE_PLACEHOLDER))
+                        d.child(crate::field_hint::hint_over(t!("commit-message")))
                     }),
             )
             .when_some(self.hook_output.clone(), |d, out| {
                 d.child(
                     div()
                         .id("commit-hook-output")
+                        .relative()
+                        .semantics(
+                            Semantics::new(Role::Label)
+                                .value(out.clone())
+                                .test_id("commit-hook-output"),
+                        )
                         .flex_none()
                         .max_h(px(140.))
                         .overflow_y_scroll()
@@ -1785,6 +2128,8 @@ impl CommitView {
                 div()
                     .flex_none()
                     .flex()
+                    // In a narrow tool window the long words of a language take lines of their own.
+                    .flex_wrap()
                     .items_center()
                     .gap_2()
                     .p_2()
@@ -1792,11 +2137,9 @@ impl CommitView {
                         button(
                             "commit-button",
                             if self.committing {
-                                "Committing…"
-                            } else if amend {
-                                "Amend Commit"
+                                t!("commit-doing")
                             } else {
-                                "Commit"
+                                commit_label.clone()
                             },
                             !self.held,
                         )
@@ -1804,7 +2147,7 @@ impl CommitView {
                         .relative()
                         .semantics(held_back::described(
                             Semantics::new(Role::Button)
-                                .name(if amend { "Amend Commit" } else { "Commit" })
+                                .name(commit_label)
                                 .test_id("commit-button")
                                 .enabled(can_commit)
                                 .busy(self.committing)
@@ -1823,12 +2166,12 @@ impl CommitView {
                         })),
                     )
                     .child(
-                        button("commit-and-push-button", "Commit and Push…", false)
+                        button("commit-and-push-button", t!("commit-and-push"), false)
                             .map(|d| held_button(d, "commit-and-push-button", held))
                             .relative()
                             .semantics(held_back::described(
                                 Semantics::new(Role::Button)
-                                    .name("Commit and Push…")
+                                    .name(t!("commit-and-push"))
                                     .test_id("commit-and-push-button")
                                     .enabled(can_commit)
                                     .action(AxAction::Click)
@@ -1857,6 +2200,12 @@ impl CommitView {
             .when_some(self.note.clone(), |d, (text, ok)| {
                 d.child(
                     div()
+                        .relative()
+                        .semantics(
+                            Semantics::new(Role::Label)
+                                .value(text.clone())
+                                .test_id("commit-note"),
+                        )
                         .flex_none()
                         .px_3()
                         .pb_2()

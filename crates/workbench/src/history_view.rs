@@ -85,12 +85,12 @@ impl HistoryView {
         let rows = ferris_idea_vcs::side_by_side(&before, current);
         let left = revisions
             .get(i)
-            .map(|r| format!("Before {}", stamp(r.time, zone)))
+            .map(|r| ferris_idea_i18n::t!("diff-before", time = stamp(r.time, zone)))
             .unwrap_or_default();
         let title = title.to_owned();
         cx.new(|cx| {
             DiffView::new(title, rows, cx)
-                .with_sides(&left, "Current")
+                .with_sides(&left, &ferris_idea_i18n::t!("diff-current"))
                 .with_filler_marks()
                 .with_stepping()
         })

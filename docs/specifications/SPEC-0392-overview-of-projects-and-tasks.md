@@ -1,6 +1,7 @@
 # SPEC-0392: Overview of all projects and tasks (M26.1, M26.2)
 
-- **Version:** 1 · **Date:** 2026-12-29
+- **Version:** 4 · **Date:** 2026-12-29 (v4: where the choice is kept, behaviour 21, AK-18; v3: what a row may allow and when, behaviours 13 to 15, AK-17; v2: the key,
+  behaviour 22)
 - **Sources:** DOC (public documentation, read 2026-12-29, ideas in own words: herdr's concepts and "Connecting machines";
   T3 Code's "Working with threads", "Permission modes" and "Usage"; Cursor's "Agents Window"), GEN,
   [ADR-0023](../adr/0023-ferris-idea-as-agent-harness.md) (foreign text is data, the person approves),
@@ -78,15 +79,26 @@ Ideas only. No code, name, logo, text or layout of these tools is used.
 
 13. **On top, across projects,** every task that waits, longest wait first, so a new one comes last and moves none. Grouping
     and filter never hide or shorten this list. A row names agent, project, computer, task and age.
+    **v3:** a task has one row, for its oldest request; the next one comes after the answer, as the last row.
 14. **A command** stands there as in the dock: the whole command and the whole folder, wrapped, never shortened, the
     computer if it is another one, and the warning lines of SPEC-0363 behaviour 26. Of a command longer than six lines the
     first three are shown and **Show All n Lines** stands in the place of Allow Once. [rule 12]
+    **v3:**
+    - every 80 characters count as a line, so one long line folds too;
+    - only what stands there as it was sent can be allowed: with a masked secret, a control code or a character
+      nobody sees (direction marks, joiners, unusual spaces) in command or folder the row has no Allow Once,
+      says so and leads to the task;
+    - "You refused a similar request in this turn" stands there as in the dock;
+    - every text of these rows is protected (SPEC-0369 behaviour 33).
 15. **Allow Once** in the row follows SPEC-0363 behaviours 26 to 30 unchanged: the person's act (`Effect::Trust`), the same
     keyboard setting, never Return, never a held key or one a program sent, no standing approval, no time-out, no answer
     for several rows at once. In addition:
     - it acts only while the whole row, command, folder and buttons, is in view and uncovered. Otherwise nothing is allowed,
       the row is scrolled in and says so. A command taller than the view is allowed in the task only;
     - it ignores clicks for 700 ms after anything in the list moved, appeared, was opened or scrolled by the program.
+      **v3:** also after the person scrolled, the window came to the front, or something that lay over the button
+      went; and the press must begin after that time, not only end. The keyboard's second (SPEC-0363 behaviour 30)
+      begins again with each of these.
 16. **Only what was shown.** The answer carries computer, project, session, request number and the mark of the shown request
     (SPEC-0324 behaviour 9c, over its content and the time it was asked). If the request that waits now has another mark,
     nothing is answered and the row says "This request has gone".
@@ -106,12 +118,15 @@ Ideas only. No code, name, logo, text or layout of these tools is used.
 21. **Grouping:** by project (the default), state, computer or agent; the other three name the project in each row. The
     choice and folded groups are the person's and are kept. A row does not change its group while the pointer or the
     focus is in the list. **Filter** by words of task, agent, project, computer and state.
+    **v4:** the choice stands in `overview.json` of the settings folder, without any word of an agent. Projects without a
+    task stay below the other groups. Every word of the filter has to be in a row, in any case; while it is set
+    nothing is folded, and it ends with the tab.
 
 ### The view
 
 22. **Where.** An editor tab "Overview", one in each window, opened by a button of that name with the number that waits, left of
-    the project's name in the header, by Find Action, the View menu and Alt+Shift+9 (free in the bundled keymaps on
-    2026-12-29; checked again before it is taken). The same button and key lead back. The Welcome window has it too.
+    the project's name in the header, by Find Action, the View menu and Ctrl+Shift+Y, on macOS ⌥⌘9
+    (SPEC-0028 behaviour 21). The same button and key lead back. The Welcome window has it too.
 23. **Mouse alone and keyboard alone** open, use and leave it. *Waiting for you* and the groups are one Tab stop each, arrows go
     through both, Tab goes on to the buttons of the row; Return on a row opens the task, on a project the project; ←/→ fold.
     Return on a row never answers a request.
@@ -157,6 +172,10 @@ Ideas only. No code, name, logo, text or layout of these tools is used.
 - **AK-14** Given an MCP client without `portfolio`, then `scope: all` is refused; with it, no path, title, message or command of
   another project is in the answer.
 - **AK-15** Given a device with `view` only, with `agents`, and one that did not start the task, then each gets what behaviour 27 says.
+- **AK-17 (v3)** Given a command with a hidden character or a masked secret, then its row has no Allow Once and says why; the
+  UI driver may press Don't Allow, never Allow Once.
+- **AK-18 (v4, window)** Given a grouping by agent with a folded group, then the next tab shows it so again; given a filter, then
+  only tasks with all its words are listed and *Waiting for you* is unchanged; both by mouse alone and by keyboard alone.
 - **AK-16** Given 50 projects with 200 tasks, then behaviour 28 holds.
 
 ## Out of scope

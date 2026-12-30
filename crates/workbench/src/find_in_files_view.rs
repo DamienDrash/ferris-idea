@@ -613,8 +613,8 @@ impl FindInFilesView {
             cx.stop_propagation();
             return;
         }
-        // ⌘↩ pins the results and opens the match (v3 behaviour 10).
-        if k.key == "enter" && k.modifiers.platform && !k.modifiers.shift {
+        // ⌘↩ (Ctrl+Enter) pins the results and opens the match (v3 behaviour 10).
+        if pins(k, cfg!(target_os = "macos")) {
             self.pinned = true;
             self.open_selected(cx);
             cx.stop_propagation();
@@ -1200,9 +1200,26 @@ impl Render for FindInFilesView {
     }
 }
 
+/// Whether these keys pin the results and open the match: ⌘↩, elsewhere Ctrl+Enter (v3 behaviour 10).
+fn pins(k: &gpui::Keystroke, macos: bool) -> bool {
+    let m = &k.modifiers;
+    k.key == "enter" && crate::keymaps::primary_held(m, macos) && !m.shift && !m.alt
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // SPEC-0066/AK-12 (v3 behaviour 10): Ctrl+Enter pins outside macOS, as ⌘↩ does on it.
+    #[test]
+    fn the_key_that_pins_the_results_on_each_system() {
+        let key = |s: &'static str| gpui::Keystroke::parse(s).unwrap();
+        assert!(pins(&key("cmd-enter"), true) && !pins(&key("ctrl-enter"), true));
+        assert!(pins(&key("ctrl-enter"), false) && !pins(&key("cmd-enter"), false));
+        for other in ["enter", "ctrl-shift-enter", "ctrl-alt-enter"] {
+            assert!(!pins(&key(other), false), "{other}");
+        }
+    }
 
     fn request(scope: Scope, include_non_project: bool) -> SearchRequest {
         SearchRequest {

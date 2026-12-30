@@ -1221,12 +1221,26 @@ impl Render for RunConfigDialog {
             )
             .child(div().flex_1())
             .child(
-                button("run-config-cancel", t!("common-cancel"), false).on_click(cx.listener(
-                    |this, _: &gpui::ClickEvent, _, cx| {
-                        trace("click run-config-cancel: cancel");
-                        this.cancel(cx)
-                    },
-                )),
+                // The later of two nodes with one test id stays in the semantic tree: the mark of the
+                // click tests comes first, the button after it.
+                div()
+                    .id("run-config-cancel-place")
+                    .flex_none()
+                    .relative()
+                    .tip_text("run-config-cancel", ferris_idea_ui::tooltip::Tip::default())
+                    .child(
+                        crate::modal_layer::dialog_button(
+                            "run-config-cancel",
+                            t!("common-cancel"),
+                            false,
+                        )
+                        .on_click(cx.listener(
+                            |this, _: &gpui::ClickEvent, _, cx| {
+                                trace("click run-config-cancel: cancel");
+                                this.cancel(cx)
+                            },
+                        )),
+                    ),
             )
             .child(
                 button("run-config-apply", t!("common-apply"), false)

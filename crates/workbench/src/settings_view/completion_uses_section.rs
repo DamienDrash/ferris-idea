@@ -142,7 +142,10 @@ impl SettingsView {
                         .w(px(132.))
                         .flex_none()
                         .text_color(c(p.ui_muted))
-                        .child("Completion uses"),
+                        .child(super::options::row_label(
+                            "Completion uses",
+                            "Completion uses",
+                        )),
                 )
                 .child(
                     crate::metrics::button("settings-ai-completion-uses-value", now.label(), false)

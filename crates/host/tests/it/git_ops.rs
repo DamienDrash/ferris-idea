@@ -40,6 +40,11 @@ fn connect(b: &Backend) -> Transport {
 }
 
 fn host(dir: &Path, rights: Vec<Right>) -> Host {
+    host_at(dir, "p", rights)
+}
+
+/// The host of the project at `at` in `dir`.
+fn host_at(dir: &Path, at: &str, rights: Vec<Right>) -> Host {
     let backend = Backend::new(BackendConfig {
         state_dir: Some(dir.join("state")),
         peer: "test:window".into(),
@@ -57,7 +62,7 @@ fn host(dir: &Path, rights: Vec<Right>) -> Host {
     );
     let session = ClientSession::open(
         connect(&backend),
-        &dir.join("p").display().to_string(),
+        &dir.join(at).display().to_string(),
         "test",
         "testhost",
         None,
@@ -660,5 +665,80 @@ fn the_journal_is_undone_on_the_host() {
     let e = h.call("git.undo", json!({ "entry": id })).unwrap_err();
     assert!(e.message.contains("HEAD is not where"), "{e:?}");
     assert_eq!(code(h.call("git.undo", json!({}))), ErrorCode::Invalid);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The texts the local history of `project` keeps of `path`, newest first.
+fn kept(project: &Path, path: &str) -> Vec<String> {
+    let h = ferris_idea_core::LocalHistory::open(project).unwrap();
+    let texts = h.revisions(path).into_iter().filter_map(|r| {
+        let bytes = h.content(path, r.id).ok()??;
+        Some(String::from_utf8(bytes).unwrap())
+    });
+    texts.collect()
+}
+
+// SPEC-0318 v19 AK-34 (behaviour 55): the host keeps what a rollback throws away, or rolls nothing back.
+#[test]
+fn rollback_on_the_host_keeps_the_text_first() {
+    let dir = scratch("rollback-kept");
+    let p = dir.join("p");
+    repo(&p);
+    // The project is a folder of the repository.
+    let project = p.join("sub");
+    std::fs::create_dir_all(&project).unwrap();
+    for name in ["small.txt", "big.txt"] {
+        std::fs::write(project.join(name), "base\n").unwrap();
+    }
+    git(&p, &["add", "sub"]);
+    git(&p, &["commit", "-q", "-m", "sub"]);
+    let big = "x".repeat(ferris_idea_core::MAX_RECORDED_BYTES as usize + 1);
+    let change = || {
+        std::fs::write(project.join("small.txt"), "mine\n").unwrap();
+        std::fs::write(project.join("big.txt"), &big).unwrap();
+    };
+    let disk = |name: &str| std::fs::read_to_string(project.join(name)).unwrap();
+    change();
+    let h = host_at(&dir, "p/sub", Right::ALL.to_vec());
+    let both = json!(["small.txt", "big.txt"]);
+
+    // A caller of an earlier version, which does not ask its user, is refused.
+    let e = h
+        .call("git.rollback", json!({ "paths": both }))
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::Conflict, "{e:?}");
+    assert!(e.message.contains("big.txt") && !e.message.contains("small.txt"));
+    // One that asks gets the names.
+    let asked = h
+        .call("git.rollback", json!({ "paths": both, "unkept": [] }))
+        .unwrap();
+    assert_eq!(asked["done"], false, "{asked}");
+    assert_eq!(asked["unkept"], json!(["big.txt"]), "{asked}");
+    assert_eq!(
+        (disk("small.txt"), disk("big.txt")),
+        ("mine\n".into(), big.clone())
+    );
+
+    let done = h
+        .call(
+            "git.rollback",
+            json!({ "paths": both, "unkept": ["big.txt"] }),
+        )
+        .unwrap();
+    assert_eq!(done["done"], true, "{done}");
+    assert_eq!(
+        (disk("small.txt"), disk("big.txt")),
+        ("base\n".into(), "base\n".into())
+    );
+    assert_eq!(kept(&project, "small.txt"), ["base\n", "mine\n"]);
+
+    // A file that can be kept needs no question.
+    change();
+    h.call("git.rollback", json!({ "paths": ["small.txt"] }))
+        .unwrap();
+    assert_eq!(
+        (disk("small.txt"), disk("big.txt")),
+        ("base\n".into(), big.clone())
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

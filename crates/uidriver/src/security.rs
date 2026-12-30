@@ -99,6 +99,8 @@ pub fn effects_of_action(id: &str) -> Option<Vec<Effect>> {
         | "FerrisIDEA.NextArea"
         | "FerrisIDEA.PreviousArea"
         | "FerrisIDEA.FocusLine"
+        // Shows what every project's agents do; it answers and starts nothing (SPEC-0392).
+        | "FerrisIDEA.Overview"
         // What the status bar shows; the answer stays in Notifications (SPEC-0061 v27).
         | "FerrisIDEA.SuccessNotes"
         | "FerrisIDEA.ButtonNames"

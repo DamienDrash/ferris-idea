@@ -10,6 +10,7 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use ferris_idea_core::agent_keeper::AtClose;
 use ferris_idea_mcp::http::HttpServer;
 use ferris_idea_mcp::window::{
     DeclaredTooltip, PendingWork, PermissionAnswer, PermissionRequest, QuitMode, ShownTooltip,
@@ -440,8 +441,9 @@ pub fn install(discovery_dir: Option<PathBuf>, cx: &mut App) {
     });
     cx.set_global(ferris_idea_workbench::project_windows::OnProjectOpened(
         std::rc::Rc::new(|root, cx| {
-            // After a close no agent starts there until now (SPEC-0393 AK-2).
-            ferris_idea_core::agent_host::starting::project_opened(root);
+            // It shows the agents that went on without it; after a close that ended them none starts
+            // there until now (SPEC-0393 behaviour 4, AK-2).
+            ferris_idea_core::agent_keeper::window_opened(root);
             let state = cx.global::<McpHttp>();
             if let Some(server) = &state.server {
                 add(server, &state.bridge, state.discovery_dir.as_deref(), root);
@@ -451,10 +453,10 @@ pub fn install(discovery_dir: Option<PathBuf>, cx: &mut App) {
     // A closed project window is no longer served (SPEC-0094 v3 behaviour 8).
     cx.set_global(ferris_idea_workbench::project_windows::OnProjectClosed(
         std::rc::Rc::new(|root, cx| {
-            ferris_idea_mcp::device_window::release_agent_host(root);
             // Its agents end as the question before closing says, whoever else refers to their
-            // host (SPEC-0393 AK-2).
-            ferris_idea_core::agent_host::ending::end_agents_of(root);
+            // host (SPEC-0393 AK-2). First: the last holder of a host ends its agents at once.
+            ferris_idea_core::agent_keeper::window_closed(root, AtClose::Stop);
+            ferris_idea_mcp::device_window::release_agent_host(root);
             if let Some(server) = &cx.global::<McpHttp>().server
                 && let Err(e) = server.remove_workspace(root)
             {
@@ -462,7 +464,15 @@ pub fn install(discovery_dir: Option<PathBuf>, cx: &mut App) {
             }
         }),
     ));
-    cx.observe_global::<CurrentIdeSettings>(sync).detach();
+    cx.observe_global::<CurrentIdeSettings>(|cx| {
+        // For the agents without a window; a window does it for its own (SPEC-0393 behaviour 20).
+        let on = ferris_idea_workbench::appearance::ide_settings(cx)
+            .ai
+            .enabled;
+        ferris_idea_core::agent_keeper::set_ai_features(on);
+        sync(cx);
+    })
+    .detach();
     cx.on_app_quit(|cx| {
         let server = cx.global_mut::<McpHttp>().server.take();
         async move { drop(server) }
@@ -1034,5 +1044,60 @@ mod tests {
         let about = [B::ok("OK"), B::new("Copy")];
         assert_eq!(gpui::prompt_focused_answer(&about), Some(0));
         assert_eq!(gpui::prompt_focused_answer(&[]), None);
+    }
+
+    /// SPEC-0393 AK-2, SPEC-0324 v14 behaviour 9b: what a device's call held of a project is let go
+    /// when the project's window closes, as the application installs it; another project's stays.
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn closing_a_window_lets_go_of_the_agents_of_its_devices(cx: &mut gpui::TestAppContext) {
+        use ferris_idea_core::agent_host::shared;
+        let dir = std::env::temp_dir().join(format!("idc-device-hold-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let roots = ["closed", "open"].map(|name| {
+            std::fs::create_dir_all(dir.join(name)).unwrap();
+            dir.join(name).canonicalize().unwrap()
+        });
+        cx.update(|cx| {
+            let mut settings = ferris_idea_core::IdeSettings::default();
+            settings.mcp.http = false;
+            cx.set_global(CurrentIdeSettings(settings));
+            install(Some(dir.join("settings")), cx);
+        });
+        let window = ferris_idea_mcp::device_window::DeviceWindow {
+            window: cx.update(|cx| cx.global::<McpHttp>().bridge.clone()),
+            settings: Some(dir.join("settings")),
+        };
+        let held = roots.each_ref().map(|root| {
+            let _ = window.call_as(
+                root,
+                "device:aa11:Phone",
+                "workspace_info",
+                serde_json::json!({}),
+            );
+            Arc::downgrade(&shared(root))
+        });
+        assert!(
+            held.iter().all(|h| h.strong_count() > 0),
+            "held over the call"
+        );
+
+        cx.update(|cx| {
+            let closed = cx
+                .global::<ferris_idea_workbench::project_windows::OnProjectClosed>()
+                .0
+                .clone();
+            closed(&roots[0], cx);
+        });
+        // The thread that ends the agents of the closed window holds their host until it is done
+        // (`agent_host::ending::end_agents_of`), so letting go is waited for and not read at once.
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while held[0].strong_count() > 0 && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(held[0].strong_count(), 0, "the closed window's are let go");
+        assert!(held[1].strong_count() > 0, "the open window's stay");
+        ferris_idea_mcp::device_window::release_agent_host(&roots[1]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

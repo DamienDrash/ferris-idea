@@ -10,7 +10,7 @@ share-network-none = 可从网络访问（没有网络地址）
 share-qr = 显示二维码而不是短代码
 share-start = 开始共享
 share-cancel = 取消
-share-invite-code = 把此地址和代码交给您的访客。对方在 File › Remote Development… 中输入两者；代码只能使用一次，5 分钟内有效。
+share-invite-code = 把此地址和代码交给您的访客。对方在 文件 › 远程开发…（File › Remote Development…） 中输入两者；代码只能使用一次，5 分钟内有效。
 share-invite-qr = 请访客在 5 分钟内扫描此二维码；它只能使用一次。
 share-digits-ask = “{ $name }”（{ $fingerprint }）想要进入。
 share-digits-compare = 请访客告诉您其屏幕上的六位数字，并与下面的数字比较：
@@ -46,4 +46,4 @@ share-status = { $guests ->
 }
 share-status-waiting = 已共享：有人想要进入
 share-status-tip = 此项目已在 { $address } 共享。点击可查看谁在这里、邀请他人或停止共享。
-share-needs-project = 此窗口没有可共享的本机项目；请用 File › Open 打开文件夹。
+share-needs-project = 此窗口没有可共享的本机项目；请用 文件 › 打开… 打开文件夹。

@@ -108,6 +108,8 @@ mod cockpit;
 mod knowledge;
 #[path = "workbench_memory.rs"]
 mod memory;
+#[path = "workbench_overview.rs"]
+pub(crate) mod overview;
 #[path = "workbench_session_history.rs"]
 mod session_history;
 #[path = "workbench_tickets.rs"]
@@ -121,6 +123,8 @@ pub use areas::Area;
 
 #[path = "workbench_answer.rs"]
 mod answer;
+#[path = "workbench_spoken.rs"]
+mod spoken;
 
 #[path = "workbench_bars.rs"]
 mod bars;
@@ -133,10 +137,11 @@ pub(crate) mod notifications;
 
 #[path = "workbench_dialog_keys.rs"]
 mod dialog_keys;
+#[path = "workbench_dialogs.rs"]
+mod dialogs;
 #[path = "workbench_popups.rs"]
 mod popups;
-#[path = "workbench_settings_layer.rs"]
-mod settings_layer;
+use dialog_keys::Dialog;
 
 #[path = "workbench_import.rs"]
 mod import;
@@ -183,6 +188,8 @@ pub(crate) mod project_popup;
 mod run_anything_impl;
 #[path = "workbench_run_debug_actions.rs"]
 mod run_debug_action_impl;
+#[path = "workbench_struck_row.rs"]
+mod struck_row;
 #[path = "workbench_vcs.rs"]
 mod vcs_actions;
 #[path = "workbench_frameworks.rs"]
@@ -786,6 +793,8 @@ pub struct WorkbenchView {
     tickets: tickets::TicketsState,
     /// The Cockpit tool window (SPEC-0351 v2).
     cockpit: cockpit::CockpitState,
+    /// The tab Overview: all projects and tasks (SPEC-0392).
+    overview: overview::OverviewState,
     /// The Memory tool window (SPEC-0343 v2).
     memory: memory::MemoryState,
     /// The Knowledge tool window (SPEC-0372 v1.3).
@@ -796,6 +805,8 @@ pub struct WorkbenchView {
     session_history: session_history::SessionHistoryState,
     /// The Notifications tool window (SPEC-0061 v17 behaviour 64).
     notifications: notifications::NotificationsState,
+    /// What a screen reader speaks of its own accord (`SPEC-0319` v20 behaviour 45e).
+    announcer: spoken::Announcer,
     /// Saving over another program's text (`SPEC-0026` v6 behaviours 7 to 9).
     save_asks: save_asks::SaveAsks,
     /// The delete the last answer offered to take back (`SPEC-0275` v31 behaviour 51).
@@ -1356,6 +1367,8 @@ pub struct WorkbenchView {
     _themes_events: Option<gpui::Subscription>,
     /// The Settings dialog (SPEC-0105).
     settings: Option<Entity<crate::SettingsView>>,
+    /// Which dialog has the focus (`SPEC-0275` behaviour 28e).
+    dialog_scopes: dialogs::Scopes,
     /// Settings stepped aside while the private terminal tab of the Connect sheet is in front;
     /// it comes back, sheet and all, when that tab closes, and goes with this window.
     settings_aside: Option<Entity<crate::SettingsView>>,
@@ -1821,11 +1834,13 @@ impl WorkbenchView {
             todo: todo::TodoState::default(),
             tickets: tickets::TicketsState::default(),
             cockpit: cockpit::CockpitState::default(),
+            overview: overview::OverviewState::new(cx),
             memory: memory::MemoryState::default(),
             knowledge: knowledge::KnowledgeState::default(),
             change_sets: change_sets::ChangeSetsState::default(),
             session_history: session_history::SessionHistoryState::default(),
             notifications: Default::default(),
+            announcer: Default::default(),
             save_asks: Default::default(),
             last_delete: None,
             build_ran: false,
@@ -2141,6 +2156,7 @@ impl WorkbenchView {
             _themes_events: None,
             settings: None,
             settings_aside: None,
+            dialog_scopes: dialogs::Scopes::new(cx),
             _settings_events: None,
             _branches_events: None,
             rename_at: None,
@@ -3445,6 +3461,16 @@ impl WorkbenchView {
                         let path = path.clone();
                         this.show_diff(&path, window, cx);
                     }
+                    // The files of another computer are not read here.
+                    CommitEvent::PreviewDiff(_) if this.files_elsewhere() => {}
+                    CommitEvent::PreviewDiff(path) => {
+                        let path = path.clone();
+                        this.show_diff(&path, window, cx);
+                        if let Some(commit) = &this.commit {
+                            let list = commit.read(cx).list_focus();
+                            window.focus(&list, cx);
+                        }
+                    }
                     CommitEvent::FocusEditor => this.focus_active(window, cx),
                     CommitEvent::OpenFile(path) => {
                         let file = ferris_idea_vcs::Repo::discover(&this.root)
@@ -4724,7 +4750,7 @@ impl WorkbenchView {
     }
 
     /// The lines the empty editor area lists now (`SPEC-0059` v5 behaviour 11, v6 behaviour 12).
-    pub fn empty_editor_hints(&self) -> Vec<(&'static str, String)> {
+    pub fn empty_editor_hints(&self) -> Vec<(String, String)> {
         chrome::empty_editor_hints(
             &crate::keymaps::current(),
             cfg!(target_os = "macos"),
@@ -6253,7 +6279,10 @@ impl WorkbenchView {
     /// active file, else the deleted files of the project.
     pub fn show_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.tree_focus.is_focused(window) {
-            let chosen = self.tree.selected_path().to_path_buf();
+            let mut chosen = self.tree.selected_path().to_path_buf();
+            if self.tree.is_deleted(self.tree.selected) {
+                chosen.pop();
+            }
             if chosen.is_dir() {
                 return self.show_deleted_below(&chosen, window, cx);
             }
@@ -6590,6 +6619,7 @@ impl WorkbenchView {
         if !on
             || self.tree.is_dir(row)
             || self.tree.kind(row) == crate::project_tree::NodeKind::Bundle
+            || self.tree.is_deleted(row)
         {
             return;
         }
@@ -8551,9 +8581,11 @@ impl WorkbenchView {
         let recent = self.recent.files().to_vec();
         let open: Vec<PathBuf> = self.editors.keys().cloned().collect();
         let hidden = self.inapplicable_file_type_actions(window);
+        let held = self.in_safe_mode();
         view.update(cx, |v, cx| {
             v.set_extra_actions(extra);
             v.set_hidden_actions(hidden);
+            v.set_held(held);
             v.set_recent(&recent, current.as_deref());
             v.set_open(&open);
             v.reset(filter, cx);
@@ -9853,8 +9885,8 @@ impl WorkbenchView {
             self.double_shift.key();
             self.double_control.key();
         }
-        // The double taps open popups of the window under Settings (SPEC-0388 behaviour 1a).
-        if self.settings_on_top() {
+        // The double taps open popups of the window under a dialog (SPEC-0275 behaviour 28e).
+        if self.top_dialog().is_some() {
             return;
         }
         let others = m.control || m.alt || m.platform || m.function;
@@ -9979,6 +10011,14 @@ impl WorkbenchView {
             if let Some(key) = crate::keymaps::tree_action_key(k)
                 .or_else(|| crate::tree_nav::tree_key(&k.key, platform, others))
             {
+                if key == crate::tree_nav::TreeKey::Enter
+                    && self.tree.is_deleted(self.tree.selected)
+                {
+                    let path = self.tree.selected_path().to_path_buf();
+                    self.bring_back_row(&path, window, cx);
+                    cx.stop_propagation();
+                    return;
+                }
                 let command =
                     crate::tree_nav::on_key(&self.tree.nav_rows(), self.tree.selected_row(), key);
                 if let Some(path) = self.tree.apply(command) {
@@ -9994,7 +10034,8 @@ impl WorkbenchView {
             .actions_for(&stroke, None)
             .into_iter()
             .map(str::to_owned)
-            .filter(|id| !self.settings_keep_from(id))
+            // Paste from History goes into the dialog's field, or nowhere.
+            .filter(|id| id == "PasteMultiple" || !self.dialog_keeps_from(id))
             .collect();
         // A chord the focused editor did not know under the key's own name is the editor's
         // under the name the keymap has for it: ⇧⌘. arrives as `>` and is Fold Code Block
@@ -10182,9 +10223,17 @@ impl WorkbenchView {
             cx.notify();
             return;
         }
-        // Nothing happens in the window under Settings (SPEC-0388 behaviour 1a).
-        if self.settings_keep_from(id) {
-            self.status = Some(ferris_idea_i18n::t!("settings-close-first"));
+        // The Edit menu acts on the text with the focus in the dialog (SPEC-0124 v20 behaviour 2a).
+        if crate::text_fields::is_text_item(id)
+            && self.focus_in_top_dialog(window, cx)
+            && self.text_item_elsewhere(id, window, cx)
+        {
+            cx.notify();
+            return;
+        }
+        // Nothing happens in the window under a dialog (SPEC-0275 behaviour 28e).
+        if self.dialog_keeps_from(id) {
+            self.status = Some(ferris_idea_i18n::t!("dialog-close-first"));
             cx.notify();
             return;
         }
@@ -10589,6 +10638,7 @@ impl WorkbenchView {
                 });
             }
             "FerrisIDEA.AgentInbox" => self.open_inbox(window, cx),
+            "FerrisIDEA.Overview" => self.toggle_overview(window, cx),
             "FerrisIDEA.AiExplainCode" => self.ai_explain(window, cx),
             "FerrisIDEA.SendToClaudeCode" => self.send_to_claude_code(cx),
             // SPEC-0313: attach and explain from the terminal, Run, Problems and the diff.
@@ -10874,9 +10924,7 @@ impl WorkbenchView {
             "Vcs.RollbackChangedLines" => return self.rollback_change_at_caret(cx),
             // Commit File, Rollback, Show History and Show Diff run through `vcs_file_action`
             // (the keymap's ids, shared with the VCS operations popup).
-            crate::context_menu::VCS_COMPARE_BRANCH => {
-                self.vcs_file_item("compare-branch", window, cx)
-            }
+            crate::context_menu::VCS_COMPARE_BRANCH => self.ask_compare_branch(window, cx),
             crate::blame_model::CLOSE_ANNOTATIONS => self.close_annotations(cx),
             // A shown import hint is acted on at once (SPEC-0122 v5 behaviour 11a).
             "ShowIntentionActions" => {
@@ -11814,6 +11862,19 @@ impl WorkbenchView {
         let options = format!("{}-header-options", w.id());
         let hide = format!("{}-header-hide", w.id());
         let menu = (self.header_menu == Some(w)).then(|| self.header_options_menu(w, cx));
+        let said = |id: &str, control| {
+            Semantics::new(Role::Button)
+                .name(crate::tips::title(control))
+                .test_id(id)
+                .action(AxAction::Click)
+                .effects(&[Effect::None])
+        };
+        let options_said = said(
+            &options,
+            declared!(TOOL_WINDOW_HEADER, "tool-window-options"),
+        )
+        .expanded(self.header_menu == Some(w));
+        let hide_said = said(&hide, declared!(TOOL_WINDOW_HEADER, "tool-window-hide"));
         vec![
             div()
                 .relative()
@@ -11829,6 +11890,8 @@ impl WorkbenchView {
                                 )
                             })
                         })
+                        .relative()
+                        .semantics(options_said)
                         .when(self.header_menu == Some(w), |d| d.bg(c(p.toolbar_hover)))
                         .child(icon("general/moreVertical"))
                         .on_menu_click(
@@ -11853,6 +11916,8 @@ impl WorkbenchView {
                         crate::tips::macos(),
                     )
                 })
+                .relative()
+                .semantics(hide_said)
                 .child(icon("general/hide"))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
@@ -11953,11 +12018,12 @@ impl WorkbenchView {
     /// (SPEC-0061 v4 behaviour 11).
     fn project_view_title(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let p = Palette::current();
+        // not-shown: ids; `shown` has the words
         let views = [("Project", false), ("Project Files", true)];
         // The first view has the window's own name (SPEC-0061 v28 behaviour 75).
-        let shown = |label: &str| match label {
-            "Project" => crate::button_names::window_name(ToolWindow::Project),
-            other => other.to_owned(),
+        let shown = |files: bool| match files {
+            false => crate::button_names::window_name(ToolWindow::Project),
+            true => ferris_idea_i18n::t!("frame-tree-project-files"),
         };
         let chosen = self.tree.project_files();
         let menu = self.view_menu.then(|| {
@@ -11973,7 +12039,7 @@ impl WorkbenchView {
                         .w(px(12.))
                         .child(if files == chosen { "✓" } else { "" }),
                 )
-                .child(shown(label))
+                .child(shown(files))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.view_menu = false;
@@ -11987,7 +12053,7 @@ impl WorkbenchView {
                     .occlude()
                     .semantics(
                         Semantics::new(Role::Menu)
-                            .name("Choose View")
+                            .name(ferris_idea_i18n::t!("frame-tree-choose-view"))
                             .test_id("project-view-menu"),
                     )
                     .min_w(px(180.))
@@ -12012,7 +12078,7 @@ impl WorkbenchView {
                     .gap_1()
                     .rounded(px(4.))
                     .hover(|s| s.bg(c(p.toolbar_hover)))
-                    .child(shown(views[usize::from(chosen)].0))
+                    .child(shown(chosen))
                     .child(icon("general/chevronDown"))
                     .on_menu_click(
                         self.view_menu,
@@ -12806,7 +12872,7 @@ impl WorkbenchView {
                                 e.update(cx, |e, cx| e.set_column_mode(false, cx));
                             }
                         }))
-                        .child("Column"),
+                        .child(ferris_idea_i18n::t!("frame-status-column")),
                 );
             }
             // Overwrite mode stands beside it (SPEC-0057 v6 behaviour 25).
@@ -12821,7 +12887,7 @@ impl WorkbenchView {
                                 e.update(cx, |e, cx| e.set_overwrite(false, cx));
                             }
                         }))
-                        .child("Overwrite"),
+                        .child(ferris_idea_i18n::t!("frame-status-overwrite")),
                 );
             }
             // A click on the line separator or the encoding opens its list (SPEC-0336
@@ -13006,15 +13072,21 @@ fn stripe_width(cx: &gpui::App) -> f32 {
 }
 
 /// A rounded island on the window background (OBS-0007, item 1).
+/// The status line when a Python program cannot be debugged.
+fn cannot_debug_python(why: &str) -> String {
+    format!("Cannot debug Python: {why}")
+}
+
 /// The debug adapter command for `kind`, or why there is none (`SPEC-0091`, `SPEC-0147`).
-fn debug_adapter(kind: crate::debug_model::Kind) -> Result<Vec<String>, String> {
+/// While the project at `root` is not trusted, none of its programs is an adapter.
+fn debug_adapter(kind: crate::debug_model::Kind, root: &Path) -> Result<Vec<String>, String> {
     use crate::debug_model::Kind;
     // Java debugging runs inside jdtls (SPEC-0097); the plugin is checked when it starts.
     let adapter = if matches!(kind, Kind::Java) {
         ferris_idea_languages::java_debug::java_debug_plugin()
             .map(|p| vec![p.display().to_string()])
     } else {
-        ferris_idea_debugger::known_adapters()
+        ferris_idea_debugger::known_adapters_of(&ferris_idea_debugger::Programs::for_project(root))
             .into_iter()
             .find(|a| a.name == kind.adapter_name())
             .and_then(|a| a.command)
@@ -13022,9 +13094,7 @@ fn debug_adapter(kind: crate::debug_model::Kind) -> Result<Vec<String>, String> 
     let Some(adapter) = adapter else {
         return Err(match kind {
             Kind::Native => "Cannot debug: lldb-dap is not installed".into(),
-            Kind::Python => {
-                "Cannot debug Python: debugpy is not installed (pip install debugpy)".into()
-            }
+            Kind::Python => cannot_debug_python(&ferris_idea_debugger::no_debugpy("python3")),
             Kind::Java => {
                 "Cannot debug Java: the java-debug plugin is not installed (com.microsoft.java.debug.plugin jar in ~/.local/opt/java-debug)".into()
             }
@@ -13069,9 +13139,6 @@ fn problem_mark(d: gpui::Div, color: Hsla) -> gpui::Div {
 /// Strength of the project colour in the toolbar and how far it reaches (OBS-0020).
 const PROJECT_TINT_ALPHA: f32 = 0.25;
 const PROJECT_TINT_WIDTH: f32 = 700.0;
-
-/// The run widget's label while no configuration is chosen (SPEC-0061 v6 behaviour 28).
-pub const CURRENT_FILE_CONFIG: &str = "Current File";
 
 /// What is dragged while a tool window's inner edge moves (SPEC-0061 v6 behaviour 34).
 #[derive(Clone, Copy)]
@@ -13270,7 +13337,8 @@ impl Render for WorkbenchView {
             || self.deleted.is_some()
             || self.merge.is_some()
             || self.er.is_some()
-            || self.inbox.is_some();
+            || self.inbox.is_some()
+            || self.overview_shown();
         let editor_body = match self.main_editor() {
             // A secondary click on the text opens its menu (SPEC-0275 behaviour 14).
             Some(e) => crate::mouse::on_secondary_click(
@@ -13315,7 +13383,7 @@ impl Render for WorkbenchView {
                                 .h(px(EMPTY_HINT_ROW))
                                 .flex()
                                 .items_center()
-                                .child(chrome::DROP_HINT),
+                                .child(chrome::drop_hint()),
                         ),
                     )
             }
@@ -13460,6 +13528,8 @@ impl Render for WorkbenchView {
             }))
             // Any key between two Shift presses cancels the double-Shift gesture.
             .capture_key_down(cx.listener(Self::on_capture_key))
+            // Before everything that a press could reach.
+            .child(crate::second_click::guard())
             .child(div().absolute().size_0().track_focus(&self.frame_focus))
             .children(self.overlays(window, cx))
             .children(self.drawn_question_frame(cx))
@@ -13535,12 +13605,14 @@ impl Render for WorkbenchView {
                                                         && self.deleted.is_none()
                                                         && self.merge.is_none()
                                                         && self.er.is_none()
-                                                        && self.inbox.is_none(),
+                                                        && self.inbox.is_none()
+                                                        && !self.overview_shown(),
                                                     |d| {
                                                         // No tab row without tabs (SPEC-0061 v6
                                                         // behaviour 29, OBS-0020).
                                                         d.when(
-                                                            !self.tabs.titles().is_empty(),
+                                                            !self.tabs.titles().is_empty()
+                                                                || self.overview_tab_open(),
                                                             |d| {
                                                                 d.child(self.group_tab_bar(
                                                                     crate::editor_layout::MAIN,
@@ -13556,6 +13628,18 @@ impl Render for WorkbenchView {
                                                 .when_some(self.merge.clone(), |d, merge| {
                                                     d.child(merge)
                                                 })
+                                                // The overview keeps the tab row, as the diff
+                                                // viewer does (SPEC-0392 behaviour 22).
+                                                .when_some(
+                                                    self.overview_in_front().cloned(),
+                                                    |d, overview| {
+                                                        d.child(self.group_tab_bar(
+                                                            crate::editor_layout::MAIN,
+                                                            cx,
+                                                        ))
+                                                        .child(overview)
+                                                    },
+                                                )
                                                 .when_some(
                                                     self.er
                                                         .clone()
@@ -13644,16 +13728,7 @@ impl Render for WorkbenchView {
                 )
             })
             .when_some(self.plugin_run_dialog.clone(), |d, dialog| {
-                d.child(
-                    div()
-                        .absolute()
-                        .top(px(toolbar_height() + 60.))
-                        .left_0()
-                        .right_0()
-                        .flex()
-                        .justify_center()
-                        .child(self.dialog(dialog_keys::Dialog::PluginRun, dialog, cx)),
-                )
+                d.child(self.dialog_layer(Dialog::PluginRun, toolbar_height() + 60., dialog, cx))
             })
             .when_some(self.bookmarks_popup.clone(), |d, popup| {
                 d.child(
@@ -13699,14 +13774,8 @@ impl Render for WorkbenchView {
             })
             .when_some(self.settings.clone(), |d, dialog| {
                 // The dialog takes its size from the room below its top (SPEC-0105 v8 behaviour 12).
-                let focus = dialog.read(cx).focus();
                 let top = crate::settings_view::dialog_top();
-                d.child(crate::modal_layer::modal_layer(
-                    "settings-layer",
-                    top,
-                    &focus,
-                    dialog,
-                ))
+                d.child(self.dialog_layer(Dialog::Settings, top, dialog, cx))
             })
             .when_some(self.themes.clone(), |d, popup| {
                 d.child(
@@ -13788,76 +13857,32 @@ impl Render for WorkbenchView {
                 )
             })
             .when_some(self.bundle_editor.clone(), |d, dialog| {
-                d.child(
-                    div()
-                        .absolute()
-                        .top(px(toolbar_height() + 60.))
-                        .left_0()
-                        .right_0()
-                        .flex()
-                        .justify_center()
-                        .child(self.dialog(dialog_keys::Dialog::Bundle, dialog, cx)),
-                )
+                d.child(self.dialog_layer(Dialog::Bundle, toolbar_height() + 60., dialog, cx))
             })
             .when_some(self.copy_table.clone(), |d, dialog| {
-                d.child(
-                    div()
-                        .absolute()
-                        .top(px(toolbar_height() + 60.))
-                        .left_0()
-                        .right_0()
-                        .flex()
-                        .justify_center()
-                        .child(self.dialog(dialog_keys::Dialog::CopyTable, dialog, cx)),
-                )
+                d.child(self.dialog_layer(Dialog::CopyTable, toolbar_height() + 60., dialog, cx))
             })
             .when_some(self.db_rename.clone(), |d, dialog| {
-                d.child(
-                    div()
-                        .absolute()
-                        .top(px(toolbar_height() + 60.))
-                        .left_0()
-                        .right_0()
-                        .flex()
-                        .justify_center()
-                        .child(self.dialog(dialog_keys::Dialog::DbRename, dialog, cx)),
-                )
+                d.child(self.dialog_layer(Dialog::DbRename, toolbar_height() + 60., dialog, cx))
             })
             .when_some(self.import_preview.clone(), |d, dialog| {
-                d.child(
-                    div()
-                        .absolute()
-                        .top(px(toolbar_height() + 60.))
-                        .left_0()
-                        .right_0()
-                        .flex()
-                        .justify_center()
-                        .child(self.dialog(dialog_keys::Dialog::ImportPreview, dialog, cx)),
-                )
+                d.child(self.dialog_layer(
+                    Dialog::ImportPreview,
+                    toolbar_height() + 60.,
+                    dialog,
+                    cx,
+                ))
             })
             .when_some(self.rename_preview.clone(), |d, dialog| {
-                d.child(
-                    div()
-                        .absolute()
-                        .top(px(toolbar_height() + 60.))
-                        .left_0()
-                        .right_0()
-                        .flex()
-                        .justify_center()
-                        .child(self.dialog(dialog_keys::Dialog::RenamePreview, dialog, cx)),
-                )
+                d.child(self.dialog_layer(
+                    Dialog::RenamePreview,
+                    toolbar_height() + 60.,
+                    dialog,
+                    cx,
+                ))
             })
             .when_some(self.attach_dialog.clone(), |d, dialog| {
-                d.child(
-                    div()
-                        .absolute()
-                        .top(px(toolbar_height() + 60.))
-                        .left_0()
-                        .right_0()
-                        .flex()
-                        .justify_center()
-                        .child(self.dialog(dialog_keys::Dialog::Attach, dialog, cx)),
-                )
+                d.child(self.dialog_layer(Dialog::Attach, toolbar_height() + 60., dialog, cx))
             })
             // The thread popover of the room's comments (SPEC-0323 v8 behaviour 54).
             .children(self.room_comment_popup_element(cx))
@@ -13877,133 +13902,49 @@ impl Render for WorkbenchView {
                 })
             })
             .when_some(self.breakpoint_dialog.clone(), |d, dialog| {
-                d.child(
-                    div()
-                        .absolute()
-                        .top(px(toolbar_height() + crate::breakpoint_dialog::DIALOG_TOP))
-                        .left_0()
-                        .right_0()
-                        .flex()
-                        .justify_center()
-                        .child(self.dialog(dialog_keys::Dialog::Breakpoints, dialog, cx)),
-                )
+                d.child(self.dialog_layer(
+                    Dialog::Breakpoints,
+                    toolbar_height() + crate::breakpoint_dialog::DIALOG_TOP,
+                    dialog,
+                    cx,
+                ))
             })
             .when_some(self.run_config_dialog.clone(), |d, dialog| {
-                d.child(
-                    div()
-                        .absolute()
-                        .top(px(toolbar_height() + crate::run_config_dialog::DIALOG_TOP))
-                        .left_0()
-                        .right_0()
-                        .flex()
-                        .justify_center()
-                        .child(self.dialog(dialog_keys::Dialog::RunConfig, dialog, cx)),
-                )
+                d.child(self.dialog_layer(
+                    Dialog::RunConfig,
+                    toolbar_height() + crate::run_config_dialog::DIALOG_TOP,
+                    dialog,
+                    cx,
+                ))
             })
             .when_some(self.connection_dialog.clone(), |d, dialog| {
-                // In a low window the space above gives way, not the buttons at the bottom
-                // (SPEC-0108 v15 behaviour 26).
-                d.child(
-                    div()
-                        .absolute()
-                        .top(px(toolbar_height()))
-                        .bottom_0()
-                        .left_0()
-                        .right_0()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .child(div().h(px(60.)).min_h_0().flex_shrink_1())
-                        .child(div().flex_none().child(self.dialog(
-                            dialog_keys::Dialog::Connection,
-                            dialog,
-                            cx,
-                        ))),
-                )
+                d.child(self.dialog_layer(Dialog::Connection, toolbar_height() + 60., dialog, cx))
             })
             .when_some(self.plugin_network_dialog.clone(), |d, dialog| {
-                d.child(
-                    div()
-                        .absolute()
-                        .top(px(toolbar_height() + 100.))
-                        .left_0()
-                        .right_0()
-                        .flex()
-                        .justify_center()
-                        .child(self.dialog(dialog_keys::Dialog::PluginNetwork, dialog, cx)),
-                )
+                d.child(self.dialog_layer(
+                    Dialog::PluginNetwork,
+                    toolbar_height() + 100.,
+                    dialog,
+                    cx,
+                ))
             })
             .when_some(self.devices_dialog_element(cx), |d, dialog| {
-                d.child(
-                    div()
-                        .absolute()
-                        .top(px(toolbar_height() + 60.))
-                        .left_0()
-                        .right_0()
-                        .flex()
-                        .justify_center()
-                        .child(self.dialog(dialog_keys::Dialog::Devices, dialog, cx)),
-                )
+                d.child(self.dialog_layer(Dialog::Devices, toolbar_height() + 60., dialog, cx))
             })
             .when_some(self.pair_dialog_element(cx), |d, dialog| {
-                d.child(
-                    div()
-                        .absolute()
-                        .top(px(toolbar_height() + 60.))
-                        .left_0()
-                        .right_0()
-                        .flex()
-                        .justify_center()
-                        .child(self.dialog(dialog_keys::Dialog::Pair, dialog, cx)),
-                )
+                d.child(self.dialog_layer(Dialog::Pair, toolbar_height() + 60., dialog, cx))
             })
             .when_some(self.join_dialog_element(cx), |d, dialog| {
-                d.child(
-                    div()
-                        .absolute()
-                        .top(px(toolbar_height() + 40.))
-                        .left_0()
-                        .right_0()
-                        .flex()
-                        .justify_center()
-                        .child(self.dialog(dialog_keys::Dialog::Join, dialog, cx)),
-                )
+                d.child(self.dialog_layer(Dialog::Join, toolbar_height() + 40., dialog, cx))
             })
             .when_some(self.room_history_element(cx), |d, dialog| {
-                d.child(
-                    div()
-                        .absolute()
-                        .top(px(toolbar_height() + 40.))
-                        .left_0()
-                        .right_0()
-                        .flex()
-                        .justify_center()
-                        .child(self.dialog(dialog_keys::Dialog::RoomHistory, dialog, cx)),
-                )
+                d.child(self.dialog_layer(Dialog::RoomHistory, toolbar_height() + 40., dialog, cx))
             })
             .when_some(self.share_dialog_element(cx), |d, dialog| {
-                d.child(
-                    div()
-                        .absolute()
-                        .top(px(toolbar_height() + 40.))
-                        .left_0()
-                        .right_0()
-                        .flex()
-                        .justify_center()
-                        .child(self.dialog(dialog_keys::Dialog::Share, dialog, cx)),
-                )
+                d.child(self.dialog_layer(Dialog::Share, toolbar_height() + 40., dialog, cx))
             })
             .when_some(self.report_dialog.clone(), |d, dialog| {
-                d.child(
-                    div()
-                        .absolute()
-                        .top(px(toolbar_height() + 40.))
-                        .left_0()
-                        .right_0()
-                        .flex()
-                        .justify_center()
-                        .child(self.dialog(dialog_keys::Dialog::Report, dialog, cx)),
-                )
+                d.child(self.dialog_layer(Dialog::Report, toolbar_height() + 40., dialog, cx))
             })
             .when_some(self.vcs_ops.clone(), |d, popup| {
                 d.child(
@@ -14018,52 +13959,16 @@ impl Render for WorkbenchView {
                 )
             })
             .when_some(self.rebase.clone(), |d, dialog| {
-                d.child(
-                    div()
-                        .absolute()
-                        .top(px(toolbar_height() + 60.))
-                        .left_0()
-                        .right_0()
-                        .flex()
-                        .justify_center()
-                        .child(self.dialog(dialog_keys::Dialog::Rebase, dialog, cx)),
-                )
+                d.child(self.dialog_layer(Dialog::Rebase, toolbar_height() + 60., dialog, cx))
             })
             .when_some(self.git_ui.stash_dialog.clone(), |d, dialog| {
-                d.child(
-                    div()
-                        .absolute()
-                        .top(px(toolbar_height() + 60.))
-                        .left_0()
-                        .right_0()
-                        .flex()
-                        .justify_center()
-                        .child(self.dialog(dialog_keys::Dialog::Stash, dialog, cx)),
-                )
+                d.child(self.dialog_layer(Dialog::Stash, toolbar_height() + 60., dialog, cx))
             })
             .when_some(self.update.clone(), |d, dialog| {
-                d.child(
-                    div()
-                        .absolute()
-                        .top(px(toolbar_height() + 60.))
-                        .left_0()
-                        .right_0()
-                        .flex()
-                        .justify_center()
-                        .child(self.dialog(dialog_keys::Dialog::Update, dialog, cx)),
-                )
+                d.child(self.dialog_layer(Dialog::Update, toolbar_height() + 60., dialog, cx))
             })
             .when_some(self.push.clone(), |d, dialog| {
-                d.child(
-                    div()
-                        .absolute()
-                        .top(px(toolbar_height() + 60.))
-                        .left_0()
-                        .right_0()
-                        .flex()
-                        .justify_center()
-                        .child(self.dialog(dialog_keys::Dialog::Push, dialog, cx)),
-                )
+                d.child(self.dialog_layer(Dialog::Push, toolbar_height() + 60., dialog, cx))
             })
             .when_some(self.projects.clone(), |d, popup| {
                 d.child(
@@ -14102,6 +14007,7 @@ impl Render for WorkbenchView {
             // While an external client drives the window: frame, chip with Stop, highlight
             // (SPEC-0319 behaviour 36); drawn over everything, taking no space.
             .children(crate::semantics::automation_overlay(window))
+            .children(self.announcer.frame())
             // Last: the frame's semantic tree is complete when this paints.
             .children(crate::semantics::frame_end(editor_keys))
     }

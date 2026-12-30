@@ -259,7 +259,12 @@ pub const TABLE: &[(&str, Right, bool, Route, Params)] = &[
         VcsWrite,
         true,
         Stopped,
-        &[("paths", P), ("delete_added", V), ("dry_run", V)],
+        &[
+            ("paths", P),
+            ("delete_added", V),
+            ("dry_run", V),
+            ("unkept", P),
+        ],
     ),
     ("git.stashes", View, false, Stopped, &[]),
     ("git.stash_files", View, false, Stopped, &[("index", V)]),

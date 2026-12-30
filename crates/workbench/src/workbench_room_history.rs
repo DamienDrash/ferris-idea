@@ -26,7 +26,7 @@ const RELOAD_EVERY: Duration = Duration::from_secs(1);
 pub(crate) struct HistoryDialog {
     /// What it shows.
     pub model: HistoryModel,
-    focus: FocusHandle,
+    pub(super) focus: FocusHandle,
     /// A load is under way.
     loading: bool,
     /// When the last load started.

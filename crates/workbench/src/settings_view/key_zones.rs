@@ -5,16 +5,11 @@
 
 use gpui::{Context, Modifiers, Window, prelude::*, px};
 
-use super::{
-    AI_COMPLETION_ENDPOINT, AI_COMPLETION_MODEL, AI_COMPLETION_USES_ROW, AI_ENDPOINT, AI_KEY,
-    AI_MODEL, AI_OPTION_ROWS, AI_SERVICE_ROW, SettingsView,
-};
+use super::SettingsView;
 use crate::palette::Palette;
 use crate::semantics::{Annotated, Role, Semantics};
 use crate::settings_model::{Page, label_matches};
 use crate::workbench_view::c;
-use ferris_idea_i18n::t;
-use ferris_idea_ui::theme::ThemeId;
 
 /// The part of the dialog that has the keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,51 +32,8 @@ pub enum KeyZone {
 /// takes the keys from them takes them from it too.
 const CLOSE_AT: usize = usize::MAX;
 
-/// The rows of Editor › General in their order.
-const EDITOR_ROWS: [&str; 12] = [
-    "Remove trailing spaces on save (not on the caret line)",
-    "Ensure every saved file ends with a line break",
-    "Semantic highlighting from the language server",
-    "Show parameter name hints",
-    "Show usages of declarations",
-    "Show usages above the declaration (else at the line end)",
-    "Show code author",
-    "Highlight usages of the symbol at the caret",
-    "Fold one-line methods when a file opens",
-    "Fold the imports of Java and Kotlin files when a file opens",
-    "Show configuration values in place of ${…} placeholders",
-    "Show code folding arrows",
-];
-
-/// The rows of the AI Assistant page as they are drawn, with the labels that name them.
-const AI_ROWS: [(usize, &[&str]); 15] = [
-    (0, &["Use AI features"]),
-    (
-        7,
-        &[
-            "Claude",
-            "Connect with",
-            "My Claude plan",
-            "Anthropic API key",
-        ],
-    ),
-    (1, &["Chat uses"]),
-    (AI_OPTION_ROWS + AI_MODEL, &["Model"]),
-    (AI_SERVICE_ROW, &["Service"]),
-    (AI_OPTION_ROWS + AI_ENDPOINT, &["Endpoint"]),
-    (AI_OPTION_ROWS + AI_KEY, &["API key"]),
-    (2, &["Inline completion", "Suggest code at the caret"]),
-    (8, &["Request style"]),
-    (AI_OPTION_ROWS + AI_COMPLETION_MODEL, &["Completion model"]),
-    (AI_COMPLETION_USES_ROW, &["Completion uses"]),
-    (
-        AI_OPTION_ROWS + AI_COMPLETION_ENDPOINT,
-        &["Completion endpoint"],
-    ),
-    (4, &["Serve MCP to local agents over HTTP"]),
-    (6, &["Allow agents and scripts to operate the window"]),
-    (5, &["Terminal lines to attach"]),
-];
+/// The options of Editor › General; the disabled intentions stand after them.
+const EDITOR_OPTIONS: usize = 12;
 
 impl SettingsView {
     /// The part of the dialog that has the keys. A dialog just opened gives them to the page.
@@ -101,7 +53,11 @@ impl SettingsView {
         }
     }
 
-    fn take_zone(&mut self, zone: KeyZone) {
+    pub(super) fn take_zone(&mut self, zone: KeyZone) {
+        self.font_step = None;
+        self.row_cell = 0;
+        self.keep_plugin();
+        self.stop_recording();
         self.header_at = match zone {
             KeyZone::Header(i) => Some(i),
             KeyZone::Close => Some(CLOSE_AT),
@@ -174,10 +130,10 @@ impl SettingsView {
     ) -> Option<bool> {
         let zone = self.key_zone();
         if key == "tab" {
-            let all = self.zones();
-            let at = all.iter().position(|z| *z == zone).unwrap_or(0);
-            let by = if m.shift { all.len() - 1 } else { 1 };
-            self.enter_zone(all[(at + by) % all.len()], window, cx);
+            self.tab(m.shift, window, cx);
+            return Some(true);
+        }
+        if self.font_row_key(key, window, cx) {
             return Some(true);
         }
         if self.misses() && zone == KeyZone::Page && matches!(key, "enter" | "space") {
@@ -223,21 +179,37 @@ impl SettingsView {
                 Some(true)
             }
             (KeyZone::Close, "enter" | "space") => {
-                self.close(cx);
+                self.close(window, cx);
                 Some(true)
             }
             (KeyZone::Status(i), "enter" | "space") => {
                 self.press_status(i, window, cx);
                 Some(true)
             }
-            // Escape keeps the page as it is (behaviour 19).
-            (KeyZone::Status(_), "escape") if self.asking_reset.is_some() => {
+            // Escape keeps the page as it is (behaviour 19), and the dialog open.
+            (KeyZone::Status(_), "escape") if self.asking_reset.is_some() || self.asking_close => {
                 self.press_status(0, window, cx);
                 Some(true)
             }
             (KeyZone::Status(_) | KeyZone::Header(_) | KeyZone::Close, "escape") => None,
             (KeyZone::Status(_) | KeyZone::Header(_) | KeyZone::Close, _) => Some(true),
             _ => None,
+        }
+    }
+
+    /// Tab (`back`: Shift+Tab): the next stop of the Font page, else the next part of the dialog.
+    pub(super) fn tab(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab_on_font(back, window, cx) {
+            return;
+        }
+        let zone = self.key_zone();
+        let all = self.zones();
+        let at = all.iter().position(|z| *z == zone).unwrap_or(0);
+        let by = if back { all.len() - 1 } else { 1 };
+        let next = all[(at + by) % all.len()];
+        self.enter_zone(next, window, cx);
+        if next == KeyZone::Page && self.page == Page::Font && !self.misses() {
+            self.tab_into_font(back, window, cx);
         }
     }
 
@@ -276,59 +248,24 @@ impl SettingsView {
     /// The first row of the page shown whose label holds the search text, else its first row.
     fn first_hit_row(&self) -> usize {
         let query = self.label_query();
-        let hit = |labels: Vec<String>| labels.iter().position(|l| label_matches(l, &query));
-        let fixed = |l: &[&str]| l.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
-        if self.misses() {
-            return 0;
-        }
+        let shown = self.ai_row_order(self.count());
+        let hit = crate::settings_rows::of(self.page)
+            .filter(|r| self.page != Page::Ai || r.at.is_some_and(|at| shown.contains(&at)))
+            .find(|r| r.at.is_some() && r.matches(&query))
+            .and_then(|r| r.at);
         match self.page {
-            Page::Appearance => {
-                let mut rows: Vec<String> =
-                    ThemeId::ALL.iter().map(|t| t.name().to_owned()).collect();
-                rows.extend([
-                    t!("settings-appearance-editor-scheme"),
-                    t!("settings-appearance-sync-with-os"),
-                    t!("settings-appearance-compact-mode"),
-                    t!("settings-appearance-startup-animation"),
-                    t!("settings-appearance-button-names"),
-                    t!("settings-appearance-language"),
-                ]);
-                hit(rows)
-            }
-            Page::Editor => {
-                let mut rows = fixed(&EDITOR_ROWS);
-                rows.extend(self.ide.intentions.disabled.iter().cloned());
-                hit(rows)
-            }
-            Page::EditorTabs => hit(
-                crate::settings_model::tab_setting_rows(&self.ide.editor.tabs)
-                    .into_iter()
-                    .map(|(l, _)| l.to_owned())
-                    .collect(),
-            ),
-            Page::CodeStyle => {
-                let mut rows = fixed(&["Hard wrap at", "Show the right margin in the editor"]);
-                rows.extend(fixed(&ferris_idea_core::CODE_STYLE_LANGUAGES));
-                hit(rows)
-            }
-            Page::NaturalLanguages => hit(ferris_idea_languages::dictionaries::CATALOG
+            _ if self.misses() => return 0,
+            Page::Editor => hit.or_else(|| {
+                let off = &self.ide.intentions.disabled;
+                let i = off.iter().position(|l| label_matches(l, &query))?;
+                Some(EDITOR_OPTIONS + i)
+            }),
+            Page::NaturalLanguages => ferris_idea_languages::dictionaries::CATALOG
                 .iter()
-                .map(|e| e.name.to_owned())
-                .collect()),
-            Page::Ai => {
-                let shown = self.ai_row_order(self.count());
-                AI_ROWS
-                    .iter()
-                    .filter(|(row, _)| shown.contains(row))
-                    .find(|(_, labels)| labels.iter().any(|l| label_matches(l, &query)))
-                    .map(|(row, _)| *row)
-            }
-            // Their labels stand in the order of the rows.
-            Page::SystemSettings | Page::Font | Page::VersionControl | Page::DevContainers => {
-                hit(fixed(self.page.fixed_labels()))
-            }
+                .position(|e| label_matches(e.name, &query)),
             // Keymap, Inspections and Advanced Settings list only what matches.
-            _ => None,
+            Page::Advanced => None,
+            _ => hit,
         }
         .unwrap_or(0)
         .min(self.count().saturating_sub(1))
@@ -336,10 +273,16 @@ impl SettingsView {
 
     /// [`row_in_view`] with this dialog's roll.
     pub(super) fn row_in_view(&self) -> impl IntoElement + use<> {
+        // The answers of a question lie below their row and roll into view themselves.
+        let answers = self.approval_answers_have_keys();
         row_in_view(
-            self.reveal_row.clone(),
+            if answers {
+                Default::default()
+            } else {
+                self.reveal_row.clone()
+            },
             self.page_scroll.clone(),
-            self.key_zone() == KeyZone::Page,
+            self.key_zone() == KeyZone::Page && self.focused_row_button().is_none() && !answers,
             px(2.),
         )
     }

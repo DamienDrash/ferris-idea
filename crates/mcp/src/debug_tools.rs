@@ -708,7 +708,15 @@ impl IdeServer {
                 None,
             ));
         }
-        let adapter = if node || kotlin || python || go {
+        let interpreter = launch["python"].as_str().map(PathBuf::from);
+        let adapter = if let Some(interpreter) = interpreter.filter(|_| python) {
+            // The project's own interpreter has the project's debugpy (SPEC-0054 v8 behaviour 6);
+            // asking it runs it, below the trust question above.
+            tokio::task::spawn_blocking(move || ferris_idea_debugger::debugpy_for(&interpreter))
+                .await
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?
+                .map_err(|why| McpError::invalid_params(why, None))?
+        } else if node || kotlin || python || go {
             ferris_idea_debugger::known_adapters()
                 .into_iter()
                 .find(|a| a.name == adapter_name)
@@ -1867,8 +1875,14 @@ impl IdeServer {
         description = "Debug adapters (Debug Adapter Protocol) Ferris IDEA knows: name, languages, start command when installed, and whether this machine lets a debugger run without a password prompt."
     )]
     async fn debug_adapters(&self) -> Result<CallToolResult, McpError> {
+        // This asks for no trust, so nothing of an untrusted project runs (SPEC-0039 v11).
+        let programs = if self.require_trusted().is_ok() {
+            ferris_idea_debugger::Programs::default()
+        } else {
+            ferris_idea_debugger::Programs::without(self.workspace.root())
+        };
         json_result(serde_json::json!({
-            "adapters": ferris_idea_debugger::known_adapters(),
+            "adapters": ferris_idea_debugger::known_adapters_of(&programs),
             "can_debug_unattended": ferris_idea_debugger::can_debug_unattended(),
         }))
     }

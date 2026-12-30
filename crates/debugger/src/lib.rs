@@ -16,14 +16,16 @@ mod kotlin_gate;
 pub mod lifetime;
 pub mod native;
 mod paths;
+mod programs;
 mod protocol;
 pub mod saved;
 mod session;
 pub mod values;
 
 pub use adapters::{
-    Adapter, JsDebugServer, browser_launch, can_debug_unattended, chrome, debugpy_of, delve_binary,
-    js_debug_server, known_adapters, kotlin_debug_adapter, lldb_dap, node_launch, strips_types,
+    Adapter, JsDebugServer, browser_launch, can_debug_unattended, chrome, debugpy_for,
+    delve_binary, js_debug_server, known_adapters, known_adapters_of, kotlin_debug_adapter,
+    lldb_dap, no_debugpy, node_launch, strips_types,
 };
 pub use attach::{
     Process, Runtime, Target, attach, attach_arguments, classify, parse_host_target, processes,
@@ -34,12 +36,13 @@ pub use client::{
     AdapterHost, DapClient, DapConnect, ExceptionTypes, FnHost, HostSettings, HostSources,
 };
 pub use delve::{
-    DelveServer, GoCommand, SERVER_NOTE as DELVE_SERVER_NOTE, attach_go, go_command, go_launch,
-    is_loopback, launch_go, link_mapping,
+    DelveServer, GoCommand, SERVER_NOTE as DELVE_SERVER_NOTE, go_command, go_launch, is_loopback,
+    launch_go, link_mapping,
 };
 pub use extras::{Lang, ThreadInfo, ViewAs};
 pub use kinds::Kind;
 pub use paths::PathMap;
+pub use programs::Programs;
 pub use protocol::{frame, read_message, write_message};
 pub use session::{
     BLOCK_STEPS, Breakpoint, BreakpointRules, CLIENT_SIDE_NOTE, DebugSession, EXCEPTION_LANGUAGES,

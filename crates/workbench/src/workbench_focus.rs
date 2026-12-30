@@ -11,6 +11,9 @@ impl WorkbenchView {
     /// Where the focus rests without a tool window: the active editor, else the shown project
     /// tree, else the empty editor area.
     pub(super) fn resting_focus(&self, cx: &App) -> FocusHandle {
+        if let Some(overview) = self.overview_in_front() {
+            return overview.read(cx).focus();
+        }
         match self.active_editor() {
             Some(e) => e.read(cx).focus(),
             None if self.tool_window_shown(ToolWindow::Project) => self.tree_focus.clone(),
@@ -85,13 +88,14 @@ impl WorkbenchView {
     }
 
     /// What can have the focus in the editor area: the view over the editors, the active editor.
-    fn in_editor_area(&self, cx: &App) -> [Option<FocusHandle>; 6] {
+    fn in_editor_area(&self, cx: &App) -> [Option<FocusHandle>; 7] {
         [
             self.merge.as_ref().map(|v| v.read(cx).focus()),
             self.er.as_ref().map(|v| v.read(cx).focus()),
             self.inbox.as_ref().map(|v| v.read(cx).focus()),
             self.history.as_ref().map(|v| v.read(cx).focus()),
             self.diff.as_ref().map(|v| v.read(cx).focus()),
+            self.overview_in_front().map(|v| v.read(cx).focus()),
             self.active_editor().map(|e| e.read(cx).focus_handle(cx)),
         ]
     }

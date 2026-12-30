@@ -1,6 +1,7 @@
 # SPEC-0393: Agents outlive the window, and the last known state of paired computers (M26.3)
 
-- **Version:** 1 · **Date:** 2026-12-29
+- **Version:** 1.1 · **Date:** 2026-12-29 (v1.1: what cannot be found on macOS is said, behaviour 11, AK-4; before v1.1 the
+  specification promised to name every program that withdrew itself)
 - **Sources:** GEN (own trial of 2026-12-29, section "What happens today"), STD (POSIX process groups and signals; Windows job
   objects), [ADR-0014](../adr/0014-orchestration-principles.md) (the person's stop, limits),
   [ADR-0025](../adr/0025-network-security-for-remote-connections.md) (paired computers, no open port by itself), ADR-0007
@@ -83,7 +84,12 @@ and 14.
     it works with no window open, reaches kept agents within half a second and holds until the person chooses Resume Agents.
 11. **Stopped means gone.** Stop, quitting and Stop All end the agent and what it started: on Unix its own process group and the
     processes still found below it, on Windows its job object. They are asked to end first and killed after 3 s. One that
-    withdrew itself from all of these is named to the person with its process number, never passed over in silence.
+    was found and could not be ended is named to the person with its process number.
+    **(v1.1) Not found on macOS:** a program that left the agent's process group, once all its parents have ended before the agent is
+    stopped. Nothing the system tells about it connects it with the agent any more, so it **goes on and is not named**. To find it, Ferris IDEA would have
+    to read the environment of the person's other programs, which holds secrets, or watch all processes all the time; it does neither, and it ends
+    no process on a guess. On Linux the sandbox ends such a program with the agent. On Windows no agent is hosted yet (SPEC-0347
+    behaviour 6).
 
 ### Quitting
 
@@ -163,7 +169,7 @@ and 14.
 - **AK-3** Given a waiting request, when the window closes, 10 minutes pass on the test's clock and the settings change, then it still waits; it then takes
   exactly one answer. No path in the keeper sends an allowing option.
 - **AK-4** Given an agent that ignores the end of its input and one that started another process, when it is stopped, when the program quits, gets SIGTERM and
-  reaches the deadline, then neither the agent nor what it started is left.
+  reaches the deadline, then neither the agent nor what it started is left, except what behaviour 11 (v1.1) says is not found.
 - **AK-5** Given a killed Ferris IDEA whose agent lives on, when Ferris IDEA starts again, then the agent is ended; an unrelated process with the same number but another start
   time, and an agent of another running Ferris IDEA, are not touched.
 - **AK-6** Given a quit with agents, then after the next start they are Interrupted, none runs, no queued message was sent, and the stored file holds no text of the

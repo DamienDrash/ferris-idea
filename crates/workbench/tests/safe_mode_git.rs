@@ -113,7 +113,9 @@ fn steps(
     settle("branches", dir, &mut seen, cx);
     bench.update_in(cx, |b, w, cx| b.open_push(w, cx));
     settle("push dialog", dir, &mut seen, cx);
-    bench.update(cx, |b, cx| b.rollback_files(&["a.txt".to_owned()], cx));
+    bench.update(cx, |b, cx| {
+        b.rollback_files(&["a.txt".to_owned()], &[], cx);
+    });
     settle("rollback", dir, &mut seen, cx);
     let note = bench.read_with(cx, |b, _| b.status_note().unwrap_or_default().to_owned());
     bench.update(cx, |b, _| b.refresh_branch());

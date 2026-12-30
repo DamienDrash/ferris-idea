@@ -5,6 +5,8 @@
 
 tip-main-menu-button = Main Menu
     .detail = Alt opens it too
+tip-overview-button = Overview
+    .detail = All projects and tasks, and what waits for you
 tip-project-widget = Recent Projects
     .detail = Click to open or switch projects
 tip-branch-widget = Git Branches

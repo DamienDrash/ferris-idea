@@ -76,7 +76,7 @@ impl Server {
 }
 
 /// Waits for the next of `signals`.
-async fn any(signals: &mut [Signal]) {
+pub(crate) async fn any(signals: &mut [Signal]) {
     poll_fn(|cx| {
         let mut all = signals.iter_mut();
         if all.any(|s| s.poll_recv(cx).is_ready()) {

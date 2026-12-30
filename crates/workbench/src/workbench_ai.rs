@@ -1212,9 +1212,12 @@ impl WorkbenchView {
         };
         let (mut old, mut new) = (String::new(), String::new());
         for f in &files {
-            let (b, a) = t
-                .texts(f)
-                .unwrap_or_else(|| (String::new(), "(binary or not recorded)\n".into()));
+            let (b, a) = t.texts(f).unwrap_or_else(|| {
+                (
+                    String::new(),
+                    format!("{}\n", ferris_idea_i18n::t!("diff-turn-no-text")),
+                )
+            });
             if path.is_none() {
                 let head = format!("──── {f} ────\n");
                 old.push_str(&head);
@@ -1230,19 +1233,23 @@ impl WorkbenchView {
         }
         let name = ai_context::mask_secrets(name).0;
         let title = match path {
-            Some(p) => format!("{p} — turn {turn}"),
-            None => format!("Turn {turn} — {} file(s)", files.len()),
+            Some(p) => ferris_idea_i18n::t!("diff-turn-of-file", path = p, turn = turn),
+            None => ferris_idea_i18n::t!("diff-turn", n = files.len(), turn = turn),
         };
         let rows = ferris_idea_vcs::side_by_side(&old, &new);
         let file = path.map(|p| self.root.join(p));
         let view = cx.new(|cx| {
             let v = crate::DiffView::new(title, rows, cx)
                 .with_sides(
-                    &format!("Before turn {turn}"),
-                    &format!("After turn {turn}"),
+                    &ferris_idea_i18n::t!("diff-turn-before", turn = turn),
+                    &ferris_idea_i18n::t!("diff-turn-after", turn = turn),
                 )
                 .with_stepping()
-                .with_banner(format!("Changed by {name} in turn {turn}"));
+                .with_banner(ferris_idea_i18n::t!(
+                    "diff-turn-by",
+                    name = &name,
+                    turn = turn
+                ));
             match &file {
                 Some(f) => v.with_texts(f, &old, &new),
                 None => v,

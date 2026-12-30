@@ -118,6 +118,16 @@ pub fn tree_actions_in(
     out
 }
 
+/// Whether ⌘ is held without ⌃ on macOS, Ctrl without the system key elsewhere: the modifier of
+/// the shortcuts a view handles itself. `macos` is an argument so that both cases are tested on
+/// every system.
+pub fn primary_held(m: &gpui::Modifiers, macos: bool) -> bool {
+    match macos {
+        true => m.platform && !m.control,
+        false => m.control && !m.platform,
+    }
+}
+
 /// The tree key the keymap in use gives a key event: expanding, collapsing and expanding fully
 /// (`SPEC-0275` v13 behaviour 32); `None` for every other key.
 pub fn tree_action_key(k: &gpui::Keystroke) -> Option<crate::tree_nav::TreeKey> {

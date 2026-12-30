@@ -1,4 +1,4 @@
-<!-- translation-of: README.md blob: 2dd16a1803b0a5f2388d1f64acaab18d00826c1e review: needed -->
+<!-- translation-of: README.md blob: edcbeb48c95d8aeec79b135ffc3de690bc31ad5d review: needed -->
 <!-- 本文件是 README.md 的简体中文译文。两者不一致时以英文版为准。上一行记录了翻译所依据的英文版本（git blob）。 -->
 <p align="center">
   <picture>
@@ -108,16 +108,17 @@ brew install --cask damiendrash/tap/ferris-idea
 
 <a id="whats-new"></a><a id="whats-new-in-15"></a>
 
-## 1.19 的新内容
+## 1.20 的新内容
 
-发布于 2026-12-29。
+发布于 2026-12-30。
 
-- 现在提供面向 Intel Mac 的下载。它为实验性（Experimental）：一位贡献者在运行 macOS 15.8.5 的 MacBook Pro（15,1）上测试过它的测试版本；我们没有在自己的硬件上测试过。
-- 停止代理时，它启动的程序也会一并结束；退出时，Ferris IDEA 托管的所有代理都会结束。
-- 在安全模式下，Run、Debug 和 Commit 在按下之前就说明它们已被阻止。
-- 空的 Run 窗口和没有结果的搜索都提供进入下一步的按钮。
-- MCP 服务器提供六个用于多步骤工作的简短指南；指南不授予任何权限。
-- 空输入框中的光标位于提示文字之前。
+- 新的 Overview 标签页列出你的项目及其代理任务：状态、最后一条消息、更改、检查和费用。
+- 概览以等待你处理的每个请求开头；可以直接在那里允许一条命令执行一次。
+- Commit 窗口中的 Rollback 会列出文件，并先把它们的文本保存到 Local History。
+- 已删除的文件在项目树中保留带删除线的一行，并有一个按钮可将其恢复。
+- Commit 窗口、Git 日志、分支和容器现在支持德语、简体中文和保加利亚语。
+- 设置中的快捷键、插件和受信任位置在各自的行上有按钮，可用鼠标或键盘操作。
+- 单击一次即可打开 Search Everywhere 的结果。
 
 通俗说明见[新功能](https://damiendrash.github.io/ferris-idea/whats-new/)（英文）。全部改动见 [CHANGELOG.md](CHANGELOG.md)（英文）。
 
@@ -205,7 +206,7 @@ delete files of the workspace); nobody was asked. Only the user can grant it: �
 > 智能体读取的内容（包括数据库中的行）会发送给其模型的提供商。
 > [所有已知限制](https://damiendrash.github.io/ferris-idea/explanation/security-and-privacy/#known-limits)（英文）
 
-Ferris IDEA 提供 508 个 MCP 工具。于 2026-12-29 用 v1.19.1 统计。数量不说明深度：
+Ferris IDEA 提供 508 个 MCP 工具。于 2026-12-30 用 v1.20.0 统计。数量不说明深度：
 [全部工具及其权限](https://damiendrash.github.io/ferris-idea/reference/mcp-tools/)（英文）。
 
 <a id="use-it-or-not-yet"></a>

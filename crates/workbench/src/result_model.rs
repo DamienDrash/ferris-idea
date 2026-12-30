@@ -28,11 +28,12 @@ impl SideView {
     pub const ALL: [SideView; 3] = [Self::Record, Self::Value, Self::Summary];
 
     /// The tab's title.
-    pub fn title(self) -> &'static str {
+    pub fn title(self) -> String {
+        use ferris_idea_i18n::t;
         match self {
-            Self::Record => "Record",
-            Self::Value => "Value",
-            Self::Summary => "Summary",
+            Self::Record => t!("services-record"),
+            Self::Value => t!("services-side-value"),
+            Self::Summary => t!("services-side-summary"),
         }
     }
 }

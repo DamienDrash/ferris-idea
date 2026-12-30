@@ -103,13 +103,12 @@ it alone from then on.
 | `run.toml` | run configurations. Look for secrets in environment variables before you commit it. |
 | `connections.toml`, `stores.toml` | connections with host and user name, without passwords |
 | `consoles/`, `sql-files.toml` | SQL consoles, and which connection a file uses |
-| `bookmarks.toml`, `breakpoints.toml`, `special-breakpoints.json`, `debug-renderers.json` | bookmarks, breakpoints, and how the debugger shows values |
+| `bookmarks.toml`, `special-breakpoints.json`, `debug-renderers.json` | bookmarks, exception and method breakpoints, and how the debugger shows values |
 | `file-types.toml`, `highlighting.json`, `grammar-ignore.toml`, `copyright.txt`, `entry-points.toml` | file types, highlighting per file, ignored grammar findings, the copyright notice, API folders of a library |
 | `build-tools.toml`, `check-gates.toml`, `python.toml` | build tools, the checks a change has to pass (format, build, tests), the Python interpreter, which is often a path of your computer |
 | `rules/`, `memory/team.toml` | rules and shared notes for agents |
 | `work/` | tickets, if you chose to keep them in the repository |
 | `diagrams/` | exported diagrams |
-| `attribution.json` | which lines an agent wrote, as checksums without the text. It is yours alone; add it to `.gitignore` if you do not want it in commits. |
 
 **Ignored: they stay on your computer**
 
@@ -118,6 +117,8 @@ it alone from then on.
 | `history/` | [local history](/guides/project/local-history/): earlier versions of your files for 30 days, and files deleted in the Project window |
 | `agent-log.jsonl` | one line for each changing call of an agent, without contents |
 | `editor-tabs.json`, `tool-windows.json`, `terminal-sessions.json`, `run-pins.json`, `recent-files` | what the window had open |
+| `breakpoints.toml` | your line breakpoints. To share them, add the line `!breakpoints.toml` at the end of that `.gitignore`. |
+| `attribution.json` | which lines an agent wrote, as checksums without the text |
 | `changelists.toml`, `branch-favorites.toml`, `commit-messages.toml` | changelists, favorite branches, your last commit messages |
 | `worktrees/`, `change-sets/`, `merge-queue.json`, `inbox-marks.json`, `claude-code-sessions.json` | the work of agents before you accept it |
 | `run/`, `profiles/`, `deps/`, `pytest.xml`, `jest.json`, `vitest.json`, `generated-requests.http` | output of runs, tests, the profiler and other tools |

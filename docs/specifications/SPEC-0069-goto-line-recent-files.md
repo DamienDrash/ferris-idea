@@ -1,6 +1,7 @@
 # SPEC-0069: Go to Line and Recent Files
 
-- **Version:** 5 · **Date:** 2026-11-23 (v5: a navigation elsewhere closes Go to Line, Recent Files
+- **Version:** 6 · **Date:** 2026-12-30 (v6: the ignore file also lists `breakpoints.toml` and the record of who
+  changed what, behaviour 3a, AK-8); 2026-11-23 (v5: a navigation elsewhere closes Go to Line, Recent Files
   and Recent Locations, and Escape closes them wherever the focus is, behaviour 10, AK-7; OBS-0119 K1);
   2026-11-14 (v4: the generated ignore file also lists the window state of one user — open tabs, terminal tabs, pinned run configurations — and caches, and is extended line by line, behaviour 3a, AK-6; window check of 2026-11-14; v3 2026-11-13: Recently Changed Files and the edited-only key under the ids of the bundled keymaps, behaviour 9, AK-5; docs/research/KEYMAP_COVERAGE.md; v2 2026-11-06: side-by-side comparison OBS-0023 — current file first,
   tool windows, edited only, footer, Recent Locations)
@@ -41,6 +42,10 @@ Jump to a position and back to recently used files from the keyboard.
      is and where it is. A file whose first line the user replaced is theirs and is not touched.
      Before v4 a generated file that differed from the current list was replaced as a whole,
      which dropped lines a user had added below the comment. [GEN, Security]
+     **(v6)** The file also lists `breakpoints.toml` (SPEC-0091 behaviour 9; `breakpoints` stays for the
+     file of older versions), `attribution.json` and `attribution.json.lock` (SPEC-0340). An entry is
+     not appended when the file already takes it back with `!` before the same name: the person
+     shares that file on purpose. [GEN]
 4. **Recent Files popup:** `RecentFiles` (⌘E / Ctrl+E) lists the recent files, most recent first, with
    the file shown in the editor last, so Enter right away switches to the previous file. Typing filters by
    file name (fuzzy, SPEC-0031). Up/Down move with wrap-around; Enter or a click opens the file. [GEN, OSS]
@@ -96,6 +101,9 @@ Jump to a position and back to recently used files from the keyboard.
   (`crates/workbench/tests/it/keymap_gaps_obs0119.rs::go_to_line_closes_on_navigation_and_on_escape`):
   ⌘L `6` Enter jumps; ⌘L again, then ⌘[ goes back to line 1 and the popup is closed; ⌘L, the
   focus put into the editor, Escape closes the popup.
+- **AK-8 (v6, behaviour 3a)** Under the ignore file of the version before, Git offers neither
+  `breakpoints.toml` nor `attribution.json` nor its lock file for a commit; with `!breakpoints.toml` in
+  the file the breakpoints stay offered.
 
 - **AK-4 (v2)** Current file first (unit test `goto_model::tests::recent_order_filter_and_persistence`);
   recent places merge, keep the changed mark, leave out the caret's place, time in words (unit test

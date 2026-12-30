@@ -1,6 +1,6 @@
 # SPEC-0355: Welcome window
 
-- **Version:** 6 · **Date:** 2026-12-26 (v6: Tab and Shift+Tab reach every control, a ring shows the
+- **Version:** 7 · **Date:** 2026-12-29 (v7: the section Overview of SPEC-0392, behaviour 5a, key ⌘6); 2026-12-26 (v6: Tab and Shift+Tab reach every control, a ring shows the
   focus, and the window's shortcuts use Ctrl on Linux and Windows; until v5 the keys never left the
   search field, so without a mouse nobody could open a folder; behaviour 11, AK-10); 2026-11-23 (v5: the startup animation of behaviour 23 shows the
   Ferris IDEA brand: the crab is built row by row on its grid instead of the bracket's stroke, the
@@ -63,6 +63,11 @@ and plugins before any project is open — instead of the bare folder chooser of
    Customize, Plugins and Learn, each with an icon; the column's foot holds the gear menu
    (behaviour 21). The content of the chosen section fills the rest. Projects is chosen at first.
    [OBS-0095]
+5a. **Overview (v7).** The last section of the column is the overview of all projects and tasks
+    (SPEC-0392) with the number of tasks that wait for the person. Its key (SPEC-0028 behaviour 21)
+    leads to it and back to Projects, Escape back too. Opening a project or a task closes this
+    window as in behaviour 4. Without room for columns, changes, checks and cost stand under the
+    task's message. [SPEC-0392]
 6. **Look.** Colours come from the theme in use (SPEC-0060; by default `Ferris IDEA Dark` or
    `Ferris IDEA Light`): the brand accent marks the chosen section, the focus, the primary button and
    the project squares (ADR-0018); text, separators and hover use the theme's tokens. Icons are the
@@ -100,7 +105,7 @@ and plugins before any project is open — instead of the bare folder chooser of
     macOS keymap) and, while the search is empty, Home and End go to the first and last row
     (SPEC-0275 v19 behaviour 47); Enter opens the selected project; ⌘⌫ removes it from the list; ⌘N is New
     Project, ⌘O Open; ⌘1 to ⌘5 choose the sections in their order (v3: ⌘2 is SSH, ⌘3 Customize,
-    ⌘4 Plugins, ⌘5 Learn; v1 had ⌘1 to ⌘4 without SSH). Everything that has a key can
+    ⌘4 Plugins, ⌘5 Learn; v7: ⌘6 Overview; v1 had ⌘1 to ⌘4 without SSH). Everything that has a key can
     also be clicked. [GEN]
     **v6:** On Linux and Windows these shortcuts use Ctrl for ⌘. **Tab** goes from the search field
     to New Project, Open, Clone Repository, the project list and the selected row's Remove, then to

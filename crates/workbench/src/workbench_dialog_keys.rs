@@ -33,6 +33,7 @@ pub(super) enum Dialog {
     RoomComment,
     RoomHistory,
     RunConfig,
+    Settings,
     Share,
     SqlChoice,
     Stash,
@@ -42,7 +43,7 @@ pub(super) enum Dialog {
 
 impl Dialog {
     /// Every dialog of the window.
-    const ALL: [Dialog; 26] = [
+    pub(super) const ALL: [Dialog; 27] = [
         Dialog::Attach,
         Dialog::Breakpoint,
         Dialog::Breakpoints,
@@ -64,6 +65,7 @@ impl Dialog {
         Dialog::RoomComment,
         Dialog::RoomHistory,
         Dialog::RunConfig,
+        Dialog::Settings,
         Dialog::Share,
         Dialog::SqlChoice,
         Dialog::Stash,
@@ -112,7 +114,8 @@ fn dialog_keys(view: &WorkbenchView, dialog: Dialog, cx: &App) -> Option<Semanti
         Dialog::CopyTable | Dialog::DbRename | Dialog::PluginNetwork | Dialog::PluginRun => {
             return None;
         }
-        Dialog::Devices | Dialog::Pair | Dialog::Share => return None,
+        // No client acts while the Settings are open.
+        Dialog::Devices | Dialog::Pair | Dialog::Settings | Dialog::Share => return None,
         Dialog::Attach => keys("attach", "Attach to Process", effects(&[Debug])),
         // Up and Down go through the breakpoints and store what was typed for the one before.
         Dialog::Breakpoint => keys("breakpoint", "Breakpoint", effects(&[Debug]))
@@ -224,7 +227,7 @@ fn chosen_row(view: &WorkbenchView, cx: &App) -> Option<Vec<Effect>> {
 
 impl WorkbenchView {
     /// Whether `dialog` is open.
-    fn dialog_open(&self, dialog: Dialog) -> bool {
+    pub(super) fn dialog_open(&self, dialog: Dialog) -> bool {
         let room = self.remote_project.as_ref().map(|r| &r.room);
         match dialog {
             Dialog::Attach => self.attach_dialog.is_some(),
@@ -248,6 +251,7 @@ impl WorkbenchView {
             Dialog::RoomComment => self.room_comment_popup().is_some(),
             Dialog::RoomHistory => room.is_some_and(|r| r.history.is_some()),
             Dialog::RunConfig => self.run_config_dialog.is_some(),
+            Dialog::Settings => self.settings.is_some(),
             Dialog::Share => room.is_some_and(|r| r.share.is_some()),
             Dialog::SqlChoice => self.sql_popup.is_some(),
             Dialog::Stash => self.git_ui.stash_dialog.is_some(),
@@ -260,8 +264,7 @@ impl WorkbenchView {
     /// and runs nothing (`SPEC-0124` v24 behaviour 25). Questions the toolkit draws come on top
     /// ([`gpui::Window::has_active_prompt`]).
     pub fn covered(&self) -> bool {
-        self.settings.is_some()
-            || self.drawn_question.is_some()
+        self.drawn_question.is_some()
             || self.name_prompt.is_some()
             || self.delete_confirm.is_some()
             || self.context_menu.is_some()
@@ -316,6 +319,8 @@ mod tests {
             "self.change_bar_overlay(",
             "self.doc_overlay(",
             "crate::semantics::automation_overlay(",
+            // Sentences for a screen reader: without a look, a focus or a click.
+            "self.announcer.frame(",
             "crate::semantics::frame_end(",
         ];
         // Drawn by a function of their own, checked below.
@@ -345,12 +350,6 @@ mod tests {
                 include_str!("workbench_room_comments.rs"),
                 "Dialog::RoomComment",
             ),
-            // The modal layer: no client acts while the Settings are open.
-            (
-                "self.settings.clone()",
-                include_str!("settings_view.rs"),
-                "Role::Dialog",
-            ),
         ];
         let source = include_str!("workbench_view.rs");
         let start = source
@@ -358,6 +357,7 @@ mod tests {
             .expect("the first thing drawn over the window");
         let drawn = &source[start..];
         let drawn = &drawn[..drawn.find("\n    }\n").expect("the end of the render")];
+        assert!(include_str!("workbench_dialogs.rs").contains("self.dialog(dialog, content, cx)"));
         let mut seen = 0;
         for part in drawn.split("\n            .") {
             seen += 1;
@@ -366,7 +366,10 @@ mod tests {
                 assert!(file.contains(keys), "{call} declares no keys ({keys})");
                 continue;
             }
-            let declared = part.contains("self.dialog(") || part.contains("self.closing_popup(");
+            // `dialog_layer` draws through `self.dialog`.
+            let declared = part.contains("self.dialog_layer(")
+                || part.contains("self.dialog(")
+                || part.contains("self.closing_popup(");
             assert!(
                 declared || NO_KEYS.iter().any(|call| part.contains(call)),
                 "a dialog or popup drawn without `self.dialog` or `self.closing_popup`, so \

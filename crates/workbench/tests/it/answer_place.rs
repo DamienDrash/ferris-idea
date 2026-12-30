@@ -40,6 +40,20 @@ fn drawn(cx: &mut VisualTestContext, id: &str) -> Option<(Rect, String)> {
     })
 }
 
+/// The sentences a screen reader speaks: the elements of the frame that are live.
+fn spoken(cx: &mut VisualTestContext) -> Vec<(String, String, ferris_idea_uidriver::Live)> {
+    drawn(cx, "answer");
+    cx.update(|window, _| {
+        let tree = semantics::tree(semantics::window_id(window)).unwrap();
+        let live = tree.iter().filter_map(|n| Some((n, n.node.live()?)));
+        live.map(|(n, urgency)| {
+            let words = n.raw_value().unwrap_or_default().to_owned();
+            (n.test_id().unwrap_or_default().to_owned(), words, urgency)
+        })
+        .collect()
+    })
+}
+
 /// The highlighted row of Notifications.
 fn selected_row(cx: &mut VisualTestContext) -> Option<String> {
     drawn(cx, "notifications-content")?;
@@ -282,5 +296,48 @@ fn the_rows_of_notifications_by_keyboard(cx: &mut TestAppContext) {
     assert!(focused);
     click(cx, "notification-button-1");
     assert_eq!(on(cx), before, "and a click");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// SPEC-0319 AK-32: a refused run is spoken once, however long it stands and whatever is drawn
+/// meanwhile; refused again it is spoken again. A hidden success is not spoken.
+#[gpui::test]
+fn each_answer_is_spoken_once(cx: &mut TestAppContext) {
+    use ferris_idea_uidriver::Live;
+    let root = workspace("answer-spoken", &[("a.txt", "one\n")]);
+    let (bench, cx) = window(&root, cx);
+    open(&bench, cx, &root.join("a.txt"));
+    keys(cx, "cmd-s");
+    let run = |cx: &mut VisualTestContext| {
+        bench.update_in(cx, |b, window, cx| b.run_selected(window, cx));
+        spoken(cx)
+    };
+    let first = run(cx);
+    let refused = note(&bench, cx).expect("Run is refused");
+    let [(id, words, urgency)] = &*first else {
+        panic!("one announcement: {first:?}");
+    };
+    assert_eq!((words, *urgency), (&refused, Live::Assertive));
+    for key in ["x", "right", "cmd-1", "escape"] {
+        keys(cx, key);
+        assert_eq!(spoken(cx), first, "the same element after {key}");
+    }
+    let again = run(cx);
+    assert_eq!(again.len(), 1, "{again:?}");
+    assert_eq!(again[0].1, refused);
+    assert_ne!(again[0].0, *id, "refused again is said again");
+
+    // The next answer takes the place of the first; nothing else is spoken.
+    bench.update(cx, |b, cx| {
+        b.set_answer(StatusAnswer::outcome("Zweig gewechselt"), cx)
+    });
+    let done = spoken(cx);
+    assert_eq!(done.len(), 1);
+    assert_eq!((&*done[0].1, done[0].2), ("Zweig gewechselt", Live::Polite));
+    action(&bench, cx, "FerrisIDEA.SuccessNotes");
+    bench.update(cx, |b, cx| {
+        b.set_answer(StatusAnswer::outcome("Fertig"), cx)
+    });
+    assert!(spoken(cx).iter().all(|(_, words, _)| words != "Fertig"));
     let _ = std::fs::remove_dir_all(&root);
 }

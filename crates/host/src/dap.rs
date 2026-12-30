@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
+use ferris_idea_debugger::Programs;
 use ferris_idea_languages::java_debug::{DebugEndpoint, JavaDebugServer};
 use ferris_idea_session::{Backend, Call, ErrorCode, Right, RpcError, SessionHandle, StreamIn};
 use serde_json::{Value, json};
@@ -66,7 +67,7 @@ struct Known {
 }
 
 /// The adapters of this host.
-fn adapters(options: &HostOptions) -> Vec<Known> {
+fn adapters(options: &HostOptions, root: &Path) -> Vec<Known> {
     // The options' own come first: one of them stands in for the known adapter of its name.
     let mut out: Vec<Known> = Vec::new();
     for (id, cmd) in &options.extra_adapters {
@@ -84,7 +85,7 @@ fn adapters(options: &HostOptions) -> Vec<Known> {
         });
     }
     out.extend(
-        ferris_idea_debugger::known_adapters()
+        ferris_idea_debugger::known_adapters_of(&Programs::for_project(root))
             .into_iter()
             .map(|a| Known {
                 name: a.name.to_owned(),
@@ -297,17 +298,38 @@ fn run_error(message: impl Into<String>) -> RpcError {
     RpcError::new(ErrorCode::Unavailable, message)
 }
 
+/// Where an adapter starts: in the project for a launch, which needs its trust; for an attach,
+/// which does not, without anything of the project (`SPEC-0039` v11 behaviour 6a).
+#[derive(Clone, Copy)]
+struct Place<'a> {
+    root: &'a Path,
+    attach: bool,
+}
+
+impl Place<'_> {
+    fn command(self, program: &str) -> std::io::Result<Command> {
+        if self.attach {
+            Programs::for_project(self.root).command(program)
+        } else {
+            Ok(ferris_idea_core::program_path::command(program, self.root))
+        }
+    }
+}
+
 /// The process of a stdio adapter joined to a link (behaviour 1).
-fn start_stdio(command: &[String], root: &Path) -> Result<(Child, Link), RpcError> {
+fn start_stdio(command: &[String], place: Place) -> Result<(Child, Link), RpcError> {
     let (program, args) = command
         .split_first()
         .ok_or_else(|| internal("the adapter has no command"))?;
-    let mut child = ferris_idea_core::program_path::command(program, root)
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
+    let mut child = place
+        .command(program)
+        .and_then(|mut c| {
+            c.args(args)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+        })
         .map_err(|e| run_error(format!("{program}: {e}")))?;
     let stdin = child.stdin.take().ok_or_else(|| internal("no stdin"))?;
     let stdout = child.stdout.take().ok_or_else(|| internal("no stdout"))?;
@@ -344,17 +366,20 @@ fn wait_line<T: Send + 'static>(
     }
 }
 
-fn spawn_listening(command: &[String], extra: &[String], root: &Path) -> Result<Child, RpcError> {
+fn spawn_listening(command: &[String], extra: &[String], place: Place) -> Result<Child, RpcError> {
     let (program, args) = command
         .split_first()
         .ok_or_else(|| internal("the adapter has no command"))?;
-    ferris_idea_core::program_path::command(program, root)
-        .args(args)
-        .args(extra)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
+    place
+        .command(program)
+        .and_then(|mut c| {
+            c.args(args)
+                .args(extra)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+        })
         .map_err(|e| run_error(format!("{program}: {e}")))
 }
 
@@ -428,13 +453,13 @@ fn socket_argument(adapter: &str, path: &Path) -> String {
 fn start_socket(
     adapter: &str,
     command: &[String],
-    root: &Path,
+    place: Place,
     group: &Group,
 ) -> Result<Connect, RpcError> {
     let dir = private_folder()?;
     *group.folder.lock().unwrap_or_else(|e| e.into_inner()) = Some(dir.clone());
     let path = dir.join("dap.sock");
-    let mut child = spawn_listening(command, &[socket_argument(adapter, &path)], root)?;
+    let mut child = spawn_listening(command, &[socket_argument(adapter, &path)], place)?;
     let waited = wait_line(&mut child, adapter, |l: &str| {
         l.contains("listening").then_some(())
     });
@@ -460,10 +485,10 @@ fn unix_connect(adapter: String, path: PathBuf) -> Connect {
 fn start_socket(
     adapter: &str,
     command: &[String],
-    root: &Path,
+    place: Place,
     group: &Group,
 ) -> Result<Connect, RpcError> {
-    let _ = (command, root, group);
+    let _ = (command, place, group);
     Err(run_error(format!(
         "{adapter} is not supported on this platform yet: it cannot listen privately"
     )))
@@ -471,7 +496,7 @@ fn start_socket(
 
 /// Starts a TCP adapter on a free loopback port of the host (behaviour 3): the `127.0.0.1:…` it
 /// prints is what the backend connects to.
-fn start_tcp(command: &[String], root: &Path, group: &Group) -> Result<Connect, RpcError> {
+fn start_tcp(command: &[String], place: Place, group: &Group) -> Result<Connect, RpcError> {
     let name = command.first().cloned().unwrap_or_default();
     // Off Unix a loopback port has no per-user check (dlv's `--only-same-user` needs Unix), so the
     // adapter is refused (`SPEC-0322` v6 behaviour 3).
@@ -480,7 +505,7 @@ fn start_tcp(command: &[String], root: &Path, group: &Group) -> Result<Connect, 
             "{name} is not supported on this platform yet: it cannot listen privately"
         )));
     }
-    let mut child = spawn_listening(command, &["--listen=127.0.0.1:0".to_owned()], root)?;
+    let mut child = spawn_listening(command, &["--listen=127.0.0.1:0".to_owned()], place)?;
     let waited = wait_line(&mut child, &name, |line: &str| {
         line.split_whitespace()
             .find_map(|w| w.parse::<SocketAddr>().ok())
@@ -588,20 +613,25 @@ fn start_java(
 fn open_adapter(
     call: &Call,
     known: &Known,
+    attach: bool,
     group: &Arc<Group>,
 ) -> Result<(Link, bool, Option<Value>), RpcError> {
     let command = known.command.as_deref().unwrap_or_default();
+    let place = Place {
+        root: &call.root,
+        attach,
+    };
     match known.transport {
         Transport::Stdio => {
-            let (child, link) = start_stdio(command, &call.root)?;
+            let (child, link) = start_stdio(command, place)?;
             group.keep_child(child);
             Ok((link, true, None))
         }
         Transport::Socket | Transport::Tcp => {
             let connect = if known.transport == Transport::Socket {
-                start_socket(&known.name, command, &call.root, group)?
+                start_socket(&known.name, command, place, group)?
             } else {
-                start_tcp(command, &call.root, group)?
+                start_tcp(command, place, group)?
             };
             let link = connect()?;
             *group.connect.lock().unwrap_or_else(|e| e.into_inner()) = Some(connect);
@@ -626,7 +656,7 @@ pub fn bind(backend: &Backend, options: &HostOptions) {
         Right::Debug,
         false,
         move |call| {
-            let list: Vec<Value> = adapters(&opts)
+            let list: Vec<Value> = adapters(&opts, &call.root)
                 .iter()
                 .map(|k| {
                     json!({
@@ -792,7 +822,7 @@ fn start(call: &Call, options: &HostOptions, channels: &Arc<Channels>) -> Result
     {
         return Err(crate::run::trust_refusal(&root));
     }
-    let mut known = adapters(options)
+    let mut known = adapters(options, &call.root)
         .into_iter()
         .find(|a| a.name == name)
         .ok_or_else(|| RpcError::new(ErrorCode::NotFound, format!("no adapter {name:?}")))?;
@@ -805,14 +835,9 @@ fn start(call: &Call, options: &HostOptions, channels: &Arc<Channels>) -> Result
         && call.params["name"].is_string()
         && let Some(python) = plan(call)?["interpreter"].as_str()
     {
-        match ferris_idea_debugger::debugpy_of(python) {
-            Some(command) => known.command = Some(command),
-            None => {
-                why = format!(
-                    "debugpy is not installed on the host, neither for {python} nor for its \
-                     python3; install it with: {python} -m pip install debugpy"
-                );
-            }
+        match ferris_idea_debugger::debugpy_for(Path::new(python)) {
+            Ok(command) => known.command = Some(command),
+            Err(missing) => why = format!("on the host, {missing}"),
         }
     }
     // `debugpy --listen` and a headless Delve server are the adapter themselves: nothing has to
@@ -896,7 +921,7 @@ fn start_inner(
             .ok_or_else(|| run_error(format!("{host} cannot be resolved on the host")))?;
         (tcp_connect(address)()?, false, None)
     } else {
-        open_adapter(call, known, group)?
+        open_adapter(call, known, attach, group)?
     };
     let handle = call.session.clone();
     let exit: Exit = (

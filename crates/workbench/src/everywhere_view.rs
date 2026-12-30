@@ -22,12 +22,15 @@ use crate::EditorView;
 use crate::code_preview::{ExcerptLine, excerpt};
 use crate::everywhere_described::{control, row as describe};
 use crate::everywhere_model::{Filter, Results, Row};
+use crate::everywhere_will;
 use crate::icon_images::icon;
 use crate::palette::Palette;
+use crate::second_click::swallow_rest;
 use crate::semantics::{Annotated, Role, Semantics};
 use crate::tips::{Tipped, declared};
 use crate::workbench_view::c;
 use ferris_idea_ui::tooltip::Control;
+use ferris_idea_uidriver::Live;
 
 /// Id prefix of the settings pages offered among the actions (`SPEC-0067` v5 behaviour 16).
 pub const SETTINGS_PREFIX: &str = "Settings:";
@@ -94,6 +97,8 @@ pub struct EverywhereView {
     extra_actions: Arc<Vec<(String, String)>>,
     /// Actions that do not apply now and are not offered (`SPEC-0004` v6 behaviour 16).
     hidden_actions: BTreeSet<String>,
+    /// The project is in safe mode.
+    held: bool,
     /// Recently opened files, workspace-relative, most recent first, without the current one.
     recent: Arc<Vec<PathBuf>>,
     /// "Include non-project items" (v5 behaviour 13).
@@ -262,6 +267,7 @@ impl EverywhereView {
             searched: None,
             extra_actions: Arc::default(),
             hidden_actions: BTreeSet::new(),
+            held: false,
             recent: Arc::default(),
             everything: false,
             text_options: TextOptions::default(),
@@ -278,6 +284,20 @@ impl EverywhereView {
             remote: None,
             purpose: None,
         }
+    }
+
+    /// Whether the project is in safe mode, so some actions are refused (v18 behaviour 27).
+    pub fn set_held(&mut self, held: bool) {
+        self.held = held;
+    }
+
+    /// What Return or a click does with the chosen row, and whether safe mode refuses it (v18
+    /// behaviour 27); `None` without a row.
+    pub fn will(&self) -> Option<(String, bool)> {
+        let row = self.results.selected_row()?;
+        let line = self.target(row).and_then(|(_, line, _)| line);
+        let said = everywhere_will::sentence(row, line, self.purpose.is_some())?;
+        Some((said, everywhere_will::refused(row, self.held)))
     }
 
     /// What choosing a row does when it is not opening it, shown first in the footer: "Attach to
@@ -1117,13 +1137,18 @@ impl Render for EverywhereView {
                             d.rounded(px(4.))
                                 .when(on, |d| d.bg(c(p.tree_selection)))
                                 .when(!on, |d| d.hover(|s| s.bg(c(p.tree_hover))))
-                                .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
-                                    this.results.selected = Some(i);
-                                    if e.click_count() == 2 {
-                                        this.choose(false, cx);
-                                    }
-                                    cx.notify();
-                                }))
+                                .on_click(cx.listener(
+                                    move |this, e: &gpui::ClickEvent, window, cx| {
+                                        // One click acts (v18 behaviour 4). What came up under the
+                                        // second press of another click is not chosen by it.
+                                        if e.click_count() == 1 {
+                                            this.results.selected = Some(i);
+                                            swallow_rest(e, window);
+                                            this.choose(false, cx);
+                                            cx.notify();
+                                        }
+                                    },
+                                ))
                         };
                         let file_name = |path: &str| {
                             Path::new(path)
@@ -1406,7 +1431,12 @@ impl Render for EverywhereView {
                         false,
                         false,
                     )
-                    .on_click(cx.listener(|this, _, _, cx| this.open_in_find_window(cx))),
+                    .on_click(cx.listener(
+                        |this, e: &gpui::ClickEvent, window, cx| {
+                            swallow_rest(e, window);
+                            this.open_in_find_window(cx);
+                        },
+                    )),
                 )
             });
         let options = self.text_options;
@@ -1487,6 +1517,7 @@ impl Render for EverywhereView {
             None
         };
         let footer = self.footer();
+        let will = self.will();
         let path_row = self
             .results
             .selected_row()
@@ -1549,7 +1580,8 @@ impl Render for EverywhereView {
                 let button = crate::empty_place::button("ew-empty-button", offer.words())
                     .gap_2()
                     .child(div().text_xs().text_color(c(p.ui_muted)).child(key))
-                    .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                    .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
+                        swallow_rest(e, window);
                         this.take_offer(offer, cx);
                     }));
                 crate::empty_place::place("ew-empty", sentence, button)
@@ -1605,6 +1637,36 @@ impl Render for EverywhereView {
                         .bg(c(p.popup_footer))
                         .text_size(px(11.))
                         .text_color(c(p.ui_muted))
+                        // Told to screen readers when it changes: the focus stays in the field while
+                        // the arrow keys go through the rows.
+                        .children(will.map(|(said, refused)| {
+                            let why = refused.then(|| t!("will-refused"));
+                            let whole = match &why {
+                                Some(why) => format!("{said}, {why}"),
+                                None => said.clone(),
+                            };
+                            div()
+                                .id("ew-will")
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .max_w(px(460.))
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_color(c(p.ui_text))
+                                .semantics(Semantics::spoken("ew-will", whole, Live::Polite))
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .text_ellipsis()
+                                        .child(said),
+                                )
+                                .children(why.map(|why| {
+                                    let shield = crate::held_back::shield(12.);
+                                    div().flex().flex_none().gap_1().child(shield).child(why)
+                                }))
+                        }))
                         .child(
                             div()
                                 .flex_1()
@@ -1629,7 +1691,12 @@ impl Render for EverywhereView {
                                     ))
                                     .text_color(c(p.link))
                                     .child("Open in Right Split ⇧⏎")
-                                    .on_click(cx.listener(|this, _, _, cx| this.choose(true, cx))),
+                                    .on_click(cx.listener(
+                                        |this, e: &gpui::ClickEvent, window, cx| {
+                                            swallow_rest(e, window);
+                                            this.choose(true, cx);
+                                        },
+                                    )),
                             )
                         }),
                 )

@@ -1,6 +1,7 @@
 # SPEC-0126: Managing plugins in Settings
 
-- **Version:** 2 · **Date:** 2026-11-05
+- **Version:** 3 · **Date:** 2026-12-29 (v3: buttons on the rows, behaviours 3 and 4, AK-5, roadmap M25.3);
+  2026-11-05 (v2)
 - **Sources:** GEN (IDEs list installed plugins in Settings › Plugins, install one from a file on
   disk, switch plugins off without removing them, and uninstall them; F-080), SPEC-0104 (plugins),
   SPEC-0105 (Settings dialog), ADR-0008, ADR-0016
@@ -21,9 +22,16 @@ into a settings folder.
    plugin of the same file name, enabled or not. The note says what was installed or why not. [GEN]
 3. **Enable / disable:** Enter or a double click switches the selected plugin off or on. A disabled
    plugin stays in the folder as `<name>.wasm.disabled` and is not loaded; its actions leave Search
-   Everywhere at once. [GEN]
-4. **Remove:** Delete asks ("Press Delete again to remove …"), a second Delete removes the file; any
-   other key cancels. On macOS Delete is the ⌫ key: it removes while the search field is empty, and
+   Everywhere at once. v3: each row has the buttons Disable or Enable, Grant Permissions while one it
+   asks for is missing, Withdraw Permissions while it has one (with only some of them both, so that
+   withdrawing never grants first), Revoke Network Access while it has network grants, and Remove.
+   ← and → go over the row and its buttons, Enter and Space press the one with the keys. Rights,
+   switching and removing stay the person's: UI automation cannot press these buttons. The entries of
+   Trusted Locations (SPEC-0278 behaviour 8), of the feature registries (SPEC-0371 behaviour 46) and
+   of Natural Languages (SPEC-0159 behaviour 2) have their buttons in the same way. [GEN, rule 12]
+4. **Remove:** Delete or the button Remove asks: the row shows Remove and Keep, the keys are on Keep
+   (v3), and a line says that Delete again removes it. A second Delete or Remove removes the file;
+   Keep, Esc, another row or another page keeps it. On macOS Delete is the ⌫ key: it removes while the search field is empty, and
    fn+⌫ removes while it has text (v2, hand test 53, D18: only fn+⌫ removed). [GEN]
 5. **MCP:** `plugins` also lists disabled plugins (`disabled`: file, name, problem). Installing,
    enabling and removing stay with the user, as plugins are trusted by the person, not by an agent
@@ -40,6 +48,12 @@ into a settings folder.
   (its action goes and comes back); installing from disk adds a second; ⌫ twice removes it (v2).
 - **AK-4** Hand test (round 4): install the example plugin from Downloads, switch it off and on,
   remove it.
+
+- **AK-5 (v3, behaviours 3 and 4)** In a window of the test harness, once by clicks alone and once by
+  keys alone (`crates/workbench/tests/settings_row_buttons.rs`): a plugin is disabled and enabled, its
+  permissions are granted and withdrawn, also when it has only some, its network grants are revoked,
+  Remove asks, is refused and is confirmed, and the other plugin stays as it is; a trusted location, a
+  registry and a downloaded dictionary are removed, the dictionary is used and no longer used.
 
 ## Out of scope
 A marketplace, updates, signatures, plugin settings, restart prompts (none are needed: plugins load

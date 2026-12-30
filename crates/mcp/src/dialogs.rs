@@ -587,6 +587,11 @@ pub const DIALOGS: &[Dialog] = &[
                 "git_rollback",
                 "paths, delete_added?, dry_run=false (needs the `vcs-write` right)",
             ),
+            tool(
+                "Roll Back Anyway (the local history cannot keep a file)",
+                "git_rollback",
+                "paths, without_history=true, dry_run=false",
+            ),
             tool("Cancel", "git_rollback", "dry_run=true (changes nothing)"),
         ],
         evidence: &["crates/mcp/tests/it/protocol.rs::git_amend_and_rollback_tools"],

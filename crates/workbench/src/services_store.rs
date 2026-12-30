@@ -148,7 +148,7 @@ impl ServicesView {
         store.map_or((0, 0), |s| (s.page, s.page + usize::from(s.more)))
     }
 
-    pub(super) fn view_label(&self, i: usize, view: ResultView) -> &'static str {
+    pub(super) fn view_label(&self, i: usize, view: ResultView) -> String {
         match view {
             ResultView::Text
                 if self
@@ -157,9 +157,11 @@ impl ServicesView {
                     .and_then(|t| t.store.as_ref())
                     .is_some_and(|s| !s.is_key()) =>
             {
-                "JSON"
+                "JSON".into()
             }
-            v => v.label(),
+            ResultView::Table => ferris_idea_i18n::t!("services-view-table"),
+            ResultView::Tree => ferris_idea_i18n::t!("services-view-tree"),
+            ResultView::Text => ferris_idea_i18n::t!("services-view-text"),
         }
     }
 

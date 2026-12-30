@@ -355,3 +355,179 @@ fn an_http_address_of_another_computer_is_refused_where_it_is_entered(
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// Settings on the AI page, high enough that all of it is in view.
+fn ai_page<'a>(
+    tag: &str,
+    cx: &'a mut gpui::TestAppContext,
+) -> (PathBuf, Bench, &'a mut VisualTestContext) {
+    let root = workspace(tag, &[("src/lib.rs", "pub fn a() {}\n")]);
+    let mut s = ferris_idea_core::IdeSettings::default();
+    s.ai.endpoint = "http://127.0.0.1:9/v1".into();
+    let (bench, cx) = window(&root, s, cx);
+    cx.simulate_resize(gpui::size(gpui::px(1372.), gpui::px(3200.)));
+    bench.update_in(cx, |b, window, cx| b.open_settings(Page::Ai, window, cx));
+    draw(cx);
+    (root, bench, cx)
+}
+
+fn sessions(bench: &Bench, cx: &mut VisualTestContext) -> ferris_idea_core::AiSessionSettings {
+    settings(bench, cx).read_with(cx, |v, _| v.ide().ai.sessions.clone())
+}
+
+/// SPEC-0363 AK-55: Sessions and agents applies at once, by clicks alone and by keys alone; a
+/// keyboard approval other than Pointer only is asked about first, with the keys on Keep Off.
+#[gpui::test]
+fn sessions_and_agents_apply_at_once_and_approval_asks(cx: &mut gpui::TestAppContext) {
+    use ferris_idea_core::KeyboardApproval::{Pointer, SpaceTwice};
+    let (root, bench, cx) = ai_page("ai-sessions-rows", cx);
+    let start = sessions(&bench, cx);
+    assert_eq!(start.keyboard_approval, Pointer);
+
+    // By clicks alone.
+    click(cx, "settings-ai-notify-turn-end");
+    assert_ne!(sessions(&bench, cx).notify_turn_end, start.notify_turn_end);
+    click(cx, "settings-ai-notify-turn-end");
+    click(cx, "settings-ai-silence-more");
+    assert_eq!(
+        sessions(&bench, cx).no_sign_of_life_secs,
+        start.no_sign_of_life_secs + 15
+    );
+    click(cx, "settings-ai-silence-less");
+    assert!(sessions(&bench, cx) == start);
+    click(cx, "settings-ai-keyboard-space_twice");
+    assert_eq!(sessions(&bench, cx).keyboard_approval, Pointer, "only asks");
+    assert!(shown(cx, "settings-ai-approval-exposes"));
+    assert_eq!(
+        node(cx, "settings-ai-approval-turn-on", |n| (
+            n.effects.clone(),
+            n.reserved
+        )),
+        Some((
+            Some(vec![ferris_idea_uidriver::tree::Effect::Trust]),
+            Some(ferris_idea_uidriver::tree::Reserved::Settings)
+        )),
+        "the person's own"
+    );
+    click(cx, "settings-ai-approval-keep");
+    assert!(!shown(cx, "settings-ai-approval-exposes"));
+    assert_eq!(sessions(&bench, cx).keyboard_approval, Pointer);
+    click(cx, "settings-ai-keyboard-space_twice");
+    click(cx, "settings-ai-approval-turn-on");
+    assert_eq!(sessions(&bench, cx).keyboard_approval, SpaceTwice);
+    assert!(note(&bench, cx).starts_with("Exposes: "));
+    // Back asks nothing.
+    click(cx, "settings-ai-keyboard-pointer");
+    assert!(sessions(&bench, cx) == start);
+
+    // By keys alone: down to the rows from the first one.
+    settings(&bench, cx).update(cx, |v, cx| v.select_row(0, cx));
+    let to = |cx: &mut VisualTestContext, row: usize| {
+        for _ in 0..30 {
+            if settings(&bench, cx).read_with(cx, |v, _| v.selected()) == row {
+                return;
+            }
+            keys(cx, "down");
+        }
+        panic!("the arrows never reach row {row}");
+    };
+    to(cx, 15);
+    keys(cx, "space");
+    assert_ne!(sessions(&bench, cx).notify_needs_me, start.notify_needs_me);
+    keys(cx, "enter");
+    to(cx, 16);
+    keys(cx, "enter");
+    assert_ne!(sessions(&bench, cx).notify_turn_end, start.notify_turn_end);
+    keys(cx, "space");
+    to(cx, 17);
+    // One Space never opens a door; a repeated Enter keeps it off, as Escape does.
+    keys(cx, "space enter");
+    assert!(!shown(cx, "settings-ai-approval-exposes"));
+    keys(cx, "right enter");
+    assert!(!shown(cx, "settings-ai-approval-exposes"));
+    keys(cx, "right escape");
+    assert!(bench.read_with(cx, |b, _| b.settings_dialog()).is_some());
+    assert!(sessions(&bench, cx) == start);
+    keys(cx, "right right enter");
+    assert_eq!(sessions(&bench, cx).keyboard_approval, SpaceTwice);
+    keys(cx, "left");
+    assert!(sessions(&bench, cx) == start);
+    to(cx, 18);
+    keys(cx, "right right left");
+    assert_eq!(
+        sessions(&bench, cx).no_sign_of_life_secs,
+        start.no_sign_of_life_secs + 15
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// SPEC-0138 AK-20: Enter in a field takes that field alone; closing with a field not applied asks,
+/// and each of the three answers does what it says, by keys and by clicks.
+#[gpui::test]
+fn enter_takes_one_field_and_closing_asks(cx: &mut gpui::TestAppContext) {
+    let (root, bench, cx) = ai_page("ai-close-asks", cx);
+    let open =
+        |cx: &mut VisualTestContext| bench.read_with(cx, |b, _| b.settings_dialog()).is_some();
+    let endpoint = saved_endpoint(&bench, cx);
+    retype(cx, "Endpoint", "http://127.0.0.1:9/half");
+    retype(cx, "Model", "one");
+    keys(cx, "enter");
+    assert_eq!(saved_model(&bench, cx), "one");
+    assert_eq!(saved_endpoint(&bench, cx), endpoint, "the neighbour stays");
+    assert!(shown(cx, "settings-ai-unsaved-Endpoint"));
+
+    // By click: the question names the field; Keep Editing goes back into it.
+    click(cx, "settings-close");
+    assert!(open(cx));
+    let said = settings(&bench, cx).read_with(cx, |v, cx| v.status_text(cx).0);
+    assert_eq!(said, "Not applied yet: Endpoint. Close anyway?");
+    click(cx, "settings-close-stay");
+    assert!(open(cx) && !shown(cx, "settings-close-stay"));
+    assert_eq!(field(&bench, cx, ENDPOINT), "http://127.0.0.1:9/half");
+    type_text(cx, "2");
+    assert!(
+        field(&bench, cx, ENDPOINT).contains('2'),
+        "the field has the keys"
+    );
+    // By keys: Tab leaves the field, Escape asks, Escape again stays, Discard closes.
+    keys(cx, "tab escape");
+    assert!(shown(cx, "settings-close-stay"));
+    keys(cx, "escape");
+    assert!(open(cx) && !shown(cx, "settings-close-stay"));
+    keys(cx, "tab escape tab enter");
+    assert!(!open(cx), "discarded");
+    let in_effect = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| ferris_idea_workbench::appearance::ide_settings(cx).ai)
+    };
+    assert_eq!(in_effect(cx).endpoint, endpoint);
+
+    // Apply and Close.
+    bench.update_in(cx, |b, window, cx| b.open_settings(Page::Ai, window, cx));
+    draw(cx);
+    retype(cx, "Model", "two");
+    click(cx, "settings-close");
+    click(cx, "settings-close-apply");
+    assert!(!open(cx));
+    assert_eq!(in_effect(cx).model, "two");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// SPEC-0388 behaviour 70: in a dialog of the usual height the question of "Approve with the
+/// keyboard" rolls into view with its answers, which have the keys.
+#[gpui::test]
+fn the_question_about_approval_rolls_into_view(cx: &mut gpui::TestAppContext) {
+    let (root, bench, cx) = ai_page("ai-approval-in-view", cx);
+    cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(800.)));
+    draw(cx);
+    settings(&bench, cx).update(cx, |v, cx| v.select_row(17, cx));
+    keys(cx, "right");
+    for _ in 0..3 {
+        draw(cx);
+    }
+    for id in ["settings-ai-approval-keep", "settings-ai-approval-turn-on"] {
+        let (whole, seen) = node(cx, id, |n| (n.bounds(), n.visible_bounds)).expect(id);
+        let seen = seen.unwrap_or_else(|| panic!("{id} is out of view"));
+        assert!(seen.h >= whole.h - 0.5, "{id}: {seen:?} of {whole:?}");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}

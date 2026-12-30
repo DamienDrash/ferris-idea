@@ -1,6 +1,7 @@
 # SPEC-0388: Settings dialog, rebuilt: page tree, search that lands on the control, honest rows, agent rights
 
-- **Version:** 1.2 · **Date:** 2026-12-23 (v1.2: behaviour 70, an outline that can be seen where the
+- **Version:** 1.3 · **Date:** 2026-12-29 (v1.3: behaviour 17, the text fields of the AI Assistant page
+  keep Apply and Revert) · 2026-12-23 (v1.2: behaviour 70, an outline that can be seen where the
   theme's focus colour cannot; v1.1: behaviours 1 and 1a, leaving the dialog; v1: 2026-12-21)
 - **Sources:** GEN (a settings dialog with a page tree, a search, per-row state and reset; common
   knowledge about desktop programs); STD (WCAG 2.2: 1.3.1, 1.4.1, 1.4.3, 1.4.11, 2.1.1, 2.4.3,
@@ -52,7 +53,7 @@ of the search-first draft; the rights table over all projects; no motto-like gro
    - The focus stays in the dialog. Should anything take it to the window below, the next key brings
      it back and acts in the dialog, so Escape always works.
    - Shortcuts and menu items for the window below do nothing; the status line of the window says
-     "Close Settings first". What concerns the window or the program as a whole still works: Quit,
+     "Close the dialog first". What concerns the window or the program as a whole still works: Quit,
      closing the project, Minimize, Zoom, full screen, the next window, the emergency stops, the
      editor font size and Compact mode.
    - A dialog that opens over Settings has the keys until it closes.
@@ -120,7 +121,13 @@ of the search-first draft; the rights table over all projects; no motto-like gro
 17. **One apply rule.** Switches, segments and lists apply and save at once. A text or number
     field applies on Enter and on leaving the field; while it differs from the saved value it
     shows "● not applied" beside the label, and Escape in the field restores the saved value. No
-    page has an Apply button, no section is a draft. This also holds for the AI pages. [GEN]
+    page has an Apply button, no section is a draft. This also holds for the AI pages, with one
+    exception (**v1.3**, the owner's decision of 2026-11-30, confirmed on 2026-12-29): each text
+    field of the AI Assistant page (endpoint, model and API key, and the completion's own endpoint
+    and model) keeps **Apply** and **Revert** beside it and does not apply on leaving the field.
+    An endpoint and a key belong together, and a half-typed one must never be used or stored.
+    SPEC-0138 behaviours 13a, 13b and 13h say how they work; the switches, segments and lists of
+    the same page, "Sessions and agents" included, apply at once. [GEN]
 18. **Status line.** A line of 28 px at the foot of the dialog, outside the scroll area, on every
     page, names the last change in words with both values ("Font size is now 14 (was 13)") and
     the file written, and offers Undo. It is a live region (role Status), so the change is spoken.

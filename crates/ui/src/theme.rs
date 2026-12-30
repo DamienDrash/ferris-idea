@@ -177,6 +177,12 @@ impl ThemeId {
             .find(|t| t.name().eq_ignore_ascii_case(name.trim()))
     }
 
+    /// Whether the theme's files are Ferris IDEA's own: the brand themes and the ones written from
+    /// public palettes. The other themes are open files taken over unchanged.
+    pub fn is_own(self) -> bool {
+        self.is_brand() || self.palette_files().is_some()
+    }
+
     /// The theme file and editor scheme of an own theme from a public palette, written in the
     /// format of the brand themes (`SPEC-0060` v16 behaviour 21); `None` for the other themes.
     fn palette_files(self) -> Option<(&'static str, &'static str)> {

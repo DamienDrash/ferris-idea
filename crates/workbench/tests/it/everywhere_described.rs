@@ -6,16 +6,16 @@
 use std::collections::BTreeMap;
 
 use ferris_idea_uidriver::tree::UiNode;
-use ferris_idea_uidriver::{AxAction, Effect, Reserved, Role};
+use ferris_idea_uidriver::{AxAction, Reserved, Role};
 use ferris_idea_workbench::semantics::{self, Consumer};
 use ferris_idea_workbench::{EverywhereView, WorkbenchView};
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, point, px};
 
 use crate::db_refactor_retest::{until, window};
 
-type Nodes = BTreeMap<String, UiNode>;
+pub(crate) type Nodes = BTreeMap<String, UiNode>;
 
-fn draw(cx: &mut VisualTestContext) {
+pub(crate) fn draw(cx: &mut VisualTestContext) {
     for _ in 0..3 {
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
@@ -25,7 +25,7 @@ fn draw(cx: &mut VisualTestContext) {
 /// What the popup says, by test id. Everything that can be pressed or read has a role and a name, and
 /// what can be pressed declares what that does.
 #[track_caller]
-fn said(cx: &mut VisualTestContext) -> Nodes {
+pub(crate) fn said(cx: &mut VisualTestContext) -> Nodes {
     draw(cx);
     cx.update(|window, _| {
         let tree = semantics::tree(semantics::window_id(window)).unwrap();
@@ -41,7 +41,9 @@ fn said(cx: &mut VisualTestContext) -> Nodes {
             // A tooltip's mark drawn after the description of its control takes its place.
             let id = node.test_id().unwrap_or_default().to_owned();
             assert_ne!(node.role(), Role::GenericContainer, "no role: {id}");
-            let name = node.name().unwrap_or_default();
+            // The sentence of a spoken label is its value (SPEC-0319 behaviour 45c).
+            let spoken = node.live().and(node.raw_value());
+            let name = node.name().or(spoken).unwrap_or_default();
             assert!(!name.trim().is_empty(), "no name: {id} {:?}", node.role());
             if node.node.supports_action(AxAction::Click) {
                 assert!(node.effects.is_some(), "no effects: {id}");
@@ -55,18 +57,18 @@ fn said(cx: &mut VisualTestContext) -> Nodes {
     })
 }
 
-fn act(bench: &Entity<WorkbenchView>, cx: &mut VisualTestContext, id: &str) {
+pub(crate) fn act(bench: &Entity<WorkbenchView>, cx: &mut VisualTestContext, id: &str) {
     bench.update_in(cx, |b, window, cx| b.menu_action(id, window, cx));
     draw(cx);
 }
 
-fn ask(popup: &Entity<EverywhereView>, cx: &mut VisualTestContext, query: &str) {
+pub(crate) fn ask(popup: &Entity<EverywhereView>, cx: &mut VisualTestContext, query: &str) {
     popup.update(cx, |v, cx| v.set_query(query, cx));
 }
 
 /// The row called `name`, once it is there.
 #[track_caller]
-fn row(cx: &mut VisualTestContext, name: &str) -> UiNode {
+pub(crate) fn row(cx: &mut VisualTestContext, name: &str) -> UiNode {
     let mut found = None;
     until(cx, name, |cx| {
         let rows = said(cx).into_values();
@@ -115,7 +117,7 @@ fn what_search_everywhere_shows_has_a_role_and_a_name(cx: &mut TestAppContext) {
     ask(&popup, cx, "quokka");
     let file = row(cx, "quokka.txt");
     assert_eq!(file.node.description(), Some("in notes"));
-    assert_eq!(file.opens, None, "a file only opens");
+    assert_eq!(file.reserved, None, "a file only opens");
     let class = row(cx, "Quokka");
     assert_eq!(class.node.description(), Some("of zoo, zoo.py, line 1"));
     let all = said(cx);
@@ -167,12 +169,11 @@ fn what_search_everywhere_shows_has_a_role_and_a_name(cx: &mut TestAppContext) {
     popup.update(cx, |v, cx| v.set_preview(true, cx));
     assert!(said(cx).contains_key("ew-preview-pane"));
 
-    // An action: a click selects it, running it by a double click is the person's.
+    // An action: a click runs it, so the click is the person's.
     click(cx, "ew-tab-Actions");
     ask(&popup, cx, "Save All");
     let action = row(cx, "Save All");
-    assert_eq!(action.effects.as_deref(), Some(&[Effect::None][..]));
-    assert_eq!(action.opens, Some(Reserved::Decision));
+    assert_eq!(action.reserved, Some(Reserved::Decision));
     ask(&popup, cx, "/a");
     until(cx, "the commands", |cx| {
         said(cx).contains_key("ew-command-hint")

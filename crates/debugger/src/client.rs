@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 use std::io::{BufReader, Read, Write};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -91,10 +91,19 @@ fn each_text(value: &mut Value, change: &dyn Fn(&str) -> String) {
 impl DapClient {
     /// Starts the adapter `command` (program and arguments).
     pub fn start(command: &[String]) -> Result<Self, DapError> {
+        Self::start_from(&crate::Programs::default(), command)
+    }
+
+    /// Like [`DapClient::start`], with the programs it may use.
+    pub(crate) fn start_from(
+        programs: &crate::Programs,
+        command: &[String],
+    ) -> Result<Self, DapError> {
         let (program, args) = command
             .split_first()
             .ok_or_else(|| DapError::Protocol("empty adapter command".into()))?;
-        let mut command = Command::new(word_for_program(program));
+        let failed = |e| DapError::Start(format!("{program}: {e}"));
+        let mut command = programs.command(program).map_err(failed)?;
         command
             .args(args.iter().map(|a| word_for_program(a)))
             .stdin(Stdio::piped())
@@ -104,9 +113,7 @@ impl DapClient {
         // kotlin-debug-adapter).
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
-        let mut child = command
-            .spawn()
-            .map_err(|e| DapError::Start(format!("{program}: {e}")))?;
+        let mut child = command.spawn().map_err(failed)?;
         let stdin = child.stdin.take().ok_or_else(|| DapError::io("no stdin"))?;
         let stdout = child
             .stdout
@@ -503,6 +510,8 @@ fn terminate_group(leader: u32) {
 
 #[cfg(all(test, unix))]
 mod tests {
+    use std::process::Command;
+
     use super::*;
 
     fn alive(pid: u32) -> bool {

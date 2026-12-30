@@ -5,6 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
+use ferris_idea_i18n::{Protected, protected};
 use ferris_idea_vcs::{OpOutcome, Repo, SwitchTo, UpdateInfo};
 use gpui::{AppContext, Context, Entity, Window};
 
@@ -176,6 +177,20 @@ impl WorkbenchView {
         }
     }
 
+    /// A question about losing work: it takes only texts of the bundled languages (`SPEC-0369`
+    /// behaviours 33 and 34).
+    fn show_protected_question(
+        &mut self,
+        question: Protected,
+        answers: Vec<Protected>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        chosen: impl Fn(&mut Self, usize, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let answers = answers.into_iter().map(String::from).collect();
+        self.show_popup_question(question.into(), answers, window, cx, chosen);
+    }
+
     /// Asks whether to delete the merged branch (`SPEC-0068` v5 behaviour 22). Keep is selected,
     /// so a Return meant for the text deletes nothing, and the main branch is never offered.
     fn offer_branch_delete(&mut self, source: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -183,12 +198,11 @@ impl WorkbenchView {
             return;
         }
         let into = self.branch.clone().unwrap_or_else(|| "HEAD".into());
-        let title = format!("Merged '{source}' into '{into}'");
-        self.show_popup_question(
-            title,
+        self.show_protected_question(
+            protected!("git-asks-merged", branch = &source, into = &into),
             vec![
-                format!("Keep '{source}'"),
-                format!("Delete branch '{source}'"),
+                protected!("git-asks-branch-keep", branch = &source),
+                protected!("git-asks-branch-delete", branch = &source),
             ],
             window,
             cx,
@@ -318,7 +332,7 @@ impl WorkbenchView {
         let headings = vec![false; rows.len()];
         let items = rows.clone();
         let view = cx.new(|cx| {
-            crate::ChoiceView::new("Rollback: check the files".into(), items, cx)
+            crate::ChoiceView::new(protected!("git-asks-rollback-choose").into(), items, cx)
                 .with_checks(checked, headings)
                 .with_none_ignored()
                 .with_effects(&[crate::semantics::Effect::VcsWrite])
@@ -358,14 +372,45 @@ impl WorkbenchView {
     ) {
         let title = crate::vcs_ops_model::rollback_question(&paths);
         let button = crate::vcs_ops_model::rollback_button(paths.len());
-        self.show_popup_question(
+        self.show_protected_question(
             title,
-            vec![button, "Cancel".into()],
+            vec![button, protected!("git-asks-cancel")],
             window,
             cx,
-            move |this, i, _window, cx| {
+            move |this, i, window, cx| {
                 if i == 0 {
-                    this.rollback_files(&paths, cx);
+                    let unkept = this.rollback_files(&paths, &[], cx);
+                    if !unkept.is_empty() {
+                        this.confirm_rollback_unkept(paths.clone(), unkept, window, cx);
+                    }
+                }
+            },
+        );
+    }
+
+    /// The second question, once the Local History could not keep the texts of `unkept`; Cancel
+    /// comes first (`SPEC-0063` v16 behaviour 27).
+    fn confirm_rollback_unkept(
+        &mut self,
+        paths: Vec<String>,
+        unkept: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_protected_question(
+            crate::vcs_ops_model::rollback_unkept(&unkept),
+            vec![
+                protected!("git-asks-cancel"),
+                protected!("git-asks-rollback-anyway"),
+            ],
+            window,
+            cx,
+            move |this, i, window, cx| {
+                if i == 1 {
+                    let more = this.rollback_files(&paths, &unkept, cx);
+                    if !more.is_empty() {
+                        this.confirm_rollback_unkept(paths.clone(), more, window, cx);
+                    }
                 }
             },
         );
@@ -373,8 +418,14 @@ impl WorkbenchView {
 
     /// Rolls `paths` (repository-relative) back to HEAD: the Local History keeps their state
     /// before under the label "Before Rollback" and names the step "Rollback"; open editors show
-    /// what the rollback wrote (behaviour 12).
-    pub fn rollback_files(&mut self, paths: &[String], cx: &mut Context<Self>) {
+    /// what the rollback wrote (behaviour 12). When it cannot keep a file that is not one of
+    /// `accepted`, nothing is rolled back and those files are given back.
+    pub fn rollback_files(
+        &mut self,
+        paths: &[String],
+        accepted: &[String],
+        cx: &mut Context<Self>,
+    ) -> Vec<String> {
         let repo = Repo::discover(&self.root);
         let workdir = repo
             .as_ref()
@@ -386,8 +437,19 @@ impl WorkbenchView {
             .flat_map(|w| paths.iter().map(move |p| w.join(p)))
             .collect();
         let refs: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
-        ferris_idea_languages::undo_group::record_history_before(&self.root, &refs, "Rollback");
-        let done = repo.and_then(|r| r.rollback(paths, false, false));
+        let done = repo.and_then(|r| {
+            let plan = r.rollback(paths, false, true)?;
+            let unkept = crate::commit_view::keep_before_rollback(&self.root, &r, &plan);
+            if unkept.iter().any(|f| !accepted.contains(f)) {
+                return Ok(Err(unkept));
+            }
+            r.rollback(paths, false, false).map(Ok)
+        });
+        let done = match done {
+            Ok(Err(unkept)) => return unkept,
+            Ok(Ok(o)) => Ok(o),
+            Err(e) => Err(e),
+        };
         self.status = Some(match done {
             Ok(o) => {
                 let n = o.restored.len() + o.unstaged.len() + o.deleted.len();
@@ -412,6 +474,7 @@ impl WorkbenchView {
             Err(e) => format!("Rollback failed: {e}"),
         });
         cx.notify();
+        Vec::new()
     }
 
     /// Opens the stash dialog (`Git.Stash`, `SPEC-0106` v3 behaviour 14).

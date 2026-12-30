@@ -19,8 +19,8 @@ use crate::icon_images::icon;
 use crate::menu_button::MenuButton as _;
 use crate::palette::Palette;
 use crate::run_list_model::{
-    Choice, FilterKey, ListInput, ListRow, NOTHING_MATCHES, RowAction, RowKind, choice,
-    escape_clears, filtered, menu, row_for_digit, rows as list_rows, typed,
+    Choice, FilterKey, ListInput, ListRow, RowAction, RowKind, choice, escape_clears, filtered,
+    menu, nothing_matches, row_for_digit, rows as list_rows, typed,
 };
 use crate::run_model::{Console, LineKind, command_line};
 use crate::test_tree_model::{
@@ -2079,7 +2079,7 @@ impl Render for RunChooser {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_color(c(p.ui_muted))
-                    .child("Run Configurations")
+                    .child(t!("run-list-title"))
                     // The typed text beside the title, as in the other filtering lists.
                     .when_some(typed_text, |d, text| {
                         d.child(div().text_color(c(p.ui_text)).child(text))
@@ -2093,7 +2093,7 @@ impl Render for RunChooser {
                         .flex()
                         .items_center()
                         .text_color(c(p.ui_dim))
-                        .child(NOTHING_MATCHES),
+                        .child(nothing_matches()),
                 )
             })
             .children(rows.into_iter().enumerate().map(|(i, row)| {

@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use ferris_idea_workbench::appearance::{CurrentIdeSettings, IdeSettingsFile, ThemeFile};
 use ferris_idea_workbench::{RemoteStateDir, WorkbenchView};
-use ferris_idea_workbench::{THIS_COMPUTER_ROW, this_computer_field};
+use ferris_idea_workbench::{this_computer_field, this_computer_row};
 use gpui::{TestAppContext, VisualTestContext, px};
 
 /// SPEC-0317 v16.1 AK-28.
@@ -53,7 +53,7 @@ fn remote_development_opens_a_folder_of_this_computer(cx: &mut TestAppContext) {
     let texts = view.read_with(vcx, |v, _| v.texts());
     let this = texts
         .iter()
-        .position(|t| t == THIS_COMPUTER_ROW)
+        .position(|t| *t == this_computer_row())
         .unwrap_or_else(|| panic!("no This Computer row in {texts:?}"));
     // Before every SSH host: only recent projects come first, the configuration's host after it.
     assert!(
@@ -67,7 +67,7 @@ fn remote_development_opens_a_folder_of_this_computer(cx: &mut TestAppContext) {
 
     // Choosing it fills the field with the host and the home folder.
     view.update(vcx, |v, cx| {
-        assert!(v.select_text(THIS_COMPUTER_ROW));
+        assert!(v.select_text(&this_computer_row()));
         v.press("enter", cx);
     });
     vcx.run_until_parked();

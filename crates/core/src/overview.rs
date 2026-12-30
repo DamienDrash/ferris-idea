@@ -16,6 +16,7 @@ use sha2::{Digest, Sha256};
 use crate::agent_host::PendingPermission;
 use crate::ai_sessions::{self, Kind, Say, Session, Status};
 
+pub mod kept;
 pub mod local;
 pub mod looks;
 pub mod sources;
@@ -273,6 +274,12 @@ pub struct Request {
     pub asked: Asked,
     /// Its mark ([`seen_mark`]).
     pub mark: String,
+    /// The agent takes a yes for this one time.
+    pub can_allow: bool,
+    /// The agent takes a no.
+    pub can_refuse: bool,
+    /// The person refused a similar one in this turn.
+    pub refused_before: bool,
 }
 
 impl Request {
@@ -295,6 +302,9 @@ impl Request {
             asked_at: p.asked_at,
             asked,
             mark: seen_mark(id, p),
+            can_allow: p.options.iter().any(|o| o.kind == "allow_once"),
+            can_refuse: p.options.iter().any(|o| o.kind.starts_with("reject_")),
+            refused_before: p.similar_refused.is_some(),
         }
     }
 }

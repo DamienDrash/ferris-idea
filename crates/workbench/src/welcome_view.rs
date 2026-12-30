@@ -16,8 +16,10 @@ use gpui::{
 };
 
 use crate::icon_images::icon;
+use crate::overview_view::{OverviewEvent, OverviewView};
 use crate::palette::Palette;
 use crate::projects_view::Form;
+use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
 use crate::settings_model::Page;
 use crate::welcome_model::{
     GearItem, LEARN, LearnTarget, MIN_SIZE, OpenRow, ProjectRow, Section, WINDOW_SIZE,
@@ -184,6 +186,12 @@ pub struct WelcomeView {
     focus: FocusHandle,
     /// The project list's: arrows, Enter and Space act on the selected project (v6).
     list_focus: FocusHandle,
+    /// The overview of all projects and tasks (`SPEC-0392` behaviour 22), once it was shown, and
+    /// how many tasks wait.
+    overview: Option<Entity<OverviewView>>,
+    overview_feed: Entity<crate::overview_feed::OverviewFeed>,
+    waiting: usize,
+    _overview_events: Vec<Subscription>,
     _ssh_events: Subscription,
     _form_events: Option<Subscription>,
     _settings_events: Option<Subscription>,
@@ -205,6 +213,13 @@ impl WelcomeView {
                 WelcomeSshEvent::FocusList => this.refocus = true,
             }
             cx.notify();
+        });
+        let overview_feed = crate::overview_feed::shared(cx);
+        let waits = cx.observe(&overview_feed, |this: &mut Self, feed, cx| {
+            let waiting = feed.read(cx).overview().now.waiting;
+            if std::mem::replace(&mut this.waiting, waiting) != waiting {
+                cx.notify();
+            }
         });
         let mut view = Self {
             path_width: 800. - PATH_CHROME,
@@ -232,6 +247,10 @@ impl WelcomeView {
             shown_title: t!("welcome-title"),
             focus: cx.focus_handle(),
             list_focus: cx.focus_handle(),
+            overview: None,
+            waiting: overview_feed.read(cx).overview().now.waiting,
+            overview_feed,
+            _overview_events: vec![waits],
             _ssh_events: ssh_events,
             _form_events: None,
             _settings_events: None,
@@ -280,7 +299,54 @@ impl WelcomeView {
             // The configuration is read when the section is first shown, not at start-up.
             self.ssh.update(cx, |s, cx| s.ensure_loaded(cx));
         }
+        if section == Section::Overview {
+            let view = self.overview_section(cx);
+            view.update(cx, |v, _| v.comes_to_front());
+        }
         cx.notify();
+    }
+
+    /// The overview of all projects and tasks (`SPEC-0392` behaviour 22), made when it is first
+    /// shown.
+    fn overview_section(&mut self, cx: &mut Context<Self>) -> Entity<OverviewView> {
+        if let Some(view) = &self.overview {
+            return view.clone();
+        }
+        let feed = self.overview_feed.clone();
+        let view = cx.new(|cx| OverviewView::new(feed, None, cx).narrow());
+        let events = cx.subscribe(
+            &view,
+            |this: &mut Self, _, event: &OverviewEvent, cx| match event {
+                OverviewEvent::Leave => {
+                    this.set_section(Section::Projects, cx);
+                    this.refocus = true;
+                }
+                OverviewEvent::OpenProject(root) => this.open_path(root, cx),
+                OverviewEvent::OpenTask { root, session } => {
+                    this.open_path(root, cx);
+                    if this.note.is_none() {
+                        let (root, session) = (root.clone(), session.clone());
+                        cx.defer(move |cx| {
+                            crate::workbench_view::overview::show_session_of(&root, session, cx)
+                        });
+                    }
+                }
+            },
+        );
+        self._overview_events.push(events);
+        self.overview = Some(view.clone());
+        view
+    }
+
+    /// Shows `section` and gives it the keys.
+    fn go_to_section(&mut self, section: Section, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_section(section, cx);
+        if section == Section::Overview {
+            let view = self.overview_section(cx);
+            window.focus(&view.read(cx).first_focus(), cx);
+        } else if self.has_search(cx) {
+            window.focus(&self.focus, cx);
+        }
     }
 
     /// Every row of the recent list.
@@ -845,6 +911,24 @@ impl WelcomeView {
         let k = &event.keystroke;
         let key = k.key.as_str();
         let m = &k.modifiers;
+        // The key of the overview leads there and back (SPEC-0392 behaviour 22).
+        let stroke = ferris_idea_ui::keymap::Keystroke::from_platform(
+            key, m.control, m.alt, m.shift, m.platform,
+        );
+        let overview = stroke.is_some_and(|stroke| {
+            let keymap = crate::keymaps::current();
+            let bound = keymap.actions_for(&stroke, None);
+            bound.contains(&crate::workbench_view::overview::OVERVIEW)
+        });
+        if overview {
+            let to = match self.section {
+                Section::Overview => Section::Projects,
+                _ => Section::Overview,
+            };
+            self.go_to_section(to, window, cx);
+            cx.stop_propagation();
+            return;
+        }
         // Tab goes through the search field, the content and the column (behaviour 11, v6).
         if key == "tab" && !m.control && !m.alt && !m.platform {
             self.gear = None;
@@ -922,7 +1006,7 @@ impl WelcomeView {
                     s.remove_shown(selected, cx)
                 }),
                 digit => match Section::of_digit(digit) {
-                    Some(s) => self.set_section(s, cx),
+                    Some(s) => self.go_to_section(s, window, cx),
                     None => return,
                 },
             }
@@ -1063,6 +1147,7 @@ fn section_label(section: Section) -> String {
         Section::Customize => t!("welcome-section-customize"),
         Section::Plugins => t!("welcome-section-plugins"),
         Section::Learn => t!("welcome-section-learn"),
+        Section::Overview => t!("overview-title"),
     }
 }
 
@@ -1165,8 +1250,17 @@ impl WelcomeView {
                 );
             }
             let chosen = section == self.section;
-            let badge = (section == Section::Plugins && !self.plugins.is_empty())
-                .then(|| self.plugins.len().to_string());
+            let count = match section {
+                Section::Plugins => self.plugins.len(),
+                Section::Overview => self.waiting,
+                _ => 0,
+            };
+            let badge = (count > 0).then(|| count.to_string());
+            let name = match section {
+                Section::Overview if count > 0 => t!("overview-button-waiting", count = count),
+                section => section_label(section),
+            };
+            let id = format!("welcome-section-{}", section.title().to_lowercase());
             column = column.child(
                 stop(div().id(("welcome-section", section as usize)))
                     .mx_2()
@@ -1192,11 +1286,17 @@ impl WelcomeView {
                                 .child(n),
                         )
                     })
+                    .relative()
+                    .semantics(
+                        Semantics::new(Role::Tab)
+                            .name(name)
+                            .test_id(id)
+                            .selected(chosen)
+                            .action(AxAction::Click)
+                            .effects(&[Effect::None]),
+                    )
                     .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
-                        this.set_section(section, cx);
-                        if this.has_search(cx) {
-                            window.focus(&this.focus, cx);
-                        }
+                        this.go_to_section(section, window, cx);
                     })),
             );
         }
@@ -1741,6 +1841,20 @@ impl Render for WelcomeView {
             Section::Customize => self.render_customize(cx),
             Section::Plugins => self.render_plugins(cx),
             Section::Learn => self.render_learn(cx),
+            Section::Overview => {
+                let title = self
+                    .note
+                    .clone()
+                    .map(|note| div().px_4().py_1().child(note));
+                let view = self.overview_section(cx);
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .child(view)
+                    .children(title)
+                    .into_any_element()
+            }
         };
         div()
             .id("welcome")
@@ -1793,20 +1907,19 @@ impl Render for WelcomeView {
                     "settings-layer",
                     top,
                     &focus,
+                    &focus,
                     dialog,
                 ))
             })
             .when_some(self.import.clone(), |d, preview| {
-                d.child(
-                    div()
-                        .absolute()
-                        .top(px(60.))
-                        .left_0()
-                        .right_0()
-                        .flex()
-                        .justify_center()
-                        .child(preview),
-                )
+                let focus = preview.read(cx).focus();
+                d.child(crate::modal_layer::modal_layer(
+                    "import-layer",
+                    60.,
+                    &focus,
+                    &focus,
+                    preview,
+                ))
             })
             // Last: the frame's semantic tree is complete when this paints.
             .children(crate::semantics::frame_end(false))

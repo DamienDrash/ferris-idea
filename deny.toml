@@ -46,10 +46,9 @@ ignore = [
   # Font shaping and parsing, in the running product. Input is installed system fonts, not project content.
   { id = "RUSTSEC-2026-0192", reason = "2026-11-09 ttf-parser 0.20, 0.21 and 0.25: through GPUI and its image stack; raising our own copy would not remove it. Revisit if a Ferris IDEA path ever loads fonts from untrusted files." },
   # The screen reader link of GPUI on Linux: accesskit_unix 0.22 and its atspi crates, the only ones
-  # still on zbus 5 (`[bans]` below keeps it so); not built on macOS or Windows. Every release of
-  # accesskit_unix (newest 0.24.2) and of atspi (0.30.0) needs zbus 5, so no update helps yet.
-  { id = "RUSTSEC-2026-0724", reason = "2026-12-27 zbus 5.13 (Linux only), one path: accesskit_unix. No zbus 5 has the fix; everything else is on zbus 6.9. It uses zbus for two connections: the session bus, only to learn whether a screen reader is on, and the accessibility bus. Attack: a program of the same user that already runs on one of these buses, and a bus that passes unknown header fields on (dbus-broker, dbus-daemon before 1.13). Lost: the screen reader no longer reads the window until Ferris IDEA is restarted; no data, no password, no other function. Drop it when atspi and accesskit_unix are on zbus 6 and GPUI takes them. Ends 2027-03-31: then update or decide anew." },
-  { id = "RUSTSEC-2026-0371", reason = "2026-12-27 zbus_names, unmaintained: merged into zbus 6; through the same path as RUSTSEC-2026-0724 and gone with it. Informational, no known vulnerability." },
+  # still on zbus 5 (`[bans]` below keeps it so); not built on macOS or Windows. zbus 5.19.2 has the
+  # fixes of RUSTSEC-2026-0724 and -0740; the crates zbus 5 brings along are unmaintained.
+  { id = "RUSTSEC-2026-0371", reason = "2026-12-27 zbus_names, unmaintained: merged into zbus 6; through zbus 5 of accesskit_unix (Linux only) and gone when atspi and accesskit_unix are on zbus 6. Informational, no known vulnerability." },
   { id = "RUSTSEC-2026-0370", reason = "2026-12-27 zvariant: same path as RUSTSEC-2026-0371." },
   { id = "RUSTSEC-2026-0372", reason = "2026-12-27 zvariant_derive: same path as RUSTSEC-2026-0371." },
 ]
@@ -58,10 +57,10 @@ ignore = [
 multiple-versions = "warn"
 wildcards = "deny"
 allow-wildcard-paths = true
-# RUSTSEC-2026-0724 is accepted above for the screen reader link alone, but an ignored id counts for
-# every version of the crate: a second path to an affected zbus fails here.
+# An ignored id counts for every version of a crate: a second path to zbus 5, whose helper crates are
+# accepted above for the screen reader link alone, fails here.
 deny = [
-  { crate = "zbus:<6.9.0", wrappers = ["accesskit_unix", "atspi-common", "atspi-proxies"], reason = "RUSTSEC-2026-0724: only the screen reader link of GPUI may use it" },
+  { crate = "zbus:<6.10.0", wrappers = ["accesskit_unix", "atspi-common", "atspi-proxies"], reason = "zbus 5: only the screen reader link of GPUI may use it" },
 ]
 
 [sources]

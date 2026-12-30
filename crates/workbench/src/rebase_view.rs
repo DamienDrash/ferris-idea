@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use std::ops::Range;
 
+use ferris_idea_i18n::{Protected, protected};
 use ferris_idea_vcs::{
     CommitDetails, DiffRow, LineChangeKind, Repo, TodoAction, TodoEntry, WordRanges, change_starts,
     changed_words,
@@ -17,6 +18,7 @@ use gpui::{
 
 use crate::commit_model::status_color_key;
 use crate::palette::Palette;
+use crate::vcs_ops_model::keys;
 use crate::workbench_view::c;
 
 /// What the dialog asks the workbench to do.
@@ -37,7 +39,7 @@ pub struct RebaseView {
     /// The message field while a reword is edited.
     message: gpui::Entity<crate::editor_view::EditorView>,
     editing: bool,
-    note: Option<String>,
+    note: Option<Protected>,
     /// The repository, to read the selected commit's details (`SPEC-0145` v3 behaviour 7).
     root: Option<PathBuf>,
     details: Option<CommitDetails>,
@@ -254,7 +256,7 @@ impl RebaseView {
 
     /// The dialog's title: the base as the commit the rebase starts from (hand test 71, D34).
     pub fn title(&self) -> String {
-        format!("Interactive Rebase onto {}", self.base_label)
+        protected!("git-asks-rebase-title", base = &self.base_label).into()
     }
 
     /// Whether the reword message field is open.
@@ -279,7 +281,7 @@ impl RebaseView {
 
     /// The note under the list (why Start is refused).
     pub fn note(&self) -> Option<&str> {
-        self.note.as_deref()
+        self.note.as_ref().map(Protected::as_str)
     }
 
     /// Selects row `i`.
@@ -346,20 +348,20 @@ impl RebaseView {
     }
 
     /// Why the list cannot run, if it cannot (checked again by the rebase itself).
-    pub fn problem(&self) -> Option<String> {
+    pub fn problem(&self) -> Option<Protected> {
         if let Some(first) = self.entries.iter().find(|e| e.action != TodoAction::Drop)
             && matches!(first.action, TodoAction::Squash | TodoAction::Fixup)
         {
-            return Some(format!(
-                "{} has no earlier commit to {} into",
-                first.short_id,
-                first.action.word()
+            return Some(protected!(
+                "git-asks-rebase-no-earlier",
+                commit = &first.short_id,
+                action = first.action.word()
             ));
         }
         self.entries
             .iter()
             .find(|e| e.action == TodoAction::Reword && e.message.is_none())
-            .map(|e| format!("reword of {} needs a message", e.short_id))
+            .map(|e| protected!("git-asks-rebase-no-message", commit = &e.short_id))
     }
 
     /// Starts the rebase unless the list is refused.
@@ -449,7 +451,7 @@ impl RebaseView {
 }
 
 impl Render for RebaseView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::current();
         let selected = self.selected;
         let editing = self.editing;
@@ -458,7 +460,7 @@ impl Render for RebaseView {
             .track_focus(&self.focus)
             .occlude()
             .capture_key_down(cx.listener(Self::on_key))
-            .w(px(980.))
+            .w(crate::vcs_ops_view::fitting(980., window))
             .max_w_full()
             .p_3()
             .flex()
@@ -475,44 +477,61 @@ impl Render for RebaseView {
                     .child(self.title()),
             )
             .child(
-                div().flex().gap_3().child(
                 div()
-                    .id("rebase-entries")
-                    .flex_1()
-                    .min_w_0()
-                    .max_h(px(360.))
-                    .overflow_y_scroll()
-                    .children(self.entries.iter().enumerate().map(|(i, e)| {
-                        let subject = match (&e.action, &e.message) {
-                            (TodoAction::Reword, Some(m)) => format!("{}  →  {m}", e.subject),
-                            _ => e.subject.clone(),
-                        };
+                    .flex()
+                    .gap_3()
+                    .child(
                         div()
-                            .id(("rebase-entry", i))
-                            .h(px(24.))
-                            .px_2()
-                            .flex()
-                            .items_center()
-                            .gap_3()
-                            .rounded(px(4.))
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .when(i == selected, |d| d.bg(c(p.tree_selection)))
-                            .when(e.action == TodoAction::Drop, |d| {
-                                d.text_color(c(p.ui_dim)).line_through()
-                            })
-                            .child(div().w(px(56.)).text_color(c(p.ui_muted)).child(e.action.word()))
-                            // The id stays readable on the selection (dim text vanished there).
-                            .child(div().w(px(64.)).text_color(c(p.ui_muted)).child(e.short_id.clone()))
-                            .child(subject)
-                            .on_click(cx.listener(
-                                move |this, _: &gpui::ClickEvent, window, cx| {
-                                    this.click_row(i, window, cx)
-                                },
-                            ))
-                    })),
-                )
-                .child(self.commit_pane(cx)),
+                            .id("rebase-entries")
+                            .flex_1()
+                            .min_w_0()
+                            .max_h(px(360.))
+                            .overflow_y_scroll()
+                            .children(self.entries.iter().enumerate().map(|(i, e)| {
+                                let subject = match (&e.action, &e.message) {
+                                    (TodoAction::Reword, Some(m)) => {
+                                        format!("{}  →  {m}", e.subject)
+                                    }
+                                    _ => e.subject.clone(),
+                                };
+                                div()
+                                    .id(("rebase-entry", i))
+                                    .h(px(24.))
+                                    .px_2()
+                                    .flex()
+                                    .items_center()
+                                    .gap_3()
+                                    .rounded(px(4.))
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .when(i == selected, |d| d.bg(c(p.tree_selection)))
+                                    .when(e.action == TodoAction::Drop, |d| {
+                                        d.text_color(c(p.ui_dim)).line_through()
+                                    })
+                                    .child(
+                                        div()
+                                            .w(px(56.))
+                                            .flex_none()
+                                            .text_color(c(p.ui_muted))
+                                            .child(e.action.word()),
+                                    )
+                                    // The id stays readable on the selection (dim text vanished there).
+                                    .child(
+                                        div()
+                                            .w(px(64.))
+                                            .flex_none()
+                                            .text_color(c(p.ui_muted))
+                                            .child(e.short_id.clone()),
+                                    )
+                                    .child(subject)
+                                    .on_click(cx.listener(
+                                        move |this, _: &gpui::ClickEvent, window, cx| {
+                                            this.click_row(i, window, cx)
+                                        },
+                                    ))
+                            })),
+                    )
+                    .child(self.commit_pane(cx)),
             )
             .children(self.diff_pane(cx))
             .when(editing, |d| {
@@ -521,16 +540,59 @@ impl Render for RebaseView {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(div().text_color(c(p.ui_muted)).child("New message"))
-                        .child(crate::metrics::field_frame().flex_1().child(self.message.clone())),
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_color(c(p.ui_muted))
+                                .child(String::from(protected!("git-asks-rebase-message"))),
+                        )
+                        .child(
+                            crate::metrics::field_frame()
+                                .flex_1()
+                                .child(self.message.clone()),
+                        ),
                 )
             })
             .when_some(self.note.clone(), |d, n| {
-                d.child(div().text_color(c(p.ui_muted)).child(n))
+                d.child(div().text_color(c(p.ui_muted)).child(String::from(n)))
             })
-            .child(div().text_xs().text_color(c(p.ui_dim)).child(keys(
-                "P pick · R reword · S squash · F fixup · D drop · ⌥↑/⌥↓ move · Tab files · Enter starts · Escape cancels",
-            )))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_xs()
+                            .text_color(c(p.ui_dim))
+                            .child(keys(
+                                &protected!("git-asks-rebase-keys"),
+                                cfg!(target_os = "macos"),
+                            )),
+                    )
+                    .child(
+                        crate::modal_layer::dialog_button(
+                            "rebase-cancel",
+                            String::from(protected!("git-asks-cancel")),
+                            false,
+                        )
+                        .on_click(
+                            cx.listener(|_, _: &gpui::ClickEvent, _, cx| {
+                                cx.emit(RebaseEvent::Close)
+                            }),
+                        ),
+                    )
+                    .child(
+                        crate::modal_layer::dialog_button(
+                            "rebase-start",
+                            String::from(protected!("git-asks-rebase-start")),
+                            true,
+                        )
+                        .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.start(cx))),
+                    ),
+            )
     }
 }
 
@@ -541,18 +603,20 @@ impl RebaseView {
         let Some(d) = &self.details else {
             return div()
                 .w(px(380.))
+                .max_w(gpui::relative(0.4))
                 .flex_none()
                 .text_color(c(p.ui_dim))
                 .child(if self.root.is_some() {
-                    "Reading the commit…"
+                    protected!("git-asks-rebase-reading").into()
                 } else {
-                    ""
+                    String::new()
                 })
                 .into_any_element();
         };
         let (current, active) = (self.file, self.in_files);
         div()
             .w(px(380.))
+            .max_w(gpui::relative(0.4))
             .flex_none()
             .flex()
             .flex_col()
@@ -611,7 +675,10 @@ impl RebaseView {
                         e.child(
                             div()
                                 .text_color(c(p.ui_muted))
-                                .child(format!("committed by {by}")),
+                                .child(String::from(protected!(
+                                    "git-asks-rebase-committer",
+                                    name = by
+                                ))),
                         )
                     }),
             )
@@ -704,9 +771,9 @@ impl RebaseView {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .child(div().text_color(c(p.ui_muted)).child(format!(
-                    "{path} — {}",
-                    keys("F7/⇧F7 next/previous change, Escape closes")
+                .child(div().text_color(c(p.ui_muted)).child(keys(
+                    &protected!("git-asks-rebase-diff-keys", path = path),
+                    cfg!(target_os = "macos"),
                 )))
                 .child(
                     div()
@@ -721,12 +788,6 @@ impl RebaseView {
                 .into_any_element(),
         )
     }
-}
-
-/// A shortcut of this dialog written for the platform: ⌘ is Ctrl and ⌥ is Alt outside macOS
-/// (`SPEC-0028` v8 behaviour 13).
-fn keys(text: &str) -> String {
-    ferris_idea_ui::keymap::local_keys(text, cfg!(target_os = "macos"))
 }
 
 #[cfg(test)]

@@ -87,7 +87,7 @@ impl Render for DragGhost {
 /// `SPEC-0319`), `color` is the thumb's.
 pub fn vertical(
     id: &'static str,
-    name: &'static str,
+    name: impl Into<String>,
     handle: &ScrollHandle,
     color: Hsla,
 ) -> Stateful<Div> {

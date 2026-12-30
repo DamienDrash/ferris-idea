@@ -50,6 +50,7 @@ fn jdk_tool(name: &str) -> PathBuf {
     std::env::var_os("JAVA_HOME")
         .map(|home| PathBuf::from(home).join("bin").join(name))
         .filter(|tool| tool.is_file())
+        .or_else(|| crate::Programs::default().find(name))
         .unwrap_or_else(|| PathBuf::from(name))
 }
 

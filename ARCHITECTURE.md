@@ -117,9 +117,9 @@ graph TD
   mcp --> containers
   mcp --> formats
   mcp --> http-script
-  mcp --> languages
   mcp --> nosql
   mcp --> plugins
+  mcp --> preview
   mcp --> profiler
   mcp --> terminal
   mcp --> uidriver
@@ -133,6 +133,7 @@ graph TD
   nosql --> database
   pairing --> session
   plugins --> core
+  preview --> languages
   profiler --> core
   remote --> debugger
   remote --> pairing
@@ -194,6 +195,7 @@ graph TD
 | `crates/ai` | `ferris-idea-ai` | optional AI Assistant (`SPEC-0138`), off by default: an OpenAI-compatible endpoint the user names, or the provider's own command line program for a subscription (ADR-0017) | `ferris-idea-http`; API keys in the OS keychain |
 | `crates/ui` | `ferris-idea-ui` | themes and colour schemes (`SPEC-0060`), bundled icons, keymaps (`SPEC-0028`), tool window layout (`SPEC-0167`) — no UI toolkit | `quick-xml`, `serde_json` |
 | `crates/formats` | `ferris-idea-formats` | Ferris IDEA exchange files (`SPEC-0303`): import preview, import, export without secrets, Share link; the envelope, shapes and migrations are `core::format` | `toml`; JSON Schemas in `docs/formats/` |
+| `crates/preview` | `ferris-idea-preview` | what the preview beside the code shows, without interface code (`SPEC-0394`): JSON as tree and table, CSV, pictures, SVG, Markdown | `image` and `resvg` with limits; the Markdown reader of `languages`; no network |
 | `crates/claude-link` | `ferris-idea-claude-link` | the link Claude Code connects to in a Ferris IDEA terminal: selection, open files, diagnostics, and diffs the user accepts or rejects (`SPEC-0358`) | loopback WebSocket |
 | `crates/http-script` | `ferris-idea-http-script` | response handler scripts of request files: a sandboxed JavaScript engine in a process of its own, and the approval store (`SPEC-0046`) | the Boa engine, in a separate process |
 | `crates/i18n` | `ferris-idea-i18n` | the localized user interface: message catalog, language choice, fallback to English (`SPEC-0369`, ADR-0042) | Fluent files in `locales/` |
@@ -203,7 +205,7 @@ graph TD
 | `crates/sdk` | `ferris-idea-sdk` | early preview: call Ferris IDEA's capabilities from Rust over stdio, with stable error codes; the API will change | JSON over standard input and output |
 | `crates/refactoring` | `ferris-idea-refactoring` | empty placeholder: LSP refactorings and undo groups live in `languages` and `editor`, SQL rename in `database` | — |
 | `crates/workbench` | `ferris-idea-workbench` | window, editor view, project tree, tabs, tool windows, dialogs and popups | `gpui` (ADR-0003) |
-| `crates/mcp` | `ferris-idea-mcp` | MCP server: agents use the IDE as a tool (`SPEC-0006`, 508 tools in v1.19.1, ADR-0008) | `rmcp`; stdio, and Streamable HTTP on loopback over `hyper` (`SPEC-0221`) |
+| `crates/mcp` | `ferris-idea-mcp` | MCP server: agents use the IDE as a tool (`SPEC-0006`, 508 tools in v1.20.0, ADR-0008) | `rmcp`; stdio, and Streamable HTTP on loopback over `hyper` (`SPEC-0221`) |
 | `crates/app` | `ferris-idea` | binary: CLI, composition root, window self-test, MCP HTTP server of the running window | `gpui`, `tokio` |
 | `crates/bench` | `ferris-idea-bench` | performance budgets and the headless benchmark harness (`SPEC-0260`); not part of the product | `toml`; measures `editor` and `languages` directly |
 | `crates/hardening` | `ferris-idea-hardening` | fuzz targets for parsers and protocol decoders and the long-session MCP soak test (M8.2); not part of the product | depends on the domain crates and `mcp` it exercises; `cargo-fuzz` project beside it |

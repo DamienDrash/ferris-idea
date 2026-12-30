@@ -61,7 +61,8 @@ hand.
 2. **Download:** Enter (or a click) downloads the selected dictionary's `.dic` and `.aff` from the
    LibreOffice project at the fixed commit, checks both against the size and SHA-256 Ferris IDEA knows,
    and keeps them in `dictionaries` of the user's settings folder (written through temporary files;
-   a failed check keeps nothing). It is then used. Delete removes it. Downloading is the user's
+   a failed check keeps nothing). It is then used. Delete removes it, as
+   does Remove on its row; Use and Stop Using do what Space does (SPEC-0126 v3 behaviour 3). Downloading is the user's
    action only; no file is downloaded without it. v2: Enter on the built-in dictionary chooses it
    without a download; Delete on it removes nothing and says it is built in. v4: a built-in dictionary
    is never downloaded (the catalog's link names where its files come from); Delete on it removes

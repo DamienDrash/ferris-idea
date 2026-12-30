@@ -327,3 +327,45 @@ fn an_entry_names_only_stored_contents() {
     assert!(history.content("a.txt", 0).is_err());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// SPEC-0063 v16 AK-17 (behaviour 27): what is kept before a rollback, and what is said not to be.
+#[test]
+fn keep_records_and_names_what_it_cannot_keep() {
+    let d = Dir::new("keep");
+    let root = d.root().canonicalize().unwrap();
+    let project = root.join("project");
+    d.write("project/src/a.txt", "mine");
+    d.write(
+        "project/big.txt",
+        &"x".repeat(MAX_RECORDED_BYTES as usize + 1),
+    );
+    d.write("beside.txt", "outside of the project");
+    let mut files = vec![
+        "project/src/a.txt".to_owned(),
+        "project/gone.txt".to_owned(),
+        "project/big.txt".to_owned(),
+        "beside.txt".to_owned(),
+    ];
+    let mut not_kept = files[2..].to_vec();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(root.join("beside.txt"), project.join("link.txt")).unwrap();
+        files.push("project/link.txt".to_owned());
+        not_kept.push("project/link.txt".to_owned());
+    }
+    let mut h = LocalHistory::beneath(&project, Path::new(HISTORY_DIR)).unwrap();
+    for _ in 0..2 {
+        assert_eq!(h.keep(&root, &files, "Before Rollback"), not_kept);
+    }
+    let h = LocalHistory::open(&project).unwrap();
+    let revs = h.revisions("src/a.txt");
+    assert_eq!(revs.len(), 2, "one label, however often: {revs:?}");
+    assert_eq!(revs[0].label.as_deref(), Some("Before Rollback"));
+    assert_eq!(
+        h.content("src/a.txt", revs[1].id).unwrap().unwrap(),
+        b"mine"
+    );
+    for name in ["gone.txt", "big.txt", "link.txt", "../beside.txt"] {
+        assert!(h.revisions(name).is_empty(), "{name}");
+    }
+}

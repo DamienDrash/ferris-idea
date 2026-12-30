@@ -748,6 +748,7 @@ fn hand_tests_64_and_69_endpoint_key_explain_and_errors(cx: &mut TestAppContext)
     type_text(cx, &fake.endpoint);
     click(cx, "settings-ai-field-Model");
     type_text(cx, "fake-small");
+    keys(cx, "enter"); // Each field applies its own (SPEC-0138 v11).
     click(cx, "settings-ai-field-API key");
     type_text(cx, KEY);
     keys(cx, "enter");

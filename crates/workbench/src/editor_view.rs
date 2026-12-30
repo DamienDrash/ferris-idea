@@ -138,6 +138,19 @@ fn line_runs(
     runs
 }
 
+/// `coloured` on the line the debugger paused at (`SPEC-0060` v18 behaviour 16); text on a box of its
+/// own, such as a parameter hint, keeps its colour.
+fn paused_styles(
+    coloured: Vec<(Range<usize>, ferris_idea_ui::theme::TextStyle)>,
+    p: &Palette,
+) -> Vec<(Range<usize>, ferris_idea_ui::theme::TextStyle)> {
+    let mut coloured = coloured;
+    for (_, style) in coloured.iter_mut().filter(|(_, s)| s.background.is_none()) {
+        style.foreground = Some(p.on_execution_line(style.foreground.unwrap_or(p.text)));
+    }
+    coloured
+}
+
 /// The syntax styles of the line `line` (char range of the buffer) shown as `display`, by display
 /// byte, from the highlight `spans` of the painted range (`SPEC-0027`).
 fn syntax_runs(
@@ -6223,6 +6236,12 @@ impl EditorView {
         let styled = |len: usize, style: &ferris_idea_ui::theme::TextStyle| {
             styled_run(len, style, &base, p.text)
         };
+        // The line the debugger paused at has a background of its own (SPEC-0060 behaviour 16).
+        let paused_at = self.execution_line;
+        let on_line = |line: usize, colour: u32| match paused_at == Some(line) {
+            true => p.on_execution_line(colour),
+            false => colour,
+        };
         let digits = layout::gutter_digits(total);
         let digit_width = text_system
             .shape_line("0".into(), font_size, &[run(1, p.text)], None)
@@ -6525,7 +6544,13 @@ impl EditorView {
                 })
                 .collect();
             let coloured = crate::semantic_model::overlay(&coloured, &unused);
-            let runs = line_runs(&coloured, display.text.len(), &base, p.text);
+            let coloured = if self.execution_line == Some(line) {
+                paused_styles(coloured, p)
+            } else {
+                coloured
+            };
+            let plain_text = on_line(line, p.text);
+            let runs = line_runs(&coloured, display.text.len(), &base, plain_text);
             let italic: Vec<Range<usize>> = runs
                 .iter()
                 .scan(0usize, |start, r| {
@@ -6695,11 +6720,7 @@ impl EditorView {
                 size(bounds.size.width - gutter, px(line_height())),
             );
             if self.execution_line == Some(line) {
-                frame.line_backgrounds.push((
-                    row,
-                    p.scheme_background("EXECUTIONPOINT_ATTRIBUTES")
-                        .unwrap_or(0x2d4e8a),
-                ));
+                frame.line_backgrounds.push((row, p.execution_line()));
             } else if look.is_some_and(|l| l.tints_line()) {
                 frame.line_backgrounds.push((
                     row,
@@ -6764,6 +6785,7 @@ impl EditorView {
                     NoteKind::Warning => p.problem_mark("WARNING_ATTRIBUTES"),
                     NoteKind::Error => p.problem_mark("ERRORS_ATTRIBUTES"),
                 };
+                let colour = on_line(line, colour);
                 let text = note.text.clone();
                 let shaped_note = text_system.shape_line(
                     text.clone().into(),
@@ -7017,10 +7039,7 @@ impl EditorView {
             // A debugger value after the text and any placeholder, before the count (SPEC-0091
             // v15 behaviour 41): one after the other, never over each other.
             if let Some((_, value)) = self.inline_values.iter().find(|(l, _)| *l == line) {
-                let colour = p
-                    .scheme_foreground("DEBUGGER_INLINED_VALUES")
-                    .or_else(|| p.scheme_color("DEBUGGER_INLINED_VALUES"))
-                    .unwrap_or(p.line_number);
+                let colour = on_line(line, p.debugger_value());
                 let text = value.clone();
                 let shaped_value = text_system.shape_line(
                     text.clone().into(),
@@ -7038,6 +7057,7 @@ impl EditorView {
                 let colour = p
                     .scheme_foreground("INLAY_TEXT_WITHOUT_BACKGROUND")
                     .unwrap_or(p.line_number);
+                let colour = on_line(line, colour);
                 let shaped_label = text_system.shape_line(
                     label.to_owned().into(),
                     font_size,
@@ -8440,6 +8460,25 @@ mod colour_role_tests {
         }
         let name = line.find("name").unwrap();
         assert!(!style_at(name).underline);
+    }
+
+    /// SPEC-0060 v18 AK-26 on the editor's own styles: code on the paused line is moved until it reads,
+    /// a parameter hint on a box of its own is not.
+    #[test]
+    fn code_on_the_paused_line_reads() {
+        use ferris_idea_ui::theme::{TextStyle, ThemeId, contrast};
+        for id in [ThemeId::FerrisIdeaDark, ThemeId::FerrisIdeaLight] {
+            let p = Palette::for_theme(id);
+            let comment = p.capture("comment");
+            let hint = TextStyle {
+                background: Some(0x808080),
+                ..comment.clone()
+            };
+            let drawn = super::paused_styles(vec![(0..3, comment), (3..6, hint.clone())], p);
+            let colour = drawn[0].1.foreground.unwrap();
+            assert!(contrast(colour, p.execution_line()) >= 4.5, "{id:?}");
+            assert_eq!(drawn[1].1.foreground, hint.foreground, "{id:?}");
+        }
     }
 
     /// SPEC-0027 v7 AK-10 through the editor's own path: the visible lines are highlighted as a

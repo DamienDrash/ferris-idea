@@ -31,6 +31,7 @@ pub mod control;
 pub mod device;
 pub mod identity;
 pub mod inner;
+pub mod leaving;
 pub mod operations;
 pub mod pair;
 mod people;
@@ -524,6 +525,19 @@ pub fn serve_cli(args: &[String]) -> ExitCode {
             pair::switch_off(&state, o.key_file)
         });
     }
+    if !o.workspace && !o.stdio && !o.pair && !o.wss {
+        eprintln!("error: ferris-idea serve needs --stdio, --pair or --wss");
+        return ExitCode::from(2);
+    }
+    // From here on it can host agents, and every way it ends goes through this (`SPEC-0393`
+    // behaviour 14).
+    let _leaving = match leaving::agents_end_with_this_program() {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
     if o.workspace {
         return match (o.folders.as_slice(), &o.run_dir, o.stdio || o.pair || o.wss) {
             ([folder], Some(dir), false) => inner::run(folder, dir),
@@ -534,10 +548,6 @@ pub fn serve_cli(args: &[String]) -> ExitCode {
                 ExitCode::from(2)
             }
         };
-    }
-    if !o.stdio && !o.pair && !o.wss {
-        eprintln!("error: ferris-idea serve needs --stdio, --pair or --wss");
-        return ExitCode::from(2);
     }
     if [o.stdio, o.pair, o.wss].into_iter().filter(|m| *m).count() > 1 {
         eprintln!("error: --stdio, --pair and --wss exclude each other");
@@ -654,7 +664,7 @@ pub fn serve_cli(args: &[String]) -> ExitCode {
             writer: Box::new(std::io::stdout()),
             closer: Arc::new(move || {
                 if watcher.sessions() == 0 {
-                    std::process::exit(0);
+                    leaving::leave(ferris_idea_core::agent_host::ending::Grace::QUIT);
                 }
             }),
         });
@@ -671,7 +681,7 @@ pub fn serve_cli(args: &[String]) -> ExitCode {
         // Standard input cannot be interrupted; without any session the process ends instead.
         closer: Arc::new(move || {
             if watcher.sessions() == 0 {
-                std::process::exit(0);
+                leaving::leave(ferris_idea_core::agent_host::ending::Grace::QUIT);
             }
         }),
     };
@@ -845,9 +855,12 @@ pub fn mcp_stdio(path: &std::path::Path) -> Result<(), Box<dyn std::error::Error
             nested::refuse_starts(why);
         }
     }
+    let leaving = leaving::agents_end_with_this_program()?;
     let runtime = tokio::runtime::Runtime::new()?;
     ferris_idea_languages::pool::enable();
     let served = runtime.block_on(ferris_idea_mcp::serve_stdio(workspace));
+    // Before the runtime, which would wait for calls that wait for an agent.
+    drop(leaving);
     ferris_idea_languages::pool::shutdown();
     served.map_err(|e| e.to_string().into())
 }

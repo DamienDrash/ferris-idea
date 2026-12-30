@@ -15,7 +15,8 @@ const FORMER_GENERATED_HEADER: &str = "# Machine-local IDECraft state"; // rebra
 pub const LOCAL_STATE_IGNORE: &str = "# Machine-local Ferris IDEA state\nhistory/\nrecent-files\nagent-log.jsonl\nbreakpoints\n\
      generated-requests.http\nvitest.json\njest.json\npytest.xml\nrun/\ntool-windows.json\nbranch-favorites.toml\n\
      commit-messages.toml\nchangelists.toml\neditor-tabs.json\nterminal-sessions.json\nrun-pins.json\n\
-     profiles/\ndeps/\nbrowser-profile/\nchange-sets/\nclaude-code-sessions.json\ninbox-marks.json\nworktrees/\nmerge-queue.json\n";
+     profiles/\ndeps/\nbrowser-profile/\nchange-sets/\nclaude-code-sessions.json\ninbox-marks.json\nworktrees/\nmerge-queue.json\n\
+     breakpoints.toml\nattribution.json\nattribution.json.lock\n";
 
 /// `current` with the entries of [`LOCAL_STATE_IGNORE`] it lacks appended, each on a line of its
 /// own; `None` when nothing is missing. Every line of `current` stays as it is and where it is,
@@ -30,7 +31,13 @@ fn extended(current: &str) -> Option<String> {
     }
     let missing: Vec<&str> = LOCAL_STATE_IGNORE
         .lines()
-        .filter(|entry| !current.lines().any(|l| l.trim_end() == *entry))
+        .filter(|entry| {
+            // `!entry` says the person shares this file; an entry after it would undo that.
+            !current
+                .lines()
+                .map(str::trim_end)
+                .any(|l| l == *entry || l.strip_prefix('!') == Some(entry))
+        })
         .collect();
     if missing.is_empty() {
         return None;
@@ -167,6 +174,9 @@ mod tests {
                 "inbox-marks.json",
                 "worktrees/",
                 "merge-queue.json",
+                "breakpoints.toml",
+                "attribution.json",
+                "attribution.json.lock",
             ]
         );
         // Nothing is missing any more: the file stays byte for byte.
@@ -179,6 +189,61 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(&ignore).unwrap(),
             "# mine\nhistory/\n"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// SPEC-0069 AK-8 (v6, behaviour 3a): the breakpoints and the record of who changed what stay
+    /// out of commits, also under a file the version before wrote; a person who shares the
+    /// breakpoints with `!breakpoints.toml` keeps sharing them.
+    #[test]
+    fn breakpoints_and_attribution_are_not_offered_for_commits() {
+        let dir =
+            std::env::temp_dir().join(format!("ferris-idea-local-ignored-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let own = dir.join(".ferris-idea");
+        std::fs::create_dir_all(&own).unwrap();
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .args(["-c", "core.excludesFile="])
+                .args(args)
+                .current_dir(&dir)
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_WORK_TREE")
+                .env_remove("GIT_INDEX_FILE")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}");
+            String::from_utf8(out.stdout).unwrap()
+        };
+        git(&["init", "-q"]);
+        for name in [
+            "breakpoints.toml",
+            "attribution.json",
+            "attribution.json.lock",
+            "run.toml",
+        ] {
+            std::fs::write(own.join(name), "").unwrap();
+        }
+        let added = "breakpoints.toml\nattribution.json\nattribution.json.lock\n";
+        let before = LOCAL_STATE_IGNORE.replace(added, "");
+        std::fs::write(own.join(".gitignore"), &before).unwrap();
+        assert!(refresh_local_state_ignore(&dir));
+        let offered = || git(&["ls-files", "--others", "--exclude-standard"]);
+        assert_eq!(
+            offered(),
+            ".ferris-idea/.gitignore\n.ferris-idea/run.toml\n"
+        );
+
+        std::fs::write(
+            own.join(".gitignore"),
+            format!("{before}!breakpoints.toml\n"),
+        )
+        .unwrap();
+        assert!(refresh_local_state_ignore(&dir));
+        assert_eq!(
+            offered(),
+            ".ferris-idea/.gitignore\n.ferris-idea/breakpoints.toml\n.ferris-idea/run.toml\n"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

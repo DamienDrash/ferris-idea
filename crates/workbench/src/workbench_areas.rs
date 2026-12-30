@@ -2,6 +2,7 @@
 //! mode bar, the side bars, the shown tool windows, the editor and the status bar; a frame shows the
 //! area with the keyboard focus and a line in the status bar names it (`SPEC-0061` v26 behaviour 73).
 
+use ferris_idea_i18n::t;
 use ferris_idea_ui::tool_windows::{Side, ToolWindow, ViewMode};
 use gpui::{App, Context, FocusHandle, KeyDownEvent, Window, div, prelude::*, px};
 
@@ -33,16 +34,15 @@ pub enum Area {
 impl Area {
     /// Its name in the focus line.
     pub fn title(self) -> String {
-        let fixed = match self {
-            Area::Header => "Toolbar",
-            Area::SafeMode => "Safe mode",
-            Area::LeftBar => "Left side bar",
-            Area::RightBar => "Right side bar",
-            Area::Panel(w) => return crate::button_names::window_name(w),
-            Area::Editor => "Editor",
-            Area::Status => "Status bar",
-        };
-        fixed.to_owned()
+        match self {
+            Area::Header => t!("frame-area-toolbar"),
+            Area::SafeMode => t!("frame-area-safe-mode"),
+            Area::LeftBar => t!("frame-area-left-bar"),
+            Area::RightBar => t!("frame-area-right-bar"),
+            Area::Panel(w) => crate::button_names::window_name(w),
+            Area::Editor => t!("frame-area-editor"),
+            Area::Status => t!("frame-area-status"),
+        }
     }
 }
 
@@ -268,10 +268,10 @@ impl WorkbenchView {
             return None;
         }
         let area = self.focused_area(window, cx)?;
-        let mut line = format!("Focus: {}", area.title());
+        let mut parts = vec![t!("frame-focus", area = area.title())];
         let key = crate::keymaps::label(NEXT_AREA);
         if !key.is_empty() {
-            line += &format!(" · {key} next area");
+            parts.push(t!("frame-focus-next", key = key));
         }
         match area {
             Area::Editor => {}
@@ -279,12 +279,12 @@ impl WorkbenchView {
             Area::Panel(ToolWindow::Terminal) => {
                 let hide = crate::keymaps::label("HideActiveWindow");
                 if !hide.is_empty() {
-                    line += &format!(" · {hide} hides");
+                    parts.push(t!("frame-focus-hide", key = hide));
                 }
             }
-            _ => line += " · Escape editor",
+            _ => parts.push(t!("frame-focus-escape")),
         }
-        Some(line)
+        Some(parts.join(" · "))
     }
 
     /// Shows or hides the focus line and saves that.

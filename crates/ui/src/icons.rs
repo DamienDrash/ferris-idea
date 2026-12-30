@@ -61,6 +61,8 @@ pub const ICONS: &[Icon] = &[
     icon!("ferris-idea/ai-ready"),
     icon!("ferris-idea/ai-done"),
     icon!("ferris-idea/ai-stopped"),
+    // The overview of all projects and tasks (SPEC-0392 behaviour 22).
+    icon!("ferris-idea/overview"),
     icon!("ferris-idea/profiler"),
     icon!("ferris-idea/remote"),
     // Own Git icons: the branch popup's actions and tags (SPEC-0068 v5 behaviour 15) and the
@@ -357,7 +359,7 @@ mod tests {
 
     #[test]
     fn every_icon_has_both_variants_and_files_map_to_bundled_icons() {
-        assert_eq!(ICONS.len(), 190);
+        assert_eq!(ICONS.len(), 191);
         // SPEC-0368 v2.5 behaviour 12a: the lock of the private terminal tab, light and dark.
         assert!(
             svg("ferris-idea/lock", true).is_some() && svg("ferris-idea/lock", false).is_some()

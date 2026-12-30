@@ -23,6 +23,20 @@ One term per thing. A new translation uses these; a better term is changed here 
 | branch | Branch | 分支 | клон |
 | commit | Commit, committen | 提交 | къмит |
 | stash | stashen | 储藏 | скътване (stash) |
+| changelist | Änderungsliste | 变更列表 | списък с промени |
+| changes | Änderungen | 更改 | промени |
+| untracked or unversioned file | nicht versionierte Datei | 未跟踪的文件 | неследен файл |
+| amend | (Commit) ändern | 修订 | поправяне |
+| push, force push | pushen, Push erzwingen | 推送、强制推送 | push, принудителен push |
+| fetch | fetchen, Fetch | 获取 | fetch |
+| merge | mergen, Merge | 合并 | сливане |
+| rebase | Rebase | 变基 | rebase |
+| cherry-pick | Cherry-Pick | 拣选 | cherry-pick |
+| checkout | auschecken | 签出 | превключване |
+| rollback (files) | zurücksetzen | 回滚 | връщане назад |
+| reset (branch) | (Branch) zurücksetzen | 重置 | reset |
+| history | Verlauf | 历史记录 | история |
+| refresh | aktualisieren | 刷新 | опресняване |
 | data source | Datenquelle | 数据源 | източник на данни |
 | schema (database) | Schema | 架构 | схема |
 | agent | Agent | 智能体 | агент |
@@ -31,3 +45,6 @@ One term per thing. A new translation uses these; a better term is changed here 
 | trust | vertrauen | 信任 | доверяване |
 | share | teilen | 共享 | споделяне |
 | pair (a device) | koppeln | 配对 | сдвояване |
+
+The person is spoken to formally: `Sie` in German, `您` in Chinese, `Вие` with the verb in the plural in
+Bulgarian. A button names what it does and does not speak to the person: `Löschen`, `删除`, `Изтриване`.

@@ -778,7 +778,11 @@ impl FileUndo {
         } else if let Some(parent) = then.parent() {
             std::fs::create_dir_all(parent).map_err(fail)?;
         }
-        std::fs::rename(&now, &then).map_err(fail)?;
+        if part.in_store(done) {
+            self.put_back(&now, &then)?;
+        } else {
+            std::fs::rename(&now, &then).map_err(fail)?;
+        }
         record_gone(&self.root, &files);
         if let Some((before, after)) = &part.texts {
             // Undo puts the bytes from before the move back, redo those from after it.
@@ -804,6 +808,88 @@ impl FileUndo {
             }
         }
         Ok(())
+    }
+
+    /// Moves a kept item from the store to its place in the project. A file goes there by a link,
+    /// which the system refuses when something has appeared since the check: a rename would
+    /// replace it (behaviour 52). A folder never replaces a file or a folder with content.
+    fn put_back(&self, now: &Path, then: &Path) -> Result<(), UndoError> {
+        let fail = |e: std::io::Error| UndoError::Io(e.to_string());
+        if now.symlink_metadata().map_err(fail)?.is_file() {
+            match std::fs::hard_link(now, then) {
+                Ok(()) => {
+                    return std::fs::remove_file(now).map_err(|e| {
+                        // Not in both places: the kept copy must not change with the file.
+                        let _ = std::fs::remove_file(then);
+                        fail(e)
+                    });
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                // A file system without links.
+                Err(_) if then.symlink_metadata().is_err() => {
+                    return std::fs::rename(now, then).map_err(fail);
+                }
+                Err(_) => {}
+            }
+            return Err(UndoError::Occupied(self.rel(then)));
+        }
+        if then.symlink_metadata().is_ok() {
+            return Err(UndoError::Occupied(self.rel(then)));
+        }
+        std::fs::rename(now, then).map_err(fail)
+    }
+
+    /// The deleted items the history can bring back, each path once: relative to the workspace,
+    /// and whether it is a folder (behaviour 52).
+    pub fn deleted(&self) -> Vec<(String, bool)> {
+        let mut out: Vec<(String, bool)> = Vec::new();
+        for part in self.undo.iter().rev().flat_map(|s| s.parts.iter().rev()) {
+            let path = self.rel(&part.path);
+            if part.kind == StepKind::Delete && !out.iter().any(|(p, _)| *p == path) {
+                out.push((path, part.dir));
+            }
+        }
+        out
+    }
+
+    /// Brings back the one deleted item that was at `path` (as [`Self::deleted`] names it), the
+    /// newest if several were there, wherever its step is in the history: under the checks of
+    /// behaviour 40, and only into a folder that is there. The rest of its step stays; redo
+    /// deletes the item again (behaviour 52). With the outcome the place the step had, counted
+    /// from the oldest, when nothing of it is left.
+    pub fn restore(&mut self, path: &str) -> Result<(Outcome, Option<usize>), UndoError> {
+        let (i, j) = (0..self.undo.len())
+            .rev()
+            .find_map(|i| {
+                let j = self.undo[i]
+                    .parts
+                    .iter()
+                    .rposition(|p| p.kind == StepKind::Delete && self.rel(&p.path) == path)?;
+                Some((i, j))
+            })
+            .ok_or(UndoError::Nothing)?;
+        let mut part = self.undo[i].parts[j].clone();
+        if let Some(folder) = part.path.parent().filter(|f| !f.is_dir()) {
+            return Err(UndoError::Gone(self.rel(folder)));
+        }
+        self.check(&part, true)?;
+        self.apply(&mut part, true)?;
+        self.undo[i].parts.remove(j);
+        let left = self.undo[i].parts.is_empty().then(|| {
+            self.undo.remove(i);
+            i
+        });
+        let back = vec![part.path.clone()];
+        let step = Step { parts: vec![part] };
+        let info = self.info(&step);
+        self.redo.push(step);
+        let outcome = Outcome {
+            info,
+            gone: Vec::new(),
+            moved: Vec::new(),
+            back,
+        };
+        Ok((outcome, left))
     }
 
     /// Checks the next undo (or redo) step as [`Self::undo`] does before it touches anything,
@@ -1091,6 +1177,66 @@ mod tests {
             .flatten()
             .map(|s| std::fs::read_dir(s.path()).map_or(0, |d| d.count()))
             .sum()
+    }
+
+    /// SPEC-0275 v32 AK-56: one item of a delete comes back, whatever happened since; nothing is
+    /// overwritten, also not by a file that appears after the check, and no folder is made.
+    #[test]
+    fn one_deleted_item_comes_back_and_overwrites_nothing() {
+        let root = fixture("restore-one");
+        let before = disk(&root);
+        let mut history = FileUndo::new(&root);
+        history.delete(&root.join("a.txt")).unwrap();
+        history.delete(&root.join("src/b.txt")).unwrap();
+        history.join_last(2);
+        history.create(&root, "later.txt", NewKind::File).unwrap();
+        let named = |path: &str, dir| (path.to_owned(), dir);
+        assert_eq!(
+            history.deleted(),
+            [named("src/b.txt", false), named("a.txt", false)]
+        );
+        assert_eq!(history.restore("later.txt"), Err(UndoError::Nothing));
+        let back = |done: Result<(Outcome, Option<usize>), UndoError>| {
+            done.map(|(outcome, left)| (outcome.back, left))
+        };
+
+        // Something else is there, before the check and after it.
+        std::fs::write(root.join("a.txt"), "someone else's").unwrap();
+        let occupied = || Err(UndoError::Occupied("a.txt".into()));
+        assert_eq!(history.restore("a.txt").map(|_| ()), occupied());
+        let kept = history.undo[0].parts[0].kept.clone().unwrap();
+        assert_eq!(history.put_back(&kept, &root.join("a.txt")), occupied());
+        assert_eq!(
+            std::fs::read(root.join("a.txt")).unwrap(),
+            b"someone else's"
+        );
+        std::fs::remove_file(root.join("a.txt")).unwrap();
+
+        // The folder went too: it is not made anew.
+        history.delete(&root.join("src")).unwrap();
+        assert_eq!(
+            back(history.restore("src/b.txt")),
+            Err(UndoError::Gone("src".into()))
+        );
+        assert!(!root.join("src").exists());
+        assert_eq!(
+            back(history.restore("src")),
+            Ok((vec![root.join("src")], Some(2)))
+        );
+
+        let a = root.join("a.txt");
+        assert_eq!(back(history.restore("a.txt")), Ok((vec![a], None)));
+        assert_eq!(history.deleted(), [named("src/b.txt", false)]);
+        let b = root.join("src/b.txt");
+        assert_eq!(back(history.restore("src/b.txt")), Ok((vec![b], Some(0))));
+        assert_eq!(history.steps().0.len(), 1, "New stays to be undone");
+        std::fs::remove_file(root.join("later.txt")).unwrap();
+        assert_eq!(disk(&root), before);
+        assert_eq!(history.next_redo().unwrap().label, "Delete b.txt");
+        history.redo().unwrap();
+        assert!(!root.join("src/b.txt").exists());
+        assert_eq!(history.deleted(), [named("src/b.txt", false)]);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// SPEC-0275 v16 AK-34: New with folders on the way.

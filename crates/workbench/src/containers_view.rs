@@ -12,6 +12,7 @@ use ferris_idea_containers::logs::LogBook;
 use ferris_idea_containers::networks::{Network, PruneKind, PrunePlan, Volume};
 use ferris_idea_containers::ports::ForwardInfo;
 use ferris_idea_containers::{Container, ContainerAction, DockerInfo, Image, KubeResource};
+use ferris_idea_i18n::{Protected, protected, t};
 use gpui::{Context, EventEmitter, FocusHandle, KeyDownEvent, Window, div, prelude::*, px, rgb};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -200,7 +201,9 @@ pub struct ContainersView {
     /// Folded sections by id (behaviour 21).
     folded: HashSet<String>,
     /// What a second press would do, and its message (removals, prune, debug, scaling down).
-    confirm: Option<(String, String)>,
+    confirm: Option<(String, Protected)>,
+    /// The language the rows are worded in.
+    language: String,
     /// The scale field: service, containers now, typed number (`SPEC-0242` v5 behaviour 10).
     scale_input: Option<(String, usize, String)>,
     /// The save field: path, whether an existing file was named (behaviour 25).
@@ -242,6 +245,7 @@ impl ContainersView {
             kube_sections: HashMap::new(),
             folded: FOLDED_AT_FIRST.iter().map(|s| (*s).to_owned()).collect(),
             confirm: None,
+            language: ferris_idea_i18n::current_language(),
             scale_input: None,
             save_input: None,
             project_root: None,
@@ -262,9 +266,12 @@ impl ContainersView {
             .collect();
         let warning = self.engines.iter().find(|e| e.3).and_then(|e| e.2.clone());
         match &self.docker {
-            None => rows.push(Row::Heading("Docker — reading…".into())),
+            None => rows.push(Row::Heading(t!("containers-docker-reading"))),
             Some(Err(e)) => {
-                rows.push(Row::Heading("Docker".into()));
+                rows.push(
+                    // not-shown: a name
+                    Row::Heading("Docker".into()),
+                );
                 rows.push(Row::Note(e.clone(), true));
                 if let Some(n) = &self.events_note {
                     rows.push(Row::Note(n.clone(), true));
@@ -280,7 +287,7 @@ impl ContainersView {
                     rows.push(Row::Note(n.clone(), true));
                 }
                 if let Some(w) = warning {
-                    rows.push(Row::Note(format!("Warning: {w}"), true));
+                    rows.push(Row::Note(t!("containers-warning", warning = w), true));
                 }
                 rows.extend(others);
                 let folder = self.compose.as_ref().map(|(p, _)| p.name.clone());
@@ -318,7 +325,7 @@ impl ContainersView {
                 section(
                     &mut rows,
                     "docker:containers",
-                    format!("Containers ({})", flat.len()),
+                    t!("containers-containers", n = flat.len()),
                     flat.into_iter()
                         .cloned()
                         .map(|c| Row::Container(c, 0))
@@ -327,27 +334,30 @@ impl ContainersView {
                 section(
                     &mut rows,
                     "docker:images",
-                    format!("Images ({})", images.len()),
+                    t!("containers-images", n = images.len()),
                     images.iter().cloned().map(Row::Image).collect(),
                 );
                 section(
                     &mut rows,
                     "docker:networks",
-                    format!("Networks ({})", self.networks.len()),
+                    t!("containers-networks", n = self.networks.len()),
                     self.networks.iter().cloned().map(Row::NetObj).collect(),
                 );
                 section(
                     &mut rows,
                     "docker:volumes",
-                    format!("Volumes ({})", self.volumes.len()),
+                    t!("containers-volumes", n = self.volumes.len()),
                     self.volumes.iter().cloned().map(Row::Volume).collect(),
                 );
             }
         }
         match &self.kube {
-            None => rows.push(Row::Heading("Kubernetes — reading…".into())),
+            None => rows.push(Row::Heading(t!("containers-kubernetes-reading"))),
             Some(Err(e)) => {
-                rows.push(Row::Heading("Kubernetes".into()));
+                rows.push(
+                    // not-shown: a name
+                    Row::Heading("Kubernetes".into()),
+                );
                 rows.push(Row::Note(e.clone(), true));
             }
             Some(Ok((context, namespace, resources))) => {
@@ -356,17 +366,14 @@ impl ContainersView {
                     resources.len()
                 )));
                 if !self.forwards.is_empty() {
-                    rows.push(Row::Heading(format!(
-                        "Port forwards ({})",
-                        self.forwards.len()
+                    rows.push(Row::Heading(t!(
+                        "containers-forwards",
+                        n = self.forwards.len()
                     )));
                     rows.extend(self.forwards.iter().cloned().map(Row::Forward));
                 }
                 if resources.is_empty() {
-                    rows.push(Row::Note(
-                        "No workloads or services in this namespace".into(),
-                        false,
-                    ));
+                    rows.push(Row::Note(t!("containers-namespace-empty"), false));
                 }
                 rows.extend(self.kube_section_rows(resources));
             }
@@ -567,7 +574,11 @@ impl ContainersView {
             .as_ref()
             .filter(|p| p.details_of().is_some())
             .map(|p| (p.search.clone(), p.only_matching, p.searching));
-        let mut pane = Pane::details(format!("Details: {name}"), details);
+        let mut pane = Pane::details(
+            // not-shown: the pane's own name, shown_title words it
+            format!("Details: {name}"),
+            details,
+        );
         if let Some((search, only, searching)) = keep {
             (pane.search, pane.only_matching, pane.searching) = (search, only, searching);
         }
@@ -653,7 +664,11 @@ impl ContainersView {
         details: Result<ferris_idea_containers::images::ImageDetails, String>,
         cx: &mut Context<Self>,
     ) {
-        self.pane = Some(Pane::image(format!("Image: {name}"), details));
+        self.pane = Some(Pane::image(
+            // not-shown: the pane's own name, shown_title words it
+            format!("Image: {name}"),
+            details,
+        ));
         cx.notify();
     }
 
@@ -778,7 +793,7 @@ impl ContainersView {
             }
             ("tab", _) if self.pane.is_some() => self.pane_focus = true,
             ("p", Some(Row::Image(_))) => self.pull_input = Some(String::new()),
-            ("p", Some(Row::Heading(h) | Row::Section(_, h))) if h.starts_with("Images") => {
+            ("p", Some(Row::Section(id, _))) if id == "docker:images" => {
                 self.pull_input = Some(String::new())
             }
             ("enter" | "l" | "i", Some(Row::Image(i))) => {
@@ -1014,12 +1029,12 @@ impl ContainersView {
         let is_logs = pane.log_target().is_some();
         let hint = match pane.log_target() {
             Some(_) => {
-                "Tab keys here · ↑ pauses · End follows · / search · ⌥C ⌥W ⌥X ⌥L · Enter next match · p earlier runs"
+                t!("containers-pane-keys-logs")
             }
             None if pane.details_of().is_some() => {
-                "Tab keys here · / search · ⌥C ⌥W ⌥X ⌥L · j inspect JSON · o open port"
+                t!("containers-pane-keys-details")
             }
-            None => "Tab keys here · / search · ⌥C ⌥W ⌥X ⌥L · Enter next match",
+            None => t!("containers-pane-keys"),
         };
         let mono = crate::fonts::editor_family();
         let rows = std::rc::Rc::new(rows);
@@ -1100,7 +1115,11 @@ impl ContainersView {
                 // The UI driver reads the pane as one document (SPEC-0319 v7 behaviour 54).
                 .semantics(
                     Semantics::new(Role::Document)
-                        .name(if is_logs { "Logs" } else { "Details" })
+                        .name(if is_logs {
+                            t!("containers-logs")
+                        } else {
+                            t!("containers-details")
+                        })
                         .test_id("containers-logs")
                         .read_only(true),
                 )
@@ -1131,7 +1150,7 @@ impl ContainersView {
                         .child(
                             div()
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .child(pane.title.clone()),
+                                .child(crate::containers_pane::shown_title(&pane.title)),
                         )
                         .child(div().text_xs().text_color(c(p.ui_dim)).child(hint)),
                 )
@@ -1166,19 +1185,20 @@ fn age_label(created: i64) -> String {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
     let s = (now - created).max(0);
-    let (n, unit) = match s {
-        s if s < 3600 => (s / 60, "min"),
-        s if s < 86_400 => (s / 3600, "h"),
-        s if s < 365 * 86_400 => (s / 86_400, "days"),
-        s => (s / (365 * 86_400), "years"),
+    let age = match s {
+        s if s < 3600 => t!("containers-age-minutes", n = s / 60),
+        s if s < 86_400 => t!("containers-age-hours", n = s / 3600),
+        s if s < 365 * 86_400 => t!("containers-age-days", n = s / 86_400),
+        s => t!("containers-age-years", n = s / (365 * 86_400)),
     };
-    format!(" · {n} {unit}")
+    format!(" · {age}")
 }
 
 /// State of a service from its containers: `running`, `n/m running`, `exited`.
 fn state_of(members: &[&Container]) -> String {
     let running = members.iter().filter(|c| c.state == "running").count();
     match (running, members.len()) {
+        // not-shown: a state as the Compose reading gives it; state_text words it
         (_, 0) => "not created".into(),
         (r, n) if r == n => "running".into(),
         (0, _) => "exited".into(),
@@ -1263,30 +1283,74 @@ fn networks_of(members: &[&Container]) -> Vec<String> {
 
 crate::committed_text::committed_text_input!(ContainersView, take_committed);
 
+/// The state of a service: what Compose and Docker say stays as it is, our own words are messages.
+fn state_text(state: &str) -> String {
+    if state == "not created" {
+        return t!("containers-not-created");
+    }
+    match state
+        .strip_suffix(" running")
+        .and_then(|n| n.split_once('/'))
+    {
+        Some((running, all)) => t!("containers-some-running", running = running, all = all),
+        None => state.to_owned(),
+    }
+}
+
+/// The heading of a Kubernetes section.
+fn section_title(section: KubeSection) -> String {
+    match section {
+        KubeSection::Workloads => t!("containers-kube-workloads"),
+        KubeSection::Network => t!("containers-kube-network"),
+        KubeSection::Configuration => t!("containers-kube-configuration"),
+        KubeSection::Storage => t!("containers-kube-storage"),
+        KubeSection::Crds => t!("containers-kube-crds"),
+        KubeSection::Events => t!("containers-kube-events"),
+    }
+}
+
+/// What a prune would remove, before the second Delete does it.
+fn prune_question(plan: &PrunePlan) -> Protected {
+    let n = plan.items.len();
+    let names: Vec<&str> = plan.items.iter().map(|i| i.1.as_str()).collect();
+    let names = names.join(", ");
+    match plan.kind {
+        PruneKind::Containers => {
+            protected!("containers-asks-prune-containers", n = n, names = names)
+        }
+        PruneKind::Images => protected!("containers-asks-prune-images", n = n, names = names),
+        PruneKind::Networks => protected!("containers-asks-prune-networks", n = n, names = names),
+        PruneKind::Volumes => protected!("containers-asks-prune-volumes", n = n, names = names),
+    }
+}
+
 fn row_text(r: &Row) -> String {
     match r {
         Row::Heading(h) => h.clone(),
         Row::Section(_, t) => t.clone(),
-        Row::NetObj(n) => format!(
-            "  network {} {} {}{}",
-            n.name,
-            n.driver,
-            if n.built_in { "built-in " } else { "" },
-            match n.containers.len() {
-                0 => "no containers".to_owned(),
-                1 => "1 container".to_owned(),
-                k => format!("{k} containers"),
+        Row::NetObj(n) => {
+            let mut parts = vec![t!("containers-network", name = &n.name), n.driver.clone()];
+            if n.built_in {
+                parts.push(t!("containers-built-in"));
             }
+            parts.push(match n.containers.len() {
+                0 => t!("containers-no-containers"),
+                k => t!("containers-count", n = k),
+            });
+            format!("  {}", parts.join(" "))
+        }
+        Row::Volume(v) if v.containers.is_empty() => format!(
+            "  {}",
+            t!("containers-volume", name = v.label(), driver = &v.driver)
         ),
         Row::Volume(v) => format!(
-            "  volume {} {}{}",
-            v.label(),
-            v.driver,
-            if v.containers.is_empty() {
-                String::new()
-            } else {
-                format!(" used by {}", v.containers.join(", "))
-            }
+            "  {}",
+            t!(
+                "containers-volume-used",
+                name = v.label(),
+                driver = &v.driver,
+                containers = v.containers.join(", ")
+            )
         ),
         Row::Note(n, _) => format!("  {n}"),
         Row::Container(c, depth) => format!(
@@ -1302,12 +1366,15 @@ fn row_text(r: &Row) -> String {
                 format!(" {}", c.ports.join(" "))
             }
         ),
-        Row::Group(name, dir) => format!(
-            "Compose: {name} ({}, read-only)",
-            dir.as_deref().unwrap_or("another folder")
+        Row::Group(name, dir) => t!(
+            "containers-group",
+            name = name,
+            folder = dir
+                .clone()
+                .unwrap_or_else(|| t!("containers-group-elsewhere"))
         ),
-        Row::GroupService(_, service, state) => format!("  ◆ {service} {state}"),
-        Row::Network(n) => format!("  network {n}"),
+        Row::GroupService(_, service, state) => format!("  ◆ {service} {}", state_text(state)),
+        Row::Network(n) => format!("  {}", t!("containers-network", name = n)),
         Row::Image(i) => format!(
             "  {} {} {}{}",
             if i.tags.is_empty() {
@@ -1320,9 +1387,11 @@ fn row_text(r: &Row) -> String {
             age_label(i.created)
         ),
         Row::Engine((name, address, note, _)) => format!(
-            "  Engine {name} {address}{}",
+            "  {}{}",
+            t!("containers-engine", name = name, address = address),
             note.as_ref().map(|n| format!(" ({n})")).unwrap_or_default()
         ),
+        // not-shown: names, the same in every language
         Row::Compose(p) => format!(
             "Compose: {} ({})",
             p.name,
@@ -1333,7 +1402,7 @@ fn row_text(r: &Row) -> String {
                 .collect::<Vec<_>>()
                 .join(" + ")
         ),
-        Row::Service(s) => format!("  ◆ {} {}", s.service, s.state),
+        Row::Service(s) => format!("  ◆ {} {}", s.service, state_text(&s.state)),
         Row::Forward(f) => format!(
             "  ⇄ {} 127.0.0.1:{} → {} ({} / {}){}",
             f.target,
@@ -1344,7 +1413,7 @@ fn row_text(r: &Row) -> String {
             if f.running {
                 String::new()
             } else {
-                format!(" ended: {}", f.message)
+                format!(" {}", t!("containers-forward-ended", why = &f.message))
             }
         ),
         Row::Kube(k) => format!(
@@ -1367,11 +1436,15 @@ fn row_text(r: &Row) -> String {
 
 impl Render for ContainersView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let language = ferris_idea_i18n::current_language();
+        if self.language != language {
+            self.language = language;
+            self.rebuild();
+        }
         let p = Palette::current();
         let focused = self.focus.is_focused(window);
         let selected = self.selected;
         let rows = self.rows.clone();
-        let removing = self.removing.clone();
         let pulling = self.pull_input.is_some();
         div()
             .id("containers-panel")
@@ -1387,29 +1460,33 @@ impl Render for ContainersView {
                 div()
                     // The shared tool window header (SPEC-0061 v6 behaviour 33).
                     .map(crate::metrics::panel_header)
-                    .child(crate::metrics::panel_title("Containers"))
-                    // Cut at the header's buttons instead of running under them.
-                    .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_xs().text_color(c(p.ui_dim)).child(
-                        "Enter logs · i details · t processes · b files · z pause · y YAML · k describe · ← → fold · ⇧F10 menu · Tab pane · p pull · e shell · o open · f forward · s start · x stop · r restart · Delete twice removes or prunes · u/d/+ compose · c context · n namespace · F5 refresh",
+                    .child(crate::metrics::panel_title(
+                        crate::button_names::window_name(
+                            ferris_idea_ui::tool_windows::ToolWindow::Containers,
+                        ),
                     ))
-                    .when_some(self.confirm.clone(), |d, (_, message)| {
-                        d.child(div().text_color(rgb(p.console_ansi_text[3])).child(message))
-                    })
-                    .when_some(removing, |d, name| {
-                        d.child(
-                            div()
-                                .text_color(rgb(p.console_ansi_text[3]))
-                                .child(format!("Press Delete again to remove {name}")),
-                        )
-                    })
-                    .when_some(self.removing_image.clone(), |d, name| {
-                        d.child(
-                            div()
-                                .text_color(rgb(p.console_ansi_text[3]))
-                                .child(format!("Press Delete again to remove image {name}")),
-                        )
-                    }),
+                    // Cut at the header's buttons instead of running under them.
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_xs()
+                            .text_color(c(p.ui_dim))
+                            .child(t!("containers-keys")),
+                    ),
             )
+            // Under the header, whole: a cut question would hide what is removed.
+            .children(self.questions().into_iter().map(|question| {
+                div()
+                    .flex_none()
+                    .px_2()
+                    .py_1()
+                    .whitespace_normal()
+                    .text_color(rgb(p.console_ansi_text[3]))
+                    .child(String::from(question))
+            }))
             .when_some(self.render_field(focused), |d, field| d.child(field))
             .when_some(self.pull_input.clone(), |d, text| {
                 let warning = ferris_idea_containers::images::ImageRef::parse(&text)
@@ -1422,7 +1499,7 @@ impl Render for ContainersView {
                         // behaviour 56).
                         .semantics(
                             Semantics::new(Role::TextInput)
-                                .name("Pull image")
+                                .name(t!("containers-pull-name"))
                                 .value(text.clone())
                                 .focused(focused)
                                 .test_id("containers-pull")
@@ -1435,7 +1512,11 @@ impl Render for ContainersView {
                         .gap_2()
                         .border_t_1()
                         .border_color(c(p.separator))
-                        .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child("Pull image:"))
+                        .child(
+                            div()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child(t!("containers-pull")),
+                        )
                         .child(
                             div()
                                 .font_family(crate::fonts::editor_family())
@@ -1445,7 +1526,7 @@ impl Render for ContainersView {
                             div()
                                 .text_xs()
                                 .text_color(c(p.ui_dim))
-                                .child("Enter pulls · Esc cancels"),
+                                .child(t!("containers-pull-keys")),
                         )
                         .when_some(warning, |d, w| {
                             d.child(
@@ -1473,7 +1554,9 @@ impl Render for ContainersView {
                             // forwarding (SPEC-0319 v7 behaviour 56).
                             .semantics(
                                 Semantics::new(Role::List)
-                                    .name("Containers")
+                                    .name(crate::button_names::window_name(
+                                        ferris_idea_ui::tool_windows::ToolWindow::Containers,
+                                    ))
                                     .test_id("containers-list")
                                     // The pull field has the keys while it is open.
                                     .focused(focused && !pulling)
@@ -1481,10 +1564,36 @@ impl Render for ContainersView {
                                     // Before the keymap (`press`): Delete twice removes,
                                     // Enter shows the logs, Escape hides the window.
                                     .handles_keys(&[
-                                        "enter", "escape", "tab", "delete", "backspace", "f5",
-                                        "c", "d", "e", "f", "i", "l", "n", "o", "p", "r", "s",
-                                        "u", "x", "b", "g", "k", "t", "y", "z", "+", "left",
-                                        "right", "f4", "f10",
+                                        "enter",
+                                        "escape",
+                                        "tab",
+                                        "delete",
+                                        "backspace",
+                                        "f5",
+                                        "c",
+                                        "d",
+                                        "e",
+                                        "f",
+                                        "i",
+                                        "l",
+                                        "n",
+                                        "o",
+                                        "p",
+                                        "r",
+                                        "s",
+                                        "u",
+                                        "x",
+                                        "b",
+                                        "g",
+                                        "k",
+                                        "t",
+                                        "y",
+                                        "z",
+                                        "+",
+                                        "left",
+                                        "right",
+                                        "f4",
+                                        "f10",
                                     ]),
                             )
                             .flex_1()
@@ -1494,8 +1603,9 @@ impl Render for ContainersView {
                             .children(rows.into_iter().enumerate().map(|(i, row)| {
                                 let on = i == selected;
                                 let text = row_text(&row);
-                                let mark = row_key(&row)
-                                    .and_then(|k| crate::hit_targets::mark(format!("containers-row-{k}")));
+                                let mark = row_key(&row).and_then(|k| {
+                                    crate::hit_targets::mark(format!("containers-row-{k}"))
+                                });
                                 // After the mark: the annotation replaces its node (same test id).
                                 let node = Semantics::new(Role::ListItem)
                                     .name(text.trim().to_owned())
@@ -1521,30 +1631,41 @@ impl Render for ContainersView {
                                     .whitespace_nowrap()
                                     .when(on, |d| d.bg(c(p.tree_selection)))
                                     .when(!on, |d| d.hover(|s| s.bg(c(p.tree_hover))))
-                                    .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
-                                        this.selected = i;
-                                        this.removing = None;
-                                        this.pane_focus = false;
-                                        this.details_follow_selection(cx);
-                                        if ev.click_count() > 1 {
-                                            this.press("enter", cx);
-                                        } else if matches!(this.rows.get(i), Some(Row::Section(..) | Row::Compose(_))) {
-                                            // A click on a section heading folds or unfolds it.
-                                            this.press("enter", cx);
-                                        }
-                                        cx.notify();
-                                    }))
-                                    .map(|d| crate::mouse::on_row_menu(
-                                        d,
-                                        on,
-                                        &self.focus,
-                                        cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                                    .on_click(cx.listener(
+                                        move |this, ev: &gpui::ClickEvent, _, cx| {
                                             this.selected = i;
                                             this.removing = None;
-                                            cx.emit(ContainersEvent::More(MoreEvent::ContextMenu(Some(ev.position))));
+                                            this.pane_focus = false;
+                                            this.details_follow_selection(cx);
+                                            if ev.click_count() > 1 {
+                                                this.press("enter", cx);
+                                            } else if matches!(
+                                                this.rows.get(i),
+                                                Some(Row::Section(..) | Row::Compose(_))
+                                            ) {
+                                                // A click on a section heading folds or unfolds it.
+                                                this.press("enter", cx);
+                                            }
                                             cx.notify();
-                                        }),
-                                    ));
+                                        },
+                                    ))
+                                    .map(|d| {
+                                        crate::mouse::on_row_menu(
+                                            d,
+                                            on,
+                                            &self.focus,
+                                            cx.listener(
+                                                move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                                                    this.selected = i;
+                                                    this.removing = None;
+                                                    cx.emit(ContainersEvent::More(
+                                                        MoreEvent::ContextMenu(Some(ev.position)),
+                                                    ));
+                                                    cx.notify();
+                                                },
+                                            ),
+                                        )
+                                    });
                                 let fold = match &row {
                                     Row::Section(id, _) => Some(self.folded.contains(id)),
                                     Row::Compose(_) => Some(self.folded.contains("compose")),
@@ -1553,7 +1674,11 @@ impl Render for ContainersView {
                                 match row {
                                     Row::Section(..) | Row::Compose(_) => base
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .child(div().w(px(14.)).child(if fold == Some(true) { "▸" } else { "▾" }))
+                                        .child(div().w(px(14.)).child(if fold == Some(true) {
+                                            "▸"
+                                        } else {
+                                            "▾"
+                                        }))
                                         .child(text),
                                     Row::Heading(_) | Row::Group(..) => {
                                         base.font_weight(gpui::FontWeight::SEMIBOLD).child(text)
@@ -1562,7 +1687,9 @@ impl Render for ContainersView {
                                     Row::Note(_, true) => {
                                         base.text_color(rgb(p.console_ansi_text[1])).child(text)
                                     }
-                                    Row::Note(_, false) => base.text_color(c(p.ui_muted)).child(text),
+                                    Row::Note(_, false) => {
+                                        base.text_color(c(p.ui_muted)).child(text)
+                                    }
                                     Row::Container(ref ct, _) if ct.state != "running" => {
                                         base.text_color(c(p.ui_muted)).child(text)
                                     }
@@ -1660,8 +1787,12 @@ impl ContainersView {
                 None => (early.then_some(fallback), None),
             };
             let title = match &items {
-                Some(v) => format!("{} ({})", section.title(), v.len()),
-                None => section.title().to_owned(),
+                Some(v) => t!(
+                    "containers-kube-count",
+                    section = section_title(section),
+                    n = v.len()
+                ),
+                None => section_title(section),
             };
             rows.push(Row::Section(id.clone(), title));
             if self.folded.contains(&id) {
@@ -1672,7 +1803,7 @@ impl ContainersView {
             }
             match items {
                 Some(v) => rows.extend(v.into_iter().map(Row::Kube)),
-                None => rows.push(Row::Note("reading…".into(), false)),
+                None => rows.push(Row::Note(t!("containers-reading"), false)),
             }
         }
         rows
@@ -1704,7 +1835,7 @@ impl ContainersView {
     }
 
     /// Asks before `key` is done: the first press names it, the second does it.
-    fn second_press(&mut self, key: String, message: String) -> bool {
+    fn second_press(&mut self, key: String, message: Protected) -> bool {
         if self.confirm.as_ref().is_some_and(|c| c.0 == key) {
             self.confirm = None;
             true
@@ -1712,6 +1843,22 @@ impl ContainersView {
             self.confirm = Some((key, message));
             false
         }
+    }
+
+    /// What waits for the second press.
+    fn questions(&self) -> Vec<Protected> {
+        let mut questions: Vec<Protected> = self
+            .confirm
+            .iter()
+            .map(|(_, message)| message.clone())
+            .collect();
+        if let Some(name) = &self.removing {
+            questions.push(protected!("containers-asks-remove", name = name));
+        }
+        if let Some(name) = &self.removing_image {
+            questions.push(protected!("containers-asks-remove-image", name = name));
+        }
+        questions
     }
 
     fn note(&self, text: impl Into<String>, cx: &mut Context<Self>) {
@@ -1741,7 +1888,9 @@ impl ContainersView {
                 None => {
                     if let Some(at) = self.rows[..self.selected.min(self.rows.len())]
                         .iter()
-                        .rposition(|r| matches!(r, Row::Section(..) | Row::Compose(_) | Row::Heading(_)))
+                        .rposition(|r| {
+                            matches!(r, Row::Section(..) | Row::Compose(_) | Row::Heading(_))
+                        })
                     {
                         self.selected = at;
                     }
@@ -1768,10 +1917,7 @@ impl ContainersView {
                 if plan.items.is_empty() {
                     self.confirm = None;
                     self.note(plan.summary(), cx);
-                } else if self.second_press(
-                    format!("prune:{id}"),
-                    format!("{} — press Delete again", plan.summary()),
-                ) {
+                } else if self.second_press(format!("prune:{id}"), prune_question(&plan)) {
                     cx.emit(more(MoreEvent::Prune(plan)));
                 }
             }
@@ -1782,12 +1928,16 @@ impl ContainersView {
                 } else if !n.containers.is_empty() {
                     self.confirm = None;
                     self.note(
-                        format!("{} has containers attached: {}", n.name, n.containers.join(", ")),
+                        format!(
+                            "{} has containers attached: {}",
+                            n.name,
+                            n.containers.join(", ")
+                        ),
                         cx,
                     );
                 } else if self.second_press(
                     format!("net:{}", n.name),
-                    format!("Press Delete again to remove network {}", n.name),
+                    protected!("containers-asks-remove-network", name = &n.name),
                 ) {
                     cx.emit(more(MoreEvent::RemoveNetwork(n.name)));
                 }
@@ -1801,7 +1951,7 @@ impl ContainersView {
                     );
                 } else if self.second_press(
                     format!("vol:{}", v.name),
-                    format!("Press Delete again to remove volume {}", v.label()),
+                    protected!("containers-asks-remove-volume", name = v.label()),
                 ) {
                     cx.emit(more(MoreEvent::RemoveVolume(v.name)));
                 }
@@ -1849,10 +1999,7 @@ impl ContainersView {
                     self.note("Debug containers go into a pod: select a pod", cx);
                 } else if self.second_press(
                     format!("debug:{}", k.name),
-                    format!(
-                        "Press g again to add a debug container to {} (it stays in the pod until the pod is deleted)",
-                        k.name
-                    ),
+                    protected!("containers-asks-debug", pod = &k.name),
                 ) {
                     cx.emit(more(MoreEvent::Debug(k.name)));
                 }
@@ -1865,10 +2012,9 @@ impl ContainersView {
                     .count();
                 self.scale_input = Some((s.service, n, n.to_string()));
             }
-            ("+", Some(Row::GroupService(..))) => self.note(
-                "Scaling only for the project folder's Compose project",
-                cx,
-            ),
+            ("+", Some(Row::GroupService(..))) => {
+                self.note("Scaling only for the project folder's Compose project", cx)
+            }
             ("f4", Some(Row::Service(s))) => cx.emit(more(MoreEvent::JumpToSource(s.service))),
             ("f4", Some(Row::Container(c, 1))) => {
                 let folder = self.compose.as_ref().map(|(p, _)| p.name.as_str());
@@ -1908,7 +2054,7 @@ impl ContainersView {
 
     /// The selected row's menu: label with its key, the key, whether it applies (behaviour 22).
     pub fn menu(&self) -> Vec<MenuKey> {
-        let item = |label: &str, key: &str, on: bool| (label.to_owned(), key.to_owned(), on);
+        let item = |label: String, key: &str, on: bool| (label, key.to_owned(), on);
         let Some(row) = self.rows.get(self.selected) else {
             return Vec::new();
         };
@@ -1918,84 +2064,104 @@ impl ContainersView {
                 let paused = c.state == "paused";
                 let folder = self.compose.as_ref().map(|(p, _)| p.name.as_str());
                 vec![
-                    item("Logs (Enter)", "enter", true),
-                    item("Details (i)", "i", true),
-                    item("Processes (t)", "t", running || paused),
-                    item("Files (b)", "b", running),
-                    item("Shell (e)", "e", running),
-                    item("Start (s)", "s", !running && !paused),
-                    item("Stop (x)", "x", running || paused),
-                    item("Restart (r)", "r", true),
+                    item(t!("containers-do-logs"), "enter", true),
+                    item(t!("containers-do-details"), "i", true),
+                    item(t!("containers-do-processes"), "t", running || paused),
+                    item(t!("containers-do-files"), "b", running),
+                    item(t!("containers-do-shell"), "e", running),
+                    item(t!("containers-do-start"), "s", !running && !paused),
+                    item(t!("containers-do-stop"), "x", running || paused),
+                    item(t!("containers-do-restart"), "r", true),
                     item(
-                        if paused { "Unpause (z)" } else { "Pause (z)" },
+                        if paused {
+                            t!("containers-do-unpause")
+                        } else {
+                            t!("containers-do-pause")
+                        },
                         "z",
                         running || paused,
                     ),
-                    item("Open in Browser (o)", "o", !c.ports.is_empty()),
+                    item(t!("containers-do-browser"), "o", !c.ports.is_empty()),
                     item(
-                        "Jump to Source (F4)",
+                        t!("containers-do-source"),
                         "f4",
                         *depth == 1 && c.compose_project.as_deref() == folder && folder.is_some(),
                     ),
-                    item("Copy Name", "copy-name", true),
-                    item("Copy ID", "copy-id", true),
-                    item("Remove… (Delete twice)", "delete", true),
+                    item(t!("containers-do-copy-name"), "copy-name", true),
+                    item(t!("containers-do-copy-id"), "copy-id", true),
+                    item(
+                        protected!("containers-asks-do-remove").into(),
+                        "delete",
+                        true,
+                    ),
                 ]
             }
             Row::Image(_) => vec![
-                item("Details (i)", "i", true),
-                item("Pull Image… (p)", "p", true),
-                item("Copy Name", "copy-name", true),
-                item("Copy ID", "copy-id", true),
-                item("Remove… (Delete twice)", "delete", true),
+                item(t!("containers-do-details"), "i", true),
+                item(t!("containers-do-pull"), "p", true),
+                item(t!("containers-do-copy-name"), "copy-name", true),
+                item(t!("containers-do-copy-id"), "copy-id", true),
+                item(
+                    protected!("containers-asks-do-remove").into(),
+                    "delete",
+                    true,
+                ),
             ],
             Row::NetObj(n) => vec![
-                item("Details (i)", "i", true),
-                item("Copy Name", "copy-name", true),
-                item("Copy ID", "copy-id", true),
+                item(t!("containers-do-details"), "i", true),
+                item(t!("containers-do-copy-name"), "copy-name", true),
+                item(t!("containers-do-copy-id"), "copy-id", true),
                 item(
-                    "Remove… (Delete twice)",
+                    protected!("containers-asks-do-remove").into(),
                     "delete",
                     !n.built_in && n.containers.is_empty(),
                 ),
             ],
             Row::Volume(v) => vec![
-                item("Details (i)", "i", true),
-                item("Copy Name", "copy-name", true),
-                item("Remove… (Delete twice)", "delete", v.containers.is_empty()),
+                item(t!("containers-do-details"), "i", true),
+                item(t!("containers-do-copy-name"), "copy-name", true),
+                item(
+                    protected!("containers-asks-do-remove").into(),
+                    "delete",
+                    v.containers.is_empty(),
+                ),
             ],
             Row::Section(id, _) => vec![
                 item(
                     if self.folded.contains(id) {
-                        "Unfold (→)"
+                        t!("containers-do-unfold")
                     } else {
-                        "Fold (←)"
+                        t!("containers-do-fold")
                     },
                     "enter",
                     true,
                 ),
-                item("Prune… (Delete twice)", "delete", prune_kind(id).is_some()),
+                item(
+                    protected!("containers-asks-do-prune").into(),
+                    "delete",
+                    prune_kind(id).is_some(),
+                ),
             ],
             Row::Compose(_) => vec![
                 item(
                     if self.folded.contains("compose") {
-                        "Unfold (→)"
+                        t!("containers-do-unfold")
                     } else {
-                        "Fold (←)"
+                        t!("containers-do-fold")
                     },
                     "enter",
                     true,
                 ),
-                item("Up (u)", "u", true),
-                item("Down (d)", "d", true),
+                item(protected!("containers-asks-do-up").into(), "u", true),
+                item(protected!("containers-asks-do-down").into(), "d", true),
             ],
             Row::Service(_) => vec![
-                item("Logs (Enter)", "enter", true),
-                item("Up (u)", "u", true),
-                item("Down (d)", "d", true),
-                item("Scale… (+)", "+", true),
-                item("Jump to Source (F4)", "f4", true),
-                item("Copy Name", "copy-name", true),
+                item(t!("containers-do-logs"), "enter", true),
+                item(protected!("containers-asks-do-up").into(), "u", true),
+                item(protected!("containers-asks-do-down").into(), "d", true),
+                item(t!("containers-do-scale"), "+", true),
+                item(t!("containers-do-source"), "f4", true),
+                item(t!("containers-do-copy-name"), "copy-name", true),
             ],
             Row::Kube(k) => {
                 let runs = !matches!(
@@ -2014,25 +2180,29 @@ impl ContainersView {
                 );
                 let object = k.kind != "Event";
                 vec![
-                    item("Logs (Enter)", "enter", runs),
-                    item("View YAML (y)", "y", object),
-                    item("Describe (k)", "k", object),
-                    item("Shell (e)", "e", runs),
-                    item("Debug Container… (g twice)", "g", k.kind == "Pod"),
+                    item(t!("containers-do-logs"), "enter", runs),
+                    item(t!("containers-do-yaml"), "y", object),
+                    item(t!("containers-do-describe"), "k", object),
+                    item(t!("containers-do-shell"), "e", runs),
                     item(
-                        "Forward Port (f)",
+                        protected!("containers-asks-do-debug").into(),
+                        "g",
+                        k.kind == "Pod",
+                    ),
+                    item(
+                        t!("containers-do-forward"),
                         "f",
                         !k.ports.is_empty() && k.kind != "Job",
                     ),
                     item(
-                        "Restart (r)",
+                        t!("containers-do-restart"),
                         "r",
                         matches!(
                             k.kind.as_str(),
                             "Pod" | "Deployment" | "StatefulSet" | "DaemonSet"
                         ),
                     ),
-                    item("Copy Name", "copy-name", object),
+                    item(t!("containers-do-copy-name"), "copy-name", object),
                 ]
             }
             _ => Vec::new(),
@@ -2096,9 +2266,12 @@ impl ContainersView {
                             .collect();
                         if !self.second_press(
                             format!("scale:{service}:{n}"),
-                            format!(
-                                "Scaling {service} from {now} to {n} removes {} — press Enter again",
-                                going.join(", ")
+                            protected!(
+                                "containers-asks-scale",
+                                service = &service,
+                                now = now,
+                                n = n,
+                                names = going.join(", ")
                             ),
                         ) {
                             cx.notify();
@@ -2114,7 +2287,7 @@ impl ContainersView {
                         self.save_input = Some((path.clone(), true));
                         self.confirm = Some((
                             format!("save:{path}"),
-                            format!("{path} exists — press Enter again to replace it"),
+                            protected!("containers-asks-replace", path = &path),
                         ));
                         cx.notify();
                         return;
@@ -2143,15 +2316,15 @@ impl ContainersView {
         let p = Palette::current();
         let (label, text, hint, id) = match (&self.scale_input, &self.save_input) {
             (Some((service, _, text)), _) => (
-                format!("Scale {service} to:"),
+                t!("containers-scale", service = service),
                 text.clone(),
-                "Enter scales · Esc cancels",
+                t!("containers-scale-keys"),
                 "containers-scale",
             ),
             (None, Some((path, _))) => (
-                "Save log to:".to_owned(),
+                t!("containers-save"),
                 path.clone(),
-                "Enter saves · Esc cancels",
+                t!("containers-save-keys"),
                 "containers-save",
             ),
             _ => return None,

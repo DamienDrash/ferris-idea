@@ -188,7 +188,7 @@ impl CommitList {
             let section = Section {
                 key: group_key(unversioned).to_owned(),
                 kind: RowKind::Group { unversioned },
-                label: group_title(unversioned).to_owned(),
+                label: group_title(unversioned),
                 files: files.iter().collect(),
                 unversioned,
             };
@@ -223,7 +223,10 @@ impl CommitList {
                         || (list.active && !named.contains(f.path.as_str()))
                 })
                 .collect();
-            if files.is_empty() && lists.len() == 1 && list.name == group_title(false) {
+            if files.is_empty()
+                && lists.len() == 1
+                && list.name == ferris_idea_core::changelists::DEFAULT_NAME
+            {
                 continue;
             }
             let section = Section {
@@ -241,7 +244,7 @@ impl CommitList {
             let section = Section {
                 key: group_key(true).to_owned(),
                 kind: RowKind::Group { unversioned: true },
-                label: group_title(true).to_owned(),
+                label: group_title(true),
                 files: self.unversioned.iter().collect(),
                 unversioned: true,
             };
@@ -455,11 +458,11 @@ fn group_key(unversioned: bool) -> &'static str {
 }
 
 /// Title of a group.
-pub fn group_title(unversioned: bool) -> &'static str {
+pub fn group_title(unversioned: bool) -> String {
     if unversioned {
-        "Unversioned Files"
+        ferris_idea_i18n::t!("commit-unversioned")
     } else {
-        "Changes"
+        ferris_idea_i18n::t!("commit-changes")
     }
 }
 

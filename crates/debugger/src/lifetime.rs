@@ -46,16 +46,21 @@ pub fn parse_children(ps: &str, parent: u32) -> Vec<Started> {
         .collect()
 }
 
+/// The answer of the system's `ps`.
+fn ps(args: &[&str]) -> std::io::Result<std::process::Output> {
+    crate::programs::system("ps")?
+        .args(args)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+}
+
 /// What `parent` started that still runs ([`parse_children`]); empty where `ps` is missing.
 pub fn children(parent: u32) -> Vec<Started> {
     if !cfg!(unix) {
         return Vec::new();
     }
-    Command::new("ps")
-        .args(["-A", "-ww", "-o", "pid=,ppid=,pgid=,command="])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
+    ps(&["-A", "-ww", "-o", "pid=,ppid=,pgid=,command="])
         .map(|o| parse_children(&String::from_utf8_lossy(&o.stdout), parent))
         .unwrap_or_default()
 }
@@ -65,12 +70,7 @@ pub fn command_of(pid: u32) -> Option<String> {
     if !cfg!(unix) {
         return None;
     }
-    let out = Command::new("ps")
-        .args(["-ww", "-o", "command=", "-p", &pid.to_string()])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
+    let out = ps(&["-ww", "-o", "command=", "-p", &pid.to_string()]).ok()?;
     let text = String::from_utf8_lossy(&out.stdout).trim().to_owned();
     (out.status.success() && !text.is_empty()).then_some(text)
 }
@@ -84,12 +84,7 @@ pub fn using_profile(folder: &std::path::Path) -> Vec<Started> {
     // The browser may show the folder with symbolic links resolved (`/var` → `/private/var`).
     let folder = std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
     let needle = format!("--user-data-dir={}", folder.display());
-    let Ok(out) = Command::new("ps")
-        .args(["-A", "-ww", "-o", "pid=,ppid=,command="])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-    else {
+    let Ok(out) = ps(&["-A", "-ww", "-o", "pid=,ppid=,command="]) else {
         return Vec::new();
     };
     String::from_utf8_lossy(&out.stdout)
@@ -208,6 +203,7 @@ impl ExitGuard {
         }
         let command = command_of(pid)?;
         let mut shell = Command::new("/bin/sh");
+        crate::programs::system_first(&mut shell);
         shell
             .args(["-c", GUARD, "ferris-idea-guard", &pid.to_string(), &command])
             .stdin(Stdio::piped())

@@ -70,6 +70,14 @@ fn a_second_line_moves_nothing(cx: &mut TestAppContext) {
         let answer = StatusAnswer::failure(text).with_button("Vertrauen…", "TrustProject");
         bench.update(cx, |b, cx| b.set_answer(answer, cx));
         assert_eq!(frame(cx), before, "{text}");
+        // Spoken whole, however much of it the bar holds (SPEC-0319 AK-32).
+        let spoken = cx.update(|window, _| {
+            let tree = semantics::tree(semantics::window_id(window)).unwrap();
+            let live = tree.iter().filter(|n| n.node.live().is_some());
+            live.map(|n| n.raw_value().unwrap_or_default().to_owned())
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(spoken, [text]);
         let bar = before.0.iter().find(|(n, _)| *n == "status").unwrap().1;
         let sentence = node(cx, "answer").expect("the sentence");
         let button = node(cx, "answer-button").expect("the button");

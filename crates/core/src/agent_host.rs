@@ -1745,6 +1745,15 @@ impl Facts {
         if let Some(n) = &self.needs_input {
             return (AgentState::WaitingForInput, n.clone());
         }
+        // Not the person: a cap ended the turn (`SPEC-0367` v2 behaviour 10).
+        if self.stopped_by_you
+            && let Some(why) = &self.blocked
+        {
+            return (
+                AgentState::Idle,
+                format!("its turn was stopped; it takes no further prompt: {why}"),
+            );
+        }
         if self.stopped_by_you {
             return (
                 AgentState::Idle,
@@ -2318,6 +2327,27 @@ impl Hosted {
             .use_session(&self.id, &key, keep.then_some(more), unkept, what)
     }
 
+    /// Ends the running turn once the session's running time is used up, also when the agent reports
+    /// nothing and no window looks (`SPEC-0393` behaviour 22). Between turns nothing runs, and the
+    /// next prompt is checked anyway.
+    fn end_at_running_time(&self) {
+        if !self.ledger.has_running_time_cap() {
+            return;
+        }
+        let mut out = Vec::new();
+        {
+            let mut f = lock(&self.facts);
+            if f.prompt_id.is_none() || f.cancelling {
+                return;
+            }
+            if let Some(why) = self.session_cap(&mut f, "call") {
+                self.budget_cut(&mut f, why, &mut out);
+                self.settle(&mut f);
+            }
+        }
+        self.send(out);
+    }
+
     /// Ends the running turn and refuses further prompts at a session cap (`SPEC-0367` v2
     /// behaviour 10): waiting permission requests are cancelled, as Stop cancels them.
     fn budget_cut(&self, f: &mut Facts, why: String, out: &mut Vec<Value>) {
@@ -2887,6 +2917,9 @@ fn watch_exit(h: Arc<Hosted>) {
         if tick.is_multiple_of(4) {
             h.take_open_requests();
             h.log_connections();
+        }
+        if tick.is_multiple_of(10) {
+            h.end_at_running_time();
         }
         let ended = h.reap();
         match ended {

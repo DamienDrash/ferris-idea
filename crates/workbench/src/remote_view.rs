@@ -10,6 +10,7 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
+use ferris_idea_i18n::t;
 use ferris_idea_remote::{EntryKind, HostInfo, HostSource, OwnHost, RemoteEntry};
 use gpui::{
     Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, Window, div, prelude::*, px, rgb,
@@ -135,7 +136,13 @@ enum Row {
 }
 
 /// The text of the This Computer row of Remote Development.
-pub const THIS_COMPUTER_ROW: &str = "This Computer  local://";
+pub fn this_computer_row() -> String {
+    format!(
+        "{}  {}",
+        t!("frame-this-computer"),
+        ferris_idea_remote::local::LOCAL
+    )
+}
 
 /// What choosing This Computer puts into the field: the host and this user's home folder, for the
 /// folder to be typed after it (`SPEC-0317` v16.1 detail 13).
@@ -281,7 +288,7 @@ fn row_label(r: &Row) -> String {
         Row::Config(name, command) => format!("▶ {name}  {command}"),
         Row::Recent(r) => format!("Recent: {}  {}", r.label(), r.folder),
         Row::OpenHere(folder) => format!("Open {folder} as a remote project"),
-        Row::ThisComputer => THIS_COMPUTER_ROW.into(),
+        Row::ThisComputer => this_computer_row(),
     }
 }
 

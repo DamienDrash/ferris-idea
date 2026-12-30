@@ -3,8 +3,9 @@
 //! there, so none of these opens a port on the window's machine.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
+use ferris_idea_debugger::Programs;
 use ferris_idea_session::{ErrorCode, RpcError};
 use serde_json::Value;
 
@@ -66,7 +67,7 @@ pub(super) fn resolve(
             })
         }
         "docker" => docker(params, options, root),
-        "pod" => pod(params, options, group),
+        "pod" => pod(params, options, root, group),
         other => Err(invalid(format!("unknown attach target {other:?}"))),
     }
 }
@@ -83,11 +84,10 @@ fn docker(params: &Value, options: &HostOptions, root: &Path) -> Result<Resolved
     };
     let mut last = String::new();
     for program in &programs {
-        match Command::new(program)
-            .args(["inspect", name])
-            .stdin(Stdio::null())
-            .output()
-        {
+        let asked = Programs::for_project(root)
+            .command(program)
+            .and_then(|mut c| c.args(["inspect", name]).stdin(Stdio::null()).output());
+        match asked {
             Ok(o) if o.status.success() => {
                 let list: Value = serde_json::from_slice(&o.stdout).map_err(internal)?;
                 return docker_target(&list[0], port, root);
@@ -219,7 +219,12 @@ pub fn forwarding_line(line: &str) -> Option<u16> {
     rest.split_whitespace().next()?.parse().ok()
 }
 
-fn pod(params: &Value, options: &HostOptions, group: &Group) -> Result<Resolved, RpcError> {
+fn pod(
+    params: &Value,
+    options: &HostOptions,
+    root: &Path,
+    group: &Group,
+) -> Result<Resolved, RpcError> {
     let name = params["pod"].as_str().unwrap_or_default();
     let namespace = params["namespace"].as_str();
     let context = params["context"].as_str();
@@ -234,12 +239,15 @@ fn pod(params: &Value, options: &HostOptions, group: &Group) -> Result<Resolved,
         .kubectl_program
         .clone()
         .unwrap_or_else(|| "kubectl".to_owned());
-    let mut child = Command::new(&program)
-        .args(kubectl_args(name, namespace, context, port))
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
+    let mut child = Programs::for_project(root)
+        .command(&program)
+        .and_then(|mut c| {
+            c.args(kubectl_args(name, namespace, context, port))
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+        })
         .map_err(|e| run_error(format!("{program}: {e}")))?;
     let waited = wait_line(&mut child, "kubectl", forwarding_line);
     *group.tunnel.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);

@@ -151,9 +151,19 @@ impl WorkbenchView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let title = format!("stash@{{{index}}}: {message} — {} file(s)", files.len());
+        let title = ferris_idea_i18n::t!(
+            "diff-stash-title",
+            n = files.len(),
+            stash = format!("stash@{{{index}}}"),
+            message = message
+        );
         let rows = crate::vcs_ops_model::stash_diff_rows(files);
-        let view = cx.new(|cx| DiffView::new(title, rows, cx).with_sides("Base", "Stash"));
+        let view = cx.new(|cx| {
+            DiffView::new(title, rows, cx).with_sides(
+                &ferris_idea_i18n::t!("diff-stash-base"),
+                &ferris_idea_i18n::t!("diff-stash"),
+            )
+        });
         self._diff_events = Some(cx.subscribe_in(
             &view,
             window,

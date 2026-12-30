@@ -93,6 +93,7 @@ menu-group-tool-windows = Werkzeugfenster
 menu-group-appearance = Darstellung
 menu-view-tool-buttons = Leisten der Werkzeugfenster
 menu-ferris-idea-focus-line = Fokuszeile
+menu-ferris-idea-overview = Übersicht
 menu-ferris-idea-success-notes = Erfolgsmeldungen
 menu-ferris-idea-button-names = Namen auf Knöpfen
 menu-group-zoom-ide = IDE-Zoom
@@ -391,6 +392,7 @@ menu-ferris-idea-settings-keymap = Tastenbelegung…
 menu-undo-step = Rückgängig: { $step }
 menu-redo-step = Wiederholen: { $step }
 menu-about = Über { -product }
+menu-services = Dienste
 menu-quit = { -product } beenden
 menu-exit = Beenden
 

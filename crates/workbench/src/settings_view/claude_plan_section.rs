@@ -297,7 +297,7 @@ impl SettingsView {
                         .w(px(132.))
                         .flex_none()
                         .text_color(c(p.ui_muted))
-                        .child("Connect with"),
+                        .child(super::setting_label("ai.claude_backend", "", p)),
                 )
                 .child(segment(
                     "settings-ai-claude-plan",

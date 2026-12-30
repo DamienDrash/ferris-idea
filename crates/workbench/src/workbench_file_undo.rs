@@ -247,6 +247,7 @@ impl WorkbenchView {
             }
             self.close_tabs_under(from, window, cx);
         }
+        self.keep_deleted_rows();
         self.show_pasted(&outcome.back, window, cx);
         Ok(format!(
             "{}: {}",

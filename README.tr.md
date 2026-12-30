@@ -1,4 +1,4 @@
-<!-- translation-of: README.md blob: 2dd16a1803b0a5f2388d1f64acaab18d00826c1e review: needed -->
+<!-- translation-of: README.md blob: edcbeb48c95d8aeec79b135ffc3de690bc31ad5d review: needed -->
 <!-- Bu dosya README.md dosyasının Türkçe çevirisidir. İkisi birbirinden farklı olduğunda İngilizce sürüm geçerlidir. Üstteki satır, hangi İngilizce sürümün (Git blob) çevrildiğini kaydeder. -->
 <p align="center">
   <picture>
@@ -114,17 +114,17 @@ bağdaştırıcıları (debug adapter) dahil değildir; eksik olanın kurulum ko
 
 <a id="whats-new"></a><a id="whats-new-in-15"></a>
 
-## 1.19'deki yenilikler
+## 1.20'deki yenilikler
 
-2026-12-29'da yayımlandı.
+2026-12-30'da yayımlandı.
 
-- Intel Mac'ler için bir indirme var. Deneysel durumdadır: bir katkıda bulunan, deneme derlemesini macOS 15.8.5
-  çalıştıran bir MacBook Pro (15,1) üzerinde denedi; kendi donanımımızda denenmedi.
-- Bir ajanı durdurmak başlattığı programları da sonlandırır; çıkışta Ferris IDEA'nın barındırdığı tüm ajanlar biter.
-- Güvenli modda Run, Debug ve Commit, basmadan önce engellendiklerini söyler.
-- Boş bir Run penceresinde ve sonuçsuz bir aramada sonraki adım için bir düğme vardır.
-- MCP sunucusu çok adımlı işler için altı kısa kılavuz sunar; kılavuz hiçbir hak vermez.
-- Boş bir alandaki imleç ipucu metninin önünde durur.
+- Yeni Overview sekmesi projelerinizi ajan görevleriyle listeler: durum, son mesaj, değişiklikler, denetimler ve maliyet.
+- Genel bakış sizi bekleyen her istekle başlar; bir komuta orada bir kez izin verilebilir.
+- Commit penceresindeki Rollback dosyaları adlarıyla gösterir ve önce metinlerini Local History'de saklar.
+- Silinen bir dosya proje ağacında üstü çizili satırını korur; bir düğme onu geri getirir.
+- Commit penceresi, Git günlüğü, dallar ve kapsayıcılar Almanca, Basitleştirilmiş Çince ve Bulgarcadır.
+- Ayarlardaki kısayolların, eklentilerin ve güvenilen konumların satırlarında fare ve klavye için düğmeler vardır.
+- Search Everywhere sonucunu tek tıklama açar.
 
 Sade bir dille: [Yenilikler](https://damiendrash.github.io/ferris-idea/whats-new/) (İngilizce). Tüm değişiklikler:
 [CHANGELOG.md](CHANGELOG.md) (İngilizce).
@@ -221,7 +221,7 @@ için 4 yetki vardır ve bir şeyi değiştiren her çağrı yerel bir günlükt
 > modelinin sağlayıcısına gider.
 > [Bilinen her sınır](https://damiendrash.github.io/ferris-idea/explanation/security-and-privacy/#known-limits) (İngilizce)
 
-Ferris IDEA 508 MCP aracı sunar. v1.19.1 ile 2026-12-29'da sayıldı. Sayı derinlik hakkında bir şey söylemez:
+Ferris IDEA 508 MCP aracı sunar. v1.20.0 ile 2026-12-30'da sayıldı. Sayı derinlik hakkında bir şey söylemez:
 [tüm araçlar ve yetkileri](https://damiendrash.github.io/ferris-idea/reference/mcp-tools/) (İngilizce).
 
 <a id="use-it-or-not-yet"></a>

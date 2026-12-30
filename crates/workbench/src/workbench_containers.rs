@@ -309,7 +309,12 @@ impl WorkbenchView {
                     Ok((service, text)) => {
                         if let Some(view) = &this.containers {
                             view.update(cx, |v, cx| {
-                                v.show_logs(format!("Logs: service {service}"), text, cx)
+                                v.show_logs(
+                                    // not-shown: shown_title words it
+                                    format!("Logs: service {service}"),
+                                    text,
+                                    cx,
+                                )
                             });
                         }
                     }
@@ -626,6 +631,7 @@ impl WorkbenchView {
             return;
         };
         self.stop_log_follow();
+        // not-shown: shown_title words it
         let title = format!("Pull: {reference}");
         let warning =
             ferris_idea_containers::images::ImageRef::parse(&reference).and_then(|r| r.warning());
@@ -725,9 +731,10 @@ impl WorkbenchView {
             }
             ContainerFeed::Watch(WatchEvent::Lost { reason, retry_in }) => {
                 let first = !view.read(cx).has_events_note();
-                let note = format!(
-                    "Live updates paused: {reason}; connecting again in {:.1} s",
-                    retry_in.as_secs_f32()
+                let note = ferris_idea_i18n::t!(
+                    "containers-updates-paused",
+                    why = reason,
+                    seconds = format!("{:.1}", retry_in.as_secs_f32())
                 );
                 view.update(cx, |v, cx| v.set_events_note(Some(note), cx));
                 if first {
@@ -761,7 +768,13 @@ impl WorkbenchView {
             }
             ContainerFeed::LogStart(g, name, starts) if g == self.log_follow_gen => {
                 view.update(cx, |v, cx| {
-                    v.start_log_follow(format!("Logs: {name}"), name.clone(), starts, cx)
+                    v.start_log_follow(
+                        // not-shown: shown_title words it
+                        format!("Logs: {name}"),
+                        name.clone(),
+                        starts,
+                        cx,
+                    )
                 });
             }
             ContainerFeed::Log(g, name, text) if g == self.log_follow_gen => {
@@ -930,7 +943,12 @@ impl WorkbenchView {
                     Ok((title, text)) => {
                         if let Some(view) = &this.containers {
                             view.update(cx, |v, cx| {
-                                v.show_logs(format!("Logs: {title}"), text, cx)
+                                v.show_logs(
+                                    // not-shown: shown_title words it
+                                    format!("Logs: {title}"),
+                                    text,
+                                    cx,
+                                )
                             });
                         }
                     }

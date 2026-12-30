@@ -8,6 +8,7 @@ use ferris_idea_database::{
     Column, ConnectionProfile, DdlStatement, Dialect, ForeignKey, Index, Plan, PlanNode,
     SchemaDiff, TableConstraint, comment_text, migration_script_in, toggle_statement,
 };
+use ferris_idea_i18n::{Protected, protected};
 
 /// One step of a plan as a row of the Plan tab (behaviour 2).
 #[derive(Debug, Clone, PartialEq)]
@@ -423,7 +424,7 @@ impl MigrationChoice {
     }
 
     /// The confirmation line for the pending statements: what each loses.
-    pub fn confirmation(&self) -> Option<String> {
+    pub fn confirmation(&self) -> Option<Protected> {
         let pending = self.pending.as_ref()?;
         let mut lost: Vec<String> = Vec::new();
         for k in pending {
@@ -436,9 +437,9 @@ impl MigrationChoice {
             }
         }
         if lost.is_empty() {
-            lost.push("the statements change data".into());
+            lost.push(protected!("services-asks-loss-changes").into());
         }
-        Some(format!("Include? This loses data — {}", lost.join("; ")))
+        Some(protected!("services-asks-loss", what = lost.join("; ")))
     }
 
     /// Includes the pending statements.
@@ -1065,7 +1066,7 @@ mod tests {
         );
         assert!(!c.click(1), "a destructive statement waits");
         assert_eq!(c.pending, Some(vec![0, 1]), "with its group");
-        let text = c.confirmation().unwrap();
+        let text = String::from(c.confirmation().unwrap());
         assert!(
             text.contains("DROP TABLE legacy: all rows of table legacy"),
             "{text}"
@@ -1149,7 +1150,7 @@ mod tests {
         );
         assert!(!c.click(1), "the kept table's key waits for the question");
         assert_eq!(c.pending, Some(vec![0, 1, 2]));
-        let text = c.confirmation().unwrap();
+        let text = String::from(c.confirmation().unwrap());
         assert_eq!(
             text,
             "Include? This loses data — DROP TABLE \"movement\": all rows of table movement"

@@ -71,7 +71,7 @@ pub use journal::{
     Actor, EntryState, HeadState, JOURNAL_ENTRIES, JournalAction, JournalEntry, RefMove, StashMove,
 };
 pub use log_actions::{
-    ActionState, CommitAction, CommitFacts, ResetMode, commit_actions, unavailable,
+    ActionState, CommitAction, CommitFacts, ResetMode, Why, commit_actions, unavailable,
 };
 pub use merge3::{Chunk, ChunkKind, Labels, MarkerStyle, Merge3, Resolution, has_conflict_markers};
 pub use ops::{

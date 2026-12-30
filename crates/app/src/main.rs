@@ -812,10 +812,14 @@ fn mcp(
     }
     // Untrusted projects are served in safe mode (SPEC-0278 behaviour 11).
     ferris_idea_core::trust::enforce();
+    // Every way this server ends also ends the agents it hosts (SPEC-0393 behaviour 14).
+    let leaving = ferris_idea_serve::leaving::agents_end_with_this_program()?;
     let runtime = tokio::runtime::Runtime::new()?;
     // Agents asking about code reuse running language servers (SPEC-0090).
     ferris_idea_languages::pool::enable();
     let served = runtime.block_on(ferris_idea_mcp::serve_stdio_offering(workspace, offer));
+    // Before the runtime, which would wait for calls that wait for an agent.
+    drop(leaving);
     ferris_idea_languages::pool::shutdown();
     // Local model servers this process started end with it (SPEC-0350 v2 behaviour 27).
     ferris_idea_core::local_model_server::stop_all(

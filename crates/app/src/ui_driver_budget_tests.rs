@@ -34,7 +34,14 @@ fn expect_visible(window: u64, id: &str, cx: &mut App) -> (OpId, oneshot::Receiv
     let (tx, rx) = oneshot::channel();
     let host = cx.global_mut::<Host>();
     let op = host.engine.submit(window, request, Instant::now()).unwrap();
-    host.replies.insert(op, tx);
+    let waiting = Waiting {
+        reply: tx,
+        workspace: std::path::PathBuf::new(),
+        rights: None,
+        window,
+        stood: None,
+    };
+    host.replies.insert(op, waiting);
     semantics::set_consumer(Consumer::Driver, true);
     (op, rx)
 }

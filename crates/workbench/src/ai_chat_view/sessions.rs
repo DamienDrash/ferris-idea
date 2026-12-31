@@ -14,7 +14,7 @@ use gpui::{AnyElement, Context, Div, FontWeight, KeyDownEvent, Window, div, prel
 use super::{AiChatView, Asked};
 use crate::menu_button::MenuButton as _;
 use crate::palette::{Palette, Status as Tone};
-use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
+use crate::semantics::{Annotated, AxAction, Effect, KeyDoes, Reserved, Role, Semantics};
 use crate::tips::Tipped;
 use crate::workbench_view::c;
 
@@ -1023,6 +1023,13 @@ impl AiChatView {
         }
         if let Some(r) = reserved {
             sem = sem.reserved(r);
+        }
+        if person {
+            // The list itself refuses these keys of a program (`MenuRow::person`).
+            let none = KeyDoes::Effects(vec![Effect::None]);
+            sem = sem
+                .takes(&["up", "down", "tab", "shift-tab", "escape"], none)
+                .takes(&["enter", "space"], KeyDoes::Reserved(Reserved::Decision));
         }
         let row = crate::metrics::menu_item(gpui::SharedString::from(id.clone()), false)
             .gap_3()

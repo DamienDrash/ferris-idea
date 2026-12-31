@@ -92,7 +92,7 @@ which the repository records as reached on 2026-11-16, with named limits
 
 ### Timeline
 
-48 versions from 2026-10-30 to 2026-12-30; v0.1.0 to v0.7.0 were cut retroactively on 2026-11-06.
+49 versions from 2026-10-30 to 2026-12-31; v0.1.0 to v0.7.0 were cut retroactively on 2026-11-06.
 
 | Date | Version | What happened |
 |---|---|---|
@@ -128,6 +128,7 @@ which the repository records as reached on 2026-11-16, with named limits
 | 2026-12-29 | v1.19.0 | A download for Intel Macs; stopping an agent and quitting end what agents started; safe mode says so before the press; empty places offer the next step; six guides over MCP; the caret of an empty field stands before its hint |
 | 2026-12-29 | v1.19.1 | Closing a project window ends the agents of that project |
 | 2026-12-30 | v1.20.0 | An overview of all projects and their agent tasks; what waits for the person stands first in it; Rollback keeps the text of the files first; a deleted file keeps a struck row with its way back; Git and containers in the language of the window; settings lists by mouse and keyboard; one click opens a search result |
+| 2026-12-31 | v1.20.1 | Protected settings are closed to agents and scripts at every step; coloured icons have their own colours again |
 
 Sources: [CHANGELOG.md](../CHANGELOG.md), `scripts/parity.sh`. The score is the project's own
 weighted measure at each date.
@@ -176,9 +177,9 @@ comparison. Ferris IDEA is not a substitute for the reference.
 
 | | |
 |---|---|
-| Version and stage | v1.20.0, `stable` (the 1.0 stage, since v1.0.0) |
-| Age | first commit 2026-10-30; 48 versions up to 2026-12-30 |
-| Size | 41 crates, about 1,148,000 lines of Rust in 2,251 files |
+| Version and stage | v1.20.1, `stable` (the 1.0 stage, since v1.0.0) |
+| Age | first commit 2026-10-30; 49 versions up to 2026-12-31 |
+| Size | 41 crates, about 1,150,000 lines of Rust in 2,253 files |
 | For agents | 508 MCP tools, 21 workspace rights, 4 permissions per database connection |
 | Tests | 3,703 passed and 32 skipped in the Linux run of the workspace on 2026-11-15, including tests that return early without their external tool |
 | Feature rows compared side by side | 53 of 57; the other 4 usable in the window or over MCP |
@@ -187,7 +188,7 @@ comparison. Ferris IDEA is not a substitute for the reference.
 
 ### How each number was measured
 
-Measured on v1.20.0 (tag `v1.20.0`), 2026-12-30, unless a date is given.
+Measured on v1.20.1 (tag `v1.20.1`), 2026-12-31, unless a date is given.
 
 - Version and stage: `Cargo.toml`, `crates/core/src/release.rs`.
 - Age and versions: `git log --reverse`, `git tag`, the headings of CHANGELOG.md.

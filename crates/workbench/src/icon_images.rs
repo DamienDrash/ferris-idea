@@ -31,28 +31,6 @@ fn doubled(svg: &[u8]) -> Vec<u8> {
     .into_bytes()
 }
 
-/// The icon with red and blue swapped in every `#rrggbb` colour (`SPEC-0060` v8 behaviour 8): the
-/// toolkit hands SVG images to the screen without converting them to its blue-first byte order
-/// (its raster images are converted), so the swap here gives the file's own colours on screen.
-fn swap_red_blue(svg: &[u8]) -> Vec<u8> {
-    let mut out = svg.to_vec();
-    let hex = |b: u8| b.is_ascii_hexdigit();
-    let mut i = 0;
-    while i + 7 <= out.len() {
-        let colour = out[i] == b'#'
-            && out[i + 1..i + 7].iter().all(|&b| hex(b))
-            && out.get(i + 7).is_none_or(|&b| !hex(b));
-        if colour {
-            out.swap(i + 1, i + 5);
-            out.swap(i + 2, i + 6);
-            i += 7;
-        } else {
-            i += 1;
-        }
-    }
-    out
-}
-
 /// Rasterised icons by key and variant (dark or light).
 type IconCache = Mutex<HashMap<(String, bool), Arc<Image>>>;
 type ColourCache = Mutex<HashMap<(String, u32), Arc<Image>>>;
@@ -65,10 +43,7 @@ fn image(key: &str, dark: bool) -> Option<Arc<Image>> {
         return Some(i.clone());
     }
     let svg = ferris_idea_ui::icons::svg(key, dark)?;
-    let i = Arc::new(Image::from_bytes(
-        ImageFormat::Svg,
-        swap_red_blue(&doubled(svg)),
-    ));
+    let i = Arc::new(Image::from_bytes(ImageFormat::Svg, doubled(svg)));
     cache.insert((key.to_owned(), dark), i.clone());
     Some(i)
 }
@@ -80,7 +55,7 @@ pub fn app_icon() -> Arc<Image> {
     ICON.get_or_init(|| {
         Arc::new(Image::from_bytes(
             ImageFormat::Svg,
-            swap_red_blue(ferris_idea_ui::brand::APP_ICON_SVG.as_bytes()),
+            ferris_idea_ui::brand::APP_ICON_SVG.as_bytes().to_vec(),
         ))
     })
     .clone()
@@ -148,10 +123,7 @@ pub fn icon_in_colour(key: &str, rgb: u32, size: f32) -> gpui::AnyElement {
         .unwrap_or_else(|e| e.into_inner());
     let made = || {
         let svg = doubled(&in_colour(ferris_idea_ui::icons::svg(key, false)?, rgb));
-        Some(Arc::new(Image::from_bytes(
-            ImageFormat::Svg,
-            swap_red_blue(&svg),
-        )))
+        Some(Arc::new(Image::from_bytes(ImageFormat::Svg, svg)))
     };
     let at = (key.to_owned(), rgb);
     let image = cache.get(&at).cloned().or_else(made);
@@ -174,17 +146,25 @@ mod tests {
 
     /// D4: on the blue of a selected stripe button the light icons (grey strokes) vanish; the
     /// dark variant is used there, on light backgrounds the light one.
-    // SPEC-0060 v8 AK-7b.
+    /// SPEC-0060 v19 AK-7b: what the toolkit hands to the screen, blue first, has the colours of the file.
     #[test]
-    fn svg_colours_are_swapped_for_the_toolkit() {
-        let svg =
-            br##"<path fill="#F2C55C"/><circle fill="#548af7" stroke="white"/><g id="#abc"/>"##;
-        let swapped = String::from_utf8(swap_red_blue(svg)).unwrap();
-        assert_eq!(
-            swapped,
-            r##"<path fill="#5CC5F2"/><circle fill="#f78a54" stroke="white"/><g id="#abc"/>"##
-        );
-        assert_eq!(swap_red_blue(swapped.as_bytes()), svg.to_vec());
+    fn coloured_icons_reach_the_screen_in_the_colours_of_their_files() {
+        let toolkit = gpui::SvgRenderer::new(Arc::new(()));
+        let has = |image: &Image, rgb: u32| {
+            let drawn = image.to_image_data(toolkit.clone()).unwrap();
+            let [_, red, green, blue] = rgb.to_be_bytes();
+            let pixels = drawn.as_bytes(0).unwrap();
+            pixels.as_chunks().0.contains(&[blue, green, red, 255])
+        };
+        for (key, rgb, swapped) in [
+            ("status/warning", 0xF2C55C, 0x5CC5F2),
+            ("fileTypes/markdown", 0x548AF7, 0xF78A54),
+        ] {
+            let icon = image(key, true).unwrap();
+            assert!(has(&icon, rgb), "{key}");
+            assert!(!has(&icon, swapped), "{key} has red and blue swapped");
+        }
+        assert!(has(&app_icon(), 0x2E3440));
     }
 
     /// SPEC-0061 v4 behaviour 12: 20 px stripe icons are rasterised at twice their size too.

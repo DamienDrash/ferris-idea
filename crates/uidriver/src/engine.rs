@@ -255,19 +255,30 @@ pub struct FrameOutput {
     pub done: Vec<Done>,
 }
 
+impl FrameOutput {
+    /// Whether input of an external client goes to the window in this frame.
+    fn delivers_for_a_client(&self) -> bool {
+        let own = Actor::SelfTest.origin();
+        (self.commands.iter())
+            .any(|c| matches!(c, Command::Deliver { origin, .. } if *origin != own))
+    }
+}
+
 enum Phase {
     Waiting,
     Highlight {
         until: Instant,
         inputs: Vec<Input>,
         level: Level,
+        /// The element of the action.
+        element: Option<ElementId>,
         /// The element the pointer goes to, and the point in the window.
         lands: Option<(ElementId, (f32, f32))>,
     },
-    /// The keys of a client's `press`, one per frame: each is judged by the window that key
-    /// reaches, not by the one the first key found (`SPEC-0319` v15 behaviour 56h).
-    Keys {
-        left: Vec<KeyPress>,
+    /// The keys and the text of a client's `press` or `type`, one per frame: each is judged by the
+    /// window it reaches, not by the one the first found (`SPEC-0319` v15 behaviour 56h).
+    Steps {
+        left: Vec<Input>,
         level: Level,
         /// The frame the input before was delivered in; `None` before the first.
         after: Option<u64>,
@@ -291,6 +302,61 @@ struct Pending {
     element: Option<ElementInfo>,
     effects: Vec<Effect>,
     inputs: Vec<Input>,
+    /// What went to the window so far, in words that never hold typed text.
+    sent: Vec<String>,
+}
+
+impl Pending {
+    /// Whether the next frame of its window may deliver input of an external client.
+    fn due(&self, now: Instant) -> bool {
+        self.request.actor.is_external()
+            && match &self.phase {
+                Phase::Highlight { until, .. } => now >= *until,
+                Phase::Steps { .. } => true,
+                Phase::Waiting | Phase::Delivered { .. } => false,
+            }
+    }
+
+    /// The input that would go next, in words.
+    fn next_step(&self) -> Option<String> {
+        match &self.phase {
+            Phase::Steps { left, .. } => left.first().map(step_name),
+            _ => None,
+        }
+    }
+
+    /// `e` as the answer to a call that ends before `next` went to the window (`None`: all of it
+    /// did): it says what was delivered and what was not (`SPEC-0319` v23 behaviour 56h).
+    fn ends_early(&self, mut e: UiError, next: Option<String>) -> UiError {
+        if self.sent.is_empty() {
+            return e;
+        }
+        // No question about the right: a yes would send the whole call once more.
+        e.right = None;
+        let before = match self.sent.len() {
+            n @ 9.. => format!("the first {n} inputs"),
+            _ => self.sent.join(", "),
+        };
+        let why = e.hint.trim_end_matches("nothing was delivered");
+        let why = why.trim_end_matches([';', ' ']);
+        let gap = if why.is_empty() { "" } else { "; " };
+        e.hint = match next {
+            Some(next) => {
+                format!("{why}{gap}{next} was not delivered, what came before it was: {before}")
+            }
+            None => format!("{why}{gap}delivered before that: {before}"),
+        };
+        e
+    }
+}
+
+/// One input of a sequence in words, without the text it types.
+fn step_name(input: &Input) -> String {
+    match input {
+        Input::Key(k) => format!("`{}`", k.to_text()),
+        Input::Text { .. } => "the text".to_owned(),
+        _ => "the click that moves the focus".to_owned(),
+    }
 }
 
 enum Progress {
@@ -369,6 +435,7 @@ impl Engine {
             element: None,
             effects: Vec::new(),
             inputs: Vec::new(),
+            sent: Vec::new(),
             request,
         });
         Ok(id)
@@ -403,14 +470,61 @@ impl Engine {
         w
     }
 
-    /// Answers a call whose input the window could not deliver (a level it does not have).
+    /// The calls of external clients whose next input is due in `window`: the host looks once more
+    /// whether they may still act, on a frame drawn for that, before it calls [`Engine::frame`]
+    /// (`SPEC-0319` v23 behaviour 56h).
+    pub fn due(&self, window: u64, now: Instant) -> Vec<OpId> {
+        (self.pending.iter())
+            .filter(|p| p.window == window && p.due(now))
+            .map(|p| p.id)
+            .collect()
+    }
+
+    /// The actions of external clients in `window` whose input is not all delivered, due or not: the
+    /// host ends those that may not act any more, before anything else is said about them.
+    pub fn acting(&self, window: u64) -> Vec<OpId> {
+        (self.pending.iter())
+            .filter(|p| p.window == window && p.request.actor.is_external())
+            .filter(|p| matches!(p.request.op, Op::Act { .. }))
+            .filter(|p| !matches!(p.phase, Phase::Delivered { .. }))
+            .map(|p| p.id)
+            .collect()
+    }
+
+    /// The rights a waiting call has.
+    pub fn grants(&self, op: OpId) -> Option<&Grants> {
+        let p = self.pending.iter().find(|p| p.id == op)?;
+        Some(&p.request.grants)
+    }
+
+    /// Sets the rights a waiting call has from now on.
+    pub fn set_grants(&mut self, op: OpId, grants: Grants) {
+        if let Some(p) = self.pending.iter_mut().find(|p| p.id == op) {
+            p.request.grants = grants;
+        }
+    }
+
+    /// Answers a call whose last [`Command::Deliver`] the window did not carry out.
     pub fn fail(&mut self, op: OpId, error: UiError) -> Option<Done> {
+        let p = self.pending.iter_mut().find(|p| p.id == op)?;
+        let undone = p.sent.pop();
+        self.end(op, error, undone)
+    }
+
+    /// Answers a call that may not go on, before its next input is planned.
+    pub fn refuse(&mut self, op: OpId, error: UiError) -> Option<Done> {
+        let p = self.pending.iter().find(|p| p.id == op)?;
+        let next = p.next_step();
+        self.end(op, error, next)
+    }
+
+    fn end(&mut self, op: OpId, error: UiError, next: Option<String>) -> Option<Done> {
         let i = self.pending.iter().position(|p| p.id == op)?;
         let p = self.pending.remove(i);
         Some(Done {
             op,
             reply: Reply {
-                result: Err(error),
+                result: Err(p.ends_early(error, next)),
                 facts: AuditFacts {
                     element: p.element,
                     effects: p.effects,
@@ -435,7 +549,7 @@ impl Engine {
                 done.push(Done {
                     op: p.id,
                     reply: Reply {
-                        result: Err(security::stopped()),
+                        result: Err(p.ends_early(security::stopped(), p.next_step())),
                         facts: AuditFacts {
                             element: p.element.clone(),
                             effects: p.effects.clone(),
@@ -531,10 +645,18 @@ impl Engine {
                 && !matches!(p.phase, Phase::Delivered { .. })
             {
                 Progress::Done(Err(security::interrupted()))
+            } else if p.due(now) && out.delivers_for_a_client() {
+                // One input of external clients per frame: the next is judged by the window as
+                // this one left it (`SPEC-0319` v23 behaviour 56h).
+                Progress::Wait
             } else {
                 advance(&mut p, tree, now, keys, &mut out.commands)
             };
             p.last_eval = Some(now);
+            let progress = match progress {
+                Progress::Done(Err(e)) => Progress::Done(Err(p.ends_early(e, p.next_step()))),
+                other => other,
+            };
             match progress {
                 Progress::Wait => keep.push(p),
                 Progress::Done(result) => {
@@ -1013,9 +1135,9 @@ fn drop_effects(
     }
 }
 
-/// Delivers the next key of a client's `press` once the frame after the last input is there, if
-/// the client may press it in the window as it is now (`SPEC-0319` v15 behaviour 56h).
-fn next_key(
+/// Delivers the next key or text of a client's `press` or `type` once the frame after the last input
+/// is there, if the client may send it to the window as it is now (`SPEC-0319` v15 behaviour 56h).
+fn next_step(
     p: &mut Pending,
     tree: &Tree,
     keys: &dyn Keys,
@@ -1023,62 +1145,135 @@ fn next_key(
     target: &Target,
     action: &Action,
 ) -> Progress {
-    let Phase::Keys { left, level, after } = &mut p.phase else {
-        unreachable!("called for the keys of a press");
+    let Phase::Steps { left, level, after } = &p.phase else {
+        unreachable!("called for the steps of a press or a type");
     };
     if after.is_some_and(|f| tree.frame <= f) {
         return Progress::Wait;
     }
-    let (level, first) = (*level, after.is_none());
-    let key = left.remove(0);
-    let last = left.is_empty();
-    *after = Some(tree.frame);
+    let (level, input) = (*level, left[0].clone());
     let view = p.request.view();
-    let aimed = match target {
+    let target = match target {
         Target::Window => None,
         Target::Element(id) => tree.get(*id),
         Target::Locator(l) => (l.resolve(tree, &view).ok())
             .and_then(|ids| ids.first().copied())
             .and_then(|id| tree.get(id)),
     };
+    let focus = tree.around_focus();
     // The target counts while the focus is on it, in it or around it.
-    let aimed = aimed.filter(|n| match tree.around_focus() {
+    let aimed = target.filter(|n| match focus {
         Some(a) => tree.is_ancestor_or_self(a.id, n.id) || tree.is_ancestor_or_self(n.id, a.id),
         None => tree.keys_at() == KeysAt::Unknown,
     });
     let (actor, grants) = (&p.request.actor, &p.request.grants);
-    let judged = security::refuse_while_reserved_modal(actor, tree)
-        .and_then(|()| key_facts(&key.to_text(), keys, tree, aimed))
-        .and_then(|facts| authorize(actor, action, aimed, &facts, grants));
+    let judged = security::refuse_while_reserved_modal(actor, tree).and_then(|()| match action {
+        Action::Press { .. } => {
+            let Input::Key(key) = &input else {
+                unreachable!("a press has keys only");
+            };
+            key_facts(&key.to_text(), keys, tree, aimed)
+                .and_then(|facts| authorize(actor, action, aimed, &facts, grants))
+        }
+        // The text goes to what has the focus: the field, or what took it from the field.
+        _ => match (target, aimed, focus) {
+            (None, ..) => Err(UiError::new(
+                ErrorCode::Stale,
+                "stale: the field went before the text was typed",
+                "take a snapshot; nothing was delivered",
+            )),
+            (Some(_), None, Some(other)) => {
+                let text = KeyPress {
+                    modifiers: Vec::new(),
+                    key: "text".into(),
+                };
+                let around = declared_around(tree, other);
+                let facts: Vec<_> = (around.into_iter())
+                    .map(|(effects, reserved)| (text.clone(), Some(effects), reserved))
+                    .collect();
+                authorize(actor, action, Some(other), &facts, grants)
+            }
+            (Some(n), ..) => authorize(actor, action, Some(n), &[], grants),
+        },
+    });
     match judged {
         Ok(more) => {
             p.effects.extend(more);
             p.effects.sort();
             p.effects.dedup();
         }
-        Err(mut e) => {
-            if !first {
-                // No question about the right: a yes would send the whole call once more.
-                e.right = None;
-                e.hint = format!(
-                    "`{}` was not delivered, what came before it was; press it in a call of its own",
-                    key.to_text()
-                );
-            }
-            return Progress::Done(Err(e));
-        }
+        Err(e) => return Progress::Done(Err(e)),
     }
-    if last {
-        p.phase = Phase::Delivered { frame: tree.frame };
+    p.sent.push(step_name(&input));
+    if let Phase::Steps { left, after, .. } = &mut p.phase {
+        left.remove(0);
+        *after = Some(tree.frame);
+        if left.is_empty() {
+            p.phase = Phase::Delivered { frame: tree.frame };
+        }
     }
     commands.push(Command::Deliver {
         op: p.id,
         window: p.window,
-        inputs: vec![Input::Key(key)],
+        inputs: vec![input],
         level,
         origin: p.request.actor.origin(),
     });
     Progress::Wait
+}
+
+/// Judges the action of an external client once more at the end of its highlight, by the window as
+/// it is now: what refuses it when it is planned refuses it here too (`SPEC-0319` v23 behaviour
+/// 56h).
+fn still_allowed(p: &Pending, tree: &Tree, action: &Action, force: bool) -> Result<(), UiError> {
+    let Phase::Highlight {
+        inputs,
+        element,
+        lands,
+        ..
+    } = &p.phase
+    else {
+        return Ok(());
+    };
+    let (actor, grants) = (&p.request.actor, &p.request.grants);
+    security::refuse_while_reserved_modal(actor, tree)?;
+    let node = element.and_then(|id| tree.get(id));
+    let gone = |what: &str| {
+        UiError::new(
+            ErrorCode::Stale,
+            format!("stale: {what} before the input was delivered"),
+            "take a snapshot; nothing was delivered",
+        )
+    };
+    // The keys of a press without a click are judged one by one, by what has the focus.
+    let clicks = !inputs.iter().all(|i| matches!(i, Input::Key(_)));
+    if element.is_some() && node.is_none() && clicks {
+        return Err(gone("the element went"));
+    }
+    if clicks {
+        authorize(actor, action, node, &[], grants)?;
+    }
+    let (Some(n), Some((_, at))) = (node, *lands) else {
+        return Ok(());
+    };
+    let chosen = force || chosen_point(action).is_some();
+    authorize_receivers(actor, &pressed(action), tree, n, at, chosen, grants)?;
+    if let Action::Drag { to, .. } = action {
+        let view = p.request.view();
+        drop_effects(action, tree, &view, at.0, at.1, grants)?;
+        let end = inputs.iter().rev().find_map(|i| match i {
+            Input::PointerUp { x, y, .. } => Some((*x, *y)),
+            _ => None,
+        });
+        if let (Some(l), Some((x, y))) = (to, end) {
+            let id = one_now(&Locator::from_json(l)?, tree, &view)?;
+            let there = tree.get(id).and_then(|n| n.visible_bounds);
+            if !there.is_some_and(|b| b.contains(x, y)) {
+                return Err(gone("the element to drop on moved"));
+            }
+        }
+    }
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1116,31 +1311,8 @@ fn act(
             if now < until {
                 return Progress::Wait;
             }
-            // A question reserved for the user that opened during the highlight takes no input of
-            // the client (SPEC-0319 v6 behaviour 35).
-            if let Err(e) = security::refuse_while_reserved_modal(&p.request.actor, tree) {
+            if let Err(e) = still_allowed(p, tree, action, force) {
                 return Progress::Done(Err(e));
-            }
-            // So does what came under the action point meanwhile (behaviour 35).
-            if let Phase::Highlight {
-                lands: Some((id, at)),
-                ..
-            } = p.phase
-            {
-                let Some(n) = tree.get(id) else {
-                    return Progress::Done(Err(UiError::new(
-                        ErrorCode::Stale,
-                        "stale: the element went before the input was delivered",
-                        "take a snapshot; nothing was delivered",
-                    )));
-                };
-                let chosen = force || chosen_point(action).is_some();
-                let (actor, grants) = (&p.request.actor, &p.request.grants);
-                if let Err(e) =
-                    authorize_receivers(actor, &pressed(action), tree, n, at, chosen, grants)
-                {
-                    return Progress::Done(Err(e));
-                }
             }
             let Phase::Highlight { inputs, level, .. } =
                 std::mem::replace(&mut p.phase, Phase::Delivered { frame: tree.frame })
@@ -1149,21 +1321,22 @@ fn act(
             };
             p.before = Some(tree.clone());
             let mut inputs = inputs;
-            if matches!(action, Action::Press { .. }) {
+            if matches!(action, Action::Press { .. } | Action::Type { .. }) {
                 // The click that moves the focus goes first, alone.
-                let mut left = Vec::new();
-                inputs.retain(|i| match i {
-                    Input::Key(k) => {
-                        left.push(k.clone());
-                        false
-                    }
-                    _ => true,
-                });
-                let after = (!inputs.is_empty()).then_some(tree.frame);
-                p.phase = Phase::Keys { left, level, after };
-                if inputs.is_empty() {
-                    return next_key(p, tree, keys, commands, target, action);
+                let (left, click): (Vec<Input>, Vec<Input>) = (inputs.into_iter())
+                    .partition(|i| matches!(i, Input::Key(_) | Input::Text { .. }));
+                inputs = click;
+                if left.is_empty() {
+                    return Progress::Wait;
                 }
+                let after = (!inputs.is_empty()).then_some(tree.frame);
+                p.phase = Phase::Steps { left, level, after };
+                if inputs.is_empty() {
+                    return next_step(p, tree, keys, commands, target, action);
+                }
+                p.sent.push(step_name(&inputs[0]));
+            } else {
+                p.sent.push(format!("`{}`", action.verb()));
             }
             commands.push(Command::Deliver {
                 op: p.id,
@@ -1174,7 +1347,7 @@ fn act(
             });
             return Progress::Wait;
         }
-        Phase::Keys { .. } => return next_key(p, tree, keys, commands, target, action),
+        Phase::Steps { .. } => return next_step(p, tree, keys, commands, target, action),
         Phase::Waiting => {}
     }
     let dt = p
@@ -1380,6 +1553,7 @@ fn act(
             until: now + HIGHLIGHT,
             inputs,
             level,
+            element: node.map(|n| n.id),
             lands,
         };
         return Progress::Wait;

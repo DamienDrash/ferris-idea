@@ -1,4 +1,4 @@
-<!-- translation-of: README.md blob: edcbeb48c95d8aeec79b135ffc3de690bc31ad5d review: needed -->
+<!-- translation-of: README.md blob: 21e114fb9717165a1e8b293ba9000b9d3d171666 review: needed -->
 <!-- Este archivo es una traducción al español de README.md. En caso de discrepancia, prevalece la versión en inglés. -->
 <p align="center">
   <picture>
@@ -227,7 +227,7 @@ una línea en un registro local.
 > incluidas filas de una base de datos, llega al proveedor de su modelo.
 > [Todos los límites conocidos](https://damiendrash.github.io/ferris-idea/explanation/security-and-privacy/#known-limits) (en inglés)
 
-Ferris IDEA ofrece 508 herramientas MCP. Contadas con la v1.20.0 el 2026-12-30. Un número no dice nada
+Ferris IDEA ofrece 508 herramientas MCP. Contadas con la v1.20.1 el 2026-12-31. Un número no dice nada
 sobre la profundidad:
 [todas las herramientas con sus derechos](https://damiendrash.github.io/ferris-idea/reference/mcp-tools/) (en inglés).
 

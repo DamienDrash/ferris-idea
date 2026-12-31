@@ -288,7 +288,8 @@ impl WindowMenu {
         cx.notify();
     }
 
-    fn close(&mut self, cx: &mut Context<Self>) {
+    /// Closes the open menu.
+    pub(crate) fn close(&mut self, cx: &mut Context<Self>) {
         self.open = None;
         cx.notify();
     }

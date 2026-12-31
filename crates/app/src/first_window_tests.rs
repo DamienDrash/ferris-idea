@@ -171,6 +171,7 @@ fn open_file(
             },
             grants: ferris_idea_uidriver::Grants::of(&["ui"]),
         },
+        rights: None,
     };
     // From the application, as the server does: not while the window itself is updated.
     cx.cx.update(|cx| crate::ui_driver::handle(call, reply, cx));

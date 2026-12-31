@@ -454,6 +454,38 @@ pub struct UiCall {
     pub window: Option<u64>,
     /// What to do.
     pub kind: UiCallKind,
+    /// Which rights of the call still count; `None`: those it came with.
+    pub rights: Option<RightsNow>,
+}
+
+/// Asks which of a call's rights still count (`SPEC-0319` v23 behaviour 56h): the window asks
+/// directly before it delivers input, as the person may have taken a right back meanwhile.
+#[derive(Clone)]
+pub struct RightsNow(std::sync::Arc<Ask>);
+
+type Ask = dyn Fn(&ferris_idea_uidriver::Grants) -> ferris_idea_uidriver::Grants + Send + Sync;
+
+impl RightsNow {
+    /// Asks with `ask`, which gets the call's rights and returns those that still count.
+    pub fn new(
+        ask: impl Fn(&ferris_idea_uidriver::Grants) -> ferris_idea_uidriver::Grants
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        Self(std::sync::Arc::new(ask))
+    }
+
+    /// Those of `rights` that still count.
+    pub fn of(&self, rights: &ferris_idea_uidriver::Grants) -> ferris_idea_uidriver::Grants {
+        (self.0)(rights)
+    }
+}
+
+impl std::fmt::Debug for RightsNow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RightsNow")
+    }
 }
 
 /// What a [`UiCall`] asks.

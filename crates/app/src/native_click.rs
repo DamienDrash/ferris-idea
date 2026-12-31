@@ -258,6 +258,33 @@ pub fn deliver_in_process(
     });
 }
 
+/// The pointer actions of an external client (`SPEC-0319` v23 behaviour 56h): the same events as
+/// [`deliver_in_process`] and [`deliver_drag_in_process`], handed to the window at once, so nothing
+/// comes between the check and the input. `may` is asked before each press of the button; at the
+/// first refusal the rest stays away. Only between frames, never while the window draws.
+pub fn deliver_now(
+    window: &mut gpui::Window,
+    cx: &mut gpui::App,
+    events: Vec<gpui::PlatformInput>,
+    may: &dyn Fn(&gpui::Window, &gpui::App) -> Result<(), ferris_idea_uidriver::UiError>,
+) -> Result<(), ferris_idea_uidriver::UiError> {
+    let mut presses = 0;
+    for event in events {
+        if matches!(event, gpui::PlatformInput::MouseDown(_)) {
+            may(window, cx).map_err(|mut e| {
+                if presses > 0 {
+                    e.hint = format!("the click was delivered {presses} times, then no more");
+                }
+                e
+            })?;
+            presses += 1;
+        }
+        dispatch_pointer(window, event, cx);
+    }
+    window.refresh();
+    Ok(())
+}
+
 /// A screen reader's press at `x`, `y` of `window` (`SPEC-0319` behaviour 45): the pointer comes
 /// there and the primary button is clicked once. It is the person's own input, so it is not marked
 /// as synthesised; what may be pressed is decided before.

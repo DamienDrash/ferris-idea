@@ -9,10 +9,11 @@ use std::time::{Duration, Instant};
 use common::*;
 use ferris_idea_uidriver::engine::{CancelHandle, Command, Engine, Op, Target};
 use ferris_idea_uidriver::expect::{Compare, Matcher};
+use ferris_idea_uidriver::security::{Stands, stands_out_of_reach};
 use ferris_idea_uidriver::trace::{AuditFacts, audit_entry};
 use ferris_idea_uidriver::{
-    Action, AxAction, Button, Effect, ErrorCode, KeyDoes, KeysAt, Locator, Reserved, Role,
-    Semantics, StopSource, Tree, TreeBuilder,
+    Action, AxAction, Button, Effect, ErrorCode, Grants, Input, KeyDoes, KeysAt, Locator, Reserved,
+    Role, Semantics, StopSource, Tree, TreeBuilder,
 };
 
 const SECRET: &str = "hunter2-KNOWN-SECRET";
@@ -1243,4 +1244,209 @@ fn uisec23_a_dialog_opened_meanwhile_takes_no_key() {
     assert_eq!((e.code, sent), (ErrorCode::NotGranted, 1), "{e:?}");
     assert!(e.hint.contains("`enter` was not delivered"), "{}", e.hint);
     assert_eq!(e.right, None, "nobody is asked: the call would go again");
+}
+
+/// A field with the focus in it or not, a dialog of the person's over it, and Commit.
+fn field_window(f: u64, focused: bool, question: bool) -> Tree {
+    let mut b = TreeBuilder::new();
+    let window = r(0., 0., 1280., 800.);
+    let field = Semantics::new(Role::TextInput)
+        .name("Name")
+        .test_id("name")
+        .effects(&[Effect::Write]);
+    if focused {
+        b.focus_in(b.len());
+    }
+    b.push(field, r(10., 10., 200., 24.), Some(r(10., 10., 200., 24.)));
+    if question {
+        let question = Semantics::new(Role::AlertDialog)
+            .name("Sure?")
+            .modal()
+            .reserved(Reserved::Decision);
+        b.push(question, window, Some(window));
+    }
+    b.keys_at(KeysAt::Elsewhere);
+    b.finish(f)
+}
+
+/// SPEC-0319 v23 behaviour 56h: `type` clicks the field, and its text goes a frame later, judged by
+/// the window as the click left it. The answer names what was delivered, never the text.
+#[test]
+fn typed_text_is_judged_after_the_click_that_moves_the_focus() {
+    for opens in [false, true] {
+        let mut engine = Engine::new();
+        let start = Instant::now();
+        let (actor, g) = external(&["ui", "write"]);
+        let op = Op::Act {
+            target: Target::Locator(Locator::parse("id=name").unwrap()),
+            action: Action::Type {
+                text: "TYPED".into(),
+                clear: false,
+            },
+            level: None,
+            force: false,
+        };
+        let id = engine.submit(WINDOW, request(op, actor, g), start).unwrap();
+        let mut sent: Vec<Vec<Input>> = Vec::new();
+        let mut answer = None;
+        for f in 1..200 {
+            let tree = field_window(f, !sent.is_empty(), opens && !sent.is_empty());
+            let now = start + Duration::from_millis(16 * f);
+            let out = engine.frame(WINDOW, &tree, now, &FakeKeys);
+            for c in out.commands {
+                if let Command::Deliver { inputs, .. } = c {
+                    sent.push(inputs);
+                }
+            }
+            answer = out.done.into_iter().find(|d| d.op == id);
+            if answer.is_some() {
+                break;
+            }
+        }
+        let is_text = |i: &Input| matches!(i, Input::Text { .. });
+        assert!(!sent[0].iter().any(is_text), "the click goes alone");
+        let result = answer.expect("answered").reply.result;
+        if opens {
+            let e = result.unwrap_err();
+            assert_eq!((e.code, sent.len()), (ErrorCode::Reserved, 1), "{e:?}");
+            assert!(e.hint.contains("the text was not delivered"), "{}", e.hint);
+            assert!(!e.hint.contains("nothing was delivered"), "{}", e.hint);
+            assert!(!format!("{e:?}").contains("TYPED"), "{e:?}");
+        } else {
+            assert!(result.is_ok() && sent.len() == 2, "{result:?}");
+            assert!(sent[1].iter().all(is_text));
+        }
+    }
+}
+
+/// SPEC-0319 v23 behaviour 56h: what became the person's or left the window during the highlight
+/// gets no click, although it was allowed when the click was planned.
+#[test]
+fn a_click_is_judged_again_at_the_end_of_the_highlight() {
+    for (gone, code) in [(false, ErrorCode::Reserved), (true, ErrorCode::Stale)] {
+        let mut engine = Engine::new();
+        let start = Instant::now();
+        let (actor, g) = external(&["ui", "vcs-write"]);
+        let id = engine
+            .submit(WINDOW, request(click("id=commit-button"), actor, g), start)
+            .unwrap();
+        let (done, commands, _) =
+            run_until_done(&mut engine, id, start, Duration::from_secs(2), |f, _| {
+                let mut els = commit_window();
+                if f > 5 && gone {
+                    els.remove(1);
+                } else if f > 5 {
+                    let El(s, at) = els.remove(1);
+                    els.insert(1, El(s.reserved(Reserved::Decision), at));
+                }
+                tree(f, els)
+            });
+        let e = done.expect("answered").reply.result.unwrap_err();
+        assert_eq!((e.code, delivered(&commands)), (code, 0), "{e:?}");
+    }
+}
+
+/// SPEC-0319 v23 behaviour 56h: the input of two clients never goes in the same frame, so the
+/// second is judged by the window as the first left it.
+#[test]
+fn one_input_of_clients_goes_in_a_frame() {
+    let mut engine = Engine::new();
+    let start = Instant::now();
+    let ids: Vec<u64> = (0..2)
+        .map(|_| {
+            let (actor, g) = external(&["ui", "vcs-write"]);
+            let request = request(click("id=commit-button"), actor, g);
+            engine.submit(WINDOW, request, start).unwrap()
+        })
+        .collect();
+    let mut answered = 0;
+    let mut all = 0;
+    for f in 1..100u64 {
+        let now = start + Duration::from_millis(16 * f);
+        let out = engine.frame(WINDOW, &tree(f, commit_window()), now, &FakeKeys);
+        assert!(delivered(&out.commands) <= 1, "frame {f}");
+        all += delivered(&out.commands);
+        answered += out.done.iter().filter(|d| ids.contains(&d.op)).count();
+    }
+    assert_eq!((all, answered), (2, 2));
+}
+
+/// SPEC-0319 v23 behaviour 56h: where the keys stand on something a client may not press itself, for
+/// every kind of control and menu that has one, and where they do not.
+#[test]
+fn the_keys_stand_on_what_a_client_may_not_press() {
+    let none = || KeyDoes::Effects(vec![Effect::None]);
+    let button = || {
+        Semantics::new(Role::Button)
+            .name("B")
+            .action(AxAction::Click)
+            .effects(&[Effect::None])
+    };
+    // `node` has the window's focus, or says that it is focused; the client has `vcs-write`.
+    let stands = |node: &Semantics, says: bool| {
+        let mut b = TreeBuilder::new();
+        let window = r(0., 0., 1280., 800.);
+        if !says {
+            b.focus_in(0);
+        }
+        b.push(node.clone().focused(says), window, Some(window));
+        stands_out_of_reach(&b.finish(1), &Grants::of(&["ui", "vcs-write"]))
+    };
+    let menu = |does| {
+        Semantics::new(Role::Menu)
+            .takes(&["up", "down"], none())
+            .takes(&["enter"], does)
+    };
+    let git = || button().effects(&[Effect::VcsWrite, Effect::Remote]);
+    for says in [false, true] {
+        for (node, lacks) in [
+            (button().effects(&[Effect::Trust]), None),
+            (button().reserved(Reserved::Decision), None),
+            (button().reserved(Reserved::Trust), None),
+            (button().reserved(Reserved::Settings), None),
+            (button().reserved(Reserved::Keychain), None),
+            (button().reserved(Reserved::Database), None),
+            (
+                button().takes(&["enter", "space"], KeyDoes::Reserved(Reserved::Decision)),
+                None,
+            ),
+            // Nobody declared what it does.
+            (Semantics::new(Role::Button).action(AxAction::Click), None),
+            (button().effects(&[Effect::Write]), Some("write")),
+            (git(), Some("remote")),
+            (git().effects(&[Effect::Write, Effect::Trust]), None),
+        ] {
+            match stands(&node, says) {
+                Some(Stands::OnControl { right, .. }) => assert_eq!(right, lacks, "{node:?}"),
+                other => panic!("{node:?}: {other:?}"),
+            }
+        }
+        for (does, right) in [
+            (KeyDoes::Reserved(Reserved::Decision), None),
+            (KeyDoes::Reserved(Reserved::Clipboard), None),
+            (KeyDoes::Effects(vec![Effect::Trust]), None),
+            (KeyDoes::Effects(vec![Effect::Write]), Some("write")),
+        ] {
+            assert_eq!(
+                stands(&menu(does), says),
+                Some(Stands::OnMenuItem { right })
+            );
+        }
+        for node in [
+            button(),
+            button().effects(&[Effect::VcsWrite]),
+            Semantics::new(Role::PasswordInput)
+                .action(AxAction::Click)
+                .secret()
+                .reserved(Reserved::Secret),
+            Semantics::new(Role::TextInput)
+                .action(AxAction::Click)
+                .takes(&["enter"], KeyDoes::Effects(vec![Effect::Trust])),
+            menu(KeyDoes::Effects(vec![Effect::VcsWrite])),
+            // Its own answers have the keys: the person's question as a whole.
+            button().reserved(Reserved::Decision).modal(),
+        ] {
+            assert_eq!(stands(&node, says), None, "{node:?}");
+        }
+    }
 }

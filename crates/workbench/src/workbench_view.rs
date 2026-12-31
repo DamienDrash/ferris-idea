@@ -7057,8 +7057,13 @@ impl WorkbenchView {
         if closed {
             self.focus_active(window, cx);
         }
+        let main = self.window_menu.as_ref().filter(|m| m.read(cx).is_open());
+        let main = main.cloned();
+        if let Some(m) = &main {
+            m.update(cx, |m, cx| m.close(cx));
+        }
         cx.notify();
-        closed
+        closed || main.is_some()
     }
 
     /// Shows (`open`), focuses (`focus`) or hides (`close`) a tool window for the UI driver

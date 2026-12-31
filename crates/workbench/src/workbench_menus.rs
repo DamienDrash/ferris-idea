@@ -103,6 +103,9 @@ enum PromptKind {
     RenameLayout(String),
 }
 
+/// The open menu's name.
+const MENU: &str = "Context menu";
+
 /// What the keys of the open menu do (`SPEC-0319` v15 behaviour 56f): Enter does what the item
 /// under the cursor does. The menu takes every key, wherever the focus is.
 fn menu_keys(menu: &OpenMenu) -> Semantics {
@@ -124,8 +127,11 @@ fn menu_keys(menu: &OpenMenu) -> Semantics {
         }
         _ => KeyDoes::Effects(vec![Effect::None]),
     };
+    // An id of its own: of two elements with one id the tree keeps the second, and with the frame's
+    // it lost what is said here.
     Semantics::new(Role::Menu)
-        .test_id("context-menu")
+        .name(MENU)
+        .test_id("context-menu-keys")
         .focused(true)
         .takes(
             &["up", "down", "left", "right", "escape"],
@@ -2107,7 +2113,7 @@ impl WorkbenchView {
                 // The first of its children, so that the others are in it.
                 .semantics(
                     Semantics::new(Role::Menu)
-                        .name("Context menu")
+                        .name(MENU)
                         .test_id("context-menu"),
                 )
                 .children(entries),

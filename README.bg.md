@@ -1,4 +1,4 @@
-<!-- translation-of: README.md blob: edcbeb48c95d8aeec79b135ffc3de690bc31ad5d review: needed -->
+<!-- translation-of: README.md blob: 21e114fb9717165a1e8b293ba9000b9d3d171666 review: needed -->
 <!-- Този файл е превод на README.md на български език. Където двата текста се различават, важи английският. Първият ред записва английската версия (git blob), от която е направен преводът. -->
 <p align="center">
   <picture>
@@ -224,7 +224,7 @@ delete files of the workspace); nobody was asked. Only the user can grant it: �
 > прочете, включително редове от база данни, отива при доставчика на неговия модел.
 > [Всички известни ограничения](https://damiendrash.github.io/ferris-idea/explanation/security-and-privacy/#known-limits)
 
-Ferris IDEA предлага 508 MCP инструмента. Преброени с v1.20.0 на 2026-12-30. Броят не казва нищо за
+Ferris IDEA предлага 508 MCP инструмента. Преброени с v1.20.1 на 2026-12-31. Броят не казва нищо за
 дълбочината:
 [всички инструменти с правата им](https://damiendrash.github.io/ferris-idea/reference/mcp-tools/).
 

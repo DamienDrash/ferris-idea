@@ -1,4 +1,4 @@
-<!-- translation-of: README.md blob: edcbeb48c95d8aeec79b135ffc3de690bc31ad5d review: needed -->
+<!-- translation-of: README.md blob: 21e114fb9717165a1e8b293ba9000b9d3d171666 review: needed -->
 <!-- Diese Datei ist eine deutsche Übersetzung von README.md. Wo beide voneinander abweichen, gilt die englische Fassung. Die Zeile darüber hält fest, welche englische Fassung (Git-Blob) übersetzt wurde. -->
 <p align="center">
   <picture>
@@ -228,7 +228,7 @@ Recht. Es gibt 21 Rechte für ein Projekt und 4 für eine Datenbankverbindung, u
 > Zeilen einer Datenbank, geht an den Anbieter seines Modells.
 > [Jede bekannte Grenze](https://damiendrash.github.io/ferris-idea/explanation/security-and-privacy/#known-limits)
 
-Ferris IDEA bietet 508 MCP-Werkzeuge. Gezählt mit v1.20.0 am 2026-12-30. Eine Anzahl sagt nichts über die
+Ferris IDEA bietet 508 MCP-Werkzeuge. Gezählt mit v1.20.1 am 2026-12-31. Eine Anzahl sagt nichts über die
 Tiefe: [alle Werkzeuge mit ihren Rechten](https://damiendrash.github.io/ferris-idea/reference/mcp-tools/).
 
 ## Jetzt nutzen, oder noch nicht

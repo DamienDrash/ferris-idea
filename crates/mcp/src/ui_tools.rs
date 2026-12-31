@@ -17,7 +17,7 @@ use ferris_idea_uidriver::trace::audit_entry;
 use ferris_idea_uidriver::{Actor, ErrorCode, Grants, Locator, Reply, StopSource, UiError};
 
 use crate::IdeServer;
-use crate::window::{UiCall, UiCallKind};
+use crate::window::{RightsNow, UiCall, UiCallKind};
 
 /// How long a screenshot may take (`SPEC-0319` v9 behaviour 55b).
 const SCREENSHOT_TIMEOUT: Duration = Duration::from_secs(60);
@@ -430,6 +430,36 @@ impl IdeServer {
         Grants(names)
     }
 
+    /// Which rights of a call that starts now still count later (`SPEC-0319` v23 behaviour 56h):
+    /// one the grant file gave and gives no more is gone, and so are `run` and `debug` once the
+    /// project is not trusted. A right given for this call alone stays.
+    fn rights_now(&self) -> RightsNow {
+        let server = self.clone();
+        let file = self.permissions.file.clone();
+        let saved = move |file: &std::path::Path, root: &std::path::Path| {
+            ferris_idea_core::load_agent_permissions(file, root).allow
+        };
+        let mut given = self.permissions.allow.clone();
+        if let Some(file) = &file {
+            given.extend(saved(file, self.workspace.root()));
+        }
+        RightsNow::new(move |rights| {
+            let mut rights = rights.clone();
+            if server.device.is_none()
+                && let Some(file) = &file
+            {
+                let now = saved(file, server.workspace.root());
+                for gone in given.iter().filter(|g| !now.contains(g)) {
+                    rights.0.remove(gone.name());
+                }
+            }
+            if server.require_trusted().is_err() {
+                rights.0.retain(|r| !STARTS_PROGRAMS.contains(&r.as_str()));
+            }
+            rights
+        })
+    }
+
     /// The answer to a refusal of the driver: that of safe mode when the project's trust is what
     /// is missing (`SPEC-0278` v11 behaviour 5d).
     fn ui_refusal(&self, e: &UiError) -> McpError {
@@ -462,6 +492,7 @@ impl IdeServer {
                 workspace: self.workspace.root().to_path_buf(),
                 window,
                 kind,
+                rights: Some(self.rights_now()),
             },
             reply,
         );

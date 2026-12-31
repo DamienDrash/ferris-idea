@@ -10,11 +10,12 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
-use ferris_idea_mcp::window::{UiCall, UiCallKind};
-use ferris_idea_uidriver::engine::{Command, Engine, Keys, MAX_TIMEOUT, Op, OpId, Request};
+use ferris_idea_mcp::window::{RightsNow, UiCall, UiCallKind};
+use ferris_idea_uidriver::engine::{Command, Done, Engine, Keys, MAX_TIMEOUT, Op, OpId, Request};
+use ferris_idea_uidriver::security::{Stands, stands_out_of_reach, taken_back};
 use ferris_idea_uidriver::trace::AuditFacts;
 use ferris_idea_uidriver::{
-    Actor, Button, ErrorCode, Input, KeyPress, Level, Locator, Matcher, Modifier, Reply,
+    Actor, Button, ErrorCode, Grants, Input, KeyPress, Level, Locator, Matcher, Modifier, Reply,
     StopSource, UiError,
 };
 use ferris_idea_workbench::semantics::{self, Consumer};
@@ -27,12 +28,60 @@ const MARKING_AFTER: std::time::Duration = std::time::Duration::from_secs(30);
 
 struct Host {
     engine: Engine,
-    replies: HashMap<OpId, oneshot::Sender<Reply>>,
+    replies: HashMap<OpId, Waiting>,
     /// When each window last advanced its calls on a frame of its own.
     advanced: HashMap<u64, Instant>,
 }
 
 impl Global for Host {}
+
+impl Host {
+    /// The person used the window: external clients pause, and the focus stays where the person puts
+    /// it.
+    fn user_input(&mut self) {
+        self.engine.user_input(Instant::now());
+        for waiting in self.replies.values_mut() {
+            waiting.stood = None;
+        }
+    }
+}
+
+/// A call that is not answered yet.
+struct Waiting {
+    reply: oneshot::Sender<Reply>,
+    /// The project of the client's route.
+    workspace: std::path::PathBuf,
+    /// Which of its rights still count.
+    rights: Option<RightsNow>,
+    /// The window it acts in.
+    window: u64,
+    /// What had the keyboard focus before its last input, until a frame after it or an input of the
+    /// person.
+    stood: Option<Stood>,
+}
+
+/// Where the keys of a window stand at one moment.
+#[derive(Clone)]
+struct Stood {
+    focus: Option<gpui::FocusHandle>,
+    /// What a client may not press there itself.
+    on: Option<Stands>,
+}
+
+impl Stood {
+    fn now(grants: &Grants, window: &Window, cx: &App) -> Self {
+        let tree = semantics::tree(semantics::window_id(window));
+        Self {
+            focus: window.focused(cx),
+            on: tree.and_then(|t| stands_out_of_reach(&t, grants)),
+        }
+    }
+}
+
+thread_local! {
+    /// Whether [`advance`] draws a frame of its own to judge the next input by.
+    static LOOKING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 /// The keymap in use, as the engine asks it (behaviour 35: effects come from action ids).
 pub struct KeymapKeys;
@@ -60,6 +109,14 @@ impl Keys for KeymapKeys {
 #[cfg(all(test, target_os = "macos"))]
 #[path = "ui_driver_budget_tests.rs"]
 mod budget_tests;
+
+#[cfg(all(test, target_os = "macos"))]
+#[path = "ui_driver_step_tests.rs"]
+mod step_tests;
+
+#[cfg(all(test, target_os = "macos"))]
+#[path = "ui_driver_person_tests.rs"]
+mod person_tests;
 
 #[cfg(all(test, target_os = "macos"))]
 #[path = "typing_cost_tests.rs"]
@@ -107,8 +164,7 @@ pub fn install(cx: &mut App) {
     });
     semantics::on_user_input(|cx| {
         if cx.has_global::<Host>() {
-            let h = cx.global_mut::<Host>();
-            h.engine.user_input(Instant::now());
+            cx.global_mut::<Host>().user_input();
         }
     });
     // Esc pressed by the user while a client drives stops it; any other key pauses it.
@@ -123,8 +179,7 @@ pub fn install(cx: &mut App) {
         if k.key == "escape" && k.modifiers == Modifiers::default() {
             semantics::emergency_stop(StopSource::Escape, window, cx);
         } else if cx.has_global::<Host>() {
-            let h = cx.global_mut::<Host>();
-            h.engine.user_input(Instant::now());
+            cx.global_mut::<Host>().user_input();
         }
     })
     .detach();
@@ -256,32 +311,13 @@ pub fn handle(call: UiCall, reply: oneshot::Sender<Reply>, cx: &mut App) {
                     )),
                 );
             };
-            // While Settings is open, its reserved pages could be operated with keys alone.
-            let settings_open = ferris_idea_workbench::project_windows::workbenches(cx)
-                .into_iter()
-                .any(|b| {
-                    same_folder(b.read(cx).project_root(), &call.workspace)
-                        && b.read(cx).settings_open()
-                });
-            if settings_open && matches!(request.op, Op::Act { .. }) && request.actor.is_external()
-            {
-                return send(
-                    reply,
-                    Err(UiError::new(
-                        ErrorCode::Reserved,
-                        "reserved: the Settings dialog is open; its pages for agent rights, MCP and UI automation are reserved for the user",
-                        "the user closes Settings first; nothing was delivered",
-                    )),
-                );
-            }
-            // While the question the toolkit draws is open (Linux), its answers are the user's
-            // (SPEC-0319 v6 behaviour 35).
-            let question_open = handle
-                .update(cx, |_, w, _| w.has_active_prompt())
-                .unwrap_or(false);
-            if question_open && matches!(request.op, Op::Act { .. }) && request.actor.is_external()
-            {
-                return send(reply, Err(question_open_refusal()));
+            if request.actor.is_external() && matches!(request.op, Op::Act { .. }) {
+                let refused = handle
+                    .update(cx, |_, w, cx| may_act(&call.workspace, true, w, cx))
+                    .unwrap_or(Ok(()));
+                if let Err(e) = refused {
+                    return send(reply, Err(e));
+                }
             }
             let window = handle.window_id().as_u64();
             let client = request.actor.client().to_owned();
@@ -290,7 +326,14 @@ pub fn handle(call: UiCall, reply: oneshot::Sender<Reply>, cx: &mut App) {
             match host.engine.submit(window, request, now) {
                 Err(e) => send(reply, Err(e)),
                 Ok(op) => {
-                    host.replies.insert(op, reply);
+                    let waiting = Waiting {
+                        reply,
+                        workspace: call.workspace,
+                        rights: call.rights,
+                        window,
+                        stood: None,
+                    };
+                    host.replies.insert(op, waiting);
                     semantics::set_consumer(Consumer::Driver, true);
                     if external_actor {
                         let mut m = semantics::marking(window).unwrap_or_default();
@@ -305,6 +348,51 @@ pub fn handle(call: UiCall, reply: oneshot::Sender<Reply>, cx: &mut App) {
             }
         }
     }
+}
+
+/// Whether an external client may act in `window` of the project `workspace` as the window is now
+/// (`SPEC-0319` v23 behaviour 56h). The one place that says so: asked when a call arrives and again
+/// directly before every key, click and text is delivered; the answer says which. What the frame shows and the rights of
+/// the call are the engine's part, on a frame drawn for the same input ([`advance`]).
+fn may_act(
+    workspace: &std::path::Path,
+    arrives: bool,
+    window: &Window,
+    cx: &App,
+) -> Result<(), UiError> {
+    if !ferris_idea_workbench::appearance::ide_settings(cx)
+        .ui
+        .driver
+        .external
+    {
+        return Err(UiError::driving_off());
+    }
+    // While Settings is open, its reserved pages could be operated with keys alone.
+    let settings_open = ferris_idea_workbench::project_windows::workbenches(cx)
+        .into_iter()
+        .any(|b| {
+            let b = b.read(cx);
+            b.settings_open() && same_folder(b.project_root(), workspace)
+        });
+    if settings_open {
+        let since = match arrives {
+            true => "the Settings dialog is open",
+            false => "the Settings dialog opened before the call was done",
+        };
+        return Err(UiError::new(
+            ErrorCode::Reserved,
+            format!(
+                "reserved: {since}; its pages for agent rights, MCP and UI automation are reserved for the user"
+            ),
+            "the user closes Settings first; nothing was delivered",
+        ));
+    }
+    // While the question the toolkit draws is open (Linux), its answers are the user's
+    // (SPEC-0319 v6 behaviour 35).
+    if window.has_active_prompt() {
+        return Err(question_open_refusal());
+    }
+    Ok(())
 }
 
 /// The project window of the call's route and its workbench (behaviour 34, UISEC-7).
@@ -618,6 +706,8 @@ fn run_command(
     use ferris_idea_uidriver::command::{self as c, UiCommand};
     let mut effects = Vec::new();
     let result = (|| -> Result<serde_json::Value, UiError> {
+        let now_granted = call.rights.as_ref().map(|r| r.of(grants));
+        let grants = now_granted.as_ref().unwrap_or(grants);
         // The window repeats the checks that need no window (rule 12: twice is cheap).
         effects = c::authorize_command(actor, command, grants)?;
         let (handle, bench) = route_window(call, cx)?;
@@ -647,7 +737,20 @@ fn run_command(
         let in_window = |cx: &mut App, f: &mut InWorkbench| {
             let bench = bench.clone();
             handle
-                .update(cx, |_, w, cx| bench.update(cx, |b, cx| f(b, w, cx)))
+                .update(cx, |_, w, cx| {
+                    let stood = Stood::now(grants, w, cx);
+                    let done = bench.update(cx, |b, cx| f(b, w, cx))?;
+                    // Settings is the person's as a whole: no client acts in it.
+                    if external && !bench.read(cx).settings_open() {
+                        draw_to_look(w, cx);
+                        // A command moves no mark in a menu that was open before.
+                        let menu = matches!(stood.on, Some(Stands::OnMenuItem { .. }));
+                        if !menu {
+                            back_in_reach(&stood, grants, w, cx)?;
+                        }
+                    }
+                    Ok(done)
+                })
                 .map_err(|_| {
                     UiError::new(
                         ErrorCode::Unavailable,
@@ -745,7 +848,7 @@ fn run_command(
                 let inputs = [Input::Text { text: text.clone() }];
                 handle
                     .update(cx, |_, w, cx| {
-                        deliver_external(w, cx, &inputs, Level::Window)
+                        deliver_external(&call.workspace, w, cx, &inputs, Level::Window)
                     })
                     .map_err(|_| {
                         UiError::new(
@@ -879,6 +982,9 @@ fn same_folder(a: &std::path::Path, b: &std::path::Path) -> bool {
 
 /// Called when a window's tree is complete (in its paint): advances its calls right after.
 fn on_frame(window: &mut Window, cx: &mut App) {
+    if LOOKING.get() {
+        return;
+    }
     let id = semantics::window_id(window);
     let waiting = cx
         .try_global::<Host>()
@@ -932,11 +1038,13 @@ fn advance(window: &mut Window, cx: &mut App) {
     if cx.has_global::<Host>() {
         cx.global_mut::<Host>().advanced.insert(id, Instant::now());
     }
+    let now = Instant::now();
+    look_at_the_focus(window, cx, true);
+    look_again(window, now, cx);
     let Some(tree) = semantics::tree(id) else {
         window.refresh();
         return;
     };
-    let now = Instant::now();
     let out = cx
         .global_mut::<Host>()
         .engine
@@ -965,7 +1073,28 @@ fn advance(window: &mut Window, cx: &mut App) {
                 let delivered = if origin == Actor::SelfTest.origin() {
                     deliver(window, cx, &inputs, level)
                 } else {
-                    deliver_external(window, cx, &inputs, level)
+                    match cx.global::<Host>().replies.get(&op) {
+                        Some(w) => {
+                            let workspace = w.workspace.clone();
+                            let grants = cx.global::<Host>().engine.grants(op);
+                            let grants = grants.cloned().unwrap_or_default();
+                            let stood = Stood::now(&grants, window, cx);
+                            let r = deliver_external(&workspace, window, cx, &inputs, level);
+                            if r.is_ok()
+                                && let Some(w) = cx.global_mut::<Host>().replies.get_mut(&op)
+                            {
+                                w.stood = Some(stood);
+                                draw_to_look(window, cx);
+                            }
+                            r
+                        }
+                        // Nobody waits for the answer: the call is over.
+                        None => Err(UiError::new(
+                            ErrorCode::Cancelled,
+                            "cancelled: the call is over",
+                            "",
+                        )),
+                    }
                 };
                 if let Err(e) = delivered {
                     failed.push((op, e));
@@ -978,17 +1107,132 @@ fn advance(window: &mut Window, cx: &mut App) {
     for (op, e) in failed {
         done.extend(host.engine.fail(op, e));
     }
-    for d in done {
-        if let Some(reply) = host.replies.remove(&d.op) {
-            let _ = reply.send(d.reply);
-        }
-    }
+    answer(done, host);
+    // At once, before a key of the person can arrive.
+    look_at_the_focus(window, cx, false);
+    let host = cx.global_mut::<Host>();
     if host.engine.pending() == 0 {
         semantics::set_consumer(Consumer::Driver, false);
     }
     if host.engine.pending_for(id) {
         // Another frame: the next tree decides (no timer).
         window.refresh();
+    }
+}
+
+/// Sends the answers of calls that are done.
+fn answer(done: Vec<Done>, host: &mut Host) {
+    for d in done {
+        if let Some(waiting) = host.replies.remove(&d.op) {
+            let _ = waiting.reply.send(d.reply);
+        }
+    }
+}
+
+/// Draws a frame of `window` whose tree says how the window is now; it is shown with the next one.
+fn draw_to_look(window: &mut Window, cx: &mut App) {
+    LOOKING.set(true);
+    window.refresh();
+    window.draw(cx).clear(cx);
+    LOOKING.set(false);
+    window.refresh();
+}
+
+/// Ends the calls whose input left the keys of `window` on something the client may not press
+/// itself, and undoes that (`SPEC-0319` v23 behaviour 56h): once the input is delivered, and with
+/// `last` in the frame after it, when what the input set off is done.
+fn look_at_the_focus(window: &mut Window, cx: &mut App, last: bool) {
+    let id = semantics::window_id(window);
+    let Host {
+        engine, replies, ..
+    } = cx.global_mut::<Host>();
+    let mut moved = Vec::new();
+    for (op, waiting) in replies.iter_mut().filter(|(_, w)| w.window == id) {
+        if let (Some(stood), Some(grants)) = (&waiting.stood, engine.grants(*op)) {
+            moved.push((*op, stood.clone(), grants.clone()));
+        }
+        if last {
+            waiting.stood = None;
+        }
+    }
+    moved.sort_by_key(|(op, ..)| *op);
+    for (op, stood, grants) in moved {
+        if let Err(e) = back_in_reach(&stood, &grants, window, cx) {
+            let host = cx.global_mut::<Host>();
+            let done = host.engine.refuse(op, e).into_iter().collect();
+            answer(done, host);
+        }
+    }
+}
+
+/// Puts the keyboard focus back to where it `stood` when the input of an external client with
+/// `grants` left it on a control that the client may not press itself, and closes a menu whose
+/// marked item is one. A list whose mark moved while it kept the focus loses the focus.
+fn back_in_reach(
+    stood: &Stood,
+    grants: &Grants,
+    window: &mut Window,
+    cx: &mut App,
+) -> Result<(), UiError> {
+    let id = semantics::window_id(window);
+    let Some(stands) = semantics::tree(id).and_then(|t| stands_out_of_reach(&t, grants)) else {
+        return Ok(());
+    };
+    let focus = window.focused(cx);
+    match stands {
+        // The person went there.
+        Stands::OnControl { .. } if focus == stood.focus && stood.on.as_ref() == Some(&stands) => {
+            return Ok(());
+        }
+        Stands::OnControl { .. } => match &stood.focus {
+            Some(before) if focus != stood.focus => window.focus(before, cx),
+            _ => window.blur(cx),
+        },
+        Stands::OnMenuItem { .. } => {
+            let bench = ferris_idea_workbench::project_windows::workbenches(cx)
+                .into_iter()
+                .find(|b| {
+                    let root = b.read(cx).project_root().to_path_buf();
+                    ferris_idea_workbench::project_windows::project_window(&root, cx)
+                        .is_some_and(|w| w.window_id().as_u64() == id)
+                });
+            if let Some(bench) = bench {
+                bench.update(cx, |b, cx| b.driver_dismiss(window, cx));
+            }
+        }
+    }
+    draw_to_look(window, cx);
+    Err(taken_back(&stands))
+}
+
+/// Ends the calls of external clients that may not act in `window` any more, whether their next
+/// input is due or not. Before an input that is due it draws a frame, so that the engine judges it
+/// by the window as it is and not by the frame before, and takes away the rights that were taken
+/// back (`SPEC-0319` v23 behaviour 56h).
+fn look_again(window: &mut Window, now: Instant, cx: &mut App) {
+    let id = semantics::window_id(window);
+    let engine = &cx.global::<Host>().engine;
+    let (acting, due) = (engine.acting(id), engine.due(id, now));
+    if !due.is_empty() {
+        draw_to_look(window, cx);
+    }
+    for op in acting {
+        let host = cx.global::<Host>();
+        let Some(waiting) = host.replies.get(&op) else {
+            continue;
+        };
+        let refused = may_act(&waiting.workspace, false, window, cx).err();
+        let rights = (waiting.rights.as_ref().filter(|_| due.contains(&op)))
+            .zip(host.engine.grants(op))
+            .map(|(now, had)| now.of(had));
+        let host = cx.global_mut::<Host>();
+        if let Some(rights) = rights {
+            host.engine.set_grants(op, rights);
+        }
+        if let Some(e) = refused {
+            let done = host.engine.refuse(op, e).into_iter().collect();
+            answer(done, host);
+        }
     }
 }
 
@@ -1026,11 +1270,7 @@ fn stop(source: StopSource, cx: &mut App) -> usize {
     retire_idle(cx);
     let host = cx.global_mut::<Host>();
     let (done, ended) = host.engine.stop(source);
-    for d in done {
-        if let Some(reply) = host.replies.remove(&d.op) {
-            let _ = reply.send(d.reply);
-        }
-    }
+    answer(done, host);
     if host.engine.pending() == 0 {
         semantics::set_consumer(Consumer::Driver, false);
     }
@@ -1109,32 +1349,34 @@ fn question_open_refusal() -> UiError {
     ferris_idea_uidriver::security::question_open("a question (alertdialog #native-prompt)", None)
 }
 
-/// Delivers the input of an external client like [`deliver`], one input at a time, and stops
-/// before the first one that would reach a question the toolkit draws: one that opened after the
-/// tree was read, also one an earlier key of the same call opened (SPEC-0319 v6 behaviour 35).
+/// Delivers the input of an external client like [`deliver`], but at once, and asks [`may_act`]
+/// directly before each key, click and text; the first refusal ends it (`SPEC-0319` v23 behaviour
+/// 56h).
 fn deliver_external(
+    workspace: &std::path::Path,
     window: &mut Window,
     cx: &mut App,
     inputs: &[Input],
     level: Level,
 ) -> Result<(), UiError> {
-    if window.has_active_prompt() {
-        window.refresh();
-        return Err(question_open_refusal());
-    }
-    let keys_only = inputs
-        .iter()
-        .all(|i| matches!(i, Input::Key(_) | Input::Text { .. }));
-    if !matches!(level, Level::Window) || !keys_only {
-        return deliver(window, cx, inputs, level);
-    }
-    for input in inputs {
-        if window.has_active_prompt() {
-            window.refresh();
-            return Err(question_open_refusal());
+    let may = |window: &Window, cx: &App| may_act(workspace, false, window, cx);
+    // A frame that shows what refuses it.
+    may(window, cx).inspect_err(|_| window.refresh())?;
+    let inputs = match level {
+        Level::Window => inputs.to_vec(),
+        Level::Semantic => semantic_inputs(window, inputs)?,
+        Level::Native => {
+            return Err(UiError::new(
+                ErrorCode::Unsupported,
+                "unsupported: the native level is only for the in-process self-test",
+                "use the window level",
+            ));
         }
-        deliver(window, cx, std::slice::from_ref(input), level)?;
+    };
+    if !inputs.is_empty() {
+        semantics::synthesizing(|| deliver_window(window, cx, &inputs, Some(&may)))?;
     }
+    window.refresh();
     Ok(())
 }
 
@@ -1147,7 +1389,7 @@ pub fn deliver(
 ) -> Result<(), UiError> {
     match level {
         Level::Window => {
-            semantics::synthesizing(|| deliver_window(window, cx, inputs))?;
+            semantics::synthesizing(|| deliver_window(window, cx, inputs, None))?;
             window.refresh();
             Ok(())
         }
@@ -1157,7 +1399,7 @@ pub fn deliver(
                 return Ok(());
             }
             let inputs = semantic_inputs(window, inputs)?;
-            semantics::synthesizing(|| deliver_window(window, cx, &inputs))?;
+            semantics::synthesizing(|| deliver_window(window, cx, &inputs, None))?;
             window.refresh();
             Ok(())
         }
@@ -1257,8 +1499,15 @@ fn click_of(
 /// Keys, text and pointer actions into `window`: keys and text to the focused element, clicks and
 /// the pointer coming to rest through the window's own input handler in process (SPEC-0319 v7
 /// behaviour 16b, `dispatch_pointer` in `native_click.rs`); scrolling and semantic
-/// requests answer `unsupported` before anything is delivered.
-fn deliver_window(window: &mut Window, cx: &mut App, inputs: &[Input]) -> Result<(), UiError> {
+/// requests answer `unsupported` before anything is delivered. With `may` all of it goes at once
+/// and `may` is asked before each key, click and text; without it (the self-test) clicks go once
+/// the current frame is done.
+fn deliver_window(
+    window: &mut Window,
+    cx: &mut App,
+    inputs: &[Input],
+    may: Option<&May>,
+) -> Result<(), UiError> {
     if inputs
         .iter()
         .any(|i| matches!(i, Input::Scroll { .. } | Input::Semantic { .. }))
@@ -1306,6 +1555,10 @@ fn deliver_window(window: &mut Window, cx: &mut App, inputs: &[Input]) -> Result
                 _ => None,
             })
             .collect();
+        if let Some(may) = may {
+            let events = crate::native_click::drag_inputs(&path);
+            return crate::native_click::deliver_now(window, cx, events, may);
+        }
         crate::native_click::deliver_drag_in_process(window, cx, &path);
         return Ok(());
     }
@@ -1328,21 +1581,23 @@ fn deliver_window(window: &mut Window, cx: &mut App, inputs: &[Input]) -> Result
         )
     });
     if pointer {
-        use crate::native_click::deliver_in_process;
-        match last_down {
-            Some((x, y, button, count, m)) => {
-                let click = click_of(button, count, &m)?;
-                deliver_in_process(window, cx, x, y, Some(click));
+        use crate::native_click::{deliver_in_process, deliver_now, pointer_inputs};
+        let goes = match last_down {
+            Some((x, y, button, count, m)) => Some((x, y, Some(click_of(button, count, &m)?))),
+            None => inputs.iter().rev().find_map(|i| match i {
+                Input::PointerMove { x, y, .. } => Some((*x, *y, None)),
+                _ => None,
+            }),
+        };
+        match (goes, may) {
+            (Some((x, y, click)), Some(may)) => {
+                deliver_now(window, cx, pointer_inputs(x, y, click), may)?;
             }
-            None => {
-                if let Some(Input::PointerMove { x, y, .. }) = inputs
-                    .iter()
-                    .rev()
-                    .find(|i| matches!(i, Input::PointerMove { .. }))
-                {
-                    deliver_in_process(window, cx, *x, *y, None);
-                }
-            }
+            (Some((x, y, click)), None) => deliver_in_process(window, cx, x, y, click),
+            (None, _) => {}
+        }
+        if let Some(may) = may {
+            return deliver_keys_checked(window, cx, inputs, may);
         }
         // Keys and text after a click (the focus click of `press` and `type`) go after it: the
         // click is handed over once the current frame is done, so keys delivered now would reach
@@ -1367,7 +1622,31 @@ fn deliver_window(window: &mut Window, cx: &mut App, inputs: &[Input]) -> Result
         }
         return Ok(());
     }
-    deliver_keys(window, cx, inputs);
+    match may {
+        Some(may) => deliver_keys_checked(window, cx, inputs, may),
+        None => {
+            deliver_keys(window, cx, inputs);
+            Ok(())
+        }
+    }
+}
+
+/// Asked directly before an input of an external client goes to the window.
+type May<'a> = dyn Fn(&Window, &App) -> Result<(), UiError> + 'a;
+
+/// [`deliver_keys`] for an external client: `may` is asked before each key and text.
+fn deliver_keys_checked(
+    window: &mut Window,
+    cx: &mut App,
+    inputs: &[Input],
+    may: &May,
+) -> Result<(), UiError> {
+    for input in inputs {
+        if matches!(input, Input::Key(_) | Input::Text { .. }) {
+            may(window, cx).inspect_err(|_| window.refresh())?;
+            deliver_keys(window, cx, std::slice::from_ref(input));
+        }
+    }
     Ok(())
 }
 

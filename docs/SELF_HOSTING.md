@@ -92,8 +92,8 @@ published.
    registry of yours that the engine can read:
 
    ```sh
-   docker build -t registry.example.org/ferris-idea-gateway:1.20.0 -f packaging/gateway/Dockerfile <folder>
-   docker push registry.example.org/ferris-idea-gateway:1.20.0
+   docker build -t registry.example.org/ferris-idea-gateway:1.20.1 -f packaging/gateway/Dockerfile <folder>
+   docker push registry.example.org/ferris-idea-gateway:1.20.1
    ```
 
 3. Name it by the digest that `docker push` prints. A tag alone is refused, since it can be moved:

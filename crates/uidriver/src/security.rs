@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::action::{Action, KeyPress};
 use crate::error::{ErrorCode, UiError};
-use crate::tree::{Effect, Reserved, Tree, UiNode};
+use crate::tree::{Effect, ElementId, KeyDoes, Reserved, Tree, UiNode, is_text_input};
 use crate::{AxAction, Role};
 
 /// The right every external client needs (behaviour 34).
@@ -699,6 +699,100 @@ pub fn refuse_while_reserved_modal(actor: &Actor, tree: &Tree) -> Result<(), UiE
     match tree.reserved_modal() {
         Some(m) => Err(question_open(&describe(m), m.reserved)),
         None => Ok(()),
+    }
+}
+
+/// Where the next Return or Space does something that a client may not do itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Stands {
+    /// The keyboard focus, or the mark of a list, is on such a control.
+    OnControl {
+        /// The control.
+        id: ElementId,
+        /// It in words.
+        what: String,
+        /// The right that the client lacks; `None`: the control is the person's alone.
+        right: Option<&'static str>,
+    },
+    /// The open menu has such an item marked.
+    OnMenuItem {
+        /// The right that the client lacks; `None`: the item is the person's alone.
+        right: Option<&'static str>,
+    },
+}
+
+/// Whether the keys of `tree`'s window stand on something that a client with `grants` may not
+/// press itself, be it reserved for the person or in need of a right the client lacks: no input of
+/// an external client leaves them there (`SPEC-0319` v23 behaviour 56h). A modal question reserved
+/// for the person puts them on its own answers, so it does not count.
+pub fn stands_out_of_reach(tree: &Tree, grants: &Grants) -> Option<Stands> {
+    // `Some(None)`: the person's alone.
+    let lacks = |list: &[Effect]| -> Option<Option<&'static str>> {
+        if list.contains(&Effect::Trust) {
+            return Some(None);
+        }
+        let right = list.iter().filter_map(|e| e.right());
+        right.map(Some).find(|r| r.is_some_and(|r| !grants.has(r)))
+    };
+    let presses = |n: &UiNode| {
+        (n.takes.iter())
+            .filter(|(k, _)| matches!(k.as_str(), "enter" | "space"))
+            .find_map(|(_, does)| match does {
+                KeyDoes::Effects(list) => lacks(list),
+                KeyDoes::Reserved(_) | KeyDoes::Unknown => Some(None),
+            })
+    };
+    if tree.reserved_modal().is_some() {
+        return None;
+    }
+    let control = [tree.focused(), tree.around_focus()]
+        .into_iter()
+        .flatten()
+        .filter(|n| n.node.supports_action(AxAction::Click) && !is_text_input(n.role()))
+        .find_map(|n| {
+            let own = match (&n.reserved, &n.effects) {
+                (Some(_), _) | (None, None) => Some(None),
+                (None, Some(list)) => lacks(list),
+            };
+            own.or_else(|| presses(n)).map(|right| (n, right))
+        });
+    if let Some((n, right)) = control {
+        return Some(Stands::OnControl {
+            id: n.id,
+            what: describe(n),
+            right,
+        });
+    }
+    let menu = tree.key_receiver().and_then(|n| tree.dialog_around(n))?;
+    let menu = Some(menu).filter(|m| m.role() == Role::Menu)?;
+    presses(menu).map(|right| Stands::OnMenuItem { right })
+}
+
+/// The answer to a client whose input would have left the keys on `stands`. It asks nobody for a
+/// missing right: the input was delivered already.
+pub fn taken_back(stands: &Stands) -> UiError {
+    let (what, now, right) = match stands {
+        Stands::OnControl { what, right, .. } => (
+            what.as_str(),
+            "the keyboard focus does not stay there",
+            right,
+        ),
+        Stands::OnMenuItem { right } => ("an item of the open menu", "the menu is closed", right),
+    };
+    let hint = "name the element you want with a locator";
+    match right {
+        None => UiError::new(
+            ErrorCode::Reserved,
+            format!("reserved: only the user goes to {what} with the keyboard; {now}"),
+            hint,
+        ),
+        Some(right) => UiError::new(
+            ErrorCode::NotGranted,
+            format!(
+                "not granted: {what} needs the `{right}` right, so only the user goes there with the keyboard; {now}"
+            ),
+            hint,
+        ),
     }
 }
 

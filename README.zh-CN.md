@@ -1,4 +1,4 @@
-<!-- translation-of: README.md blob: edcbeb48c95d8aeec79b135ffc3de690bc31ad5d review: needed -->
+<!-- translation-of: README.md blob: 21e114fb9717165a1e8b293ba9000b9d3d171666 review: needed -->
 <!-- 本文件是 README.md 的简体中文译文。两者不一致时以英文版为准。上一行记录了翻译所依据的英文版本（git blob）。 -->
 <p align="center">
   <picture>
@@ -206,7 +206,7 @@ delete files of the workspace); nobody was asked. Only the user can grant it: �
 > 智能体读取的内容（包括数据库中的行）会发送给其模型的提供商。
 > [所有已知限制](https://damiendrash.github.io/ferris-idea/explanation/security-and-privacy/#known-limits)（英文）
 
-Ferris IDEA 提供 508 个 MCP 工具。于 2026-12-30 用 v1.20.0 统计。数量不说明深度：
+Ferris IDEA 提供 508 个 MCP 工具。于 2026-12-31 用 v1.20.1 统计。数量不说明深度：
 [全部工具及其权限](https://damiendrash.github.io/ferris-idea/reference/mcp-tools/)（英文）。
 
 <a id="use-it-or-not-yet"></a>

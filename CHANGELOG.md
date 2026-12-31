@@ -11,6 +11,23 @@ are pull requests; a short hash marks a commit made without one.
 
 ## Unreleased
 
+## Ferris IDEA v1.20.1 — 2026-12-31
+
+Stage: stable
+
+Ferris IDEA v1.20.1 is a small security update. Please install it if you let agents or scripts operate the window.
+
+- **Security:** An agent or script that you had allowed to operate the window could change protected settings without you. Now every key, click and text is checked directly before it is carried out. Operating the window is off by default. Details: [GHSA-9fx8-34cr-c7w7](https://github.com/DamienDrash/ferris-idea/security/advisories/GHSA-9fx8-34cr-c7w7).
+- **Coloured icons** have their own colours again. Since v1.16.0 red and blue were swapped, so warnings were blue and information was orange.
+
+**After the update:** if you ever let a program operate the window, look at Plugins, Dev Containers, Version Control, Trusted Locations and AI Assistant in Settings for changes you did not make.
+
+### Fixed
+- **Coloured icons have their own colours again** — red and blue were swapped in every coloured icon since v1.16.0: warnings were blue instead of amber, information was orange instead of blue, and the app icon in the Welcome window was brown instead of dark blue (SPEC-0060) (#2529)
+
+### Security
+- Each step of an automated sequence is checked again before it is carried out, and the answer says which steps were (SPEC-0319)
+
 ## Ferris IDEA v1.20.0 — 2026-12-30
 
 Stage: stable

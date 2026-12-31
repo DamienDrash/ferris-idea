@@ -1,6 +1,7 @@
 # SPEC-0060: Themes and editor colour schemes
 
-- **Version:** 18 · **Date:** 2026-12-30 (v18: the line the debugger paused at reads in Ferris IDEA's own
+- **Version:** 19 · **Date:** 2026-12-31 (v19: coloured icons have the colours of their files again since the toolkit
+  converts SVG images itself, behaviour 8, AK-7b); 2026-12-30 (v18: the line the debugger paused at reads in Ferris IDEA's own
   themes, behaviour 16, AK-26); 2026-12-29 (v17: borders of fields, tick boxes and radio buttons in
   Ferris IDEA's own two themes, behaviour 22, AK-25, roadmap M25.5); 2026-12-22 (v16.1: an own palette theme takes a value of its own
   where its palette has none or one below the limit, behaviour 21); 2026-12-21 (v16: a catalogue of clearly different themes — the classics
@@ -105,10 +106,10 @@ from the reference's own open theme files instead of hand-picked values.
    `Tree.rowHeight` (24 px); tabs show the file-type icon and a small close icon. File types whose icons
    are not open (e.g. Rust, Python, Go) get the plain text icon; unknown types the unknown-file icon.
    SVGs are rasterised at twice their size so they stay sharp on 2× displays. [OSS]
-   (v8) Coloured icons keep the colours of their files: the toolkit's SVG images come out with red and
-   blue swapped (its raster images are converted to the screen's byte order, SVG images are not), so
-   Ferris IDEA swaps red and blue in the icon's colours before rasterising; the amber warning, red
-   error and blue information icons look as in the reference (OBS-0019 item 5). [OBS, GEN]
+   (v19) Coloured icons keep the colours of their files: the amber warning, red error and blue
+   information icons look as in the reference (OBS-0019 item 5). The toolkit converts SVG images to the
+   screen's byte order itself since version 0.3; the swap of red and blue that its older version needed
+   (v8) is gone, it had turned every coloured icon and the app icon to the wrong colour. [OBS, GEN]
 9. **Hover:** tree rows under the pointer get `Tree.hoverBackground` (else `*.hoverBackground`); tabs
    that are not selected are drawn with `EditorTabs.unselectedAlpha` and fully opaque under the pointer;
    the close icon switches to its hovered variant. [OSS, GEN]
@@ -465,8 +466,9 @@ error text on the dark window background (3.97, used on islands only).
   and the latency measurement pass with the font.
 - **AK-7** Every bundled icon has both variants and every file name maps to a bundled icon (unit test);
   the window self-test passes with icons.
-- **AK-7b (v8)** Swapping the colours of an icon swaps red and blue of every `#rrggbb` colour and
-  leaves other text unchanged (unit test `icon_images::tests::svg_colours_are_swapped_for_the_toolkit`);
+- **AK-7b (v19)** The pixels the toolkit makes of a coloured icon and of the app icon have the colours of
+  the file, not red and blue swapped (unit test
+  `icon_images::tests::coloured_icons_reach_the_screen_in_the_colours_of_their_files`);
   hand check of the Problems tool window next to the reference.
 - **AK-8** `Islands Dark` inherits from the New UI dark theme, resolves its multi-level palette names
   and its scheme chain `Islands Dark` → `Darcula` → `Default` (unit test).

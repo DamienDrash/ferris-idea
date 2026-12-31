@@ -1,6 +1,7 @@
 # SPEC-0319: UI driver and semantic interface tree
 
-- **Version:** 20 · **Date:** 2026-12-29 (v20: each answer of the window is spoken once, behaviour 45e, AK-32); 2026-12-29 (v19: the tree of the system says which sentence is spoken, and the words
+- **Version:** 23 · **Date:** 2026-12-31 (v23: each step of an automated sequence is checked again before it is
+  carried out, behaviour 56h); 2026-12-29 (v20: each answer of the window is spoken once, behaviour 45e, AK-32); 2026-12-29 (v19: the tree of the system says which sentence is spoken, and the words
   of a label are its value there, behaviour 45d, AK-31); 2026-12-29 (v18: a sentence can say that a screen reader speaks it when it
   comes or changes, behaviour 45c, AK-30); 2026-12-28 (v17: a macOS window's link to screen readers never changes the
   class of a view, behaviour 45b, AK-29); 2026-12-27 (v16: `run` and `debug` count only in a trusted project,
@@ -940,6 +941,10 @@ the keymap action of the same key answered for the others.
     while the focus is on it, in it or around it. When a later key is refused, the answer names it,
     and what came before it was delivered; the user is not asked for a missing right then, because the
     call would go once more from its first key.
+    **(v23)** Whatever refuses an action when its call arrives is checked again directly before each key, click and
+    text of it is delivered, in the frame in which it is delivered; the sequence ends at the first refusal, the
+    answer says what was delivered. The keyboard focus never stays on a control, nor the mark of a menu on an item, that
+    the client may not press itself: one reserved for the user or in need of a right the client lacks.
 
 A new dialog cannot be left out: the window draws dialogs and popups through one function each that
 takes the declared entry, a test fails for one drawn past them, and 56g refuses what remains.

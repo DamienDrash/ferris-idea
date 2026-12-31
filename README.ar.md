@@ -1,4 +1,4 @@
-<!-- translation-of: README.md blob: edcbeb48c95d8aeec79b135ffc3de690bc31ad5d review: needed -->
+<!-- translation-of: README.md blob: 21e114fb9717165a1e8b293ba9000b9d3d171666 review: needed -->
 <!-- هذا الملف ترجمة عربية لملف README.md. حيث يختلف النصان، يُعتمد النص الإنجليزي. يسجّل السطر السابق النسخة الإنجليزية التي تُرجمت (معرّف Git blob). -->
 <p align="center">
   <picture>
@@ -229,7 +229,7 @@ delete files of the workspace); nobody was asked. Only the user can grant it: �
 > اسم الملف فقط. وما يقرؤه الوكيل، بما في ذلك صفوف من قاعدة بيانات، يذهب إلى مزوّد نموذجه.
 > [كل الحدود المعروفة](https://damiendrash.github.io/ferris-idea/explanation/security-and-privacy/#known-limits) (بالإنجليزية)
 
-يقدّم Ferris IDEA ‏508 أدوات MCP. عُدّت مع v1.20.0 في 2026-12-30. والعدد لا يدل على العمق:
+يقدّم Ferris IDEA ‏508 أدوات MCP. عُدّت مع v1.20.1 في 2026-12-31. والعدد لا يدل على العمق:
 [جميع الأدوات وحقوقها](https://damiendrash.github.io/ferris-idea/reference/mcp-tools/) (بالإنجليزية).
 
 <a id="use-it-or-not-yet"></a>

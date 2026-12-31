@@ -2,9 +2,9 @@
 cask "ferris-idea" do
   arch arm: "arm64", intel: "x86_64"
 
-  version "1.20.0"
-  sha256 arm:   "7ee6d80764c4c399963652789c73f795e7713a4bc77d1de0bc28f6f652d84618",
-         intel: "6c64ee17422351ecee93ca699d511171834919515b61ca515a3cf5d0bb3f1d38"
+  version "1.20.1"
+  sha256 arm:   "906b0082e5e9ddb88ed13e00bf1c0c626876151dd397172734cb589c9fe554dd",
+         intel: "68155c341582500783c72f7a2329e51bcb83d66db34347a654826b991d881d03"
 
   url "https://github.com/DamienDrash/ferris-idea/releases/download/v#{version}/FerrisIDEA-#{version}-macos-#{arch}.dmg"
   name "Ferris IDEA"

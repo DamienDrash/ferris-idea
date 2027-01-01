@@ -1,0 +1,47 @@
+### 从编辑器使用 AI 助手：附加、插入和共享（SPEC-0369）。
+### needs native review
+
+ai-ide-session-gone = 该会话已不再提供
+ai-ide-not-yet = { $file } 尚不存在
+ai-ide-opened = 已打开 { $url }
+ai-ide-open-to-attach = 打开文件后即可附加
+ai-ide-select-to-attach = 选中文本后即可附加
+ai-ide-open-to-put = 打开要放入代码的文件
+ai-ide-select-to-replace = 请先在编辑器中选中要替换的代码
+ai-ide-open-to-apply = 打开要应用代码的文件
+ai-ide-selection = { $file }（选区）
+ai-ide-not-open = 该文件已不再打开
+ai-ide-changed = 预览后文件已更改；再次按“应用”可查看新的差异
+ai-ide-applied = 已应用到 { $file }；可用“撤销”取消
+ai-ide-select-code = 在编辑器中选中代码后即可附加
+ai-ide-no-commit = 项目中没有可附加的 Git 提交
+ai-ide-structure = 项目结构 · { $n } 个文件
+ai-ide-off = AI 助手已关闭；请在“设置 › 工具 › AI 助手”中开启
+ai-ide-attach-to = 附加到聊天
+ai-ide-no-text = { $file } 不是文本文件；未附加任何内容
+ai-ide-commit = 提交 { $hash } · { $subject }
+ai-ide-no-such-commit = Git 中没有提交 { $hash }
+ai-ide-no-terminal = 没有打开的终端标签页
+ai-ide-terminal-empty = 终端中没有可附加的内容
+ai-ide-foreign-terminal = 他人或其他设备的终端不会与聊天共享
+ai-ide-shared = 此标签页将与 AI 聊天共享，直到停止共享
+ai-ide-unshared = 此标签页已不再与 AI 聊天共享
+ai-ide-private = 此标签页为私密：其中内容不会发送到聊天
+ai-ide-no-output = “运行”工具窗口没有输出
+ai-ide-run = 运行“{ $name }”
+ai-ide-select-failed = 请先选择一个失败的测试
+ai-ide-test = 测试 { $name }
+ai-ide-no-problems = 没有可附加的问题
+ai-ide-problems-file = 问题 { $file }
+ai-ide-problems-many = 问题 { $file } · { $n }
+ai-ide-problems = 问题 · { $n }
+ai-ide-no-repo = 该项目不是 Git 仓库
+ai-ide-no-changes = 相对于 HEAD 没有更改
+ai-ide-diff = Git 差异 · { $files } 个文件
+ai-ide-inserted-terminal = 已插入终端；按 Enter 运行
+ai-ide-no-cache = 没有用于智能体日志的缓存文件夹
+ai-ide-log-failed = 无法写入智能体日志：{ $why }
+ai-ide-turn-gone = 第 { $turn } 轮已不再保留
+ai-ide-replaced-in = 已替换 { $file } 中的选区；可用“撤销”取消
+ai-ide-inserted-into = 已插入到 { $file }；可用“撤销”取消
+ai-ide-no-stderr = 标准错误目前没有任何输出。

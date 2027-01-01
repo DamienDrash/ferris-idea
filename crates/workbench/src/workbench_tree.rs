@@ -1,6 +1,7 @@
 //! The project tree's option "Compact Middle Packages" in the workbench and the window side of the
 //! MCP tool `project_tree` (`SPEC-0275` v10 behaviours 30 and 31).
 
+use ferris_idea_i18n::t;
 use std::path::{Path, PathBuf};
 
 use gpui::Context;
@@ -20,7 +21,7 @@ impl WorkbenchView {
         if settings.project_view.compact_middle_packages != on {
             settings.project_view.compact_middle_packages = on;
             if let Err(e) = crate::appearance::set_ide_settings(settings, cx) {
-                self.status = Some(format!("The settings could not be saved: {e}"));
+                self.status = Some(t!("rest-settings-not-saved", why = e.to_string()));
             }
         }
         self.follow_compact_setting(cx);
@@ -57,6 +58,7 @@ impl WorkbenchView {
             "compact" => {
                 let on = request["on"]
                     .as_bool()
+                    // not-shown: answer to an agent
                     .ok_or("`compact` needs `on`: true or false")?;
                 self.set_compact_middle_packages(on, cx);
             }
@@ -74,6 +76,7 @@ impl WorkbenchView {
                 let path = request["path"]
                     .as_str()
                     .map(PathBuf::from)
+                    // not-shown: answer to an agent
                     .ok_or_else(|| format!("`{action}` needs `path`"))?;
                 self.tree.act(action, &path)?;
                 if action == "select" {
@@ -98,6 +101,7 @@ impl WorkbenchView {
                 let root = b.read(cx).root.clone();
                 root.canonicalize().unwrap_or(root) == wanted
             })
+            // not-shown: answer to an agent
             .ok_or("no project window is open for this workspace")?;
         bench.update(cx, |b, cx| {
             b.follow_compact_setting(cx);

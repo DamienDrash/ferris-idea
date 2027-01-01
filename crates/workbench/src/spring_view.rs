@@ -3,6 +3,7 @@
 //! list is narrowed by typed text and by kind, the beans of the test sources are left out unless
 //! asked for, and a panel beside the list shows what the selected bean needs and what needs it.
 
+use ferris_idea_i18n::t;
 use std::path::PathBuf;
 
 use ferris_idea_languages::spring::{SpringModel, SpringProblem};
@@ -170,21 +171,32 @@ fn details_of(model: &SpringModel, index: usize) -> Vec<Detail> {
         Detail::Note(what),
     ];
     let needs = model.dependencies(index);
-    out.push(Detail::Heading(format!("Needs ({})", needs.len())));
+    out.push(Detail::Heading(t!(
+        "spring-needs",
+        count = needs.len().to_string()
+    )));
     if needs.is_empty() {
-        out.push(Detail::Note("No bean of the project".into()));
+        out.push(Detail::Note(t!("spring-no-bean")));
     }
     out.extend(needs.into_iter().map(|l| {
         if l.missing {
-            Detail::Link("✕", format!("{}: no bean", l.type_name), l.file, l.line)
+            Detail::Link(
+                "✕",
+                t!("spring-missing", kind = l.type_name.to_string()),
+                l.file,
+                l.line,
+            )
         } else {
             Detail::Link("→", format!("{}: {}", l.name, l.type_name), l.file, l.line)
         }
     }));
     let needed = model.dependents(index);
-    out.push(Detail::Heading(format!("Needed by ({})", needed.len())));
+    out.push(Detail::Heading(t!(
+        "spring-needed-by",
+        count = needed.len().to_string()
+    )));
     if needed.is_empty() {
-        out.push(Detail::Note("No bean of the project".into()));
+        out.push(Detail::Note(t!("spring-no-bean")));
     }
     out.extend(
         needed
@@ -203,7 +215,7 @@ impl SpringView {
             rows: Vec::new(),
             selected: 0,
             loading: true,
-            title: "Spring".into(),
+            title: "Spring".into(), // not-shown: the name of a product
             painted: Default::default(),
             focus: cx.focus_handle(),
         }
@@ -218,7 +230,7 @@ impl SpringView {
     pub fn show(&mut self, model: &SpringModel, cx: &mut Context<Self>) {
         self.model = model.clone();
         self.title = if model.frameworks.is_empty() {
-            "Spring".into()
+            "Spring".into() // not-shown: the name of a product
         } else {
             model.frameworks.join(" · ")
         };
@@ -306,12 +318,19 @@ impl SpringView {
             self.model.beans.len() - tests
         };
         let mut label = if listed == all {
-            format!("{all} beans")
+            t!("spring-beans", n = all)
         } else {
-            format!("{listed} of {all} beans")
+            t!(
+                "spring-beans-of",
+                listed = listed.to_string(),
+                all = all.to_string()
+            )
         };
         if tests > 0 && !self.filter.tests {
-            label.push_str(&format!(" · {tests} in tests not listed"));
+            label.push_str(&format!(
+                " {}",
+                t!("spring-tests-hidden", count = tests.to_string())
+            ));
         }
         label
     }
@@ -439,11 +458,18 @@ impl Render for SpringView {
                 .child(text)
         };
         let filter_text = if self.filter.text.is_empty() {
-            "Type to filter".to_owned()
+            t!("spring-type-to-filter")
         } else {
-            format!("Filter: {}", self.filter.text)
+            t!("spring-filter", text = self.filter.text.to_string())
         };
-        let kind_text = format!("Kind: {}", self.filter.kind.as_deref().unwrap_or("All"));
+        let kind_text = t!(
+            "spring-kind",
+            kind = self
+                .filter
+                .kind
+                .clone()
+                .unwrap_or_else(|| t!("spring-kind-all"))
+        );
         let painted = self.painted.clone();
         div()
             .id("spring-panel")
@@ -475,7 +501,7 @@ impl Render for SpringView {
                     .map(crate::metrics::panel_header)
                     .child(crate::metrics::panel_title(self.title.clone()))
                     .child(div().text_color(c(p.ui_muted)).child(if self.loading {
-                        "Reading beans…".to_owned()
+                        t!("spring-reading")
                     } else {
                         self.count_label()
                     })),
@@ -506,7 +532,7 @@ impl Render for SpringView {
                         ),
                     )
                     .child(
-                        chip("spring-tests", "Tests".to_owned(), self.filter.tests).on_click(
+                        chip("spring-tests", t!("spring-tests"), self.filter.tests).on_click(
                             cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
                                 let tests = !this.filter.tests;
                                 this.set_show_tests(tests, cx);
@@ -532,9 +558,9 @@ impl Render for SpringView {
                             .when(rows.is_empty() && !self.loading, |d| {
                                 d.child(div().px_3().py_2().text_color(c(p.ui_muted)).child(
                                     if self.filter.narrows() {
-                                        "No bean matches the filter"
+                                        t!("spring-no-match")
                                     } else {
-                                        "No Spring beans found in the project's Java sources"
+                                        t!("spring-none")
                                     },
                                 ))
                             })
@@ -564,7 +590,10 @@ impl Render for SpringView {
                                 match row {
                                     Row::Problem(pr) if is_weak(&pr) => base
                                         .text_color(c(p.ui_muted))
-                                        .child(format!("· {}", pr.message))
+                                        .child(format!(
+                                            "· {}",
+                                            crate::finding_words::said(&pr.message)
+                                        ))
                                         .child(div().flex_1())
                                         .child(div().text_color(c(p.ui_dim)).child(format!(
                                             "{}:{}",
@@ -573,7 +602,10 @@ impl Render for SpringView {
                                         ))),
                                     Row::Problem(pr) => base
                                         .text_color(rgb(p.console_ansi_text[3]))
-                                        .child(format!("⚠ {}", pr.message))
+                                        .child(format!(
+                                            "⚠ {}",
+                                            crate::finding_words::said(&pr.message)
+                                        ))
                                         .child(div().flex_1())
                                         .child(div().text_color(c(p.ui_dim)).child(format!(
                                             "{}:{}",
@@ -595,7 +627,11 @@ impl Render for SpringView {
                                         .child(name)
                                         .child(div().text_color(c(p.ui_muted)).child(type_name))
                                         .when(test, |d| {
-                                            d.child(div().text_color(c(p.ui_dim)).child("test"))
+                                            d.child(
+                                                div()
+                                                    .text_color(c(p.ui_dim))
+                                                    .child(t!("spring-test-mark")),
+                                            )
                                         })
                                         .child(div().flex_1())
                                         .child(div().text_color(c(p.ui_dim)).child(format!(

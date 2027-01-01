@@ -49,3 +49,10 @@ branches-do-new = New Branch '{ $name }'
 branches-do-new-from = New Branch '{ $name }' from '{ $from }'
 branches-do-rename = Rename '{ $old }' to '{ $name }'
 branches-do-revision = Checkout '{ $name }' (detached HEAD)
+
+## What a screen reader hears
+branches-title = Branches
+branches-more = More about { $name }
+branches-is-favorite = favorite
+branches-ahead = { $n } ahead
+branches-behind = { $n } behind

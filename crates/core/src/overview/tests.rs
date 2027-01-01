@@ -70,6 +70,7 @@ fn facts() -> Facts {
         checks: Known::Is(Checks::NotRun),
         cost: Known::Is(Cost::default()),
         requests: Vec::new(),
+        runs: true,
     }
 }
 

@@ -1,6 +1,7 @@
 //! The Debug tool window (`SPEC-0091`): toolbar, call stack, variables and console of one debug
 //! session.
 
+use ferris_idea_i18n::t;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -99,8 +100,19 @@ enum Tab {
     Inspect(usize),
 }
 
+impl Inspect {
+    fn words(&self) -> String {
+        if self.referring {
+            t!("debug-referring", name = self.name.as_str())
+        } else {
+            t!("debug-inspect", name = self.name.as_str())
+        }
+    }
+}
+
 /// An Inspect tab: a value followed through the session's stops (`SPEC-0091` v12 behaviour 30).
 struct Inspect {
+    name: String,
     /// The tab's title.
     title: String,
     /// The expression evaluated at each stop.
@@ -375,7 +387,7 @@ impl DebugView {
         }
         self.name = name.to_owned();
         self.console = match &launch.attach {
-            Some(target) => format!("Attaching to {target}…\n"),
+            Some(target) => format!("{}\n", t!("debug-attaching", target = target.to_string())),
             None => format!("{} {}\n", launch.program.display(), launch.args.join(" ")),
         };
         self.echo = launch
@@ -729,13 +741,17 @@ impl DebugView {
     }
 
     /// The hint drawn in the expression field: only while the field is empty (v6 behaviour 8).
-    pub fn expression_placeholder(&self, cx: &gpui::App) -> Option<&'static str> {
+    pub fn expression_placeholder(&self, cx: &gpui::App) -> Option<String> {
         self.expression_text(cx)
             .is_empty()
             .then_some(if cfg!(target_os = "macos") {
-                "Evaluate (↩) · Watch (⇧⌘↩)"
+                t!("debug-eval-hint", eval = "↩", watch = "⇧⌘↩")
             } else {
-                "Evaluate (Enter) · Watch (Ctrl+Shift+Enter)"
+                t!(
+                    "debug-eval-hint",
+                    eval = "Enter",
+                    watch = "Ctrl+Shift+Enter"
+                )
             })
     }
 
@@ -809,10 +825,7 @@ impl DebugView {
                     true
                 }
                 _ => {
-                    self.add_result(
-                        expression.to_owned(),
-                        Err("Cannot evaluate: the program is not paused".into()),
-                    );
+                    self.add_result(expression.to_owned(), Err(t!("debug-evaluate-not-paused")));
                     cx.notify();
                     false
                 }
@@ -826,7 +839,7 @@ impl DebugView {
                 )
             });
             if !sent {
-                self.add_result(name, Err("Cannot set: the program is not paused".into()));
+                self.add_result(name, Err(t!("debug-set-not-paused")));
                 cx.notify();
             }
             return sent;
@@ -838,10 +851,7 @@ impl DebugView {
                 true
             }
             _ => {
-                self.add_result(
-                    expression.to_owned(),
-                    Err("Cannot evaluate: the program is not paused".into()),
-                );
+                self.add_result(expression.to_owned(), Err(t!("debug-evaluate-not-paused")));
                 cx.notify();
                 false
             }
@@ -852,7 +862,7 @@ impl DebugView {
     /// selected frame without touching the field, the results or the tab; the answer comes as
     /// [`DebugViewEvent::Quick`]. `Err` with what the status bar says when the program is not
     /// paused.
-    pub fn quick_evaluate(&mut self, expression: &str) -> Result<(), &'static str> {
+    pub fn quick_evaluate(&mut self, expression: &str) -> Result<(), String> {
         let expression = expression.trim();
         let frame = self.frames.get(self.frame).map(|f| f.id);
         match (&self.controller, frame, &self.state) {
@@ -861,7 +871,7 @@ impl DebugView {
                 c.send(Command::Evaluate(expression.to_owned(), frame));
                 Ok(())
             }
-            _ => Err(crate::debug_model::NOT_PAUSED),
+            _ => Err(crate::debug_model::not_paused()),
         }
     }
 
@@ -1179,12 +1189,12 @@ impl DebugView {
             }
             Update::Exited(code) => {
                 let line = match code {
-                    Some(code) => format!("Process finished with exit code {code}"),
-                    None => "Debugging stopped".to_owned(),
+                    Some(code) => t!("debug-finished", code = code.to_string()),
+                    None => t!("debug-stopped"),
                 };
                 self.end(line, cx);
             }
-            Update::Detached => self.end("Detached; the program goes on running".to_owned(), cx),
+            Update::Detached => self.end(t!("debug-detached"), cx),
             Update::Output(text) => {
                 let text = crate::debug_model::drop_echo(&mut self.echo, &text);
                 self.console.push_str(&text);
@@ -1242,7 +1252,7 @@ impl DebugView {
                             v.value,
                             (children && v.reference != 0).then_some(v.reference),
                         ),
-                        Err(e) => (format!("(cannot show: {e})"), None),
+                        Err(e) => (t!("debug-cannot-show", error = e.to_string()), None),
                     };
                     self.vars.set_override(key, Some(shown));
                 }
@@ -1260,36 +1270,39 @@ impl DebugView {
                         self.code_changed.push(f);
                     }
                 }
-                self.console.push_str(
-                    "[Ferris IDEA] Code changed: Reload Changed Classes loads it into the program\n",
-                );
+                self.console.push_str(&format!(
+                    "[Ferris IDEA] {}\n", // not-shown: the product's name before the sentence
+                    t!("debug-code-changed-line")
+                ));
             }
             Update::Reloaded(result) => {
                 self.code_changed.clear();
                 let line = match result {
                     Ok(classes) if classes.is_empty() => {
-                        "[Ferris IDEA] Reload Changed Classes: no class changed".to_owned()
+                        format!("[Ferris IDEA] {}", t!("debug-no-class-changed")) // not-shown: the product's name before the sentence
                     }
                     Ok(classes) => format!(
-                        "[Ferris IDEA] Reloaded {} {}: {}",
-                        classes.len(),
-                        if classes.len() == 1 {
-                            "class"
-                        } else {
-                            "classes"
-                        },
-                        classes.join(", ")
+                        "[Ferris IDEA] {}", // not-shown: the product's name before the sentence
+                        t!(
+                            "debug-reloaded",
+                            n = classes.len(),
+                            names = classes.join(", ")
+                        )
                     ),
-                    Err(e) => format!("[Ferris IDEA] Reload Changed Classes failed: {e}"),
+                    Err(e) => format!(
+                        "[Ferris IDEA] {}", // not-shown: the product's name before the sentence
+                        t!("debug-reload-failed", error = e.to_string())
+                    ),
                 };
                 self.console.push_str(&line);
                 self.console.push('\n');
             }
             Update::FieldWatch(result) => match result {
                 Ok(id) => cx.emit(DebugViewEvent::AddFieldWatch(id)),
-                Err(e) => self
-                    .console
-                    .push_str(&format!("[Ferris IDEA] Field Watchpoint: {e}\n")),
+                Err(e) => self.console.push_str(&format!(
+                    "[Ferris IDEA] {}\n", // not-shown: the product's name before the sentence
+                    t!("debug-watchpoint-failed", error = e.to_string())
+                )),
             },
             // Only for the frame still shown (v8 behaviour 13).
             Update::Fields(object) => {
@@ -1347,7 +1360,7 @@ impl DebugView {
             Update::HostSession(id) => self.room.own = Some((id, "off")),
             Update::Failed(e) => {
                 if matches!(self.state, DebugState::Starting) {
-                    self.end(format!("Cannot debug: {e}"), cx);
+                    self.end(t!("debug-cannot-debug", error = e.to_string()), cx);
                 } else {
                     self.console.push_str(&format!("{e}\n"));
                 }
@@ -1657,10 +1670,7 @@ impl DebugView {
                     .and_then(gpui::WeakEntity::upgrade)
                     .map_or(0, |e| e.read(cx).status().problems.0);
                 let name = p.file_name()?.to_string_lossy().into_owned();
-                (n > 0).then(|| match n {
-                    1 => format!("{name} (1 error)"),
-                    n => format!("{name} ({n} errors)"),
-                })
+                (n > 0).then(|| t!("debug-file-errors", name = name.as_str(), n = n))
             })
             .collect()
     }
@@ -1673,8 +1683,8 @@ impl DebugView {
         let errors = self.changed_with_errors(cx);
         if ok && !errors.is_empty() {
             self.console.push_str(&format!(
-                "[Ferris IDEA] Reload Changed Classes: fix the errors first: {}\n",
-                errors.join(", ")
+                "[Ferris IDEA] {}\n", // not-shown: the product's name before the sentence
+                t!("debug-fix-errors", files = errors.join(", "))
             ));
             cx.notify();
             return false;
@@ -1717,10 +1727,11 @@ impl DebugView {
         let Some((name, _, expression)) = self.selected_variable() else {
             return false;
         };
+        // The title is the key of the tab; `words` shows it.
         let title = if referring {
-            format!("Referring to {name}")
+            format!("Referring to {name}") // not-shown: the key of the tab
         } else {
-            format!("Inspect {name}")
+            format!("Inspect {name}") // not-shown: the key of the tab
         };
         let at = match self.inspects.iter().position(|i| i.title == title) {
             Some(at) => at,
@@ -1730,6 +1741,7 @@ impl DebugView {
                 }
                 self.inspects.push(Inspect {
                     title: title.clone(),
+                    name: name.to_string(),
                     expression,
                     referring,
                     tree: VarTree::default(),
@@ -2033,9 +2045,8 @@ impl DebugView {
             None => false,
         };
         if !sent {
-            self.console.push_str(&format!(
-                ">>> {text}\nCannot run: the program is not paused\n"
-            ));
+            self.console
+                .push_str(&format!(">>> {text}\n{}\n", t!("debug-run-not-paused")));
         }
         self.console_input.update(cx, |f, cx| f.set_text("", cx));
         if self.follow {
@@ -2083,20 +2094,20 @@ impl Render for DebugView {
         let paused = matches!(self.state, DebugState::Paused(_));
         let tools = self.toolbar();
         let status = match &self.state {
-            DebugState::Starting => "Starting…".to_owned(),
-            DebugState::Running => "Running".to_owned(),
-            DebugState::Paused(r) => format!("Paused ({r})"),
+            DebugState::Starting => t!("debug-starting"),
+            DebugState::Running => t!("debug-running"),
+            DebugState::Paused(r) => t!("debug-paused", reason = r.to_string()),
             DebugState::Ended(line) => line.clone(),
         };
         let mut mono = font(crate::fonts::editor_family());
         mono.fallbacks = Some(gpui::FontFallbacks::from_fonts(vec![
             if cfg!(target_os = "macos") {
-                "Menlo".into()
+                "Menlo".into() // not-shown: a font
             } else {
-                "DejaVu Sans Mono".into()
+                "DejaVu Sans Mono".into() // not-shown: a font
             },
         ]));
-        let tab = |id: &'static str, label: &'static str, which: Tab, cx: &mut Context<Self>| {
+        let tab = |id: &'static str, label: String, which: Tab, cx: &mut Context<Self>| {
             let on = self.tab == which;
             div()
                 .id(id)
@@ -2239,7 +2250,7 @@ impl Render for DebugView {
                                     // behaviour 56d).
                                     .semantics(
                                         Semantics::new(Role::TextInput)
-                                            .name("Debug console")
+                                            .name(t!("debug-console-name"))
                                             .value(self.console_input.read(cx).state.buffer.text())
                                             .focused(console_focused)
                                             .test_id("debug-console-input")
@@ -2352,11 +2363,11 @@ impl Render for DebugView {
                 let completions = self.completions.clone();
                 let completion = self.completion;
                 let mode = if self.marking.is_some() {
-                    Some("Mark as".to_owned())
+                    Some(t!("debug-mark-as"))
                 } else if self.setting.is_some() {
-                    Some("Set to".to_owned())
+                    Some(t!("debug-set-to"))
                 } else if let Some(FieldMode::Renderer(kind)) = &self.field_mode {
-                    Some(format!("Show {kind} as"))
+                    Some(t!("debug-show-as", kind = kind.to_string()))
                 } else {
                     None
                 };
@@ -2476,9 +2487,9 @@ impl Render for DebugView {
                             .when(frames.is_empty(), |d| {
                                 d.child(div().px_2().py_1().text_color(c(p.ui_muted)).child(
                                     if paused {
-                                        "No frames"
+                                        t!("debug-no-frames")
                                     } else {
-                                        "Frames appear when the program is paused"
+                                        t!("debug-frames-when-paused")
                                     },
                                 ))
                             })
@@ -2863,7 +2874,7 @@ impl Render for DebugView {
                         "ferris-idea/debugRerun",
                         tools.rerun,
                         false,
-                        "Rerun",
+                        "Rerun", // not-shown: the action's name
                         cx,
                     ))
                     .child(self.tool(
@@ -2965,11 +2976,16 @@ impl Render for DebugView {
                     .border_color(c(p.separator))
                     .child(tab(
                         "debug-tab-vars",
-                        "Threads & Variables",
+                        t!("debug-tab-variables"),
                         Tab::Variables,
                         cx,
                     ))
-                    .child(tab("debug-tab-console", "Console", Tab::Console, cx))
+                    .child(tab(
+                        "debug-tab-console",
+                        t!("debug-tab-console"),
+                        Tab::Console,
+                        cx,
+                    ))
                     // Inspect tabs with their close button (v12 behaviours 30, 31).
                     .children(self.inspects.iter().enumerate().map(|(k, i)| {
                         let on = self.tab == Tab::Inspect(k);
@@ -2985,7 +3001,7 @@ impl Render for DebugView {
                             .when(!on, |d| {
                                 d.text_color(c(p.ui_muted)).hover(|s| s.bg(c(p.tree_hover)))
                             })
-                            .child(i.title.clone())
+                            .child(i.words())
                             .child(
                                 div()
                                     .id(("debug-inspect-close", k))
@@ -3025,11 +3041,11 @@ impl Render for DebugView {
                         .gap_2()
                         .px_3()
                         .bg(c(p.tree_selection))
-                        .child(format!("Code changed: {}", names.join(", ")))
+                        .child(t!("debug-code-changed", names = names.join(", ")))
                         .child(
                             crate::metrics::button(
                                 "debug-reload-classes",
-                                "Reload Changed Classes",
+                                t!("debug-reload-classes"),
                                 true,
                             )
                             .on_click(cx.listener(
@@ -3091,7 +3107,7 @@ fn thread_rows(threads: &[(i64, String)], infos: &[ThreadInfo]) -> Vec<ThreadRow
     let mut out = Vec::new();
     for g in groups {
         out.push(ThreadRow::Group(if g.is_empty() {
-            "(no group)".to_owned()
+            t!("debug-no-group")
         } else {
             g.clone()
         }));

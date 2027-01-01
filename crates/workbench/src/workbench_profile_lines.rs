@@ -3,12 +3,14 @@
 //! failed run or none; every editor of such a file gets its costs, and a click on one shows its
 //! function in the Profiler window.
 
+use ferris_idea_i18n::t;
 use std::path::Path;
 
 use gpui::{Context, Entity, Window};
 
 use super::WorkbenchView;
 use crate::EditorView;
+use crate::status_note_model::StatusAnswer;
 
 impl WorkbenchView {
     /// The profile shown changed: its costs by file replace the old ones in every editor.
@@ -102,7 +104,13 @@ impl WorkbenchView {
         self.show_profiler = true;
         let found = view.update(cx, |v, cx| v.reveal(&mark.reported, &mark.function, cx));
         if !found {
-            self.status = Some(format!("{} is not in the profile shown", mark.function));
+            self.set_answer(
+                StatusAnswer::outcome(t!(
+                    "profiler-not-in-profile",
+                    name = mark.function.to_string()
+                )),
+                cx,
+            );
         }
         window.focus(&view.read(cx).focus(), cx);
         cx.notify();

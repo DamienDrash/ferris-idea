@@ -164,6 +164,7 @@ fn share_child(cx: &mut TestAppContext) {
     let Some(root) = std::env::var_os(CHILD).map(PathBuf::from) else {
         return;
     };
+    crate::a_language_of_the_run::speak();
     cx.executor().allow_parking();
     semantics::set_consumer(semantics::Consumer::SelfTest, true);
     let bench = open(&private(&root.join("shared")), true, cx);
@@ -286,6 +287,15 @@ fn makes_them_an_editor(
         By::reach(&editor, cx);
         driver_enter(cx);
         row(bench, "eve", "viewer", cx);
+        // Nor the person's, where a program moved the focus (`SPEC-0376` AK-15).
+        semantics::synthesizing(|| cx.simulate_keystrokes("shift-tab tab"));
+        assert_eq!(focused(cx), editor);
+        keys("enter", cx);
+        settle(cx);
+        row(bench, "eve", "viewer", cx);
+        let note = bench.read_with(cx, |b, _| b.status_note().unwrap_or_default().to_owned());
+        assert!(note.contains("A program moved the focus"), "{note}");
+        keys("shift-tab", cx);
     }
     by.press(&editor, cx);
     let mut again = None;

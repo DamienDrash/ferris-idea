@@ -1254,9 +1254,11 @@ impl LspClient {
             .await?;
         self.notify("initialized", json!({})).await?;
         // typescript-language-server reads its settings only from this notification, and
-        // kotlin-language-server gives parameter hints once it has had it (SPEC-0291).
+        // kotlin-language-server gives parameter hints once it has had it (SPEC-0291). Older
+        // basedpyright versions answer nothing before it (SPEC-0170 v2 behaviour 3a).
         let settings = self.settings();
-        if settings.get("typescript").is_some() || settings.get("kotlin").is_some() {
+        let read_from_it = ["typescript", "kotlin", "python"];
+        if read_from_it.iter().any(|s| settings.get(s).is_some()) {
             self.change_settings(settings).await?;
         }
         Ok(result.get("capabilities").cloned().unwrap_or(Value::Null))
@@ -1848,6 +1850,37 @@ mod tests {
                 "params": {"settings": {"python": {"pythonPath": "/w/bin/python"}}}})
         );
         assert_eq!(client.settings()["python"]["pythonPath"], "/w/bin/python");
+    }
+
+    /// SPEC-0170/AK-6: the settings follow `initialized` at once, an empty `python` section too; a
+    /// server without settings gets the next message of the client instead.
+    #[tokio::test]
+    async fn a_python_server_gets_its_settings_after_initialized() {
+        for settings in [
+            json!({"python": {"pythonPath": "/v/bin/python"}}),
+            json!({"python": {}}),
+            Value::Null,
+        ] {
+            let (client, mut fake) = pair();
+            client.set_settings(settings.clone());
+            let (answer, ()) = tokio::join!(client.initialize(Path::new("/p")), async {
+                let r = fake.recv().await;
+                assert_eq!(r["method"], "initialize");
+                fake.send(json!({"jsonrpc": "2.0", "id": r["id"], "result": {"capabilities": {}}}))
+                    .await;
+            });
+            answer.unwrap();
+            client.notify("test/next", json!({})).await.unwrap();
+            assert_eq!(fake.recv().await["method"], "initialized");
+            let next = fake.recv().await;
+            if settings.is_null() {
+                assert_eq!(next["method"], "test/next");
+            } else {
+                assert_eq!(next["method"], "workspace/didChangeConfiguration");
+                assert_eq!(next["params"]["settings"], settings);
+                assert_eq!(fake.recv().await["method"], "test/next");
+            }
+        }
     }
 
     /// SPEC-0095 v7 behaviour 3a, AK-15: the indentation a file uses, and the answer to

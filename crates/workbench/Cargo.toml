@@ -34,6 +34,8 @@ ferris-idea-http-script.workspace = true
 ferris-idea-i18n.workspace = true
 ferris-idea-languages.workspace = true
 ferris-idea-plugins.workspace = true
+# What the preview beside the code shows (SPEC-0394).
+ferris-idea-preview.workspace = true
 ferris-idea-profiler.workspace = true
 ferris-idea-remote.workspace = true
 ferris-idea-session.workspace = true

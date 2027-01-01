@@ -3,12 +3,15 @@
 //! previous and next line with icons, ← → along the icons of a line, Enter and Space do what a
 //! click does, Escape gives the keys back to the text.
 
+use ferris_idea_i18n::t;
 use gpui::{Bounds, Context, Pixels, point};
 
 use super::{EditorEvent, EditorView, GutterIcon};
 
 /// The status text when the visible part of the editor has no gutter icon.
-pub const NO_GUTTER_ICONS_SHOWN: &str = "No gutter icons in the visible part of the editor";
+pub fn no_gutter_icons_shown() -> String {
+    t!("small-no-gutter")
+}
 
 /// The gutter icons of a frame by line, each line's icons left to right, lines from top to bottom.
 pub(super) fn icon_rows(drawn: &[(Bounds<Pixels>, GutterIcon)]) -> Vec<(usize, Vec<GutterIcon>)> {
@@ -33,6 +36,21 @@ pub(super) fn icon_rows(drawn: &[(Bounds<Pixels>, GutterIcon)]) -> Vec<(usize, V
         }
     }
     rows
+}
+
+/// What a screen reader says of `icon`, whose tooltip is `tip`: what it does or is, and its line.
+pub(super) fn words(icon: GutterIcon, tip: &ferris_idea_ui::tooltip::Tip) -> String {
+    let line = icon.line() + 1;
+    match icon {
+        GutterIcon::Run(_) => t!("gutter-said-run", line = line),
+        GutterIcon::Breakpoint(_) => t!("gutter-said-breakpoint", line = line),
+        GutterIcon::Fold(_, true) => t!("gutter-said-unfold", line = line),
+        GutterIcon::Fold(_, false) => t!("gutter-said-fold", line = line),
+        GutterIcon::Bookmark(_) => t!("gutter-said-bookmark", line = line),
+        GutterIcon::Declaration(_) | GutterIcon::Framework(_) | GutterIcon::Color(_) => {
+            t!("gutter-said-mark", line = line, what = tip.title.clone())
+        }
+    }
 }
 
 /// Where the focus starts: the first icon of the caret's line, else of the nearest line below
@@ -78,7 +96,7 @@ impl EditorView {
         let caret_line = self.line_of(self.state.carets.primary().head);
         match start(&rows, caret_line) {
             Some(at) => self.gutter_focus = Some(at),
-            None => cx.emit(EditorEvent::Note(NO_GUTTER_ICONS_SHOWN.into())),
+            None => cx.emit(EditorEvent::Note(no_gutter_icons_shown())),
         }
         cx.notify();
         true
@@ -95,7 +113,7 @@ impl EditorView {
         Some(self.gutter_icon_tip(icon).1)
     }
 
-    fn focused_icon(&self) -> Option<GutterIcon> {
+    pub(super) fn focused_icon(&self) -> Option<GutterIcon> {
         let (line, i) = self.gutter_focus?;
         icon_rows(&self.last.gutter_tips)
             .into_iter()

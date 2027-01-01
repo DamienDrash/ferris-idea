@@ -11,6 +11,7 @@
 //! [`crate::keymap_actions`], [`crate::completion_model`], [`crate::debug_model`] and
 //! [`crate::tips`].
 
+use ferris_idea_i18n::t;
 use std::path::PathBuf;
 
 use ferris_idea_languages::insight::{CompletionItem, SignatureHelp};
@@ -133,7 +134,7 @@ impl WorkbenchView {
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("sql"));
         if sql || ferris_idea_languages::LanguageId::detect(&path).is_none() {
-            self.status = Some(keymap_actions::NO_CLASS_NAMES.into());
+            self.status = Some(keymap_actions::no_class_names());
             cx.notify();
             return;
         }
@@ -150,7 +151,7 @@ impl WorkbenchView {
     ) {
         let types = completion_model::class_names(found.unwrap_or_default());
         if types.is_empty() {
-            self.status = Some(keymap_actions::NO_CLASS_NAMES.into());
+            self.status = Some(keymap_actions::no_class_names());
             cx.notify();
             return;
         }
@@ -226,7 +227,7 @@ impl WorkbenchView {
     /// (`SPEC-0098` v10 behaviour 20).
     fn inspect_current_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = self.active_path() else {
-            self.status = Some(keymap_actions::INSPECT_FILE_NEEDS_FILE.into());
+            self.status = Some(keymap_actions::inspect_file_needs_file());
             cx.notify();
             return;
         };
@@ -257,7 +258,7 @@ impl WorkbenchView {
             return;
         }
         self.choose_from_with(
-            keymap_actions::RUN_INSPECTION_TITLE.into(),
+            keymap_actions::run_inspection_title(),
             items,
             1,
             move |v| v.with_checks(Vec::new(), headings).with_filter(),
@@ -306,7 +307,7 @@ impl WorkbenchView {
             return false;
         };
         if details.changes.is_empty() {
-            self.status = Some(keymap_actions::NO_AFFECTED_FILES.into());
+            self.status = Some(keymap_actions::no_affected_files());
             cx.notify();
             return true;
         }
@@ -343,7 +344,7 @@ impl WorkbenchView {
         };
         let text = crate::tips::gutter_tips_text(&tips);
         if text.is_empty() {
-            self.status = Some(keymap_actions::NO_GUTTER_ICONS.into());
+            self.status = Some(keymap_actions::no_gutter_icons());
             cx.notify();
             return true;
         }
@@ -378,7 +379,7 @@ impl WorkbenchView {
         let Some(step) = file.and_then(|f| {
             ferris_idea_core::buildtasks::recompile_step(&self.root, &model, &options, &f)
         }) else {
-            self.status = Some(keymap_actions::NOTHING_TO_COMPILE.into());
+            self.status = Some(keymap_actions::nothing_to_compile());
             cx.notify();
             return;
         };
@@ -392,7 +393,7 @@ impl WorkbenchView {
             return;
         }
         self.start_run_named(&name, window, cx);
-        self.status = Some(format!("Recompile: {name}"));
+        self.status = Some(t!("act-recompile", name = name.as_str()));
         cx.notify();
     }
 
@@ -422,13 +423,13 @@ impl WorkbenchView {
             (lines, choices)
         };
         if choices.is_empty() {
-            self.status = Some(keymap_actions::NOTHING_TO_UNWRAP.into());
+            self.status = Some(keymap_actions::nothing_to_unwrap());
             cx.notify();
             return true;
         }
         let labels = choices.iter().map(|u| u.label.clone()).collect();
         self.choose_from(
-            keymap_actions::UNWRAP_TITLE.into(),
+            keymap_actions::unwrap_title(),
             labels,
             0,
             window,
@@ -481,12 +482,12 @@ impl WorkbenchView {
             .active_editor()
             .and_then(|e| e.read(cx).expression_at_caret())
         else {
-            self.status = Some(crate::debug_model::NOTHING_TO_EVALUATE.into());
+            self.status = Some(crate::debug_model::nothing_to_evaluate());
             cx.notify();
             return true;
         };
         if let Err(why) = view.update(cx, |v, _| v.quick_evaluate(&text)) {
-            self.status = Some(why.into());
+            self.say_failure(why);
         }
         cx.notify();
         true

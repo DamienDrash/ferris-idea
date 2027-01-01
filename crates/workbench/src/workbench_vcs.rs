@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use ferris_idea_i18n::{Protected, protected};
+use ferris_idea_i18n::{Protected, protected, t};
 use ferris_idea_vcs::{OpOutcome, Repo, SwitchTo, UpdateInfo};
 use gpui::{AppContext, Context, Entity, Window};
 
@@ -68,7 +68,7 @@ impl WorkbenchView {
                 self.switch_to(SwitchTo::Rebase { branch, onto }, window, cx)
             }
             BranchesEvent::Rename(old, new) => {
-                let label = format!("Rename {old} to {new}");
+                let label = crate::git_ops_model::GitOp::pair("rename", &old, &new);
                 // A favourite keeps its mark under the new name (SPEC-0068 v8 behaviour 31).
                 let (root, key) = (self.root.clone(), self.favorites_key());
                 self.git_operation(
@@ -85,7 +85,7 @@ impl WorkbenchView {
                 );
             }
             BranchesEvent::Delete(name) => {
-                let label = format!("Delete branch {name}");
+                let label = crate::git_ops_model::GitOp::of("delete-branch", &name);
                 self.git_operation(label, move |r| r.delete_branch(&name), cx);
             }
             BranchesEvent::CompareWith(name) => self.compare_branch_commits(&name, window, cx),
@@ -125,13 +125,11 @@ impl WorkbenchView {
         let Some(key) = self.favorites_key() else {
             return;
         };
-        self.status = Some(
-            match ferris_idea_core::set_branch_favorite(&self.root, &key, name, remote, favorite) {
-                Ok(true) => format!("{name} marked as favourite"),
-                Ok(false) => format!("{name} unmarked as favourite"),
-                Err(e) => format!("Could not save favourites: {e}"),
-            },
-        );
+        match ferris_idea_core::set_branch_favorite(&self.root, &key, name, remote, favorite) {
+            Ok(true) => self.status = Some(t!("git-favourite", name = name)),
+            Ok(false) => self.status = Some(t!("git-unfavourite", name = name)),
+            Err(e) => self.say_failure(t!("git-favourite-failed", why = e.to_string())),
+        }
         if let Some(log) = self.git_log() {
             log.update(cx, |l, cx| l.reload_favorites(cx));
         }
@@ -209,7 +207,7 @@ impl WorkbenchView {
             move |this, i, _window, cx| {
                 if i == 1 {
                     let source = source.clone();
-                    let label = format!("Delete branch {source}");
+                    let label = crate::git_ops_model::GitOp::of("delete-branch", &source);
                     this.git_operation(label, move |r| r.delete_branch(&source), cx);
                 }
             },
@@ -229,9 +227,9 @@ impl WorkbenchView {
                 match self.branch.clone() {
                     Some(b) => {
                         cx.write_to_clipboard(gpui::ClipboardItem::new_string(b.clone()));
-                        self.status = Some(format!("Copied branch name {b}"));
+                        self.status = Some(t!("git-copied-branch", branch = b));
                     }
-                    None => self.status = Some("HEAD is not on a branch".into()),
+                    None => self.status = Some(t!("git-no-branch")),
                 }
                 cx.notify();
                 return true;
@@ -244,7 +242,7 @@ impl WorkbenchView {
             "FerrisIDEA.ShowUpdateInfo" => {
                 match self.git_ui.last_update_info.clone() {
                     Some(info) => self.show_update_info(info, window, cx),
-                    None => self.status = Some("No update in this session yet".into()),
+                    None => self.status = Some(t!("git-no-update-yet")),
                 }
                 cx.notify();
                 return true;
@@ -257,7 +255,7 @@ impl WorkbenchView {
             _ => return false,
         }
         let Some(path) = self.active_repo_path() else {
-            self.status = Some("Open a file of the repository first".into());
+            self.status = Some(t!("git-open-file-first"));
             cx.notify();
             return true;
         };
@@ -292,10 +290,10 @@ impl WorkbenchView {
             "ChangesView.AddUnversioned" => {
                 let done = Repo::discover(&self.root)
                     .and_then(|r| r.add_paths(std::slice::from_ref(&path)));
-                self.status = Some(match done {
-                    Ok(_) => format!("Added {path} to Git"),
-                    Err(e) => format!("Add failed: {e}"),
-                });
+                match done {
+                    Ok(_) => self.status = Some(t!("git-added", path = &path)),
+                    Err(e) => self.say_failure(t!("git-add-failed", why = e.to_string())),
+                }
             }
             _ => {}
         }
@@ -319,13 +317,13 @@ impl WorkbenchView {
         let (rows, checked) = match status {
             Ok(status) => crate::vcs_ops_model::rollback_rows(&status, current.as_deref()),
             Err(e) => {
-                self.status = Some(format!("Rollback failed: {e}"));
+                self.say_failure(t!("git-rollback-failed", why = e.to_string()));
                 cx.notify();
                 return;
             }
         };
         if rows.is_empty() {
-            self.status = Some("No changes to roll back".into());
+            self.status = Some(t!("git-rollback-nothing"));
             cx.notify();
             return;
         }
@@ -457,7 +455,7 @@ impl WorkbenchView {
                 ferris_idea_languages::undo_group::record_history(
                     &self.root,
                     &existing,
-                    Some("Rollback"),
+                    Some("Rollback"), // not-shown: the name of a step in Local History, stored
                 );
                 for file in &files {
                     let file = file.canonicalize().unwrap_or(file.clone());
@@ -466,12 +464,9 @@ impl WorkbenchView {
                     }
                 }
                 self.refresh_annotations(None, cx);
-                match n {
-                    1 => "Rolled back 1 file".to_owned(),
-                    n => format!("Rolled back {n} files"),
-                }
+                t!("git-rolled-back", n = n)
             }
-            Err(e) => format!("Rollback failed: {e}"),
+            Err(e) => t!("git-rollback-failed", why = e.to_string()),
         });
         cx.notify();
         Vec::new()
@@ -500,7 +495,7 @@ impl WorkbenchView {
                         this.remote_stash_push(options, cx);
                     } else {
                         this.git_operation(
-                            "Stash".into(),
+                            crate::git_ops_model::GitOp::new("stash"),
                             move |r| r.stash_push_with(&options),
                             cx,
                         );
@@ -582,7 +577,7 @@ impl WorkbenchView {
                 if this.files_elsewhere() || path.is_file() {
                     this.open(&path, window, cx);
                 } else {
-                    this.status = Some(format!("{} was deleted by the update", f.path));
+                    this.status = Some(t!("git-deleted-by-update", path = &f.path));
                 }
             }
         });

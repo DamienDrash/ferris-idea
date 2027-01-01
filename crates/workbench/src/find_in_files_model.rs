@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use ferris_idea_core::WorkspaceSearch;
+use ferris_idea_i18n::t;
 
 /// One row of the result list.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,9 +118,8 @@ impl ResultList {
     /// Summary line: `3 matches in 2 files`, with `1000+` when truncated (behaviour 4).
     pub fn summary(&self) -> String {
         let plus = if self.truncated { "+" } else { "" };
-        let matches = if self.total == 1 { "match" } else { "matches" };
-        let files = if self.files == 1 { "file" } else { "files" };
-        format!("{}{plus} {matches} in {} {files}", self.total, self.files)
+        let found = t!("e4-find-matches", matches = self.total, plus = plus);
+        t!("e4-find-summary", found = found, files = self.files)
     }
 }
 
@@ -200,23 +200,32 @@ pub fn split_replaceable(
     (change, leave)
 }
 
+/// [`ferris_idea_core::NotOwn::reason`] in the window's language.
+fn why_not_own(why: ferris_idea_core::NotOwn) -> String {
+    use ferris_idea_core::NotOwn;
+    match why {
+        NotOwn::OutsideProject => t!("e4-own-outside"),
+        NotOwn::SymbolicLink => t!("e4-own-link"),
+        NotOwn::VersionControl => t!("e4-own-vcs"),
+        NotOwn::IdeData => t!("e4-own-ide"),
+        NotOwn::VirtualEnvironment => t!("e4-own-venv"),
+        NotOwn::Dependencies => t!("e4-own-deps"),
+        NotOwn::BuildOutput => t!("e4-own-build"),
+        NotOwn::ExcludedByProject => t!("e4-own-excluded"),
+        NotOwn::Ignored => t!("e4-own-ignored"),
+    }
+}
+
 /// The status text for the files a replacement left unchanged: `2 files not changed: not the
 /// project's own sources (in a virtual environment)`; `None` for none.
 pub fn left_unchanged_line(left: &[(PathBuf, ferris_idea_core::NotOwn)]) -> Option<String> {
     let (_, first) = left.first()?;
-    let files = if left.len() == 1 {
-        "1 file".to_owned()
+    let n = left.len();
+    Some(if left.iter().all(|(_, why)| why == first) {
+        t!("e4-find-left-why", n = n, why = why_not_own(*first))
     } else {
-        format!("{} files", left.len())
-    };
-    let reason = if left.iter().all(|(_, why)| why == first) {
-        format!(" ({})", first.reason())
-    } else {
-        String::new()
-    };
-    Some(format!(
-        "{files} not changed: not the project's own sources{reason}"
-    ))
+        t!("e4-find-left", n = n)
+    })
 }
 
 /// Where Find in Files looks (`SPEC-0066` v3 behaviour 8).
@@ -450,22 +459,15 @@ pub fn replaced_line(
     gone: bool,
 ) -> String {
     let mut parts = vec![if gone && count == 0 {
-        "Nothing replaced: the match is no longer there, the file changed since the search"
-            .to_owned()
+        t!("says-replace-gone")
+    } else if changed == 1 {
+        t!("says-replaced-one-file", n = count)
     } else {
-        format!(
-            "Replaced {count} {} in {changed} {}",
-            if count == 1 {
-                "occurrence"
-            } else {
-                "occurrences"
-            },
-            if changed == 1 { "file" } else { "files" }
-        )
+        t!("says-replaced-files", n = count, files = changed)
     }];
     parts.extend(left_unchanged_line(left));
     if !failed.is_empty() {
-        parts.push(format!("not changed: {}", failed.join(", ")));
+        parts.push(t!("says-replace-not-changed", files = failed.join(", ")));
     }
     parts.join(" · ")
 }

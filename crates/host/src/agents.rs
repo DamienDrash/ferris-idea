@@ -1,6 +1,7 @@
 //! What a paired device needs to conduct hosted agents beyond the tools of `mcp.*` (`SPEC-0324` v11
 //! behaviours 9c and 9d): `agent.changes`, `agent.answer` bound to the request as it was shown, and
-//! orders that run at most once.
+//! orders that run at most once. For the window whose agents end with it, `agent.at_work`
+//! (`SPEC-0393` behaviour 31).
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -146,6 +147,20 @@ fn devices_only(call: &Call, method: &str) -> Result<(), RpcError> {
     .hint("the window answers its agents itself"))
 }
 
+/// The agents of `agent_host_list` that work or wait for an answer: number, name and state, none of
+/// their words.
+fn at_work(list: &Value) -> Vec<Value> {
+    let hosted = list["hosted"].as_array().into_iter().flatten();
+    hosted
+        .filter(|a| {
+            let state = a["state"].as_str();
+            matches!(state, Some("working" | "waiting_for_approval" | "unknown"))
+                && a["exited"] != true
+        })
+        .map(|a| json!({ "id": a["id"], "agent": a["agent"], "state": a["state"] }))
+        .collect()
+}
+
 /// Binds the family `agent`.
 pub(crate) fn bind(backend: &Backend, bridge: &Arc<dyn McpBridge>, orders: &Arc<Orders>) {
     let b = bridge.clone();
@@ -204,6 +219,25 @@ pub(crate) fn bind(backend: &Backend, bridge: &Arc<dyn McpBridge>, orders: &Arc<
             })
         },
     );
+    let b = bridge.clone();
+    add(
+        backend,
+        "agent",
+        "agent.at_work",
+        Right::Agents,
+        false,
+        move |call| {
+            // A device's agents do not end with its session, and it lists them with `mcp.*`.
+            if call.device {
+                let why = "denied: agent.at_work is for the window whose agents end with it";
+                return Err(RpcError::new(ErrorCode::Denied, why));
+            }
+            let list = b
+                .call(&call.root, "agent_host_list", json!({}))
+                .map_err(|e| RpcError::new(ErrorCode::Denied, e))?;
+            Ok(json!({ "agents": at_work(&list) }))
+        },
+    );
     let o = orders.clone();
     add(
         backend,
@@ -217,4 +251,29 @@ pub(crate) fn bind(backend: &Backend, bridge: &Arc<dyn McpBridge>, orders: &Arc<
             Ok(o.fate(who))
         },
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// SPEC-0393 behaviour 31: only what would be lost is named, and nothing it says.
+    #[test]
+    fn agents_at_work_are_named_without_their_words() {
+        let agent = |id: &str, state: &str, exited: bool| json!({"id": id, "agent": "codex", "state": state, "exited": exited, "title": "secret"});
+        let list = json!({"hosted": [
+            agent("a", "working", false),
+            agent("b", "waiting_for_approval", false),
+            agent("c", "waiting_for_input", false),
+            agent("d", "unknown", true),
+        ]});
+        assert_eq!(
+            at_work(&list),
+            [
+                json!({"id": "a", "agent": "codex", "state": "working"}),
+                json!({"id": "b", "agent": "codex", "state": "waiting_for_approval"}),
+            ]
+        );
+        assert!(at_work(&json!({})).is_empty());
+    }
 }

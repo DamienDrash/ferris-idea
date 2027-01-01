@@ -180,7 +180,7 @@ impl PopupState {
     pub fn rows(&self) -> Vec<Row> {
         let mut rows = vec![row(
             RowKind::Check,
-            "enabled",
+            "enabled", // not-shown: row id, the label comes from the bundle
             t!("breakpoints-enabled"),
             self.enabled,
             "e",
@@ -191,7 +191,7 @@ impl PopupState {
                 let on = shown != Some(Suspend::None);
                 rows.push(row(
                     RowKind::Check,
-                    "suspend",
+                    "suspend", // not-shown: row id, the label comes from the bundle
                     t!("breakpoints-suspend"),
                     on,
                     "s",
@@ -223,14 +223,14 @@ impl PopupState {
                 });
                 rows.push(row(
                     RowKind::Check,
-                    "entry",
+                    "entry", // not-shown: row id, the label comes from the bundle
                     t!("breakpoints-entry"),
                     entry,
                     "n",
                 ));
                 rows.push(row(
                     RowKind::Check,
-                    "exit",
+                    "exit", // not-shown: row id, the label comes from the bundle
                     t!("breakpoints-exit"),
                     exit,
                     "x",

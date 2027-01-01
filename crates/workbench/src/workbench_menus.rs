@@ -15,12 +15,16 @@ use gpui::{
 };
 
 use super::{WorkbenchView, c};
+use ferris_idea_i18n::{self as i18n, Protected, protected, t};
+
 use crate::EditorView;
 use crate::context_menu::{self as model, MenuEntry};
 use crate::file_clipboard::FileClipboard;
+use crate::file_texts::refused;
 use crate::icon_images::icon;
 use crate::palette::Palette;
 use crate::semantics::{Annotated, AxAction, Effect, KeyDoes, Role, Semantics};
+use crate::status_note_model::StatusAnswer;
 
 /// Where a context menu was opened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,6 +72,8 @@ pub(super) struct OpenMenu {
     /// Window position of its top left corner.
     at: Point<Pixels>,
     entries: Vec<MenuEntry>,
+    /// The same entries under their English names: agents, scripts and the self-test choose by them.
+    english: Vec<MenuEntry>,
     /// The open submenu (index into `entries`).
     sub: Option<usize>,
     /// The highlighted entry (keyboard), and in the open submenu.
@@ -103,9 +109,6 @@ enum PromptKind {
     RenameLayout(String),
 }
 
-/// The open menu's name.
-const MENU: &str = "Context menu";
-
 /// What the keys of the open menu do (`SPEC-0319` v15 behaviour 56f): Enter does what the item
 /// under the cursor does. The menu takes every key, wherever the focus is.
 fn menu_keys(menu: &OpenMenu) -> Semantics {
@@ -130,7 +133,7 @@ fn menu_keys(menu: &OpenMenu) -> Semantics {
     // An id of its own: of two elements with one id the tree keeps the second, and with the frame's
     // it lost what is said here.
     Semantics::new(Role::Menu)
-        .name(MENU)
+        .name(t!("ctx-name"))
         .test_id("context-menu-keys")
         .focused(true)
         .takes(
@@ -256,10 +259,42 @@ impl WorkbenchView {
         at: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
+        let entries = self.menu_entries(place, target.as_deref(), line, cx);
+        let english = i18n::in_english(|| self.menu_entries(place, target.as_deref(), line, cx));
+        self.stripe_menu = None;
+        self.header_menu = None;
+        self.view_menu = false;
+        self.tab_list = None;
+        // No hover card or change bar stays over the menu (SPEC-0061 v9 behaviour 48).
+        self.change_bar = None;
+        self.hide_hover_cards(cx);
+        let cursor = first_cursor(place, &entries);
+        self.context_menu = Some(OpenMenu {
+            place,
+            target,
+            line,
+            at,
+            entries,
+            english,
+            sub: None,
+            cursor,
+            sub_cursor: None,
+        });
+        cx.notify();
+    }
+
+    /// The entries of the menu of `place` in the language in use.
+    fn menu_entries(
+        &self,
+        place: MenuPlace,
+        target: Option<&Path>,
+        line: Option<usize>,
+        cx: &Context<Self>,
+    ) -> Vec<MenuEntry> {
         let repository = self.branch.is_some();
-        let entries = match place {
+        match place {
             MenuPlace::ProjectTree => {
-                let path = target.clone().unwrap_or_else(|| self.root.clone());
+                let path = target.map_or_else(|| self.root.clone(), Path::to_path_buf);
                 let targets = self.tree_targets(&path);
                 let is_root = targets.iter().any(|p| self.is_project_folder(p));
                 let file_type = (!path.is_dir()).then(|| self.file_type_target_of(&path));
@@ -398,26 +433,7 @@ impl WorkbenchView {
                     ai: ai.enabled,
                 })
             }
-        };
-        self.stripe_menu = None;
-        self.header_menu = None;
-        self.view_menu = false;
-        self.tab_list = None;
-        // No hover card or change bar stays over the menu (SPEC-0061 v9 behaviour 48).
-        self.change_bar = None;
-        self.hide_hover_cards(cx);
-        let cursor = first_cursor(place, &entries);
-        self.context_menu = Some(OpenMenu {
-            place,
-            target,
-            line,
-            at,
-            entries,
-            sub: None,
-            cursor,
-            sub_cursor: None,
-        });
-        cx.notify();
+        }
     }
 
     /// Scrolls the project tree so that its selection is visible.
@@ -457,12 +473,12 @@ impl WorkbenchView {
         self.context_menu.as_ref()?.target.clone()
     }
 
-    /// The open context menu: where, and its entries as `label` and `Sub › label` with their
+    /// The open context menu: where, and its entries by their English names as `label` and `Sub › label` with their
     /// enabled state (tests and the self-test).
     pub fn context_menu_items(&self) -> Option<(MenuPlace, Vec<(String, bool)>)> {
         let menu = self.context_menu.as_ref()?;
         let mut out = Vec::new();
-        for e in &menu.entries {
+        for e in &menu.english {
             match e {
                 MenuEntry::Item(i) => out.push((i.label.clone(), i.enabled)),
                 MenuEntry::Sub(label, sub) => {
@@ -487,7 +503,7 @@ impl WorkbenchView {
         let Some(item) = self
             .context_menu
             .as_ref()
-            .and_then(|m| model::find(&m.entries, path))
+            .and_then(|m| model::find(&m.english, path))
             .filter(|i| i.enabled)
             .map(|i| i.action.clone())
         else {
@@ -718,7 +734,7 @@ impl WorkbenchView {
             // One line per item that lies in a source folder (SPEC-0332 v2 behaviour 13d).
             model::COPY_SOURCE_ROOT_PATH => self.copy_path_of(action, targets.clone(), cx),
             model::RENAME_FILE if targets.len() > 1 => {
-                self.status = Some(ONE_TO_RENAME.into());
+                self.status = Some(one_to_rename());
             }
             model::RENAME_FILE => self.start_rename(path, window, cx),
             model::DELETE_FILE => self.ask_delete(&targets, window, cx),
@@ -793,12 +809,14 @@ impl WorkbenchView {
     /// also in a `local://` window (`SPEC-0317` v15 detail 2).
     pub fn reveal_refusal(&self, path: &Path) -> Option<String> {
         let rel = self.remote_rel(path).filter(|_| self.files_elsewhere())?;
-        let shown = if rel == "." { "The project" } else { &rel };
-        Some(format!("{shown} is on the host, not on this computer"))
+        Some(match rel.as_str() {
+            "." => t!("files-project-on-host"),
+            path => t!("files-on-host", path = path),
+        })
     }
 
     /// Shows `path` in Finder (selected), or opens its folder in the file manager elsewhere.
-    pub(super) fn reveal_in_file_manager(&mut self, path: &Path, cx: &Context<Self>) {
+    pub(super) fn reveal_in_file_manager(&mut self, path: &Path, cx: &mut Context<Self>) {
         if let Some(why) = self.reveal_refusal(path) {
             self.status = Some(why);
             return;
@@ -822,7 +840,8 @@ impl WorkbenchView {
             std::process::Command::new("xdg-open").arg(dir).spawn()
         };
         if let Err(e) = spawned {
-            self.status = Some(format!("Cannot open the file manager: {e}"));
+            let why = e.to_string();
+            self.set_answer(StatusAnswer::failure(t!("files-no-manager", why = why)), cx);
         }
     }
 
@@ -1216,7 +1235,7 @@ impl WorkbenchView {
                     self.remote_project_create(dir, &name, *kind == NewKind::Directory, window, cx)
                 }
                 PromptKind::Rename(path) if self.open_and_modified(path, cx) => {
-                    Err("Save the open file first; it has changes".into())
+                    Err(t!("files-save-first"))
                 }
                 PromptKind::Rename(path) => {
                     let path = path.clone();
@@ -1255,9 +1274,7 @@ impl WorkbenchView {
             PromptKind::New(kind, dir) => self.file_undo.create(dir, &name, *kind),
             PromptKind::Rename(path) => {
                 if self.open_and_modified(path, cx) {
-                    Err(file_ops::FileOpError::Io(
-                        "Save the open file first; it has changes".into(),
-                    ))
+                    Err(file_ops::FileOpError::Io(t!("files-save-first")))
                 } else {
                     self.file_undo.rename(path, &name)
                 }
@@ -1266,7 +1283,7 @@ impl WorkbenchView {
         match result {
             Err(e) => {
                 if let Some(prompt) = self.name_prompt.as_mut() {
-                    prompt.error = Some(e.to_string());
+                    prompt.error = Some(refused(&e));
                 }
                 cx.notify();
             }
@@ -1388,7 +1405,7 @@ impl WorkbenchView {
             .any(|n| n != 0 && self.tree.is_fixed(n));
         let into_virtual = self.tree.is_virtual(self.tree.selected);
         if (fixed && id != model::PASTE_FILE) || (into_virtual && id == model::PASTE_FILE) {
-            self.status = Some("This node is not a file or folder of the project".into());
+            self.status = Some(t!("files-fixed-node"));
             cx.notify();
             return;
         }
@@ -1410,8 +1427,7 @@ impl WorkbenchView {
             return;
         }
         if paths.is_empty() || paths.iter().any(|p| self.is_project_folder(p)) {
-            self.status = Some("The project folder itself cannot be cut or copied".into());
-            cx.notify();
+            self.set_answer(StatusAnswer::failure(t!("files-not-the-root")), cx);
             return;
         }
         let clip = FileClipboard::new(paths, mode);
@@ -1429,14 +1445,13 @@ impl WorkbenchView {
             return;
         }
         let Some(clip) = self.pastable_files(cx) else {
-            self.status =
-                Some("Nothing to paste: Cut or Copy a file in the project tree first".into());
+            self.status = Some(t!("files-nothing-to-paste"));
             cx.notify();
             return;
         };
         let dir = crate::file_clipboard::paste_dir(&target, target.is_dir(), &self.root);
         if clip.mode == Transfer::Move && clip.paths.iter().any(|p| self.open_and_modified(p, cx)) {
-            self.status = Some("Save the open file first; it has changes".into());
+            self.status = Some(t!("files-save-first"));
             cx.notify();
             return;
         }
@@ -1455,7 +1470,7 @@ impl WorkbenchView {
             match self.tree.selected_paths().as_slice() {
                 [one] => one.clone(),
                 _ => {
-                    self.status = Some(crate::keymap_actions::ONE_TO_COPY.into());
+                    self.status = Some(crate::keymap_actions::one_to_copy());
                     cx.notify();
                     return true;
                 }
@@ -1470,7 +1485,7 @@ impl WorkbenchView {
             return true;
         }
         if self.is_project_folder(&from) {
-            self.status = Some(crate::keymap_actions::ONE_TO_COPY.into());
+            self.status = Some(crate::keymap_actions::one_to_copy());
             cx.notify();
             return true;
         }
@@ -1499,8 +1514,7 @@ impl WorkbenchView {
         let dir_now = dir.canonicalize().unwrap_or(dir.clone());
         let proposed = file_ops::free_name(&dir_now, &name, is_dir);
         if let Err(e) = file_ops::transfer_plan(&self.root, from, &dir, Some(&proposed), mode) {
-            self.status = Some(e.to_string());
-            cx.notify();
+            self.set_answer(StatusAnswer::failure(refused(&e)), cx);
             return;
         }
         let stem = match proposed.rfind('.') {
@@ -1564,7 +1578,7 @@ impl WorkbenchView {
                     );
                 }
             })
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| refused(&e))?;
         if mode == Transfer::Move {
             // In every group (behaviour 21); a tab may hold the path as it was given.
             self.tabs_follow(&plan.from, &plan.to, window, cx);
@@ -1586,11 +1600,11 @@ impl WorkbenchView {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         if mode == Transfer::Move && self.open_and_modified(from, cx) {
-            return Err("Save the open file first; it has changes".into());
+            return Err(t!("files-save-first"));
         }
         if Self::moves_as_refactoring(from, dir, name, mode) {
             file_ops::transfer_plan(&self.root, from, dir, Some(name), mode)
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| refused(&e))?;
             self.file_clipboard = None;
             self.move_classes(
                 vec![from.to_path_buf()],
@@ -1605,7 +1619,7 @@ impl WorkbenchView {
         if mode == Transfer::Move {
             self.file_clipboard = None;
         }
-        self.status = Some(plan.summary(&self.root));
+        self.status = Some(crate::file_texts::summary(&plan, &self.root));
         self.show_pasted(&[plan.to], window, cx);
         Ok(())
     }
@@ -1623,8 +1637,7 @@ impl WorkbenchView {
         let plans = match file_ops::transfer_plans(&self.root, &clip.paths, dir, clip.mode) {
             Ok(plans) => plans,
             Err(e) => {
-                self.status = Some(e.to_string());
-                cx.notify();
+                self.set_answer(StatusAnswer::failure(refused(&e)), cx);
                 return;
             }
         };
@@ -1713,22 +1726,14 @@ impl WorkbenchView {
             .strip_prefix(&root)
             .map(|r| r.to_string_lossy().replace('\\', "/"))
             .unwrap_or_default();
-        self.status = Some(format!(
-            "Moving {} to {}…",
-            if files.len() == 1 {
-                files[0]
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default()
-            } else {
-                format!("{} files", files.len())
-            },
-            if target.is_empty() {
-                "the project folder"
-            } else {
-                &target
-            }
-        ));
+        let n = files.len();
+        let name = files[0].file_name().unwrap_or_default().to_string_lossy();
+        self.status = Some(match (n, target.as_str()) {
+            (1, "") => t!("files-moving-to-root", name = name),
+            (1, folder) => t!("files-moving", name = name, folder = folder),
+            (_, "") => t!("files-moving-many-to-root", n = n),
+            (_, folder) => t!("files-moving-many", n = n, folder = folder),
+        });
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let mut pasted = done;
@@ -1761,7 +1766,7 @@ impl WorkbenchView {
                         notes.push(note);
                     }
                     Ok(Err(e)) => {
-                        notes.push(format!("Move: {e}"));
+                        notes.push(t!("files-not-moved", why = e));
                         break;
                     }
                     Err(_) => return,
@@ -1792,15 +1797,16 @@ impl WorkbenchView {
         match plans {
             Ok(plans) if crate::dialogs::native_alerts(cx) => {
                 let (message, detail, buttons) = delete_alert(&plans);
+                let detail = crate::language::asked(detail);
                 self.delete_confirm = Some(plans);
                 self.delete_in_alert = true;
                 let reply = window.prompt(
                     gpui::PromptLevel::Warning,
                     &message,
-                    Some(detail),
+                    Some(&detail),
                     &[
-                        gpui::PromptButton::ok(buttons[0]),
-                        gpui::PromptButton::cancel(buttons[1]),
+                        gpui::PromptButton::ok(buttons[0].clone()),
+                        gpui::PromptButton::cancel(buttons[1].clone()),
                     ],
                     cx,
                 );
@@ -1814,7 +1820,7 @@ impl WorkbenchView {
                 .detach();
             }
             Ok(plans) => self.delete_confirm = Some(plans),
-            Err(e) => self.status = Some(e.to_string()),
+            Err(e) => self.set_answer(StatusAnswer::failure(refused(&e)), cx),
         }
         cx.notify();
     }
@@ -1823,7 +1829,7 @@ impl WorkbenchView {
     pub fn delete_question(&self) -> Option<String> {
         self.delete_confirm
             .as_deref()
-            .map(file_ops::delete_question)
+            .map(|plans| delete_question(plans).into())
     }
 
     /// Answers the Delete confirmation.
@@ -1851,7 +1857,7 @@ impl WorkbenchView {
                             }
                             d.plan.path
                         })
-                        .map_err(|e| e.to_string())
+                        .map_err(|e| refused(&e))
                 };
                 match done {
                     Ok(path) => deleted.push(path),
@@ -1866,17 +1872,27 @@ impl WorkbenchView {
             if deleted.len() == plans.len() && !remote && not_kept.is_none() {
                 self.answer_deleted(cx);
             } else if deleted.len() == plans.len() {
-                let what = match deleted.as_slice() {
-                    [one] => one
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default(),
-                    many => format!("{} items", many.len()),
+                let n = deleted.len();
+                let one = deleted.first().filter(|_| n == 1);
+                let name = one
+                    .and_then(|p| p.file_name())
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let said = match (not_kept, one) {
+                    (Some(why), Some(_)) => StatusAnswer::failure(t!(
+                        "files-deleted-but",
+                        name = name,
+                        why = crate::file_texts::not_kept(why)
+                    )),
+                    (Some(why), None) => StatusAnswer::failure(t!(
+                        "files-deleted-many-but",
+                        n = n,
+                        why = crate::file_texts::not_kept(why)
+                    )),
+                    (None, Some(_)) => t!("files-deleted-on-host", name = name).into(),
+                    (None, None) => t!("files-deleted-many-on-host", n = n).into(),
                 };
-                self.status = Some(match not_kept {
-                    Some(why) => format!("Deleted {what}: {why}"),
-                    None => format!("Deleted {what} on the host"),
-                });
+                self.set_answer(said, cx);
             }
             self.relist(&deleted);
             self.keep_deleted_rows();
@@ -2086,14 +2102,19 @@ impl WorkbenchView {
                             gpui::anchored()
                                 .anchor(corner)
                                 .snap_to_window_with_margin(px(4.))
-                                .child(self.entries_frame(entries, menu.sub_cursor, cx)),
+                                .child(self.entries_frame(
+                                    entries,
+                                    sub_entries(menu.english.get(i)),
+                                    menu.sub_cursor,
+                                    cx,
+                                )),
                         ),
                     )
                 }
                 _ => None,
             };
             self.entry(
-                e,
+                (e, english_name(menu.english.get(i), e)),
                 i,
                 menu.cursor == Some(i) || menu.sub == Some(i),
                 true,
@@ -2113,7 +2134,7 @@ impl WorkbenchView {
                 // The first of its children, so that the others are in it.
                 .semantics(
                     Semantics::new(Role::Menu)
-                        .name(MENU)
+                        .name(t!("ctx-name"))
                         .test_id("context-menu"),
                 )
                 .children(entries),
@@ -2124,6 +2145,7 @@ impl WorkbenchView {
     fn entries_frame(
         &self,
         entries: &[MenuEntry],
+        english: &[MenuEntry],
         cursor: Option<usize>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -2136,16 +2158,24 @@ impl WorkbenchView {
             .flex()
             .flex_col()
             .children(entries.iter().enumerate().map(|(i, e)| {
-                self.entry(e, i, cursor == Some(i), false, gutter, cx)
-                    .into_any_element()
+                self.entry(
+                    (e, english_name(english.get(i), e)),
+                    i,
+                    cursor == Some(i),
+                    false,
+                    gutter,
+                    cx,
+                )
+                .into_any_element()
             }))
     }
 
-    /// One entry; `top` for the entries of the menu itself (submenus open on hover); `gutter` keeps
-    /// a column for check marks so the labels of a menu with a switch that is on stay aligned.
+    /// One entry with its English name for the test ids; `top` for the entries of the menu itself
+    /// (submenus open on hover); `gutter` keeps a column for check marks so the labels of a menu with a switch that is on stay aligned.
+    #[allow(clippy::too_many_arguments)]
     fn entry(
         &self,
-        e: &MenuEntry,
+        (e, name): (&MenuEntry, &str),
         i: usize,
         selected: bool,
         top: bool,
@@ -2170,11 +2200,11 @@ impl WorkbenchView {
                 let action = item.action.clone();
                 crate::metrics::menu_item(id, selected && item.enabled)
                     .relative()
-                    .children(crate::hit_targets::mark(format!("menu-{}", item.label)))
+                    .children(crate::hit_targets::mark(format!("menu-{name}")))
                     .semantics({
                         let mut sem = Semantics::new(Role::MenuItem)
                             .name(item.label.clone())
-                            .test_id(format!("menu-{}", item.label))
+                            .test_id(format!("menu-{name}"))
                             .enabled(item.enabled)
                             .action(AxAction::Click);
                         if gutter {
@@ -2222,11 +2252,11 @@ impl WorkbenchView {
             }
             MenuEntry::Sub(label, _) => crate::metrics::menu_item(id, selected)
                 .relative()
-                .children(crate::hit_targets::mark(format!("menu-{label}")))
+                .children(crate::hit_targets::mark(format!("menu-{name}")))
                 .semantics(
                     Semantics::new(Role::MenuItem)
                         .name(label.clone())
-                        .test_id(format!("menu-{label}"))
+                        .test_id(format!("menu-{name}"))
                         .expanded(
                             top && self.context_menu.as_ref().is_some_and(|m| m.sub == Some(i)),
                         )
@@ -2283,23 +2313,19 @@ impl WorkbenchView {
         let suggestions = self.build_command_suggestions(cx);
         let cursor = prompt.suggest.cursor;
         let hint = match &prompt.kind {
-            PromptKind::New(NewKind::Directory, _) => "Enter creates it; a/b creates both folders",
-            PromptKind::New(..) => "Enter creates it and opens it in the editor",
-            PromptKind::Rename(_) => "Enter renames it",
+            PromptKind::New(NewKind::Directory, _) => t!("files-enter-directory"),
+            PromptKind::New(..) => t!("files-enter-new"),
+            PromptKind::Rename(_) => t!("files-enter-rename"),
             PromptKind::Paste {
                 mode: Transfer::Copy,
                 ..
-            } => "Enter copies it; an existing name is never overwritten",
-            PromptKind::Paste { .. } => "Enter moves it; an existing name is never overwritten",
-            PromptKind::BuildCommand(_) => {
-                "Enter runs it in the module with the window's options (offline, skip tests, profiles); Tab completes"
-            }
-            PromptKind::ClassName { .. } => "Enter chooses the members",
-            PromptKind::NewLayout(_) => "Enter saves the arrangement of the tool windows",
-            PromptKind::RenameLayout(_) => "Enter renames the layout",
-            PromptKind::LinkBuildFile => {
-                "Enter links it: pom.xml, build.gradle[.kts] or settings.gradle[.kts], also in an ignored folder"
-            }
+            } => t!("files-enter-copy"),
+            PromptKind::Paste { .. } => t!("files-enter-move"),
+            PromptKind::BuildCommand(_) => t!("files-enter-command"),
+            PromptKind::ClassName { .. } => t!("files-enter-members"),
+            PromptKind::NewLayout(_) => t!("files-enter-layout"),
+            PromptKind::RenameLayout(_) => t!("files-enter-rename-layout"),
+            PromptKind::LinkBuildFile => t!("files-enter-link"),
         };
         self.popup("name-prompt").child(
             div()
@@ -2379,7 +2405,7 @@ impl WorkbenchView {
                         .child(
                             crate::modal_layer::dialog_button(
                                 "name-cancel",
-                                ferris_idea_i18n::t!("common-cancel"),
+                                t!("common-cancel"),
                                 false,
                             )
                             .on_click(cx.listener(
@@ -2389,16 +2415,10 @@ impl WorkbenchView {
                             )),
                         )
                         .child(
-                            crate::modal_layer::dialog_button(
-                                "name-ok",
-                                ferris_idea_i18n::t!("common-ok"),
-                                true,
-                            )
-                            .on_click(cx.listener(
-                                |this, _: &ClickEvent, window, cx| {
+                            crate::modal_layer::dialog_button("name-ok", t!("common-ok"), true)
+                                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                     this.finish_name_prompt(true, window, cx)
-                                },
-                            )),
+                                })),
                         ),
                 ),
         )
@@ -2406,7 +2426,11 @@ impl WorkbenchView {
 
     fn delete_frame(&self, plans: &[DeletePlan], cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::current();
-        let question = file_ops::delete_question(plans);
+        let question = String::from(delete_question(plans));
+        let (cancel, delete) = (
+            String::from(protected!("delete-asks-cancel")),
+            String::from(protected!("delete-asks-title")),
+        );
         let button = |label: &str, id: &str, effect| {
             Semantics::new(Role::Button)
                 .name(label)
@@ -2420,7 +2444,7 @@ impl WorkbenchView {
                 .semantics(
                     Semantics::new(Role::AlertDialog)
                         .name(question.clone())
-                        .description("Deleted files stay in Local History.")
+                        .description(protected!("delete-asks-kept"))
                         .test_id("delete-confirm")
                         .modal()
                         .focused(true)
@@ -2440,29 +2464,30 @@ impl WorkbenchView {
                 .child(
                     div()
                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child("Delete"),
+                        .child(delete.clone()),
                 )
                 .child(div().whitespace_normal().child(question))
                 .child(
                     div()
                         .text_color(c(p.ui_dim))
-                        .child("Deleted files stay in Local History."),
+                        .child(String::from(protected!("delete-asks-kept"))),
                 )
+                .children(crate::language::own_words())
                 .child(
                     div()
                         .flex()
                         .justify_end()
                         .gap_2()
                         .child(
-                            crate::metrics::button("delete-cancel", "Cancel", false)
-                                .semantics(button("Cancel", "delete-cancel", Effect::None))
+                            crate::metrics::button("delete-cancel", cancel.clone(), false)
+                                .semantics(button(&cancel, "delete-cancel", Effect::None))
                                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                     this.finish_delete(false, window, cx)
                                 })),
                         )
                         .child(
-                            crate::metrics::button("delete-ok", "Delete", true)
-                                .semantics(button("Delete", "delete-ok", Effect::Write))
+                            crate::metrics::button("delete-ok", delete.clone(), true)
+                                .semantics(button(&delete, "delete-ok", Effect::Write))
                                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                     this.finish_delete(true, window, cx)
                                 })),
@@ -2554,10 +2579,15 @@ impl WorkbenchView {
 }
 
 /// Status text when Rename is asked for with several items selected (v3 behaviour 25).
-pub(super) const ONE_TO_RENAME: &str = "Select one file or folder to rename it";
+pub(super) fn one_to_rename() -> String {
+    t!("files-one-to-rename")
+}
 /// The status when F6 in the Project tree has no single item to move (`SPEC-0275` v22 behaviour 49).
-pub(super) const ONE_TO_MOVE: &str = "Select one file or folder to move it";
+pub(super) fn one_to_move() -> String {
+    t!("files-one-to-move")
+}
 
+// i18n-id: files-new-*
 /// The title of the name field.
 fn prompt_title(kind: &PromptKind, root: &Path) -> String {
     match kind {
@@ -2566,29 +2596,26 @@ fn prompt_title(kind: &PromptKind, root: &Path) -> String {
             let dir = dir.canonicalize().unwrap_or(dir.clone());
             crate::file_clipboard::paste_title(*mode, from, &dir, &root)
         }
-        PromptKind::New(k, _) => format!("New {}", k.label()),
+        PromptKind::New(k, _) => i18n::message(&format!("files-new-{}", k.id())),
         PromptKind::ClassName {
             interface: true, ..
-        } => "Extract Interface".to_owned(),
-        PromptKind::ClassName { .. } => "Extract Superclass".to_owned(),
-        PromptKind::LinkBuildFile => "Link Build File".to_owned(),
-        PromptKind::NewLayout(_) => "Save Current Layout as New".to_owned(),
-        PromptKind::RenameLayout(name) => format!("Rename Layout {name}"),
-        PromptKind::BuildCommand(m) => format!(
-            "Execute {} in {}",
+        } => t!("files-interface"),
+        PromptKind::ClassName { .. } => t!("files-superclass"),
+        PromptKind::LinkBuildFile => t!("files-link"),
+        PromptKind::NewLayout(_) => t!("files-new-layout"),
+        PromptKind::RenameLayout(name) => t!("files-rename-layout", name = name),
+        PromptKind::BuildCommand(m) => {
+            let module = m.short_name();
             match m.kind {
-                ferris_idea_core::ModuleKind::Maven => "Maven Goal",
-                ferris_idea_core::ModuleKind::Gradle => "Gradle Task",
-                _ => "Command",
-            },
-            m.short_name()
-        ),
-        PromptKind::Rename(p) => format!(
-            "Rename {}",
-            p.file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default()
-        ),
+                ferris_idea_core::ModuleKind::Maven => t!("files-run-maven", module = module),
+                ferris_idea_core::ModuleKind::Gradle => t!("files-run-gradle", module = module),
+                _ => t!("files-run-command", module = module),
+            }
+        }
+        PromptKind::Rename(p) => {
+            let name = p.file_name().unwrap_or_default().to_string_lossy();
+            t!("files-rename", name = name)
+        }
     }
 }
 
@@ -2601,12 +2628,59 @@ pub(super) fn runnable(path: &Path) -> bool {
 }
 
 /// Message, detail and buttons (default first) of the Delete alert (SPEC-0281 behaviour 6).
-pub fn delete_alert(plans: &[DeletePlan]) -> (String, &'static str, [&'static str; 2]) {
+pub fn delete_alert(plans: &[DeletePlan]) -> (String, String, [String; 2]) {
     (
-        file_ops::delete_question(plans),
-        "Deleted files stay in Local History.",
-        ["Delete", "Cancel"],
+        delete_question(plans).into(),
+        protected!("delete-asks-kept").into(),
+        [
+            protected!("delete-asks-title").into(),
+            protected!("delete-asks-cancel").into(),
+        ],
     )
+}
+
+/// The question before the items of `plans` go: what they are and how much is in them. In English
+/// it is [`file_ops::delete_question`], which agents read.
+fn delete_question(plans: &[DeletePlan]) -> Protected {
+    let name = |p: &DeletePlan| {
+        let name = p.path.file_name().unwrap_or(p.path.as_os_str());
+        name.to_string_lossy().into_owned()
+    };
+    match plans {
+        [file] if !file.dir => protected!("delete-asks-file", name = name(file)),
+        [empty] if empty.files == 0 && empty.dirs == 0 => {
+            protected!("delete-asks-empty-folder", name = name(empty))
+        }
+        [folder] => protected!(
+            "delete-asks-folder",
+            name = name(folder),
+            files = folder.files,
+            dirs = folder.dirs
+        ),
+        _ => protected!(
+            "delete-asks-items",
+            n = plans.len(),
+            files = plans.iter().map(|p| p.files).sum::<usize>(),
+            dirs = (plans.iter().map(|p| p.dirs + usize::from(p.dir))).sum::<usize>()
+        ),
+    }
+}
+
+/// The name of `english`, the entry `shown` under its English name.
+fn english_name<'a>(english: Option<&'a MenuEntry>, shown: &'a MenuEntry) -> &'a str {
+    match english.unwrap_or(shown) {
+        MenuEntry::Item(item) => &item.label,
+        MenuEntry::Sub(label, _) => label,
+        MenuEntry::Separator => "",
+    }
+}
+
+/// The entries of the submenu `entry`.
+fn sub_entries(entry: Option<&MenuEntry>) -> &[MenuEntry] {
+    match entry {
+        Some(MenuEntry::Sub(_, entries)) => entries,
+        _ => &[],
+    }
 }
 
 /// Whether a menu with `entries` needs the check mark column: some item of it is a switch that is

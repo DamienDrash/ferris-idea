@@ -40,7 +40,7 @@ pub(super) fn outline(on: bool) -> Option<impl IntoElement> {
 impl SettingsView {
     /// What has the keys on the Font page, `None` when nothing of the page has them.
     pub(super) fn font_stop(&self, window: &Window, cx: &gpui::App) -> Option<FontStop> {
-        if self.page != Page::Font || self.misses() {
+        if self.page != Page::Font || self.covered() {
             return None;
         }
         let has = |f: &gpui::Entity<crate::EditorView>| f.read(cx).focus().is_focused(window);

@@ -12,6 +12,7 @@
 //! Also here: the marking shown while an external client drives the window (behaviour 36) and
 //! the hooks the window's driver host sets (emergency stop, the user's own input).
 
+use ferris_idea_i18n::protected;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -19,18 +20,20 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 pub use ferris_idea_uidriver::{
-    AxAction, Effect, KeyDoes, KeysAt, LastFrame, Rect, Reserved, Role, Said, Semantics,
+    AxAction, Effect, KeyDoes, KeysAt, LastFrame, Rect, Reserved, Role, Said, Semantics, ShownText,
     StopSource, TextClass, Tree, TreeBuilder,
 };
 use gpui::{
-    App, InteractiveElement, IntoElement, MouseDownEvent, MouseMoveEvent, ParentElement,
-    ScrollEvent, StatefulInteractiveElement, Styled, Window, div, px,
+    App, FocusHandle, InteractiveElement, IntoElement, MouseDownEvent, MouseMoveEvent,
+    ParentElement, ScrollEvent, StatefulInteractiveElement, Styled, Window, div, px,
 };
 
 /// The self-test wants the tree.
 static SELFTEST: AtomicBool = AtomicBool::new(false);
 /// The driver host has calls waiting for frames.
 static DRIVER: AtomicBool = AtomicBool::new(false);
+/// Whether a client operated a window since the person last chose in it.
+static CHOICE: AtomicBool = AtomicBool::new(false);
 
 /// Keys that only edit the text of a field or move in it.
 pub const EDITING: &[&str] = &[
@@ -52,6 +55,8 @@ pub enum Consumer {
     SelfTest,
     /// The driver host while external calls wait.
     Driver,
+    /// A client operated a window and the person has not chosen since (`SPEC-0319` v24 behaviour 56i).
+    Choice,
 }
 
 /// Starts or stops building the tree for `consumer`.
@@ -59,6 +64,7 @@ pub fn set_consumer(consumer: Consumer, on: bool) {
     match consumer {
         Consumer::SelfTest => SELFTEST.store(on, Ordering::Relaxed),
         Consumer::Driver => DRIVER.store(on, Ordering::Relaxed),
+        Consumer::Choice => CHOICE.store(on, Ordering::Relaxed),
     }
 }
 
@@ -70,7 +76,9 @@ pub fn active() -> bool {
 
 /// Whether the self-test or the driver needs it, not only a screen reader.
 fn driven() -> bool {
-    SELFTEST.load(Ordering::Relaxed) || DRIVER.load(Ordering::Relaxed)
+    [&SELFTEST, &DRIVER, &CHOICE]
+        .iter()
+        .any(|on| on.load(Ordering::Relaxed))
 }
 
 #[derive(Default)]
@@ -84,6 +92,8 @@ struct WindowFrame {
     last: LastFrame,
     complete: Option<Rc<Tree>>,
     shown: crate::screen_reader::Shown,
+    /// The keyboard focus of each editor shown, by its test id.
+    editors: Vec<(String, FocusHandle)>,
 }
 
 /// The frame of each window; a program has few windows.
@@ -161,16 +171,64 @@ pub fn begin_frame(window: &Window) {
         w.frame += 1;
         w.building = TreeBuilder::after(&mut w.last);
         w.elements.clear();
+        w.editors.clear();
         w.said.begin();
     });
 }
 
+/// What a test sees of everything the windows describe (`SPEC-0369` AK-24): each element before the
+/// tree keeps it, and the whole tree of a frame. Nothing else sets it.
+pub struct Look {
+    /// Called with an element before it is kept; it may change its words.
+    pub each: fn(&mut Semantics),
+    /// Called with the tree of a complete frame.
+    pub whole: fn(&Tree),
+}
+
+static LOOK: std::sync::OnceLock<Look> = std::sync::OnceLock::new();
+
+/// Sets `look` for this process.
+pub fn look_at(look: Look) {
+    let _ = LOOK.set(look);
+}
+
 /// Records one element of the frame being drawn.
-fn record(window: u64, semantics: Semantics, bounds: Rect, visible: Option<Rect>) {
+fn record(window: u64, mut semantics: Semantics, bounds: Rect, visible: Option<Rect>) {
+    if let Some(look) = LOOK.get() {
+        (look.each)(&mut semantics);
+    }
     FRAMES.with(|f| {
         let mut f = f.borrow_mut();
         f.of(window).building.push(semantics, bounds, visible);
     });
+}
+
+/// Tells the tree being built what the editor with the test id `id` shows, once it is laid out, and
+/// how it gets the keyboard focus (behaviour 45f); `None`: its text is held back.
+pub(crate) fn describe_editor(
+    window: &Window,
+    id: String,
+    focus: &FocusHandle,
+    text: Option<ShownText>,
+) {
+    FRAMES.with(|f| {
+        let mut f = f.borrow_mut();
+        let w = f.of(window_id(window));
+        w.editors.push((id.clone(), focus.clone()));
+        if let Some(text) = text {
+            w.building.text(id, text);
+        }
+    });
+}
+
+/// The keyboard focus of the editor with the test id `id` in the last frame of `window`.
+pub(crate) fn editor_focus(window: u64, id: &str) -> Option<FocusHandle> {
+    FRAMES.with(|f| {
+        let f = f.borrow();
+        let (_, w) = f.0.iter().find(|(id, _)| *id == window)?;
+        let (_, focus) = w.editors.iter().find(|(of, _)| of == id)?;
+        Some(focus.clone())
+    })
 }
 
 /// The tree of the last frame `window` presented, if one was built.
@@ -186,6 +244,7 @@ pub fn tree(window: u64) -> Option<Rc<Tree>> {
 pub fn forget(window: u64) {
     FRAMES.with(|f| f.borrow_mut().0.retain(|(id, _)| *id != window));
     MARKINGS.with(|m| m.borrow_mut().remove(&window));
+    crate::client_choice::forget(window);
 }
 
 fn rect(b: gpui::Bounds<gpui::Pixels>) -> Rect {
@@ -208,9 +267,12 @@ pub trait Annotated: ParentElement + Sized {
     /// Describes this element in the semantic tree: its bounds are those a child filling it would
     /// be painted at, clipped by the scroll areas and windows around it; nothing unless a consumer
     /// is active.
-    fn semantics(mut self, semantics: Semantics) -> Self {
+    fn semantics(mut self, mut semantics: Semantics) -> Self {
         if !active() {
             return self;
+        }
+        if let Some(look) = LOOK.get() {
+            (look.each)(&mut semantics);
         }
         let said = match DRAWN.get() {
             Some(id) => FRAMES.with(|f| f.borrow_mut().of(id).said.keep(semantics)),
@@ -274,6 +336,9 @@ pub fn frame_end(editor: bool) -> Option<impl IntoElement> {
                     w.complete = Some(tree.clone());
                     tree
                 });
+                if let Some(look) = LOOK.get() {
+                    (look.whole)(&tree);
+                }
                 if window.is_a11y_active() {
                     let mut shown =
                         FRAMES.with(|f| std::mem::take(&mut f.borrow_mut().of(id).shown));
@@ -347,8 +412,8 @@ fn record_drawn_prompt(window: &Window, cx: &App) {
             continue;
         };
         let keys: Vec<&str> = [
-            (prompt.focused_answer() == Some(ix)).then_some("Enter"),
-            (prompt.cancel_answer() == Some(ix)).then_some("Escape"),
+            (prompt.focused_answer() == Some(ix)).then_some("Enter"), // not-shown: names of keys
+            (prompt.cancel_answer() == Some(ix)).then_some("Escape"), // not-shown: names of keys
         ]
         .into_iter()
         .flatten()
@@ -405,12 +470,25 @@ pub fn emergency_stop(source: StopSource, window: &mut Window, cx: &mut App) {
     }
 }
 
+thread_local! {
+    static NO_ORIGIN: Cell<bool> = const { Cell::new(false) };
+}
+
 /// Runs `f` while input the driver synthesises is dispatched, so the window does not take it for
 /// the user's own (behaviour 37).
 pub fn synthesizing<R>(f: impl FnOnce() -> R) -> R {
     let before = SYNTHESIZING.with(|s| s.replace(true));
     let r = f();
     SYNTHESIZING.with(|s| s.set(before));
+    r
+}
+
+/// Runs `f` as on a system that does not say where a key came from (Windows, Wayland): only for tests,
+/// and only ever stricter.
+pub fn without_key_origin<R>(f: impl FnOnce() -> R) -> R {
+    let before = NO_ORIGIN.replace(true);
+    let r = f();
+    NO_ORIGIN.set(before);
     r
 }
 
@@ -445,6 +523,21 @@ pub fn set_marking(window: u64, marking: Option<Marking>) {
 /// (`SPEC-0319` v13 behaviour 56e).
 pub fn key_of_a_program() -> bool {
     is_synthesized() || gpui::key_origin() == gpui::KeyOrigin::Program
+}
+
+/// Whether the system does not say where the key being handled came from (Windows, Wayland): there no
+/// key answers for the person what an agent proposed (`SPEC-0340` behaviour 71).
+pub fn key_without_origin() -> bool {
+    NO_ORIGIN.get()
+        || (cfg!(not(target_os = "macos")) && gpui::key_origin() == gpui::KeyOrigin::Unknown)
+}
+
+/// Whether keys come without their sender in the window of `cx`, so a question can say beforehand that it
+/// takes a click (`SPEC-0319` v22 behaviour 45g). What a key does is judged by [`key_without_origin`].
+pub fn keys_have_no_origin(cx: &App) -> bool {
+    NO_ORIGIN.get()
+        || cfg!(target_os = "windows")
+        || (cfg!(not(target_os = "macos")) && cx.compositor_name().eq_ignore_ascii_case("wayland"))
 }
 
 /// A question or dialog that only the person answers, for the reason `why`: reserved and modal, so
@@ -553,11 +646,13 @@ pub fn automation_overlay(window: &Window) -> Option<gpui::AnyElement> {
         .bg(accent)
         .text_color(accent_text)
         .text_size(px(12.))
-        .child(format!("Automated by {}", marking.clients.join(", ")))
+        .child(protected!("e4-automated-by", clients = marking.clients.join(", ")).to_string())
         // Read by the driver and, after the toolkit switch, by screen readers (UISEC-12).
         .semantics(
             Semantics::new(Role::Status)
-                .name(format!("Automated by {}", marking.clients.join(", ")))
+                .name(
+                    protected!("e4-automated-by", clients = marking.clients.join(", ")).to_string(),
+                )
                 .test_id("ui-automation")
                 .overlay(true),
         )
@@ -570,11 +665,11 @@ pub fn automation_overlay(window: &Window) -> Option<gpui::AnyElement> {
                 .border_1()
                 .border_color(accent_text)
                 .cursor_pointer()
-                .child("Stop")
+                .child(protected!("e4-automation-stop").to_string())
                 // Any client may stop the driving, as with `ui_driver_stop`.
                 .semantics(
                     Semantics::new(Role::Button)
-                        .name("Stop")
+                        .name(protected!("e4-automation-stop").to_string())
                         .test_id("ui-automation-stop")
                         .action(AxAction::Click)
                         .effects(&[Effect::None]),

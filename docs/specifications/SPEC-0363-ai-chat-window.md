@@ -1,6 +1,7 @@
 # SPEC-0363: AI Chat window — sessions, needs-you dock, queue and agent inbox
 
-- **Version:** 1.15 · **Date:** 2026-12-29 (v1.15: Sessions and agents applies at once, by mouse and by
+- **Version:** 1.18 · **Date:** 2027-01-01 (v1.18: Tab goes to every button of a sign-in, behaviour 69, AK-58); 2026-12-31 (v1.17: where a program moved the focus, the person's key
+  decides nothing, behaviour 29, AK-57); 2026-12-30 (v1.16: the announcements are built, behaviour 68, AK-56); 2026-12-29 (v1.15: Sessions and agents applies at once, by mouse and by
   keys, and asks before the keyboard may approve, behaviour 72, AK-55, roadmap M25.3); 2026-12-25 (v1.14, hand test 223: the session switcher, Find
   Agents, the start card, Continue, Run once and Start in a confined terminal work with the
   keyboard, and Tab goes the whole round while a request waits; behaviours 3, 13, 15, 29, 57, 69,
@@ -393,6 +394,11 @@ sessions and tickets is gathered in an agent inbox, without making the tool wind
     person's Return or Space on the focused button, never by a held key or a key a program sent
     (as behaviour 30 tells them apart). They answer no request of an agent, so the setting of
     behaviour 30 is not about them. [GEN, CLAUDE.md rule 12]
+    **v1.17:** Nor by the person's key where a program's key moved the focus to the button: the
+    person's Return or Space was then meant for something else. It does nothing and the window says
+    why, until the person moves the focus themselves with Tab or an arrow key, or clicks. The same
+    holds for the items of + that start an agent, for the two answers that allow a configuration
+    (SPEC-0368 behaviour 23) and for behaviour 30's Space, armed or not. [GEN, CLAUDE.md rule 12]
 30. **Keyboard path for Allow and Sign in (Q1).** Settings › Tools › AI Assistant › "Approve with
     the keyboard" has three values:
     - **Pointer only** (default): Allow once and the sign-in methods are focusable and named, so
@@ -804,6 +810,11 @@ sessions and tickets is gathered in an agent inbox, without making the tool wind
     active"); a queue change (behaviour 51). Ages ticking and Working steps are never announced;
     they are in the names on demand. This needs a live-region property in the semantic builder and
     an announcement queue per window. [BP-21, ADR-0019]
+    **v1.16:** The window's announcer (SPEC-0319 behaviour 45e) speaks them, whether the AI Chat window
+    is open or not. A turn is said once its changed files are counted, and without a number when it changed none; an answer the
+    person stopped is not said to be complete; "Allow once is active" is said once for each request and
+    only while the keyboard is in the window. An error of a session is said with its status sentence,
+    one of a chat with its text.
 69. **Focus order** (Tab, ⇧Tab reverses): switcher → needs-you count → + → ⋯ → banner's Go to →
     transcript (one stop; ↑/↓ between entries, Home/End, Tab into a focused entry's buttons) →
     Newest ↓ → the dock (heading, then Details, Copy command, Open in diff viewer, Don't allow tell
@@ -823,6 +834,9 @@ sessions and tickets is gathered in an agent inbox, without making the tool wind
     of Mode and Model. While a request waits the round is the same, with the request's buttons in
     the place of the transcript's rows: field → Mode → Model → switcher → + → ⋯ → the request's
     buttons → field. This replaces v1.8.
+    **v1.18:** A waiting sign-in counts as a request: its methods, Details and More ways are stops, and while
+    it signs in Open in browser, Copy link, Details and Cancel. Where the chat cannot answer yet, its one
+    button (Open Settings or Sign in) is the last stop; Return and Space press it.
     The field is the default focus when the window is shown by its action. Every focusable element
     draws the IDE's focus ring. [BP-22, S14 of the entries]
 70. **Not colour only.** Every status is told by icon shape and word; colour only supports it.
@@ -1200,6 +1214,18 @@ sessions and tickets is gathered in an agent inbox, without making the tool wind
   changed and saved at once; Space twice only asks, Keep Off, a repeated Enter and Escape leave
   Pointer only, Turn On switches it, back to Pointer only asks nothing
   (`crates/workbench/tests/it/ai_settings_apply.rs`).
+- **AK-56 (v1.16, behaviour 68)** In a window of the test harness with a fake agent: a request is said
+  once and at once while the keyboard is in the window, then once that Allow once is active; with the
+  window closed a finished turn is said once, with the number of files it changed, and work in progress never
+  (`crates/workbench/tests/it/ai_spoken.rs`; the sentences of an answer in `ai_chat_view/speaking.rs`).
+- **AK-57 (v1.17, behaviour 29)** A program moves the focus with Tab or ↓ to an agent in +, to Add, to
+  Start in terminal, to "Use mine and the project's" and, under Space twice, to Allow once: the person's
+  Return or Space starts, adds and allows nothing and the window says why; after the person's own Tab it
+  does (`crates/workbench/tests/it/ai_window.rs`, `crates/workbench/tests/it/ai_assistant_handtests.rs`).
+- **AK-58 (v1.18, behaviour 69)** With a session that needs a sign-in, Tab and ⇧Tab alone go to each method,
+  Details and More ways and back to the field; Return opens Details, and under Space twice two Spaces sign
+  in. In a chat that cannot answer yet Tab reaches its button, and Return and Space press it
+  (`crates/workbench/tests/it/ai_window.rs`, `crates/workbench/tests/it/ai_assistant_handtests.rs`).
 
 ## Out of scope
 - Chat sessions and queues kept across a restart; searching across sessions.

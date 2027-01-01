@@ -26,8 +26,13 @@ pub(super) fn focused(cx: &mut VisualTestContext) -> String {
     cx.update(|window, _| {
         let tree = semantics::tree(semantics::window_id(window)).expect("a tree is built");
         let on = tree.focused().and_then(|n| n.test_id());
-        // A screen reader announces the same one (SPEC-0319 behaviour 45).
-        assert_eq!(tree.announced().and_then(|n| n.test_id()), on);
+        // A screen reader announces the same one (SPEC-0319 behaviour 45); outside the dialog it is
+        // the editor, which describes itself (behaviour 45f).
+        let told = tree.announced().and_then(|n| n.test_id());
+        match on {
+            Some(_) => assert_eq!(told, on),
+            None => assert!(matches!(told, None | Some("editor")), "{told:?}"),
+        }
         on.unwrap_or_default().to_owned()
     })
 }
@@ -75,6 +80,7 @@ fn pair_keys_child(cx: &mut TestAppContext) {
     let Some(root) = std::env::var_os(CHILD).map(PathBuf::from) else {
         return;
     };
+    crate::a_language_of_the_run::speak();
     cx.executor().allow_parking();
     semantics::set_consumer(semantics::Consumer::SelfTest, true);
     let bench = open(&private(&root.join("inproc")), true, cx);

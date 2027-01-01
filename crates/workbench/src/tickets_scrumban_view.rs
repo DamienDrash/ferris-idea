@@ -5,6 +5,7 @@
 use ferris_idea_core::tickets::State;
 use ferris_idea_core::tickets::board::WIP_MAX;
 use ferris_idea_core::tickets::scrumban;
+use ferris_idea_i18n::t;
 use gpui::{AnyElement, Context, div, prelude::*, px};
 
 use super::plan::{panel, warning};
@@ -97,17 +98,17 @@ impl TicketsToolView {
             .collect();
         bar.push(Self::button(
             "tickets-scrumban-all".into(),
-            "All items".into(),
+            t!("tickets-scrumban-all"),
             s.all,
             Effect::None,
             cx,
             |this, _, cx| this.choose_all_items(true, cx),
         ));
         let left = match (s.iteration, s.days_left) {
-            (Some(_), Some(n)) => format!("{n} days left"),
-            (Some(_), None) => "ended".to_owned(),
+            (Some(_), Some(n)) => t!("tickets-days-left", n = n),
+            (Some(_), None) => t!("tickets-ended"),
             (None, _) if s.all => String::new(),
-            (None, _) => "No iteration yet: New Iteration on the Scrum board plans one.".to_owned(),
+            (None, _) => t!("tickets-scrumban-none"),
         };
         bar.push(
             div()
@@ -124,9 +125,9 @@ impl TicketsToolView {
         );
         let trigger = self.model.board_settings().ready_trigger;
         let trigger_line = if trigger == 0 {
-            "Planning trigger off".to_owned()
+            t!("tickets-trigger-off")
         } else {
-            format!("Planning trigger {trigger}")
+            t!("tickets-trigger", n = trigger)
         };
         bar.push(
             div()
@@ -160,7 +161,7 @@ impl TicketsToolView {
                 .iter()
                 .map(|t| self.plan_card(t, None, cx))
                 .collect();
-            panel(format!("Backlog  {}", s.backlog.len()))
+            panel(t!("tickets-backlog-count", n = s.backlog.len()))
                 .id("tickets-scrumban-backlog")
                 .w(px(190.))
                 .flex_none()
@@ -172,7 +173,7 @@ impl TicketsToolView {
                 .children(cards)
                 .semantics(
                     Semantics::new(Role::Group)
-                        .name("Backlog")
+                        .name(t!("tickets-backlog"))
                         .test_id("tickets-scrumban-backlog"),
                 )
         });
@@ -203,7 +204,7 @@ impl TicketsToolView {
             )
             .semantics(
                 Semantics::new(Role::Group)
-                    .name("Scrumban")
+                    .name(t!("tickets-scrumban"))
                     .test_id("tickets-scrumban"),
             )
             .into_any_element()

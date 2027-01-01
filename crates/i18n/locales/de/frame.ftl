@@ -39,3 +39,4 @@ frame-status-spaces =
     }
 
 frame-not-in-sidebar = nicht in der Seitenleiste
+frame-terminal-local = Lokal

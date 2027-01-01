@@ -1,0 +1,29 @@
+### Why there is no language server, and how the Python interpreter was chosen, as other crates say it (SPEC-0369 behaviour 14).
+
+said-lang-none = no usable language server for { $a }
+said-lang-none-of = No { $a } language server: { $b }
+said-lang-missing-for = { $a }: { $b } not found (install: { $c })
+said-lang-missing = { $a } not found (install: { $b })
+said-lang-no-start = could not start language server `{ $a }`: { $b }
+said-lang-silent = the language server did not answer within { $a } s
+said-lang-stopped = the language server stopped
+said-lang-stopped-why = the language server stopped: { $a }
+said-python-settings = chosen in the settings
+said-python-venv-active = active virtual environment (VIRTUAL_ENV)
+said-python-venv-project = virtual environment in the project
+said-python-version-file = .python-version asks for { $a }
+said-python-conda = active conda environment (CONDA_PREFIX)
+said-python-path = first interpreter on PATH
+said-python-pyenv = newest pyenv version
+said-python-too-old = the selected interpreter ({ $a }) does not satisfy requires-python { $b }
+said-python-version-later = the version of the selected interpreter is only known after starting it
+said-python-no-env = the selected interpreter is not an environment; installed packages are not checked
+said-lang-install-ts = { $a } (TypeScript 7 brings its own language server)
+said-lang-install-clangd = install clangd (Xcode command line tools, `brew install llvm` or the distribution's clangd package)
+said-lang-install-groovy = build { $a } and put a `groovy-language-server` start script on the PATH
+said-lang-install-jdtls = install Eclipse JDT Language Server (`brew install jdtls` or the distribution's package; needs the JDK it was built for)
+said-lang-install-taplo = npm install -g @taplo/cli (or cargo install taplo-cli --features lsp)
+said-lang-install-swift = install Xcode or the Swift toolchain (swift.org), which bring sourcekit-lsp
+said-lang-install-download = download { $a } from { $b }
+said-lang-install-lemminx = download the lemminx binary from the vscode-xml releases (github.com/redhat-developer/vscode-xml)
+said-lang-install-r = install R and the languageserver package (install.packages("languageserver"))

@@ -5,6 +5,7 @@
 //! the model the agent reports as actually used, in the warning style when it is not the one
 //! chosen (`SPEC-0368` v2.8 behaviour 30).
 
+use ferris_idea_i18n::{protected, t};
 use std::path::PathBuf;
 
 use ferris_idea_core::agent_host::{AgentSnapshot, Offer};
@@ -56,27 +57,24 @@ struct Rows {
     open: bool,
 }
 
-/// Why a Claude Agent without the edit right that has no tool to change files does not switch to
-/// a mode without questions (`SPEC-0368` v2.11 behaviour 19a).
-const NO_EDITS_AT_ALL: &str = "Claude can't edit without asking here, because agents don't have the right to change files in this project. It can't change files in this session at all.";
-/// The same when the person granted the right after the session started.
-const RIGHT_CAME_LATER: &str = "Claude can't edit without asking in this session, because agents didn't have the right to change files when it started. Start a new session to use that mode.";
-
 /// What a mode without questions does, for its confirmation (`SPEC-0363` behaviour 37): only one
 /// that runs commands unasked is said to.
 fn what_is_unasked(agent: &str, o: &Offer, folder: &str) -> String {
-    let (does, but) = if modes::label(o) == Some("Edits without asking") {
-        (
-            "change files",
-            " It may still ask before it runs a command.",
-        )
+    // not-shown: compared with core's label of the mode
+    let edits_only = modes::label(o) == Some("Edits without asking");
+    if edits_only {
+        String::from(protected!(
+            "b2-agents-asks-unasked-edits",
+            agent = agent,
+            folder = folder
+        ))
     } else {
-        ("change files and run commands", "")
-    };
-    format!(
-        "{agent} will {does} in {folder} without asking you, until you switch back or this \
-         session ends.{but}"
-    )
+        String::from(protected!(
+            "b2-agents-asks-unasked-all",
+            agent = agent,
+            folder = folder
+        ))
+    }
 }
 
 /// The pointer uses the Mode and Model controls without taking the keyboard focus from the composer.
@@ -103,11 +101,13 @@ pub fn agent_settings_file(agent: &str) -> Option<(&'static str, PathBuf)> {
 
 /// Why the model is drawn in the warning style, for those who do not see it (`SPEC-0368`
 /// behaviour 30).
-pub const MODEL_NOT_CHOSEN: &str = "The agent answers with another model than the one chosen";
+pub const MODEL_NOT_CHOSEN: &str =
+    // not-shown: the English of b2-agents-model-not-chosen, for tests
+    "The agent answers with another model than the one chosen";
 
 fn with_warning(node: Semantics, warning: bool) -> Semantics {
     if warning {
-        node.description(MODEL_NOT_CHOSEN)
+        node.description(t!("b2-agents-model-not-chosen"))
     } else {
         node
     }
@@ -117,7 +117,10 @@ fn with_warning(node: Semantics, warning: bool) -> Semantics {
 fn mode_text(o: &Offer) -> String {
     let shown = modes::shown(o, &|t: &str| masked(t));
     if modes::without_questions(o) {
-        format!("⚠ {shown} — no questions")
+        String::from(protected!(
+            "b2-agents-asks-shown-unasked",
+            shown = shown.as_str()
+        ))
     } else {
         shown
     }
@@ -155,7 +158,7 @@ fn model_name(models: &[Offer], current: Option<&str>) -> String {
         None => "—".to_owned(),
         Some(id) => match models.iter().find(|o| o.id == id) {
             Some(o) => masked(&o.name),
-            None if id.trim().is_empty() => "Default".to_owned(),
+            None if id.trim().is_empty() => t!("b2-agents-default"),
             None => masked(id),
         },
     }
@@ -181,16 +184,19 @@ impl AgentsView {
                 |o| {
                     let shown = modes::shown(o, &|t: &str| masked(t));
                     if open {
-                        format!("{shown} — no questions")
+                        String::from(protected!(
+                            "b2-agents-asks-open-unasked",
+                            shown = shown.as_str()
+                        ))
                     } else {
                         shown
                     }
                 },
             );
             let label = if open {
-                "⚠ No questions".to_owned()
+                String::from(protected!("b2-agents-asks-no-questions"))
             } else {
-                format!("Mode: {value}")
+                t!("b2-agents-mode-value", value = value.as_str())
             };
             row = row.child(
                 button("agents-mode", label)
@@ -201,7 +207,7 @@ impl AgentsView {
                     .relative()
                     .semantics(
                         Semantics::new(Role::ComboBox)
-                            .name("Mode of the agent")
+                            .name(t!("b2-agents-mode-of-agent"))
                             .value(value)
                             .test_id("agents-mode")
                             .expanded(self.picker == Some(Picker::Mode))
@@ -224,7 +230,7 @@ impl AgentsView {
                 Some((header, warning)) => (masked(header), *warning),
                 None => (name, false),
             };
-            let label = format!("Model: {name}");
+            let label = t!("b2-agents-model-name", name = name.as_str());
             row = row.child(
                 button("agents-model", label.clone())
                     .when(warning, |b| b.text_color(c(pal.status_text(Tone::Warning))))
@@ -234,7 +240,7 @@ impl AgentsView {
                     .relative()
                     .semantics(with_warning(
                         Semantics::new(Role::Button)
-                            .name("Model of the agent")
+                            .name(t!("b2-agents-model-of-agent"))
                             .value(label)
                             .test_id("agents-model")
                             .expanded(self.picker == Some(Picker::Model))
@@ -254,8 +260,11 @@ impl AgentsView {
         let no_choice = s.models.is_empty() && s.session_ready && !s.exited;
         if no_choice {
             let (label, warning) = match &s.model_header {
-                Some((header, warning)) => (format!("Model: {} ⓘ", masked(header)), *warning),
-                None => (format!("Model: set by {agent} ⓘ"), false),
+                Some((header, warning)) => (
+                    t!("b2-agents-model-header", header = masked(header)),
+                    *warning,
+                ),
+                None => (t!("b2-agents-model-set-by", agent = agent.as_str()), false),
             };
             row = row.child(
                 button("agents-model-chosen", label.clone())
@@ -284,24 +293,26 @@ impl AgentsView {
             _ => None,
         };
         let tools = s.ide_tools.then(|| {
-            text_block("Ferris IDEA tools: on (your agent rights)").text_color(c(pal.ui_dim))
+            text_block(String::from(protected!("b2-agents-asks-ide-tools")))
+                .text_color(c(pal.ui_dim))
         });
         let help = (no_choice && self.model_help).then(|| self.model_help_block(s, &agent, cx));
         let problem = self.plan_model_problem(s).map(|model| {
-            let model = if model.is_empty() {
-                "the model it is set to".to_owned()
-            } else {
-                format!("the model {model}")
-            };
-            let how = if s.models.is_empty() {
-                "Choose a model your plan includes in the agent's own settings (see Model: set by), \
-                 then start the agent again."
-            } else {
-                "Choose a model your plan includes under Model."
-            };
-            format!(
-                "{agent} cannot use {model}: your plan with its provider does not include it. {how}"
-            )
+            let (agent, set) = (agent.as_str(), s.models.is_empty());
+            match (model.is_empty(), set) {
+                (true, true) => t!("b2-agents-plan-model-set", agent = agent),
+                (false, true) => t!(
+                    "b2-agents-plan-model-named-set",
+                    agent = agent,
+                    model = model.as_str()
+                ),
+                (true, false) => t!("b2-agents-plan-model-choose", agent = agent),
+                (false, false) => t!(
+                    "b2-agents-plan-model-named-choose",
+                    agent = agent,
+                    model = model.as_str()
+                ),
+            }
         });
         div()
             .w_full()
@@ -541,29 +552,29 @@ impl AgentsView {
     /// Why session `s` cannot be switched to mode `o`, as far as it is known before asking the
     /// agent: a Claude Agent started without the edit right never edits unasked (`SPEC-0368`
     /// v2.11 behaviour 19a). The sentence says what holds in this session.
-    fn mode_refusal(&self, s: &AgentSnapshot, o: &Offer) -> Option<&'static str> {
+    fn mode_refusal(&self, s: &AgentSnapshot, o: &Offer) -> Option<String> {
         let asks = *self.without_edit_right.get(&s.id)?;
         modes::without_questions(o).then(|| {
             if self.agents_may().allows(ferris_idea_core::Grant::Write) {
-                RIGHT_CAME_LATER
+                String::from(protected!("b2-agents-asks-right-later"))
             } else if asks {
-                ferris_idea_ai::claude_session::NO_UNASKED_EDITS
+                String::from(protected!("b2-agents-asks-right-kept"))
             } else {
-                NO_EDITS_AT_ALL
+                String::from(protected!("b2-agents-asks-no-right"))
             }
         })
     }
 
     /// The button that leaves the confirmation or the refusal, by pointer and by key.
-    fn back_button(&self, label: &'static str, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+    fn back_button(&self, label: String, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let pal = Palette::current();
-        button("agents-mode-cancel", label)
+        button("agents-mode-cancel", label.clone())
             .track_focus(&self.mode_keys.back)
             .focus(|b| b.border_color(c(pal.ui_text)))
             .on_mouse_down(gpui::MouseButton::Left, keeps_focus)
             .relative()
             .semantics(button_node(
-                label,
+                &label,
                 "agents-mode-cancel".into(),
                 Effect::None,
             ))
@@ -592,7 +603,7 @@ impl AgentsView {
             .relative()
             .semantics(
                 Semantics::new(Role::ListBox)
-                    .name("Modes")
+                    .name(t!("b2-agents-modes"))
                     .test_id("agents-modes"),
             );
         for (i, o) in s.modes.iter().enumerate() {
@@ -647,7 +658,11 @@ impl AgentsView {
                                 .test_id("agents-mode-refused"),
                         ),
                     )
-                    .child(div().flex().child(self.back_button("Close", cx))),
+                    .child(
+                        div()
+                            .flex()
+                            .child(self.back_button(t!("b2-agents-close"), cx)),
+                    ),
             );
         }
         let confirm = self.confirm_mode.clone();
@@ -674,20 +689,26 @@ impl AgentsView {
                             .child(
                                 // Pointer only in every keyboard setting: no focus handle, and the
                                 // UI driver and agents cannot press it (behaviour 37).
-                                button("agents-mode-switch", "Switch to No questions")
-                                    .relative()
-                                    .semantics(button_node(
-                                        "Switch to No questions — only you can switch; click",
-                                        "agents-mode-switch".into(),
-                                        Effect::Trust,
-                                    ))
-                                    .on_click(cx.listener(
-                                        move |this, _: &gpui::ClickEvent, _, cx| {
-                                            this.switch_mode(&mode, cx)
-                                        },
-                                    )),
+                                button(
+                                    "agents-mode-switch",
+                                    String::from(protected!("b2-agents-asks-switch")),
+                                )
+                                .relative()
+                                .semantics(button_node(
+                                    &String::from(protected!("b2-agents-asks-switch-spoken")),
+                                    "agents-mode-switch".into(),
+                                    Effect::Trust,
+                                ))
+                                .on_click(cx.listener(
+                                    move |this, _: &gpui::ClickEvent, _, cx| {
+                                        this.switch_mode(&mode, cx)
+                                    },
+                                )),
                             )
-                            .child(self.back_button("Cancel", cx)),
+                            .child(self.back_button(
+                                String::from(protected!("b2-agents-asks-switch-cancel")),
+                                cx,
+                            )),
                     ),
             );
         }
@@ -709,7 +730,7 @@ impl AgentsView {
             .relative()
             .semantics(
                 Semantics::new(Role::ListBox)
-                    .name("Models")
+                    .name(t!("b2-agents-models-list"))
                     .test_id("agents-models"),
             );
         for (i, o) in s.models.iter().enumerate() {
@@ -743,15 +764,13 @@ impl AgentsView {
     fn model_help_block(&self, s: &AgentSnapshot, agent: &str, cx: &mut Context<Self>) -> Div {
         let pal = Palette::current();
         let file = self.model_settings_file(s);
-        let place = file
-            .as_ref()
-            .map_or_else(String::new, |(shown, _)| format!(" ({shown})"));
-        let mut text = format!(
-            "{agent} does not offer a model choice to Ferris IDEA; it uses the model from its own \
-             settings{place}. A change there applies to the next session."
-        );
+        let mut text = match &file {
+            Some((shown, _)) => t!("b2-agents-no-choice-at", agent = agent, place = *shown),
+            None => t!("b2-agents-no-choice", agent = agent),
+        };
         if let Some(m) = s.current_model.as_deref().filter(|m| !m.is_empty()) {
-            text.push_str(&format!(" It reported {} last.", masked(m)));
+            text.push(' ');
+            text.push_str(&t!("b2-agents-reported-last", model = masked(m)));
         }
         let mut block = div().w_full().min_w_0().flex().flex_col().gap_1().child(
             text_block(text.clone())
@@ -765,7 +784,7 @@ impl AgentsView {
         );
         if file.is_some() {
             let name = agent.split_whitespace().next().unwrap_or(agent).to_owned();
-            let open_label = format!("Open {name} settings");
+            let open_label = t!("b2-agents-open-settings", name = name.as_str());
             let press = |at: usize| {
                 let s = s.clone();
                 cx.listener(move |this: &mut Self, e: &gpui::ClickEvent, _, cx| {
@@ -796,10 +815,10 @@ impl AgentsView {
                         0,
                     ))
                     .child(stop(
-                        button("agents-model-copy-path", "Copy path")
+                        button("agents-model-copy-path", t!("b2-agents-copy-path"))
                             .relative()
                             .semantics(button_node(
-                                "Copy path",
+                                &t!("b2-agents-copy-path"),
                                 "agents-model-copy-path".into(),
                                 Effect::None,
                             )),

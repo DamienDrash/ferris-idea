@@ -12,6 +12,8 @@
 //! fifth package the editor font size (`SPEC-0129` v4). The decisions without a window are in
 //! [`crate::keymap_actions`].
 
+use crate::status_note_model::StatusAnswer;
+use ferris_idea_i18n::t;
 use ferris_idea_ui::tool_windows::ToolWindow;
 use ferris_idea_vcs::Repo;
 use gpui::{AppContext, Context, Window};
@@ -34,18 +36,22 @@ impl WorkbenchView {
         let mut settings = crate::appearance::ide_settings(cx);
         let size = settings.editor.font_size;
         let Some(next) = ferris_idea_core::font_size_step(size, delta) else {
-            self.status = Some(format!(
-                "Editor font size: {size} is the {}",
-                if delta > 0.0 { "largest" } else { "smallest" }
-            ));
+            self.status = Some(if delta > 0.0 {
+                t!("act-font-largest", size = size)
+            } else {
+                t!("act-font-smallest", size = size)
+            });
             cx.notify();
             return true;
         };
         settings.editor.font_size = next;
-        self.status = Some(match crate::appearance::set_ide_settings(settings, cx) {
-            Ok(()) => format!("Editor font size: {next}"),
-            Err(e) => format!("Settings not saved: {e}"),
-        });
+        match crate::appearance::set_ide_settings(settings, cx) {
+            Ok(()) => self.status = Some(t!("act-font-size", size = next)),
+            Err(e) => {
+                let why = t!("act-settings-not-saved", why = e.to_string());
+                self.set_answer(StatusAnswer::failure(why), cx);
+            }
+        }
         // An open Settings dialog shows the new size.
         if let Some(view) = self.settings.clone() {
             view.update(cx, |v, cx| v.reload_ide(cx));
@@ -138,7 +144,7 @@ impl WorkbenchView {
         });
         for id in own {
             if self.run_action(&id, window, cx) {
-                crate::key_diagnostics::note_ran(&id, "text input");
+                crate::key_diagnostics::note_ran(&id, "text input"); // not-shown: a word of the log
                 return true;
             }
         }
@@ -260,7 +266,7 @@ impl WorkbenchView {
         );
         match target {
             Some(path) => self.reveal_in_file_manager(&path, cx),
-            None => self.status = Some(keymap_actions::NO_FILE_TO_SHOW.into()),
+            None => self.status = Some(keymap_actions::no_file_to_show()),
         }
         cx.notify();
     }
@@ -333,13 +339,13 @@ impl WorkbenchView {
             .map(|subject| self.copy_path_rows(&subject))
             .unwrap_or_default();
         if rows.is_empty() {
-            self.status = Some(crate::copy_path_model::NO_FILE.into());
+            self.status = Some(crate::copy_path_model::no_file());
             cx.notify();
             return;
         }
         let items = rows.iter().map(|r| r.label()).collect();
         self.show_jvm_popup(
-            crate::copy_path_model::TITLE.into(),
+            crate::copy_path_model::title(),
             items,
             window,
             cx,
@@ -369,9 +375,9 @@ impl WorkbenchView {
         match crate::copy_path_model::row_of(&rows, action) {
             Some(row) => self.copy_path_row(row, cx),
             None if rows.is_empty() => {
-                self.status = Some(crate::copy_path_model::NO_FILE.into());
+                self.status = Some(crate::copy_path_model::no_file());
             }
-            None => self.status = Some(crate::copy_path_model::unavailable(action).into()),
+            None => self.status = Some(crate::copy_path_model::unavailable(action)),
         }
         cx.notify();
     }
@@ -387,7 +393,7 @@ impl WorkbenchView {
         let rows = self.copy_path_rows(&crate::copy_path_model::Subject::tree(targets));
         match crate::copy_path_model::row_of(&rows, action) {
             Some(row) => self.copy_path_row(row, cx),
-            None => self.status = Some(crate::copy_path_model::unavailable(action).into()),
+            None => self.status = Some(crate::copy_path_model::unavailable(action)),
         }
         cx.notify();
     }
@@ -402,7 +408,7 @@ impl WorkbenchView {
             .unwrap_or_default();
         match row_of(&rows, PATH_WITH_LINE) {
             Some(row) => self.copy_path_row(row, cx),
-            None => self.status = Some(unavailable(PATH_WITH_LINE).into()),
+            None => self.status = Some(unavailable(PATH_WITH_LINE)),
         }
         cx.notify();
     }
@@ -413,7 +419,7 @@ impl WorkbenchView {
     pub(super) fn copy_reference(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use ferris_idea_languages::reference_name;
         let (Some(here), Some(editor)) = (self.here(cx), self.active_editor()) else {
-            self.status = Some(crate::copy_path_model::NO_EDITOR.into());
+            self.status = Some(crate::copy_path_model::no_editor());
             cx.notify();
             return;
         };
@@ -500,7 +506,7 @@ impl WorkbenchView {
     ) {
         let path = self.tree.selected_path().to_path_buf();
         if self.tree.is_virtual(self.tree.selected) || !path.is_file() {
-            self.status = Some(keymap_actions::SELECT_A_FILE_TO_SPLIT.into());
+            self.status = Some(keymap_actions::select_a_file_to_split());
             cx.notify();
             return;
         }
@@ -556,7 +562,7 @@ impl WorkbenchView {
             .filter(|v| v.read(cx).tree().is_some())
         {
             Some(view) => view.update(cx, |v, cx| v.press(toggle, cx)),
-            None => self.status = Some(keymap_actions::NO_USAGES_TO_GROUP.into()),
+            None => self.status = Some(keymap_actions::no_usages_to_group()),
         }
         cx.notify();
         true
@@ -582,13 +588,13 @@ impl WorkbenchView {
                     false
                 } else {
                     if !changed {
-                        self.status = Some(keymap_actions::usage_view_unchanged(id).into());
+                        self.status = Some(keymap_actions::usage_view_unchanged(id));
                     }
                     true
                 }
             }
             None => {
-                self.status = Some(keymap_actions::NO_USAGES_TO_GROUP.into());
+                self.status = Some(keymap_actions::no_usages_to_group());
                 true
             }
         };
@@ -605,7 +611,7 @@ impl WorkbenchView {
             .filter(|v| v.read(cx).tree().is_some())
             .map(|v| v.read(cx).symbol().to_owned())
         else {
-            self.status = Some(keymap_actions::NO_USAGES_TO_EXPORT.into());
+            self.status = Some(keymap_actions::no_usages_to_export());
             cx.notify();
             return true;
         };
@@ -625,15 +631,22 @@ impl WorkbenchView {
     /// the file is not opened and the project tree is read again when it lies in the project.
     pub fn export_usages_to(&mut self, target: &std::path::Path, cx: &mut Context<Self>) -> bool {
         let Some((text, count)) = self.find_tool_window().and_then(|v| v.read(cx).export()) else {
-            self.status = Some(keymap_actions::NO_USAGES_TO_EXPORT.into());
+            self.status = Some(keymap_actions::no_usages_to_export());
             cx.notify();
             return false;
         };
         let written = std::fs::write(target, text.as_bytes());
-        self.status = Some(match &written {
-            Ok(()) => keymap_actions::exported(count, target),
-            Err(e) => format!("Could not write {}: {e}", target.display()),
-        });
+        match &written {
+            Ok(()) => self.status = Some(keymap_actions::exported(count, target)),
+            Err(e) => {
+                let why = t!(
+                    "act-not-written",
+                    path = target.display().to_string(),
+                    why = e.to_string()
+                );
+                self.set_answer(StatusAnswer::failure(why), cx);
+            }
+        }
         if written.is_ok() && target.starts_with(&self.root) {
             self.tree = self.tree.reloaded();
         }
@@ -759,7 +772,7 @@ impl WorkbenchView {
                 self.open(&path, window, cx);
                 self.focus_tree(window, cx);
             } else {
-                self.status = Some(keymap_actions::NOTHING_TO_SHOW_SOURCE_OF.into());
+                self.status = Some(keymap_actions::nothing_to_show_source_of());
             }
             cx.notify();
             return true;
@@ -776,7 +789,7 @@ impl WorkbenchView {
                 self.show_place(&place, window, cx);
                 window.focus(&view.read(cx).focus(), cx);
             }
-            None => self.status = Some(keymap_actions::NOTHING_TO_SHOW_SOURCE_OF.into()),
+            None => self.status = Some(keymap_actions::nothing_to_show_source_of()),
         }
         cx.notify();
         true
@@ -853,20 +866,23 @@ impl WorkbenchView {
     /// scratches folder, opened in the editor (`SPEC-0059` v9.6 behaviour 28).
     pub(super) fn new_scratch_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.files_elsewhere() {
-            self.status = Some("Scratch files are not available in a remote project yet".into());
+            self.status = Some(t!("act-scratch-remote"));
             cx.notify();
             return;
         }
         let Some(dir) = ferris_idea_core::user_config_dir().map(|d| d.join("scratches")) else {
-            self.status = Some("No settings folder to keep scratch files in".into());
+            self.status = Some(t!("act-scratch-no-folder"));
             cx.notify();
             return;
         };
         let kinds = keymap_actions::SCRATCH_KINDS;
         let selected = keymap_actions::scratch_kind_for(self.active_path().as_deref());
         self.choose_from(
-            "New Scratch File".into(),
-            kinds.iter().map(|(label, _)| (*label).to_owned()).collect(),
+            t!("act-scratch"),
+            kinds
+                .iter()
+                .map(|(label, _)| keymap_actions::scratch_kind_row(label))
+                .collect(),
             selected,
             window,
             cx,
@@ -891,15 +907,15 @@ impl WorkbenchView {
         let path = match made {
             Ok(path) => path,
             Err(e) => {
-                self.status = Some(format!("Could not create a scratch file: {e}"));
-                cx.notify();
+                let why = t!("act-scratch-failed", why = e.to_string());
+                self.set_answer(StatusAnswer::failure(why), cx);
                 return None;
             }
         };
         self.tree = self.tree.reloaded();
         self.open(&path, window, cx);
         self.focus_active(window, cx);
-        self.status = Some(format!("Created scratch file {}", path.display()));
+        self.status = Some(t!("act-scratch-created", path = path.display().to_string()));
         cx.notify();
         Some(path)
     }
@@ -996,11 +1012,11 @@ impl WorkbenchView {
         }
         self.diff_asked = None;
         if self.diff_file.is_none() {
-            self.status = Some(diff_actions::NO_FILE_LIST.into());
+            self.status = Some(diff_actions::no_file_list());
         } else {
             match self.diff_neighbour(forward, cx) {
                 Some(file) => self.show_diff(&file, window, cx),
-                None => self.status = Some(diff_actions::no_further_file(forward).into()),
+                None => self.status = Some(diff_actions::no_further_file(forward)),
             }
         }
         cx.notify();
@@ -1027,7 +1043,7 @@ impl WorkbenchView {
                 };
                 diff_actions::pane_status(pane, title, line)
             }
-            None => diff_actions::ONE_PANE.into(),
+            None => diff_actions::one_pane(),
         });
         cx.notify();
         true
@@ -1157,7 +1173,7 @@ impl WorkbenchView {
         };
         let change = change
             .or_else(|| diff.read(cx).current_change())
-            .ok_or_else(|| diff_actions::NO_DIFFERENCE.to_owned())?;
+            .ok_or_else(diff_actions::no_difference)?;
         // Both sides are read again: what is written must be what the viewer shows.
         let left = self.diff_side_text(&sides.left, cx)?;
         let right = self.diff_side_text(&sides.right, cx)?;
@@ -1166,12 +1182,12 @@ impl WorkbenchView {
                 d.refresh(&left, &right);
                 cx.notify();
             });
-            return Err(diff_actions::SIDES_CHANGED.into());
+            return Err(diff_actions::sides_changed());
         }
         let taken = ferris_idea_vcs::take_change(&left, &right, &change, from_left);
         let before = if from_left { &right } else { &left };
         if &taken == before {
-            return Err(diff_actions::ALREADY_EQUAL.into());
+            return Err(diff_actions::already_equal());
         }
         match &editor {
             // One undo step in the open editor, nothing saved.
@@ -1189,11 +1205,13 @@ impl WorkbenchView {
             d.refresh(&left, &right);
             cx.notify();
         });
-        Ok(format!(
-            "Accepted the {} side: {target_title} changed{}",
-            target_pane.other().name(),
-            if editor.is_some() { ", not saved" } else { "" },
-        ))
+        let title = target_title.to_string();
+        Ok(match (from_left, editor.is_some()) {
+            (true, false) => t!("act-took-left", title = title),
+            (false, false) => t!("act-took-right", title = title),
+            (true, true) => t!("act-took-left-unsaved", title = title),
+            (false, true) => t!("act-took-right-unsaved", title = title),
+        })
     }
 
     /// `CompareTwoFiles`: the two files selected in the Project tree side by side, read-only
@@ -1202,7 +1220,7 @@ impl WorkbenchView {
         let (left, right) = match keymap_actions::compare_pair(&self.tree.selected_paths()) {
             Ok(pair) => pair,
             Err(reason) => {
-                self.status = Some(reason.into());
+                self.status = Some(reason);
                 cx.notify();
                 return;
             }
@@ -1222,13 +1240,12 @@ impl WorkbenchView {
     ) {
         let read = |path: &std::path::Path| {
             std::fs::read_to_string(path)
-                .map_err(|_| format!("{} cannot be read as text", path.display()))
+                .map_err(|_| t!("act-not-text", path = path.display().to_string()))
         };
         let (old, new) = match (read(&left), read(&right)) {
             (Ok(old), Ok(new)) => (old, new),
             (Err(e), _) | (_, Err(e)) => {
-                self.status = Some(e);
-                cx.notify();
+                self.set_answer(StatusAnswer::failure(e), cx);
                 return;
             }
         };
@@ -1324,7 +1341,7 @@ impl WorkbenchView {
         if let Some(popup) = self.branches.clone() {
             match popup.read(cx).highlighted_local() {
                 Some(name) => popup.update(cx, |b, cx| b.rename_branch(name, cx)),
-                None => self.status = Some("Select a local branch to rename it".into()),
+                None => self.status = Some(t!("act-local-branch")),
             }
             cx.notify();
             return;
@@ -1334,7 +1351,7 @@ impl WorkbenchView {
             .ok()
             .and_then(|b| b.branches.into_iter().find(|b| b.current && !b.remote));
         let Some(current) = current else {
-            self.status = Some("HEAD is not on a branch".into());
+            self.status = Some(t!("act-no-branch"));
             cx.notify();
             return;
         };
@@ -1363,7 +1380,7 @@ impl WorkbenchView {
     /// it was hidden (`SPEC-0167` v5 behaviour 16).
     pub fn jump_to_last_tool_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.last_tool_window.get() {
-            None => self.status = Some(keymap_actions::NO_LAST_TOOL_WINDOW.into()),
+            None => self.status = Some(keymap_actions::no_last_tool_window()),
             Some(w) => {
                 if !(self.tool_window_shown(w) && self.tool_window_focused(w, window, cx)) {
                     self.toggle_tool_window(w, window, cx);
@@ -1401,12 +1418,12 @@ impl WorkbenchView {
     /// the focus (`SPEC-0059` v9.3 behaviour 24).
     pub fn select_in_project_tree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = self.active_path() else {
-            self.status = Some("No file is open to select".into());
+            self.status = Some(t!("act-no-file-to-select"));
             cx.notify();
             return;
         };
         if !self.reveal_in_tree(&path, cx) {
-            self.status = Some(format!("{} is not in the Project tree", path.display()));
+            self.status = Some(t!("act-not-in-tree", path = path.display().to_string()));
             cx.notify();
             return;
         }
@@ -1440,7 +1457,7 @@ impl WorkbenchView {
             });
         }
         self.reload_git_log(cx);
-        self.status = Some("Reloaded from disk".into());
+        self.status = Some(t!("act-reloaded"));
         cx.notify();
     }
 
@@ -1469,10 +1486,15 @@ impl WorkbenchView {
                     Ok(()) => {
                         this.tree = this.tree.reloaded();
                         this.open(&target, window, cx);
-                        this.status = Some(format!("Saved as {}", target.display()));
+                        this.status = Some(t!("act-saved-as", path = target.display().to_string()));
                     }
                     Err(e) => {
-                        this.status = Some(format!("Could not save {}: {e}", target.display()))
+                        let why = t!(
+                            "act-not-saved",
+                            path = target.display().to_string(),
+                            why = e.to_string()
+                        );
+                        this.set_answer(StatusAnswer::failure(why), cx);
                     }
                 }
                 cx.notify();
@@ -1494,7 +1516,7 @@ impl WorkbenchView {
         };
         // A document of a `local://` folder is a file here (`SPEC-0317` v25 detail 28).
         if self.host_ask(&here.path).is_some() {
-            self.status = Some("Quick Definition is not available for a remote document".into());
+            self.status = Some(t!("act-definition-remote"));
             cx.notify();
             return;
         }
@@ -1515,7 +1537,7 @@ impl WorkbenchView {
             .iter()
             .map(|(p, e)| (p.clone(), e.read(cx).state.buffer.text()))
             .collect();
-        self.status = Some("Looking for the definition…".into());
+        self.status = Some(t!("act-looking-definition"));
         cx.notify();
         let root = self.root.clone();
         let from = here.clone();
@@ -1539,7 +1561,12 @@ impl WorkbenchView {
                             ferris_idea_languages::lsp::LspError::NoServer(why) => {
                                 ferris_idea_languages::servers::no_server_message(language, &why)
                             }
-                            e => format!("The language server gave no answer: {e}"),
+                            e => {
+                                t!(
+                                    "act-no-answer",
+                                    why = crate::crate_words::said(&e.to_string())
+                                )
+                            }
                         })?;
                     let shown: Vec<QuickTarget> = targets
                         .locations
@@ -1646,7 +1673,7 @@ impl WorkbenchView {
     /// detail 28). Says why not in the status line.
     pub(super) fn local_project_file(
         &mut self,
-        what: &str,
+        elsewhere: String,
         cx: &mut Context<Self>,
     ) -> Option<(std::path::PathBuf, std::path::PathBuf, String)> {
         let path = self.active_path()?;
@@ -1655,7 +1682,7 @@ impl WorkbenchView {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         if self.host_ask(&path).is_some() {
-            self.status = Some(format!("{what} is not available for a remote document"));
+            self.status = Some(elsewhere);
             cx.notify();
             return None;
         }
@@ -1663,7 +1690,7 @@ impl WorkbenchView {
             .strip_prefix(&self.root)
             .map(std::path::Path::to_path_buf)
         else {
-            self.status = Some(format!("{name} is not a file of this project"));
+            self.status = Some(t!("act-not-of-project", name = name.as_str()));
             cx.notify();
             return None;
         };
@@ -1673,7 +1700,7 @@ impl WorkbenchView {
     /// `GotoTest`: from a source file to its test, from a test to the file it tests, by the file
     /// names among the project's own files (`SPEC-0071` v10 behaviour 15).
     pub(super) fn goto_test(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((_, relative, name)) = self.local_project_file("Go to Test", cx) else {
+        let Some((_, relative, name)) = self.local_project_file(t!("act-remote-test"), cx) else {
             return;
         };
         let Some(me) = ferris_idea_languages::related::test_name(&relative) else {
@@ -1704,7 +1731,7 @@ impl WorkbenchView {
     /// `GotoRelated` (⌃⌘↑): the stylesheets an HTML file links, the HTML files that link a
     /// stylesheet (`SPEC-0071` v10 behaviour 17).
     pub(super) fn goto_related(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((path, _, name)) = self.local_project_file("Go to Related", cx) else {
+        let Some((path, _, name)) = self.local_project_file(t!("act-remote-related"), cx) else {
             return;
         };
         let text = self.active_editor().map(|e| e.read(cx).state.buffer.text());

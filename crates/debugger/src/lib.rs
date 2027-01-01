@@ -47,7 +47,7 @@ pub use protocol::{frame, read_message, write_message};
 pub use session::{
     BLOCK_STEPS, Breakpoint, BreakpointRules, CLIENT_SIDE_NOTE, DebugSession, EXCEPTION_LANGUAGES,
     EvaluatedBy, Event, FieldWatchpoint, Frame, FunctionBreakpoint, HitCondition,
-    LanguageExceptions, PendingBreakpoint, SourceBreakpoint, SpecialBreakpoints, StopState,
+    LanguageExceptions, Note, PendingBreakpoint, SourceBreakpoint, SpecialBreakpoints, StopState,
     Stopped, Suspend, Variable, breakpoint_place, completion_texts, exception_filters,
     exception_language, exception_types, java_method_name, parse_frames, parse_variables,
     set_variable_supported, step_targets, supported, target_method, truth, unbound_hint,

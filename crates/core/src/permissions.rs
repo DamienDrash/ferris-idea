@@ -86,6 +86,31 @@ pub enum Grant {
 }
 
 impl Grant {
+    /// Every right, as the table of the rights lists them (`SPEC-0388` behaviours 54 and 56).
+    pub const ALL: [Grant; 21] = [
+        Grant::Write,
+        Grant::VcsWrite,
+        Grant::VcsHistory,
+        Grant::Trust,
+        Grant::SecretRead,
+        Grant::Run,
+        Grant::Debug,
+        Grant::TerminalRead,
+        Grant::Http,
+        Grant::Remote,
+        Grant::Ssh,
+        Grant::Ports,
+        Grant::Ui,
+        Grant::Settings,
+        Grant::Quit,
+        Grant::Agents,
+        Grant::RecentProjects,
+        Grant::Vault,
+        Grant::TicketWrite,
+        Grant::Portfolio,
+        Grant::AuditRead,
+    ];
+
     /// Name as written in the grant file.
     pub fn name(self) -> &'static str {
         match self {
@@ -111,6 +136,54 @@ impl Grant {
             Grant::Portfolio => "portfolio",
             Grant::AuditRead => "audit-read",
         }
+    }
+
+    /// Its plain English name (`SPEC-0388` behaviour 55). The window shows the message
+    /// `rights-name-…`, which says the same; a right without a name does not build.
+    pub const fn plain_name(self) -> &'static str {
+        match self {
+            Grant::Write => "Change files",
+            Grant::VcsWrite => "Change the repository",
+            Grant::VcsHistory => "Rewrite Git history",
+            Grant::Trust => "Trust the project",
+            Grant::SecretRead => "Read secret files",
+            Grant::Run => "Start programs",
+            Grant::Debug => "Debug",
+            Grant::TerminalRead => "Read the terminal",
+            Grant::Http => "Send HTTP requests",
+            Grant::Remote => "Use Git remotes",
+            Grant::Ssh => "Reach SSH hosts",
+            Grant::Ports => "Forward ports",
+            Grant::Ui => "Operate the window",
+            Grant::Settings => "Change your settings",
+            Grant::Quit => "Quit",
+            Grant::Agents => "Drive other agents",
+            Grant::RecentProjects => "Read recent projects",
+            Grant::Vault => "Store credentials",
+            Grant::TicketWrite => "Change tickets",
+            Grant::Portfolio => "Read the portfolio",
+            Grant::AuditRead => "Read the audit log",
+        }
+    }
+
+    /// Whether the right lets an agent reach what matters beyond files and reading (`SPEC-0388`
+    /// behaviour 59).
+    pub fn lowers_security(self) -> bool {
+        use Grant::*;
+        matches!(
+            self,
+            Trust
+                | SecretRead
+                | Ui
+                | Settings
+                | Agents
+                | Run
+                | VcsWrite
+                | VcsHistory
+                | Remote
+                | Ssh
+                | AuditRead
+        )
     }
 
     /// What the right allows, in words for the question in the window and refusals.
@@ -161,6 +234,42 @@ impl Grant {
             }
         }
     }
+}
+
+/// The rights in effect in several projects (`SPEC-0388` behaviour 54).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RightsByProject {
+    /// Each project once, with what agents hold there.
+    pub projects: Vec<(PathBuf, BTreeSet<Grant>)>,
+    /// Why the grant file cannot be read.
+    pub problem: Option<String>,
+}
+
+/// The rights agents hold in the projects `first`, then in the others of `file` that hold one, then
+/// in the `recent` ones, then in the rest of the file. A grant file inside a project counts for
+/// nothing there.
+pub fn rights_by_project(file: &Path, first: &[PathBuf], recent: &[PathBuf]) -> RightsByProject {
+    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let (named, problem) = match all_agent_permissions(file) {
+        Ok(all) => (all, None),
+        Err(e) => (Vec::new(), Some(e)),
+    };
+    let (with, without): (Vec<_>, Vec<_>) = named.into_iter().partition(|(_, r)| !r.is_empty());
+    let mut paths: Vec<PathBuf> = Vec::new();
+    for p in (first.iter().map(|p| canon(p)))
+        .chain(with.into_iter().map(|(p, _)| p))
+        .chain(recent.iter().map(|p| canon(p)))
+        .chain(without.into_iter().map(|(p, _)| p))
+    {
+        if !paths.contains(&p) {
+            paths.push(p);
+        }
+    }
+    let projects = (paths.into_iter())
+        .map(|p| (load_agent_permissions(file, &p).allow, p))
+        .map(|(held, p)| (p, held))
+        .collect();
+    RightsByProject { projects, problem }
 }
 
 #[derive(Debug, Deserialize)]
@@ -291,6 +400,81 @@ pub fn connection_grants(file: &Path, root: &Path) -> ConnectionGrants {
         }
     }
     out
+}
+
+/// The database grants of every workspace the grant `file` names, in the order of the file
+/// (`SPEC-0388` behaviour 62). A file that cannot be read as a whole lists nothing.
+pub fn all_connection_grants(file: &Path) -> Vec<(PathBuf, ConnectionGrant)> {
+    let text = std::fs::read_to_string(file).unwrap_or_default();
+    let Ok(read) = toml::from_str::<GrantFile>(&text) else {
+        return Vec::new();
+    };
+    let canon = |p: PathBuf| std::fs::canonicalize(&p).unwrap_or(p);
+    let mut roots: Vec<PathBuf> = Vec::new();
+    for entry in read.connection {
+        let root = canon(entry.workspace);
+        if !roots.contains(&root) {
+            roots.push(root);
+        }
+    }
+    let of = |root: PathBuf| {
+        let grants = connection_grants(file, &root).grants;
+        grants.into_iter().map(move |g| (root.clone(), g))
+    };
+    roots.into_iter().flat_map(of).collect()
+}
+
+/// Takes the database rights on `connection` with `target` from the workspace `root` in the grant
+/// `file`, as the person does in Settings (`SPEC-0388` behaviour 62); answers the ones it held.
+/// Everything else in the file stays as it is.
+pub fn withdraw_connection_grant(
+    file: &Path,
+    root: &Path,
+    connection: &str,
+    target: &str,
+) -> Result<BTreeSet<String>, String> {
+    let said = |e: String| format!("{}: {e}", file.display());
+    let current = connection_grants(file, root);
+    if let Some(p) = current.problem {
+        return Err(said(p));
+    }
+    let mut taken = BTreeSet::new();
+    for g in current.grants {
+        if g.connection == connection && g.target == target {
+            taken.extend(g.allow);
+        }
+    }
+    if taken.is_empty() {
+        return Ok(taken);
+    }
+    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let root = canon(root);
+    let text = std::fs::read_to_string(file).map_err(|e| said(e.to_string()))?;
+    let mut doc: toml_edit::DocumentMut = text
+        .parse()
+        .map_err(|e: toml_edit::TomlError| said(e.to_string()))?;
+    let goes = |t: &dyn toml_edit::TableLike| {
+        let text = |key: &str| t.get(key).and_then(|v| v.as_str());
+        text("workspace").is_some_and(|w| canon(Path::new(w)) == root)
+            && text("connection") == Some(connection)
+            && text("target") == Some(target)
+    };
+    match doc.get_mut("connection") {
+        Some(toml_edit::Item::ArrayOfTables(all)) => all.retain(|t| !goes(t)),
+        Some(toml_edit::Item::Value(toml_edit::Value::Array(all))) => {
+            all.retain(|v| !v.as_inline_table().is_some_and(|t| goes(t)));
+        }
+        _ => {}
+    }
+    crate::write_atomic(file, doc.to_string()).map_err(|e| said(e.to_string()))?;
+    // What the file says now counts, not what was meant to be written.
+    let left = connection_grants(file, &root).grants;
+    match (left.iter()).any(|g| g.connection == connection && g.target == target) {
+        true => Err(said(format!(
+            "the rights on `{connection}` are still granted"
+        ))),
+        false => Ok(taken),
+    }
 }
 
 /// The `[[connection]]` table that grants `allow` on `connection` with `target` in the workspace
@@ -501,6 +685,86 @@ pub fn add_grant(file: &Path, root: &Path, grant: Grant) -> Result<(), String> {
         grant.name()
     ));
     crate::write_atomic(file, text).map_err(|e| format!("{}: {e}", file.display()))
+}
+
+/// The rights of every workspace the grant `file` names, each once, in the order of the file
+/// (`SPEC-0388` behaviour 54). A workspace without a right left is still listed.
+pub fn all_agent_permissions(file: &Path) -> Result<Vec<(PathBuf, BTreeSet<Grant>)>, String> {
+    let text = match std::fs::read_to_string(file) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("{}: {e}", file.display())),
+    };
+    let read: GrantFile = toml::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
+    let mut all: Vec<(PathBuf, BTreeSet<Grant>)> = Vec::new();
+    for w in read.workspace {
+        let path = std::fs::canonicalize(&w.path).unwrap_or(w.path);
+        match all.iter_mut().find(|(p, _)| *p == path) {
+            Some((_, rights)) => rights.extend(w.allow),
+            None => all.push((path, w.allow.into_iter().collect())),
+        }
+    }
+    Ok(all)
+}
+
+/// Takes `grants` from the workspace `root` in the grant `file`, in every entry that names it, as
+/// the person does in Settings (`SPEC-0388` behaviours 58 and 60); answers those it held. Other
+/// entries, database rights and comments stay as they are. A file that cannot be read as a whole
+/// is not written.
+pub fn withdraw_grants(
+    file: &Path,
+    root: &Path,
+    grants: &[Grant],
+) -> Result<BTreeSet<Grant>, String> {
+    let said = |e: String| format!("{}: {e}", file.display());
+    let current = load_agent_permissions(file, root);
+    if let Some(p) = current.problem {
+        return Err(said(p));
+    }
+    let taken: BTreeSet<Grant> = (grants.iter().copied())
+        .filter(|g| current.allow.contains(g))
+        .collect();
+    if taken.is_empty() {
+        return Ok(taken);
+    }
+    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let root = canon(root);
+    let text = std::fs::read_to_string(file).map_err(|e| said(e.to_string()))?;
+    let mut doc: toml_edit::DocumentMut = text
+        .parse()
+        .map_err(|e: toml_edit::TomlError| said(e.to_string()))?;
+    let goes = |v: Option<&str>| v.is_some_and(|v| taken.iter().any(|g| g.name() == v));
+    // `[[workspace]]` tables, or the same written as an array of inline tables.
+    let mut entries: Vec<&mut dyn toml_edit::TableLike> = Vec::new();
+    match doc.get_mut("workspace") {
+        Some(toml_edit::Item::ArrayOfTables(all)) => {
+            entries.extend(all.iter_mut().map(|t| t as &mut dyn toml_edit::TableLike));
+        }
+        Some(toml_edit::Item::Value(toml_edit::Value::Array(all))) => {
+            entries.extend(
+                all.iter_mut()
+                    .filter_map(|v| v.as_inline_table_mut())
+                    .map(|t| t as &mut dyn toml_edit::TableLike),
+            );
+        }
+        _ => {}
+    }
+    for entry in entries {
+        let named = entry.get("path").and_then(|p| p.as_str()).map(Path::new);
+        if named.is_none_or(|p| canon(p) != root) {
+            continue;
+        }
+        if let Some(allow) = entry.get_mut("allow").and_then(|a| a.as_array_mut()) {
+            allow.retain(|v| !goes(v.as_str()));
+        }
+    }
+    crate::write_atomic(file, doc.to_string()).map_err(|e| said(e.to_string()))?;
+    // What the file says now counts, not what was meant to be written.
+    let left = load_agent_permissions(file, &root);
+    match taken.iter().find(|g| left.allows(**g)) {
+        Some(g) => Err(said(format!("`{}` is still granted", g.name()))),
+        None => Ok(taken),
+    }
 }
 
 /// Grants of `root` from the user's settings folder.

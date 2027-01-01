@@ -473,7 +473,7 @@ pub(crate) fn type_text(cx: &mut VisualTestContext, text: &str) {
 
 /// Rolls the Settings page until the row `name` is drawn, as a person scrolls to a row below the
 /// fold; nothing happens outside Settings or when the row is in view already.
-fn roll_settings_to(cx: &mut VisualTestContext, name: &str) {
+pub(crate) fn roll_settings_to(cx: &mut VisualTestContext, name: &str) {
     let find = |cx: &mut VisualTestContext, id: &str| {
         cx.update(|window, _| {
             semantics::tree(semantics::window_id(window)).and_then(|t| {
@@ -484,7 +484,7 @@ fn roll_settings_to(cx: &mut VisualTestContext, name: &str) {
         })
     };
     for down in [true, false] {
-        for _ in 0..12 {
+        for _ in 0..24 {
             if find(cx, name).is_some() {
                 return;
             }
@@ -740,6 +740,8 @@ fn hand_tests_64_and_69_endpoint_key_explain_and_errors(cx: &mut TestAppContext)
     bench.update_in(cx, |b, window, cx| b.open_settings(Page::Ai, window, cx));
     draw(cx);
     click(cx, "settings-ai-0");
+    assert!(!settings(&bench, cx).read_with(cx, |v, _| v.ide().ai.enabled));
+    click(cx, "settings-exposes-turn-on");
     assert!(settings(&bench, cx).read_with(cx, |v, _| v.ide().ai.enabled));
     // The API's fields are shown once the chat uses it (SPEC-0138 v9 behaviour 1).
     click(cx, "settings-ai-1");
@@ -752,6 +754,8 @@ fn hand_tests_64_and_69_endpoint_key_explain_and_errors(cx: &mut TestAppContext)
     click(cx, "settings-ai-field-API key");
     type_text(cx, KEY);
     keys(cx, "enter");
+    // The endpoint is new: it asks before the key and questions go to it (SPEC-0388 behaviour 48).
+    keys(cx, "right enter");
     until(
         cx,
         10,
@@ -926,7 +930,8 @@ fn hand_tests_64_and_69_endpoint_key_explain_and_errors(cx: &mut TestAppContext)
     bench.update_in(cx, |b, window, cx| b.open_settings(Page::Ai, window, cx));
     draw(cx);
     fill(cx, "Endpoint", &dead);
-    keys(cx, "escape escape");
+    // A new address asks; taken, the keys are on its row (SPEC-0388 behaviour 48).
+    keys(cx, "right enter escape");
     ask(&bench, cx, "Anyone?");
     until(
         cx,
@@ -1752,7 +1757,7 @@ fn settings_row(bench: &Bench, cx: &mut VisualTestContext) -> Option<usize> {
 
 /// SPEC-0138 v9 behaviour 1 and SPEC-0157 v4 behaviour 8: the AI page in sections, top to bottom: Use AI features
 /// with its line, Claude, Chat, OpenAI-compatible API, Inline completion (Suggest code at the
-/// caret, Request style as a segmented control), Sessions and agents, Automation; no keyboard
+/// caret, Request style as a segmented control), Sessions and agents, Attachments; no keyboard
 /// instruction is a label, and ↓ walks the rows in the drawn order.
 #[gpui::test]
 fn ai_page_sections_in_order(cx: &mut TestAppContext) {
@@ -1783,8 +1788,8 @@ fn ai_page_sections_in_order(cx: &mut TestAppContext) {
         "settings-ai-section-inline-completion",
         "settings-ai-2",
         "settings-ai-8",
-        "settings-ai-section-automation",
-        "settings-ai-4",
+        "settings-ai-section-attachments",
+        "settings-ai-5",
     ];
     let ys: Vec<f32> = order.iter().map(|id| y(cx, id)).collect();
     for (w, id) in ys.windows(2).zip(&order[1..]) {
@@ -1816,6 +1821,7 @@ fn ai_page_sections_in_order(cx: &mut TestAppContext) {
     // Suggest code at the caret, Request style.
     click(cx, "settings-ai-0");
     click(cx, "settings-ai-0");
+    click(cx, "settings-exposes-turn-on");
     let mut walked = Vec::new();
     for _ in 0..8 {
         keys(cx, "down");
@@ -2049,6 +2055,22 @@ fn header_states_and_the_not_ready_panel(cx: &mut TestAppContext) {
     click(cx, "ai-chat-not-ready-fix");
     assert_eq!(settings_row(&bench, cx), Some(0));
     keys(cx, "escape");
+    // AK-58: the same button, here Open Settings or Sign in, by keys alone.
+    for press in ["enter", "space"] {
+        menu(&bench, cx, "FerrisIDEA.AiChat");
+        if !drawn(cx, "ai-chat-not-ready") {
+            menu(&bench, cx, "FerrisIDEA.AiChat");
+        }
+        let mut way = Vec::new();
+        while way.last().map(String::as_str) != Some("ai-chat-not-ready-fix") {
+            assert!(way.len() < 20, "Tab never reaches the button: {way:?}");
+            keys(cx, "tab");
+            way.push(crate::change_sets_window::keys_on(cx).unwrap_or_default());
+        }
+        crate::ai_window::press_and_release(cx, press);
+        assert_eq!(settings_row(&bench, cx), Some(0), "{press}");
+        keys(cx, "escape");
+    }
 
     set(cx, &|ai| {
         ai.enabled = true;
@@ -2168,6 +2190,22 @@ fn hand_test_spec_0368_claude_agent_starts_from_the_plus_menu(cx: &mut TestAppCo
     ] {
         spot(cx, name);
     }
+    // SPEC-0363 AK-57: a program moves the focus to an answer that allows a configuration; the
+    // person's Return, meant for the default, allows nothing.
+    let question = |cx: &mut VisualTestContext| {
+        draw(cx);
+        agents.read_with(cx, |a, _| a.claude_question().is_some())
+    };
+    let allows = Some("agents-claude-config-2");
+    for _ in 0..4 {
+        if crate::change_sets_window::keys_on(cx).as_deref() != allows {
+            semantics::synthesizing(|| cx.simulate_keystrokes("tab"));
+        }
+    }
+    assert_eq!(crate::change_sets_window::keys_on(cx).as_deref(), allows);
+    keys(cx, "enter");
+    assert!(question(cx), "the question still waits");
+    assert!(node(cx, "ai-led").0.contains("A program moved the focus"));
     click(cx, "agents-claude-config-0");
     until(cx, 15, "the plan session starts", |_| {
         std::fs::read_to_string(&recorded).is_ok_and(|a| a.contains("--config"))
@@ -3280,6 +3318,14 @@ fn the_claude_code_start_card_by_keyboard(cx: &mut TestAppContext) {
     });
     draw(cx);
     assert!(!tabs(cx).contains(&"Claude Code".to_owned()));
+    // AK-57: nor does the person's Return where a program moved the focus to Start.
+    semantics::synthesizing(|| cx.simulate_keystrokes("shift-tab tab"));
+    keys(cx, "enter");
+    assert!(!tabs(cx).contains(&"Claude Code".to_owned()));
+    let said = node(cx, "ai-led").0;
+    assert!(said.contains("A program moved the focus"), "{said}");
+    keys(cx, "shift-tab");
+    keys(cx, "tab");
     keys(cx, "enter");
     until(cx, 10, "Claude Code is typed into a terminal tab", |_| {
         typed().contains("'--permission-mode' 'plan' '--model' 'card-keys'")
@@ -4438,6 +4484,29 @@ fn connect_sheet_over_settings_steps_aside_for_the_private_tab(cx: &mut TestAppC
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The nodes `checked` lie within the page's width.
+fn texts_stay_inside(checked: &[&str], cx: &mut VisualTestContext) {
+    cx.update(|window, _| {
+        let tree = semantics::tree(semantics::window_id(window)).expect("a tree is built");
+        let page = tree
+            .iter()
+            .find(|n| n.test_id() == Some("settings-page-area"))
+            .expect("the page is drawn")
+            .bounds();
+        for id in checked {
+            let n = tree
+                .iter()
+                .find(|n| n.test_id() == Some(*id))
+                .unwrap_or_else(|| panic!("{id} is drawn"));
+            let b = n.bounds();
+            assert!(
+                b.x >= page.x && b.x + b.w <= page.x + page.w + 0.5,
+                "{id} stays inside the page: {b:?} in {page:?}"
+            );
+        }
+    });
+}
+
 /// Hand test 223 (2026-12-14), findings F1 and F2: every help text of the AI page, the label of
 /// "Allow agents and scripts to operate the window" and the notes under "Approve with the
 /// keyboard" wrap inside the page instead of running off its right edge. F3: the paragraph of the
@@ -4456,31 +4525,24 @@ fn ai_page_text_stays_inside_the_page(cx: &mut TestAppContext) {
     let checked = [
         "settings-ai-help-0",
         "settings-ai-0-label",
-        "settings-ai-help-4",
         "settings-ai-help-5",
-        "settings-ai-6-label",
-        "settings-ai-help-6",
         "settings-ai-keyboard-note-0",
     ];
-    cx.update(|window, _| {
-        let tree = semantics::tree(semantics::window_id(window)).expect("a tree is built");
-        let page = tree
-            .iter()
-            .find(|n| n.test_id() == Some("settings-page-area"))
-            .expect("the page is drawn")
-            .bounds();
-        for id in checked {
-            let n = tree
-                .iter()
-                .find(|n| n.test_id() == Some(id))
-                .unwrap_or_else(|| panic!("{id} is drawn"));
-            let b = n.bounds();
-            assert!(
-                b.x >= page.x && b.x + b.w <= page.x + page.w + 0.5,
-                "{id} stays inside the page: {b:?} in {page:?}"
-            );
-        }
+    texts_stay_inside(&checked, cx);
+    // The switches that let agents in from outside are on Permissions & Access (SPEC-0388
+    // behaviour 50).
+    bench.update_in(cx, |b, window, cx| {
+        b.open_settings(Page::AgentRights, window, cx)
     });
+    draw(cx);
+    let checked = [
+        "settings-outside-mcp-help",
+        "settings-outside-window-label",
+        "settings-outside-window-help",
+    ];
+    texts_stay_inside(&checked, cx);
+    bench.update_in(cx, |b, window, cx| b.open_settings(Page::Ai, window, cx));
+    draw(cx);
     assert!(
         !drawn(cx, "settings-ai-billing-note"),
         "no API section in use"

@@ -1,6 +1,8 @@
 # SPEC-0355: Welcome window
 
-- **Version:** 7 · **Date:** 2026-12-29 (v7: the section Overview of SPEC-0392, behaviour 5a, key ⌘6); 2026-12-26 (v6: Tab and Shift+Tab reach every control, a ring shows the
+- **Version:** 9 · **Date:** 2026-12-31 (v9: the window describes itself to assistive tools, behaviour 11a,
+  AK-11, AK-12, ROADMAP M25.5);
+  2026-12-30 (v8: closing the window does not quit while agents work without a window, behaviour 4); 2026-12-29 (v7: the section Overview of SPEC-0392, behaviour 5a, key ⌘6); 2026-12-26 (v6: Tab and Shift+Tab reach every control, a ring shows the
   focus, and the window's shortcuts use Ctrl on Linux and Windows; until v5 the keys never left the
   search field, so without a mouse nobody could open a folder; behaviour 11, AK-10); 2026-11-23 (v5: the startup animation of behaviour 23 shows the
   Ferris IDEA brand: the crab is built row by row on its grid instead of the bracket's stroke, the
@@ -54,6 +56,8 @@ and plugins before any project is open — instead of the bare folder chooser of
    close button or ⌘W while no project window is open quits Ferris IDEA, as cancelling the folder
    chooser did; with a project window open it only closes. ⌘Q quits as everywhere (SPEC-0261).
    [GEN]
+   **v8:** while agents work without a window, Ferris IDEA stays in the Dock on macOS; on Linux and Windows the
+   window stays open and asks (SPEC-0393 behaviours 8 and 12). [SPEC-0393]
 
 ### The window
 5. **Shape.** A window of its own, 800 × 650 pt at first, centred, resizable down to 640 × 480 pt,
@@ -121,6 +125,20 @@ and plugins before any project is open — instead of the bare folder chooser of
     the list names the keys. The forms of New Project and Clone
     Repository keep Tab for their fields; Escape leaves them (until v5 their text field kept the
     key). [STD (WAI-ARIA Authoring Practices, keyboard interface), GEN]
+11a. **What it says (v9).** Everything the window shows has a role and a name for assistive tools
+    (SPEC-0319, section Screen readers): the search fields with their text; a project with its branch,
+    its folder and "missing"; an SSH host with "host" and where it leads; Remove with the project it is
+    about; the gear by name, and whether its menu is open; themes and schemes with the chosen one; the check boxes
+    with their state; plugins with version and state; Learn's entries with what they are and where
+    they lead; the fields of the SSH form with their hints.
+    - The focus stays in the search field while ↑ and ↓ choose a row, so the chosen row is spoken when it
+      changes. In the list itself the row is read, in the gear menu its entry.
+    - Spoken when they come: the notes under the list, "no match", the new font size, and at once why
+      the SSH form refuses its fields.
+    - What a control does is not declared (SPEC-0319 behaviour 35): the UI driver of an agent presses none of
+      them, as before; only the sections of the column stay open to it.
+    - Not described yet: the forms of New Project and Clone Repository and the preview of an import.
+    [SPEC-0319; STD (WAI-ARIA Authoring Practices); GEN]
 
 ### Remote Development
 
@@ -337,6 +355,14 @@ and plugins before any project is open — instead of the bare folder chooser of
   (`welcome_window.rs`, macOS): with keys only, Tab reaches New Project, Open, Clone Repository, the
   list and Remove, Shift+Tab the gear and the sections, and each does what a click does; typing on a
   button searches; Space in the list opens the project.
+- **AK-11 (behaviour 11a, v9)** Window tests `the_welcome_window_says_its_projects` and
+  `the_welcome_window_says_its_sections` (`welcome_described.rs`, macOS): each part has a role and a name
+  and none is there twice; the chosen row, the notes and "no match" are spoken; the gear menu, the
+  schemes, the check boxes and the font size by keyboard alone and by mouse alone, and what they say
+  follows; the controls declare no effect.
+- **AK-12 (behaviour 11a, v9)** Window test `the_welcome_window_says_its_ssh_section` (`welcome_described.rs`,
+  macOS): the rows, the chosen one and the form's fields say what they show; a port of 70000 is spoken
+  at once; the form is left with Escape and with Cancel.
 - **AK-4 (behaviours 14 to 17)** Window test: choosing a theme, switching Sync with OS, the editor
   scheme, the font size and compact mode in the Welcome window change the settings in effect and
   the test's own settings file; Configure… and All Settings… open the Settings dialog on its page.

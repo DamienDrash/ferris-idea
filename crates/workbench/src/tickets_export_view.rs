@@ -3,6 +3,7 @@
 //! dialog. What the tables are is [`ferris_idea_core::tickets::export`]; nothing leaves the
 //! machine.
 
+use ferris_idea_i18n::t;
 use std::path::{Path, PathBuf};
 
 use ferris_idea_core::tickets::export::Format;
@@ -10,22 +11,12 @@ use gpui::{AnyElement, ClipboardItem, Context, Window, div, prelude::*};
 
 use super::TicketsToolView;
 
-/// The four entries of Export ▾: (test id, title, format, save).
-pub(super) const ENTRIES: [(&str, &str, Format, bool); 4] = [
-    ("tickets-export-copy-csv", "Copy as CSV", Format::Csv, false),
-    (
-        "tickets-export-copy-markdown",
-        "Copy as Markdown",
-        Format::Markdown,
-        false,
-    ),
-    ("tickets-export-save-csv", "Save as CSV…", Format::Csv, true),
-    (
-        "tickets-export-save-markdown",
-        "Save as Markdown…",
-        Format::Markdown,
-        true,
-    ),
+/// The four entries of Export ▾: (test id, format, save).
+const ENTRIES: [(&str, Format, bool); 4] = [
+    ("tickets-export-copy-csv", Format::Csv, false),
+    ("tickets-export-copy-markdown", Format::Markdown, false),
+    ("tickets-export-save-csv", Format::Csv, true),
+    ("tickets-export-save-markdown", Format::Markdown, true),
 ];
 
 impl TicketsToolView {
@@ -50,9 +41,9 @@ impl TicketsToolView {
         let note = match self.export_text(format) {
             Some(text) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
-                format!("Copied the board as {}", label(format))
+                t!("tickets-export-copied", format = label(format))
             }
-            None => "Nothing to export yet".to_owned(),
+            None => t!("tickets-export-nothing"),
         };
         self.exporting = false;
         self.set_info(note, cx);
@@ -82,14 +73,18 @@ impl TicketsToolView {
     pub fn save_export_to(&mut self, format: Format, target: &Path, cx: &mut Context<Self>) {
         let note = match self.export_text(format) {
             Some(text) => match ferris_idea_core::write_atomic(target, text) {
-                Ok(()) => format!(
-                    "Saved the board as {} to {}",
-                    label(format),
-                    target.display()
+                Ok(()) => t!(
+                    "tickets-export-saved",
+                    format = label(format),
+                    file = target.display().to_string()
                 ),
-                Err(e) => format!("Could not write {}: {e}", target.display()),
+                Err(e) => t!(
+                    "tickets-export-failed",
+                    file = target.display().to_string(),
+                    why = e.to_string()
+                ),
             },
-            None => "Nothing to export yet".to_owned(),
+            None => t!("tickets-export-nothing"),
         };
         self.set_info(note, cx);
     }
@@ -118,16 +113,19 @@ impl TicketsToolView {
             .map(|e| ferris_idea_core::tickets::pdf::pdf(&e))
         {
             Some(Ok(file)) => match ferris_idea_core::write_atomic(target, &file.bytes) {
-                Ok(()) => format!(
-                    "Saved the board as PDF ({} page{}) to {}",
-                    file.pages,
-                    if file.pages == 1 { "" } else { "s" },
-                    target.display()
+                Ok(()) => t!(
+                    "tickets-export-saved-pdf",
+                    n = file.pages,
+                    file = target.display().to_string()
                 ),
-                Err(e) => format!("Could not write {}: {e}", target.display()),
+                Err(e) => t!(
+                    "tickets-export-failed",
+                    file = target.display().to_string(),
+                    why = e.to_string()
+                ),
             },
-            Some(Err(e)) => format!("No PDF: {e}"),
-            None => "Nothing to export yet".to_owned(),
+            Some(Err(e)) => t!("tickets-export-no-pdf", why = e.to_string()),
+            None => t!("tickets-export-nothing"),
         };
         self.set_info(note, cx);
     }
@@ -136,7 +134,13 @@ impl TicketsToolView {
     pub(super) fn export_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let mut entries: Vec<AnyElement> = ENTRIES
             .iter()
-            .map(|&(id, title, format, save)| {
+            .map(|&(id, format, save)| {
+                let title = match (format, save) {
+                    (Format::Csv, false) => t!("tickets-export-copy-csv"),
+                    (Format::Markdown, false) => t!("tickets-export-copy-markdown"),
+                    (Format::Csv, true) => t!("tickets-export-save-csv"),
+                    (Format::Markdown, true) => t!("tickets-export-save-markdown"),
+                };
                 self.plain_button(id, title, cx, move |this, window, cx| {
                     if save {
                         this.save_export(format, window, cx);
@@ -148,7 +152,7 @@ impl TicketsToolView {
             .collect();
         entries.push(self.plain_button(
             "tickets-export-save-pdf",
-            "Save as PDF…",
+            t!("tickets-export-save-pdf"),
             cx,
             |this, window, cx| this.save_pdf(window, cx),
         ));
@@ -166,6 +170,7 @@ impl TicketsToolView {
 fn label(format: Format) -> &'static str {
     match format {
         Format::Csv => "CSV",
+        // not-shown: the name of a file format
         Format::Markdown => "Markdown",
     }
 }

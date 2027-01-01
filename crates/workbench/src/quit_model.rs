@@ -3,6 +3,10 @@
 
 use std::path::{Path, PathBuf};
 
+use ferris_idea_i18n::protected;
+
+use crate::dialogs::DrawnQuestion;
+
 /// Entries of a list in the question before "and n more" (behaviour 2).
 const NAMED: usize = 10;
 
@@ -12,6 +16,8 @@ const NAMED: usize = 10;
 pub enum QuitChoice {
     /// Quit only if nothing is unsaved or running now.
     IfNothingPending,
+    /// Close only if nothing but agents is pending now: those end (`SPEC-0393` behaviour 32).
+    StopAgents,
     /// Save every editor, then quit; nothing quits if a file stays unsaved.
     SaveAll,
     /// Quit without saving; running programs end.
@@ -43,30 +49,31 @@ pub fn question(unsaved: &[String], running: &[String]) -> Option<QuitQuestion> 
     }
     if !running.is_empty() {
         parts.push(format!(
-            "Still running, ended when Ferris IDEA quits:\n{}",
+            "{}\n{}",
+            String::from(ferris_idea_i18n::protected!("f3-quit-running")),
             cut(running)
         ));
     }
     let (message, answers) = if unsaved.is_empty() {
         (
-            "Stop running processes and quit?",
+            String::from(ferris_idea_i18n::protected!("f3-quit-stop-question")),
             vec![
-                ("Stop and Quit", Some(QuitChoice::Discard)),
-                ("Cancel", None),
+                ("Stop and Quit", Some(QuitChoice::Discard)), // not-shown: the key of the answer
+                ("Cancel", None),                             // not-shown: the key of the answer
             ],
         )
     } else {
         (
-            "Save changes before quitting?",
+            String::from(ferris_idea_i18n::protected!("f3-quit-save-question")),
             vec![
-                ("Save All and Quit", Some(QuitChoice::SaveAll)),
-                ("Quit Without Saving", Some(QuitChoice::Discard)),
-                ("Cancel", None),
+                ("Save All and Quit", Some(QuitChoice::SaveAll)), // not-shown: the key of the answer
+                ("Quit Without Saving", Some(QuitChoice::Discard)), // not-shown: the key of the answer
+                ("Cancel", None), // not-shown: the key of the answer
             ],
         )
     };
     Some(QuitQuestion {
-        message: message.into(),
+        message,
         detail: parts.join("\n\n"),
         answers,
     })
@@ -77,12 +84,55 @@ pub fn question(unsaved: &[String], running: &[String]) -> Option<QuitQuestion> 
 /// pending when it is chosen.
 pub fn confirm_question() -> QuitQuestion {
     QuitQuestion {
-        message: "Quit Ferris IDEA?".into(),
+        message: String::from(ferris_idea_i18n::protected!("f3-quit-confirm")),
         detail: String::new(),
         answers: vec![
-            ("Quit", Some(QuitChoice::IfNothingPending)),
-            ("Cancel", None),
+            ("Quit", Some(QuitChoice::IfNothingPending)), // not-shown: the key of the answer
+            ("Cancel", None),                             // not-shown: the key of the answer
         ],
+    }
+}
+
+/// What quitting does with the agents at work, as the person answered (`SPEC-0393` behaviour 12).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AtQuit {
+    /// They go on: the project windows close and Ferris IDEA stays.
+    Keep,
+    /// They end, and Ferris IDEA quits.
+    Stop,
+}
+
+/// The question before quitting while `agents` (named) work or wait for an answer: Keep Agents
+/// Running (default), Stop Agents and Quit, Cancel (Escape), so that Return loses no work. `None`
+/// when none does.
+pub fn agents_question(agents: &[String]) -> Option<DrawnQuestion> {
+    if agents.is_empty() {
+        return None;
+    }
+    Some(DrawnQuestion {
+        message: protected!("quit-agents", count = agents.len()).into(),
+        detail: format!(
+            "{}\n\n{}",
+            cut(agents),
+            String::from(protected!("close-agents-kept"))
+        ),
+        buttons: vec![
+            protected!("close-agents-keep").into(),
+            protected!("quit-agents-stop").into(),
+            protected!("close-agents-cancel").into(),
+        ],
+        default: 0,
+        cancel: Some(2),
+        keys: Default::default(),
+    })
+}
+
+/// What answer `i` of [`agents_question`] does; `None` changes nothing.
+pub fn agents_answer(i: usize) -> Option<AtQuit> {
+    match i {
+        0 => Some(AtQuit::Keep),
+        1 => Some(AtQuit::Stop),
+        _ => None,
     }
 }
 
@@ -95,7 +145,11 @@ pub(crate) fn cut(lines: &[String]) -> String {
         .collect::<Vec<_>>()
         .join("\n");
     if lines.len() > NAMED {
-        out.push_str(&format!("\nand {} more", lines.len() - NAMED));
+        out.push('\n');
+        out.push_str(&String::from(ferris_idea_i18n::protected!(
+            "f3-more",
+            count = lines.len() - NAMED
+        )));
     }
     out
 }
@@ -137,6 +191,12 @@ fn shown(path: &Path, roots: &[PathBuf]) -> String {
         Some((_, rel)) => rel.display().to_string(),
         None => path.display().to_string(),
     }
+}
+
+/// What `make` gives in English: what the MCP tools about closing and quitting answer is for
+/// agents and scripts, in the one language, whatever the window speaks.
+pub fn for_agents<T>(make: impl FnOnce() -> T) -> T {
+    ferris_idea_i18n::in_english(make)
 }
 
 #[cfg(test)]
@@ -261,5 +321,32 @@ mod tests {
         assert_eq!(lines.len(), 11);
         assert_eq!(lines[0], "f00");
         assert_eq!(lines[10], "and 3 more");
+    }
+
+    /// SPEC-0393 behaviour 12: Return keeps the agents, Escape changes nothing, and without an agent
+    /// at work nothing is asked.
+    #[test]
+    fn quitting_keeps_agents_by_default() {
+        assert!(agents_question(&[]).is_none());
+        let agents = [
+            "shop: agent \"fake-1\" (working)".to_owned(),
+            "blog: agent \"fake-1\" (needs approval)".to_owned(),
+        ];
+        let q = agents_question(&agents).unwrap();
+        assert_eq!(
+            q.message,
+            "2 agents are still working. Quitting stops them."
+        );
+        assert!(q.detail.contains(&agents[1]), "{}", q.detail);
+        assert_eq!(
+            q.buttons,
+            ["Keep Agents Running", "Stop Agents and Quit", "Cancel"]
+        );
+        let on = |key| q.answer_for_key(key).map(agents_answer);
+        assert_eq!(on("enter"), Some(Some(AtQuit::Keep)));
+        assert_eq!(on("escape"), Some(None));
+        assert_eq!(agents_answer(1), Some(AtQuit::Stop));
+        let one = agents_question(&agents[..1]).unwrap();
+        assert_eq!(one.message, "1 agent is still working. Quitting stops it.");
     }
 }

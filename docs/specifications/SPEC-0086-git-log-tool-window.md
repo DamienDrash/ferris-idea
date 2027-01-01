@@ -1,6 +1,6 @@
 # SPEC-0086: Git log tool window
 
-- **Version:** 14 · **Date:** 2026-12-30 (v14: the keys outside macOS, behaviours 5 and 13, AK-36); 2026-12-23 (v13: a commit's children always stand before it, behaviour 2, AK-35; v12: `VcsHistory.ShowAllAffected` lists every file of the selected commit, behaviour 21, AK-34; eighth package of docs/research/KEYMAP_COVERAGE.md; v11: Edit Commit Message and New Branch of the selected commit under their keymap ids, behaviour 20; docs/research/KEYMAP_COVERAGE.md; v10 2026-11-06: favourite branches in the branches pane — star, favourites first, Mark/Unmark as Favorite and Show Only Favorites in the action bar, Space, behaviour 19; planned by the project owner, partly not observed yet; v9: no counters on the HEAD row, behaviour 18; v2: commits of all branches and tags, the list follows
+- **Version:** 15 · **Date:** 2026-12-31 (v15: the log says what it shows, all its buttons by key, behaviours 9 and 22, AK-37, AK-38, roadmap M25.5); 2026-12-30 (v14: the keys outside macOS, behaviours 5 and 13, AK-36); 2026-12-23 (v13: a commit's children always stand before it, behaviour 2, AK-35; v12: `VcsHistory.ShowAllAffected` lists every file of the selected commit, behaviour 21, AK-34; eighth package of docs/research/KEYMAP_COVERAGE.md; v11: Edit Commit Message and New Branch of the selected commit under their keymap ids, behaviour 20; docs/research/KEYMAP_COVERAGE.md; v10 2026-11-06: favourite branches in the branches pane — star, favourites first, Mark/Unmark as Favorite and Show Only Favorites in the action bar, Space, behaviour 19; planned by the project owner, partly not observed yet; v9: no counters on the HEAD row, behaviour 18; v2: commits of all branches and tags, the list follows
   changes to branches and HEAD; hand test 31, D14; v3: commit graph, the current branch marked at its
   commit, dates with time in the system's regional format, the subject uses the free width, nothing
   selected until the user chooses a commit; OBS-0013; v4: branches pane with folders and a filter,
@@ -96,7 +96,8 @@ See what happened in the repository — who changed what, when and why — witho
      list (after the text filter is empty) removes the filter. The text filter applies on top of the
      branch filter. (v4) [OBS-0013]
    - **Keys:** Tab moves from the commit list to the file list (when the commit has files) and on to
-     the branches pane, then back to the commit list. In the pane Up/Down move, Enter chooses, typing
+     the branches pane, then (v15) to the buttons and back to the commit list; Shift+Tab goes the
+     other way round (v15). In the pane Up/Down move, Enter chooses, typing
      goes to its filter field, Backspace removes, Escape clears the field first and then returns to
      the commit list. (v4) [GEN]
    - `git_log` takes a `branch` (local or remote branch, tag or any revision): the commits reachable
@@ -256,6 +257,27 @@ See what happened in the repository — who changed what, when and why — witho
     status bar. Elsewhere the key does nothing. MCP: `git_show` returns the commit's files. [OSS:
     id and keys of the bundled keymaps; GEN]
 
+**v15 (redesign, roadmap M25.5: a screen reader heard nothing of the log, and its filters, switches and the
+action bar could only be clicked).**
+22. **What the log says, and its buttons by key:** every field, button, list, row and menu entry has a role and a
+    name in the window's language (`SPEC-0319` behaviour 1).
+    - A commit says its subject, then its branches and tags, author and date; a changed file its path and what
+      happened to it, which the row shows by its colour alone; a branch whether it is checked out and a
+      favourite, and how many commits it is ahead and behind, in words; a filter its choice; an entry of the
+      commit menu that cannot be chosen says why.
+    - The row on which the arrow keys stand is announced, in the lists and in the open menus. The sentence
+      shown instead of the commits ("No commits match the filters") is spoken when it appears.
+    - On a button Left and Right (also Up and Down) go to the next one as they are drawn: regular expression,
+      case, the four filters, each with the cross that removes it, the cross that clears all, then the action
+      bar. Enter and Space press it. Tab and Escape go to the commit list, Shift+Tab to the branches. No other
+      key does anything to the selected commit while a button has the focus.
+    - A filter's list opened by key gives the focus back to its button when it closes. New Branch… gives the
+      keys to the name. A cross that is gone after its press leaves the focus on the button before it.
+    - Checkout and Fetch declare that they write to the repository, Fetch that it reaches the remote, the star
+      that it writes to the project. What the keys of the lists and the entries of the commit menu do stays
+      undeclared, so a program's key does nothing there (`SPEC-0319` behaviour 56).
+    [GEN; STD: ARIA toolbar and menu patterns]
+
 ## Acceptance criteria
 - **AK-1** Date texts, the filter and the selection after filtering (unit tests of `git_log_model`).
 - **AK-2** `Repo::commit_details`, `Repo::ref_labels` and `Repo::side_by_side_in_commit` on a repository
@@ -357,6 +379,11 @@ See what happened in the repository — who changed what, when and why — witho
   stands before its parents and a shorter page is the beginning of a longer one.
 - **AK-36 (v14, behaviours 5 and 13)** ⌘D and ⌥⇧⌘C on macOS, Ctrl+D and Ctrl+Alt+Shift+C elsewhere choose
   Show Diff and Copy Revision Number; the key of the other system does nothing.
+- **AK-37 (v15, behaviour 22)** In a window of the test harness no element of the log is without role and name; a
+  commit, a changed file, a branch and a disabled menu entry say what behaviour 22 lists; the lists and the
+  entries of the commit menu declare no effects for keys.
+- **AK-38 (v15, behaviours 9 and 22)** Every button works by keyboard alone and by mouse alone; Alt+Enter on a
+  button does not cherry-pick.
 
 ## Out of scope
 Several authors at once, dates typed by hand, picking paths from the project tree, merging,

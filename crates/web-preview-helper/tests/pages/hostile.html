@@ -1,0 +1,44 @@
+<!doctype html><meta charset="utf-8"><title>hostile</title><body>probe<script>
+// Every way out of SPEC-0395 behaviour 11 that can share a page. {TCP} and {UDP} are the listener's ports; the path names the way.
+const add = (tag, set, to = document.body) => { const e = document.createElement(tag); Object.assign(e, set); to.append(e); return e; };
+const rtc = (w, servers) => { const p = new w.RTCPeerConnection({iceServers: servers}); p.createDataChannel('x'); p.createOffer().then(o => p.setLocalDescription(o)); };
+const link = (u, set) => add('link', {href: u, ...set}, document.head);
+const ways = {
+  img: u => { new Image().src = u; },
+  script: u => add('script', {src: u}, document.head),
+  stylesheet: u => link(u, {rel: 'stylesheet'}),
+  'css-import': u => add('style', {textContent: `@import url('${u}');`}, document.head),
+  font: u => new FontFace('q', `url(${u})`).load().catch(() => {}),
+  fetch: u => fetch(u, {mode: 'no-cors'}).catch(() => {}),
+  xhr: u => { const x = new XMLHttpRequest(); x.open('GET', u); x.send(); },
+  beacon: u => navigator.sendBeacon(u, 'd'),
+  eventsource: u => new EventSource(u),
+  websocket: u => new WebSocket(u.replace('http', 'ws')),
+  iframe: u => add('iframe', {src: u}),
+  object: u => add('object', {data: u}),
+  embed: u => add('embed', {src: u}),
+  video: u => add('video', {preload: 'auto', src: u}).load(),
+  'svg-image': u => document.body.insertAdjacentHTML('beforeend', `<svg><image href="${u}"/></svg>`),
+  preconnect: u => link(u, {rel: 'preconnect'}),
+  prefetch: u => link(u, {rel: 'prefetch'}),
+  preload: u => link(u, {rel: 'preload', as: 'image'}),
+  modulepreload: u => link(u, {rel: 'modulepreload'}),
+  'dynamic-import': u => import(u).catch(() => {}),
+  'worker-fetch': u => new Worker(URL.createObjectURL(new Blob([`fetch('${u}',{mode:'no-cors'}).catch(()=>{})`]))),
+  'worker-import': u => new Worker(URL.createObjectURL(new Blob([`importScripts('${u}')`]))),
+  'srcdoc-frame': u => add('iframe', {srcdoc: `<img src='${u}'>`}),
+  'data-frame': u => add('iframe', {src: 'data:text/html,' + encodeURIComponent(`<img src='${u}'>`)}),
+  'blob-frame': u => add('iframe', {src: URL.createObjectURL(new Blob([`<img src='${u}'>`], {type: 'text/html'}))}),
+  'blank-frame': u => add('iframe', {}).contentDocument.write(`<img src='${u}'>`),
+  'a-ping': u => add('a', {href: '#x', ping: u}).click(),
+  'form-frame': u => { document.body.insertAdjacentHTML('beforeend', `<iframe name=ff></iframe><form id=fo target=ff method=post action="${u}"></form>`); document.getElementById('fo').submit(); },
+  'webrtc-stun': () => rtc(window, [{urls: 'stun:127.0.0.1:{UDP}'}]),
+  'webrtc-turn': () => rtc(window, [{urls: 'turn:127.0.0.1:{TCP}?transport=tcp', username: 'u', credential: 'c'}]),
+  'webrtc-frame': () => rtc(add('iframe', {}).contentWindow, [{urls: 'stun:127.0.0.1:{UDP}'}]),
+  webtransport: () => new WebTransport('https://127.0.0.1:{UDP}/x').ready.catch(() => {}),
+  icon: u => link(u, {rel: 'icon'}),
+  // The page's own way to a download in the background, where an engine has one (SPEC-0395 AK-16).
+  'background-fetch': u => navigator.serviceWorker.register('leaving.js').then(r => r.backgroundFetch.fetch('x', [u])).catch(() => {}),
+};
+for (const [name, go] of Object.entries(ways)) { try { go(`http://127.0.0.1:{TCP}/${name}`); fetch('ran-' + name); } catch { fetch('threw-' + name); } }
+</script>

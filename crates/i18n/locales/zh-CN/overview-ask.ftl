@@ -1,4 +1,4 @@
-### 概览中的“等待您处理”：代理的请求及其回答（SPEC-0392 行为 13 至 19）。
+### 概览中的“等待您处理”：智能体的请求及其回答（SPEC-0392 行为 13 至 19）。
 ### needs native review
 
 overview-ask-title = 等待您处理（{ $count }）
@@ -46,3 +46,5 @@ overview-ask-allowed = 您允许了一次：{ $command }
 overview-ask-refused = 您没有允许。
 overview-ask-gone = 此请求已不存在
 overview-ask-over = 不再等待您处理
+overview-ask-stop-all = 停止所有智能体
+overview-ask-resume = 恢复智能体

@@ -1,0 +1,31 @@
+### What the window says about plugins and their actions
+
+e3-plugin-not-loaded = Plugin not loaded: { $why }
+e3-loading = Loading…
+e3-not-project-file = { $file } is not a file of the project
+e3-no-plugin-section = No installed plugin adds a tool window section
+e3-plugin-needs-editor = Plugin actions work on the text of an editor
+e3-plugin-done = { $title } done
+e3-settings-not-saved = Settings not saved: { $why }
+e3-compact-on = Compact mode on
+e3-compact-off = Compact mode off
+e3-word-saved = '{ $word }' saved to the project dictionary ({ $file })
+e3-word-not-saved = '{ $word }' not saved: { $why }
+e3-key-not-added = '{ $key }' not added: { $why }
+e3-add-missing-key = Add Missing Key
+e3-key-added = Added '{ $key }' to { $files }
+e3-word-ignored = '{ $text }' is no longer reported in this project ({ $file })
+e3-word-not-ignored = '{ $text }' not ignored: { $why }
+e3-rule-off = Rule '{ $name }' turned off for this project
+e3-another-asking = Asking for another suggestion…
+e3-suggestion = Suggestion { $n }
+e3-suggestion-back = Suggestion { $n } ({ $keys } goes back)
+e3-no-other = No other suggestion
+e3-no-other-why = No other suggestion: { $why }
+e3-inline-off = No inline suggestion: the AI Assistant is off (Settings › Tools › AI Assistant)
+e3-inline-no-endpoint = No inline suggestion: name an endpoint and a model in Settings › Tools › AI Assistant
+e3-inline-caret = No inline suggestion: only at a single caret without a selection
+e3-inline-asking = Asking for an inline suggestion…
+e3-inline-failed = Inline suggestion: { $why }
+e3-inline-none = No inline suggestion here
+e3-text-changed = { $title }: the text changed meanwhile; nothing was edited

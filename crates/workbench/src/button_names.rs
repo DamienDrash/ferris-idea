@@ -44,7 +44,7 @@ pub fn search_titles() -> Vec<(String, String)> {
         .map(|w| (w.action(), window_name(w), w.title()));
     let switch = i18n::t!("settings-appearance-button-names");
     windows
-        .chain([(SWITCH, switch, "Button Names")])
+        .chain([(SWITCH, switch, "Button Names")]) // not-shown: the English title the name is compared with
         .filter(|(_, name, english)| name != english)
         .map(|(id, name, _)| (id.to_owned(), name))
         .collect()
@@ -273,6 +273,7 @@ mod tests {
         let english = i18n::Catalog::new("en");
         for w in ToolWindow::ALL {
             let id = format!("window-{}", w.id().replace('_', "-"));
+            crate::menu_texts::in_every_language([id.as_str()]);
             assert_eq!(english.format(&id, &[]).replace(HYPHEN, ""), w.title());
         }
     }

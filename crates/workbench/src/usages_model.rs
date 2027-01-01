@@ -1,5 +1,6 @@
 //! Rows of the usages popup (`SPEC-0073` behaviour 2), without toolkit.
 
+use ferris_idea_i18n::t;
 use std::path::{Path, PathBuf};
 
 use crate::nav_model::Place;
@@ -75,8 +76,8 @@ pub fn chooser(
 /// `Choose implementation (2)` (`SPEC-0081` v2 behaviour 4).
 pub fn chooser_title(what: &str, symbol: Option<&str>, n: usize) -> String {
     match symbol {
-        Some(s) if !s.is_empty() => format!("Choose {what} of {s} ({n})"),
-        _ => format!("Choose {what} ({n})"),
+        Some(s) if !s.is_empty() => t!("usages-choose-of", what = what, symbol = s, n = n),
+        _ => t!("usages-choose", what = what, n = n),
     }
 }
 
@@ -97,13 +98,14 @@ pub fn one_usage(
     if at_caret {
         (
             false,
-            format!(
-                "{symbol} has no other usage in project files; Find Usages{} shows it in the Find tool window",
-                crate::keymaps::in_parens(find_usages)
+            t!(
+                "usages-none-other",
+                symbol = symbol,
+                keys = crate::keymaps::in_parens(find_usages)
             ),
         )
     } else {
-        (true, format!("Only usage of {symbol} in project files"))
+        (true, t!("usages-only", symbol = symbol))
     }
 }
 
@@ -171,16 +173,18 @@ pub fn word_at(line: &str, column: usize) -> String {
 
 /// What Find Usages, Find Usages in File, Show Usages and Highlight Usages in File say when the
 /// caret is on no name (`SPEC-0293` v8 behaviour 20, `SPEC-0295` behaviour 8).
-pub const NO_NAME_AT_CARET: &str = "No usages found: the caret is not on a name";
+pub fn no_name_at_caret() -> String {
+    t!("usages-no-name")
+}
 
 /// The name a usage search at a char column of a line is about, by the rule of [`word_at`]: the
 /// letters, digits and underscores around the column, also when the caret stands right after
 /// them. Without one there is nothing to search for and nobody is asked: the text for the status
 /// bar (`SPEC-0293` v8 behaviour 20).
-pub fn search_subject(line: &str, column: usize) -> Result<String, &'static str> {
+pub fn search_subject(line: &str, column: usize) -> Result<String, String> {
     let name = word_at(line, column);
     if name.is_empty() {
-        Err(NO_NAME_AT_CARET)
+        Err(no_name_at_caret())
     } else {
         Ok(name)
     }
@@ -198,32 +202,28 @@ pub fn place(path: impl Into<PathBuf>, line: usize, column: usize) -> Place {
 /// The status line after Change Signature (SPEC-0113 behaviour 5): what changed, and how many calls
 /// were left alone with the first reason.
 pub fn signature_report(function: &str, files: usize, skipped: &[String]) -> String {
-    let mut s = format!("Changed the signature of {function} in {files} file(s).");
-    if let Some(first) = skipped.first() {
-        s.push_str(&format!(
-            " {} call(s) left unchanged, e.g. {first}",
-            skipped.len()
-        ));
+    let changed = t!("usages-signature", function = function, files = files);
+    match skipped.first() {
+        Some(first) => t!(
+            "usages-signature-left",
+            changed = changed,
+            calls = skipped.len(),
+            first = first
+        ),
+        None => changed,
     }
-    s
 }
 
 /// The status line after Move (SPEC-0114 behaviour 5); `outside` files that refer to the moved
 /// file are not the project's own and stay unchanged (v3 behaviour 8).
 pub fn move_report(to: &str, changed: usize, server: bool, outside: usize) -> String {
-    let by = if server {
-        "the language server and Ferris IDEA"
-    } else {
-        "Ferris IDEA"
-    };
-    let mut report = match changed {
-        0 => format!("Moved to {to}; no references to update."),
-        n => format!("Moved to {to}; {n} file(s) updated by {by}."),
+    let mut report = match (changed, server) {
+        (0, _) => t!("usages-moved-none", to = to),
+        (n, true) => t!("usages-moved-server", to = to, files = n),
+        (n, false) => t!("usages-moved", to = to, files = n),
     };
     if outside > 0 {
-        report.push_str(&format!(
-            " {outside} file(s) outside the project's own sources left unchanged."
-        ));
+        report = t!("usages-moved-outside", report = report, files = outside);
     }
     report
 }
@@ -238,21 +238,21 @@ mod tests {
     fn a_place_without_a_name_is_not_searched() {
         let annotated = "@Override public int total() { // sum of all";
         // Column 1 of a line that starts with an annotation's `@`.
-        assert_eq!(search_subject(annotated, 0), Err(NO_NAME_AT_CARET));
+        assert_eq!(search_subject(annotated, 0), Err(no_name_at_caret()));
         assert_eq!(search_subject(annotated, 1).as_deref(), Ok("Override"));
         // Right after a name counts as on it; between two spaces or signs does not.
         assert_eq!(search_subject(annotated, 9).as_deref(), Ok("Override"));
-        assert_eq!(search_subject("a  b", 2), Err(NO_NAME_AT_CARET));
-        assert_eq!(search_subject("x = (  )", 6), Err(NO_NAME_AT_CARET));
+        assert_eq!(search_subject("a  b", 2), Err(no_name_at_caret()));
+        assert_eq!(search_subject("x = (  )", 6), Err(no_name_at_caret()));
         // White space only, an empty line, a column beyond the end.
-        assert_eq!(search_subject("        ", 4), Err(NO_NAME_AT_CARET));
-        assert_eq!(search_subject("", 0), Err(NO_NAME_AT_CARET));
-        assert_eq!(search_subject("  ;", 40), Err(NO_NAME_AT_CARET));
+        assert_eq!(search_subject("        ", 4), Err(no_name_at_caret()));
+        assert_eq!(search_subject("", 0), Err(no_name_at_caret()));
+        assert_eq!(search_subject("  ;", 40), Err(no_name_at_caret()));
         // A comment: its signs and gaps are no name, a word in it is one (the server decides).
         let comment = annotated.find("//").unwrap();
         assert_eq!(
             search_subject(annotated, comment + 1),
-            Err(NO_NAME_AT_CARET)
+            Err(no_name_at_caret())
         );
         assert_eq!(search_subject(annotated, comment + 4).as_deref(), Ok("sum"));
         assert_eq!(search_subject("größe_2 = 1", 3).as_deref(), Ok("größe_2"));

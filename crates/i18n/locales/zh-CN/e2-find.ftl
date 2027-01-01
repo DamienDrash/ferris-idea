@@ -1,0 +1,30 @@
+### 查找用法、报告对话框、终端和 Claude Code（SPEC-0369）。
+### needs native review
+find-no-answer = 语言服务器未在 { $seconds } 秒内响应
+find-none = 项目文件中没有 { $symbol } 的用法（{ $reason }，且未找到文本出现位置）
+find-title = 查找 { $symbol } 的用法
+find-finding = 正在查找 { $symbol } 的用法…
+find-stopped = 搜索已停止。
+find-failed = 查找用法失败：{ $why }
+find-usages-of = { $symbol } 的用法（{ $n }）
+find-text-of = { $symbol } 的文本出现位置（{ $n }）
+find-report-copied = 报告已复制到剪贴板。
+find-report-title = 报告 { $name } 的问题
+find-copy = 复制
+find-open-issue = 在浏览器中打开问题报告
+find-no-command = 没有以 { $query } 开头的命令
+find-opens-tab = { $commands } · { $key } 打开“{ $tab }”标签页
+find-terminal-local = 本地
+find-terminal-selection = 终端“{ $name }” · 选区
+find-terminal-exit = 进程已结束，退出代码为 { $code }
+find-claude-needs-file = “发送到 Claude Code”需要打开的文件
+find-claude-sent = 已将 { $file } 第 { $from }–{ $to } 行发送到 Claude Code
+find-claude-not-sent = 未发送到 Claude Code：{ $why }
+find-claude-connected = Claude Code 已连接
+find-tab-all = 全部
+find-tab-classes = 类
+find-tab-files = 文件
+find-tab-symbols = 符号
+find-tab-actions = 操作
+find-tab-text = 文本
+find-tab-endpoints = 端点

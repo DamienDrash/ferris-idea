@@ -11,6 +11,206 @@ are pull requests; a short hash marks a commit made without one.
 
 ## Unreleased
 
+## Ferris IDEA v1.21.0 — 2027-01-02
+
+Stage: stable
+
+**Ferris IDEA in your language**, a preview beside your code, and agents that can keep working after you close the window.
+
+- **Translation:** the window speaks German, Simplified Chinese and Bulgarian, chosen under Settings, Appearance, Language.
+  The translations were made by AI and no native speaker has proofread them. What other programs say (Git, compilers,
+  databases, language servers, agents) stays as they wrote it.
+- **Preview beside the code** for Markdown, JSON, CSV and SVG, and pictures in a tab. One button in the top bar switches
+  between code, split and preview. You can switch previews off. Agents read the same through the new MCP tool `preview_file`.
+- **Agents go on without a window:** closing a project window now asks whether agents at work keep running or stop. Running
+  agents stay visible, can be stopped, and tell you when they wait, fail or finish.
+- **Settings › Tools › Permissions & Access** shows what agents may do in every project and takes rights back, with Undo.
+- **Settings that lower security** say so and ask before they are switched on.
+- **Lowers security:** a filter in Settings lists everything that is open, and what agents may do.
+- **Two switches moved:** "Serve MCP to local agents over HTTP" and "Allow agents and scripts to operate the window" are
+  now under Permissions & Access.
+
+**What changes for you**
+
+- **Closing a window:** the close button asks about agents and running programs, as Close Project does. Before, it ended them
+  without a question.
+- **After an agent or script operated the window,** Return waits until you have chosen yourself, with an arrow key, Tab, the
+  mouse or by typing.
+- **Security:** decisions by keyboard are checked more strictly, so that a key sent by another program counts for less.
+  Please update.
+- **By keyboard:** Change Sets, Knowledge, Memory, Approve and Run of the HTTP client, Find in Files and the Git log.
+- **Stopping an agent or quitting** on a very busy computer now also ends the programs the agent started. From 1.19.0 to
+  1.20.1 one of them could go on running unnoticed; under very heavy load this can still happen in rare cases.
+- **Tests:** the reason of a failed test stands behind its line in the editor.
+- **Screen readers** get more: the editor's lines and selection, the Welcome window, Git and Find in Files. The text of files
+  that may hold credentials stays hidden unless you show it for one file.
+- **Python:** completion, usages and problems work again with older versions of basedpyright.
+- **Coloured icons** have their own colours (already in 1.20.1; red and blue were swapped from 1.16.0 to 1.20.0).
+
+**Still limited**
+
+- **Translation:** some rarer messages are still English, for example about the Java set-up, some database and connection
+  errors and change sets. Logs, exported files and the answers to agents are English on purpose. In Bulgarian at a large zoom
+  a few hints are cut. The phone apps are in English.
+- **Agents without a window** run on this computer. Agents on a computer reached over SSH end with its window; you are asked
+  first. The overview does not show the agents of paired computers yet.
+- **Windows** stays an unsigned preview without an installer, tried only in virtual machines, not on a Windows 11 PC. Agents
+  that Ferris IDEA hosts, the link to Claude Code, most debuggers and a local Docker engine do not work there yet.
+  [The full list](https://github.com/DamienDrash/ferris-idea/blob/v1.21.0/docs/PACKAGING.md#windows-preview).
+- **Intel Macs:** the download is Experimental. A contributor tested a test build of 1.19.0; it is not tested on our own
+  hardware.
+- **Linux:** the packages are unsigned, and the window was not checked on a real desktop, only on virtual ones. Agents need
+  user namespaces ([how](https://github.com/DamienDrash/ferris-idea/blob/v1.21.0/packaging/linux/README.md#ai-agents-and-apparmor)).
+- **Screen readers** still get only parts of the window.
+- **Phones:** the apps were tested on a simulator, an emulator and, as development builds, on one iPhone. The iPhone app is
+  not offered in France.
+
+### Added
+- Settings has a filter **Lowers security** under the search. It lists everything that lowers security with its state and what it exposes, and the rights agents hold in each project; an entry leads to its row (#2596)
+- MCP tool `agent_rights`: which rights agents hold in this project, in plain words, and whether the two switches that let agents in from outside are on; with the right `recent-projects` also for your other projects. It reads only: no tool grants a right (#2595)
+- Settings, Permissions & Access: lists the paired devices, such as a phone, with their rights in plain words; "Devices…" opens the list where you take them back. Showing the page never asks for your keychain (#2590)
+- What a database tunnel, Git over SSH and a disconnected remote project say about their SSH connection is shown in German, simplified Chinese and Bulgarian (#2584)
+- Why an SSH connection or pairing is refused (unknown or changed host key, no post-quantum key exchange) is shown in German, simplified Chinese and Bulgarian (#2583)
+- The headings of the Search Everywhere list and why a JDK was chosen (Settings > Build Tools) are shown in German, simplified Chinese and Bulgarian (#2583)
+- Why a cockpit tile has not enough data, why an entry of the Memory or Knowledge file is left out and why a change set refuses are shown in German, simplified Chinese and Bulgarian (#2582)
+- Why a container, a dev container, Kubernetes, a remote host or a database cannot be used is shown in German, simplified Chinese and Bulgarian; what the program or server said stays as it is (#2581)
+- What Ferris IDEA's own inspections find and the titles of their quick fixes are shown in German, simplified Chinese and Bulgarian: Problems window, tip at the caret, error stripe and context actions (#2580)
+- The names and descriptions of the inspections are shown in German, simplified Chinese and Bulgarian (Settings, Problems, context actions); Search Everywhere now finds an inspection, by its translated or English name (#2577)
+- **Editor**: the marks left of the text (run, breakpoint, folding, bookmark) have names for screen readers and are announced as the arrow keys go through them; the run mark is 24 px to hit (SPEC-0058) (#2555)
+- **Tests**: after a run, the reason of a failed test stands behind its line in the editor and its mark in the gutter shows ✖, until the test passes (pytest, Jest, Vitest, JUnit) (SPEC-0088) (#2555)
+- One button in the top bar shows a Markdown, JSON, CSV or SVG file as code, split or as its preview, chosen from a menu and remembered for each kind of file; the row of file tabs stays free (#2551)
+- Previews can be switched off in that menu, with Undo, or with the setting Preview beside the code: the button, its keys and its menu entries are then gone (#2551)
+- PNG, JPEG, GIF and WebP pictures open in a tab, and SVG files can be shown as a drawing beside their text: whole, in their own size, larger, smaller and dragged; nothing in an SVG runs and nothing is loaded (#2550)
+- JSON files can be shown as a tree or a table and CSV files as a table beside their text; a missing comma in JSON is named with its line and can be put in with one click (#2539)
+- Pictures of the project (PNG, JPEG, GIF, WebP, SVG) are drawn inside the Markdown preview; pictures from the web are never loaded and say so, and in safe mode **Show Pictures** asks first (#2537)
+- Markdown files can be shown as Code, Split or Preview, from the View menu or with ⌥⌘4, ⌥⌘5 and ⌥⌘6 (Linux and Windows: Alt+Shift+4, Alt+Shift+5 and Alt+Shift+P); the line you write in and its place in the document are marked together (#2536)
+- **Screen readers and credential files**: the text of a file such as `.env` stays hidden from screen readers; you can now show the text of one such file until it is closed: **Show Text to Screen Readers…** in Find Action, in View › Appearance or in the menu of its tab. Only you can answer the question; on Windows and Wayland it needs a click. Agents never read the file through the window (SPEC-0319) (#2534)
+- The first time you keep agents running without a window, a box offers to stop each agent after 4 hours of running time; nothing is ticked for you, and a limit of your own in `agent-host.toml` stays (#2505)
+- Each agent in the overview has a Stop button at its row, also when its project has no window (#2505)
+- A system notification says when an agent without a window waits for an answer, fails or finishes: agent and project, never what it asks for (#2505)
+- "Do this from now on" in the question about agents at work when a project window closes, and the setting behind it: Settings, System Settings, "When a window with working agents closes" (#2505)
+- Closing a project window asks what becomes of agents at work: keep them running, stop them, or cancel (#2502)
+- Agents that run without a window are always visible: at the Overview button of every other window, in the Welcome window, and on macOS on the icon in the Dock, whose menu shows and stops them; elsewhere the Welcome window stays in the task bar (#2502)
+- Settings, Permissions & Access: says in how many projects agents may push, and lists the rights agents have on database connections in every project, in plain words, each with Remove and Undo (#2500)
+- **Editor**: screen readers get the lines in view, the caret and the selection; the text of files that may hold credentials is held back (SPEC-0319) (#2499)
+- Settings, Tools: the page "Permissions & Access" shows what agents may do in every project, in plain words, and takes rights back: one with a click or Space, or all of a project with "Withdraw All…"; both with Undo. No program can change anything there (#2498)
+- Settings: every row that lowers security carries the badge "Lowers security" and says what becomes reachable; allowing force push and the classical SSH key exchange also say why they are on by default (#2487)
+- Settings, Dev Containers: Undo for the switches Debugger and sudo (#2487)
+- **AI Chat**: screen readers say once when an agent needs you, a turn or an answer is finished, or Allow once becomes active, also with the window closed (SPEC-0363) (#2484)
+- **MCP tool `preview_file`** — what a Markdown, JSON, CSV, picture or SVG file shows, as data in pages: blocks with their links, the entries of a JSON value, rows of a table, kind and size of a picture. It reads the text in the editor, saved or not, runs nothing and fetches nothing (SPEC-0394) (#2481)
+
+### Changed
+- The question before an agent gets a right "always" names the page where you take it back, Settings › Tools › Permissions & Access (#2595)
+- Settings: "Serve MCP to local agents over HTTP" and "Allow agents and scripts to operate the window" moved from AI Assistant to Permissions & Access, beside the rights of agents. Each still asks first and now names the file it is kept in (#2595)
+- The other rows of the Agent Inbox, the install hints of language servers, the first changelist "Changes" and the terminal tab "Local" speak the language of the interface; agents over MCP keep the English (SPEC-0369) (#2587)
+- Chinese says 智能体 for an AI agent everywhere; 代理 stays for the SSH agent and proxies (SPEC-0369) (#2587)
+- Ctrl+Alt+Shift+0 (macOS ⌃⌥⇧0) is reserved and can no longer be given to an action (SPEC-0369 behaviour 37) (#2586)
+- The headings of the Agent Inbox, the refusals of a remote host, a screen reader's names of two controls of Search Everywhere and the note where a database connector was tested speak the language of the interface (SPEC-0369) (#2585)
+- After an agent or script operated the window, choose with an arrow key, Tab, the mouse or by typing before Return acts; a line on screen says so where it is needed (SPEC-0319) (#2579)
+- Settings › Editor › Inspections: every inspection stands in one line below its language, with much more room for its name; the severity is a sign and a short word, the full name is in the tip. In a small or enlarged window the description stands below the list. Page Up and Page Down scroll a long description (#2578)
+- A table of CSV or JSON that does not fit beside its code stands below it, and one that is too wide even there has a bar to roll it sideways (#2573)
+- Why a language server is missing, how the Python interpreter was chosen, and the notes above Knowledge and Memory are shown in German, Chinese and Bulgarian (SPEC-0369) (#2572)
+- Command warnings, names of Undo steps, the Build Project and Sync tabs, why notifications do not arrive and the queue announcement follow the language of the interface (SPEC-0369) (#2572)
+- Refused window layout actions and the title of the Go to Declaration chooser speak the window's language (SPEC-0369) (#2572)
+- The keymap page and Find Action show the names of actions in German, Chinese and Bulgarian; the search finds an action by the shown and by the English name (SPEC-0369) (#2571)
+- The planning boards of the Tickets window (Scrum, Gantt, Eisenhower) speak the language of the interface (SPEC-0369) (#2570)
+- The Change Sets, Knowledge and Memory windows speak the language of the interface; what they say about a decision follows a change of language (SPEC-0369) (#2569)
+- Intentions, rename preview, the resource bundle editor, the change bar, the toolbar menus, the window buttons, Go to Declaration and what a delete keeps speak the language of the window (SPEC-0369) (#2568)
+- The lines Ferris IDEA itself writes into the debug console, and the status line after a change of a tool window’s view mode, speak the language of the window; agents still read English (SPEC-0369) (#2568)
+- Find in Files and Replace in Files, their counts and what a replacement leaves unchanged speak the language of the window (SPEC-0369) (#2568)
+- Undo of file operations with its question and reasons, why an encoding is refused, and the test results tree speak the language of the window (SPEC-0369) (#2566)
+- The project cockpit and the session history speak the language of the window (SPEC-0369) (#2565)
+- The agents of the AI Chat window, the sign-in token of the Claude Agent and the emergency stop speak the language of the window (SPEC-0369) (#2564)
+- The requests of an agent below the AI Chat conversation (approval, question, sign-in) speak the language of the window (SPEC-0369) (#2563)
+- The build tool windows, Spring and the hierarchy speak the language of the interface (SPEC-0369) (#2563)
+- Renaming in a database, schema comparison and the ER diagram speak the language of the interface (SPEC-0369) (#2562)
+- The profiler, the debugger, running programs and run configurations speak the language of the interface (SPEC-0369) (#2561)
+- The project popup, the inbox, Local History, TODO, line authors, window layouts, Go to File, file types, bookmarks, refactorings in JavaScript and TypeScript and further small views speak the language of the window (SPEC-0369) (#2560)
+- Attaching to the AI chat from the editor, tabs and splits, notes of the editor, paired devices, Search Everywhere, build sync, the diff viewer’s actions, Find Usages, the terminal and the problem report speak the language of the window (SPEC-0369) (#2556)
+- Room history and comments, pairing a device, the SSH section of the Welcome window and HTTP requests speak the language of the window (SPEC-0369) (#2554)
+- The questions and notices about closing a window and quitting speak German, Chinese and Bulgarian; the preselected answer is the same, and the MCP tools keep answering in English (SPEC-0369, SPEC-0261) (#2553)
+- The preview shows a small picture in the line of its text, code within a line on a surface of its own, how much a JSON object or array holds in words, and a sign for whether it shows the present text; its buttons also fit in a small window with large text (#2551)
+- Project rooms speak the language of the window: links, roles, people, shared terminals and debug sessions (SPEC-0369) (#2545)
+- What the queue of messages and Tickets refuse speaks the language of the window (SPEC-0369) (#2544)
+- What containers, Kubernetes and remote hosts report speaks the language of the window (SPEC-0369) (#2543)
+- What databases and stores refuse speaks the language of the window, also in the status bar and the notifications (SPEC-0369) (#2542)
+- What the AI Assistant and the Claude setup report speaks the language of the window (SPEC-0369) (#2541)
+- The card of an agent's error and the reason a deleted item cannot be undone speak the language of the window (SPEC-0369) (#2540)
+- **Welcome window**: screen readers get the projects, SSH hosts, settings, plugins and the menu of the gear, and hear the chosen project and the window's answers (SPEC-0355) (#2532)
+- **Knowledge and Memory**: all buttons work by keyboard. Keys sent by a program cannot confirm, change or delete a record; on Windows and Wayland, which do not say who sent a key, these buttons need a click (SPEC-0372, SPEC-0343) (#2531)
+- Changelists, context actions and refactorings, annotations, commit history, plugin and safe-mode questions and database outcomes speak the window's language (SPEC-0369) (#2528)
+- Git operations in the status bar and the questions before using a vault entry or switching with changes speak the window's language (SPEC-0369) (#2527)
+- The find bar, the database system import, Endpoints, settings import and export, usage highlighting, Problems, bookmarks and Find Usages speak the language of the window (SPEC-0369) (#2526)
+- What fetch, push, update and reset did is said in the window's language (SPEC-0369) (#2526)
+- File encoding and line separators, plugin actions, undo of file operations, Python Packages, completion, Copy Path, documentation popups and the project popup speak the language of the window (SPEC-0369) (#2525)
+- The Database window with its tree, the documentation of a connection, the titles of Rename and the definitions it opens speak the language of the interface (SPEC-0369) (#2524)
+- Changing a value of a store such as Redis in the Services window speaks the language of the interface (SPEC-0369) (#2524)
+- SQL consoles and files, the consoles of other stores, comparing schemas and Copy Table speak the language of the interface, the question before a statement that changes every row included (SPEC-0369) (#2523)
+- The connection dialog, its hints, the result of Test Connection and the warning about a weaker SSL mode are shown in the language of the interface (SPEC-0369) (#2521)
+- Settings speaks the language of the window also in its status line (what changed, Undo, Reset), in the sections of AI Assistant, on the pages Dev Containers, System Settings, Notifications and Advanced Settings, and when settings.toml was changed from outside (SPEC-0369) (#2520)
+- What stands on the pages of Settings speaks the language of the window: help and answers, inspections, dictionaries, trusted locations, plugins and their permissions, the exceptions for SSH and the stored API key (SPEC-0369) (#2518)
+- The names of the pages, groups and settings in Settings speak the language of the window; the search finds a page by the words shown and by the English ones (SPEC-0369) (#2517)
+- The AI Chat window speaks the language of the window: conversation, field, queue, the changes of a turn, usage and limits (SPEC-0369) (#2515)
+- The list of AI sessions, its menus, the states of a session and the rows of an agent's tool calls speak the language of the window (SPEC-0369) (#2515)
+- What the containers window answers speaks the language of the window, and the note about paused live updates follows a change of language at once (SPEC-0369) (#2513)
+- The Remote Host window, its files and transfers speak the language of the window (SPEC-0369) (#2513)
+- A remote project speaks the language of the window: connection, opening, saving, running, debugging and ports (SPEC-0369) (#2512)
+- The Tickets tool window, its boards, forms and refusals speak the language of the window (SPEC-0369) (#2511)
+- The Problems tool window with its inspections, the counts at the editor, why a program has no debugger, and what the status bar says about breakpoints and run configurations speak the language of the window (SPEC-0369) (#2510)
+- Generating, overriding and delegating in Java and Kotlin, the type and method hierarchy, rename, change signature, move and the undo of several files speak the language of the window (SPEC-0369) (#2510)
+- The menus of a tool window and what the status bar says after an action (reformatting, imports, generating, Local History, copyright notice, replacing, call hierarchy) speak the language of the window (SPEC-0369) (#2509)
+- **Change Sets**: every button and switch works by keyboard. Keys sent by a program cannot accept, reject or undo a change; on Windows and Wayland, which do not say who sent a key, these buttons and the switches need a click (SPEC-0340) (#2508)
+- The context menus, the name fields of the Project tree, Paste and Move, the question before files are deleted and the reasons a file operation was refused speak the language of the window (SPEC-0369) (#2507)
+- Themes with a plain name (Dark, Light, High Contrast), the tooltips of the icons beside the lines and the names a screen reader says for dialogs and popups follow the language of the window (SPEC-0369) (#2506)
+- MCP tool `close_project` lists agents at work and closes over them only with `agents: stop`; keeping them running without a window stays the person's; `agent_host_list` says whether an agent's project has a window (#2505)
+- **HTTP client**: Approve and Run works by keyboard: Tab in the Services window reaches it. Keys sent by a program cannot approve (SPEC-0096) (#2504)
+- **Git log**: filters, switches and the branch actions work by keyboard: Tab from the branches goes to them. Screen readers get the commits, files, branches and menus (SPEC-0086) (#2503)
+- **Branch popup**: screen readers hear the chosen branch, whether it is checked out and how far it is from its upstream (SPEC-0068) (#2503)
+- Quitting while an agent works asks first, also without a project window; Return keeps the agents running (#2502)
+- **Find in Files**: all options, scopes and the filter work by keyboard, and screen readers get the fields, options and matches (SPEC-0066) (#2501)
+- Settings: a new address asks before it is used, for the AI endpoint, the completion endpoint and the reports of database problems; it names the address, and the API key when that goes there too (#2487)
+- **Editor tabs**: the close button and the pin are easier to hit, and screen readers say a tab's name, path, unsaved changes and pin (SPEC-0059) (#2486)
+- Settings: what lowers security asks in its row before it is switched on, by mouse and by keys, and says what becomes reachable: AI features, MCP over HTTP, operating the window, force push, the classical SSH key exchange, an own ProxyCommand and the two switches of Dev Containers (#2483)
+- Settings, AI Assistant: every button is reached and pressed with the arrow keys and Enter, and speaks the interface language (#2480)
+- Settings, Advanced Settings and Dev Containers: Tab reaches the search, the box and the field beside the rows (#2480)
+
+### Fixed
+- In Settings > Appearance the notes beside Editor color scheme, Language and the options below the themes are no longer cut in a small or enlarged window (SPEC-0369) (#2600)
+- Stopping an agent and quitting also end the programs the agent started when the computer is very busy (SPEC-0393) (#2599)
+- Screen readers announce the close button and the search field of Settings when they have the keys, and the buttons of every dialog also when something smaller lies below it (#2598)
+- Settings: the line that says where a page is kept is never cut, also at 150 % in a small window (#2595)
+- Python: completion, usages and problems also work with older versions of basedpyright, such as 1.31.7, that showed nothing before (SPEC-0170) (#2588)
+- In a small window at a large zoom the focus line of the status bar shows each part whole or not at all, and Grammar and Style, Python Packages, Search Everywhere, New Project and Clone no longer cut their words (SPEC-0369) (#2587)
+- In Chinese, the note about folders left out of a change of file properties says how many there were (SPEC-0369 behaviour 14) (#2586)
+- In German, Chinese and Bulgarian windows, text that a small window at a large zoom cut or squeezed now breaks or stays inside: Search Everywhere, Run configurations, the tips of an empty editor, several Settings pages, the Git log and New Project (SPEC-0369) (#2585)
+- The popup of a finding stays inside the window when its word stands near the right or lower edge (#2583)
+- AI Chat: Tab reaches every button of a sign-in, and Open Settings or Sign in of a chat that cannot answer yet (SPEC-0363) (#2579)
+- Settings › Editor › Inspections: rows no longer lie on top of each other, and Reset no longer runs out of the dialog. The examples in a description stand below the line they belong to (#2578)
+- Rolling the rows of a wide table no longer rolls its columns too; SVG files have the icon of a picture (#2573)
+- Replace in Files: the notes shown before a search are whole and scroll when the panel is low or enlarged (SPEC-0369) (#2572)
+- Settings, AI Assistant: the names of the kinds of request fit into their buttons and the hint beside them wraps (SPEC-0369) (#2572)
+- AI Chat: while it cannot answer yet, only the reason and the button stand there; the explanation of the message field no longer ends cut above them (SPEC-0363) (#2572)
+- Settings: the list of pages is as wide as its longest name needs; where the window has no room for that, the name wraps instead of being cut (SPEC-0369, SPEC-0105) (#2572)
+- Settings, AI Assistant: "Kind of request" shows its two choices in the language of the window (#2568)
+- Settings: the question of "Approve with the keyboard" and other questions about exposing something stay in view with their answers when the page above them grows or the window changes size (#2553).
+- In Bulgarian the words on the Save and Debug buttons of the header are shorter, so they stay visible in an enlarged window (SPEC-0061) (#2548)
+- German, Chinese and Bulgarian use one word for the same thing across the window; "not connected" of the Remote Host window is shown whole; the test ids of the Database tree stay the same in every language (#2528)
+- The close button of a project window asks about agents at work like Close Project; it ended them without a question (#2516)
+- Closing the window of a project on another computer over SSH names the agents at work there, which end with it, and asks first (#2516)
+- Settings, Advanced Settings: `=`, `-` and `+` typed into a text value are no longer lost (#2487)
+- Settings: screen readers and scripts are told the page's area where it is, also after the page was scrolled (#2487)
+- **Diff viewer**: Close Tab closes the difference in front instead of the file behind it (SPEC-0084) (#2486)
+- Settings: MCP over HTTP that did not start is no longer shown as on; its row names the reason (#2483)
+- Settings, Inspections: a long description no longer runs over the help and the status line; severity and Reset stay in view (#2483)
+- Settings, Terminal: after Enter or → in the page list, a typed path goes into the field, not into the search (#2483)
+- Settings, AI Assistant: Edit Agent Configuration no longer closes Settings when the file is missing; it says so and offers to create the file (#2480)
+
+### Security
+- Decisions by keyboard in the dialogs for sharing and pairing check more strictly that the key was meant for them (#2555)
+- Decisions by keyboard in Settings check more strictly that the key was meant for them (#2555)
+- Decisions by keyboard in the AI Chat window check more strictly that the key was meant for them (#2533)
+- Settings: Undo and Reset of a setting that only you may change take no click and no key of a program any more (#2498)
+
 ## Ferris IDEA v1.20.1 — 2026-12-31
 
 Stage: stable

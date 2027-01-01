@@ -27,6 +27,8 @@ pub enum Area {
     Panel(ToolWindow),
     /// The editors, or the view over them.
     Editor,
+    /// The preview beside the code (SPEC-0394 behaviour 5).
+    Preview,
     /// The status bar.
     Status,
 }
@@ -41,6 +43,7 @@ impl Area {
             Area::RightBar => t!("frame-area-right-bar"),
             Area::Panel(w) => crate::button_names::window_name(w),
             Area::Editor => t!("frame-area-editor"),
+            Area::Preview => t!("preview-area"),
             Area::Status => t!("frame-area-status"),
         }
     }
@@ -101,7 +104,9 @@ impl WorkbenchView {
         .into_iter()
         .filter_map(|(area, shown)| shown.then_some(area))
         .chain(panels.into_iter().flatten().map(Area::Panel))
-        .chain([Area::Editor, Area::Status])
+        .chain([Area::Editor])
+        .chain(self.preview_beside(cx).map(|_| Area::Preview))
+        .chain([Area::Status])
         .collect()
     }
 
@@ -109,6 +114,13 @@ impl WorkbenchView {
     pub fn focused_area(&self, window: &Window, cx: &App) -> Option<Area> {
         if let Some(w) = self.focused_tool_window(window, cx) {
             return Some(Area::Panel(w));
+        }
+        // It lies inside the editor area.
+        if self
+            .preview_beside(cx)
+            .is_some_and(|f| f.contains_focused(window, cx))
+        {
+            return Some(Area::Preview);
         }
         let around = self.area_focus.0.iter();
         around
@@ -145,6 +157,11 @@ impl WorkbenchView {
                 }
             }
             Area::Editor => self.focus_editor_area(window, cx),
+            Area::Preview => {
+                if let Some(focus) = self.preview_beside(cx) {
+                    window.focus(&focus, cx);
+                }
+            }
             area => self.focus_stop(area, |_, _| 0, window, cx),
         }
         cx.notify();
@@ -292,7 +309,7 @@ impl WorkbenchView {
         let mut s = crate::appearance::ide_settings(cx);
         s.appearance.focus_line = !s.appearance.focus_line;
         if let Err(e) = crate::appearance::set_ide_settings(s, cx) {
-            self.status = Some(format!("Settings not saved: {e}"));
+            self.status = Some(t!("small-settings-not-saved", why = e.to_string()));
         }
         cx.refresh_windows();
     }

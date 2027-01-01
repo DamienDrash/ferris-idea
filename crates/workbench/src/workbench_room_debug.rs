@@ -2,6 +2,7 @@
 //! what others may do with their debug session, and the sessions others share, listed in the
 //! Debug tool window and opened there. The session itself is in [`crate::room_debug`].
 
+use ferris_idea_i18n::t;
 use std::time::Duration;
 
 use gpui::{Context, Window};
@@ -101,7 +102,9 @@ impl WorkbenchView {
                             v.update(cx, |v, cx| v.set_shared_mode(&session, mode, cx));
                         }
                     }
-                    Err(e) => this.status = Some(format!("Cannot share: {}", e.message)),
+                    Err(e) => {
+                        this.status = Some(t!("d2-debug-cannot-share", why = e.message.as_str()))
+                    }
                 }
                 cx.notify();
             });
@@ -126,7 +129,7 @@ impl WorkbenchView {
         };
         let view = self.ensure_debug_view(window, cx);
         if view.read(cx).own_session_goes() {
-            self.status = Some("Stop your own debug session first, then watch".into());
+            self.status = Some(t!("d2-debug-stop-own"));
             cx.notify();
             return;
         }
@@ -144,7 +147,9 @@ impl WorkbenchView {
                             view.update(cx, |v, cx| v.show_shared(&title, c, cx));
                         }
                     }
-                    Err(e) => this.status = Some(format!("Cannot watch: {}", e.message)),
+                    Err(e) => {
+                        this.status = Some(t!("d2-debug-cannot-watch", why = e.message.as_str()))
+                    }
                 }
                 cx.notify();
             });

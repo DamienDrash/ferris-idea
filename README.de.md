@@ -1,4 +1,4 @@
-<!-- translation-of: README.md blob: 21e114fb9717165a1e8b293ba9000b9d3d171666 review: needed -->
+<!-- translation-of: README.md blob: 9a65eada30cd5d67d9889121e3fd8aff44939f65 review: needed -->
 <!-- Diese Datei ist eine deutsche Übersetzung von README.md. Wo beide voneinander abweichen, gilt die englische Fassung. Die Zeile darüber hält fest, welche englische Fassung (Git-Blob) übersetzt wurde. -->
 <p align="center">
   <picture>
@@ -66,7 +66,7 @@
   <img src="docs/images/hero-dark.webp" width="100%" alt="Fenster von Ferris IDEA mit einem kleinen Python-Projekt: links der Project-Baum, der Editor angehalten an einem Breakpoint in pricing.py mit den Werten von discount und goods neben dem Code, rechts der AI Chat mit der Anfrage eines Demo-Agenten, eine Datei zu bearbeiten, ihrem Diff und den Knöpfen Don't allow, Don't allow, tell why… und Allow once, darunter das Debug-Toolfenster mit drei Stack-Frames und den Variablen discount, goods und lines">
 </p>
 
-<p align="center"><sub>Ein Python-Programm, angehalten an einem Breakpoint, und die Änderung eines Agenten, die auf deine Antwort wartet. Außerhalb des Bildschirms gezeichnet am 2026-12-27 mit einem Debug-Build aus dem Quellcode von v1.16.0. Projekt und Agent sind erfunden.</sub></p>
+<p align="center"><sub>Ein Python-Programm, angehalten an einem Breakpoint, und die Änderung eines Agenten, die auf deine Antwort wartet. Außerhalb des Bildschirms gezeichnet am 2027-01-01 mit einem Debug-Build aus dem Quellcode für v1.21.0. Projekt und Agent sind erfunden.</sub></p>
 
 Ferris IDEA ist eine Desktop-IDE: Editor, Code-Analyse, Refactoring, Debugger, Git, Datenbankwerkzeuge,
 HTTP-Client und Terminal in einem nativen Fenster. Sie hat keinen Preis, kein Konto und keine
@@ -115,18 +115,17 @@ Installationsbefehl.
 
 <a id="whats-new"></a><a id="whats-new-in-15"></a>
 
-## Neu in 1.20
+## Neu in 1.21
 
-Veröffentlicht am 2026-12-30.
+Veröffentlicht am 2027-01-02.
 
-- Ein neuer Tab, Overview, zeigt deine Projekte mit ihren Agentenaufgaben: Zustand, letzte Nachricht, Änderungen,
-  Prüfungen und Kosten.
-- Die Übersicht beginnt mit jeder Anfrage, die auf dich wartet; ein Befehl lässt sich dort einmalig erlauben.
-- Rollback im Commit-Fenster nennt die Dateien und bewahrt ihren Text zuerst in der Local History auf.
-- Eine gelöschte Datei behält ihre Zeile im Projektbaum, durchgestrichen, mit einem Knopf, der sie zurückholt.
-- Commit-Fenster, Git-Log, Branches und Container sprechen Deutsch, vereinfachtes Chinesisch und Bulgarisch.
-- Tastenkürzel, Plugins und vertraute Orte in den Einstellungen haben Knöpfe in ihren Zeilen, für Maus und Tastatur.
-- Ein Klick öffnet ein Ergebnis von Search Everywhere.
+- Das Fenster spricht Deutsch, vereinfachtes Chinesisch und Bulgarisch. Die Übersetzungen stammen von einer KI und sind nicht von Muttersprachlern geprüft.
+- Eine Vorschau neben dem Code zeigt Markdown, JSON, CSV, SVG und Bilder.
+- Beim Schließen eines Projektfensters wird gefragt, ob arbeitende Agenten weiterlaufen oder anhalten.
+- Die neue Einstellungsseite „Rechte und Zugriff“ zeigt, was Agenten dürfen, und nimmt Rechte zurück.
+- Eine Einstellung, die die Sicherheit senkt, fragt nach, bevor sie eingeschaltet wird.
+- Change Sets, Knowledge, Memory und „Approve and Run“ des HTTP-Clients gehen mit der Tastatur.
+- Python funktioniert wieder mit älteren Versionen von basedpyright.
 
 In einfachen Worten: [Was ist neu](https://damiendrash.github.io/ferris-idea/whats-new/). Jede Änderung:
 [CHANGELOG.md](CHANGELOG.md).
@@ -167,7 +166,7 @@ MariaDB und SQLite.
   <img src="docs/images/database.webp" width="100%" alt="Fenster von Ferris IDEA mit einer SQL-Datei, die customers und orders verbindet, darunter das Ergebnisraster mit fünf Zeilen zu customer, city, orders und spent, rechts das Database-Toolfenster mit dem Schemabaum einer SQLite-Datenbank: vier Tabellen, die Spalten, Schlüssel und Indizes von orders und eine View">
 </p>
 
-<p align="center"><sub>SQL, Ergebnisraster und Schemabaum an einer erfundenen SQLite-Datenbank. Außerhalb des Bildschirms gezeichnet am 2026-12-27 mit einem Debug-Build aus dem Quellcode von v1.16.0.</sub></p>
+<p align="center"><sub>SQL, Ergebnisraster und Schemabaum an einer erfundenen SQLite-Datenbank. Außerhalb des Bildschirms gezeichnet am 2027-01-01 mit einem Debug-Build aus dem Quellcode für v1.21.0.</sub></p>
 
 **Debuggen und testen.** Breakpoints mit Bedingungen, Werte neben dem Code, Hot Swap für Java und ein Baum
 der Testergebnisse. **Funktioniert.**
@@ -228,7 +227,7 @@ Recht. Es gibt 21 Rechte für ein Projekt und 4 für eine Datenbankverbindung, u
 > Zeilen einer Datenbank, geht an den Anbieter seines Modells.
 > [Jede bekannte Grenze](https://damiendrash.github.io/ferris-idea/explanation/security-and-privacy/#known-limits)
 
-Ferris IDEA bietet 508 MCP-Werkzeuge. Gezählt mit v1.20.1 am 2026-12-31. Eine Anzahl sagt nichts über die
+Ferris IDEA bietet 510 MCP-Werkzeuge. Gezählt mit v1.21.0 am 2027-01-02. Eine Anzahl sagt nichts über die
 Tiefe: [alle Werkzeuge mit ihren Rechten](https://damiendrash.github.io/ferris-idea/reference/mcp-tools/).
 
 ## Jetzt nutzen, oder noch nicht

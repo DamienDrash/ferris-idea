@@ -1,11 +1,13 @@
 //! The pages of Settings › Appearance & Behavior › System Settings and Notifications, the editor
 //! scheme row of Appearance and the Advanced Settings page (`SPEC-0337`).
 
+use ferris_idea_core::AgentsWhenWindowCloses;
 use ferris_idea_core::advanced_settings::{AdvancedSetting, Kind, Value};
+use ferris_idea_i18n::{protected, t};
 use gpui::{Context, Window, div, prelude::*, px};
 
 use super::SettingsView;
-use super::options::{Mark, row_label};
+use super::options::{Mark, option_note, row_label};
 use crate::palette::{EDITOR_SCHEMES, Palette};
 use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
 use crate::settings_model::Page;
@@ -13,6 +15,7 @@ use crate::settings_rows::label_of;
 use crate::workbench_view::c;
 
 /// What the scheme row shows for an empty choice.
+// not-shown: compared; `settings-appearance-scheme-same-as-theme` is drawn
 pub(super) const SAME_AS_THEME: &str = "Same as theme";
 
 /// A row of a settings page, selected or not.
@@ -29,14 +32,33 @@ fn row(id: (&'static str, usize), on: bool, p: &Palette) -> gpui::Stateful<gpui:
         .when(!on, |d| d.hover(|s| s.bg(c(p.tree_hover))))
 }
 
-fn check(on: bool) -> &'static str {
+/// A value as `Value::shown` says it, in the language of the interface.
+fn value_shown(value: &Value) -> String {
+    match value {
+        Value::Switch(true) => t!("settings-on"),
+        Value::Switch(false) => t!("settings-off"),
+        Value::Text(t) if t.is_empty() => t!("settings-advanced-empty"),
+        other => other.shown(),
+    }
+}
+
+/// The name of an advanced setting and the sentence below it, in the language of the interface.
+pub(super) fn advanced_words(a: &AdvancedSetting) -> (String, String) {
+    crate::settings_rows::by_key(a.key)
+        .map_or_else(Default::default, |r| (r.shown(), r.hint_shown()))
+}
+
+pub(super) fn check(on: bool) -> &'static str {
     if on { "☑" } else { "☐" }
 }
+
+/// The row of what becomes of agents when their window closes, under the three switches.
+const AGENTS_CLOSING: usize = 3;
 
 impl SettingsView {
     /// The rows of System Settings: label, value and what the switch does (`SPEC-0337`
     /// behaviour 2).
-    fn system_rows(&self) -> [(&'static str, bool, &'static str); 3] {
+    fn system_rows(&self) -> [(String, bool, String); 3] {
         let s = &self.ide.system;
         [
             (
@@ -45,20 +67,20 @@ impl SettingsView {
                 // ⌘Q is a fixed key of the macOS application menu; other systems have no quit
                 // key in the bundled keymap (`SPEC-0028` v9 behaviour 14).
                 if cfg!(target_os = "macos") {
-                    "⌘Q and the menu ask first also with nothing unsaved; agents and scripts are not asked"
+                    t!("settings-quit-help-key")
                 } else {
-                    "the menu asks first also with nothing unsaved; agents and scripts are not asked"
+                    t!("settings-quit-help")
                 },
             ),
             (
                 label_of("system.reopen_last_project"),
                 s.reopen_last_project,
-                "off: Ferris IDEA asks for a folder when it starts without one",
+                t!("settings-reopen-help"),
             ),
             (
                 label_of("system.save_on_frame_deactivation"),
                 s.save_on_frame_deactivation,
-                "saves the window's modified files as Save All does; off by default",
+                t!("settings-save-help"),
             ),
         ]
     }
@@ -74,6 +96,15 @@ impl SettingsView {
                 }
                 (Page::SystemSettings, 2) => {
                     s.system.save_on_frame_deactivation = !s.system.save_on_frame_deactivation
+                }
+                (Page::SystemSettings, AGENTS_CLOSING) => {
+                    use AgentsWhenWindowCloses::{Ask, Keep, Stop};
+                    let now = &mut s.system.agents_when_window_closes;
+                    *now = match *now {
+                        Ask => Keep,
+                        Keep => Stop,
+                        Stop => Ask,
+                    }
                 }
                 (Page::Notifications, 0) => s.notifications.log_info = !s.notifications.log_info,
                 _ => {}
@@ -157,43 +188,55 @@ impl SettingsView {
                         .name(label)
                         .test_id(id)
                         .selected(on == Some(id))
+                        .focused(on == Some(id))
                         .action(AxAction::Click)
                         .effects(&[effect]),
                 )
         };
+        // Where the page's settings belong (`SPEC-0105` v9 behaviour 13).
+        let scope = |v: &Self| {
+            let scope = match v.lowering {
+                true => String::new(),
+                false => v.page.scope_shown(),
+            };
+            div()
+                .text_xs()
+                .line_height(px(14.))
+                .text_color(c(p.ui_muted))
+                .child(scope.clone())
+                .semantics(
+                    Semantics::new(Role::Label)
+                        .name(scope)
+                        .test_id("settings-page-scope"),
+                )
+        };
+        // The long sentence of the rights has a line of its own: in the gap beside the title it
+        // would take the height of the table.
+        let below = self.page == Page::AgentRights && !self.lowering;
         div()
-            .h(px(32.))
+            // As high as its sentence needs: half of one about security would say something else.
+            .min_h(px(32.))
+            .flex_none()
             .px_3()
+            .py(px(2.))
             .flex()
+            .when(below, |d| d.flex_wrap().pb_1())
             .items_center()
-            .gap_2()
+            .gap_x_2()
             .border_b_1()
             .border_color(c(p.separator))
             .child(
                 div()
-                    .flex_none()
+                    .map(|d| if below { d.flex_1() } else { d.flex_none() })
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(self.page.title()),
+                    .child(if self.lowering {
+                        protected!("rights-lowers-security").to_string()
+                    } else {
+                        self.page.shown()
+                    }),
             )
-            // Where the page's settings belong (`SPEC-0105` v9 behaviour 13).
-            .child({
-                let scope = self.page.scope().1;
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    // Two lines beside the buttons rather than half a sentence.
-                    .line_clamp(2)
-                    .text_xs()
-                    .line_height(px(14.))
-                    .text_color(c(p.ui_muted))
-                    .child(scope)
-                    .semantics(
-                        Semantics::new(Role::Label)
-                            .name(scope)
-                            .test_id("settings-page-scope"),
-                    )
-            })
-            .when(self.page_changed(), |d| {
+            .when(!below, |d| d.child(scope(self).flex_1().min_w_0()))
+            .when(self.page_changed() && !self.lowering, |d| {
                 let effect = if self.revert_guarded() {
                     Effect::Trust
                 } else {
@@ -202,7 +245,7 @@ impl SettingsView {
                 d.child(
                     button(
                         "settings-revert",
-                        ferris_idea_i18n::t!("settings-revert"),
+                        protected!("settings-revert").into(),
                         effect,
                     )
                     .on_click(
@@ -210,12 +253,12 @@ impl SettingsView {
                     ),
                 )
             })
-            .when(self.page_not_default(), |d| {
+            .when(self.page_not_default() && !self.lowering, |d| {
                 d.child(
                     // Only the question; what it does stands on its Reset.
                     button(
                         "settings-restore-defaults",
-                        ferris_idea_i18n::t!("settings-reset-page"),
+                        t!("settings-reset-page"),
                         Effect::None,
                     )
                     .on_click(cx.listener(
@@ -223,6 +266,7 @@ impl SettingsView {
                     )),
                 )
             })
+            .when(below, |d| d.child(scope(self).w_full()))
             .into_any_element()
     }
 
@@ -277,7 +321,12 @@ impl SettingsView {
 
     /// Enter in the field: the text is checked and applied; a refused text changes nothing and
     /// the note says why (behaviour 5).
-    pub(super) fn apply_advanced_field(&mut self, cx: &mut Context<Self>) -> bool {
+    /// A new address for problem reports asks first.
+    pub(super) fn apply_advanced_field(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let Some(a) = self
             .advanced_editing
             .and_then(ferris_idea_core::advanced_settings::find)
@@ -286,14 +335,20 @@ impl SettingsView {
         };
         let text = self.advanced_field.read(cx).state.buffer.text();
         let mut next = self.ide.clone();
-        match a.set(&mut next, Value::Text(text)) {
+        match a.set(&mut next, Value::Text(text.clone())) {
+            Ok(())
+                if a.key == super::exposing::REPORT_KEY
+                    && self.asks_before_report_address(&text, window, cx) =>
+            {
+                false
+            }
             Ok(()) => {
                 self.clear_note();
                 self.change_ide(|s| *s = next, cx);
                 true
             }
             Err(e) => {
-                self.tell(Err(format!("Not saved: {e}")));
+                self.tell(Err(t!("settings-value-not-saved", why = e.to_string())));
                 cx.notify();
                 false
             }
@@ -324,28 +379,63 @@ impl SettingsView {
                             label,
                             cx,
                         )
-                        .h_auto()
-                        .min_h(px(28.))
+                        .flex_wrap()
                         .child(
                             div()
+                                .debug_selector(move || format!("settings-system-hint-{i}"))
                                 .flex_1()
-                                .min_w_0()
+                                // Beside a long label the explanation takes a line of its own.
+                                .min_w(px(220.))
                                 .text_xs()
                                 .text_color(c(p.ui_muted))
                                 .child(hint),
                         )
                     }),
             )
-            .child(div().pt_2().text_xs().text_color(c(p.ui_muted)).child(
-                "A project always opens in a window of its own; an open project's window comes to the front.",
-            ))
+            .child(self.agents_when_closing_row(cx))
+            .child(
+                div()
+                    .pt_2()
+                    .text_xs()
+                    .text_color(c(p.ui_muted))
+                    .child(t!("settings-system-note")),
+            )
             .child(
                 div()
                     .text_xs()
                     .text_color(c(p.ui_muted))
-                    .child("Enter or Space switches the selected option"),
+                    .child(t!("settings-option-help")),
             )
             .into_any_element()
+    }
+
+    /// "When a window with working agents closes: Ask / Keep running / Stop" (`SPEC-0393` behaviour
+    /// 5), a choice that Enter, Space and a click move on; the person's alone.
+    fn agents_when_closing_row(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let now = match self.ide.system.agents_when_window_closes {
+            AgentsWhenWindowCloses::Ask => protected!("settings-agents-closing-ask").to_string(),
+            AgentsWhenWindowCloses::Keep => protected!("settings-agents-closing-keep").to_string(),
+            AgentsWhenWindowCloses::Stop => protected!("settings-agents-closing-stop").to_string(),
+        };
+        self.option_row(
+            ("settings-system", AGENTS_CLOSING),
+            format!("settings-system-{AGENTS_CLOSING}"),
+            Mark::Choice,
+            protected!("settings-agents-closing").to_string(),
+            cx,
+        )
+        .h_auto()
+        .min_h(px(28.))
+        .child(
+            div()
+                .relative()
+                .semantics(
+                    Semantics::new(Role::Label)
+                        .name(now.clone())
+                        .test_id("settings-agents-closing-value"),
+                )
+                .child(now),
+        )
     }
 
     /// Notifications (`SPEC-0337` behaviour 3).
@@ -366,42 +456,61 @@ impl SettingsView {
                 .h_auto()
                 .min_h(px(28.)),
             )
-            .child(div().pt_2().text_xs().text_color(c(p.ui_muted)).child(
-                "Failures are always kept, whatever this says. The status bar shows every note.",
-            ))
+            .child(
+                div()
+                    .pt_2()
+                    .text_xs()
+                    .text_color(c(p.ui_muted))
+                    .child(t!("settings-notes-help")),
+            )
             .into_any_element()
     }
 
     /// The scheme row of Appearance, row `i` of the page (`SPEC-0337` behaviour 4).
     pub(super) fn scheme_row(&self, i: usize, cx: &mut Context<Self>) -> gpui::AnyElement {
         let p = Palette::current();
+        let shown = match self.editor_scheme_shown() {
+            SAME_AS_THEME => t!("settings-appearance-scheme-same-as-theme"),
+            name => name.to_owned(),
+        };
         div()
             .pt_2()
             .child(
                 row(("settings-theme", i), i == self.selected, p)
                     .when(i == self.selected, |d| d.child(self.row_in_view()))
-                    .child(div().w(px(150.)).child(super::setting_label(
-                        "appearance.editor_scheme",
-                        &self.label_query(),
-                        p,
-                    )))
+                    .flex_wrap()
                     .child(
                         div()
-                            .min_w(px(120.))
-                            .child(match self.editor_scheme_shown() {
-                                SAME_AS_THEME => {
-                                    ferris_idea_i18n::t!("settings-appearance-scheme-same-as-theme")
-                                }
-                                name => name.to_owned(),
-                            }),
+                            .relative()
+                            .w(px(150.))
+                            .child(super::setting_label(
+                                "appearance.editor_scheme",
+                                &self.label_query(),
+                                p,
+                            ))
+                            .semantics(
+                                Semantics::new(Role::Label)
+                                    .name(label_of("appearance.editor_scheme"))
+                                    .test_id("settings-scheme-label"),
+                            ),
                     )
                     .child(
                         div()
-                            .text_xs()
-                            .text_color(c(p.ui_muted))
-                            .child(ferris_idea_i18n::t!(
-                                "settings-appearance-editor-scheme-hint"
-                            )),
+                            .relative()
+                            .min_w(px(120.))
+                            .child(shown.clone())
+                            .semantics(
+                                Semantics::new(Role::Label)
+                                    .name(shown)
+                                    .test_id("settings-scheme-value"),
+                            ),
+                    )
+                    .child(
+                        option_note(
+                            "settings-scheme-note".into(),
+                            t!("settings-appearance-editor-scheme-hint"),
+                        )
+                        .text_xs(),
                     )
                     .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
                         this.click_option(i, window, cx);
@@ -426,10 +535,12 @@ impl SettingsView {
             .child(
                 crate::metrics::field_frame()
                     .flex_1()
+                    .relative()
                     .child(self.advanced_search.clone())
+                    .children(self.tool_outline(0))
                     .semantics(
                         Semantics::new(Role::SearchInput)
-                            .name("Search advanced settings")
+                            .name(t!("settings-advanced-search"))
                             .value(self.advanced_query.clone())
                             .test_id("settings-advanced-search"),
                     ),
@@ -437,18 +548,21 @@ impl SettingsView {
             .child(
                 div()
                     .id("settings-advanced-modified-only")
+                    .relative()
+                    .children(self.tool_outline(1))
                     .flex()
                     .gap_1()
                     .cursor_pointer()
                     .child(check(only))
-                    .child("Show modified only")
+                    .child(t!("settings-advanced-modified-only"))
                     .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
                         this.toggle_advanced_modified_only(cx)
                     }))
                     .semantics(
                         Semantics::new(Role::CheckBox)
-                            .name("Show modified only")
+                            .name(t!("settings-advanced-modified-only"))
                             .checked(only)
+                            .focused(self.key_zone() == super::KeyZone::Tool(1))
                             .test_id("settings-advanced-modified-only")
                             .action(AxAction::Click)
                             .effects(&[Effect::None]),
@@ -466,15 +580,17 @@ impl SettingsView {
                     div()
                         .py_2()
                         .text_color(c(p.ui_muted))
-                        .child("No advanced setting matches the search."),
+                        .child(t!("settings-advanced-none")),
                 )
             })
             .children(rows.into_iter().enumerate().map(|(i, a)| {
+                let (label, hint) = advanced_words(a);
                 let value = a.value(&self.ide);
                 let modified = a.modified(&self.ide);
+                let lowers = a.key == super::exposing::REPORT_KEY;
                 let shown = match &value {
                     Value::Switch(b) => check(*b).to_owned(),
-                    other => other.shown(),
+                    other => value_shown(other),
                 };
                 let number = matches!(a.kind, Kind::Number { .. });
                 row(("settings-advanced-row", i), i == selected, p)
@@ -488,7 +604,23 @@ impl SettingsView {
                             .items_center()
                             .gap_2()
                             .w_full()
-                            .child(div().flex_1().min_w_0().child(row_label(a.label, a.label)))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(row_label(a.label, &label, label.clone()))
+                                    .when(lowers, |d| {
+                                        d.child(
+                                            div()
+                                                .debug_selector(|| "settings-lowers-badge".into())
+                                                .child(super::exposing::badge(i)),
+                                        )
+                                    }),
+                            )
                             .when(number, |d| {
                                 d.child(super::small_button(("advanced-less", i), "‹", p).on_click(
                                     cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
@@ -501,6 +633,9 @@ impl SettingsView {
                                 div()
                                     .max_w(px(320.))
                                     .truncate()
+                                    .when(lowers, |d| {
+                                        d.debug_selector(|| "settings-lowers-value".into())
+                                    })
                                     .when(editing == Some(a.key), |d| d.text_color(c(p.ui_muted)))
                                     .child(shown),
                             )
@@ -522,7 +657,7 @@ impl SettingsView {
                                         .border_color(c(p.separator))
                                         .text_xs()
                                         .hover(|s| s.bg(c(p.tree_hover)))
-                                        .child("Reset")
+                                        .child(t!("settings-reset-one"))
                                         .on_click(cx.listener(
                                             move |this, _: &gpui::ClickEvent, _, cx| {
                                                 cx.stop_propagation();
@@ -533,16 +668,16 @@ impl SettingsView {
                                 )
                             }),
                     )
-                    .child(div().text_xs().text_color(c(p.ui_muted)).child(format!(
-                        "{} · default {}{}",
-                        a.key,
-                        match a.default_value() {
-                            Value::Switch(b) => if b { "on" } else { "off" }.to_owned(),
-                            other => other.shown(),
-                        },
-                        if modified { " · modified" } else { "" }
-                    )))
-                    .child(div().text_xs().text_color(c(p.ui_muted)).child(a.description))
+                    .child(div().text_xs().text_color(c(p.ui_muted)).child({
+                        let value = value_shown(&a.default_value());
+                        if modified {
+                            t!("settings-advanced-key-modified", key = a.key, value = value)
+                        } else {
+                            t!("settings-advanced-key", key = a.key, value = value)
+                        }
+                    }))
+                    .child(div().text_xs().text_color(c(p.ui_muted)).child(hint))
+                    .children(self.exposing_lines(i, cx))
                     .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
                         if a.kind == Kind::Text {
                             this.selected = i;
@@ -553,6 +688,20 @@ impl SettingsView {
                             this.click_option(i, window, cx);
                         }
                     }))
+                    .semantics(
+                        Semantics::new(Role::ListItem)
+                            .name(label)
+                            .value(value_shown(&value))
+                            .test_id(format!("settings-advanced-row-{i}"))
+                            .selected(i == selected)
+                            .announced(
+                                i == selected
+                                    && self.key_zone() == super::KeyZone::Page
+                                    && !self.exposure_answers_have_keys(),
+                            )
+                            .action(AxAction::Click)
+                            .effects(&[Effect::Write]),
+                    )
             }))
             .child(
                 div()
@@ -560,24 +709,24 @@ impl SettingsView {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(
-                        div()
-                            .text_color(c(p.ui_muted))
-                            .child(match editing.and_then(ferris_idea_core::advanced_settings::find) {
-                                Some(a) => a.label,
-                                None => "Text value",
-                            }),
-                    )
+                    .child(div().text_color(c(p.ui_muted)).child(
+                        match editing.and_then(ferris_idea_core::advanced_settings::find) {
+                            Some(a) => advanced_words(a).0,
+                            None => t!("settings-advanced-text-value"),
+                        },
+                    ))
                     .child(
                         crate::metrics::field_frame()
                             .flex_1()
                             .child(self.advanced_field.clone()),
                     ),
             )
-            .child(div().text_xs().text_color(c(p.ui_muted)).child(
-                "Enter or Space switches, Left and Right change a number, Enter on a text puts it in the field \
-                 (Enter there saves). Delete resets the selected setting.",
-            ))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(c(p.ui_muted))
+                    .child(t!("settings-advanced-help")),
+            )
             .into_any_element()
     }
 

@@ -1,4 +1,4 @@
-<!-- translation-of: README.md blob: 21e114fb9717165a1e8b293ba9000b9d3d171666 review: needed -->
+<!-- translation-of: README.md blob: 9a65eada30cd5d67d9889121e3fd8aff44939f65 review: needed -->
 <!-- 本文件是 README.md 的简体中文译文。两者不一致时以英文版为准。上一行记录了翻译所依据的英文版本（git blob）。 -->
 <p align="center">
   <picture>
@@ -64,7 +64,7 @@
   <img src="docs/images/hero-dark.webp" width="100%" alt="Ferris IDEA 窗口打开一个小型 Python 项目：左侧是 Project 树，编辑器停在 pricing.py 的一个断点上，代码旁显示 discount 和 goods 的值；右侧的 AI Chat 中是一个演示智能体要编辑一个文件的请求、它的 diff 以及按钮 Don't allow、Don't allow, tell why… 和 Allow once；下方是 Debug 工具窗口，显示三个栈帧以及变量 discount、goods 和 lines">
 </p>
 
-<p align="center"><sub>停在断点处的 Python 程序，以及一项等待你答复的智能体编辑。2026-12-27 使用 v1.16.0 源码的调试构建离屏绘制。项目和智能体均为虚构。</sub></p>
+<p align="center"><sub>停在断点处的 Python 程序，以及一项等待你答复的智能体编辑。2027-01-01 使用面向 v1.21.0 的源码的调试构建离屏绘制。项目和智能体均为虚构。</sub></p>
 
 Ferris IDEA 是一款桌面 IDE：编辑器、代码智能、重构、调试器、Git、数据库工具、HTTP 客户端和终端都在同一个原生窗口里。
 它没有价格、不需要账号，也没有许可证检查。
@@ -108,17 +108,17 @@ brew install --cask damiendrash/tap/ferris-idea
 
 <a id="whats-new"></a><a id="whats-new-in-15"></a>
 
-## 1.20 的新内容
+## 1.21 的新内容
 
-发布于 2026-12-30。
+发布于 2027-01-02。
 
-- 新的 Overview 标签页列出你的项目及其代理任务：状态、最后一条消息、更改、检查和费用。
-- 概览以等待你处理的每个请求开头；可以直接在那里允许一条命令执行一次。
-- Commit 窗口中的 Rollback 会列出文件，并先把它们的文本保存到 Local History。
-- 已删除的文件在项目树中保留带删除线的一行，并有一个按钮可将其恢复。
-- Commit 窗口、Git 日志、分支和容器现在支持德语、简体中文和保加利亚语。
-- 设置中的快捷键、插件和受信任位置在各自的行上有按钮，可用鼠标或键盘操作。
-- 单击一次即可打开 Search Everywhere 的结果。
+- 窗口现在支持德语、简体中文和保加利亚语。译文由 AI 完成，尚未经母语人士校对。
+- 代码旁的预览可显示 Markdown、JSON、CSV、SVG 和图片。
+- 关闭项目窗口时会询问：正在工作的智能体继续运行还是停止。
+- 设置中的新页面 Permissions & Access 显示智能体可以做什么，并可收回权限。
+- 会降低安全性的设置在开启前会先询问。
+- Change Sets、Knowledge、Memory 以及 HTTP 客户端的 Approve and Run 可用键盘操作。
+- Python 重新支持较旧版本的 basedpyright。
 
 通俗说明见[新功能](https://damiendrash.github.io/ferris-idea/whats-new/)（英文）。全部改动见 [CHANGELOG.md](CHANGELOG.md)（英文）。
 
@@ -154,7 +154,7 @@ PHP、Ruby、HTML 和 CSS。**可用。**
   <img src="docs/images/database.webp" width="100%" alt="Ferris IDEA 窗口中是一个连接 customers 和 orders 的 SQL 文件，下方的结果表格显示 customer、city、orders 和 spent 的五行数据，右侧的 Database 工具窗口显示一个 SQLite 模式树：四个表，orders 的列、键和索引，以及一个视图">
 </p>
 
-<p align="center"><sub>虚构的 SQLite 数据库上的 SQL、结果表格和模式树。2026-12-27 使用 v1.16.0 源码的调试构建离屏绘制。</sub></p>
+<p align="center"><sub>虚构的 SQLite 数据库上的 SQL、结果表格和模式树。2027-01-01 使用面向 v1.21.0 的源码的调试构建离屏绘制。</sub></p>
 
 **调试与测试。** 条件断点、代码旁的变量值、Java 的热替换，以及测试结果树。**可用。**
 [调试程序](https://damiendrash.github.io/ferris-idea/guides/run-debug/debug/)（英文）
@@ -206,7 +206,7 @@ delete files of the workspace); nobody was asked. Only the user can grant it: �
 > 智能体读取的内容（包括数据库中的行）会发送给其模型的提供商。
 > [所有已知限制](https://damiendrash.github.io/ferris-idea/explanation/security-and-privacy/#known-limits)（英文）
 
-Ferris IDEA 提供 508 个 MCP 工具。于 2026-12-31 用 v1.20.1 统计。数量不说明深度：
+Ferris IDEA 提供 510 个 MCP 工具。于 2027-01-02 用 v1.21.0 统计。数量不说明深度：
 [全部工具及其权限](https://damiendrash.github.io/ferris-idea/reference/mcp-tools/)（英文）。
 
 <a id="use-it-or-not-yet"></a>

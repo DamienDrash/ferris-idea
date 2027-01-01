@@ -1,5 +1,5 @@
 ---
-# translation-of: docs/site/src/content/docs/start/connect-an-agent.mdx blob: 9bbe65ea71dc44b9296b143f008780b5ee1176e2 review: needed
+# translation-of: docs/site/src/content/docs/start/connect-an-agent.mdx blob: ac38c255ef36697b2a41018127ba31840ebdbfd6 review: needed
 title: KI-Agenten verbinden
 seoTitle: "Claude Code oder Cursor über MCP verbinden"
 description: Verbinde Claude Code, Cursor oder einen anderen MCP-Client mit einem Projekt, sieh die erste Ablehnung, vergib das Recht und finde den Aufruf im Protokoll.
@@ -34,7 +34,7 @@ Die ersten beiden brauchen kein offenes Fenster: Der Client startet `ferris-idea
      macos='claude mcp add ferris-idea -- /Applications/FerrisIDEA.app/Contents/MacOS/ferris-idea mcp "$PWD"'
      linux='claude mcp add ferris-idea -- /usr/bin/ferris-idea mcp "$PWD"'
      container={'claude mcp add ferris-idea -- docker run -i --rm -v "$PWD:/workspace" ghcr.io/damiendrash/ferris-idea'}
-     windows={'claude mcp add ferris-idea -- C:\\Tools\\ferris-idea-1.20.1-windows-x86_64\\ferris-idea.exe mcp "$PWD"'}
+     windows={'claude mcp add ferris-idea -- C:\\Tools\\ferris-idea-1.21.0-windows-x86_64\\ferris-idea.exe mcp "$PWD"'}
      note="Windows: in PowerShell, with the folder you unpacked the ZIP into; this form was not tested. The macOS form was tested with v1.16.0 and Claude Code 2.1.341 on 2026-12-27."
    />
 
@@ -90,8 +90,8 @@ In `.vscode/mcp.json`:
 </TabItem>
 <TabItem label="Claude Desktop">
 
-Lade `ferris-idea-mcp-1.20.1.mcpb` von der
-[Release-Seite](https://github.com/DamienDrash/ferris-idea/releases/tag/v1.20.1) und öffne die Datei.
+Lade `ferris-idea-mcp-1.21.0.mcpb` von der
+[Release-Seite](https://github.com/DamienDrash/ferris-idea/releases/tag/v1.21.0) und öffne die Datei.
 Claude Desktop fragt nach dem **Project folder**. Das Bundle startet das Ferris IDEA, das du installiert
 hast; liegt es nicht am üblichen Ort, setze **Ferris IDEA program** in den Einstellungen der Erweiterung.
 
@@ -126,7 +126,7 @@ von Anfang an mehr anzubieten, ergänze Gruppen in den Argumenten: `"--tools", "
 Über HTTP arbeitet der Agent mit dem Text in deinen offenen Editoren, nicht nur mit den gespeicherten
 Dateien.
 
-1. Öffne in Ferris IDEA **Settings › Tools › AI Assistant** und schalte **Serve MCP to local agents
+1. Öffne in Ferris IDEA **Settings › Tools › Permissions & Access** und schalte **Serve MCP to local agents
    over HTTP** ein.
 2. Öffne die neueste Datei in `mcp-http/` in deinem [Einstellungsordner](/de/start/update-and-uninstall/#what-stays-behind).
    Sie enthält die Adresse (`url`), die fertige Zeile `header` und je eine `url` für jedes offene Projekt.

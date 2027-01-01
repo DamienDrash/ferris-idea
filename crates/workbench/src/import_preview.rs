@@ -3,6 +3,7 @@
 //! Escape or "Cancel" closes without change.
 
 use ferris_idea_formats::Preview;
+use ferris_idea_i18n::t;
 use gpui::{Context, EventEmitter, FocusHandle, KeyDownEvent, Window, div, prelude::*, px};
 
 use crate::palette::Palette;
@@ -79,7 +80,7 @@ impl ImportPreview {
 
 fn button(
     id: &'static str,
-    label: &'static str,
+    label: String,
     enabled: bool,
     primary: bool,
 ) -> gpui::Stateful<gpui::Div> {
@@ -93,7 +94,7 @@ fn button(
         .border_color(c(p.separator))
         .when(primary && enabled, |d| d.bg(c(p.tree_selection)))
         .when(!enabled, |d| d.text_color(c(p.ui_dim)))
-        .child(label)
+        .child(label.clone())
 }
 
 impl Render for ImportPreview {
@@ -169,9 +170,11 @@ impl Render for ImportPreview {
                     .border_t_1()
                     .border_color(c(p.separator))
                     .child(
-                        button("import-share", "Share…", true, false).on_click(cx.listener(
-                            |_, _: &gpui::ClickEvent, _, cx| cx.emit(ImportPreviewEvent::Share),
-                        )),
+                        button("import-share", t!("rest-share"), true, false).on_click(
+                            cx.listener(|_, _: &gpui::ClickEvent, _, cx| {
+                                cx.emit(ImportPreviewEvent::Share)
+                            }),
+                        ),
                     )
                     .child(
                         crate::modal_layer::dialog_button(
@@ -183,9 +186,11 @@ impl Render for ImportPreview {
                             |_, _: &gpui::ClickEvent, _, cx| cx.emit(ImportPreviewEvent::Close),
                         )),
                     )
-                    .child(button("import-confirm", "Import", can, true).on_click(
-                        cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.confirm(cx)),
-                    )),
+                    .child(
+                        button("import-confirm", t!("rest-import"), can, true).on_click(
+                            cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.confirm(cx)),
+                        ),
+                    ),
             )
             .child(
                 div()
@@ -194,9 +199,9 @@ impl Render for ImportPreview {
                     .text_xs()
                     .text_color(c(p.ui_dim))
                     .child(if can {
-                        "Enter imports · Escape cancels · nothing changes before you import"
+                        t!("rest-import-hint")
                     } else {
-                        "This file cannot be imported: see the problems · Escape closes"
+                        t!("rest-import-problems")
                     }),
             )
     }

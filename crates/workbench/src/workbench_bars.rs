@@ -1,6 +1,7 @@
 //! What the side bars and the header show in the room they have: names, keys and words
 //! (`SPEC-0061` v28 behaviours 75 to 77). The drawing is in `workbench_toolbar_render.rs`.
 
+use ferris_idea_i18n::t;
 use ferris_idea_ui::tool_windows::{Side, ToolWindow};
 use gpui::{App, Context, KeyDownEvent, TextRun, Window, div, prelude::*, px};
 
@@ -36,6 +37,8 @@ pub(super) struct HeaderWords {
     pub(super) run: Option<String>,
     pub(super) debug: Option<String>,
     pub(super) stop: Option<String>,
+    /// The room of the longest word of the button for Code, Split and Preview.
+    pub(super) view: Option<f32>,
 }
 
 /// What gives way in the header.
@@ -48,10 +51,11 @@ enum Part {
     Run,
     Debug,
     Stop,
+    View,
 }
 
 /// The width of a text of `size` in the window's font.
-pub(super) fn measure(window: &Window, size: f32) -> impl Fn(&str) -> f32 + use<> {
+pub(crate) fn measure(window: &Window, size: f32) -> impl Fn(&str) -> f32 + use<> {
     let system = window.text_system().clone();
     let font = window.text_style().font();
     move |text| {
@@ -115,7 +119,7 @@ impl WorkbenchView {
         s.appearance.button_names = !s.appearance.button_names;
         if let Err(e) = crate::appearance::set_ide_settings(s, cx) {
             self.set_answer(
-                StatusAnswer::failure(format!("Settings not saved: {e}")),
+                StatusAnswer::failure(t!("small-settings-not-saved", why = e.to_string())),
                 cx,
             );
         }
@@ -220,7 +224,12 @@ impl WorkbenchView {
         let people = self.room_view().map_or(0, |v| v.avatars().shown.len()) as f32 * 26.;
         // Room for the macOS window buttons, and a free part to move the window by.
         let overview = m.button + 8. + self.overview_count_width(&text);
-        let fixed = 83. + 32. + menu + overview + widget(&project, 20.) + branch + shared + people;
+        let previews = super::show_as::previews_on(cx);
+        let [button, beside] = super::show_as::button_width();
+        let view = super::show_as::longest_word(&text);
+        let show_as = if previews { button + 8. } else { 0. };
+        let named = widget(&project, 20.) + branch + shared + people + show_as;
+        let fixed = 83. + 32. + menu + overview + named;
         let icons = if running { 6. } else { 5. };
         let right = widget(&config, 0.) + icons * (m.button + 4.) + 8. + 8.;
         let word = |id: &str| 2. * WORD_SPACE[0] + WORD_SPACE[1] + m.icon - m.button + text(id);
@@ -239,6 +248,7 @@ impl WorkbenchView {
         let mut parts = vec![
             part(Part::Fixed, fixed + right, 0),
             // The newest word gives way first: it takes no room from the older ones.
+            part(Part::View, if previews { view + beside } else { 0. }, 7),
             part(Part::Overview, word(&overview), 6),
             part(Part::SaveButton, m.button + 8., 1),
             part(Part::Save, word(&save), 5),
@@ -259,6 +269,7 @@ impl WorkbenchView {
             run: has(Part::Run).then_some(run),
             debug: has(Part::Debug).then_some(debug),
             stop: has(Part::Stop).then_some(stop),
+            view: has(Part::View).then_some(view),
         }
     }
 

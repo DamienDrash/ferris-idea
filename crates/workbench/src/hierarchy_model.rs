@@ -1,6 +1,7 @@
 //! Rows of the call hierarchy tool window (`SPEC-0082` v2): the tree of callers or callees as the
 //! visible rows with expand and collapse, free of the UI toolkit.
 
+use ferris_idea_i18n::t;
 use std::collections::HashSet;
 
 use ferris_idea_languages::insight::CallNode;
@@ -109,7 +110,7 @@ pub fn row_detail(n: &CallNode) -> String {
     };
     match n.call_sites.len() {
         0 | 1 => place,
-        k => format!("{place}  ({k} calls)"),
+        k => t!("hierarchy-calls", place = place.to_string(), n = k),
     }
 }
 

@@ -6,6 +6,7 @@
 //! What a key leads to is decided in [`ferris_idea_languages::spring_nav`]; this module asks it for
 //! the caret's place and opens what it answers.
 
+use ferris_idea_i18n::t;
 use std::ops::Range;
 use std::path::Path;
 
@@ -107,7 +108,8 @@ pub(crate) fn folder_of(root: &Path, file: &Path) -> String {
 fn definition_row(d: &ferris_idea_languages::spring_nav::KeyDefinition) -> String {
     let mut row = file_line(&d.file, d.line);
     if let Some(p) = &d.profile {
-        row.push_str(&format!("  profile {p}"));
+        row.push_str("  ");
+        row.push_str(&t!("rest-profile", name = p));
     }
     if let Some(v) = &d.value {
         row.push_str(&format!("  = {v}"));
@@ -161,7 +163,7 @@ impl WorkbenchView {
         let key = here.info.key.clone();
         let (title, rows, places): (String, Vec<String>, Vec<Place>) = if here.in_code {
             (
-                format!("Definitions of {key}"),
+                t!("rest-definitions-of", key = &key),
                 here.info.definitions.iter().map(definition_row).collect(),
                 here.info
                     .definitions
@@ -175,7 +177,7 @@ impl WorkbenchView {
             )
         } else {
             (
-                format!("Usages of {key}"),
+                t!("rest-usages-of", key = &key),
                 here.info
                     .usages
                     .iter()
@@ -195,13 +197,9 @@ impl WorkbenchView {
         match places.as_slice() {
             [] => {
                 self.status = Some(if here.in_code {
-                    format!(
-                        "The configuration key '{key}' is not defined in the application configuration"
-                    )
+                    t!("rest-key-undefined", key = &key)
                 } else {
-                    format!(
-                        "The configuration key '{key}' is not read in the project's Java sources"
-                    )
+                    t!("rest-key-unread", key = &key)
                 });
                 cx.notify();
             }

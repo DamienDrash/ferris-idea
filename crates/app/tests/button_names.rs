@@ -72,7 +72,10 @@ mod shown {
             cx.update(|cx| {
                 ferris_idea_workbench::fonts::register(cx);
                 cx.set_global(IdeSettingsFile(settings.to_path_buf()));
-                cx.set_global(CurrentIdeSettings(ferris_idea_core::IdeSettings::default()));
+                let ide = ferris_idea_core::IdeSettings::default();
+                // As the application does: a process that never chose a language stays English.
+                ferris_idea_workbench::language::apply_at_start(&ide);
+                cx.set_global(CurrentIdeSettings(ide));
             });
             let root = root.to_path_buf();
             let mut made = None;
@@ -110,6 +113,10 @@ mod shown {
                 s.appearance.button_names = names;
                 set_ide_settings(s, cx).unwrap();
             });
+            assert_eq!(
+                ferris_idea_workbench::language::current_language(),
+                language
+            );
             let project = match language {
                 "de" => "Projekt",
                 "bg" => "Проект",

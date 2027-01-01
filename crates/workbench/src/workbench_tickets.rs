@@ -4,6 +4,7 @@
 //! The store is [`ferris_idea_core::tickets`]; what the window shows is
 //! [`crate::tickets_model`]; the view is [`crate::tickets_view`].
 
+use ferris_idea_i18n::t;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -165,7 +166,7 @@ impl WorkbenchView {
             .or_else(ferris_idea_core::user_config_dir);
         let root = self.root.clone();
         let task = cx.background_executor().spawn(async move {
-            let settings = settings.ok_or_else(|| "no settings folder is known".to_owned())?;
+            let settings = settings.ok_or_else(|| t!("tickets-no-settings"))?;
             let grant_file = settings.join(ferris_idea_core::GRANT_FILE);
             let (store, _) = workspace_store(&grant_file, &root);
             let now = now();

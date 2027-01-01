@@ -1,6 +1,7 @@
 //! The theme popup of Quick Switch Scheme (`SPEC-0060` v5): the bundled themes, the chosen one
 //! marked; Enter switches.
 
+use ferris_idea_i18n::t;
 use ferris_idea_ui::theme::ThemeId;
 use gpui::{Context, EventEmitter, FocusHandle, KeyDownEvent, Window, div, prelude::*, px};
 
@@ -45,9 +46,9 @@ impl ThemesView {
             .iter()
             .map(|t| {
                 if *t == now {
-                    format!("✓ {}", t.name())
+                    format!("✓ {}", crate::menu_texts::theme(*t))
                 } else {
-                    t.name().to_owned()
+                    crate::menu_texts::theme(*t)
                 }
             })
             .collect()
@@ -112,7 +113,7 @@ impl Render for ThemesView {
                     .pb_1()
                     .text_xs()
                     .text_color(c(p.ui_dim))
-                    .child("Theme"),
+                    .child(t!("small-theme")),
             )
             .children(ThemeId::ALL.iter().enumerate().map(|(i, t)| {
                 div()
@@ -132,7 +133,7 @@ impl Render for ThemesView {
                             .flex_none()
                             .child(if *t == now { "✓" } else { "" }),
                     )
-                    .child(div().flex_1().child(t.name()))
+                    .child(div().flex_1().child(crate::menu_texts::theme(*t)))
                     .child(div().text_color(c(p.ui_dim)).child(format!("{}", i + 1)))
                     .on_click(
                         cx.listener(move |this, _: &gpui::ClickEvent, _, cx| this.choose(i, cx)),

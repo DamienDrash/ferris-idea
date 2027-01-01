@@ -89,10 +89,13 @@ impl ExtraRoots {
 }
 
 /// Name of the libraries node for programs; the window shows [`ProjectTree::rows`]' words.
+// not-shown: the name for programs
 pub const LIBRARIES: &str = "External Libraries";
 /// Name of the scratches node, for programs.
+// not-shown: the name for programs
 pub const SCRATCHES: &str = "Scratches and Consoles";
 /// Name of the folder of scratch files below it, for programs.
+// not-shown: the name for programs
 const SCRATCH_FOLDER: &str = "Scratches";
 
 /// The entries of "External Libraries" for the project at `root` (`SPEC-0061` v4 behaviour 16):
@@ -1017,6 +1020,7 @@ impl ProjectTree {
                     .flat_map(|e| {
                         [
                             (SCRATCH_FOLDER, e.scratches.clone()),
+                            // not-shown: the name for programs; `words` words it
                             ("Database Consoles", Some(e.consoles.clone())),
                         ]
                     })
@@ -1123,7 +1127,7 @@ impl ProjectTree {
         for (base, members) in &bundles {
             top.push((
                 true,
-                format!("Resource Bundle '{base}'"),
+                t!("e3-tree-bundle", name = base.to_string()),
                 entries[members[0]].2.clone(),
                 NodeKind::Bundle,
             ));
@@ -1258,6 +1262,15 @@ impl ProjectTree {
                 })
             }
             _ => None,
+        }
+    }
+
+    /// The name a row's test id is made of: the English one where the window translates it, so the
+    /// id is the same in every language (`SPEC-0369` behaviour 3).
+    pub fn id_name<'a>(&'a self, id: usize, shown: &'a str) -> &'a str {
+        match self.words(id) {
+            Some(_) => &self.nodes[id].name,
+            None => shown,
         }
     }
 
@@ -1481,12 +1494,15 @@ impl ProjectTree {
                 });
                 // A bundle names its base file (SPEC-0212 v3 behaviour 7).
                 if file || matches!(n.kind, NodeKind::Bundle | NodeKind::Deleted { .. }) {
+                    // not-shown: a field of the reply to agents
                     row["path"] = shown(&n.path).into();
                 }
                 if n.dir {
+                    // not-shown: a field of the reply to agents
                     row["expanded"] = r.expanded.into();
                 }
                 if file && n.dir {
+                    // not-shown: a field of the reply to agents
                     row["folders"] = self
                         .folders(r.id)
                         .into_iter()
@@ -1495,6 +1511,7 @@ impl ProjectTree {
                         .into();
                 }
                 if let Some(info) = self.folder_info(r.id) {
+                    // not-shown: a field of the reply to agents
                     row["role"] = serde_json::to_value(info.role).unwrap_or_default();
                 }
                 row
@@ -1513,16 +1530,19 @@ impl ProjectTree {
     pub fn act(&mut self, action: &str, path: &Path) -> Result<(), String> {
         let id = self
             .walk(path)
+            // not-shown: agents read it
             .ok_or_else(|| format!("`{}` is not in the project tree", path.display()))?;
         let id = self.tail(id);
         match action {
             "select" => self.select_one(id),
             "expand" | "collapse" | "expand_all" if !self.nodes[id].dir => {
+                // not-shown: agents read it
                 return Err(format!("`{}` is a file", path.display()));
             }
             "expand" => self.expand(id),
             "expand_all" => self.expand_below(id),
             "collapse" => self.collapse(id),
+            // not-shown: agents read it
             other => return Err(format!("unknown action `{other}`")),
         }
         Ok(())

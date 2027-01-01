@@ -1,6 +1,6 @@
 # SPEC-0058: Editor view
 
-- **Version:** 6 · **Date:** 2026-12-27 (v6: a second save no longer overwrites a file changed on disk, behaviours 10 and 12); 2026-11-16 (v5: the gutter icons answer to keys, `EditorFocusGutter`, behaviour 13, AK-8; twelfth package of docs/research/KEYMAP_COVERAGE.md); 2026-11-15 (v4 after OBS-0065 S1: Save All saved only the editor in
+- **Version:** 7 · **Date:** 2026-12-31 (v7: the marks in the gutter have words, a ▶ is 24 px to hit, behaviour 14, AK-9); 2026-12-27 (v6: a second save no longer overwrites a file changed on disk, behaviours 10 and 12); 2026-11-16 (v5: the gutter icons answer to keys, `EditorFocusGutter`, behaviour 13, AK-8; twelfth package of docs/research/KEYMAP_COVERAGE.md); 2026-11-15 (v4 after OBS-0065 S1: Save All saved only the editor in
   front; it now saves every editor of the window with unsaved changes, behaviour 12, AK-7; v3: saving when the window loses the focus is a setting, SPEC-0337 behaviour 2; v2: saving with local history, changes on disk)
 - **Sources:** GEN (how IDE editors draw and handle a document: gutter with line numbers, caret row,
   selections, carets, mouse selection, input methods; F-010), SPEC-0057 (editor commands), SPEC-0028
@@ -86,6 +86,13 @@ the editor commands of SPEC-0057.
     status bar says "No gutter icons in the visible part of the editor". A one-line field has no
     gutter. [GEN]
 
+14. **Marks with words (v7):** every icon of behaviour 13 is a button of the semantic tree inside the
+    editor, named after what it is or does and its line ("Run or debug, line 12"). The one that has the
+    keys is announced as ↑ ↓ ← → move. A screen reader may press it; a client of the UI driver may not,
+    because the icons declare no effects (SPEC-0319 behaviour 35). A ▶ can be hit in 24 × 24 px, also where
+    lines are lower; between two of them the nearer one counts. No line of the text moves down for it.
+    [STD: WCAG 2.2, 2.5.8; GEN]
+
 ## Acceptance criteria
 - **AK-1** Tab expansion with mapping between columns and display bytes, gutter width, capture colours
   and scroll arithmetic (unit tests).
@@ -108,6 +115,8 @@ the editor commands of SPEC-0057.
   line and place, start line, moves stop at the ends); window test
   `crates/workbench/tests/it/twelfth_package_keymap.rs`: `the_gutter_icons_answer_to_keys`
   (macOS; written, not yet built).
+- **AK-9** (v7, behaviour 14) Window test `gutter_words::the_marks_have_words_and_a_run_mark_is_24_px`:
+  names and lines, what is announced as the keys move, the size of a ▶, a click at its edge.
 
 ## Out of scope
 Soft wraps, folding in the view, inlay hints, error stripes and gutter icons, minimap, tabs and the

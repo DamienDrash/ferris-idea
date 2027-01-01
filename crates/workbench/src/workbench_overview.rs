@@ -12,7 +12,7 @@ use gpui::{App, AppContext, Context, Div, Entity, Stateful, Window, div, prelude
 use super::answer::does;
 use super::bars::with_word;
 use super::{WorkbenchView, c};
-use crate::overview_feed::{self, OverviewFeed};
+use crate::overview_feed::{self, OverviewFeed, WithoutWindow};
 use crate::overview_view::{OverviewEvent, OverviewView};
 use crate::palette::Palette;
 use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
@@ -33,6 +33,8 @@ pub(super) struct OverviewState {
     shown: bool,
     /// How many tasks wait, as the header shows it.
     waiting: usize,
+    /// The agents without a window, whose sign stands beside that number (`SPEC-0393` behaviour 8).
+    without_window: WithoutWindow,
     _feed: gpui::Subscription,
     _events: Option<gpui::Subscription>,
 }
@@ -42,13 +44,17 @@ impl OverviewState {
     pub(super) fn new(cx: &mut Context<WorkbenchView>) -> Self {
         let feed = overview_feed::shared(cx);
         let follow = cx.observe(&feed, |this, feed, cx| {
-            let waiting = feed.read(cx).overview().now.waiting;
-            if std::mem::replace(&mut this.overview.waiting, waiting) != waiting {
+            let feed = feed.read(cx);
+            let now = (feed.overview().now.waiting, feed.without_window());
+            let state = &mut this.overview;
+            if (state.waiting, state.without_window) != now {
+                (state.waiting, state.without_window) = now;
                 cx.notify();
             }
         });
         Self {
             waiting: feed.read(cx).overview().now.waiting,
+            without_window: feed.read(cx).without_window(),
             feed,
             view: None,
             shown: false,
@@ -103,7 +109,7 @@ impl WorkbenchView {
         }
     }
 
-    fn show_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn show_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.merge.is_some() {
             // The merge holds answers not saved yet: it is ended by the person, not by this.
             self.status = Some(t!("overview-merge-first"));
@@ -226,14 +232,10 @@ impl WorkbenchView {
                     crate::icon_images::icon("ferris-idea/overview"),
                     div().whitespace_nowrap().child(t!("overview-title")),
                 ))
-                .child(
+                .child(crate::metrics::tab_close(
                     div()
                         .id("overview-tab-close")
-                        .size(px(16.))
-                        .flex_none()
-                        .rounded(px(3.))
-                        .hover(|s| s.bg(c(p.toolbar_hover)))
-                        .relative()
+                        .group("overview-tab-close")
                         .semantics(
                             Semantics::new(Role::Button)
                                 .name(close)
@@ -241,12 +243,18 @@ impl WorkbenchView {
                                 .action(AxAction::Click)
                                 .effects(&[Effect::None]),
                         )
-                        .child(crate::icon_images::icon("general/closeSmall"))
+                        .child(
+                            div()
+                                .size(px(crate::metrics::TAB_CLOSE_SIZE))
+                                .rounded(px(3.))
+                                .group_hover("overview-tab-close", |s| s.bg(c(p.toolbar_hover)))
+                                .child(crate::icon_images::icon("general/closeSmall")),
+                        )
                         .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
                             cx.stop_propagation();
                             this.close_overview(window, cx);
                         })),
-                )
+                ))
                 .on_mouse_up(
                     gpui::MouseButton::Middle,
                     cx.listener(|this, _, window, cx| this.close_overview(window, cx)),
@@ -267,19 +275,33 @@ impl WorkbenchView {
         self.overview.waiting
     }
 
-    /// The width of the number in the header's button, with its gap.
+    /// The agents without a window, as the header shows them (`SPEC-0393` behaviour 8).
+    pub fn agents_without_window(&self) -> WithoutWindow {
+        self.overview.without_window
+    }
+
+    /// What stands beside the icon of the header's button: the number that waits, and the agents
+    /// without a window.
+    fn overview_signs(&self) -> impl Iterator<Item = String> + use<> {
+        let waiting = self.overview.waiting;
+        let waiting = (waiting > 0).then(|| waiting.to_string());
+        waiting
+            .into_iter()
+            .chain(self.overview.without_window.words())
+    }
+
+    /// The width of the signs in the header's button, with their gaps.
     pub(super) fn overview_count_width(&self, text: &impl Fn(&str) -> f32) -> f32 {
-        match self.overview.waiting {
-            0 => 0.,
-            n => text(&n.to_string()) + COUNT_SPACE + 4. * COUNT_PADDING + 2.,
+        let signs = self.overview_signs();
+        let each = signs.map(|s| text(&s) + COUNT_SPACE + 2. * COUNT_PADDING + 2.);
+        match each.sum::<f32>() {
+            0. => 0.,
+            signs => signs + 2. * COUNT_PADDING,
         }
     }
 
     /// The button of the header, left of the project's name (behaviour 22), with its `word` when
-    /// there is room.
-    ///
-    /// Place for M26.3 (agents that run without a window): a sign beside the number here, its
-    /// width in [`Self::overview_count_width`], its words in [`Self::overview_button_name`].
+    /// there is room. Its signs always stand: an agent never runs without a window unnoticed.
     pub(super) fn overview_button(
         &self,
         word: Option<String>,
@@ -288,7 +310,7 @@ impl WorkbenchView {
         let p = Palette::current();
         let m = &p.metrics.toolbar;
         let front = self.overview_shown();
-        let count = self.overview.waiting;
+        let signs: Vec<String> = self.overview_signs().collect();
         let button = div()
             .id("overview-button")
             .map(crate::welcome_view::stop)
@@ -304,24 +326,23 @@ impl WorkbenchView {
             .hover(|s| s.bg(c(p.toolbar_hover)))
             .children(crate::title_bar::control())
             .tip(declared!(MAIN_TOOLBAR, "overview-button"))
-            .when(count > 0, |d| d.px(px(COUNT_PADDING)))
+            .when(!signs.is_empty(), |d| d.px(px(COUNT_PADDING)))
             .child(crate::icon_images::icon_sized(
                 "ferris-idea/overview",
                 m.icon,
             ));
         with_word(button, word, true)
-            .when(count > 0, |d| {
-                d.child(
-                    div()
-                        .ml(px(COUNT_SPACE))
-                        .px(px(COUNT_PADDING))
-                        .rounded_full()
-                        .border_1()
-                        .border_color(c(p.separator))
-                        .text_color(c(p.ui_text))
-                        .child(count.to_string()),
-                )
-            })
+            .children(signs.into_iter().map(|sign| {
+                div()
+                    .ml(px(COUNT_SPACE))
+                    .px(px(COUNT_PADDING))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(c(p.separator))
+                    .whitespace_nowrap()
+                    .text_color(c(p.ui_text))
+                    .child(sign)
+            }))
             .semantics(does(
                 Semantics::new(Role::Button)
                     .name(self.overview_button_name())
@@ -336,12 +357,11 @@ impl WorkbenchView {
             }))
     }
 
-    /// What the button in the header is called: with the number that waits.
+    /// What the button in the header is called: with the number that waits and the agents without
+    /// a window.
     pub(super) fn overview_button_name(&self) -> String {
-        match self.overview.waiting {
-            0 => t!("overview-title"),
-            n => t!("overview-button-waiting", count = n),
-        }
+        let without = self.overview.without_window;
+        without.button_name(self.overview.waiting)
     }
 }
 

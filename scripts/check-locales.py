@@ -17,7 +17,9 @@ as the last one stands for every id with that start, where a test of the code co
 A file of English with the line `### protected: bundled texts only` holds the texts of questions about
 security (behaviour 34): they are asked for with `protected!("id"…)` or named in `// i18n-protected-id:`,
 and with nothing else. crates/workbench/tests/protected_questions.txt names every source file that marks
-a control as the person's own decision.
+a control as the person's own decision. What draws a question (an alert, its buttons, a `DrawnQuestion`) and
+what describes such a control hold no `t!(…)` at all; a notice that asks nothing says so beside it with
+`// i18n-no-question: <why>`.
 Syntax errors and terms are the crate's tests' (`cargo test -p ferris-idea-i18n`).
 """
 import importlib.util
@@ -43,6 +45,11 @@ ORDINARY_AS_PROTECTED = re.compile(r'Protected::english\(\s*(?:&?\s*)?(?:\w+::)*
 VIEWS = pathlib.Path('crates/workbench/src')
 QUESTIONS = pathlib.Path('crates/workbench/tests/protected_questions.txt')
 DECISION = re.compile(r'Effect::Trust\b|Reserved::(?:Decision|Trust|Settings|Keychain|Secret)\b')
+# What draws a question, and what describes a control: their brackets hold no ordinary text of a question.
+QUESTION = re.compile(r'\.prompt\(|PromptButton::\w+\(|\bDrawnQuestion \{|\bDrawnQuestion::notice\(|\bfor_the_person\(')
+CONTROL = re.compile(r'\.semantics\(')
+ORDINARY = re.compile(r'(?:\bt!|i18n::message(?:_with)?)\(\s*"([a-z0-9][a-z0-9.-]*)"')
+NO_QUESTION = re.compile(r'//\s*i18n-no-question:\s*\S')
 UNIT_TESTS = re.compile(r'^#\[cfg\(test\)\]\s*mod \w+ \{.*?^\}', re.M | re.S)
 
 
@@ -93,6 +100,21 @@ def catalogue(root):
     return out
 
 
+def twice(root):
+    """A message id in two files of one language: one replaces the other without a word."""
+    errors = []
+    for folder in sorted(p for p in (root / LOCALES).glob('*') if p.is_dir()):
+        first = {}
+        for f in sorted(folder.glob('*.ftl')):
+            for ident in sorted(parse(f.read_text(encoding='utf-8'))):
+                if '.' in ident:
+                    continue
+                if ident in first:
+                    errors.append(f'{LOCALES}/{folder.name}/: `{ident}` is in {first[ident]} and in {f.name}')
+                first.setdefault(ident, f.name)
+    return errors
+
+
 def protected_ids(root):
     """Every id of the English files that are protected."""
     out = set()
@@ -122,6 +144,33 @@ def uses(root):
     return ordinary, protected, passed_off
 
 
+def brackets(code, start):
+    """The text from the opening bracket at `start` to its closing one; strings and comments are skipped."""
+    depth = 0
+    for m in re.compile(r'"(?:\\.|[^"\\])*"|//[^\n]*|[(){}]', re.S).finditer(code, start):
+        if m.group() in '({':
+            depth += 1
+        elif m.group() in ')}':
+            depth -= 1
+            if depth == 0:
+                return code[start:m.end()]
+    return code[start:]
+
+
+def ordinary_in_questions(code):
+    """(offset, id) of each ordinary message that stands in a question or on a control only the person
+    presses. A notice that asks nothing says so beside it: `// i18n-no-question: <why>`."""
+    out, quiet = [], 0
+    for m in sorted([*QUESTION.finditer(code), *CONTROL.finditer(code)], key=lambda m: m.start()):
+        held = brackets(code, m.end() - 1)
+        asks = m.re is QUESTION or DECISION.search(held)
+        if any(NO_QUESTION.search(line) for line in code[:m.start()].rsplit('\n', 3)[1:-1]):
+            quiet = max(quiet, m.end() - 1 + len(held))
+        if asks and m.start() >= quiet:
+            out += [(m.end() - 1 + t.start(), t.group(1)) for t in ORDINARY.finditer(held)]
+    return sorted(set(out))
+
+
 def check_protected(root, ordinary, protected, passed_off):
     """The rules of behaviour 34."""
     errors = []
@@ -142,7 +191,12 @@ def check_protected(root, ordinary, protected, passed_off):
     deciding = set()
     for f in sorted((root / VIEWS).rglob('*.rs')):
         code = f.read_text(encoding='utf-8', errors='replace')
-        code = re.sub(r'//[^\n]*', '', UNIT_TESTS.sub('', code))
+        code = UNIT_TESTS.sub('', code)
+        for at, ident in ordinary_in_questions(code):
+            line = code.count('\n', 0, at) + 1
+            errors.append(f'{f.relative_to(root)}:{line}: a question of the person shows `{ident}`, an ordinary '
+                          'message; move it to a protected file and ask for it with protected!')
+        code = re.sub(r'//[^\n]*', '', code)
         if DECISION.search(code):
             deciding.add(f.relative_to(root / VIEWS).as_posix())
     for file in sorted(deciding - listed):
@@ -161,6 +215,7 @@ def check(root):
     ordinary, protected, passed_off = uses(root)
     used = {**ordinary, **protected}
     errors += check_protected(root, ordinary, protected, passed_off)
+    errors += twice(root)
     for ident, where in sorted(used.items()):
         if ident not in english and not ident.endswith('*'):
             errors.append(f'{where}: asks for `{ident}`, which {LOCALES}/{SOURCE}/ does not define')
@@ -258,6 +313,9 @@ def selftest():
     many = {**good, 'crates/workbench/src/x.rs': '// i18n-id: other-*\n',
             'crates/i18n/locales/en/o.ftl': 'other-a = A\nother-b = B\n'}
     assert check(tree(many)) == [], check(tree(many))
+    for tag in ('en', 'de'):
+        fails({f'crates/i18n/locales/{tag}/second.ftl': 'welcome-open = Two\n'},
+              f'locales/{tag}/: `welcome-open` is in second.ftl and in welcome.ftl')
     # AK-25: protected texts stay apart from the others, and no decision is forgotten.
     fails({'crates/workbench/src/x.rs': 't!("share-start")'}, 'x.rs:1: `share-start` is protected')
     fails({'crates/workbench/src/x.rs': '\n// i18n-id: share-role-a\n'}, 'x.rs:2: `share-role-a` is protected')
@@ -266,6 +324,16 @@ def selftest():
     fails({'crates/workbench/src/x.rs': 'node.reserved(Reserved::Keychain)'}, 'x.rs: holds a decision')
     fails({'crates/workbench/src/share.rs': 'protected!("share-start");\n// i18n-protected-id: share-role-a\n'},
           'share.rs holds no decision')
+    asks = 'a question of the person shows `welcome-open`'
+    for code in ('let b = [\n  gpui::PromptButton::ok(t!("welcome-open")),\n];',
+                 'window.prompt(Level::Info, &t!("welcome-open"), None, &b, cx)',
+                 'DrawnQuestion {\n  message: t!("welcome-open"),\n}',
+                 'b.semantics(node(t!("welcome-open"), ")").effects(&[Effect::Trust]))'):
+        fails({'crates/workbench/src/share.rs': good['crates/workbench/src/share.rs'] + code}, asks)
+    calm = {**good, 'crates/workbench/src/x.rs':
+            'b.semantics(node(t!("welcome-open")).effects(&[Effect::Write]))\n'
+            '// i18n-no-question: only OK\nwindow.prompt(&t!("welcome-open"))\n'}
+    assert check(tree(calm)) == [], check(tree(calm))
     print('check-locales selftest: ok')
 
 

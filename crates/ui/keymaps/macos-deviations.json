@@ -112,6 +112,27 @@
     "reason": "An action of Ferris IDEA's own; F6 alone is Move."
   },
   {
+    "action": "FerrisIDEA.ViewCode",
+    "change": "add",
+    "shortcut": "alt meta 4",
+    "decided_by": "SPEC-0394",
+    "reason": "An action of Ferris IDEA's own: it shows a file as code, as code with its preview or as the preview."
+  },
+  {
+    "action": "FerrisIDEA.ViewPreview",
+    "change": "add",
+    "shortcut": "alt meta 6",
+    "decided_by": "SPEC-0394",
+    "reason": "An action of Ferris IDEA's own: it shows a file as code, as code with its preview or as the preview."
+  },
+  {
+    "action": "FerrisIDEA.ViewSplit",
+    "change": "add",
+    "shortcut": "alt meta 5",
+    "decided_by": "SPEC-0394",
+    "reason": "An action of Ferris IDEA's own: it shows a file as code, as code with its preview or as the preview."
+  },
+  {
     "action": "Git.Branches",
     "change": "add",
     "shortcut": "control shift BACK_QUOTE",

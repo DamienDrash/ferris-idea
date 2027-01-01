@@ -9,6 +9,7 @@
 //! folder with a folder of its own state (`<settings>/remote/projects/<key>/<name>`, 0700), which
 //! also takes the window's own files (tool window layout, recent files).
 
+use ferris_idea_i18n::protected;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -201,6 +202,8 @@ pub(super) struct RemoteWindow {
     on_disk: HashSet<PathBuf>,
     /// Documents asked for whose text has not arrived yet.
     opening: HashSet<PathBuf>,
+    /// The agents at work on the host (`SPEC-0393` behaviour 31).
+    pub(super) agents: super::host_agents::HostAgents,
     /// The kept copies have not been offered yet (`SPEC-0317` v30 detail 36).
     offer_due: bool,
 }
@@ -232,7 +235,7 @@ pub fn open_live_window(live: LiveProject, cx: &mut App) -> Result<AnyWindowHand
     {
         return Ok(w);
     }
-    let base = state_dir(cx).ok_or("no settings folder for remote projects")?;
+    let base = state_dir(cx).ok_or("no settings folder for remote projects")?; // not-shown: an MCP answer; crate_words words it in the form
     // A folder on this computer is the window's root itself (`SPEC-0317` v15 detail 1); another
     // host's folder gets an empty stand-in of its own.
     let local = host == ferris_idea_remote::local::LOCAL;
@@ -318,6 +321,7 @@ impl WorkbenchView {
             workspaces: Vec::new(),
             on_disk: HashSet::new(),
             opening: HashSet::new(),
+            agents: Default::default(),
             offer_due: true,
         });
         // Host terminals live with their session (`SPEC-0318` v2 detail 2): no saved tabs. The
@@ -361,10 +365,7 @@ impl WorkbenchView {
         if !self.files_elsewhere() {
             return false;
         }
-        self.status = Some(
-            "Cut, copy and paste of files are not available in a project on another machine yet; use Rename"
-                .into(),
-        );
+        self.status = Some(t!("remote-no-clipboard"));
         cx.notify();
         true
     }
@@ -552,9 +553,10 @@ impl WorkbenchView {
             return Ok(());
         }
         if self.remote_unsaved(path) {
-            return Err(format!(
-                "save {} first; its text is held by the backend",
-                path.file_name()
+            return Err(t!(
+                "remote-save-first",
+                name = path
+                    .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_default()
             ));
@@ -656,15 +658,15 @@ impl WorkbenchView {
         let state = r.live.state();
         let pending: usize = r.states.values().map(|s| s.pending).sum();
         let waiting = r.states.values().any(|s| s.save_requested);
-        let mut text = state.widget_text(&host);
-        let mut tip = state.tooltip(&host, pending);
+        let mut text = widget_text(&state, &host);
+        let mut tip = widget_tip(&state, &host, pending);
         if let Some(why) = &r.room.removed {
-            text = format!("{host} · Removed from the room");
+            text = t!("remote-widget-removed", host = &host);
             tip = why.clone();
         }
         if waiting {
-            text.push_str(" · save pending");
-            tip.push_str("\nA save waits for the connection and is carried out when it is back");
+            text.push_str(&format!(" · {}", t!("remote-widget-pending")));
+            tip.push_str(&format!("\n{}", t!("remote-tip-pending")));
         }
         Some((text, tip))
     }
@@ -854,7 +856,7 @@ impl WorkbenchView {
     ) {
         if !ferris_idea_remote::bootstrap::absolute_folder(&folder) {
             done(
-                Err("the folder must be an absolute path on the host".into()),
+                Err("the folder must be an absolute path on the host".into()), // not-shown: an MCP answer; crate_words words it in the form
                 cx,
             );
             return;
@@ -900,15 +902,13 @@ impl WorkbenchView {
             return;
         }
         let Some(base) = state_dir(cx) else {
-            done(Err("no settings folder for remote projects".into()), cx);
+            done(Err("no settings folder for remote projects".into()), cx); // not-shown: an MCP answer; crate_words words it in the form
             return;
         };
         let stop = Arc::new(AtomicBool::new(false));
         self.remote_opening = Some(stop.clone());
         if let Some(v) = &self.remote_view {
-            let text = format!(
-                "Opening {folder} on {host}: connecting, checking the backend, starting it, opening the session… Escape stops"
-            );
+            let text = t!("remote-opening-project", folder = &folder, host = &host);
             v.update(cx, |v, cx| v.show_busy(text, cx));
         }
         let weak = cx.entity().downgrade();
@@ -929,8 +929,10 @@ impl WorkbenchView {
                             if let Some(v) = &view {
                                 v.update(cx, |v, cx| v.clear_busy(cx));
                             }
-                            this.status = Some(format!(
-                                "Opened {shown_folder} on {host} as a remote project"
+                            this.status = Some(t!(
+                                "remote-opened-project",
+                                folder = &shown_folder,
+                                host = &host
                             ));
                         }
                         // Escape already said so (behaviour 3).
@@ -961,7 +963,7 @@ impl WorkbenchView {
         cx: &mut Context<Self>,
     ) {
         if let Some(v) = &self.remote_view {
-            let text = format!("Pairing with {address}…");
+            let text = t!("remote-pairing", address = &address);
             v.update(cx, |v, cx| v.show_busy(text, cx));
         }
         let target = address.clone();
@@ -985,16 +987,20 @@ impl WorkbenchView {
             let digits = pending.digits().to_owned();
             let fingerprint = pending.host_fingerprint();
             let answer = cx.update(|cx| {
-                let target = cx.active_window().or_else(|| cx.windows().into_iter().next())?;
+                let target = cx
+                    .active_window()
+                    .or_else(|| cx.windows().into_iter().next())?;
                 target
                     .update(cx, |_, window, cx| {
                         window.activate_window();
                         window.prompt(
                             gpui::PromptLevel::Warning,
-                            &format!("Pair with {address}?"),
-                            Some(&format!(
-                                "Compare these digits with the ones the host shows: {digits}\n\nHost key {fingerprint}. Confirm only if both match."
-                            )),
+                            protected!("remote-asks-pair", address = &address).as_str(),
+                            Some(&crate::language::asked(format!(
+                                "{}\n\n{}",
+                                protected!("remote-asks-digits", digits = &digits),
+                                protected!("remote-asks-key", fingerprint = &fingerprint)
+                            ))),
                             &pairing_buttons(),
                             cx,
                         )
@@ -1008,12 +1014,13 @@ impl WorkbenchView {
             let outcome = if confirmed {
                 cx.background_executor()
                     .spawn(async move {
-                        ferris_idea_remote::paired::finish_pairing(pending).map_err(|e| e.to_string())
+                        ferris_idea_remote::paired::finish_pairing(pending)
+                            .map_err(|e| e.to_string())
                     })
                     .await
             } else {
                 pending.decline();
-                Err("the pairing was declined; nothing was stored".to_owned())
+                Err(protected!("remote-asks-declined").into())
             };
             let _ = this.update(cx, |this, cx| {
                 if let Some(v) = &this.remote_view {
@@ -1036,12 +1043,7 @@ impl WorkbenchView {
         if let Some(stop) = self.remote_opening.take() {
             stop.store(true, Ordering::SeqCst);
             if let Some(v) = &self.remote_view {
-                v.update(cx, |v, cx| {
-                    v.show_error(
-                        "Opening stopped; whatever was started on the host is ended".into(),
-                        cx,
-                    )
-                });
+                v.update(cx, |v, cx| v.show_error(t!("remote-opening-stopped"), cx));
             }
         }
         cx.notify();
@@ -1069,7 +1071,7 @@ impl WorkbenchView {
         if let Some(r) = self.remote_project.as_mut() {
             r.opening.insert(path.to_path_buf());
         }
-        let opening = format!("Opening {rel} on {host}…");
+        let opening = t!("remote-opening-file", file = &rel, host = &host);
         self.status = Some(opening.clone());
         let task = cx
             .background_executor()
@@ -1121,8 +1123,13 @@ impl WorkbenchView {
                             if let Some(r) = this.remote_project.as_mut() {
                                 r.host.pending_place.remove(&local);
                             }
-                            this.status =
-                                Some(format!("Cannot open {rel} on {host}: {}", rpc_text(&e)));
+                            let why = t!(
+                                "remote-open-failed",
+                                file = &rel,
+                                host = &host,
+                                why = crate::crate_words::said(&rpc_text(&e))
+                            );
+                            this.set_answer(StatusAnswer::failure(why), cx);
                         }
                     }
                     this.arrange_restored(window, cx);
@@ -1317,6 +1324,10 @@ impl WorkbenchView {
             }
             return;
         }
+        self.follow_host_agents(cx);
+        let Some(r) = self.remote_project.as_mut() else {
+            return;
+        };
         // What the host's functions announced (SPEC-0318): diagnostics of the documents, Git moves.
         let events = r.live.take_host_events();
         if !events.is_empty() {
@@ -1364,7 +1375,11 @@ impl WorkbenchView {
                         // Disconnected: asked again once the connection is back.
                         Err(e) if e.code == ErrorCode::Unavailable => {}
                         Err(e) => {
-                            this.status = Some(format!("Cannot list a folder: {}", e.message))
+                            let why = t!(
+                                "remote-list-failed",
+                                why = crate::crate_words::said(&e.message)
+                            );
+                            this.set_answer(StatusAnswer::failure(why), cx);
                         }
                     }
                     cx.notify();
@@ -1409,9 +1424,7 @@ impl WorkbenchView {
                 .iter()
                 .find(|(id, s)| s.refused && !r.states.get(*id).is_some_and(|old| old.refused));
             if let Some((doc, _)) = refused {
-                self.status = Some(format!(
-                    "{doc}: the host does not accept your edits. What you typed is only in this window; copy it to keep it"
-                ));
+                self.status = Some(t!("remote-edits-refused", file = doc));
             }
             r.states = states;
         }
@@ -1563,11 +1576,13 @@ impl WorkbenchView {
         let host = r.live.host();
         let Some(d) = r.docs.get_mut(path) else {
             // Never a silent success: the text is only in the editor, whose tab stays modified.
-            self.status = Some(format!(
-                "Could not save {}: the backend on {host} does not have it open; its changes are only in this editor",
-                path.file_name()
+            self.status = Some(t!(
+                "remote-save-not-open",
+                file = path
+                    .file_name()
                     .unwrap_or(path.as_os_str())
-                    .to_string_lossy()
+                    .to_string_lossy(),
+                host = host
             ));
             cx.notify();
             return;
@@ -1579,7 +1594,7 @@ impl WorkbenchView {
             return;
         }
         let live = r.live.clone();
-        self.status = Some(format!("Saving {id} on {host}…"));
+        self.status = Some(t!("remote-saving", file = &id, host = &host));
         let task = cx.background_executor().spawn({
             let id = id.clone();
             async move {
@@ -1614,10 +1629,8 @@ impl WorkbenchView {
                             d.confirm = false;
                         }
                         match gap {
-                            Some(gap) => {
-                                StatusAnswer::failure(format!("Not in the local history: {gap}"))
-                            }
-                            None => StatusAnswer::outcome("Saved on host"),
+                            Some(gap) => StatusAnswer::failure(t!("remote-no-history", why = gap)),
+                            None => StatusAnswer::outcome(t!("remote-saved")),
                         }
                     }
                     Err(e) if e.code == ErrorCode::Conflict => {
@@ -1625,10 +1638,14 @@ impl WorkbenchView {
                         this.remote_sync(&local, cx);
                         return this.ask_about_changes(vec![local], window, cx);
                     }
-                    Err(e) if e.code == ErrorCode::Unavailable => StatusAnswer::failure(e.message),
-                    Err(e) => StatusAnswer::failure(format!(
-                        "Could not save {id} on {host}: {}",
-                        e.message
+                    Err(e) if e.code == ErrorCode::Unavailable => {
+                        StatusAnswer::failure(crate::crate_words::said(&e.message))
+                    }
+                    Err(e) => StatusAnswer::failure(t!(
+                        "remote-save-failed",
+                        file = &id,
+                        host = &host,
+                        why = crate::crate_words::said(&e.message)
                     )),
                 };
                 this.set_answer(said.clone(), cx);
@@ -1793,15 +1810,34 @@ impl WorkbenchView {
     /// window may close now.
     fn remote_should_close(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> bool {
         let unsaved = self.unsaved_at_close(cx);
+        let ending = self.agents_ending_on_host();
+        // On this computer it is Close Project, which asks about what runs and about agents.
+        let work = if self.files_elsewhere() {
+            Vec::new()
+        } else {
+            self.work_of_the_window(cx)
+        };
+        let here = !self.files_elsewhere() && !self.agents_at_work().is_empty();
+        if unsaved.is_empty() && (here || !work.is_empty()) {
+            return !self.close_projects(crate::close_model::CloseScope::This, cx);
+        }
+        if unsaved.is_empty() && !ending.is_empty() {
+            let question = crate::close_model::host_agents_question(&ending);
+            self.drawn_question = Some((question, super::DrawnFor::RemoteAgents));
+            cx.notify();
+            return false;
+        }
         if unsaved.is_empty() {
             self.remote_bye();
             self.local_window_closes(cx);
             return true;
         }
         let question = if self.files_elsewhere() {
-            crate::dialogs::DrawnQuestion::remote_close(&unsaved)
+            let q = crate::dialogs::DrawnQuestion::remote_close(&unsaved);
+            crate::close_model::naming_what_ends(q, &ending)
         } else {
-            crate::dialogs::DrawnQuestion::local_close(&unsaved)
+            let q = crate::dialogs::DrawnQuestion::local_close(&unsaved);
+            crate::close_model::naming_what_ends(q, &work)
         };
         let asked = self.remote_unsaved_paths(cx);
         self.drawn_question = Some((question, super::DrawnFor::RemoteClose(asked)));
@@ -1822,28 +1858,46 @@ impl WorkbenchView {
             0 => {
                 self.remote_save_all_now(cx);
                 if self.unsaved_at_close(cx).is_empty() {
-                    self.remote_bye();
-                    self.local_window_closes(cx);
-                    close_window(window.window_handle(), cx);
+                    if !self.asks_about_agents_here(&[], cx) {
+                        self.close_remote_now(window, cx);
+                    }
                 } else {
-                    let place = if self.files_elsewhere() {
-                        " on the host"
-                    } else {
-                        ""
-                    };
                     let left = self.unsaved_at_close(cx).join(", ");
-                    let why = format!("Some files could not be saved{place}: {left}");
+                    let why = if self.files_elsewhere() {
+                        t!("remote-unsaved-host", files = left)
+                    } else {
+                        t!("remote-unsaved", files = left)
+                    };
                     self.set_answer(StatusAnswer::failure(why), cx);
                 }
             }
             1 => {
+                if self.asks_about_agents_here(asked, cx) {
+                    return;
+                }
                 self.remote_discard_asked(asked);
-                self.remote_bye();
-                self.local_window_closes(cx);
-                close_window(window.window_handle(), cx);
+                self.close_remote_now(window, cx);
             }
             _ => {}
         }
+    }
+
+    /// Closes this window after every question is answered.
+    pub(super) fn close_remote_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.remote_bye();
+        self.local_window_closes(cx);
+        close_window(window.window_handle(), cx);
+    }
+
+    /// The last step before a `local://` window closes in whose folder agents work: they are kept or
+    /// stopped as in every window of this computer (`SPEC-0393` behaviour 5), and that closes it.
+    /// False when none works here.
+    fn asks_about_agents_here(&mut self, not_saved: &[PathBuf], cx: &mut Context<Self>) -> bool {
+        if self.files_elsewhere() || self.agents_at_work().is_empty() {
+            return false;
+        }
+        self.ask_about_agents(vec![self.root.clone()], not_saved.to_vec(), cx);
+        true
     }
 
     /// A `local://` window that closes is no longer an open project of this computer: it moves to
@@ -1851,7 +1905,12 @@ impl WorkbenchView {
     /// 17).
     fn local_window_closes(&self, cx: &mut App) {
         if self.remote_project.is_some() && !self.files_elsewhere() {
-            crate::project_windows::unregister_window(&self.root, cx);
+            crate::project_windows::unregister_window(
+                &self.root,
+                // None is at work here: that was asked before (`SPEC-0393` behaviour 6).
+                ferris_idea_core::agent_keeper::AtClose::KeepWaiting,
+                cx,
+            );
         }
     }
 
@@ -1914,15 +1973,13 @@ impl WorkbenchView {
             return;
         };
         let host = r.live.host();
-        let items = [
-            "Reconnect",
-            "Disconnect",
-            "Show Connection Log",
-            "Backend Info",
-            "Ports…",
-        ]
-        .map(str::to_owned)
-        .to_vec();
+        let items = vec![
+            t!("remote-menu-reconnect"),
+            t!("remote-menu-disconnect"),
+            t!("remote-menu-log"),
+            t!("remote-menu-backend"),
+            t!("remote-menu-ports"),
+        ];
         self.show_jvm_popup(
             host.clone(),
             items,
@@ -1945,22 +2002,20 @@ impl WorkbenchView {
         match i {
             0 => {
                 live.reconnect_now();
-                self.status = Some(format!("Reconnecting to {host}…"));
+                self.status = Some(t!("remote-reconnecting-to", host = host));
             }
             1 => {
                 std::thread::spawn(move || live.disconnect());
-                self.status = Some(format!(
-                    "Disconnected from {host}; typing goes on, Reconnect connects again"
-                ));
+                self.status = Some(t!("remote-disconnected", host = host));
             }
             2 => {
                 let mut lines = live.log();
                 if lines.is_empty() {
-                    lines.push("nothing yet".into());
+                    lines.push(t!("remote-log-empty"));
                 }
                 let lines = lines.split_off(lines.len().saturating_sub(40));
                 self.show_jvm_popup(
-                    format!("Connection log — {host}"),
+                    t!("remote-log-title", host = host),
                     lines,
                     window,
                     cx,
@@ -1971,7 +2026,7 @@ impl WorkbenchView {
                 let mut info = live.backend_info();
                 info.extend(set);
                 self.show_jvm_popup(
-                    format!("Backend — {host}"),
+                    t!("remote-backend-title", host = host),
                     info,
                     window,
                     cx,
@@ -2022,14 +2077,11 @@ impl WorkbenchView {
             .map(|c| c.path.clone())
             .collect::<Vec<_>>()
             .join(", ");
-        let title = format!(
-            "{n} file{} had unsaved changes when Ferris IDEA last closed: {files}",
-            if n == 1 { "" } else { "s" }
-        );
+        let title = String::from(protected!("remote-asks-copies", n = n, files = files));
         let items = vec![
-            format!("Restore {n} unsaved file{}", if n == 1 { "" } else { "s" }),
-            "Discard the copies".to_owned(),
-            "Decide later".to_owned(),
+            protected!("remote-asks-restore", n = n).into(),
+            protected!("remote-asks-discard").into(),
+            protected!("remote-asks-later").into(),
         ];
         self.show_jvm_popup(title, items, window, cx, move |this, i, window, cx| {
             this.remote_recovery_choice(i, copies.clone(), window, cx);
@@ -2067,9 +2119,7 @@ impl WorkbenchView {
                                 match outcome {
                                     Restored::Failed(why) => notes.push(format!("{doc}: {why}")),
                                     Restored::HostChanged => {
-                                        notes.push(format!(
-                                            "{doc}: changed on the host since; saving asks first"
-                                        ));
+                                        notes.push(t!("remote-restore-changed", file = doc));
                                         this.remote_open_doc_confirming(&local, window, cx);
                                     }
                                     Restored::Followed | Restored::Unchanged => {
@@ -2078,9 +2128,9 @@ impl WorkbenchView {
                                 }
                             }
                             this.status = Some(if notes.is_empty() {
-                                format!("Restored {} file(s)", restored.len())
+                                t!("remote-restored", n = restored.len())
                             } else {
-                                format!("Restored; {}", notes.join("; "))
+                                t!("remote-restored-notes", notes = notes.join("; "))
                             });
                             cx.notify();
                         });
@@ -2090,7 +2140,7 @@ impl WorkbenchView {
             }
             1 => {
                 live.discard_copies(&copies);
-                self.status = Some("The recovery copies were discarded".into());
+                self.status = Some(protected!("remote-asks-discarded").into());
             }
             _ => {}
         }
@@ -2139,15 +2189,20 @@ impl WorkbenchView {
     ) -> Result<(), String> {
         let name = name.trim();
         if name.is_empty() {
-            return Err("Enter a name".into());
+            return Err(t!("remote-enter-name"));
         }
-        let rel_dir = self.remote_rel(dir).ok_or("not in the project")?;
+        let rel_dir = self
+            .remote_rel(dir)
+            .ok_or_else(|| t!("remote-not-in-project"))?;
         let rel = if rel_dir == "." {
             name.to_owned()
         } else {
             format!("{rel_dir}/{name}")
         };
-        let r = self.remote_project.as_ref().ok_or("no remote project")?;
+        let r = self
+            .remote_project
+            .as_ref()
+            .ok_or_else(|| t!("remote-no-project"))?;
         r.live
             .try_call(
                 "fs.create",
@@ -2156,11 +2211,13 @@ impl WorkbenchView {
             .map_err(|e| rpc_text(&e))?;
         r.listing.forget(dir);
         self.tree = self.tree.reloaded();
-        let local = self.remote_local_path(&rel).ok_or("not in the project")?;
+        let local = self
+            .remote_local_path(&rel)
+            .ok_or_else(|| t!("remote-not-in-project"))?;
         if !folder {
             self.remote_open_doc(&local, window, cx);
         }
-        self.status = Some(format!("Created {rel} on {}", r_host(self)));
+        self.status = Some(t!("remote-created", file = &rel, host = r_host(self)));
         Ok(())
     }
 
@@ -2173,17 +2230,22 @@ impl WorkbenchView {
     ) -> Result<(), String> {
         let name = name.trim();
         if name.is_empty() || name.contains('/') {
-            return Err("Enter a new name without /".into());
+            return Err(t!("remote-enter-new-name"));
         }
-        let from = self.remote_rel(path).ok_or("not in the project")?;
+        let from = self
+            .remote_rel(path)
+            .ok_or_else(|| t!("remote-not-in-project"))?;
         if from == "." {
-            return Err("The project folder itself cannot be renamed".into());
+            return Err(t!("remote-root-rename"));
         }
         let to = match from.rsplit_once('/') {
             Some((parent, _)) => format!("{parent}/{name}"),
             None => name.to_owned(),
         };
-        let r = self.remote_project.as_ref().ok_or("no remote project")?;
+        let r = self
+            .remote_project
+            .as_ref()
+            .ok_or_else(|| t!("remote-no-project"))?;
         r.live
             .try_call("fs.rename", json!({"from": from, "to": to}))
             .map_err(|e| rpc_text(&e))?;
@@ -2191,7 +2253,12 @@ impl WorkbenchView {
             r.listing.forget(parent);
         }
         self.tree = self.tree.reloaded();
-        self.status = Some(format!("Renamed {from} to {to} on {}", r_host(self)));
+        self.status = Some(t!(
+            "remote-renamed",
+            from = &from,
+            to = &to,
+            host = r_host(self)
+        ));
         cx.notify();
         Ok(())
     }
@@ -2235,8 +2302,13 @@ impl WorkbenchView {
 
     /// Deletes `plan` on the host (the tree's Delete).
     pub(super) fn remote_project_delete(&mut self, plan: &DeletePlan) -> Result<PathBuf, String> {
-        let rel = self.remote_rel(&plan.path).ok_or("not in the project")?;
-        let r = self.remote_project.as_ref().ok_or("no remote project")?;
+        let rel = self
+            .remote_rel(&plan.path)
+            .ok_or_else(|| t!("remote-not-in-project"))?;
+        let r = self
+            .remote_project
+            .as_ref()
+            .ok_or_else(|| t!("remote-no-project"))?;
         r.live
             .try_call("fs.delete", json!({"path": rel, "recursive": plan.dir}))
             .map_err(|e| rpc_text(&e))?;
@@ -2255,6 +2327,7 @@ impl WorkbenchView {
         cx: &mut App,
     ) {
         let Some(bench) = crate::project_windows::workbenches(cx).into_iter().next() else {
+            // not-shown: the answer of an MCP tool
             done(Err("no project window is open".into()), cx);
             return;
         };
@@ -2271,6 +2344,7 @@ impl WorkbenchView {
         cx: &mut App,
     ) {
         let Some(bench) = crate::project_windows::workbenches(cx).into_iter().next() else {
+            // not-shown: the answer of an MCP tool
             done(Err("no project window is open".into()), cx);
             return;
         };
@@ -2347,6 +2421,7 @@ pub fn start_remote_open(
                     let live = LiveProject::start(p, Timing::default());
                     open_live_window(live.clone(), cx)
                         .map(|_| live.describe())
+                        // not-shown: the answer of an MCP tool
                         .map_err(|e| format!("Cannot open the window: {e}"))
                 }
                 Err(e) => Err(e.to_string()),
@@ -2421,7 +2496,13 @@ impl RemoteAsk {
             let revision = self
                 .live
                 .settled_revision(&self.doc, SETTLE)
-                .ok_or_else(|| format!("{} is not open on {} yet", self.doc, self.live.host()))?;
+                .ok_or_else(|| {
+                    t!(
+                        "remote-doc-not-open",
+                        file = &self.doc,
+                        host = self.live.host()
+                    )
+                })?;
             params["doc"] = json!(self.doc);
             params["revision"] = json!(revision);
             match self.live.host_call(method, params.clone(), HOST_LIMIT) {
@@ -2759,13 +2840,59 @@ impl WorkbenchView {
     }
 }
 
+/// The connection widget's text: host, round trip or what is wrong.
+fn widget_text(state: &ConnState, host: &str) -> String {
+    match state {
+        ConnState::Connected {
+            round_trip_ms: Some(ms),
+            // not-shown: a name and a measured time
+        } => format!("{host} · {ms} ms"),
+        ConnState::Connected { .. } => host.to_owned(),
+        ConnState::Reconnecting { attempt, .. } => {
+            t!("remote-widget-reconnecting", host = host, n = *attempt)
+        }
+        ConnState::Disconnected { .. } => t!("remote-widget-disconnected", host = host),
+        ConnState::Closed => t!("remote-widget-closed", host = host),
+    }
+}
+
+/// The widget's tooltip: state, timing and the number of pending edits.
+fn widget_tip(state: &ConnState, host: &str, pending: usize) -> String {
+    let said = match state {
+        ConnState::Connected {
+            round_trip_ms: Some(ms),
+        } => t!("remote-tip-round", host = host, ms = ms.to_string()),
+        ConnState::Connected { .. } => t!("remote-tip-connected", host = host),
+        ConnState::Reconnecting {
+            attempt,
+            next_in_s,
+            left_s,
+        } => t!(
+            "remote-tip-reconnecting",
+            host = host,
+            n = *attempt,
+            next = *next_in_s,
+            left = format!("{}:{:02}", left_s / 60, left_s % 60)
+        ),
+        ConnState::Disconnected { reason } => {
+            let why = crate::crate_words::said(reason);
+            t!("remote-tip-disconnected", host = host, why = &why)
+        }
+        ConnState::Closed => t!("remote-tip-closed", host = host),
+    };
+    match pending {
+        0 => said,
+        n => format!("{said}\n{}", t!("remote-tip-edits", n = n)),
+    }
+}
+
 /// The pairing question's buttons: Digits Match (the default, Return, answer 0) and Cancel
 /// (Escape), which holds the keyboard focus, so a stray Space declines the pairing
 /// (`SPEC-0281` v3 behaviour 8).
 fn pairing_buttons() -> [gpui::PromptButton; 2] {
     [
-        gpui::PromptButton::new("Digits Match"),
-        gpui::PromptButton::cancel("Cancel"),
+        gpui::PromptButton::new(String::from(protected!("remote-asks-digits-match"))),
+        gpui::PromptButton::cancel(String::from(protected!("remote-asks-cancel"))),
     ]
 }
 
@@ -2803,7 +2930,7 @@ fn workspace_lines(list: &[Workspace]) -> Vec<String> {
     let mut lines: Vec<String> = list
         .iter()
         .filter(|w| w.current)
-        .map(|w| format!("Workspace: {}", w.id))
+        .map(|w| t!("remote-workspace", name = &w.id))
         .collect();
     let others: Vec<&str> = list
         .iter()
@@ -2811,10 +2938,7 @@ fn workspace_lines(list: &[Workspace]) -> Vec<String> {
         .map(|w| w.id.as_str())
         .collect();
     if !others.is_empty() {
-        lines.push(format!(
-            "Other workspaces you may open: {}",
-            others.join(", ")
-        ));
+        lines.push(t!("remote-workspaces", names = others.join(", ")));
     }
     lines
 }

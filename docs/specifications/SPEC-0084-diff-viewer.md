@@ -1,6 +1,6 @@
 # SPEC-0084: Diff viewer
 
-- **Version:** 7 · **Date:** 2026-12-30 (v7: one click in the Commit window shows the difference, behaviour 1); 2026-11-14 (v6: a file that comes to the front by any way closes the viewer, not only a click on its tab, behaviour 6, AK-18; second window check of 2026-11-14); 2026-11-13 (v5: taking a change over in both directions with the rules for what may be written, the current pane, the next and previous file, the settings popup, `compare_files` lists and takes changes, behaviours 17–24; v4: the viewer's actions under their keymap ids, comparing two files of the Project tree, MCP `compare_files`, behaviours 14–16; docs/research/KEYMAP_COVERAGE.md; v3 2026-11-06: changed words stand out in the unified view, behaviour 13; v1: 2026-10-31; v2: the viewer as a tab of the editor area,
+- **Version:** 8 · **Date:** 2026-12-30 (v8: Close Tab closes the viewer in front, not the file behind it, behaviour 6, AK-19; v7: one click in the Commit window shows the difference, behaviour 1); 2026-11-14 (v6: a file that comes to the front by any way closes the viewer, not only a click on its tab, behaviour 6, AK-18; second window check of 2026-11-14); 2026-11-13 (v5: taking a change over in both directions with the rules for what may be written, the current pane, the next and previous file, the settings popup, `compare_files` lists and takes changes, behaviours 17–24; v4: the viewer's actions under their keymap ids, comparing two files of the Project tree, MCP `compare_files`, behaviours 14–16; docs/research/KEYMAP_COVERAGE.md; v3 2026-11-06: changed words stand out in the unified view, behaviour 13; v1: 2026-10-31; v2: the viewer as a tab of the editor area,
   syntax colours, changed words, rollback arrows, the unified view and comparing with a branch,
   behaviours 6–12; OBS-0022 item 8, L22)
 - **Sources:** GEN (two versions of a file side by side with changed lines coloured, next/previous
@@ -62,6 +62,9 @@ See exactly what changed in a file before committing it.
    the viewer stayed over it and its tab stayed the selected one. That the diff tab goes when
    another tab is chosen is this behaviour, not a defect; a diff that stays open as a tab among
    the file tabs is out of scope (several diff tabs). [GEN]
+   **v8:** Close Tab (`CloseContent`, its key and the menu bar) closes the viewer while it is in front,
+   as its close button does; the file behind it stays open. Until v8 it closed that file, which
+   nobody saw. The tab and its button have a role and a name (SPEC-0059 behaviour 32). [GEN]
 7. **v2 – Syntax colours:** both sides are coloured by the file's language as the editor colours it
    (SPEC-0027), each side parsed as a whole text; files without a grammar stay plain. The change
    backgrounds of behaviour 2 lie under the colours. [OBS-0022 item 8, GEN]
@@ -135,6 +138,10 @@ See exactly what changed in a file before committing it.
   (`window_check_1114b.rs::a_file_opened_over_the_diff_tab_becomes_the_tab_in_front`): with the diff
   tab in front, the file chosen in Go to File is the active tab with the focus in its editor and the
   viewer is closed; the next tab and opening a file that is open already close it as well.
+- **AK-19 (v8, behaviour 6)** In a window of the test harness, with a file open and a difference shown from the
+  Commit window: Close Tab by its key, and the close button, close the difference and leave the
+  file's tab, in front again; the next Close Tab closes the file
+  (`tabs_described.rs::close_tab_closes_the_difference_in_front_and_not_the_file_behind`).
 
 ## Out of scope
 Editing the working copy in the viewer, comparing files outside the Project tree or more than two, comparing folders, ignoring whitespace,

@@ -1,6 +1,9 @@
 # SPEC-0369: Localised user interface — languages, message files, language setting, right-to-left, own languages
 
-- **Version:** 2.1 · **Date:** 2026-12-29 (v2.1: the Language row says what is translated,
+- **Version:** 2.3 · **Date:** 2027-01-01 (v2.3: the line under the Language row after the
+  translation of the window, behaviour 8) · 2027-01-01 (v2.2: limits of behaviour 32 made exact while they were
+  built: brackets of calls, the default form, messages with more than 10 forms in English) ·
+  2026-12-29 (v2.1: the Language row says what is translated,
   behaviour 8, AK-2) · 2026-12-26 (v2: the Project Owner's order of 2026-12-26: the whole
   interface becomes multilingual with the redesign, and a person can import languages of their own
   or change existing ones: behaviours 23 to 45, AK-15 to AK-32; behaviours 5, 8, 10, 19, 21 and 22
@@ -82,8 +85,8 @@ security always stay Ferris IDEA's own.
    names one as `own:<file name without .ftl>`. `system` never chooses one of them. [GEN]
    **v2.1:** the share counts the texts in the message files alone, so it is named as the share of
    the texts prepared for translation, never as the share of the program. A line under the row
-   says that only parts of the window are prepared, names some of them, and that everything else is
-   in English; it goes when nothing in English is left. [GEN]
+   says (v2.3) that the window is translated and that some texts are still in English, and names
+   examples of them; it goes when nothing in English is left. [GEN]
 9. **Following the system:** the system's preferred languages are tried in order; the first that
    a shipped language serves wins: the same tag; else the tag of its language alone (`de-AT` →
    `de`); Chinese in simplified script (`zh`, `zh-Hans…`, `zh-CN`, `zh-SG`) → `zh-CN`, traditional
@@ -219,7 +222,9 @@ security always stay Ferris IDEA's own.
 28. **Export** writes any language, bundled or own, as one file of behaviour 24 to a place the person
     chooses: each message with its English text as `# en:` lines, missing ones as comments to
     translate, protected ones left out with a line that says why. An export imports again without a
-    problem. [GEN]
+    problem. **v2.2:** A bundled text that an own language may not have (a name with a soft hyphen, a
+    translation that leaves a value of the English text out) is left out the same way, so the
+    language behind it shows it unchanged. [GEN]
 29. **Changing single texts** is part of the first version as a plain list: a search field (it finds
     id, English and own text), the filter All / Changed / To check, and per message the English text,
     the text in use and a field for the own text; Enter stores it, **Use the Bundled Text** takes one
@@ -251,8 +256,9 @@ security always stay Ferris IDEA's own.
 32. **Limits.** They are checked before use, at every reading:
     - *The whole file is refused* when it is no regular file, larger than 2 MiB, not valid UTF-8, has
       more than 10,000 messages, an id twice, a syntax error, braces nested deeper than 4 (counted
-      before the parser runs, because the parser is recursive), no valid head, or takes longer than 2 s
-      to check; and when it holds, anywhere, comments included, a character of the refused set:
+      before the parser runs, because the parser is recursive; **v2.2:** the brackets of calls within
+      one placeable count the same way, because it recurses for them too), no valid head, or takes
+      longer than 2 s to check; and when it holds, anywhere, comments included, a character of the refused set:
       control characters except line feed, carriage return before it and tab; every format character
       (Unicode category Cf: bidirectional marks, embeddings, overrides and isolates, zero-width
       characters, soft hyphen, tags); line and paragraph separators; private use, surrogates and
@@ -262,10 +268,12 @@ security always stay Ferris IDEA's own.
       and for the name in the head (at most 60 characters).
     - *A single text is not used* when it is longer than 2,000 characters or than four times its
       English text plus 100, has more lines than its English text, or more than 10 variants in one
-      selector; when it is protected (behaviour 33); or when its **placeables do not match the English
-      message exactly**: the same variables, none more and none fewer, and a variable that English
+      selector (**v2.2:** or than English has in one, as for the months of a date; length and lines are
+      those of the longest form, and a form has at most 50 placeables); when it is protected
+      (behaviour 33); or when its **placeables do not match the English message exactly**: the same variables, none more and none fewer, and a variable that English
       shows in every form is shown in every form of the own text, so no plural form can hide a name, a
-      path or a number. Besides variables an own text may use a selector over one of these variables,
+      path or a number. **v2.2:** A variable English shows in its default form is shown in the default
+      form of the own text. Besides variables an own text may use a selector over one of these variables,
       `{ -product }` of the bundled files and string literals; functions, references to other messages
       and terms of its own are refused, and so are attributes English does not have. [GEN, STD]
 

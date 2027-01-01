@@ -2,6 +2,7 @@
 //! read, validated and shown with every query it would run; nothing is stored before Save.
 
 use ferris_idea_database::connector_share::{Review, review};
+use ferris_idea_i18n::t;
 use gpui::{Context, Entity, EventEmitter, FocusHandle, Window, div, prelude::*, px};
 
 use crate::editor_view::EditorView;
@@ -48,14 +49,14 @@ pub fn read_source(source: &str) -> Result<(String, String), String> {
     let path = match source.strip_prefix("~/") {
         Some(rest) => std::env::var_os("HOME")
             .map(|h| std::path::PathBuf::from(h).join(rest))
-            .ok_or("no home folder")?,
+            .ok_or_else(|| t!("e3-connector-no-home"))?,
         None => std::path::PathBuf::from(source),
     };
     let size = std::fs::metadata(&path)
         .map_err(|e| format!("{}: {e}", path.display()))?
         .len();
     if size > ferris_idea_database::connector::MAX_DEFINITION_BYTES as u64 {
-        return Err("the file is larger than 64 KiB".into());
+        return Err(t!("e3-connector-too-large"));
     }
     let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok((path.display().to_string(), text))
@@ -101,7 +102,7 @@ impl ConnectorImport {
             cx.notify();
             return;
         }
-        self.note = Some(("Reading…".into(), false));
+        self.note = Some((t!("e3-connector-reading"), false));
         self.review = None;
         let task = cx
             .background_executor()
@@ -126,19 +127,13 @@ impl ConnectorImport {
         self.note = if r.ok() {
             Some((
                 match &r.replaces {
-                    Some(name) => format!("Saving replaces {name}."),
-                    None => "Check the queries below, then save.".into(),
+                    Some(name) => t!("e3-connector-replaces", name = name.to_string()),
+                    None => t!("e3-connector-check"),
                 },
                 false,
             ))
         } else {
-            Some((
-                format!(
-                    "{} problem(s); fix the file and load it again.",
-                    r.problems.len()
-                ),
-                true,
-            ))
+            Some((t!("e3-connector-problems", n = r.problems.len()), true))
         };
         self.origin = origin;
         self.review = Some(r);
@@ -150,7 +145,7 @@ impl ConnectorImport {
             return;
         };
         let Some(dir) = ferris_idea_database::connector::connectors_dir() else {
-            self.note = Some(("No settings folder".into(), true));
+            self.note = Some((t!("e3-connector-no-folder"), true));
             cx.notify();
             return;
         };
@@ -186,19 +181,20 @@ impl Render for ConnectorImport {
             |id: &'static str, label: String, on: bool| crate::metrics::button(id, label, on);
         let ok = self.review.as_ref().is_some_and(Review::ok);
         let save_label = match self.review.as_ref().and_then(|r| r.replaces.as_ref()) {
-            Some(name) => format!("Replace {name}"),
-            None => "Save".into(),
+            Some(name) => t!("e3-connector-replace", name = name.to_string()),
+            None => t!("e3-connector-save"),
         };
         let details = self.review.as_ref().map(|r| {
             let summary = r.connector.as_ref().map(|k| {
-                format!(
-                    "{} (`{}`) · family {} · {} · schemes {} · port {}",
-                    k.name,
-                    k.id,
-                    k.family.name(),
-                    k.category.label(),
-                    k.connection.schemes.join(", "),
-                    k.connection
+                t!(
+                    "e3-connector-summary",
+                    name = k.name.clone(),
+                    id = k.id.to_string(),
+                    family = k.family.name().to_string(),
+                    category = k.category.label().to_string(),
+                    schemes = k.connection.schemes.join(", "),
+                    port = k
+                        .connection
                         .default_port
                         .map_or_else(|| "—".to_owned(), |p| p.to_string())
                 )
@@ -221,7 +217,7 @@ impl Render for ConnectorImport {
                         div()
                             .pt_1()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child("Queries this system will run on your connections"),
+                            .child(t!("e3-connector-queries")),
                     )
                 })
                 .children(r.queries.iter().map(|(key, sql)| {
@@ -245,7 +241,7 @@ impl Render for ConnectorImport {
             .child(
                 div()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("Import database system"),
+                    .child(t!("e3-connector-title")),
             )
             .child(
                 div()
@@ -258,7 +254,7 @@ impl Render for ConnectorImport {
                             .child(self.source.clone()),
                     )
                     .child(
-                        button("connector-import-load", "Load".into(), false).on_click(
+                        button("connector-import-load", t!("e3-connector-load"), false).on_click(
                             cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.load(cx)),
                         ),
                     ),
@@ -283,7 +279,7 @@ impl Render for ConnectorImport {
                     .gap_2()
                     .child(div().flex_1())
                     .child(
-                        button("connector-import-cancel", "Cancel".into(), false).on_click(
+                        button("connector-import-cancel", t!("e3-connector-cancel"), false).on_click(
                             cx.listener(|_, _: &gpui::ClickEvent, _, cx| {
                                 cx.emit(ConnectorImportEvent::Cancel)
                             }),

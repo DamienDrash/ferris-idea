@@ -1,6 +1,7 @@
 # SPEC-0260: Performance budgets measured in CI
 
-- **Version:** 6 · **Date:** 2026-11-16 (v6: the editor's steps for unused declarations in their
+- **Version:** 7 · **Date:** 2026-12-31 (v7: typing with the preview of the largest Markdown file
+  beside it, two budget rows, SPEC-0394 AK-16); 2026-11-16 (v6: the editor's steps for unused declarations in their
   own phase; the indexing CPU budget covers the file list, the symbol searches and the reference
   index; CPU time per part in the history; the editor phase keeps the memory bound it had inside
   indexing, one budget row); 2026-11-15 (v5: the same step for a Kotlin file, one budget row,
@@ -30,6 +31,8 @@ machine-readable form is `crates/bench/budgets.toml`; both change together.
 | Keystroke → painted frame, p50 / p95 / p99 (100 000-line file) | 8 / 16 / 25 ms | 50 / 25 / 25 % | ADR-0003: one 60 Hz frame | window |
 | Keystroke, synchronous model work p50 / p99 (same file) | 1 / 4 ms | 50 % | a quarter frame, the rest for layout and paint | headless |
 | Re-parse, inspections and folds after an edit, p95 (same file) | 500 ms | 30 % | the reference drops code insight above 2.5 MB (DOC); this file is 4.6 MB | headless |
+| The same keystroke in a Markdown file of 1 MiB while its preview is read again and again, p50 / p99 (SPEC-0394 AK-16) | 1 / 4 ms | 50 % | as without a preview | headless |
+| One reading of that preview, p95 | 1000 ms | 30 % | SPEC-0394 behaviour 8: renewed at the latest every second | headless |
 | Start to project window, empty project | 1000 ms | 30 % | reference 1.5 s empty project, 1.9 s warm with a project (OBS-0002) | window |
 | Project window to idle (< 5 % of a core for 10 s) | 10 s | 20 % | IMP-0063; reference 87–164 s after start (OBS-0002) | window |
 | Resident memory when idle after start, empty project | 300 MiB | 10 % | IMP-0003; reference 2.2–2.6 GB (OBS-0002) | window |

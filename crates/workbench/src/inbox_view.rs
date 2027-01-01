@@ -6,6 +6,7 @@
 //! thread when the inbox is shown and every five seconds while it is shown. Rows carry no Allow,
 //! no sign-in and no other decision; agent and ticket text arrives masked, as plain text.
 
+use ferris_idea_i18n::t;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -52,14 +53,85 @@ pub fn read(root: &Path, grant: Option<&Path>) -> Inbox {
         offset: 0,
         mask: &mask,
     };
-    inbox::collect(
-        root,
-        grant,
-        &registry.sessions(),
-        &[],
-        &inbox::person(),
-        &say,
-    )
+    let sessions = registry.sessions();
+    let mut read = inbox::collect(root, grant, &sessions, &[], &inbox::person(), &say);
+    // A session's row says its sentence in the window's language; the ticket behind it stays.
+    for (_, items) in &mut read.groups {
+        for item in items {
+            let of = |s: &&sessions::Session| match &item.target {
+                Target::Session { id } => *id == s.id,
+                Target::Turn { session, .. } => *session == s.id,
+                _ => false,
+            };
+            if let Some(s) = sessions.iter().find(of) {
+                let shown = crate::ai_words::sentence(s, &say);
+                item.sentence = item.sentence.replacen(&s.sentence(&say), &shown, 1);
+            }
+            said_row(item);
+        }
+    }
+    read
+}
+
+/// The sentence of a row that is not a session's, in the window's language. The words of people
+/// and agents in it stay; `item.who` is the name core put into the sentence.
+pub fn said_row(item: &mut Item) {
+    let s = item.sentence.as_str();
+    let who = item.who.as_str();
+    let said = match item.source {
+        "confirmation" => s
+            .strip_prefix(&format!("{who} waits for your confirmation: "))
+            .map(|what| t!("popups-inbox-waits-confirm", name = who, what = what)),
+        "review" => s
+            .strip_suffix(" waits for your review")
+            .map(|of| t!("popups-inbox-waits-review", item = said_item(of))),
+        "assigned" => s.strip_prefix(&format!("{who} assigned you ")).map(|of| {
+            t!(
+                "popups-inbox-assigned-row",
+                name = who,
+                item = said_item(of)
+            )
+        }),
+        "question" => s
+            .strip_prefix("Question: ")
+            .map(|text| t!("popups-inbox-question", text = text)),
+        "handoff" => s
+            .strip_prefix("Handoff: ")
+            .map(|text| t!("popups-inbox-handoff", text = text)),
+        "escalation" => s
+            .strip_prefix("Escalation: ")
+            .map(|text| t!("popups-inbox-escalation", text = text)),
+        "decision" => s
+            .strip_prefix("Decision: ")
+            .map(|text| t!("popups-inbox-decision", text = text)),
+        _ => None,
+    };
+    if let Some(said) = said {
+        item.sentence = said;
+    }
+}
+
+/// A work item's words, `<key> <title> · <state>`, with the state in the window's language.
+fn said_item(words: &str) -> String {
+    use ferris_idea_core::tickets::State;
+    let states = [
+        State::Proposed,
+        State::Ready,
+        State::Assigned,
+        State::InProgress,
+        State::InReview,
+        State::Done,
+        State::Blocked,
+        State::Failed,
+        State::Cancelled,
+    ];
+    words
+        .rsplit_once(" · ")
+        .and_then(|(of, name)| {
+            let state = states.into_iter().find(|s| s.to_string() == name)?;
+            Some(format!("{of} · {}", crate::tickets_words::state(state)))
+        })
+        .unwrap_or_else(|| words.to_owned())
 }
 
 /// One drawn row.
@@ -302,29 +374,35 @@ impl InboxView {
             )
             .when(can_dismiss || dismissed, |d| {
                 let (label, test) = if dismissed {
-                    ("Restore", format!("inbox-restore-{id}"))
+                    (t!("popups-restore"), format!("inbox-restore-{id}"))
                 } else {
-                    ("Dismiss", format!("inbox-dismiss-{id}"))
+                    (t!("popups-dismiss"), format!("inbox-dismiss-{id}"))
                 };
                 d.child(
-                    crate::metrics::button(gpui::SharedString::from(test.clone()), label, false)
-                        .flex_none()
-                        .relative()
-                        .semantics(
-                            Semantics::new(Role::Button)
-                                .name(label)
-                                .test_id(test)
-                                .action(AxAction::Click)
-                                .effects(&[Effect::None]),
-                        )
-                        .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                    crate::metrics::button(
+                        gpui::SharedString::from(test.clone()),
+                        label.clone(),
+                        false,
+                    )
+                    .flex_none()
+                    .relative()
+                    .semantics(
+                        Semantics::new(Role::Button)
+                            .name(label)
+                            .test_id(test)
+                            .action(AxAction::Click)
+                            .effects(&[Effect::None]),
+                    )
+                    .on_click(cx.listener(
+                        move |this, _: &gpui::ClickEvent, _, cx| {
                             cx.stop_propagation();
                             if dismissed {
                                 this.restore_item(&act_id, cx);
                             } else {
                                 this.dismiss_item(&act_id, cx);
                             }
-                        })),
+                        },
+                    )),
                 )
             })
             .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
@@ -367,9 +445,10 @@ impl Render for InboxView {
         let open = self.inbox.open_count();
         let header = div()
             .flex_none()
-            .h(px(32.))
+            .min_h(px(32.))
             .px_3()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap_2()
             .border_b_1()
@@ -380,18 +459,18 @@ impl Render for InboxView {
                     .relative()
                     .semantics(
                         Semantics::new(Role::Heading)
-                            .name(format!("Inbox ({open})"))
+                            .name(t!("popups-inbox-count", open = open))
                             .test_id("inbox-title"),
                     )
-                    .child(format!("Inbox ({open})")),
+                    .child(t!("popups-inbox-count", open = open)),
             )
             .child(div().flex_1())
             .child(
-                crate::metrics::button("inbox-close", "Close", false)
+                crate::metrics::button("inbox-close", t!("popups-close"), false)
                     .relative()
                     .semantics(
                         Semantics::new(Role::Button)
-                            .name("Close inbox")
+                            .name(t!("popups-close-inbox"))
                             .test_id("inbox-close")
                             .action(AxAction::Click)
                             .effects(&[Effect::None]),
@@ -413,13 +492,13 @@ impl Render for InboxView {
                 .relative()
                 .semantics(
                     Semantics::new(Role::Status)
-                        .name("Nothing waits for you")
+                        .name(t!("popups-nothing-waits"))
                         .test_id("inbox-empty"),
                 )
                 .child(if self.read_once {
-                    "Nothing waits for you"
+                    t!("popups-nothing-waits")
                 } else {
-                    "Reading…"
+                    t!("popups-reading")
                 })
                 .into_any_element()
         } else {
@@ -432,7 +511,7 @@ impl Render for InboxView {
                             let on = i == selected;
                             match &rows[i] {
                                 Row::Heading(g, n) => Self::heading(
-                                    format!("{} ({n})", g.title()),
+                                    format!("{} ({n})", group_title(*g)),
                                     format!("inbox-group-{}", g.name()),
                                     on,
                                 )
@@ -442,9 +521,10 @@ impl Render for InboxView {
                                 Row::Dismissed(n) => {
                                     let shown = this.show_dismissed;
                                     Self::heading(
-                                        format!(
-                                            "{} Dismissed ({n})",
-                                            if shown { "▾" } else { "▸" }
+                                        t!(
+                                            "popups-dismissed",
+                                            mark = if shown { "▾" } else { "▸" },
+                                            n = *n
                                         ),
                                         "inbox-dismissed".into(),
                                         on,
@@ -478,7 +558,11 @@ impl Render for InboxView {
             .flex_col()
             .bg(c(p.island))
             .relative()
-            .semantics(Semantics::new(Role::List).name("Inbox").test_id("inbox"))
+            .semantics(
+                Semantics::new(Role::List)
+                    .name(t!("popups-inbox"))
+                    .test_id("inbox"),
+            )
             .child(header)
             .children(notes.into_iter().map(|n| {
                 div()
@@ -489,5 +573,16 @@ impl Render for InboxView {
                     .child(n)
             }))
             .child(body)
+    }
+}
+
+/// The title of `group` in the window's language; the MCP tool keeps the English.
+fn group_title(group: Group) -> String {
+    match group {
+        Group::DecideNow => t!("popups-inbox-decide"),
+        Group::MessagesToYou => t!("popups-inbox-messages"),
+        Group::ToReview => t!("popups-inbox-review"),
+        Group::AssignedToYou => t!("popups-inbox-assigned"),
+        Group::DecisionsByAgents => t!("popups-inbox-decisions"),
     }
 }

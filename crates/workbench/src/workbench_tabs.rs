@@ -10,6 +10,8 @@
 use std::path::{Path, PathBuf};
 
 use ferris_idea_core::{CloseButtonPlace, EditorTabSettings, TabPlacement, TabRows};
+use ferris_idea_i18n::{protected, t};
+use ferris_idea_preview::kind::PreviewKind;
 use ferris_idea_ui::tool_windows::ToolWindow;
 use gpui::{Context, Entity, MouseButton, Window, div, prelude::*, px};
 
@@ -17,6 +19,7 @@ use super::{EditorEvent, EditorView, Split, WorkbenchView, c, icon, island, prob
 use crate::editor_layout::{GroupId, Layout, MAIN, Node, SavedEditors, SavedGroup, SplitPath};
 use crate::menu_button::MenuButton as _;
 use crate::palette::Palette;
+use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
 use crate::status_note_model::StatusAnswer;
 use crate::tabs::{CloseScope, ClosedTab, TabOptions, Tabs};
 use crate::tips::{Tipped, declared};
@@ -63,6 +66,10 @@ impl Render for DividerDrag {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
     }
+}
+
+fn is_picture(p: &Path) -> bool {
+    PreviewKind::of(p) == Some(PreviewKind::Picture)
 }
 
 fn file_name(p: &Path) -> String {
@@ -259,7 +266,7 @@ impl WorkbenchView {
     }
 
     /// The first group after the main group in reading order.
-    fn second_group(&self) -> Option<GroupId> {
+    pub(super) fn second_group(&self) -> Option<GroupId> {
         self.layout.groups().into_iter().find(|g| *g != MAIN)
     }
 
@@ -339,6 +346,7 @@ impl WorkbenchView {
                 e.is_remote_document(),
             )
         };
+        let root = self.root.clone();
         let twin = cx.new(|cx| {
             let mut e = EditorView::new(&buffer.text(), Some(path.to_path_buf()), cx);
             // The second view reads and writes the file as the first does (SPEC-0336).
@@ -347,6 +355,9 @@ impl WorkbenchView {
             e.set_save_all_in_window(true);
             // A document of the backend is saved there from this view too, never by the view.
             e.set_remote_document(in_store);
+            e.set_place(gid, &root);
+            // Another view of a file the person released (SPEC-0319 behaviour 45g).
+            e.release(source.read(cx).released().cloned());
             e.adopt(&buffer, &[], cx);
             e.select_range(caret..caret, cx);
             e
@@ -688,8 +699,10 @@ impl WorkbenchView {
     /// it, focused there (`SplitVertically`, `SplitHorizontally`; SPEC-0112 behaviours 1–2, v5
     /// behaviour 10).
     pub fn split_editor(&mut self, down: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(path), Some(source)) = (self.active_path(), self.active_editor()) else {
-            self.status = Some("Open a file to split".into());
+        let source = self.active_editor();
+        let path = self.active_path();
+        let Some(path) = path.filter(|p| source.is_some() || is_picture(p)) else {
+            self.status = Some(t!("tab-acts-open-to-split"));
             cx.notify();
             return;
         };
@@ -706,7 +719,9 @@ impl WorkbenchView {
         if let Some(g) = self.group_mut(gid) {
             let _ = g.tabs.open_with(&path, &options, |_| true);
         }
-        self.new_twin(gid, &path, &source, window, cx);
+        if let Some(source) = source {
+            self.new_twin(gid, &path, &source, window, cx);
+        }
         self.focused_group = gid;
         self.editor_maximized = false;
         self.focus_active(window, cx);
@@ -802,7 +817,7 @@ impl WorkbenchView {
     /// behaviour 10).
     pub fn move_to_opposite_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(to) = self.layout.neighbour(self.focused_group) else {
-            self.status = Some("The editor is not split".into());
+            self.status = Some(t!("tab-acts-not-split"));
             cx.notify();
             return;
         };
@@ -844,7 +859,7 @@ impl WorkbenchView {
     pub fn split_and_move(&mut self, down: bool, window: &mut Window, cx: &mut Context<Self>) {
         let from = self.focused_group;
         if self.group_tabs(from).map_or(0, |t| t.paths().len()) < 2 {
-            self.status = Some("Only one tab in the group: use Split Right or Split Down".into());
+            self.status = Some(t!("tab-acts-one-tab"));
             cx.notify();
             return;
         }
@@ -1008,6 +1023,12 @@ impl WorkbenchView {
             return;
         }
         let gid = self.focused_group;
+        // The viewer's tab is the one in front; the file behind it stays (`SPEC-0084` v8
+        // behaviour 6).
+        if gid == MAIN && self.diff.is_some() {
+            self.close_diff_tab(window, cx);
+            return;
+        }
         if let Some(index) = self.group_tabs(gid).and_then(|t| t.active()) {
             self.close_tab_asking(gid, index, window, cx);
         }
@@ -1051,23 +1072,24 @@ impl WorkbenchView {
         cx: &mut Context<Self>,
     ) {
         let names: Vec<String> = ask.iter().map(|p| file_name(p)).collect();
-        let message = format!(
-            "Save changes to {} before closing?",
-            if names.len() == 1 {
-                names[0].clone()
-            } else {
-                format!("{} files", names.len())
-            }
-        );
-        let detail = names.join("\n");
+        let message = match names.as_slice() {
+            [one] => protected!("tab-asks-save-file", file = one),
+            many => protected!("tab-asks-save-files", n = many.len()),
+        };
+        let detail = crate::language::asked(names.join("\n"));
+        let save = if names.len() == 1 {
+            protected!("tab-asks-save")
+        } else {
+            protected!("tab-asks-save-all")
+        };
         let buttons = [
-            gpui::PromptButton::ok(if names.len() == 1 { "Save" } else { "Save All" }),
-            gpui::PromptButton::new("Don't Save"),
-            gpui::PromptButton::cancel("Cancel"),
+            gpui::PromptButton::ok(String::from(save)),
+            gpui::PromptButton::new(String::from(protected!("tab-asks-dont-save"))),
+            gpui::PromptButton::cancel(String::from(protected!("tab-asks-cancel"))),
         ];
         let answer = window.prompt(
             gpui::PromptLevel::Warning,
-            &message,
+            message.as_str(),
             Some(&detail),
             &buttons,
             cx,
@@ -1090,7 +1112,7 @@ impl WorkbenchView {
                     this.close_in_group(gid, &saved, window, cx);
                     if !left.is_empty() {
                         let left: Vec<_> = left.iter().map(|p| file_name(p)).collect();
-                        let said = format!("Could not save {}; left open", left.join(", "));
+                        let said = t!("tab-acts-not-saved", files = left.join(", "));
                         let said = StatusAnswer::failure(said);
                         this.set_answer(this.with_decide(said, cx), cx);
                     }
@@ -1231,13 +1253,13 @@ impl WorkbenchView {
             open.iter()
                 .any(|(g, paths)| *g == gid && paths.contains(&t.path))
         }) else {
-            self.status = Some("No closed tab to reopen".into());
+            self.status = Some(t!("tab-acts-none-closed"));
             cx.notify();
             return;
         };
         let path = closed.path.clone();
         if !path.exists() && !self.files_elsewhere() {
-            self.status = Some(format!("{} no longer exists", path.display()));
+            self.status = Some(t!("tab-acts-gone", file = path.display().to_string()));
             cx.notify();
             return;
         }
@@ -1283,7 +1305,11 @@ impl WorkbenchView {
             && let Some(i) = tabs.active()
         {
             let pinned = tabs.toggle_pin(i);
-            self.status = Some(if pinned { "Tab pinned" } else { "Tab unpinned" }.into());
+            self.status = Some(if pinned {
+                t!("tab-acts-pinned")
+            } else {
+                t!("tab-acts-unpinned")
+            });
         }
         cx.notify();
     }
@@ -1383,7 +1409,7 @@ impl WorkbenchView {
                 self.open_settings(crate::settings_model::Page::EditorTabs, window, cx)
             }
             "FerrisIDEA.OpenTabInNewWindow" => {
-                self.status = Some(crate::context_menu::NO_NEW_WINDOW.into());
+                self.status = Some(crate::context_menu::no_new_window());
                 cx.notify();
             }
             _ => return false,
@@ -1423,7 +1449,7 @@ impl WorkbenchView {
             .map(|p| Some(ListTarget::Tab(gid, p)))
             .collect();
         self.show_tab_list(
-            "Open Tabs".into(),
+            t!("tab-acts-open-tabs"),
             rows,
             targets,
             active,
@@ -1557,7 +1583,7 @@ impl WorkbenchView {
             targets.push(Some(ListTarget::Tool(w)));
         }
         rows.push(TabListRow {
-            label: "Recent Locations".into(),
+            label: t!("tab-acts-locations"),
             icon: "fileTypes/text",
             left: true,
             shortcut: crate::keymaps::current()
@@ -1572,7 +1598,7 @@ impl WorkbenchView {
             usize::from(files.len() > 1)
         };
         self.show_tab_list(
-            "Switcher".into(),
+            t!("tab-acts-switcher"),
             rows,
             targets,
             Some(first),
@@ -1926,7 +1952,8 @@ impl WorkbenchView {
         let exists = |p: &Path| p.is_file();
         let main = saved.groups.iter().find(|g| g.id == MAIN);
         let opened: Vec<PathBuf> = self.editors.keys().cloned().collect();
-        let in_main = |p: &Path| opened.iter().any(|o| o == p);
+        // A picture has a tab without an editor (SPEC-0394 behaviour 17).
+        let in_main = |p: &Path| opened.iter().any(|o| o == p) || is_picture(p);
         self.tabs = main
             .map(|g| Tabs::restored(&g.tabs, |p| exists(p) && in_main(p)))
             .unwrap_or_default();
@@ -2076,17 +2103,20 @@ impl WorkbenchView {
             let show_close = settings.close_button != CloseButtonPlace::None || pinned[i];
             let close = show_close.then(|| {
                 let pin = pinned[i];
-                div()
-                    .id(("tab-close", gid * 1000 + i))
-                    .when(!pin, |d| d.tip(declared!(EDITOR_TABS, "tab-close")))
-                    .group(format!("close-{gid}-{i}"))
-                    .relative()
-                    .flex_none()
-                    .size(px(16.))
-                    .when(!pin && !settings.close_button_on_all && !on, |d| {
-                        d.opacity(0.)
-                            .group_hover(hover_group.clone(), |s| s.opacity(1.))
+                let of_tab = format!("{hit}-{}", if pin { "pin" } else { "close" });
+                let said = Semantics::new(Role::Button)
+                    .name(if pin {
+                        t!("tabs-unpin", name = &titles[i])
+                    } else {
+                        t!("tabs-close", name = &titles[i])
                     })
+                    .test_id(of_tab.clone())
+                    .action(AxAction::Click)
+                    .effects(&[Effect::None]);
+                let unpin = titles[i].clone();
+                let glyph = div()
+                    .relative()
+                    .size(px(crate::metrics::TAB_CLOSE_SIZE))
                     .child(icon(if pin {
                         "ferris-idea/pin"
                     } else {
@@ -2102,7 +2132,23 @@ impl WorkbenchView {
                                 .group_hover(format!("close-{gid}-{i}"), |s| s.opacity(1.))
                                 .child(icon("general/closeSmallHovered")),
                         )
+                    });
+                let button = div()
+                    .id(("tab-close", gid * 1000 + i))
+                    .tip_with(of_tab, move || {
+                        if pin {
+                            ferris_idea_ui::tooltip::Tip::plain(t!("tabs-unpin", name = &unpin))
+                        } else {
+                            crate::tips::of(declared!(EDITOR_TABS, "tab-close"))
+                        }
                     })
+                    .semantics(said)
+                    .group(format!("close-{gid}-{i}"))
+                    .when(!pin && !settings.close_button_on_all && !on, |d| {
+                        d.opacity(0.)
+                            .group_hover(hover_group.clone(), |s| s.opacity(1.))
+                    })
+                    .child(glyph)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         if pin {
@@ -2114,7 +2160,8 @@ impl WorkbenchView {
                         } else {
                             this.close_tab_asking(gid, i, window, cx);
                         }
-                    }))
+                    }));
+                crate::metrics::tab_close(button)
             });
             let left_close = settings.close_button == CloseButtonPlace::Left && !pinned[i];
             let name = div()
@@ -2144,7 +2191,29 @@ impl WorkbenchView {
             } else {
                 String::new()
             };
-            let tab = tab.tip_text(hit, ferris_idea_ui::tooltip::Tip::plain(tip));
+            // Where the file lies and what the tab shows by its colour, its slant and its pin.
+            let mut about = vec![rel[i].clone()];
+            for (is, words) in [
+                (modified[i], t!("tabs-unsaved")),
+                (problems[i], t!("tabs-errors")),
+                (pinned[i], t!("tabs-pinned")),
+                (preview[i], t!("tabs-preview")),
+            ] {
+                if is {
+                    about.push(words);
+                }
+            }
+            let tab = tab
+                .tip_text(hit.clone(), ferris_idea_ui::tooltip::Tip::plain(tip))
+                .semantics(
+                    Semantics::new(Role::Tab)
+                        .name(titles[i].clone())
+                        .description(about.join(", "))
+                        .test_id(hit)
+                        .selected(on)
+                        .action(AxAction::Click)
+                        .effects(&[Effect::None]),
+                );
             let (close_left, close_right) = if left_close {
                 (close, None)
             } else {
@@ -2227,18 +2296,24 @@ impl WorkbenchView {
                             .children(row_tabs),
                     )
                     .when(overflow, |d| {
+                        let id = if main {
+                            "tab-list".to_owned()
+                        } else {
+                            format!("tab-list-{gid}")
+                        };
                         d.child(
                             div()
                                 .id(("tab-list-chevron", gid))
-                                .tip_text(
-                                    if main {
-                                        "tab-list".to_owned()
-                                    } else {
-                                        format!("tab-list-{gid}")
-                                    },
-                                    ferris_idea_ui::tooltip::Tip::plain(
-                                        "Show Hidden Tabs".to_owned(),
-                                    ),
+                                .tip_with(id.clone(), || {
+                                    ferris_idea_ui::tooltip::Tip::plain(t!("menu-tab-list"))
+                                })
+                                .semantics(
+                                    Semantics::new(Role::Button)
+                                        .name(t!("menu-tab-list"))
+                                        .test_id(id)
+                                        .expanded(self.tab_list_of(gid))
+                                        .action(AxAction::Click)
+                                        .effects(&[Effect::None]),
                                 )
                                 .relative()
                                 .flex_none()
@@ -2398,7 +2473,10 @@ impl WorkbenchView {
             .as_deref()
             .map(|p| self.file_type_target_of(p))
             .unwrap_or_default();
-        crate::context_menu::with_file_type_entries_in_tab_menu(menu, file_type)
+        let mut menu = crate::context_menu::with_file_type_entries_in_tab_menu(menu, file_type);
+        let editor = path.as_deref().and_then(|p| self.group_editor(gid, p));
+        menu.extend(editor.and_then(|e| super::release::tab_entry(e.read(cx))));
+        menu
     }
 
     /// The open menu of the main group's tab, if any (SPEC-0275).
@@ -2453,10 +2531,9 @@ impl WorkbenchView {
 
     /// One extra group: its tab bar and its view of the active file (SPEC-0112 behaviour 2).
     fn group_island(&self, gid: GroupId, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let editor = self
-            .group_tabs(gid)
-            .and_then(|t| t.active_path().cloned())
-            .and_then(|p| self.group_editor(gid, &p));
+        let path = self.group_tabs(gid).and_then(|t| t.active_path().cloned());
+        let editor = path.as_ref().and_then(|p| self.group_editor(gid, p));
+        let picture = editor.is_none() && path.is_some_and(|p| is_picture(&p));
         let first_extra = self.second_group() == Some(gid);
         island()
             .size_full()
@@ -2471,29 +2548,32 @@ impl WorkbenchView {
                 }
             }))
             .child(self.group_tab_bar(gid, cx))
+            .children(self.released_line(gid, cx))
+            .when(picture, |d| {
+                d.child(self.with_preview(gid, div().into_any_element(), cx))
+            })
             .when_some(editor, |d, e| {
                 // A secondary click on the group's text opens the editor menu too (D54, hand
                 // test 199; SPEC-0275 behaviour 14).
-                d.child(
-                    crate::mouse::on_secondary_click(
-                        div().id(("split-editor-body", gid)),
-                        cx.listener(move |this, ev: &gpui::MouseDownEvent, window, cx| {
-                            this.focused_group = gid;
-                            this.editor_secondary(ev, window, cx)
-                        }),
-                    )
-                    .relative()
-                    .children(crate::hit_targets::mark(if first_extra {
-                        "split-editor-text".to_owned()
-                    } else {
-                        format!("group{gid}-editor-text")
-                    }))
-                    .flex_1()
-                    .min_h_0()
-                    .child(e.clone())
-                    // Its own indicator, compact (SPEC-0070 v7 behaviour 12).
-                    .child(self.compact_indicator(&e, true, cx)),
+                let body = crate::mouse::on_secondary_click(
+                    div().id(("split-editor-body", gid)),
+                    cx.listener(move |this, ev: &gpui::MouseDownEvent, window, cx| {
+                        this.focused_group = gid;
+                        this.editor_secondary(ev, window, cx)
+                    }),
                 )
+                .relative()
+                .children(crate::hit_targets::mark(if first_extra {
+                    "split-editor-text".to_owned()
+                } else {
+                    format!("group{gid}-editor-text")
+                }))
+                .flex_1()
+                .min_h_0()
+                .child(e.clone())
+                // Its own indicator, compact (SPEC-0070 v7 behaviour 12).
+                .child(self.compact_indicator(&e, true, cx));
+                d.child(self.with_preview(gid, body.into_any_element(), cx))
             })
             .into_any_element()
     }
@@ -2743,6 +2823,7 @@ impl WorkbenchView {
             .map_or(self.focused_group, |g| g as usize);
         if !self.layout.contains(gid) {
             return Err(format!(
+                // not-shown: answers to agents (MCP tool errors)
                 "no group {gid}; the groups are {:?}",
                 self.layout.groups()
             ));
@@ -2751,6 +2832,7 @@ impl WorkbenchView {
         if action == "open" {
             // A file of the workspace in a focused tab, the window in front (SPEC-0094 v7
             // behaviour 21); the MCP server checked the path.
+            // not-shown: answers to agents (MCP tool errors)
             let file = path.filter(|p| p.is_file()).ok_or("`open` needs a file")?;
             self.focused_group = gid;
             self.open(&file, window, cx);
@@ -2827,10 +2909,12 @@ impl WorkbenchView {
                     None => self
                         .layout
                         .neighbour(gid)
+                        // not-shown: answers to agents (MCP tool errors)
                         .ok_or("the editor is not split; there is no group to move to")?,
                 };
                 if !self.layout.contains(to) {
                     return Err(format!(
+                        // not-shown: answers to agents (MCP tool errors)
                         "no group {to}; the groups are {:?}",
                         self.layout.groups()
                     ));
@@ -2838,6 +2922,7 @@ impl WorkbenchView {
                 self.move_active_to(to, window, cx);
             }
             "unsplit_all" => self.unsplit_all(window, cx),
+            // not-shown: answers to agents (MCP tool errors)
             other => return Err(format!("unknown action `{other}`")),
         }
         cx.notify();
@@ -2890,6 +2975,7 @@ impl WorkbenchView {
                 let root = b.read(cx).root.clone();
                 root.canonicalize().unwrap_or(root) == wanted
             })
+            // not-shown: answers to agents (MCP tool errors)
             .ok_or("no project window is open for this workspace")?;
         Ok(bench.read(cx).editor_selection(cx))
     }
@@ -2907,9 +2993,11 @@ impl WorkbenchView {
                 let root = b.read(cx).root.clone();
                 root.canonicalize().unwrap_or(root) == wanted
             })
+            // not-shown: answers to agents (MCP tool errors)
             .ok_or("no project window is open for this workspace")?;
         let root = bench.read(cx).root.clone();
         let handle = crate::project_windows::project_window(&root, cx)
+            // not-shown: answers to agents (MCP tool errors)
             .ok_or("the project window is not registered")?;
         handle
             .update(cx, |_, window, cx| {

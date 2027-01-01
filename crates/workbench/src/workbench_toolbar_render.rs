@@ -6,6 +6,7 @@ use super::bars::{HALVES_LINE, HeaderWords, label_lines, with_word};
 use super::*;
 use crate::button_names::{Label, window_name};
 use crate::held_back::{self, Held};
+use ferris_idea_i18n::t;
 
 /// What a header button with the action `id` says.
 fn header_button_says(test_id: &str, name: String, id: &str, enabled: bool) -> Semantics {
@@ -143,7 +144,12 @@ impl WorkbenchView {
                                 // their own, or they would take the project folder's.
                                 let test_id = match path.strip_prefix(&this.root) {
                                     Ok(rel) => format!("project-row-{}", rel.display()),
-                                    Err(_) => format!("project-extra-{}", row.name),
+                                    Err(_) => {
+                                        format!(
+                                            "project-extra-{}",
+                                            this.tree.id_name(id, &row.name)
+                                        )
+                                    }
                                 };
                                 let ghost = row.name.clone();
                                 let d = d
@@ -490,6 +496,8 @@ impl WorkbenchView {
             .children(save)
             // The free part moves the window where no title bar does (SPEC-0061 v21).
             .child(crate::window_buttons::drag_area(div().flex_1(), window, cx))
+            // Code, Split or Preview, the first of the right group (SPEC-0394 behaviour 28).
+            .children(self.show_as_button(words.view, window, cx))
             // The other people in the project room, before the run widget (`SPEC-0323` v5
             // behaviour 31).
             .children(self.share_button(cx))
@@ -544,7 +552,7 @@ impl WorkbenchView {
         let [run, debug] = if self.run_selected.is_none() {
             ["RunClass", "DebugClass"]
         } else {
-            ["Run", "Debug"]
+            ["Run", "Debug"] // not-shown: element id, counted by the names table
         };
         let p = Palette::current();
         let running = self.run_view.as_ref().is_some_and(|v| v.read(cx).running());
@@ -717,7 +725,7 @@ impl WorkbenchView {
                     .semantics(header_button_says(
                         "stop-button",
                         ferris_idea_i18n::t!("names-stop"),
-                        "Stop",
+                        "Stop", // not-shown: element id, counted by the names table
                         true,
                     ))
                     .on_click(cx.listener(|this, _, _, cx| this.stop_run(cx))),
@@ -733,7 +741,7 @@ impl WorkbenchView {
                     .relative()
                     .semantics(
                         crate::semantics::Semantics::new(crate::semantics::Role::Button)
-                            .name("Search Everywhere")
+                            .name(t!("e4-search-everywhere"))
                             .test_id("search-everywhere-button")
                             .action(crate::semantics::AxAction::Click)
                             .effects(&[crate::semantics::Effect::None]),
@@ -814,7 +822,7 @@ impl WorkbenchView {
                     .occlude()
                     .semantics(
                         Semantics::new(Role::Menu)
-                            .name("Settings")
+                            .name(t!("e4-settings-menu"))
                             .test_id("settings-menu"),
                     )
                     .min_w(px(200.))
@@ -882,7 +890,7 @@ impl WorkbenchView {
                     .occlude()
                     .semantics(
                         Semantics::new(Role::Menu)
-                            .name("More Actions")
+                            .name(t!("e4-more-actions"))
                             .test_id("run-more-menu"),
                     )
                     .min_w(px(200.))

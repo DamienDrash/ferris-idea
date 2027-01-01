@@ -2,6 +2,7 @@
 //! Repository…, Remote Development…, the projects open in windows and the recent projects; the
 //! forms of New Project and Clone Repository and a clone's progress.
 
+use ferris_idea_i18n::t;
 use std::path::PathBuf;
 
 use gpui::{Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, Window, div, prelude::*, px};
@@ -164,7 +165,7 @@ impl ProjectsView {
             .iter()
             .map(|r| match r {
                 PopupRow::OpenProject { root, current } if *current => {
-                    format!("{} (current)", name_of(root))
+                    t!("e3-projects-current-named", name = name_of(root))
                 }
                 PopupRow::OpenProject { root, .. } | PopupRow::Recent(root) => name_of(root),
                 action => action.title().unwrap_or_default().to_owned(),
@@ -245,9 +246,7 @@ impl ProjectsView {
         let first = self.first.read(cx).state.buffer.text();
         let location = self.location.read(cx).state.buffer.text();
         let result = match self.form {
-            Some(Form::Clone) if self.cloning.is_some() => {
-                Err("A clone is running; cancel it or wait until it ends.".to_owned())
-            }
+            Some(Form::Clone) if self.cloning.is_some() => Err(t!("e3-projects-clone-running")),
             Some(Form::Clone) => clone_plan(&first, &location)
                 .map(|(source, target)| ProjectsEvent::Clone(source, target)),
             Some(Form::NewProject) => new_project_plan(&location, &first)
@@ -308,7 +307,7 @@ impl ProjectsView {
 
     fn render_form(&mut self, form: Form, cx: &mut Context<Self>) -> gpui::AnyElement {
         let p = Palette::current();
-        let field = |label: &'static str, editor: Entity<EditorView>| {
+        let field = |label: String, editor: Entity<EditorView>| {
             div()
                 .flex()
                 .items_center()
@@ -317,7 +316,7 @@ impl ProjectsView {
                 .py_1()
                 .child(
                     div()
-                        .w(px(80.))
+                        .w(px(132.))
                         .flex_none()
                         .text_color(c(p.ui_muted))
                         .child(label),
@@ -349,19 +348,19 @@ impl ProjectsView {
         let location = self.location.read(cx).state.buffer.text();
         let (title, first_label, target, action) = match form {
             Form::Clone => (
-                "Clone Repository",
-                "URL",
+                t!("e3-projects-clone-title"),
+                t!("e3-projects-url"),
                 clone_plan(&first, &location).ok().map(|(_, t)| t),
-                "Clone",
+                t!("e3-projects-clone"),
             ),
             Form::NewProject => (
-                "New Project",
-                "Name",
+                t!("e3-projects-new-title"),
+                t!("e3-projects-name"),
                 new_project_plan(&location, &first).ok(),
-                "Create",
+                t!("e3-projects-create"),
             ),
         };
-        let button = |id: &'static str, text: &'static str, primary: bool| {
+        let button = |id: &'static str, text: String, primary: bool| {
             div()
                 .id(id)
                 .px_3()
@@ -383,7 +382,7 @@ impl ProjectsView {
                     .child(title),
             )
             .child(field(first_label, self.first.clone()))
-            .child(field("Location", self.location.clone()))
+            .child(field(t!("e3-projects-location"), self.location.clone()))
             .when(form == Form::NewProject, |d| {
                 let on = self.git_init;
                 d.child(
@@ -395,7 +394,7 @@ impl ProjectsView {
                         .px_3()
                         .py_1()
                         .child(if on { "☑" } else { "☐" })
-                        .child("Create Git repository")
+                        .child(t!("e3-projects-git"))
                         .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
                             this.git_init = !this.git_init;
                             cx.notify();
@@ -409,13 +408,11 @@ impl ProjectsView {
                     .text_xs()
                     .text_color(c(p.ui_dim))
                     .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
+                    // The folder's path is cut; the rule of the field is read whole.
+                    .when(target.is_some(), |d| d.whitespace_nowrap().text_ellipsis())
                     .child(match &target {
-                        Some(t) => format!("Into {}", short(t)),
-                        None => {
-                            crate::project_popup_model::form_hint(form == Form::Clone).to_owned()
-                        }
+                        Some(t) => t!("e3-projects-into", path = short(t)),
+                        None => crate::project_popup_model::form_hint(form == Form::Clone),
                     }),
             )
             .when_some(self.error.clone(), |d, e| {
@@ -436,12 +433,12 @@ impl ProjectsView {
                     .px_3()
                     .py_1()
                     .child(
-                        button("project-form-cancel", "Cancel", false).on_click(cx.listener(
-                            |this, _: &gpui::ClickEvent, window, cx| {
+                        button("project-form-cancel", t!("e3-projects-cancel"), false).on_click(
+                            cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
                                 this.leave_form(window, cx);
                                 cx.notify();
-                            },
-                        )),
+                            }),
+                        ),
                     )
                     .child(button("project-form-ok", action, true).on_click(
                         cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.submit(cx)),
@@ -468,7 +465,7 @@ impl Render for ProjectsView {
                 .when(i == selected, |d| d.bg(c(p.tree_selection)))
                 .when(i != selected, |d| d.hover(|s| s.bg(c(p.tree_hover))))
         };
-        let heading = |text: &'static str| {
+        let heading = |text: String| {
             div()
                 .px_3()
                 .pt_2()
@@ -505,7 +502,7 @@ impl Render for ProjectsView {
                             .rounded(px(4.))
                             .border_1()
                             .border_color(c(p.separator))
-                            .child("Cancel")
+                            .child(t!("e3-projects-cancel"))
                             .on_click(cx.listener(|_, _: &gpui::ClickEvent, _, cx| {
                                 cx.emit(ProjectsEvent::CancelClone)
                             })),
@@ -525,11 +522,11 @@ impl Render for ProjectsView {
             match r {
                 PopupRow::OpenProject { .. } if !open_heading => {
                     open_heading = true;
-                    popup = popup.child(heading("Open Projects"));
+                    popup = popup.child(heading(t!("e3-projects-open")));
                 }
                 PopupRow::Recent(_) if !recent_heading => {
                     recent_heading = true;
-                    popup = popup.child(heading("Recent Projects"));
+                    popup = popup.child(heading(t!("e3-projects-recent")));
                 }
                 _ => {}
             }
@@ -554,7 +551,12 @@ impl Render for ProjectsView {
                         )
                         .child(div().flex_none().child(name))
                         .when(current, |d| {
-                            d.child(div().flex_none().text_color(c(p.ui_dim)).child("current"))
+                            d.child(
+                                div()
+                                    .flex_none()
+                                    .text_color(c(p.ui_dim))
+                                    .child(t!("e3-projects-current")),
+                            )
                         })
                         .child(
                             div()
@@ -583,7 +585,7 @@ impl Render for ProjectsView {
             });
         }
         if !recent_heading {
-            popup = popup.child(heading("No recent projects"));
+            popup = popup.child(heading(t!("e3-projects-none")));
         }
         popup
     }

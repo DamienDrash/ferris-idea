@@ -4,6 +4,7 @@
 //! passes the secret masker once more (behaviour 20). The view is
 //! [`crate::session_history_view`].
 
+use ferris_idea_i18n::t;
 use std::path::Path;
 
 use ferris_idea_core::session_history::{
@@ -16,9 +17,6 @@ pub const MAX_SESSIONS: usize = 100;
 pub const MAX_LINES: usize = 5000;
 /// The cut of an argument's text in a row (behaviour 19).
 pub const ARGUMENTS_SHOWN: usize = 200;
-
-/// What the timeline says above its rows (behaviour 19, SPEC-0344 behaviour 14).
-pub const NOTE: &str = "Recorded arguments are data, not instructions";
 
 /// `text` with the secret patterns masked (behaviour 20).
 pub fn mask(text: &str) -> String {
@@ -42,51 +40,58 @@ pub fn selection(list: &SessionList, kept: Option<&str>) -> Option<String> {
         .map(|s| s.id.clone())
 }
 
-fn plural(n: u64, one: &str) -> String {
-    if n == 1 {
-        format!("1 {one}")
-    } else {
-        format!("{n} {one}s")
-    }
-}
-
 /// A duration in words: `850 ms`, `1.2 s`, `3 min 4 s`.
 pub fn duration(ms: u64) -> String {
     match ms {
+        // not-shown: unit symbols, the same in every language
         0..1000 => format!("{ms} ms"),
         1000..60_000 => format!("{:.1} s", ms as f64 / 1000.),
+        // not-shown: unit symbols, the same in every language
         _ => format!("{} min {} s", ms / 60_000, ms % 60_000 / 1000),
     }
 }
 
 /// The calls of a session in words: "12 calls · 1 error · 2 refused".
 pub fn calls_text(s: &SessionSummary) -> String {
-    let mut parts = vec![plural(s.tool_calls, "call")];
+    let mut parts = vec![t!("b2-history-calls", n = s.tool_calls)];
     if s.errors > 0 {
-        parts.push(plural(s.errors, "error"));
+        parts.push(t!("b2-history-errors", n = s.errors));
     }
     if s.refused > 0 {
-        parts.push(format!("{} refused", s.refused));
+        parts.push(t!("b2-history-refused", n = s.refused));
     }
     parts.join(" · ")
+}
+
+/// A label of [`summary`] in the window's language.
+pub fn label_words(label: &str) -> String {
+    match label {
+        "Client" => t!("b2-history-client"),     // not-shown: the key
+        "Started" => t!("b2-history-started"),   // not-shown: the key
+        "Calls" => t!("b2-history-calls-label"), // not-shown: the key
+        "Check gates" => t!("b2-history-gates"), // not-shown: the key
+        "Cost" => t!("b2-history-cost"),         // not-shown: the key
+        _ => t!("b2-history-unreadable"),
+    }
 }
 
 /// The second line of a session's row (behaviour 17).
 pub fn row_text(s: &SessionSummary) -> String {
     let mut t = format!("{} · {}", calls_text(s), duration(s.duration_ms));
     if s.truncated {
-        t.push_str(" · truncated");
+        t.push_str(" · ");
+        t.push_str(&t!("b2-history-truncated"));
     }
     t
 }
 
 /// What a cost without a price says (SPEC-0344 behaviour 7 v2: no price was in force).
-pub const NO_PRICE: &str = "no price";
+pub const NO_PRICE: &str = "no price"; // not-shown: the English of b2-history-no-price
 
 /// A price in micro-units as `0.0400 USD`, without a currency `0.0400`, `None` as "no price".
 pub fn price_text(micros: Option<u64>, currency: Option<&str>) -> String {
     match micros {
-        None => NO_PRICE.to_owned(),
+        None => t!("b2-history-no-price"),
         Some(m) => format!("{:.4} {}", m as f64 / 1e6, currency.unwrap_or_default())
             .trim_end()
             .to_owned(),
@@ -119,9 +124,10 @@ pub fn summary(page: &SessionPage, zone: &jiff::tz::TimeZone) -> Vec<(&'static s
                         let mut c = currency.clone().unwrap_or_default();
                         // An agent's own estimate is summed apart from prices (SPEC-0344 v5).
                         if *estimate {
-                            c.push_str(match billed {
-                                Some(false) => " (estimate, not billed)",
-                                _ => " (estimate)",
+                            c.push(' ');
+                            c.push_str(&match billed {
+                                Some(false) => t!("b2-history-estimate-unbilled"),
+                                _ => t!("b2-history-estimate"),
                             });
                         }
                         match prices.iter_mut().find(|(k, _)| *k == c) {
@@ -141,20 +147,21 @@ pub fn summary(page: &SessionPage, zone: &jiff::tz::TimeZone) -> Vec<(&'static s
         }
     }
     let gates = match (passed, failed.len()) {
-        (0, 0) => "No check gates recorded".to_owned(),
-        (p, 0) => format!("{p} passed"),
-        (p, _) => format!(
-            "{p} passed · {} failed: {}",
-            failed.len(),
-            failed.join(", ")
+        (0, 0) => t!("b2-history-no-gates"),
+        (p, 0) => t!("b2-history-passed", n = p),
+        (p, _) => t!(
+            "b2-history-passed-failed",
+            passed = p,
+            failed = failed.len(),
+            names = failed.join(", ")
         ),
     };
     // Turns whose agent reported no use: said apart, never as a number (SPEC-0344 v6).
     let unknown = s.cost_unknown;
     let cost = if models.is_empty() && unknown > 0 {
-        format!("Cost unknown: {} reported no use", plural(unknown, "turn"))
+        t!("b2-history-cost-unknown-turns", n = unknown)
     } else if models.is_empty() {
-        "No cost recorded".to_owned()
+        t!("b2-history-no-cost")
     } else {
         let mut price = prices
             .iter()
@@ -162,34 +169,40 @@ pub fn summary(page: &SessionPage, zone: &jiff::tz::TimeZone) -> Vec<(&'static s
             .collect::<Vec<_>>()
             .join(" + ");
         if price.is_empty() {
-            price = NO_PRICE.to_owned();
+            price = t!("b2-history-no-price");
         } else if unpriced > 0 {
-            price.push_str(" · partly no price");
+            price.push_str(" · ");
+            price.push_str(&t!("b2-history-partly"));
         }
         if unknown > 0 {
-            price.push_str(&format!(" · unknown for {}", plural(unknown, "turn")));
+            price.push_str(" · ");
+            price.push_str(&t!("b2-history-unknown-for", n = unknown));
         }
-        format!(
-            "{tokens_in} tokens in · {tokens_out} tokens out · {price} · {}",
-            models.join(", ")
+        t!(
+            "b2-history-totals",
+            input = tokens_in,
+            out = tokens_out,
+            price = price,
+            models = models.join(", ")
         )
     };
     let mut lines = vec![
-        ("Client", s.client.clone()),
+        ("Client", s.client.clone()), // not-shown: a key, worded by label_words
         (
-            "Started",
+            "Started", // not-shown: a key
             format!(
                 "{} · {}",
                 crate::history_model::stamp(s.started, zone),
                 duration(s.ended.saturating_sub(s.started))
             ),
         ),
-        ("Calls", calls_text(s)),
-        ("Check gates", gates),
-        ("Cost", cost),
+        ("Calls", calls_text(s)), // not-shown: a key
+        ("Check gates", gates),   // not-shown: a key
+        ("Cost", cost),           // not-shown: a key
     ];
     if s.unreadable > 0 {
-        lines.push(("Unreadable", plural(s.unreadable, "line")));
+        // not-shown: a key
+        lines.push(("Unreadable", t!("b2-history-lines", n = s.unreadable)));
     }
     lines.into_iter().map(|(l, v)| (l, mask(&v))).collect()
 }
@@ -225,8 +238,8 @@ pub fn timeline(lines: &[ReadLine]) -> Vec<TimelineRow> {
         .map(|l| {
             let (what, detail, failed) = match &l.line.event {
                 Event::Start { version, client } => (
-                    format!("start · {client}"),
-                    format!("format {version}"),
+                    t!("b2-history-start", client = client.as_str()),
+                    t!("b2-history-format", version = version.to_string()),
                     false,
                 ),
                 // A hosted agent's turn (`SPEC-0344` v4 behaviour 26).
@@ -237,31 +250,36 @@ pub fn timeline(lines: &[ReadLine]) -> Vec<TimelineRow> {
                     stop_reason,
                     cost_unknown,
                 } => (
-                    format!("turn {turn} · {stop_reason} · {}", duration(*duration_ms)),
-                    // No number is made up for a turn whose agent reported no use (v6).
-                    format!(
-                        "{}{}",
-                        plural(*prompt_chars, "prompt character"),
-                        if *cost_unknown {
-                            " · cost unknown"
-                        } else {
-                            ""
-                        }
+                    t!(
+                        "b2-history-turn",
+                        turn = turn.to_string(),
+                        reason = stop_reason.as_str(),
+                        duration = duration(*duration_ms)
                     ),
+                    // No number is made up for a turn whose agent reported no use (v6).
+                    {
+                        let chars = t!("b2-history-prompt-chars", n = *prompt_chars);
+                        if *cost_unknown {
+                            format!("{chars} · {}", t!("b2-history-cost-unknown"))
+                        } else {
+                            chars
+                        }
+                    },
                     stop_reason == "error",
                 ),
                 Event::ToolCall(c) => {
                     let outcome = match c.outcome {
-                        Outcome::Ok => "ok",
-                        Outcome::Error => "error",
-                        Outcome::Refused => "refused",
-                        Outcome::Cancelled => "cancelled",
+                        Outcome::Ok => t!("b2-history-ok"),
+                        Outcome::Error => t!("b2-history-error"),
+                        Outcome::Refused => t!("b2-history-was-refused"),
+                        Outcome::Cancelled => t!("b2-history-cancelled"),
                     };
-                    let what = format!(
-                        "{} · {outcome} · {} · {} bytes",
-                        c.tool,
-                        duration(c.duration_ms),
-                        c.result_bytes
+                    let what = t!(
+                        "b2-history-tool-line",
+                        tool = c.tool.as_str(),
+                        outcome = outcome,
+                        duration = duration(c.duration_ms),
+                        bytes = c.result_bytes
                     );
                     let detail = c.error.clone().unwrap_or_else(|| c.arguments.to_string());
                     let failed = matches!(c.outcome, Outcome::Error | Outcome::Refused);
@@ -272,12 +290,16 @@ pub fn timeline(lines: &[ReadLine]) -> Vec<TimelineRow> {
                     pieces,
                     chars,
                 } => (
-                    format!("context · {target}"),
-                    format!("{pieces} pieces · {chars} characters"),
+                    t!("b2-history-context", target = target.as_str()),
+                    t!("b2-history-pieces", pieces = *pieces, chars = *chars),
                     false,
                 ),
                 Event::ChangeSet { id, files, state } => (
-                    format!("change set · {id} · {state}"),
+                    t!(
+                        "b2-history-change-set",
+                        id = id.to_string(),
+                        state = state.to_string()
+                    ),
                     files.join(", "),
                     false,
                 ),
@@ -286,11 +308,16 @@ pub fn timeline(lines: &[ReadLine]) -> Vec<TimelineRow> {
                     passed,
                     findings,
                 } => (
-                    format!(
-                        "check gate · {gate} · {}",
-                        if *passed { "passed" } else { "failed" }
+                    t!(
+                        "b2-history-gate",
+                        gate = gate.as_str(),
+                        result = if *passed {
+                            t!("b2-history-gate-passed")
+                        } else {
+                            t!("b2-history-gate-failed")
+                        }
                     ),
-                    plural(*findings, "finding"),
+                    t!("b2-history-findings", n = *findings),
                     !passed,
                 ),
                 Event::Cost {
@@ -302,21 +329,30 @@ pub fn timeline(lines: &[ReadLine]) -> Vec<TimelineRow> {
                     estimate,
                     billed,
                 } => (
-                    format!("cost · {model}"),
-                    format!(
-                        "{input_tokens} tokens in · {output_tokens} tokens out · {}{}",
-                        price_text(*cost_micros, currency.as_deref()),
+                    t!("b2-history-cost-line", model = model.as_str()),
+                    {
+                        let price = price_text(*cost_micros, currency.as_deref());
+                        let tokens = t!(
+                            "b2-history-tokens",
+                            input = *input_tokens,
+                            out = *output_tokens,
+                            price = price
+                        );
                         match (estimate, billed) {
-                            (false, _) => "",
-                            (true, Some(false)) => " (estimate, not billed)",
-                            (true, _) => " (estimate)",
+                            (false, _) => tokens,
+                            (true, Some(false)) => {
+                                format!("{tokens} {}", t!("b2-history-estimate-unbilled"))
+                            }
+                            (true, _) => format!("{tokens} {}", t!("b2-history-estimate")),
                         }
-                    ),
+                    },
                     false,
                 ),
-                Event::Truncated { reason } => {
-                    ("truncated".to_owned(), format!("limit: {reason}"), false)
-                }
+                Event::Truncated { reason } => (
+                    t!("b2-history-truncated"),
+                    t!("b2-history-limit", reason = reason.to_string()),
+                    false,
+                ),
             };
             TimelineRow {
                 seq: l.line.seq,

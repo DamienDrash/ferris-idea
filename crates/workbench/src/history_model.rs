@@ -2,17 +2,18 @@
 
 use ferris_idea_core::Revision;
 use ferris_idea_core::RevisionKind;
+use ferris_idea_i18n::t;
 
 /// How long ago `time` was, seen at `now` (both in milliseconds since the epoch).
 pub fn age(now: u64, time: u64) -> String {
     let secs = now.saturating_sub(time) / 1000;
     match secs {
-        0..60 => "just now".to_owned(),
-        60..3600 => format!("{} min ago", secs / 60),
-        3600..86_400 => format!("{} h ago", secs / 3600),
+        0..60 => t!("rest-just-now"),
+        60..3600 => t!("rest-min-ago", n = secs / 60),
+        3600..86_400 => t!("rest-h-ago", n = secs / 3600),
         _ => match secs / 86_400 {
             1 => "yesterday".to_owned(),
-            d => format!("{d} days ago"),
+            d => t!("rest-days-ago", n = d),
         },
     }
 }
@@ -22,9 +23,9 @@ pub fn age(now: u64, time: u64) -> String {
 pub fn what(revision: &Revision) -> String {
     match (revision.kind, revision.deleted, &revision.label) {
         (_, _, Some(l)) => l.clone(),
-        (RevisionKind::Restore, _, None) => "Revert".to_owned(),
-        (_, true, None) => "Deleted".to_owned(),
-        _ => "Change".to_owned(),
+        (RevisionKind::Restore, _, None) => t!("rest-revert"),
+        (_, true, None) => t!("rest-deleted"),
+        _ => t!("rest-change"),
     }
 }
 

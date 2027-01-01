@@ -5,6 +5,8 @@
 //! colours and inspections from the host, and what agents see of it all. A remote project is used
 //! like a local one: the same windows, keys and look; only the data comes from the session.
 
+use ferris_idea_i18n::protected;
+use ferris_idea_i18n::t;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -131,11 +133,13 @@ pub(super) fn host_tab_name(host: &str, existing: &[String]) -> String {
         .unwrap_or_else(|| host.to_owned())
 }
 
-/// The message of a refused host request, with its hint.
+/// The message of a refused host request, with its hint, in the window's language where the
+/// sentence is known; what the host's programs say stays as it is.
 fn reason(e: &ferris_idea_session::RpcError) -> String {
+    let message = crate::crate_words::said(&e.message);
     match &e.hint {
-        Some(h) if !h.is_empty() => format!("{} ({h})", e.message),
-        _ => e.message.clone(),
+        Some(h) if !h.is_empty() => format!("{message} ({})", crate::crate_words::said(h)),
+        _ => message,
     }
 }
 
@@ -222,7 +226,7 @@ impl WorkbenchView {
         });
         let note: Arc<dyn Fn() -> Option<String> + Send + Sync> = Arc::new(move || {
             let term = look.lock().ok()?.clone()?;
-            (term.phase() == TermPhase::Reconnecting).then(|| "Reconnecting".to_owned())
+            (term.phase() == TermPhase::Reconnecting).then(|| t!("remote-reconnecting"))
         });
         let view = cx.new(|cx| TerminalView::linked(local, opener, note, cx));
         r.host.terms.push((view.downgrade(), slot));
@@ -302,12 +306,20 @@ impl WorkbenchView {
                     // Disconnected or an older backend: asked again later.
                     Err(e) if e.code == ErrorCode::Unavailable => {}
                     Err(e) if e.code == ErrorCode::NotFound => {
-                        this.status = Some(format!(
-                            "Running is not available on this backend: {}",
-                            e.message
-                        ));
+                        this.set_answer(
+                            StatusAnswer::failure(t!(
+                                "remote-run-unavailable",
+                                why = crate::crate_words::said(&e.message)
+                            )),
+                            cx,
+                        );
                     }
-                    Err(e) => this.status = Some(format!("Run configurations: {}", e.message)),
+                    Err(e) => {
+                        this.status = Some(t!(
+                            "remote-run-configs-failed",
+                            why = crate::crate_words::said(&e.message)
+                        ))
+                    }
                 }
                 cx.notify();
             });
@@ -381,7 +393,7 @@ impl WorkbenchView {
             RunTarget::Name(n) | RunTarget::Planned { name: n, .. } => n.clone(),
             RunTarget::Context { doc, line } => format!("{doc}:{}", line + 1),
         };
-        self.status = Some(format!("Starting {what} on {host}…"));
+        self.status = Some(t!("remote-run-starting", name = &what, host = &host));
         cx.notify();
         let task = cx
             .background_executor()
@@ -404,7 +416,7 @@ impl WorkbenchView {
                             // The host refused for its trust (behaviour 5): the banner says why.
                             r.host.configs_due = true;
                         }
-                        let why = format!("Not started on {host}: {}", reason(&e));
+                        let why = t!("remote-run-not-started", host = &host, why = reason(&e));
                         this.set_answer(StatusAnswer::failure(why), cx);
                     }
                 }
@@ -438,7 +450,10 @@ impl WorkbenchView {
                         view.update(cx, |v, cx| v.run_handle(&run.name, run.handle, cx));
                         this.show_run = true;
                     }
-                    Err(e) => this.status = Some(format!("Cannot watch the run: {}", reason(&e))),
+                    Err(e) => {
+                        let why = t!("remote-run-not-watched", why = reason(&e));
+                        this.set_answer(StatusAnswer::failure(why), cx);
+                    }
                 }
                 cx.notify();
             });
@@ -466,7 +481,7 @@ impl WorkbenchView {
             return;
         }
         let params = target.params();
-        self.status = Some(format!("Debugging on {host}…"));
+        self.status = Some(t!("remote-debugging", host = &host));
         cx.notify();
         let plan_live = live.clone();
         let task = cx
@@ -483,7 +498,7 @@ impl WorkbenchView {
                 this.update(cx, |this, cx| match planned {
                     Ok(plan) => this.remote_debug_planned(&live, &plan, window, cx),
                     Err(e) => {
-                        let why = format!("Cannot debug on {host}: {}", reason(&e));
+                        let why = t!("remote-debug-failed", host = &host, why = reason(&e));
                         this.set_answer(StatusAnswer::failure(why), cx);
                     }
                 });
@@ -503,16 +518,19 @@ impl WorkbenchView {
             return;
         };
         let text = |k: &str| plan[k].as_str().unwrap_or_default().to_owned();
+        // not-shown: a field of the host's answer
         let Some(kind) = crate::debug_model::Kind::from_wire(&text("kind")) else {
-            self.status = Some("Cannot debug on the host: unknown program kind".into());
+            self.set_answer(StatusAnswer::failure(t!("remote-debug-kind")), cx);
             cx.notify();
             return;
         };
+        // not-shown: a field of the host's answer
         let name = text("name");
         let launch = crate::debug_model::Launch {
             kind,
             adapter: Vec::new(),
             interpreter: plan["interpreter"].as_str().map(PathBuf::from),
+            // not-shown: a field of the host's answer
             program: PathBuf::from(text("program")),
             args: plan["args"]
                 .as_array()
@@ -522,9 +540,11 @@ impl WorkbenchView {
                         .collect()
                 })
                 .unwrap_or_default(),
+            // not-shown: a field of the host's answer
             cwd: PathBuf::from(text("cwd")),
             env: serde_json::from_value(plan["env"].clone()).unwrap_or_default(),
             breakpoints: self.all_source_breakpoints(),
+            // not-shown: a field of the host's answer
             prepare: text("prepare"),
             special: self.special_breakpoints(),
             attach: None,
@@ -532,6 +552,7 @@ impl WorkbenchView {
             remote: Some(crate::debug_remote::RemoteLaunch {
                 live: live.clone(),
                 stand_in,
+                // not-shown: a field of the host's answer
                 root: text("root"),
                 attach: None,
                 target_root: None,
@@ -568,7 +589,11 @@ impl WorkbenchView {
                         this.show_attach_dialog(view, window, cx);
                     }
                     Err(e) => {
-                        this.status = Some(format!("No processes of {host}: {}", reason(&e)));
+                        this.status = Some(t!(
+                            "remote-processes-failed",
+                            host = &host,
+                            why = reason(&e)
+                        ));
                         cx.notify();
                     }
                 });
@@ -672,8 +697,8 @@ impl WorkbenchView {
         self.show_jvm_popup(
             name.clone(),
             vec![
-                format!("Run '{name}' on {host}"),
-                format!("Debug '{name}' on {host}"),
+                t!("remote-run-item", name = &name, host = &host),
+                t!("remote-debug-item", name = &name, host = &host),
             ],
             window,
             cx,
@@ -697,17 +722,18 @@ impl WorkbenchView {
     pub(super) fn remote_trust_text(&self) -> String {
         let (host, folder) = self.remote_project().unwrap_or_default();
         let name = ferris_idea_remote::folder_name(&folder).unwrap_or("/");
-        format!(
-            "{name} on {host} is not trusted: nothing of it runs on the host — run configurations and Git hooks are skipped, language servers run in their safe configuration"
-        )
+        protected!("remote-asks-trust-off", name = name, host = &host).into()
     }
 
     /// The banner's Trust Project…: asks once more, then `run.trust` on the host.
     pub fn remote_ask_trust(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (host, folder) = self.remote_project().unwrap_or_default();
         self.show_popup_question(
-            format!("Trust {folder} on {host}? Its run configurations, Git hooks and build scripts may run code on the host"),
-            vec!["Trust Project".into(), "Stay in Safe Mode".into()],
+            protected!("remote-asks-trust", folder = &folder, host = &host).into(),
+            vec![
+                protected!("remote-asks-trust-yes").into(),
+                protected!("remote-asks-trust-no").into(),
+            ],
             window,
             cx,
             |this, i, _, cx| {
@@ -730,16 +756,21 @@ impl WorkbenchView {
             let done = task.await;
             let _ = this.update(cx, |this, cx| {
                 let host = this.remote_host_label();
-                this.status = Some(match done {
+                let said = match done {
                     Ok(_) => {
                         if let Some(r) = this.remote_project.as_mut() {
                             r.host.trusted = Some(true);
                             r.host.configs_due = true;
                         }
-                        format!("The project is trusted on {host}")
+                        StatusAnswer::outcome(protected!("remote-asks-trusted", host = &host))
                     }
-                    Err(e) => format!("Could not trust the project on {host}: {}", reason(&e)),
-                });
+                    Err(e) => StatusAnswer::failure(protected!(
+                        "remote-asks-trust-failed",
+                        host = &host,
+                        why = reason(&e)
+                    )),
+                };
+                this.set_answer(said, cx);
                 cx.notify();
             });
         })
@@ -780,10 +811,7 @@ impl WorkbenchView {
     fn remote_offer_text(&self, o: &PortOffer) -> String {
         let host = self.remote_host_label();
         if o.kind == "debug" {
-            return format!(
-                "Port {} on {host} is a debug port: the debugger reaches it through the session",
-                o.port
-            );
+            return t!("remote-port-debug", port = o.port.to_string(), host = host);
         }
         let program = o
             .command
@@ -792,9 +820,18 @@ impl WorkbenchView {
             .collect::<Vec<_>>()
             .join(" ");
         if program.is_empty() {
-            format!("Port {} on {host} is listening", o.port)
+            t!(
+                "remote-port-listening",
+                port = o.port.to_string(),
+                host = host
+            )
         } else {
-            format!("Port {} on {host} is listening ({program})", o.port)
+            t!(
+                "remote-port-listening-of",
+                port = o.port.to_string(),
+                host = host,
+                program = program
+            )
         }
     }
 
@@ -829,21 +866,20 @@ impl WorkbenchView {
             );
         if o.kind != "debug" {
             bar = bar.child(
-                crate::metrics::button("remote-port-forward", "Forward", false).on_click(
-                    cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                crate::metrics::button("remote-port-forward", t!("services-port-forward"), false)
+                    .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
                         this.remote_dismiss_offer(port);
                         this.remote_forward_port(port, false, window, cx);
-                    }),
-                ),
+                    })),
             );
         }
         Some(bar.child(
-            crate::metrics::button("remote-port-ignore", "Ignore", false).on_click(cx.listener(
-                move |this, _: &gpui::ClickEvent, _, cx| {
+            crate::metrics::button("remote-port-ignore", t!("remote-port-ignore"), false).on_click(
+                cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
                     this.remote_dismiss_offer(port);
                     cx.notify();
-                },
-            )),
+                }),
+            ),
         ))
     }
 
@@ -868,16 +904,17 @@ impl WorkbenchView {
         };
         let kind = ferris_idea_host_kind(port, &self.remote_known_command(port));
         if kind == "debug" {
-            self.status = Some(format!(
-                "Port {port} is a debug port: the debugger reaches it through the session, it is not forwarded"
-            ));
+            self.status = Some(t!("remote-port-debug-not", port = port.to_string()));
             cx.notify();
             return;
         }
         if kind == "database" && !confirmed {
             self.show_popup_question(
-                format!("Port {port} looks like a database: a forwarded port can be reached by every user of this computer"),
-                vec!["Forward Anyway".into(), "Cancel".into()],
+                protected!("remote-asks-database", port = port.to_string()).into(),
+                vec![
+                    protected!("remote-asks-forward").into(),
+                    protected!("remote-asks-cancel").into(),
+                ],
                 window,
                 cx,
                 move |this, i, window, cx| {
@@ -893,13 +930,17 @@ impl WorkbenchView {
             return;
         }
         let host = live.host();
-        self.status = Some(format!("Forwarding port {port} of {host}…"));
+        self.status = Some(t!(
+            "remote-port-forwarding",
+            port = port.to_string(),
+            host = &host
+        ));
         cx.notify();
         let task = cx.background_executor().spawn(async move {
             let conn = live.host_connection().ok_or_else(|| {
                 ferris_idea_session::RpcError::new(
                     ErrorCode::Unavailable,
-                    format!("reconnecting to {}", live.host()),
+                    t!("remote-port-reconnecting", host = live.host()),
                 )
             })?;
             ferris_idea_remote::ports::forward(
@@ -914,13 +955,20 @@ impl WorkbenchView {
         cx.spawn(async move |this, cx| {
             let done = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.status = Some(match done {
-                    Ok(f) => format!(
-                        "Port {port} of {host} is forwarded to 127.0.0.1:{}",
-                        f["local_port"]
-                    ),
-                    Err(e) => format!("Port {port} not forwarded: {}", reason(&e)),
-                });
+                let said = match done {
+                    Ok(f) => StatusAnswer::outcome(t!(
+                        "remote-port-done",
+                        port = port.to_string(),
+                        host = &host,
+                        local = format!("127.0.0.1:{}", f["local_port"])
+                    )),
+                    Err(e) => StatusAnswer::failure(t!(
+                        "remote-port-failed",
+                        port = port.to_string(),
+                        why = reason(&e)
+                    )),
+                };
+                this.set_answer(said, cx);
                 this.remote_refresh_services_ports(cx);
                 cx.notify();
             });
@@ -941,7 +989,7 @@ impl WorkbenchView {
     /// or offers Open in Browser and Stop Forwarding.
     pub fn remote_show_ports(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(live) = self.remote_project.as_ref().map(|r| r.live.clone()) else {
-            self.status = Some("Ports are listed for a remote project".into());
+            self.status = Some(t!("remote-ports-remote-only"));
             cx.notify();
             return;
         };
@@ -955,7 +1003,10 @@ impl WorkbenchView {
                 let _ = this.update(cx, |this, cx| match listed {
                     Ok(v) => this.remote_ports_popup(&v, window, cx),
                     Err(e) => {
-                        this.status = Some(format!("Cannot list the ports: {}", reason(&e)));
+                        this.set_answer(
+                            StatusAnswer::failure(t!("remote-ports-failed", why = reason(&e))),
+                            cx,
+                        );
                         cx.notify();
                     }
                 });
@@ -972,9 +1023,10 @@ impl WorkbenchView {
         for f in &forwards {
             // The host is in the popup's title; the row stays short enough to show the
             // loopback address in full.
-            items.push(format!(
-                "Port {} → 127.0.0.1:{} (forwarded)",
-                f["remote_port"], f["local_port"]
+            items.push(t!(
+                "remote-port-row",
+                port = f["remote_port"].to_string(),
+                local = format!("127.0.0.1:{}", f["local_port"])
             ));
             actions.push(PortRow::Forward(
                 f["forward"].as_str().unwrap_or_default().to_owned(),
@@ -992,17 +1044,22 @@ impl WorkbenchView {
             let command = d["command"].as_str().unwrap_or_default();
             items.push(match kind {
                 "debug" => {
-                    format!("Port {port} — debug port, reached by the debugger through the session")
+                    t!("services-port-debug", port = port.to_string())
                 }
-                k => format!("Port {port} — {k} — {command}"),
+                k => t!(
+                    "services-port-of",
+                    port = port.to_string(),
+                    kind = k,
+                    command = command
+                ),
             });
             actions.push(PortRow::Detected(port, kind.to_owned(), command.to_owned()));
         }
         if items.is_empty() {
-            items.push(format!("No program started on {host} listens on a port"));
+            items.push(t!("services-ports-none", host = &host));
         }
         self.show_jvm_popup(
-            format!("Ports — {host}"),
+            t!("remote-ports-title", host = &host),
             items,
             window,
             cx,
@@ -1040,7 +1097,7 @@ impl WorkbenchView {
     ) {
         self.show_jvm_popup(
             format!("127.0.0.1:{local}"),
-            vec!["Open in Browser".into(), "Stop Forwarding".into()],
+            vec![t!("services-port-open"), t!("services-port-stop")],
             window,
             cx,
             move |this, i, _, cx| match i {
@@ -1064,11 +1121,12 @@ impl WorkbenchView {
         cx.spawn(async move |this, cx| {
             let closed = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.status = Some(if closed {
-                    "The forward is stopped".into()
+                let said = if closed {
+                    StatusAnswer::outcome(t!("remote-forward-stopped"))
                 } else {
-                    "No such forward".into()
-                });
+                    StatusAnswer::failure(t!("remote-forward-none"))
+                };
+                this.set_answer(said, cx);
                 this.remote_refresh_services_ports(cx);
                 cx.notify();
             });
@@ -1143,7 +1201,7 @@ impl WorkbenchView {
                             cx,
                         ),
                         Err(e) => {
-                            this.status = Some(e);
+                            this.status = Some(crate::crate_words::said(&e));
                             cx.notify();
                         }
                     }
@@ -1174,13 +1232,13 @@ impl WorkbenchView {
             | E::Merge(..)
             | E::Rebase(..) => return false,
             E::Rename(old, new) => {
-                let label = format!("Rename {old} to {new}");
+                let label = crate::git_ops_model::GitOp::pair("rename", old.as_str(), new.as_str());
                 let params = json!({ "old": old, "new": new });
                 self.remote_git_operation(label, "git.rename_branch", params, cx);
                 return true;
             }
             E::Delete(name) => {
-                let label = format!("Delete branch {name}");
+                let label = crate::git_ops_model::GitOp::of("delete-branch", name.as_str());
                 self.remote_git_operation(label, "git.delete_branch", json!({ "name": name }), cx);
                 return true;
             }
@@ -1194,7 +1252,7 @@ impl WorkbenchView {
                 return false;
             }
             _ => {
-                self.status = Some("Not available for a remote project yet".into());
+                self.status = Some(t!("remote-not-yet"));
                 cx.notify();
             }
         }
@@ -1216,7 +1274,7 @@ impl WorkbenchView {
     ) {
         let host = self.remote_host_label();
         let steps = self.own_steps(cx);
-        self.status = Some(format!("Renaming to {new_name} on {host}…"));
+        self.status = Some(t!("remote-symbol-renaming", name = &new_name, host = &host));
         cx.notify();
         let task = cx
             .background_executor()
@@ -1226,22 +1284,27 @@ impl WorkbenchView {
             let _ = this.update(cx, |this, cx| {
                 if let Ok(v) = &done {
                     let of = |key: &str| v[key].as_str().unwrap_or_default().to_owned();
-                    let name = format!("Rename {} to {}", of("old_name"), of("new_name"));
+                    let name = format!("Rename {} to {}", of("old_name"), of("new_name")); // not-shown: the name of a step in Undo and Local History, stored
                     this.room_change_made(v, name, &steps, cx);
                 }
-                this.status = Some(match done {
+                let said = match done {
                     Ok(v) if v["files"].as_array().is_some_and(|f| !f.is_empty()) => {
                         let n = v["files"].as_array().map_or(0, Vec::len);
-                        format!(
-                            "Renamed {} to {} in {n} file{} on {host}",
-                            v["old_name"].as_str().unwrap_or_default(),
-                            v["new_name"].as_str().unwrap_or_default(),
-                            if n == 1 { "" } else { "s" }
-                        )
+                        StatusAnswer::outcome(t!(
+                            "remote-symbol-renamed",
+                            n = n,
+                            from = v["old_name"].as_str().unwrap_or_default(),
+                            to = v["new_name"].as_str().unwrap_or_default(),
+                            host = &host
+                        ))
                     }
-                    Ok(_) => "Nothing to rename here.".into(),
-                    Err(e) => format!("Rename failed: {e}"),
-                });
+                    Ok(_) => StatusAnswer::outcome(t!("remote-symbol-nothing")),
+                    Err(e) => {
+                        let why = crate::crate_words::said(&e.to_string());
+                        StatusAnswer::failure(t!("remote-symbol-failed", why = why))
+                    }
+                };
+                this.set_answer(said, cx);
                 cx.notify();
             });
         })
@@ -1283,10 +1346,15 @@ impl WorkbenchView {
                 if let Ok(v) = &done {
                     this.room_change_made(v, title.clone(), &steps, cx);
                 }
-                this.status = Some(match done {
-                    Ok(_) => format!("{title}: done."),
-                    Err(e) => format!("{title} failed: {e}"),
-                });
+                let said = match done {
+                    Ok(_) => StatusAnswer::outcome(t!("remote-action-done", name = &title)),
+                    Err(e) => StatusAnswer::failure(t!(
+                        "remote-action-failed",
+                        name = &title,
+                        why = crate::crate_words::said(&e.to_string())
+                    )),
+                };
+                this.set_answer(said, cx);
                 cx.notify();
             });
         })

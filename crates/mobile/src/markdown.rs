@@ -4,10 +4,9 @@
 
 use std::ops::Range;
 
-use ferris_idea_languages::LanguageId;
 use ferris_idea_languages::markdown_doc::{MarkdownBlock as Block, MarkdownContent, read_markdown};
 use ferris_idea_languages::markdown_links::{
-    MarkdownLinks as Links, MarkdownPart, MarkdownTarget, heading_line, shorten,
+    MarkdownLinks as Links, MarkdownPart, MarkdownTarget, code_language, heading_line, shorten,
 };
 use ferris_idea_languages::markdown_text::{
     MarkdownStyle as Style, MarkdownText as Text, on_deep_stack,
@@ -278,20 +277,6 @@ impl Resolver<'_> {
         let parts = self.links.parts(text, &IMAGES);
         parts.into_iter().map(part).collect()
     }
-}
-
-/// The language a code block names (`py`, `Python`, `rust`), and whether it is TSX.
-fn code_language(name: &str) -> Option<(LanguageId, bool)> {
-    let name = name.to_ascii_lowercase();
-    let language = LanguageId::from_lsp_id(&name)
-        .or_else(|| LanguageId::detect_by_name(std::path::Path::new(&format!("x.{name}"))))
-        .or(match name.as_str() {
-            "shell" | "console" => Some(LanguageId::Shell),
-            "c++" => Some(LanguageId::Cpp),
-            "postgresql" | "mysql" | "sqlite" => Some(LanguageId::Sql),
-            _ => None,
-        })?;
-    Some((language, name == "tsx"))
 }
 
 /// What the app shows for `block`: one content, or a paragraph and the images in it.

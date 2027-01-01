@@ -1,0 +1,32 @@
+### Fetch, push, update and reset in the status bar (SPEC-0109, SPEC-0144)
+
+git-why-credentials = the remote needs credentials; set up an SSH key or a credential helper
+git-why-timeout = the remote did not answer in time
+git-why-failed = git failed
+git-why-refused = git refused
+git-why-rebase-stopped = rebase stopped
+git-rejected = { $ref } rejected ({ $why })
+git-rejected-stale = { $ref } rejected ({ $why }): someone pushed to it since the last fetch; fetch, look at their commits, then push again
+git-rejected-behind = { $ref } rejected ({ $why }): the remote has commits that the branch lacks; Update Project first, then push
+git-rejected-tag = { $ref } rejected ({ $why }): the remote has a different tag of that name
+git-ref-tag = tag { $name }
+git-warning = { $report }. Warning: { $notice }
+git-reset-failed = Reset failed: { $why }
+git-reset-nothing = Reset: nothing done
+git-reset-to = Reset to { $upstream }
+git-reset-to-gave-up = Reset to { $upstream }; gave up { $n } local commit(s): { $ids }
+git-reset-to-kept = Reset to { $upstream }; local changes kept in the stash, they conflict in { $files }
+git-reset-to-both = Reset to { $upstream }; gave up { $n } local commit(s): { $ids }; local changes kept in the stash, they conflict in { $files }
+git-fetch-failed = Fetch failed: { $why }
+git-fetch-current = Fetch: everything is up to date
+git-fetch-done = Fetched { $n } reference(s)
+git-update-failed = Update failed: { $why }
+git-update-nothing = Update: nothing merged from { $upstream }
+git-update-local = Update stopped: local changes in { $files } would be overwritten
+git-update-conflict = Update stopped: { $files } conflicts with { $upstream } — resolve with Resolve Conflicts…
+git-update-current = Update: already up to date
+git-update-done = Updated from { $upstream }: { $n } file(s) changed
+git-update-rebased = Updated from { $upstream } by rebase: { $n } commit(s) replayed
+git-update-rebase-conflict = Update stopped: { $files } conflicts while rebasing onto { $upstream } — resolve, then Git.Continue or Git.Abort
+git-push-failed = Push failed: { $why }
+git-push-done = Pushed { $n } commit(s)

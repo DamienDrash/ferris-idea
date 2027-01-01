@@ -2,14 +2,14 @@
 //! the one apply rule (`SPEC-0388` behaviour 17): Enter and leaving the field apply, Escape restores
 //! the saved value, and what differs from it is marked "not applied".
 
-use ferris_idea_i18n::t;
+use ferris_idea_i18n::{protected, t};
 use gpui::{App, Context, Window, div, prelude::*};
 
 use super::{AI_OPTION_ROWS, SettingsEvent, SettingsView};
 use crate::palette::Palette;
 use crate::semantics::{Annotated, Role, Semantics};
 use crate::settings_model::Page;
-use crate::settings_rows::label_of;
+use crate::settings_rows::by_key;
 use crate::workbench_view::c;
 
 /// A row with a text field that applies when it is left.
@@ -38,8 +38,9 @@ impl TextRow {
         }
     }
 
-    fn label(self) -> &'static str {
-        label_of(match self {
+    /// The setting the field writes.
+    fn setting(self) -> Option<&'static crate::settings_rows::SettingRow> {
+        by_key(match self {
             TextRow::Shell => "terminal.shell",
             TextRow::Protected => "vcs.protected_branches",
             TextRow::Size => "editor.font_size",
@@ -88,8 +89,8 @@ impl SettingsView {
                 let before = self.ide.clone();
                 self.change_ide(|s| s.vcs.protected_branches = text.trim().to_owned(), cx);
                 let note = match self.ide.vcs.protected_branches.as_str() {
-                    "" => "No branch is protected now".into(),
-                    all => format!("Protected branches: {all}"),
+                    "" => protected!("settings-branches-none").to_string(),
+                    all => protected!("settings-branches-now", names = all).to_string(),
                 };
                 self.say_of_change(&before, note);
                 self.change_was_at(Page::VersionControl, 2);
@@ -117,11 +118,17 @@ impl SettingsView {
     /// Revert of their own: while one is not applied the status line asks first, so nothing typed
     /// is lost without a word (`SPEC-0138` v11 behaviour 13h).
     pub(super) fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_for(false, window, cx);
+    }
+
+    /// Closes it as [`Self::close`]; `devices`: for the list of paired devices, which opens then.
+    pub(super) fn close_for(&mut self, devices: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.devices_next = devices;
         for row in TextRow::ALL {
             self.apply_text_row(row, cx);
         }
         if self.ai_unapplied(cx).is_empty() {
-            cx.emit(SettingsEvent::Close);
+            self.closed(cx);
         } else {
             self.asking_reset = None;
             self.asking_close = true;
@@ -130,12 +137,30 @@ impl SettingsView {
         }
     }
 
+    /// Nothing holds the dialog open any more.
+    fn closed(&mut self, cx: &mut Context<Self>) {
+        cx.emit(if self.devices_next {
+            SettingsEvent::Devices
+        } else {
+            SettingsEvent::Close
+        });
+    }
+
     /// The AI fields shown whose text is not applied, in the order drawn.
     pub(super) fn ai_unapplied(&self, cx: &App) -> Vec<usize> {
         (self.ai_row_order(usize::MAX).into_iter())
             .filter_map(|row| row.checked_sub(AI_OPTION_ROWS))
             .filter(|i| self.ai_field_changed(*i, cx))
             .collect()
+    }
+
+    /// Applies the AI fields and closes; a new address asks in its row first, and the dialog closes
+    /// once the person takes it.
+    pub(super) fn apply_and_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let open = self.ai_unapplied(cx);
+        if open.is_empty() || !self.apply_ai_or_ask(&open, true, window, cx) {
+            self.closed(cx);
+        }
     }
 
     /// The answers to the question before closing.
@@ -159,11 +184,8 @@ impl SettingsView {
                 self.enter_ai_field_row(window, cx);
             }
             (StatusButton::Stay, None) => self.leave_button(window, cx),
-            (StatusButton::Apply, _) => {
-                self.apply_ai_fields(&open, cx);
-                cx.emit(SettingsEvent::Close);
-            }
-            _ => cx.emit(SettingsEvent::Close),
+            (StatusButton::Apply, _) => self.apply_and_close(window, cx),
+            _ => self.closed(cx),
         }
     }
 
@@ -187,6 +209,9 @@ impl SettingsView {
     /// The mark beside the label while the field of `row` differs from what is saved.
     pub(super) fn not_applied(&self, row: TextRow, cx: &App) -> Option<gpui::AnyElement> {
         self.text_row_changed(row, cx).then(|| {
+            let (english, label) = row
+                .setting()
+                .map_or(("", String::new()), |r| (r.label, r.shown()));
             div()
                 .flex_none()
                 .text_xs()
@@ -194,8 +219,8 @@ impl SettingsView {
                 .relative()
                 .semantics(
                     Semantics::new(Role::Status)
-                        .name(t!("settings-unsaved-name", field = row.label()))
-                        .test_id(format!("settings-unsaved-{}", row.label())),
+                        .name(t!("settings-unsaved-name", field = label))
+                        .test_id(format!("settings-unsaved-{english}")),
                 )
                 .child(t!("settings-unsaved"))
                 .into_any_element()

@@ -2,6 +2,7 @@
 //! with the shell in front, and the terminals others share, opened here in a tab that only stops
 //! watching when it closes.
 
+use ferris_idea_i18n::{protected, t};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
@@ -21,11 +22,13 @@ use crate::semantics::{Annotated, AxAction, Role, Semantics};
 const LIMIT: Duration = Duration::from_secs(10);
 
 /// The choices of the owner: mode, control, text.
+// not-shown-from: the modes on the wire and their test ids; the buttons say `share_mode_word`
 const MODES: [(&str, &str, &str); 3] = [
     ("off", "term-share-off", "Off"),
     ("read", "term-share-read", "Watch"),
     ("write", "term-share-write", "Watch and type"),
 ];
+// not-shown-to-here
 
 const BACK: &str = "term-strip-back";
 
@@ -211,7 +214,7 @@ impl WorkbenchView {
     /// *Share Terminal in Room…*: the focus goes into the strip, since the shell takes Tab.
     pub(super) fn share_terminal_in_room(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.room_view().is_none() {
-            self.status = Some("This window is in no room; share the project first".into());
+            self.status = Some(t!("d2-term-no-room"));
             cx.notify();
             return;
         }
@@ -236,7 +239,7 @@ impl WorkbenchView {
         }
         match keys.key(e, &controls, window, cx) {
             DialogKey::Pass => return,
-            DialogKey::Taken | DialogKey::Refused => {}
+            DialogKey::Taken | DialogKey::Refused(_) => {}
             DialogKey::Close => self.press_term(BACK, window, cx),
             DialogKey::Press(id) => self.press_term(&id, window, cx),
         }
@@ -266,7 +269,7 @@ impl WorkbenchView {
             return;
         };
         let Some(term) = term else {
-            self.status = Some("This terminal is still starting".into());
+            self.status = Some(t!("d2-term-starting"));
             cx.notify();
             return;
         };
@@ -281,7 +284,9 @@ impl WorkbenchView {
                     (Ok(_), Some(r)) => {
                         r.room.terms.terms.own.insert(term, mode);
                     }
-                    (Err(e), _) => this.status = Some(format!("Cannot share: {}", e.message)),
+                    (Err(e), _) => {
+                        this.status = Some(t!("d2-debug-cannot-share", why = e.message.as_str()))
+                    }
                     _ => {}
                 }
                 cx.notify();
@@ -321,9 +326,9 @@ impl WorkbenchView {
             Arc::new(HostPty(link))
         });
         let note = Arc::new(move || match look.phase() {
-            TermPhase::Ended if look.unshared() => Some("not shared any more".to_owned()),
-            TermPhase::Ended => Some("ended".to_owned()),
-            TermPhase::Reconnecting => Some("Reconnecting".to_owned()),
+            TermPhase::Ended if look.unshared() => Some(t!("d2-term-not-shared")),
+            TermPhase::Ended => Some(t!("d2-term-ended")),
+            TermPhase::Reconnecting => Some(t!("d2-term-reconnecting")),
             _ => None,
         });
         let root = r.stand_in.clone();
@@ -333,7 +338,10 @@ impl WorkbenchView {
             view: view.downgrade(),
             link: weak,
         });
-        let name = host_tab_name(&format!("Terminal ({})", shared.by), &self.terminal_tabs());
+        let name = host_tab_name(
+            &t!("d2-term-tab", name = shared.by.as_str()),
+            &self.terminal_tabs(),
+        );
         self.add_terminal_tab(Some(view), Some(name), window, cx);
         self.show_terminal = true;
         self.focus_terminal(window, cx);
@@ -381,9 +389,9 @@ impl WorkbenchView {
             keys.framed(id, control)
         };
         let text = if self.terminals.is_empty() {
-            "Back to Editor"
+            t!("d2-term-back-editor")
         } else {
-            "Back to Terminal"
+            t!("d2-term-back-terminal")
         };
         let mut rows = Vec::new();
         match self.terminal_in_front(cx) {
@@ -395,23 +403,24 @@ impl WorkbenchView {
                         .min_w_0()
                         .text_ellipsis()
                         .text_color(c(p.ui_muted))
-                        .child("This terminal is yours alone; a new one can be shared"),
+                        .child(t!("d2-term-yours-alone")),
                 ),
             ),
             Front::Own(_) => {
                 let mode = self.terminal_mode(cx).unwrap_or("off");
                 let title = div()
                     .text_color(c(p.ui_muted))
-                    .child("Others in the room may");
-                let choices = row().child(title).children(
-                    MODES.map(|(m, id, text)| button(id, text, text, m == mode).into_any_element()),
-                );
+                    .child(protected!("d2-others-may").to_string());
+                let choices = row().child(title).children(MODES.map(|(m, id, _)| {
+                    let text = crate::room_term::share_mode_word(m);
+                    button(id, &text, &text, m == mode).into_any_element()
+                }));
                 rows.push(choices.child(div().flex_1()));
             }
         }
         let may_run = self.may_run_in_room();
         for (i, s) in self.shared_terms().iter().enumerate() {
-            let name = format!("Open the terminal of {}", s.by);
+            let name = t!("d2-term-open-of", name = s.by.as_str());
             let id = format!("term-open-shared-{i}");
             rows.push(
                 row()
@@ -422,12 +431,12 @@ impl WorkbenchView {
                             .text_ellipsis()
                             .child(s.label(may_run)),
                     )
-                    .child(button(&id, "Open", &name, false)),
+                    .child(button(&id, &t!("d2-term-open"), &name, false)),
             );
         }
         // The last control, at the end of the last row.
         if let Some(row) = rows.pop() {
-            rows.push(row.child(button(BACK, text, text, false)));
+            rows.push(row.child(button(BACK, &text, &text, false)));
         }
         Some(
             div()

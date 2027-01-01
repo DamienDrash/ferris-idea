@@ -3,6 +3,7 @@
 //! and Remove on the selected row, and the selected row's empty values with their reasons. The
 //! workbench computes the rows one after another in the background (`workbench_cockpit.rs`).
 
+use ferris_idea_i18n::t;
 use std::path::PathBuf;
 
 use ferris_idea_core::cockpit_settings::PORTFOLIO_VALUES;
@@ -16,20 +17,22 @@ use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
 use crate::workbench_view::c;
 
 /// The columns' headings, in the order of [`PORTFOLIO_VALUES`].
-const HEADINGS: [&str; 12] = [
-    "Green share",
-    "Coverage %",
-    "Affected deps",
-    "Deploys / week",
-    "Throughput",
-    "WIP",
-    "Blocked",
-    "Agent sessions",
-    "Budget %",
-    "Slow statements",
-    "Open PRs",
-    "Blocked by other projects",
-];
+fn headings() -> [String; 12] {
+    [
+        t!("b2-cockpit-h-green"),
+        t!("b2-cockpit-h-coverage"),
+        t!("b2-cockpit-h-affected"),
+        t!("b2-cockpit-h-deploys"),
+        t!("b2-cockpit-h-throughput"),
+        t!("b2-cockpit-h-wip"),
+        t!("b2-cockpit-h-blocked"),
+        t!("b2-cockpit-h-sessions"),
+        t!("b2-cockpit-h-budget"),
+        t!("b2-cockpit-h-slow"),
+        t!("b2-cockpit-h-prs"),
+        t!("b2-cockpit-h-other-blocked"),
+    ]
+}
 
 /// The portfolio as the window shows it.
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -52,7 +55,7 @@ impl Portfolio {
         }
         let answer = json!({"values": PORTFOLIO_VALUES, "rows": self.rows});
         Some(Export {
-            title: "Portfolio".into(),
+            title: "Portfolio".into(), // not-shown: the file's words
             context: Vec::new(),
             tables: portfolio_tables(&answer),
         })
@@ -169,13 +172,18 @@ impl CockpitToolView {
             .flex()
             .flex_none()
             .text_color(c(p.ui_dim))
-            .child(div().w(px(160.)).flex_none().child("Project"))
-            .children(
-                HEADINGS
-                    .iter()
-                    .map(move |h| div().w(width).flex_none().child(*h)),
+            .child(
+                div()
+                    .w(px(160.))
+                    .flex_none()
+                    .child(t!("b2-cockpit-project")),
             )
-            .child(div().w(width).flex_none().child("Hints"));
+            .children(
+                headings()
+                    .into_iter()
+                    .map(move |h| div().w(width).flex_none().child(h)),
+            )
+            .child(div().w(width).flex_none().child(t!("b2-cockpit-hints")));
         let warn = c(p.status_text(Status::Warning));
         let rows: Vec<_> =
             pf.projects
@@ -196,8 +204,12 @@ impl CockpitToolView {
                         .child(div().w(px(160.)).flex_none().child(name(project)));
                     let label = match &row {
                         None => {
-                            line = line.child(div().text_color(c(p.ui_dim)).child("Computing…"));
-                            format!("{}: computing", name(project))
+                            line = line.child(
+                                div()
+                                    .text_color(c(p.ui_dim))
+                                    .child(t!("b2-cockpit-computing-cell")),
+                            );
+                            t!("b2-cockpit-row-computing", name = name(project))
                         }
                         Some(r) if r["missing"].is_string() => {
                             let why = r["missing"].as_str().unwrap_or_default().to_owned();
@@ -217,7 +229,7 @@ impl CockpitToolView {
                                         .when(hints > 0, |d| d.text_color(warn))
                                         .child(hints.to_string()),
                                 );
-                            format!("{}: {hints} hints", name(project))
+                            t!("b2-cockpit-row-hints", name = name(project), hints = hints)
                         }
                     };
                     line.semantics(
@@ -238,14 +250,14 @@ impl CockpitToolView {
                 .collect();
         let add = self.button(
             "cockpit-portfolio-add".into(),
-            "Add This Project".into(),
+            t!("b2-cockpit-add-project"),
             false,
             cx,
             |this, cx| this.add_this_project(cx),
         );
         let remove = self.button(
             "cockpit-portfolio-remove".into(),
-            "Remove".into(),
+            t!("b2-cockpit-remove"),
             false,
             cx,
             |this, cx| this.remove_selected_project(cx),
@@ -273,7 +285,7 @@ impl CockpitToolView {
                 d.child(
                     div()
                         .text_color(c(p.ui_dim))
-                        .child("No projects yet: Add This Project lists the open one"),
+                        .child(t!("b2-cockpit-no-projects")),
                 )
             })
             .child(heading)
@@ -286,13 +298,13 @@ impl CockpitToolView {
                         .flex()
                         .flex_col()
                         .text_color(c(p.ui_dim))
-                        .child("Empty values")
+                        .child(t!("b2-cockpit-empty-values"))
                         .children(reasons.into_iter().map(|l| div().child(l))),
                 )
             })
             .semantics(
                 Semantics::new(Role::List)
-                    .name("Portfolio")
+                    .name(t!("b2-cockpit-portfolio"))
                     .test_id("cockpit-portfolio"),
             )
     }

@@ -64,6 +64,7 @@ impl From<&str> for StatusAnswer {
 /// Whether the words of the plain sentence `note` report a failure: what did not happen and why.
 fn is_failure(note: &str) -> bool {
     let n = note.to_lowercase();
+    // not-shown-from: words searched for in a sentence, never shown
     [
         "cannot",
         "can't",
@@ -87,6 +88,7 @@ fn is_failure(note: &str) -> bool {
         "no connection",
     ]
     .iter()
+    // not-shown-to-here
     .any(|w| n.contains(w))
 }
 

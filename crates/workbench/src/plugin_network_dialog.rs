@@ -2,6 +2,7 @@
 //! plugin, author, target, status and that Ferris IDEA does not review its code, with "Cancel"
 //! (selected) and "Allow and connect".
 
+use ferris_idea_i18n::protected;
 use gpui::{Context, EventEmitter, FocusHandle, KeyDownEvent, Window, div, prelude::*, px};
 
 use crate::palette::Palette;
@@ -79,7 +80,7 @@ impl Render for PluginNetworkDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::current();
         let w = &self.warning;
-        let choice = |id: &'static str, name: &'static str, on: bool| {
+        let choice = |id: &'static str, name: String, on: bool| {
             Semantics::new(Role::Button)
                 .name(name)
                 .test_id(id)
@@ -129,10 +130,12 @@ impl Render for PluginNetworkDialog {
                     .child(line.clone())
             }))
             .child(
-                div().text_xs().text_color(c(p.ui_muted)).child(
-                    "Grants are kept per plugin and host; revoke them in Settings › Plugins.",
-                ),
+                div()
+                    .text_xs()
+                    .text_color(c(p.ui_muted))
+                    .child(protected!("git-plugin-grants").to_string()),
             )
+            .children(crate::language::own_words())
             .child(
                 div()
                     .flex()
@@ -142,13 +145,13 @@ impl Render for PluginNetworkDialog {
                     .child(
                         crate::metrics::button(
                             "plugin-network-cancel",
-                            "Cancel",
+                            protected!("git-plugin-cancel").to_string(),
                             !self.allow_selected,
                         )
                         .relative()
                         .semantics(choice(
                             "plugin-network-cancel",
-                            "Cancel",
+                            protected!("git-plugin-cancel").to_string(),
                             !self.allow_selected,
                         ))
                         .on_click(cx.listener(
@@ -160,13 +163,13 @@ impl Render for PluginNetworkDialog {
                     .child(
                         crate::metrics::button(
                             "plugin-network-allow",
-                            "Allow and connect",
+                            protected!("git-plugin-allow").to_string(),
                             self.allow_selected,
                         )
                         .relative()
                         .semantics(choice(
                             "plugin-network-allow",
-                            "Allow and connect",
+                            protected!("git-plugin-allow").to_string(),
                             self.allow_selected,
                         ))
                         .on_click(cx.listener(
@@ -180,7 +183,7 @@ impl Render for PluginNetworkDialog {
                 div()
                     .text_xs()
                     .text_color(c(p.ui_dim))
-                    .child("Tab or ←→ choose · Enter confirms · Escape cancels"),
+                    .child(protected!("git-plugin-network-keys").to_string()),
             )
     }
 }

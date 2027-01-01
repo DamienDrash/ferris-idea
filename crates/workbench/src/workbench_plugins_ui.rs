@@ -2,6 +2,9 @@
 //! Moved out of `workbench_view.rs` without a change (ROADMAP M8.8).
 
 use super::*;
+use crate::status_note_model::StatusAnswer;
+use ferris_idea_i18n::protected;
+use ferris_idea_i18n::t;
 
 impl WorkbenchView {
     /// Reads the installed plugins again (SPEC-0104 behaviour 2) and returns their actions for
@@ -13,7 +16,7 @@ impl WorkbenchView {
             .map(ferris_idea_plugins::load_dir)
             .unwrap_or_default();
         if let Some(p) = problems.first() {
-            self.status = Some(format!("Plugin not loaded: {p}"));
+            self.status = Some(t!("e3-plugin-not-loaded", why = p.to_string()));
         }
         self.plugins = plugins;
         // Open editors follow the plugins' file types (SPEC-0210 behaviour 3).
@@ -248,7 +251,7 @@ impl WorkbenchView {
             .iter()
             .map(|(_, _, title, _)| PluginPanel {
                 title: title.clone(),
-                rows: Err("Loading…".into()),
+                rows: Err(t!("e3-loading")),
             })
             .collect();
         let task = cx.background_executor().spawn(async move {
@@ -306,7 +309,7 @@ impl WorkbenchView {
                 self.open_at_line(&path, found.line.unwrap_or(0), window, cx)
             }
             _ => {
-                self.status = Some(format!("{rel} is not a file of the project"));
+                self.status = Some(t!("e3-not-project-file", file = rel.to_string()));
                 cx.notify();
             }
         }
@@ -328,7 +331,7 @@ impl WorkbenchView {
                     .px_3()
                     .py_2()
                     .text_color(c(p.ui_muted))
-                    .child("No installed plugin adds a tool window section"),
+                    .child(t!("e3-no-plugin-section")),
             );
         }
         for (n, panel) in self.plugin_panels.iter().enumerate() {
@@ -500,10 +503,11 @@ impl WorkbenchView {
         );
         let title = action.title.clone();
         let buttons = guard_buttons(question.buttons);
+        let detail = crate::language::asked(question.detail);
         let reply = window.prompt(
             gpui::PromptLevel::Warning,
             &question.message,
-            Some(&question.detail),
+            Some(&detail),
             &buttons,
             cx,
         );
@@ -518,8 +522,17 @@ impl WorkbenchView {
                 if confirmed && same {
                     this.run_plugin_action_on(&id, true, cx);
                 } else {
-                    this.status = Some(format!("{title} was not run on {shown}"));
-                    cx.notify();
+                    this.set_answer(
+                        StatusAnswer::failure(
+                            protected!(
+                                "e3-ask-plugin-not-run",
+                                title = title.to_string(),
+                                file = shown.to_string()
+                            )
+                            .to_string(),
+                        ),
+                        cx,
+                    );
                 }
             });
         })
@@ -541,18 +554,20 @@ impl WorkbenchView {
             return false;
         };
         let Some(editor) = self.active_editor() else {
-            self.status = Some("Plugin actions work on the text of an editor".into());
+            self.status = Some(t!("e3-plugin-needs-editor"));
             cx.notify();
             return true;
         };
         if let Some((shown, refusal)) = self.plugin_action_guard(id) {
             if !confirmed {
-                self.status = Some(format!(
-                    "{} was not run: {shown} is not handed to plugins without your confirmation ({})",
-                    action.title,
-                    refusal.reason().unwrap_or_default()
-                ));
-                cx.notify();
+                let said = protected!(
+                    "e3-ask-plugin-not-handed",
+                    title = action.title.clone(),
+                    file = shown.to_string(),
+                    why = refusal.reason().unwrap_or_default().to_string()
+                )
+                .to_string();
+                self.set_answer(StatusAnswer::failure(said), cx);
                 return true;
             }
             ferris_idea_plugins::note_passed_on(
@@ -561,7 +576,7 @@ impl WorkbenchView {
                 "action",
                 &shown,
                 refusal,
-                "confirmed by the user",
+                "confirmed by the user", // not-shown: the log of file requests
             );
         }
         if action.kind == ferris_idea_plugins::ActionKind::Edit {
@@ -583,7 +598,7 @@ impl WorkbenchView {
                 match (result, action.kind) {
                     (Ok(output), ferris_idea_plugins::ActionKind::Replace) => {
                         editor.update(cx, |e, cx| e.replace_ranges(&[(range, output)], cx));
-                        this.status = Some(format!("{} done", action.title));
+                        this.status = Some(t!("e3-plugin-done", title = action.title.clone()));
                     }
                     (Ok(output), ferris_idea_plugins::ActionKind::Message) => {
                         this.status = Some(output);
@@ -615,16 +630,14 @@ impl WorkbenchView {
         s.appearance.compact_mode = !s.appearance.compact_mode;
         let on = s.appearance.compact_mode;
         if let Err(e) = crate::appearance::set_ide_settings(s, cx) {
-            self.status = Some(format!("Settings not saved: {e}"));
+            let said = t!("e3-settings-not-saved", why = e.to_string());
+            self.set_answer(StatusAnswer::failure(said), cx);
         } else {
-            self.status = Some(
-                if on {
-                    "Compact mode on"
-                } else {
-                    "Compact mode off"
-                }
-                .into(),
-            );
+            self.status = Some(if on {
+                t!("e3-compact-on")
+            } else {
+                t!("e3-compact-off")
+            });
         }
         cx.notify();
     }
@@ -639,11 +652,20 @@ impl WorkbenchView {
             .and_then(|p| pd::dictionary_file(&p))
             .unwrap_or_else(|| self.root.join(".idea/dictionaries/project.xml"));
         self.status = Some(match pd::learn_at(&file, word).map(|()| file) {
-            Ok(file) => format!(
-                "'{word}' saved to the project dictionary ({})",
-                file.strip_prefix(&self.root).unwrap_or(&file).display()
+            Ok(file) => t!(
+                "e3-word-saved",
+                word = word.to_string(),
+                file = file
+                    .strip_prefix(&self.root)
+                    .unwrap_or(&file)
+                    .display()
+                    .to_string()
             ),
-            Err(e) => format!("'{word}' not saved: {e}"),
+            Err(e) => t!(
+                "e3-word-not-saved",
+                word = word.to_string(),
+                why = e.to_string()
+            ),
         });
         for e in self.editors.values() {
             e.update(cx, |e, cx| e.reinspect(cx));
@@ -665,7 +687,11 @@ impl WorkbenchView {
             texts.get(p).cloned()
         });
         let message = match changes {
-            Err(why) => format!("'{key}' not added: {why}"),
+            Err(why) => t!(
+                "e3-key-not-added",
+                key = key.to_string(),
+                why = why.to_string()
+            ),
             Ok(changes) => {
                 let files: Vec<ferris_idea_languages::rename::FileEdits> = changes
                     .iter()
@@ -683,9 +709,17 @@ impl WorkbenchView {
                             .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
                     })
                     .collect();
-                match self.apply_refactoring("Add Missing Key", &files, &[], cx) {
-                    Ok(()) => format!("Added '{key}' to {}", names.join(", ")),
-                    Err(e) => format!("'{key}' not added: {e}"),
+                match self.apply_refactoring(&t!("e3-add-missing-key"), &files, &[], cx) {
+                    Ok(()) => t!(
+                        "e3-key-added",
+                        key = key.to_string(),
+                        files = names.join(", ")
+                    ),
+                    Err(e) => t!(
+                        "e3-key-not-added",
+                        key = key.to_string(),
+                        why = e.to_string()
+                    ),
                 }
             }
         };
@@ -707,7 +741,7 @@ impl WorkbenchView {
         cx: &mut Context<Self>,
     ) {
         use ferris_idea_languages::grammar_ignore as gi;
-        use ferris_idea_languages::inspections::{Keep, name_of};
+        use ferris_idea_languages::inspections::Keep;
         match keep {
             Keep::Ignore { rule, text } => {
                 let file = self
@@ -716,17 +750,22 @@ impl WorkbenchView {
                     .unwrap_or_else(|| self.root.join(gi::FILE));
                 let shown = file.strip_prefix(&self.root).unwrap_or(&file).display();
                 self.status = Some(match gi::add(&file, rule, &text) {
-                    Ok(_) => format!("'{text}' is no longer reported in this project ({shown})"),
-                    Err(e) => format!("'{text}' not ignored: {e}"),
+                    Ok(_) => t!(
+                        "e3-word-ignored",
+                        text = text.to_string(),
+                        file = shown.to_string()
+                    ),
+                    Err(e) => t!(
+                        "e3-word-not-ignored",
+                        text = text.to_string(),
+                        why = e.to_string()
+                    ),
                 });
                 self.reinspect_editors(cx);
             }
             Keep::Disable(id) => {
                 self.set_inspection(id, Some(false), None, cx);
-                self.status = Some(format!(
-                    "Rule '{}' turned off for this project",
-                    name_of(id)
-                ));
+                self.status = Some(t!("e3-rule-off", name = crate::inspection_words::name(id)));
                 cx.notify();
             }
         }
@@ -763,7 +802,7 @@ impl WorkbenchView {
             alt.after.clone(),
             alt.shown.clone(),
         );
-        self.status = Some("Asking for another suggestion…".into());
+        self.status = Some(t!("e3-another-asking"));
         cx.notify();
         let path = path.to_path_buf();
         cx.spawn(async move |this, cx| {
@@ -797,14 +836,21 @@ impl WorkbenchView {
                         alt.index = alt.shown.len() - 1;
                         let back = crate::keymaps::label("PrevInlineCompletionSuggestionAction");
                         this.status = Some(if back.is_empty() {
-                            format!("Suggestion {}", alt.index + 1)
+                            t!("e3-suggestion", n = alt.index + 1)
                         } else {
-                            format!("Suggestion {} ({back} goes back)", alt.index + 1)
+                            t!(
+                                "e3-suggestion-back",
+                                n = alt.index + 1,
+                                keys = back.to_string()
+                            )
                         });
                         editor.update(cx, |e, cx| e.set_ghost(at, revision, text, cx));
                     }
-                    Ok(_) => this.status = Some("No other suggestion".into()),
-                    Err(e) => this.status = Some(format!("No other suggestion: {e}")),
+                    Ok(_) => this.status = Some(t!("e3-no-other")),
+                    Err(e) => this.set_answer(
+                        StatusAnswer::failure(t!("e3-no-other-why", why = e.to_string())),
+                        cx,
+                    ),
                 }
                 cx.notify();
             });
@@ -1009,7 +1055,7 @@ impl WorkbenchView {
             return;
         };
         let why = if !settings.enabled {
-            Some("No inline suggestion: the AI Assistant is off (Settings › Tools › AI Assistant)")
+            Some(t!("e3-inline-off"))
         } else if ferris_idea_ai::subscription::Cli::from_id(&settings.subscription).is_none()
             && (ferris_idea_ai::completion_settings(&settings)
                 .endpoint
@@ -1020,20 +1066,18 @@ impl WorkbenchView {
                     .trim()
                     .is_empty())
         {
-            Some(
-                "No inline suggestion: name an endpoint and a model in Settings › Tools › AI Assistant",
-            )
+            Some(t!("e3-inline-no-endpoint"))
         } else {
             let e = editor.read(cx);
             (e.state.carets.carets().len() != 1 || !e.state.carets.primary().is_empty())
-                .then_some("No inline suggestion: only at a single caret without a selection")
+                .then(|| t!("e3-inline-caret"))
         };
         if let Some(why) = why {
-            self.status = Some(why.into());
+            self.status = Some(why);
             cx.notify();
             return;
         }
-        self.status = Some("Asking for an inline suggestion…".into());
+        self.status = Some(t!("e3-inline-asking"));
         cx.notify();
         self.request_inline_completion(path, editor, settings, true, cx);
     }
@@ -1118,7 +1162,7 @@ impl WorkbenchView {
                     // An error is named once while typing, every time on the person's key
                     // (SPEC-0157 v3 behaviour 7).
                     Err(e) => {
-                        let e = format!("Inline suggestion: {e}");
+                        let e = t!("e3-inline-failed", why = e.to_string());
                         if now || this.inline_error.as_deref() != Some(e.as_str()) {
                             this.status = Some(e.clone());
                             this.inline_error = Some(e);
@@ -1126,7 +1170,7 @@ impl WorkbenchView {
                         }
                     }
                     Ok(text) if text.is_empty() && now => {
-                        this.status = Some("No inline suggestion here".into());
+                        this.status = Some(t!("e3-inline-none"));
                         cx.notify();
                     }
                     Ok(_) if now => {
@@ -1219,10 +1263,7 @@ impl WorkbenchView {
                     Ok(r) => {
                         // A text changed while the plugin ran is left alone.
                         if editor.read(cx).state.buffer.text() != before {
-                            this.status = Some(format!(
-                                "{}: the text changed meanwhile; nothing was edited",
-                                action.title
-                            ));
+                            this.status = Some(t!("e3-text-changed", title = action.title.clone()));
                             cx.notify();
                             return;
                         }
@@ -1240,11 +1281,10 @@ impl WorkbenchView {
                                 e.select_range(a.min(len)..b.min(len), cx);
                             }
                         });
-                        this.status = Some(
-                            r.message
-                                .clone()
-                                .unwrap_or_else(|| format!("{} done", action.title)),
-                        );
+                        this.status =
+                            Some(r.message.clone().unwrap_or_else(|| {
+                                t!("e3-plugin-done", title = action.title.clone())
+                            }));
                         // Only a file the plugin could read: an own source that is no secret
                         // by its name (SPEC-0156 v3 behaviour 11); a refusal is logged.
                         if let Some(open) = r.open

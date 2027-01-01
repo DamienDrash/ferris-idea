@@ -1,7 +1,9 @@
 # SPEC-0319: UI driver and semantic interface tree
 
-- **Version:** 23 · **Date:** 2026-12-31 (v23: each step of an automated sequence is checked again before it is
-  carried out, behaviour 56h); 2026-12-29 (v20: each answer of the window is spoken once, behaviour 45e, AK-32); 2026-12-29 (v19: the tree of the system says which sentence is spoken, and the words
+- **Version:** 24 · **Date:** 2027-01-01 (v24: a key of the person acts on what the person chose, also after a client
+  operated the window, behaviour 56i, AK-35, UISEC-24); 2026-12-31 (v23: each step of an automated sequence is checked again before it is
+  carried out, behaviour 56h); 2026-12-31 (v22: the person can let assistive tools read one file that may hold credentials, until it is
+  closed, behaviour 45g, AK-34); 2026-12-30 (v21: the editor describes itself: value, caret, selection and lines, behaviour 45f, AK-33); 2026-12-29 (v20: each answer of the window is spoken once, behaviour 45e, AK-32); 2026-12-29 (v19: the tree of the system says which sentence is spoken, and the words
   of a label are its value there, behaviour 45d, AK-31); 2026-12-29 (v18: a sentence can say that a screen reader speaks it when it
   comes or changes, behaviour 45c, AK-30); 2026-12-28 (v17: a macOS window's link to screen readers never changes the
   class of a view, behaviour 45b, AK-29); 2026-12-27 (v16: `run` and `debug` count only in a trusted project,
@@ -350,6 +352,55 @@ Ferris IDEA can use it unless the user switches it on and grants the right.
     - The sentence stands in the tree of the system as an element of its own without a look, `spoken-<number>`. The
       drawn answer is not live, so nothing says it twice; its button and its cross are reached as before.
     [GEN; STD: ARIA status messages, WCAG 2.2 4.1.3]
+45f. **The editor (v21):** the editor of an open file is a multi-line text input named by its file, with the test id
+    `editor`; in a split, the view of another group is `editor-<group>`.
+    - **Value:** the lines in view as they are drawn: a folded line says its first characters and what stands for
+      the others. Of a line longer than 2 000 characters 2 000 are given, around the caret. Hints, usage counts and
+      other additions are not part of it.
+    - **Caret and selection** of the main caret. `ui_find` and `ui_snapshot` give both as line and column, counted
+      from 1. The system gets each line as runs of text of at most 200 characters, with the place and the width of
+      every character and the starts of the words, so that a screen reader reads by character, word and line and
+      knows what is where. A selection that goes on out of view ends at the nearest line in view. While the caret is
+      out of view the system is told no place for it.
+    - **Focus:** asked for by a screen reader, the editor gets the keyboard focus and the caret stays; every other
+      element is clicked for it.
+    - **External clients** cannot act on it: it declares no effects. Text goes in with `type_text` (behaviour 50).
+      They read no value, caret or selection of a file that is not known to be in the project: outside it, not saved
+      yet, or on another computer.
+    - **Held back:** of a file whose name says that it may hold credentials (behaviour 46) nobody gets the text, the
+      caret or the selection, also not a screen reader; the description says why and how the person can change
+      it (behaviour 45g). A file that gets such a name while it is open, or whose name, a link,
+      stands for such a file when its text is read again, is held back from then on.
+    - **Cost:** while nobody reads the tree an editor makes nothing of this. With a reader the work grows with the
+      lines in view, not with the file.
+      Measured in a file of 100 000 lines (release build, typing to frame, p50 and p95 of three runs, 2026-12-31):
+      without a reader 1.8 and 2.6 to 2.8 ms, before 1.8 to 1.9 and 2.4 to 3.1 ms; with a screen reader 2.1 to 2.3 and 3.0
+      to 3.8 ms, before 1.9 to 2.0 and 2.4 to 3.1 ms. The budget is 8 and 16 ms (SPEC-0260).
+    - Input fields are described by the view around them, as before.
+    [GEN; STD: ARIA textbox; OSS: AccessKit's text runs]
+45g. **One file released (v22, the owner's decision of 2026-12-31):** the person can let assistive tools read the text
+    of **one** open file that behaviour 45f holds back, until it is closed. For people who read with a screen reader.
+    - **Asked:** `FerrisIDEA.ReleaseHeldBackText`, "Show Text to Screen Readers…", through Find Action, a key of the
+      person's choice, View › Appearance or the menu of the file's tab. The question names the file and says that
+      every program with access to the accessibility interface can read the text until then. "Keep Hidden" has
+      the focus. For a file that is not held back, not on this computer or not on the disk it is not offered.
+    - **Only the person:** the question is reserved and modal (behaviour 35), no client may open it with `invoke`,
+      no MCP tool releases a file. "Show Text" takes the person's click, or Space or Enter as 56e
+      tells them from a program's: none held, none within 1 s after the question or the focus came there, none where a
+      program's Tab moved the focus there. A click within 1 s after the question came does nothing either. **On Windows and Wayland the system does not say who sent a key: there it takes a click**,
+      and the question says so. A person who cannot use a pointer cannot release a file there.
+    - **What it gives:** value, lines, caret and selection of the editor of this file as 45f describes them, to
+      the tree of the system. Every client of the driver gets nothing of it, whatever its rights, neither by
+      `ui_find`, `ui_snapshot`, a locator or a wait, and a screenshot fills the editor. A masked editor stays
+      masked. Matches in Find in Files, previews, diffs and everything else outside the editor stay as they are.
+    - **Shown** while it lasts: a line above the text in each group that shows the file, with "Hide Again"; the
+      description of the editor says it too. The action ends it as well, without a question.
+    - **Ends** with "Hide Again"; when the last tab of the file closes, in whatever group; with the project and the
+      window; when the file is renamed, or its text is read from the disk again; when the file behind its name is
+      another one or gone, which is looked at in each frame. Opened again, it is asked for again.
+    - **Kept nowhere:** it lives in the window's memory, in no saved state, setting or log, and no guest of a shared
+      project, paired device or other window has it.
+    [CLAUDE.md rule 12; STD: ARIA textbox]
 
 ## Acceptance criteria
 - **AK-1** *Locators:* given a fixture tree with two buttons "Commit" and "Commit and Push", when
@@ -406,6 +457,24 @@ Ferris IDEA can use it unless the user switches it on and grants the right.
   assertive and with all its words; keys and new frames leave it the same element; refused again it is another one;
   an outcome is polite and replaces it; a success is not in the tree while Success Notes is off. At 200 % a German
   answer that is longer than the bar is whole in the tree.
+- **AK-33** (v21) *The editor:* given a file in a window of the test harness with a screen reader, the value the system
+  gets is the text in view and each line is a run with the places of its characters. Arrow keys, selecting, typing, a click
+  and a drag change the caret and the selection there to what the editor has. In a file of 100 000 lines only the
+  lines in view are given; a line of 100 000 characters is given in parts around the caret. The focus a screen
+  reader asks for leaves the caret. Of a `.env` file no text, caret or selection arrives.
+- **AK-34** (v22, behaviour 45g) *One file released:* in a window of the test harness, `.env` open, a screen reader and an
+  external client. Before, during and after a release the client reads no value, caret or selection, and a
+  screenshot fills the editor. The person releases it by keys alone and by clicks alone and the system gets the
+  text; "Keep Hidden", Escape, a program's key and click, a held key, a key at once, a key where a program's Tab led
+  and, without a known origin, every key release nothing. Another held back file stays hidden. Hide Again, closing the
+  last tab, a rename, a reload and another file behind a link end it; opened again the file is hidden. No
+  client opens the question by `invoke`.
+- **AK-35** (v24, behaviour 56i) *The person's choice:* in a window of the test harness, for a list whose Return
+  has one effect, Search Everywhere, a panel and a field: an external client with `ui` alone operates it; the
+  person's Return and a second one change nothing, and the line is in the tree as a spoken sentence. After the
+  person's own arrow or Tab Return acts; a click acts at once. With the right the first Return acts. A list that
+  the client opened, a held Return and its release do nothing; a mark it set waits when the keys come back there. Work
+  of a client elsewhere, and the person's keys in another window, change nothing here.
 
 ### Security tests (mandatory)
 | ID | Test | Expected |
@@ -426,6 +495,7 @@ Ferris IDEA can use it unless the user switches it on and grants the right.
 | UISEC-14 (v6) | **Drawn question open:** external `press("enter")`, `press("tab space")` and a click on an answer while the toolkit's question (Linux, SPEC-0281 v4 behaviour 9) is in the tree; a question that appears while a press waits for its highlight | `reserved`; no key delivered, the question stays open; an in-process actor (the self-test) is not refused |
 | UISEC-22 | **The receiver answers:** a pointer action of an external client whose point belongs to another element than the named one, before and during the highlight | the receiving element's own answer (`reserved`, `not_granted`, `undeclared`); nothing delivered |
 | UISEC-23 | **The dialog answers:** a key of an external client in a dialog, popup or menu, in a view that declares nothing, and after a key that opened something | the answer of the control the key triggers (`reserved`, `not_granted`, `undeclared`); that key is not delivered |
+| UISEC-24 (v24) | **The person's choice:** Return of the person in a list, Search Everywhere, a panel and a field that a client without the needed right operated last; the same with the right | held back until the person chooses or clicks, and said; with the right it acts |
 
 ## Out of scope
 - Driving native alerts, system dialogs (open/save panels, keychain) and other applications.
@@ -945,6 +1015,42 @@ the keymap action of the same key answered for the others.
     text of it is delivered, in the frame in which it is delivered; the sequence ends at the first refusal, the
     answer says what was delivered. The keyboard focus never stays on a control, nor the mark of a menu on an item, that
     the client may not press itself: one reserved for the user or in need of a right the client lacks.
+56i. **(v24) The person's keys act on the person's choice.** After an input or a command of an external client,
+    Return, Space, Delete, Backspace and each key that the dialog, popup or panel with the focus names itself
+    do nothing when (a) the client could not press that key there itself — it lacks a right, or the key is
+    reserved or undeclared — and (b) what the key would act on is no longer what the person left: another
+    place has the focus, the client's keys, text, clicks or actions went into this one, or another row or
+    value stands there. Where that cannot be told, it counts as changed.
+    - **Until the person chooses:** an arrow, Tab, Home, End, Page Up, Page Down or a click of the person;
+      a key of theirs that moves the focus, such as the shortcut that opens a list; or a letter they type,
+      unless a client typed into the same field. Pressing Return again is no choice. A key of a program and
+      a press for a screen reader choose nothing. A click always acts at once.
+      It counts where the person made it: a list, panel or field in which a client chose, or whose marks changed
+      while it acted, waits until the person chooses there, also when it closes and opens again or gets the keys back
+      later. Where a client moved the keys away and back, they count as moved. Other windows are not touched.
+    - **What of a client counts:** keys, text and clicks; the pointer over a list that does not say which row is
+      marked; an action by its name. Every key but arrows, Tab, Home, End, Page Up, Page Down, Return and Escape
+      counts as writing.
+    - **Said where it happens:** a line below the dialog or popup, in a panel below the marked row or the field, says in words that nothing happened
+      yet, that a program chose this and how to go on; screen readers speak it. It names no client, because a client's name is its
+      own word. The line goes with the person's next choice.
+    - **Nothing else changes:** typing into a field and into the editor of an open file, including a plain
+      Return there, is never held back; with the completion list open Return chooses from it and is judged. A key
+      whose effects all the clients that acted may cause themselves passes. A question reserved
+      for the person keeps its own rules (behaviours 35 and 56e), and so does a control with the effect
+      `trust` on a system that does not say who sent a key.
+    - **One place:** it is decided before a dialog, a popup, the keymap or a view gets the key, by the same
+      judgement as a client's own `press` (56f to 56h), so a new list or panel needs nothing of its own.
+
+    *Why one rule:* Settings (SPEC-0388 behaviour 48a), pairing (SPEC-0376 behaviour 14a) and the AI Chat
+    window (SPEC-0363 behaviour 29) hold such a key until the person moves the mark, the focus or clicks. Here
+    it ends the same way. Letting a second Return through was the alternative: it would be a second rule to
+    learn, and pressing Return twice is what people do when a key seems lost. Those three keep their own
+    state as well, since it also counts keys that other programs send through the system.
+
+    *Sender unknown (Windows, Wayland):* a client's keys are made in the window and always known. A key
+    without a known sender is thus none of a client's; it is held back like the person's and chooses like
+    theirs, as in Settings and pairing. The stricter rule for what an agent proposed (45g) stays.
 
 A new dialog cannot be left out: the window draws dialogs and popups through one function each that
 takes the declared entry, a test fails for one drawn past them, and 56g refuses what remains.
@@ -984,9 +1090,10 @@ described once; nothing is described for screen readers alone. Without a reader 
 | AI Chat: Continue, Run once, Start in a confined terminal; Agents: Add, Start in terminal | yes, tested (SPEC-0363 v1.14, AK-51, AK-52, AK-54) | yes, same code |
 | AI Chat: Allow once, sign-in | **no** as delivered: the approval setting is *Pointer only*, and changing it needs a click | yes |
 | Trust Project… in the safe-mode banner (own and remote project) | **no** | no |
-| HTTP Client: Approve and Run | **no** | no |
-| Change Sets: the writing buttons and the hybrid switches | **no** | no |
-| Knowledge and Memory: Confirm, Retract, Purge, Edit, Save | **no** | no |
+| HTTP Client: Approve and Run | yes, tested (SPEC-0096 v10, AK-14) | yes, tested |
+| Change Sets: the writing buttons and the hybrid switches | macOS, X11: yes, tested (SPEC-0340 v10, AK-21); Windows, Wayland: **no**, because they answer an agent and the system does not say who sent a key | yes, same code |
+| Knowledge and Memory: Confirm, Retract, Purge, Edit, Save, Delete | macOS, X11: yes, tested (SPEC-0372 v1.12, AK-16; SPEC-0343 v10, AK-15); Windows, Wayland: **no**, because agents read what they decide and the system does not say who sent a key | yes, same code |
+| The question before the text of a credential file is shown (45g) | macOS, X11: yes, tested (AK-34); Windows, Wayland: **no**, because the system does not say who sent a key | yes, tested |
 | Agents: Switch to No questions (by decision, SPEC-0363 behaviour 37) | **no** | no |
 | AI Chat: Dismiss error in the session switcher | **no** | no |
 | Settings: Claude sign-in, sign-out and Remove Token, the chat's Sign in…, the approval setting | **no** | no |
@@ -997,7 +1104,7 @@ approve an agent's request today**: no key presses Allow once until the keyboard
 is changed, and that setting itself needs a click.
 
 **Not described yet.** A screen reader hears nothing of the views without a description, among them
-the editor and its tabs, Welcome, Commit, the Git log and branches, Find in Files, Search
+the forms of New Project and Clone Repository, Search
 Everywhere, Structure, Find Usages and the refactoring previews. In views that are described, an
 element known only by its test id has neither role nor name.
 
@@ -1012,6 +1119,10 @@ element known only by its test id has neither role nor name.
   (ADR-0008).
 
 ## Open points
+- **(v21) A screen reader cannot set the caret or the selection** (AccessKit's `SetTextSelection`): the toolkit hands
+  over the action without its place. The arrow keys and the mouse do it.
+- **(v22) Windows and Wayland, held back text without a pointer:** a person who cannot use a pointer cannot release a file
+  there (45g). A weaker way needs the project owner's decision.
 - **(v19) Not heard yet:** what VoiceOver, NVDA and Orca say to a spoken sentence and to a label. The tree the
   system gets is tested, the voice is not; no view describes a sentence as live before slice 16.
 - **Known limit of behaviour 41, all nodes moving (2026-12-26):** the 1 ms of the tree holds for a frame in

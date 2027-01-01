@@ -288,3 +288,84 @@ fn the_knowledge_window_shows_and_changes_records(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(&settings);
     let _ = std::fs::remove_dir_all(&other);
 }
+
+/// SPEC-0372 v1.12 AK-16: Confirm, Retract and Purge by keyboard alone, with the person's key and none of
+/// a program.
+#[gpui::test]
+fn only_the_persons_key_changes_the_records(cx: &mut TestAppContext) {
+    use crate::change_sets_window::{focused, foreign_keys, rest, tab_to};
+    semantics::set_consumer(semantics::Consumer::SelfTest, true);
+    let (root, settings) = (temp("keys-root"), temp("keys-settings"));
+    let file = write_graph(&settings, &root);
+    let at = root.clone();
+    let window = cx.add_window(move |_, cx| WorkbenchView::new(&at, cx));
+    let bench = window.root(cx).unwrap();
+    let cx = VisualTestContext::from_window(window.into(), cx).into_mut();
+    cx.simulate_resize(gpui::size(px(1372.), px(900.)));
+    bench.update(cx, |b, _| b.use_knowledge_settings(settings.clone()));
+    bench.update_in(cx, |b, window, cx| {
+        b.menu_action("FerrisIDEA.Knowledge", window, cx)
+    });
+    let tool = bench.read_with(cx, |b, _| b.knowledge_tool()).unwrap();
+    settle(&tool, cx);
+    cx.update(|window, cx| window.focus(&tool.read(cx).focus(), cx));
+    rest();
+
+    let said = |cx: &mut VisualTestContext| message(&tool, cx).0;
+    let before = std::fs::read(&file).unwrap();
+    for name in ["confirm", "retract", "purge"] {
+        foreign_keys(cx, &format!("knowledge-{name}-n2"), &said);
+        assert_eq!(tool.read_with(cx, |t, _| t.pending().cloned()), None);
+    }
+    assert!(message(&tool, cx).1, "a refusal");
+
+    // Retract: the reason has the keys at once; the question refuses a program, too.
+    tab_to(cx, "knowledge-retract-n2");
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("split up");
+    foreign_keys(cx, "knowledge-do-retract-n2", &said);
+    // Escape drops it.
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert_eq!(tool.read_with(cx, |t, _| t.pending().cloned()), None);
+    tab_to(cx, "knowledge-purge-n2");
+    cx.simulate_keystrokes("space");
+    foreign_keys(cx, "knowledge-do-purge-n2", &said);
+    tab_to(cx, "knowledge-cancel-n2");
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert_eq!(tool.read_with(cx, |t, _| t.pending().cloned()), None);
+    assert_eq!(std::fs::read(&file).unwrap(), before);
+
+    // The person's keys.
+    tab_to(cx, "knowledge-confirm-n2");
+    cx.simulate_keystrokes("enter");
+    settle(&tool, cx);
+    assert_eq!(message(&tool, cx), ("Confirmed n2".to_owned(), false));
+    assert_eq!(focused(cx), None, "Confirm has gone");
+    rest();
+    tab_to(cx, "knowledge-retract-n1");
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("split up");
+    tab_to(cx, "knowledge-do-retract-n1");
+    cx.simulate_keystrokes("space");
+    settle(&tool, cx);
+    let (said, error) = message(&tool, cx);
+    assert!(!error, "{said}");
+    let store = KnowledgeStore::open(&file, &root, &no_secret);
+    assert!(store.node("n1").is_some());
+    let n1 = tool
+        .read_with(cx, |t, _| t.records().row("n1").cloned())
+        .unwrap();
+    assert!(n1.meta.contains("by you: split up"), "{}", n1.meta);
+    rest();
+    tab_to(cx, "knowledge-purge-n3");
+    cx.simulate_keystrokes("enter");
+    tab_to(cx, "knowledge-do-purge-n3");
+    cx.simulate_keystrokes("enter");
+    settle(&tool, cx);
+    assert!(!ids(&tool, cx).0.contains(&"n3".to_owned()));
+    for d in [&root, &settings] {
+        let _ = std::fs::remove_dir_all(d);
+    }
+}

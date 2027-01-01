@@ -39,7 +39,8 @@ One term per thing. A new translation uses these; a better term is changed here 
 | refresh | aktualisieren | 刷新 | опресняване |
 | data source | Datenquelle | 数据源 | източник на данни |
 | schema (database) | Schema | 架构 | схема |
-| agent | Agent | 智能体 | агент |
+| agent (an AI that works) | Agent | 智能体 | агент |
+| SSH agent (holds keys), network proxy | SSH-Agent, Proxy | SSH 代理、代理 | SSH агент, прокси |
 | AI Chat | KI-Chat | AI 聊天 | AI чат |
 | safe mode | sicherer Modus | 安全模式 | безопасен режим |
 | trust | vertrauen | 信任 | доверяване |

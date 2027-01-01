@@ -1,0 +1,33 @@
+### The SSH section of the Welcome window (SPEC-0282).
+
+d2-ssh-heading = Recent SSH Projects
+d2-ssh-empty = SSH projects appear here after the first connection. New Project connects to a host.
+d2-ssh-type-host = Type a host: an alias of your SSH configuration, a host name or an address.
+d2-ssh-bad-host = Host { $value } is not valid: it may hold letters, digits, `.`, `_` and `-` and cannot start with `-`.
+d2-ssh-bad-user = User { $value } is not valid: it may hold letters, digits, `.`, `_` and `-` and cannot start with `-`.
+d2-ssh-bad-port = Port { $value } is not valid: a number from 1 to 65535.
+d2-ssh-not-ssh = { $host } is not an SSH host; open it from Remote Development… in a project window
+d2-ssh-absolute = the folder must be an absolute path on the host
+d2-ssh-no-settings = no settings folder for remote projects
+d2-ssh-list-failed = The list could not be written: { $why }
+d2-ssh-busy = A remote project is opening; Escape stops it.
+d2-ssh-opening = Opening { $folder } on { $host }: connecting, checking the backend, starting it, opening the session… Escape stops
+d2-ssh-stopped = Opening stopped; whatever was started on the host is ended.
+d2-ssh-stopping = Stopping; whatever was started on the host is ended…
+d2-ssh-connecting = Connecting to { $host }…
+d2-ssh-open-first = Open the folder as a remote project first; its files open in the project window
+d2-ssh-search = Search SSH projects and hosts
+d2-ssh-new = New Project
+d2-ssh-no-match = No matching SSH projects or hosts.
+d2-ssh-host-tag = host
+d2-ssh-form-title = New Project: Connect to an SSH Host
+d2-ssh-field-host = Host
+d2-ssh-field-user = User
+d2-ssh-field-port = Port
+d2-ssh-hint-host = alias, host name or address
+d2-ssh-hint-user = empty: from the SSH configuration
+d2-ssh-hint-port = empty: from the configuration, else 22
+d2-ssh-connects-as = Connects as ssh { $target }, then you choose the project folder
+d2-ssh-keys-hint = Tab moves between the fields · Enter connects · Escape goes back
+d2-ssh-cancel = Cancel
+d2-ssh-connect = Connect

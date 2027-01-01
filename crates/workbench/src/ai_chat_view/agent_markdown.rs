@@ -3,6 +3,7 @@
 //! nothing to press: no web link, no picture, and a code block without the buttons of a chat
 //! answer. Only a link to a file of the project opens.
 
+use ferris_idea_i18n::t;
 use gpui::{AnyElement, Context, Div, FontStyle, FontWeight, HighlightStyle, div, prelude::*, px};
 
 use super::{AiChatView, Counts};
@@ -176,7 +177,7 @@ impl AiChatView {
             .semantics(
                 Semantics::new(Role::Code)
                     .name(if language.is_empty() {
-                        "text".to_owned()
+                        t!("ai-chat-code-text")
                     } else {
                         language.to_owned()
                     })

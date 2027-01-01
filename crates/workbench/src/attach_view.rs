@@ -1,7 +1,9 @@
 //! The Attach to Process dialog (`XDebugger.AttachToProcess`, ⌥⇧F5; `SPEC-0147`): the local
 //! processes with their runtime, filtered as you type; a typed `host:port` attaches to a debug port.
 
+use crate::said::Said;
 use ferris_idea_debugger::{Process, Runtime, Target};
+use ferris_idea_i18n::t;
 use gpui::{Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, Window, div, prelude::*, px};
 
 use crate::editor_view::EditorView;
@@ -53,10 +55,10 @@ pub fn attach_rows(processes: &[Process], filter: &str) -> Vec<AttachRow> {
             title: target.to_string(),
             detail: match runtime {
                 Runtime::Java => "JDWP".into(),
-                Runtime::Python => "debugpy --listen".into(),
-                Runtime::Node => "node --inspect".into(),
-                Runtime::Native => "gdb-remote server".into(),
-                Runtime::Go => "dlv --headless".into(),
+                Runtime::Python => "debugpy --listen".into(), // not-shown: a tool's own name for this way of debugging
+                Runtime::Node => "node --inspect".into(), // not-shown: a tool's own name for this way of debugging
+                Runtime::Native => "gdb-remote server".into(), // not-shown: a tool's own name for this way of debugging
+                Runtime::Go => "dlv --headless".into(), // not-shown: a tool's own name for this way of debugging
             },
             target: Some(target.clone()),
             host_target: None,
@@ -68,7 +70,7 @@ pub fn attach_rows(processes: &[Process], filter: &str) -> Vec<AttachRow> {
         rows.extend(offered.map(|&runtime| AttachRow {
             runtime,
             title: filter.to_owned(),
-            detail: format!("container or pod ({})", runtime.label()),
+            detail: t!("attach-container", runtime = runtime.label().to_string()),
             target: None,
             host_target: Some((attach.clone(), folder.clone())),
         }));
@@ -85,9 +87,9 @@ pub fn attach_rows(processes: &[Process], filter: &str) -> Vec<AttachRow> {
             })
             .map(|p| {
                 let port = match (p.debug_port, p.runtime) {
-                    (Some(port), _) => format!("  port {port}"),
-                    (None, Runtime::Java) => "  no JDWP agent".into(),
-                    (None, Runtime::Go) => "  no listen address".into(),
+                    (Some(port), _) => format!("  {}", t!("attach-port", port = port.to_string())),
+                    (None, Runtime::Java) => format!("  {}", t!("attach-no-agent")),
+                    (None, Runtime::Go) => format!("  {}", t!("attach-no-address")),
                     _ => String::new(),
                 };
                 AttachRow {
@@ -111,7 +113,7 @@ pub struct AttachView {
     field: Entity<EditorView>,
     rows: Vec<AttachRow>,
     selected: usize,
-    note: Option<String>,
+    note: Option<Said>,
     /// The project is on a host: container and pod targets are possible (`SPEC-0322`).
     remote: bool,
     _watch: gpui::Subscription,
@@ -159,8 +161,8 @@ impl AttachView {
     }
 
     /// Why Enter did nothing, if it did nothing.
-    pub fn note(&self) -> Option<&str> {
-        self.note.as_deref()
+    pub fn note(&self) -> Option<String> {
+        self.note.as_ref().map(Said::text)
     }
 
     /// Sets the filter (tests).
@@ -186,13 +188,13 @@ impl AttachView {
     /// Attaches to the selected row, or says why it cannot (behaviour 3).
     pub fn choose(&mut self, cx: &mut Context<Self>) {
         let Some(row) = self.rows.get(self.selected) else {
-            self.note = Some("No process matches".into());
+            self.note = Some(Said::new(|| t!("attach-no-match")));
             cx.notify();
             return;
         };
         if let Some((attach, folder)) = &row.host_target {
             if !self.remote {
-                self.note = Some("Container and pod targets need a remote project".into());
+                self.note = Some(Said::new(|| t!("attach-needs-remote")));
                 cx.notify();
                 return;
             }
@@ -214,12 +216,13 @@ impl AttachView {
                 cx.emit(AttachEvent::Attach(row.runtime, target.clone(), label));
             }
             None => {
-                self.note = Some(
-                    "This JVM has no JDWP agent: start it with \
-                     -agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005 \
-                     and type :5005"
-                        .into(),
-                );
+                self.note = Some(Said::new(|| {
+                    t!(
+                        "attach-needs-agent",
+                        option =
+                            "-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005"
+                    )
+                }));
                 cx.notify();
             }
         }
@@ -304,7 +307,7 @@ impl Render for AttachView {
                     .px_3()
                     .pt_2()
                     .text_color(c(p.ui_muted))
-                    .child("Attach to Process (filter, or host:port of a debug port)"),
+                    .child(t!("attach-head")),
             )
             .child(
                 crate::metrics::field_frame()
@@ -325,7 +328,7 @@ impl Render for AttachView {
                     .py_1()
                     .child(list),
             )
-            .when_some(self.note.clone(), |d, n| {
+            .when_some(self.note(), |d, n| {
                 d.child(div().px_3().pb_1().text_color(c(p.ui_muted)).child(n))
             })
             .child(
@@ -341,14 +344,28 @@ impl Render for AttachView {
                             .min_w_0()
                             .text_xs()
                             .text_color(c(p.ui_dim))
-                            .child("Enter attaches · Stop detaches, the program goes on · Escape closes"),
+                            .child(t!("attach-help")),
                     )
-                    .child(crate::modal_layer::dialog_button("attach-cancel", ferris_idea_i18n::t!("common-cancel"), false).on_click(
-                        cx.listener(|_, _: &gpui::ClickEvent, _, cx| cx.emit(AttachEvent::Close)),
-                    ))
-                    .child(crate::modal_layer::dialog_button("attach-attach", ferris_idea_i18n::t!("dialog-attach"), true).on_click(
-                        cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.choose(cx)),
-                    )),
+                    .child(
+                        crate::modal_layer::dialog_button(
+                            "attach-cancel",
+                            ferris_idea_i18n::t!("common-cancel"),
+                            false,
+                        )
+                        .on_click(
+                            cx.listener(|_, _: &gpui::ClickEvent, _, cx| {
+                                cx.emit(AttachEvent::Close)
+                            }),
+                        ),
+                    )
+                    .child(
+                        crate::modal_layer::dialog_button(
+                            "attach-attach",
+                            ferris_idea_i18n::t!("dialog-attach"),
+                            true,
+                        )
+                        .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.choose(cx))),
+                    ),
             )
     }
 }

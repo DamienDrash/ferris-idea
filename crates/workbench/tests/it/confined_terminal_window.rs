@@ -7,7 +7,7 @@
 use gpui::TestAppContext;
 
 use crate::agents_window::{
-    agents, click, close, draw, node, own_folders, scroll_settings, state, until, window,
+    agents, click, close, draw, node, own_folders, roll_to_agent, state, until, window,
 };
 
 /// What the authorization of the UI driver answers an external client with `ui` and `run` that
@@ -36,7 +36,7 @@ fn a_terminal_agent_starts_from_plus_and_shows_its_terminal(cx: &mut TestAppCont
         b.open_settings(ferris_idea_workbench::settings_model::Page::Ai, window, cx)
     });
     crate::ai_assistant_handtests::ai_page_settled(&bench, cx);
-    scroll_settings(cx, "settings-ai-0", 3000.);
+    roll_to_agent(cx, "settings-ai-agents-agent-term");
     let row = node(cx, "settings-ai-agents-agent-term").expect("the agent is listed");
     assert_eq!(
         row.raw_value(),

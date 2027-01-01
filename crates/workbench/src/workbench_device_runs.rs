@@ -2,6 +2,7 @@
 //! the Run tool window and its terminals as tabs of the Terminal tool window, named with the device,
 //! read-only, and ended there by the person. The host tells of them (`run.device`, `term.device`).
 
+use ferris_idea_i18n::t;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -69,7 +70,11 @@ impl WorkbenchView {
         let Some(live) = self.remote_project.as_ref().map(|r| r.live.clone()) else {
             return;
         };
-        self.status = Some(format!("{who} started {name}"));
+        self.status = Some(t!(
+            "e4-device-started",
+            who = who.to_string(),
+            name = name.to_string()
+        ));
         cx.notify();
         let view = self.ensure_run_view(window, cx);
         let (run, title, device) = (run.to_owned(), format!("{name} ({who})"), device.to_owned());
@@ -88,7 +93,13 @@ impl WorkbenchView {
                         });
                         this.show_run |= this.place_free_for(ToolWindow::Run);
                     }
-                    Err(e) => this.status = Some(format!("Cannot show {title}: {}", e.message)),
+                    Err(e) => {
+                        this.status = Some(t!(
+                            "e4-device-cannot-show",
+                            title = title.to_string(),
+                            why = e.message.to_string()
+                        ))
+                    }
                 }
                 cx.notify();
             });
@@ -129,7 +140,7 @@ impl WorkbenchView {
         let note = Arc::new(move || match look.phase() {
             _ if end.load(Ordering::SeqCst) => Some("ended".to_owned()),
             TermPhase::Ended => Some("ended".to_owned()),
-            TermPhase::Reconnecting => Some("Reconnecting".to_owned()),
+            TermPhase::Reconnecting => Some(t!("e4-device-reconnecting")),
             _ => None,
         });
         let root = r.stand_in.clone();
@@ -173,7 +184,10 @@ impl WorkbenchView {
                 self.sync_terminal_labels(cx);
             }
             None => {
-                let name = host_tab_name(&format!("Terminal ({who})"), &self.terminal_tabs());
+                let name = host_tab_name(
+                    &t!("e4-device-terminal", who = who.to_string()),
+                    &self.terminal_tabs(),
+                );
                 self.add_terminal_tab(Some(view), Some(name), window, cx);
             }
         }
@@ -182,7 +196,7 @@ impl WorkbenchView {
         }
         // Never in front of a window the person has open there.
         self.show_terminal |= self.place_free_for(ToolWindow::Terminal);
-        self.status = Some(format!("{who} opened a terminal"));
+        self.status = Some(t!("e4-device-terminal-opened", who = who.to_string()));
         cx.notify();
     }
 }

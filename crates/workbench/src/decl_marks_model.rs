@@ -1,5 +1,6 @@
 //! What the gutter marks of declarations say (`SPEC-0320` behaviours 8 and 9).
 
+use ferris_idea_i18n::t;
 use ferris_idea_languages::ts_structure::{DeclarationMark, MarkKind, MarkTarget};
 
 /// The mark of one line.
@@ -28,13 +29,13 @@ pub struct DeclMarks {
     marks: Vec<LineMark>,
 }
 
-fn phrase(kind: MarkKind) -> &'static str {
+fn phrase(kind: MarkKind) -> String {
     match kind {
-        MarkKind::Overrides => "Overrides in",
-        MarkKind::Implements => "Implements",
-        MarkKind::Overridden => "Overridden in",
-        MarkKind::Implemented => "Implemented in",
-        MarkKind::Inherited => "Has inheritors:",
+        MarkKind::Overrides => t!("rest-overrides-in"),
+        MarkKind::Implements => t!("rest-implements"),
+        MarkKind::Overridden => t!("rest-overridden-in"),
+        MarkKind::Implemented => t!("rest-implemented-in"),
+        MarkKind::Inherited => t!("rest-inheritors"),
     }
 }
 

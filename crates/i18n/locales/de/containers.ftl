@@ -118,3 +118,81 @@ containers-pane-labels = Labels ({ $n })
 containers-pane-networks = Netzwerke ({ $n })
 
 containers-updates-paused = Live-Aktualisierung angehalten: { $why }; neue Verbindung in { $seconds } s
+containers-no-engine = Keine weitere Docker-Engine
+containers-engine-chosen = Docker-Engine: { $name } ({ $address })
+containers-not-running = { $name } läuft nicht: Starten Sie den Container zuerst (s)
+containers-no-docker = Kein Docker-Daemon
+containers-no-docker-found = Kein Docker-Daemon gefunden (Docker Desktop, Colima, OrbStack, Rancher Desktop, Podman, Lima, ein Docker-Kontext oder DOCKER_HOST)
+containers-no-kubectl = kubectl ist nicht installiert
+containers-no-contexts = keine Kontexte in der kubeconfig
+containers-exec = Exec: { $name }
+containers-debug = Debuggen: { $name }
+containers-opened = { $url } geöffnet
+containers-forwarding = Port { $port } von { $kind } { $name } wird weitergeleitet…
+containers-forwarded = { $target } wird weitergeleitet nach { $url }
+containers-forward-failed = Port-Weiterleitung fehlgeschlagen: { $why }
+containers-forward-stopped = Port-Weiterleitung beendet
+containers-no-compose = Kein Compose-Programm: Installieren Sie die Docker-CLI mit ihrem Compose-Plugin oder docker-compose
+containers-compose-up = Compose up { $name }
+containers-compose-down = Compose down { $name }
+containers-compose-scale = Compose scale { $name }
+containers-compose-failed = { $what } fehlgeschlagen: { $why }
+containers-no-service = kein Dienst { $name }
+containers-service-empty = { $name } hat keine Container: u startet den Dienst
+containers-pulling = { $name } wird heruntergeladen…
+containers-pulled = { $name } heruntergeladen
+containers-pull-failed = Herunterladen von { $name } fehlgeschlagen: { $why }
+containers-failed = Fehlgeschlagen: { $why }
+containers-image-removed = Image { $name } entfernt
+containers-network-removed = Netzwerk { $name } entfernt
+containers-volume-removed = Volume { $name } entfernt
+containers-not-removed = Nicht entfernt: { $why }
+containers-pruned-containers =
+    { $n ->
+        [one] { $n } Container aufgeräumt
+       *[other] { $n } Container aufgeräumt
+    }
+containers-pruned-images =
+    { $n ->
+        [one] { $n } Image aufgeräumt
+       *[other] { $n } Images aufgeräumt
+    }
+containers-pruned-networks =
+    { $n ->
+        [one] { $n } Netzwerk aufgeräumt
+       *[other] { $n } Netzwerke aufgeräumt
+    }
+containers-pruned-volumes =
+    { $n ->
+        [one] { $n } Volume aufgeräumt
+       *[other] { $n } Volumes aufgeräumt
+    }
+containers-pruned-not = { $done }; nicht entfernt: { $list }
+containers-kube-context = Kubernetes-Kontext: { $name }
+containers-kube-namespace = Kubernetes-Namespace: { $name }
+containers-no-logs = { $kind } hat keine Logs
+containers-did-start = { $name } gestartet
+containers-did-stop = { $name } gestoppt
+containers-did-restart = { $name } neu gestartet
+containers-did-remove = { $name } entfernt
+containers-did-pause = { $name } pausiert
+containers-did-unpause = { $name } fortgesetzt
+containers-file-binary = { $file } ist eine Binärdatei ({ $bytes } Byte)
+containers-file-cut = gekürzt: Die ersten { $shown } von { $bytes } Byte werden angezeigt
+containers-service-not-in-file = Kein Dienst { $name } in der Compose-Datei
+containers-copied = { $text } kopiert
+containers-inspect = Inspect-JSON:
+
+containers-no-image-name = { $text } ist kein Image-Verweis (repository[:tag] oder repository@digest)
+containers-compose-only-project = Compose up und down nur für das Compose-Projekt des Projektordners; s und x starten und stoppen diese Container
+containers-no-tcp-port = { $name } veröffentlicht keinen TCP-Port
+containers-no-port = { $kind } { $name } hat keinen Port zum Weiterleiten
+containers-network-built-in = { $name } ist eingebaut und lässt sich nicht entfernen
+containers-network-used = An { $name } hängen Container: { $list }
+containers-volume-in-use = { $name } wird verwendet von { $list }
+containers-debug-pod = Debug-Container gehören in einen Pod: Wählen Sie einen Pod
+containers-scale-only-project = Skalieren nur für das Compose-Projekt des Projektordners
+containers-jump-only-project = Zur Quelle springen nur für die Dienste des Projektordners
+containers-scale-range = Eine Zahl von 0 bis 20
+containers-log-saved = Log gespeichert: { $file }
+containers-log-not-saved = Log nicht gespeichert: { $file }: { $why }

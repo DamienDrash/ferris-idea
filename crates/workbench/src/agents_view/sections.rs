@@ -4,6 +4,7 @@
 //! by the session switcher and the + menu, the card's header, output, status line and task field
 //! by the one conversation component of the window (`SPEC-0363` behaviours 1, 13, 22, 40).
 
+use ferris_idea_i18n::{protected, t};
 use gpui::{App, Div, Stateful, div, prelude::*};
 
 use super::{AgentsView, button, button_node, claude_acp_label, is_claude_acp, masked, text_block};
@@ -17,11 +18,14 @@ impl AgentsView {
         let new = self.found.iter().enumerate().filter(|(_, f)| !f.configured);
         new.map(|(i, f)| {
             let id = format!("ai-find-add-{}", f.id);
-            let name = format!("Add {}", f.name);
-            let add = button(gpui::SharedString::from(id.clone()), "Add")
-                .relative()
-                // Configuring a program is the person's decision (behaviour 3).
-                .semantics(button_node(&name, id.clone(), Effect::Trust));
+            let name = protected!("b2-agents-add-spoken", name = f.name.as_str()).to_string();
+            let add = button(
+                gpui::SharedString::from(id.clone()),
+                protected!("b2-agents-add").to_string(),
+            )
+            .relative()
+            // Configuring a program is the person's decision (behaviour 3).
+            .semantics(button_node(&name, id.clone(), Effect::Trust));
             (i, id, add)
         })
         .collect()
@@ -42,7 +46,7 @@ impl AgentsView {
                     div()
                         .text_xs()
                         .text_color(c(pal.ui_muted))
-                        .child("No other ACP program was found on this computer."),
+                        .child(t!("b2-agents-no-acp")),
                 )
             })
             .children(adds.into_iter().map(|(i, add)| {

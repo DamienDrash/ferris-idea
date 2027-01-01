@@ -1,6 +1,7 @@
 //! Which text field or editor has the focus (`SPEC-0124` v20 behaviour 2a), and the menu a right
 //! click opens in a field (behaviour 2b).
 
+use ferris_idea_i18n::t;
 use gpui::{
     App, Context, Entity, FocusHandle, Global, Pixels, Point, Subscription, WeakEntity,
     WeakFocusHandle, Window, div, prelude::*, px,
@@ -75,12 +76,19 @@ pub(crate) struct FieldMenu {
 }
 
 const ITEMS: [(&str, &str); 7] = [
+    // not-shown: English name for the test ids; `item_label` words it
     ("Undo", "$Undo"),
+    // not-shown: English name for the test ids; `item_label` words it
     ("Redo", "$Redo"),
+    // not-shown: English name for the test ids; `item_label` words it
     ("Cut", "$Cut"),
+    // not-shown: English name for the test ids; `item_label` words it
     ("Copy", "$Copy"),
+    // not-shown: English name for the test ids; `item_label` words it
     ("Paste", "$Paste"),
+    // not-shown: English name for the test ids; `item_label` words it
     ("Delete", "$Delete"),
+    // not-shown: English name for the test ids; `item_label` words it
     ("Select All", "$SelectAll"),
 ];
 
@@ -98,7 +106,7 @@ impl EditorView {
         let view = cx.entity().downgrade();
         let focus = self.focus();
         let keys = cx.intercept_keystrokes(move |event, window, cx| {
-            if !focus.is_focused(window) {
+            if !focus.is_focused(window) || crate::client_choice::held() {
                 return;
             }
             let key = event.keystroke.key.clone();
@@ -196,14 +204,14 @@ impl EditorView {
                 .relative()
                 .semantics(
                     Semantics::new(Role::MenuItem)
-                        .name(label)
+                        .name(item_label(id))
                         .enabled(on)
                         .test_id(format!("field-menu-{label}"))
                         .action(AxAction::Click),
                 )
                 .gap_4()
                 .when(!on, |d| d.text_color(c(p.ui_dim)))
-                .child(div().flex_1().child(label))
+                .child(div().flex_1().child(item_label(id)))
                 .child(div().text_color(c(p.ui_dim)).child(shortcut))
                 .when(on, |d| {
                     d.on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
@@ -242,5 +250,18 @@ impl EditorView {
             .with_priority(4)
             .into_any_element(),
         )
+    }
+}
+
+/// What the menu of a field calls item `id`.
+fn item_label(id: &str) -> String {
+    match id {
+        "$Undo" => t!("rest-field-undo"),
+        "$Redo" => t!("rest-field-redo"),
+        "$Cut" => t!("rest-field-cut"),
+        "$Copy" => t!("rest-field-copy"),
+        "$Paste" => t!("rest-field-paste"),
+        "$Delete" => t!("rest-field-delete"),
+        _ => t!("rest-field-select-all"),
     }
 }

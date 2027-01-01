@@ -33,7 +33,7 @@ window-session-history = История на се{"\u00AD"}сиите
 window-notifications = Извес{"\u00AD"}тия
 
 names-more = Още
-names-save = Запазване
+names-save = Запис
 names-run = Изпълнение
-names-debug = Дебъгване
+names-debug = Дебъг
 names-stop = Спиране

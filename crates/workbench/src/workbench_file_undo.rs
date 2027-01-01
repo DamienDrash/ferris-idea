@@ -3,6 +3,7 @@
 //! follows afterwards (tabs, tree, status), the Edit menu's titles, and the MCP tool
 //! `file_operation_undo`. The history itself and its checks are `ferris_idea_core::file_undo`.
 
+use ferris_idea_i18n::protected;
 use std::path::Path;
 
 use ferris_idea_core::file_undo::{StepInfo, StepKind, UndoError};
@@ -46,18 +47,27 @@ impl WorkbenchView {
             }
             // Asked first, as the tree's own file operations are (`SPEC-0193` v8 behaviour 12,
             // `SPEC-0275` v22 behaviour 49; the reference asks, OBS-0088 U1).
-            let action = if redo { "Redo" } else { "Undo" };
             let name = self
                 .undo_groups
                 .get(i)
-                .map(|g| g.name.clone())
+                .map(|g| crate::step_words::change_step(&g.name))
                 .unwrap_or_default();
             self.drawn_question = Some((
                 crate::dialogs::DrawnQuestion {
-                    message: format!("{action} {name}?"),
-                    detail: "The files of this refactoring change back and moved files move back."
-                        .into(),
-                    buttons: vec![action.into(), "Cancel".into()],
+                    message: if redo {
+                        protected!("e3-ask-group-redo", name = name).to_string()
+                    } else {
+                        protected!("e3-ask-group-undo", name = name).to_string()
+                    },
+                    detail: protected!("e3-ask-group-detail").to_string(),
+                    buttons: vec![
+                        if redo {
+                            protected!("e3-ask-redo").to_string()
+                        } else {
+                            protected!("e3-ask-undo").to_string()
+                        },
+                        protected!("e3-ask-undo-cancel").to_string(),
+                    ],
                     default: 0,
                     cancel: Some(1),
                     keys: Default::default(),
@@ -73,7 +83,7 @@ impl WorkbenchView {
             self.file_undo.next_undo()
         };
         let Some(step) = step else {
-            self.status = Some(nothing(redo).to_owned());
+            self.status = Some(nothing(redo));
             cx.notify();
             return;
         };
@@ -84,13 +94,19 @@ impl WorkbenchView {
             cx.notify();
             return;
         }
-        let (message, detail) = step.question(redo);
-        let action = if redo { "Redo" } else { "Undo" };
+        let (message, detail) = question(&step, redo);
         self.drawn_question = Some((
             crate::dialogs::DrawnQuestion {
                 message,
                 detail,
-                buttons: vec![action.into(), "Cancel".into()],
+                buttons: vec![
+                    if redo {
+                        protected!("e3-ask-redo").to_string()
+                    } else {
+                        protected!("e3-ask-undo").to_string()
+                    },
+                    protected!("e3-ask-undo-cancel").to_string(),
+                ],
                 default: 0,
                 cancel: Some(1),
                 keys: Default::default(),
@@ -110,11 +126,12 @@ impl WorkbenchView {
     ) -> Option<String> {
         let at = group.occupied(redo)?;
         let shown = at.strip_prefix(&self.root).unwrap_or(at);
-        Some(format!(
-            "{} refused: {} already exists; nothing was touched",
-            if redo { "Redo" } else { "Undo" },
-            shown.display()
-        ))
+        let path = shown.display().to_string();
+        Some(if redo {
+            t!("e3-redo-occupied", path = path)
+        } else {
+            t!("e3-undo-occupied", path = path)
+        })
     }
 
     pub(super) fn answer_group_undo(
@@ -156,7 +173,6 @@ impl WorkbenchView {
     /// Why the next undo (or redo) step would be refused, checked without touching anything:
     /// an editor of one of its items with unsaved changes, then the checks of behaviour 40.
     fn file_undo_refusal(&self, redo: bool, cx: &Context<Self>) -> Result<(), String> {
-        let verb = if redo { "Redo" } else { "Undo" };
         // An editor with unsaved changes of an item of the step refuses it, as it refuses Rename.
         if let Some(unsaved) = self
             .file_undo
@@ -164,14 +180,16 @@ impl WorkbenchView {
             .iter()
             .find(|p| self.open_and_modified(p, cx))
         {
-            return Err(format!(
-                "{verb} refused: save {} first; it has unsaved changes",
-                name_of(unsaved)
-            ));
+            let file = name_of(unsaved);
+            return Err(if redo {
+                t!("e3-redo-unsaved", file = file)
+            } else {
+                t!("e3-undo-unsaved", file = file)
+            });
         }
         self.file_undo.check_next(redo).map_err(|e| match e {
-            UndoError::Nothing => nothing(redo).to_owned(),
-            e => format!("{verb} refused: {e}"),
+            UndoError::Nothing => nothing(redo),
+            e => refused(redo, &e),
         })
     }
 
@@ -223,7 +241,6 @@ impl WorkbenchView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<String, String> {
-        let verb = if redo { "Redo" } else { "Undo" };
         // Checked again: the disk may have changed while the question was open.
         self.file_undo_refusal(redo, cx)?;
         let turned = if redo {
@@ -232,8 +249,8 @@ impl WorkbenchView {
             self.file_undo.undo()
         };
         let outcome = turned.map_err(|e| match e {
-            UndoError::Nothing => nothing(redo).to_owned(),
-            e => format!("{verb} refused: {e}"),
+            UndoError::Nothing => nothing(redo),
+            e => refused(redo, &e),
         })?;
         for gone in &outcome.gone {
             self.close_tabs_under(gone, window, cx);
@@ -249,11 +266,12 @@ impl WorkbenchView {
         }
         self.keep_deleted_rows();
         self.show_pasted(&outcome.back, window, cx);
-        Ok(format!(
-            "{}: {}",
-            if redo { "Redone" } else { "Undone" },
-            outcome.info.label
-        ))
+        let what = worded_label(&outcome.info);
+        Ok(if redo {
+            t!("e3-redone", what = what)
+        } else {
+            t!("e3-undone", what = what)
+        })
     }
 
     /// What Edit › Undo and Edit › Redo are called now: the next step of the file operations
@@ -263,8 +281,8 @@ impl WorkbenchView {
             return UndoTitles::default();
         }
         UndoTitles {
-            undo: self.file_undo.next_undo().map(|s| s.label),
-            redo: self.file_undo.next_redo().map(|s| s.label),
+            undo: self.file_undo.next_undo().map(|s| worded_label(&s)),
+            redo: self.file_undo.next_redo().map(|s| worded_label(&s)),
         }
     }
 
@@ -316,15 +334,20 @@ impl WorkbenchView {
                 // (`SPEC-0317` v16 detail 11).
                 if self.files_elsewhere() {
                     return Err(
+                        // not-shown: agents read it
                         "a project on another machine keeps no history of file operations (SPEC-0275 v16)"
                             .into(),
                     );
                 }
-                let done = self.apply_file_undo(action == "redo", window, cx)?;
+                // Agents read this answer.
+                let done = ferris_idea_i18n::in_english(|| {
+                    self.apply_file_undo(action == "redo", window, cx)
+                })?;
                 self.status = Some(done.clone());
                 cx.notify();
                 Some(done)
             }
+            // not-shown: agents read it
             other => return Err(format!("unknown action `{other}`; one of list, undo, redo")),
         };
         let mut state = self.file_undo_state();
@@ -347,9 +370,9 @@ impl WorkbenchView {
                 let root = b.read(cx).root.clone();
                 root.canonicalize().unwrap_or(root) == wanted
             })
-            .ok_or("no project window is open for this workspace")?;
+            .ok_or("no project window is open for this workspace")?; // not-shown: agents read it
         let window = crate::project_windows::project_window(&bench.read(cx).root, cx)
-            .ok_or("no project window is open for this workspace")?;
+            .ok_or("no project window is open for this workspace")?; // not-shown: agents read it
         window
             .update(cx, |_, window, cx| {
                 bench.update(cx, |b, cx| b.file_undo_call(request, window, cx))
@@ -358,11 +381,20 @@ impl WorkbenchView {
     }
 }
 
-fn nothing(redo: bool) -> &'static str {
+fn refused(redo: bool, why: &UndoError) -> String {
+    let why = worded_why(why);
     if redo {
-        "Nothing to redo in the project tree"
+        t!("e3-redo-refused", why = why)
     } else {
-        "Nothing to undo in the project tree"
+        t!("e3-undo-refused", why = why)
+    }
+}
+
+fn nothing(redo: bool) -> String {
+    if redo {
+        t!("e3-nothing-redo")
+    } else {
+        t!("e3-nothing-undo")
     }
 }
 
@@ -370,4 +402,102 @@ fn name_of(path: &Path) -> String {
     path.file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.display().to_string())
+}
+
+/// The message selector of what a step did.
+fn kind_of(step: &StepInfo) -> &'static str {
+    match (step.kind, step.dir) {
+        (StepKind::Create, true) => "new-folder",
+        (StepKind::Create, false) => "new-file",
+        (StepKind::Rename, _) => "rename",
+        (StepKind::Move, _) => "move",
+        (StepKind::Copy, _) => "copy",
+        (StepKind::Delete, _) => "delete",
+    }
+}
+
+/// [`StepInfo::label`] in the window's language; agents get the English one.
+fn worded_label(step: &StepInfo) -> String {
+    let kind = kind_of(step);
+    let [path] = step.paths.as_slice() else {
+        return t!("e4-step-many", kind = kind, n = step.paths.len());
+    };
+    let name = name_of(Path::new(path));
+    match step.kind {
+        StepKind::Rename => {
+            let old = step.from.as_deref().map(|p| name_of(Path::new(p)));
+            t!("e4-step-rename", old = old.unwrap_or_default(), name = name)
+        }
+        StepKind::Move => match Path::new(path).parent() {
+            Some(dir) if !dir.as_os_str().is_empty() => {
+                t!("e4-step-move", name = name, dir = dir.display().to_string())
+            }
+            _ => t!("e4-step-move-root", name = name),
+        },
+        _ => t!("e4-step-one", kind = kind, name = name),
+    }
+}
+
+/// [`StepInfo::question`] in the window's language.
+fn question(step: &StepInfo, redo: bool) -> (String, String) {
+    let kind = kind_of(step);
+    let message = match (step.paths.as_slice(), &step.from) {
+        ([to], Some(from)) => {
+            let (name, old) = (to.clone(), from.clone());
+            if redo {
+                protected!("e4-ask-redo-to", kind = kind, old = old, name = name)
+            } else {
+                protected!("e4-ask-undo-to", kind = kind, old = old, name = name)
+            }
+        }
+        ([one], None) if redo => protected!("e4-ask-redo-one", kind = kind, name = one.clone()),
+        ([one], None) => protected!("e4-ask-undo-one", kind = kind, name = one.clone()),
+        (many, _) if redo => protected!("e4-ask-redo-many", kind = kind, n = many.len()),
+        (many, _) => protected!("e4-ask-undo-many", kind = kind, n = many.len()),
+    }
+    .to_string();
+    let form = match (step.paths.len(), step.dir) {
+        (1, true) => "folder",
+        (1, false) => "file",
+        _ => "other",
+    };
+    let mut detail = match (step.kind, redo) {
+        (StepKind::Create, false) => protected!("e4-does-create-undo", form = form),
+        (StepKind::Copy, false) => protected!("e4-does-copy-undo", form = form),
+        (StepKind::Create | StepKind::Copy, true) => protected!("e4-does-put-back", form = form),
+        (StepKind::Rename, false) => protected!("e4-does-rename-undo", form = form),
+        (StepKind::Rename, true) => protected!("e4-does-rename-redo", form = form),
+        (StepKind::Move, false) => protected!("e4-does-move-undo", form = form),
+        (StepKind::Move, true) => protected!("e4-does-move-redo", form = form),
+        (StepKind::Delete, false) => protected!("e4-does-delete-undo", form = form),
+        (StepKind::Delete, true) => protected!("e4-does-delete-redo", form = form),
+    }
+    .to_string();
+    if step.paths.len() > 1 {
+        for path in step.paths.iter().take(10) {
+            detail.push('\n');
+            detail.push_str(path);
+        }
+        if step.paths.len() > 10 {
+            detail.push('\n');
+            detail.push_str(&protected!("e4-and-more", n = step.paths.len() - 10).to_string());
+        }
+    }
+    (message, detail)
+}
+
+/// Why undo or redo was refused, in the window's language. What the system says stays as it is.
+fn worded_why(why: &UndoError) -> String {
+    match why {
+        UndoError::Changed(p) => t!("e4-undo-changed", path = p.clone()),
+        UndoError::Occupied(p) => t!("e4-undo-exists", path = p.clone()),
+        UndoError::Gone(p) => t!("e4-undo-gone", path = p.clone()),
+        UndoError::StoreChanged(p) => t!("e4-undo-store-changed", path = p.clone()),
+        UndoError::StoreGone(p) => t!("e4-undo-store-gone", path = p.clone()),
+        UndoError::NoStore => t!(
+            "e4-undo-no-store",
+            dir = ferris_idea_core::file_undo::UNDO_DIR
+        ),
+        other => other.to_string(),
+    }
 }

@@ -172,6 +172,18 @@ impl PopupData {
         matches!(row, BranchRow::Branch(b) if self.favorite(b))
     }
 
+    /// What [`Self::tracking_hint`] shows, in words (v19 behaviour 41).
+    pub fn tracking_words(&self, name: &str) -> Option<String> {
+        let t = self.tracking.iter().find(|t| t.branch == name)?;
+        let upstream = t.upstream.as_deref()?;
+        if t.gone {
+            return Some(t!("branches-gone", upstream = upstream));
+        }
+        let mut told = apart(t.ahead, t.behind);
+        told.push(upstream.to_owned());
+        Some(told.join(", "))
+    }
+
     /// Upstream with ahead/behind, or "gone", of local branch `name` (behaviour 18).
     pub fn tracking_hint(&self, name: &str) -> Option<String> {
         let t = self.tracking.iter().find(|t| t.branch == name)?;
@@ -189,6 +201,18 @@ impl PopupData {
         hint.push_str(upstream);
         Some(hint)
     }
+}
+
+/// How far a branch is from its upstream, in words: what `↑2 ↓1` and `↙1 ↗2` show.
+pub(crate) fn apart(ahead: usize, behind: usize) -> Vec<String> {
+    let mut told = Vec::new();
+    if ahead > 0 {
+        told.push(t!("branches-ahead", n = ahead));
+    }
+    if behind > 0 {
+        told.push(t!("branches-behind", n = behind));
+    }
+    told
 }
 
 /// An action at the top of the popup (`SPEC-0068` v5 behaviour 15).

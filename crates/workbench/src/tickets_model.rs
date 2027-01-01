@@ -3,6 +3,7 @@
 //! and the window's messages. Free of the UI toolkit; the view is [`crate::tickets_view`], the
 //! store is [`ferris_idea_core::tickets`].
 
+use crate::tickets_words as words;
 use ferris_idea_core::tickets::attachments::Attachment;
 use ferris_idea_core::tickets::baseline::Baseline;
 use ferris_idea_core::tickets::board::View;
@@ -16,13 +17,9 @@ use ferris_idea_core::tickets::roadmap::{self, Roadmap};
 use ferris_idea_core::tickets::scrumban::{self, Scrumban};
 use ferris_idea_core::tickets::todo::{self, Row as TodoRow};
 use ferris_idea_core::tickets::{
-    Filter, ItemChange, Loaded, Priority, State, StoreKind, Ticket, rfc3339, search,
+    Filter, ItemChange, Kind, Loaded, Priority, State, StoreKind, Ticket, rfc3339, search,
 };
-
-/// What the window says on a remote project (behaviour 36).
-pub const REMOTE: &str = "Tickets of remote projects are not shown in this version.";
-/// What the window says before the store was first read.
-pub const READING: &str = "Reading tickets…";
+use ferris_idea_i18n::t;
 
 /// One row of the list (behaviour 32).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,14 +28,16 @@ pub struct Row {
     pub id: String,
     /// The key people type.
     pub key: String,
-    /// The kind's name.
-    pub kind: &'static str,
+    /// The kind.
+    pub kind: Kind,
     /// The title, one line.
     pub title: String,
-    /// The state's name, followed by "unverified" when the event log does not reach it.
-    pub state: String,
+    /// The state.
+    pub state: State,
+    /// Whether the event log reaches the state.
+    pub verified: bool,
     /// The priority, unless `normal`.
-    pub priority: Option<&'static str>,
+    pub priority: Option<Priority>,
     /// The assignee, `person:x` or `agent:x`.
     pub assignee: Option<String>,
 }
@@ -49,23 +48,31 @@ impl Row {
         Self {
             id: i.id.clone(),
             key: t.key.clone(),
-            kind: i.kind.name(),
+            kind: i.kind,
             title: i.title.clone(),
-            state: if t.state_verified {
-                i.state.name().to_owned()
-            } else {
-                format!("{} unverified", i.state.name())
-            },
-            priority: (i.priority != Priority::Normal).then(|| i.priority.name()),
+            state: i.state,
+            verified: t.state_verified,
+            priority: (i.priority != Priority::Normal).then_some(i.priority),
             assignee: i.assignee.as_ref().map(ToString::to_string),
+        }
+    }
+
+    /// The state in words, with a mark when the event log does not reach it.
+    pub fn state_text(&self) -> String {
+        let state = words::state(self.state);
+        if self.verified {
+            state
+        } else {
+            t!("tickets-state-unverified", state = state)
         }
     }
 
     /// The row's text for the accessibility tree and checks.
     pub fn label(&self) -> String {
-        let mut s = format!("{} {} {} [{}]", self.key, self.kind, self.title, self.state);
+        let (kind, state) = (words::kind(self.kind), self.state_text());
+        let mut s = format!("{} {kind} {} [{state}]", self.key, self.title);
         if let Some(p) = self.priority {
-            s.push_str(&format!(" {p}"));
+            s.push_str(&format!(" {}", words::priority(p)));
         }
         if let Some(a) = &self.assignee {
             s.push_str(&format!(" {a}"));
@@ -322,6 +329,7 @@ impl TicketsModel {
             View::Roadmap => export::roadmap_tables(&self.roadmap()?),
         };
         Some(Export {
+            // not-shown: the head of an exported file, whose columns are English too
             title: format!("Tickets — {}", view.label()),
             context,
             tables,
@@ -507,25 +515,21 @@ impl TicketsModel {
     /// What the window says instead of rows (behaviours 35, 36).
     pub fn message(&self) -> Option<String> {
         if self.remote {
-            return Some(REMOTE.to_owned());
+            return Some(t!("tickets-remote"));
         }
         let loaded = self.loaded.as_ref()?;
         if !self.rows.is_empty() {
             return None;
         }
         if !self.query.trim().is_empty() {
-            return Some(format!("No tickets match “{}”.", self.query.trim()));
+            return Some(t!("tickets-no-match", query = self.query.trim()));
         }
-        let store = match self.store {
-            Some(StoreKind::Repository) => "the repository store (.ferris-idea/work/)",
-            _ => "the private store of this project",
-        };
-        Some(if loaded.tickets.is_empty() {
-            format!(
-                "No tickets in {store}. Agents and people create them over MCP (ticket_create)."
-            )
-        } else {
-            format!("No open tickets in {store}. Show Closed lists the others.")
+        let repository = self.store == Some(StoreKind::Repository);
+        Some(match (loaded.tickets.is_empty(), repository) {
+            (true, true) => t!("tickets-none-repository"),
+            (true, false) => t!("tickets-none-private"),
+            (false, true) => t!("tickets-none-open-repository"),
+            (false, false) => t!("tickets-none-open-private"),
         })
     }
 
@@ -541,7 +545,8 @@ impl TicketsModel {
         out
     }
 
-    /// The selected item's fields as label and value, in the order of behaviour 34.
+    /// The selected item's fields as the English name ([`words::field`] shows it) and the value in
+    /// words, in the order of behaviour 34.
     pub fn fields(&self) -> Vec<(&'static str, String)> {
         let Some(t) = self.selected() else {
             return Vec::new();
@@ -553,10 +558,11 @@ impl TicketsModel {
                 .and_then(|l| l.tickets.iter().find(|o| &o.item.id == id))
                 .map_or_else(|| id.clone(), |o| o.key.clone())
         };
+        // not-shown-from: the names of the fields, tickets_words shows them in the window's language
         let mut out = vec![
-            ("Kind", i.kind.name().to_owned()),
-            ("State", Row::of(t).state),
-            ("Priority", i.priority.name().to_owned()),
+            ("Kind", words::kind(i.kind)),
+            ("State", Row::of(t).state_text()),
+            ("Priority", words::priority(i.priority)),
         ];
         if let Some(a) = &i.assignee {
             out.push(("Assignee", a.to_string()));
@@ -569,17 +575,21 @@ impl TicketsModel {
         }
         out.push((
             "Created",
-            format!("{} by {}", rfc3339(i.created), i.created_by),
+            t!(
+                "tickets-created-by",
+                time = rfc3339(i.created),
+                who = i.created_by.to_string()
+            ),
         ));
         let pl = &i.planning;
-        let unit = self.settings.estimate_unit.name();
+        let unit = self.settings.estimate_unit;
         let plan: [(&'static str, Option<String>); 6] = [
-            ("Estimate", pl.estimate.map(|e| format!("{e} {unit}"))),
+            ("Estimate", pl.estimate.map(|e| words::estimate(e, unit))),
             ("Iteration", pl.iteration.clone()),
             ("Start", pl.start.map(|d| d.to_string())),
             ("Due", pl.due.map(|d| d.to_string())),
-            ("Duration", pl.duration.map(|d| format!("{d} days"))),
-            ("Urgent", pl.urgent.then(|| "yes".to_owned())),
+            ("Duration", pl.duration.map(|d| t!("tickets-days", n = d))),
+            ("Urgent", pl.urgent.then(|| t!("tickets-yes"))),
         ];
         out.extend(plan.into_iter().filter_map(|(k, v)| Some((k, v?))));
         if !i.depends_on.is_empty() {
@@ -592,6 +602,7 @@ impl TicketsModel {
                     .join(", "),
             ));
         }
+        // not-shown-to-here
         out
     }
 
@@ -642,10 +653,13 @@ pub struct ItemExtras {
 impl ItemExtras {
     /// One attachment's line: name, size and whether it is text (behaviour 120).
     pub fn attachment_line(a: &Attachment) -> String {
-        let kind = if a.text { "text" } else { "binary" };
-        let mut line = format!("{} · {} bytes · {kind}", a.name, a.bytes);
+        let mut line = if a.text {
+            t!("tickets-attachment-text", name = &a.name, bytes = a.bytes)
+        } else {
+            t!("tickets-attachment-binary", name = &a.name, bytes = a.bytes)
+        };
         if !a.recorded {
-            line.push_str(" · unrecorded");
+            line.push_str(&format!(" · {}", t!("tickets-attachment-unrecorded")));
         }
         line
     }
@@ -813,7 +827,10 @@ mod tests {
             remote: true,
             ..TicketsModel::default()
         };
-        assert_eq!(remote.message().unwrap(), REMOTE);
+        assert_eq!(
+            remote.message().unwrap(),
+            "Tickets of remote projects are not shown in this version."
+        );
         assert!(remote.notes().is_empty());
     }
 }

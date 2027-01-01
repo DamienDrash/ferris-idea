@@ -5,9 +5,11 @@
 
 use std::path::PathBuf;
 
+use ferris_idea_i18n::t;
 use gpui::{Context, Window};
 
 use super::WorkbenchView;
+use crate::status_note_model::StatusAnswer;
 
 /// Where the DDL of `table` of connection `id` is written: a file in Ferris IDEA's cache, named
 /// `<table> (DDL).sql`, so the tab shows the name and the editor highlights SQL.
@@ -58,8 +60,10 @@ impl WorkbenchView {
         cx: &mut Context<Self>,
     ) {
         let title = object_ddl_name(&object);
-        self.status = Some(format!("Reading the definition of `{title}`…"));
-        cx.notify();
+        self.set_answer(
+            StatusAnswer::outcome(t!("database-ddl-reading", name = title.to_string())),
+            cx,
+        );
         let name = title.clone();
         let task = cx.background_executor().spawn(async move {
             let mut p = profile;
@@ -69,9 +73,16 @@ impl WorkbenchView {
                 ferris_idea_database::object_definition(&session, None, &object)
                     .await
                     .map_err(|e| format!("{}: {e}", p.name))?
-                    .ok_or_else(|| format!("{} has no {} `{name}`", p.name, object.kind))
+                    .ok_or_else(|| {
+                        t!(
+                            "database-ddl-none",
+                            connection = &p.name,
+                            kind = object.kind.to_string(),
+                            name = name.to_string()
+                        )
+                    })
             })?;
-            let path = ddl_path(&p.id, &name).ok_or("no cache folder for the DDL")?;
+            let path = ddl_path(&p.id, &name).ok_or_else(|| t!("database-ddl-no-folder"))?;
             if let Some(dir) = path.parent() {
                 std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
             }
@@ -83,9 +94,13 @@ impl WorkbenchView {
             let _ = this.update_in(cx, |this, window, cx| {
                 match result {
                     Ok(path) => {
-                        this.status = Some(format!(
-                            "DDL of `{title}`: as the database states it, read-only"
-                        ));
+                        this.set_answer(
+                            StatusAnswer::outcome(t!(
+                                "database-ddl-stated",
+                                name = title.to_string()
+                            )),
+                            cx,
+                        );
                         this.open(&path, window, cx);
                         if let Some(editor) = this.editors.get(&path).cloned() {
                             editor.update(cx, |e, cx| {
@@ -111,8 +126,10 @@ impl WorkbenchView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.status = Some(format!("Reading the definition of `{table}`…"));
-        cx.notify();
+        self.set_answer(
+            StatusAnswer::outcome(t!("database-ddl-reading", name = table.to_string())),
+            cx,
+        );
         let name = table.clone();
         let task = cx.background_executor().spawn(async move {
             let mut p = profile;
@@ -123,9 +140,15 @@ impl WorkbenchView {
                     .await
                     .map_err(|e| format!("{}: {e}", p.name))?
                     .map(|object| object.ddl)
-                    .ok_or_else(|| format!("{} has no table or view `{name}`", p.name))
+                    .ok_or_else(|| {
+                        t!(
+                            "database-ddl-no-table",
+                            connection = &p.name,
+                            name = name.to_string()
+                        )
+                    })
             })?;
-            let path = ddl_path(&p.id, &name).ok_or("no cache folder for the DDL")?;
+            let path = ddl_path(&p.id, &name).ok_or_else(|| t!("database-ddl-no-folder"))?;
             if let Some(dir) = path.parent() {
                 std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
             }
@@ -137,9 +160,13 @@ impl WorkbenchView {
             let _ = this.update_in(cx, |this, window, cx| {
                 match result {
                     Ok(path) => {
-                        this.status = Some(format!(
-                            "DDL of `{table}`: generated from the schema, read-only"
-                        ));
+                        this.set_answer(
+                            StatusAnswer::outcome(t!(
+                                "database-ddl-generated",
+                                name = table.to_string()
+                            )),
+                            cx,
+                        );
                         this.open(&path, window, cx);
                         if let Some(editor) = this.editors.get(&path).cloned() {
                             editor.update(cx, |e, cx| {

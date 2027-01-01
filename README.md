@@ -60,7 +60,7 @@
   <img src="docs/images/hero-dark.webp" width="100%" alt="Ferris IDEA window on a small Python project: the Project tree on the left, the editor paused at a breakpoint in pricing.py with the values of discount and goods beside the code, the AI Chat on the right with a demo agent's request to edit one file, its diff and the buttons Don't allow, Don't allow, tell why… and Allow once, and below them the Debug tool window with three stack frames and the variables discount, goods and lines">
 </p>
 
-<p align="center"><sub>A Python program paused at a breakpoint, and an agent's edit that waits for your answer. The project and the agent are made up. Drawn off-screen on 2026-12-27 with a debug build of the v1.16.0 source.</sub></p>
+<p align="center"><sub>A Python program paused at a breakpoint, and an agent's edit that waits for your answer. The project and the agent are made up. Drawn off-screen on 2027-01-01 with a debug build of the source for v1.21.0.</sub></p>
 
 Ferris IDEA is a desktop IDE: editor, code insight, refactoring, debugger, Git, database tools, HTTP
 client and terminal in one native window. It has no price, no account and no license check.
@@ -105,17 +105,17 @@ servers and debug adapters are not included; Ferris IDEA names the install comma
 
 <a id="whats-new"></a><a id="whats-new-in-15"></a>
 
-## What's New in 1.20
+## What's New in 1.21
 
-Released on 2026-12-30.
+Released on 2027-01-02.
 
-- A new tab, Overview, lists your projects with their agent tasks: state, last message, changes, checks and cost.
-- The overview starts with every request that waits for you; a command can be allowed once right there.
-- Rollback in the Commit window names the files and first keeps their text in the Local History.
-- A deleted file keeps its row in the Project tree, struck through, with a button that brings it back.
-- The Commit window, the Git log, branches and containers speak German, Simplified Chinese and Bulgarian.
-- Shortcuts, plugins and trusted locations in Settings have buttons on their rows, for mouse and keyboard.
-- One click opens a result of Search Everywhere.
+- The window speaks German, Simplified Chinese and Bulgarian. The translations were made by AI and not proofread by native speakers.
+- A preview beside the code shows Markdown, JSON, CSV, SVG and pictures.
+- Closing a project window asks whether agents at work keep running or stop.
+- A new page in Settings, Permissions & Access, shows what agents may do and takes rights back.
+- A setting that lowers security asks before it is switched on.
+- Change Sets, Knowledge, Memory and Approve and Run of the HTTP client work by keyboard.
+- Python works with older basedpyright versions again.
 
 In plain words: [What's new](https://damiendrash.github.io/ferris-idea/whats-new/). Every change:
 [CHANGELOG.md](CHANGELOG.md).
@@ -153,7 +153,7 @@ of two schemas that writes the migration script. **Works** on PostgreSQL, MySQL,
   <img src="docs/images/database.webp" width="100%" alt="Ferris IDEA window with a SQL file that joins customers and orders, the result grid below it with five rows of customer, city, orders and spent, and the Database tool window on the right with a SQLite schema tree: four tables, the columns, keys and indexes of orders, and one view">
 </p>
 
-<p align="center"><sub>SQL, result grid and schema tree on a made-up SQLite database. Drawn off-screen on 2026-12-27 with a debug build of the v1.16.0 source.</sub></p>
+<p align="center"><sub>SQL, result grid and schema tree on a made-up SQLite database. Drawn off-screen on 2027-01-01 with a debug build of the source for v1.21.0.</sub></p>
 
 **Debug and test.** Breakpoints with conditions, values beside the code, hot swap for Java, and a tree of
 test results. **Works.** [Debug a program](https://damiendrash.github.io/ferris-idea/guides/run-debug/debug/)
@@ -210,7 +210,7 @@ line in a local log. [Grant rights to an agent](https://damiendrash.github.io/fe
 > database included, goes to the provider of its model.
 > [Every known limit](https://damiendrash.github.io/ferris-idea/explanation/security-and-privacy/#known-limits)
 
-Ferris IDEA offers 508 MCP tools. Counted with v1.20.1 on 2026-12-31. A count says nothing about depth:
+Ferris IDEA offers 510 MCP tools. Counted with v1.21.0 on 2027-01-02. A count says nothing about depth:
 [all tools with their rights](https://damiendrash.github.io/ferris-idea/reference/mcp-tools/).
 
 ## Use It, or Not Yet

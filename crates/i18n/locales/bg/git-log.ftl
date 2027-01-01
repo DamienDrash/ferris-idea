@@ -88,3 +88,15 @@ git-log-bad-branch = „{ $name }“ не е валидно име на клон
 git-log-bad-tag = „{ $name }“ не е валидно име на таг
 git-log-branch-exists = Клонът { $name } вече съществува
 git-log-tag-exists = Тагът { $name } вече съществува
+
+## Какво казва екранният четец
+git-log-commits = Къмити
+git-log-files = Променени файлове
+git-log-details = Подробности за къмита
+git-log-remove-this = Премахване: { $filter }
+git-log-file-added = добавен
+git-log-file-deleted = изтрит
+git-log-file-modified = променен
+git-log-file-renamed = преименуван
+git-log-file-type = с променен тип
+git-log-file-conflict = в конфликт

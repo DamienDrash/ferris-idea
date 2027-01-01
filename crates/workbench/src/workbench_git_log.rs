@@ -2,6 +2,7 @@
 //! behaviours 13 and 16): copying, the Git operations behind the entries, Edit Commit Message
 //! through the interactive rebase dialog, checking out and fetching from the branches pane.
 
+use ferris_idea_i18n::t;
 use ferris_idea_vcs::{Act, CommitAction, Repo, ResetMode, SwitchTo};
 use gpui::{Context, Window};
 
@@ -33,26 +34,27 @@ impl WorkbenchView {
         match action {
             CommitAction::CopyRevision => {
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(commit.clone()));
-                self.status = Some(format!("Copied revision {short}"));
+                self.status = Some(t!("git-copied-revision", short = short.to_string()));
             }
-            CommitAction::CopyPatch => {
-                self.status = Some(match repo().and_then(|r| r.commit_patch(&commit)) {
-                    Ok(patch) => {
-                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(patch));
-                        format!("Copied {short} as a patch")
-                    }
-                    Err(e) => format!("Copy as Patch failed: {e}"),
-                });
-            }
+            CommitAction::CopyPatch => match repo().and_then(|r| r.commit_patch(&commit)) {
+                Ok(patch) => {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(patch));
+                    self.status = Some(t!("git-copied-patch", short = short.to_string()));
+                }
+                Err(e) => self.say_failure(t!("git-patch-failed", why = e.to_string())),
+            },
             CommitAction::ShowDiff => match repo().and_then(|r| r.commit_details(&commit)) {
                 Ok(d) => match d.changes.first() {
                     Some(change) => {
                         let path = change.path.clone();
                         self.show_commit_diff(&commit, &path, window, cx);
                     }
-                    None => self.status = Some(format!("{short} changes no file")),
+                    None => {
+                        let short = short.to_string();
+                        self.status = Some(t!("git-no-file-changed", short = short));
+                    }
                 },
-                Err(e) => self.status = Some(format!("Show Diff failed: {e}")),
+                Err(e) => self.say_failure(t!("git-show-diff-failed", why = e.to_string())),
             },
             CommitAction::CherryPick => self.switch_to(here(Act::CherryPick), window, cx),
             CommitAction::Checkout => self.switch_to(SwitchTo::Revision(commit), window, cx),
@@ -62,7 +64,7 @@ impl WorkbenchView {
             }
             CommitAction::Revert => self.switch_to(here(Act::Revert), window, cx),
             CommitAction::Undo => {
-                let label = format!("Undo commit {short}");
+                let label = crate::git_ops_model::GitOp::of("undo", short.to_string());
                 self.git_operation(label, move |r| r.undo_commit(&commit), cx);
             }
             CommitAction::Drop => self.switch_to(here(Act::Drop), window, cx),
@@ -85,11 +87,19 @@ impl WorkbenchView {
                         r.create_branch(&name, Some(&commit)).map(|_| ())
                     }
                 });
-                let kind = if tag { "tag" } else { "branch" };
-                self.status = Some(match done {
-                    Ok(()) => format!("Created {kind} {name} at {short}"),
-                    Err(e) => format!("New {kind} failed: {e}"),
-                });
+                // i18n-id: git-created-tag git-created-branch git-new-tag-failed git-new-branch-failed
+                let (created, failed) = if tag {
+                    ("git-created-tag", "git-new-tag-failed")
+                } else {
+                    ("git-created-branch", "git-new-branch-failed")
+                };
+                match done {
+                    Ok(()) => {
+                        let short = short.to_string();
+                        self.status = Some(t!(created, name = &name, short = short));
+                    }
+                    Err(e) => self.say_failure(t!(failed, why = e.to_string())),
+                }
                 self.refresh_branch();
                 self.reload_git_log(cx);
             }
@@ -105,10 +115,17 @@ impl WorkbenchView {
                         if let Some(view) = self.commit.clone() {
                             view.update(cx, |v, cx| v.set_message(&message, cx));
                         }
-                        self.status =
-                            Some(format!("Choose the files for \"{message}\" and commit"));
+                        self.status = Some(t!("git-commit-choose", message = &message));
                     }
-                    Err(e) => self.status = Some(format!("{} failed: {e}", action.label())),
+                    Err(e) => {
+                        // i18n-id: git-squash-failed git-fixup-failed
+                        let id = if squash {
+                            "git-squash-failed"
+                        } else {
+                            "git-fixup-failed"
+                        };
+                        self.say_failure(t!(id, why = e.to_string()));
+                    }
                 }
             }
             CommitAction::PushUpTo => self.open_push_of(None, Some(commit.clone()), window, cx),
@@ -132,9 +149,13 @@ impl WorkbenchView {
             return;
         }
         self.remote_operation(
-            "Fetch".into(),
+            crate::git_ops_model::GitOp::new("fetch"),
             crate::vault_git::VaultTarget::FetchAll,
-            |r| crate::vcs_ops_model::fetch_report(&r.fetch(None, ferris_idea_vcs::REMOTE_TIMEOUT)),
+            |r| {
+                let done = r.fetch(None, ferris_idea_vcs::REMOTE_TIMEOUT);
+                let failed = crate::vcs_ops_model::remote_failed(&done);
+                super::remote_git::answered(crate::vcs_ops_model::fetch_report(&done), failed)
+            },
             cx,
         );
     }

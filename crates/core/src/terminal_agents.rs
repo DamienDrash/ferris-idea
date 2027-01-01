@@ -798,6 +798,29 @@ impl Registry {
         s.detail = "interrupted; waits for your next prompt".into();
     }
 
+    /// Session `id` ended, and `why`; nothing for one that has ended.
+    pub(crate) fn end_session(&self, id: &str, why: &str) {
+        let mut sessions = lock(&self.sessions);
+        if let Some(s) = sessions.iter_mut().find(|s| s.id == id) {
+            s.end(why);
+        }
+    }
+
+    /// Adds `text` of Ferris IDEA to the output of session `id`.
+    pub(crate) fn say(&self, id: &str, text: &str) {
+        let mut sessions = lock(&self.sessions);
+        if let Some(s) = sessions.iter_mut().find(|s| s.id == id) {
+            s.push("host", text);
+        }
+    }
+
+    /// How long ago session `id` started, without the time the computer slept.
+    pub(crate) fn age(&self, id: &str) -> Option<Duration> {
+        let sessions = lock(&self.sessions);
+        let s = sessions.iter().find(|s| s.id == id)?;
+        Some(s.started.elapsed())
+    }
+
     /// The sessions, oldest first.
     pub fn list(&self) -> Vec<SessionSnapshot> {
         let pending = *lock(&self.pending);
@@ -876,6 +899,24 @@ impl Registry {
             format!("Turn {turn} undone: {} file(s) put back", back.len()),
         );
         Ok(back)
+    }
+
+    /// The sessions at work, or whose state nobody can tell (`SPEC-0393` behaviour 34), as the
+    /// questions on closing and quitting name them; only those whose id `which` takes.
+    pub fn at_work_names(&self, which: impl Fn(&str) -> bool) -> Vec<String> {
+        self.list()
+            .into_iter()
+            .filter(|s| s.running() || (!s.ended && s.state == AgentState::Unknown))
+            .filter(|s| which(&s.id))
+            .map(|s| {
+                let state = match s.state {
+                    AgentState::Working => "working",
+                    AgentState::Unknown => "unknown",
+                    _ => "needs approval",
+                };
+                format!("agent \"{PROGRAM}: {}\" ({state})", s.title)
+            })
+            .collect()
     }
 
     /// Running work for the questions on closing and quitting (behaviour 22).

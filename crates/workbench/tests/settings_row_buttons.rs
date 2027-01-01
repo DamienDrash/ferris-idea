@@ -374,6 +374,17 @@ fn keys_child(cx: &mut TestAppContext) {
         d.show(Page::DevContainers);
         d.keys("down down down right enter");
         assert_eq!(d.registries(), ["ghcr.io/one"]);
+        // Tab goes from the rows into the field and on to Add (SPEC-0388 behaviour 67).
+        d.keys("tab");
+        d.cx.simulate_input("ghcr.io/three");
+        d.keys("tab");
+        assert_eq!(d.focused(), "settings-devc-add");
+        d.keys("enter");
+        assert_eq!(d.registries(), ["ghcr.io/one", "ghcr.io/three"]);
+        d.keys("tab");
+        d.cx.simulate_input("ghcr.io/four");
+        d.keys("enter");
+        assert_eq!(d.registries().len(), 3, "Enter in the field adds");
 
         d.show(Page::NaturalLanguages);
         let (row, code) = downloaded();

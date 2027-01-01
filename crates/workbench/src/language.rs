@@ -6,29 +6,71 @@
 use ferris_idea_i18n as i18n;
 use gpui::App;
 
+mod own;
+mod own_words;
+mod reasons;
+pub mod way_back;
+
+pub use own::{AT_START, Override, is_only_bundled, leave, marked, only_bundled, store};
+
+pub use own_words::{asked, own_words};
+
 /// The environment variable that overrides the setting for one process (behaviour 10).
 pub use ferris_idea_i18n::ENV;
+/// The tag of the language in use, for tests that show the window in several.
+pub use ferris_idea_i18n::current_language;
 
 /// Chooses the language at the application's start (behaviours 8–10).
 pub fn apply_at_start(settings: &ferris_idea_core::IdeSettings) -> String {
     i18n::apply(&settings.appearance.language)
 }
 
+/// Chooses the language at the application's start, one of the person's own included, which may
+/// take `time` (behaviour 38). [`apply_at_start`] comes first, so a bundled one always shows.
+pub fn start(time: std::time::Duration, cx: &mut App) {
+    i18n::set_language(&bundled(&crate::appearance::ide_settings(cx), cx));
+    own::start(time, cx);
+}
+
+/// The bundled language for `settings`: an own one counts as a language this build does not ship
+/// (behaviour 9).
+fn bundled(settings: &ferris_idea_core::IdeSettings, cx: &App) -> String {
+    let env = own::from_environment(cx);
+    let choice = &settings.appearance.language;
+    i18n::resolve(choice, env.as_deref(), &i18n::system_languages())
+}
+
 /// Makes `settings`' language current when it differs from `before`'s and redraws every window
-/// in it (behaviour 11). A change of other settings leaves the language alone, so a process that
-/// never chose one keeps speaking English.
+/// in it (behaviour 11). A process that never chose a language, such as a test, keeps speaking
+/// English whatever the setting says (behaviour 13).
 pub fn follow_setting(
     before: &ferris_idea_core::IdeSettings,
     settings: &ferris_idea_core::IdeSettings,
     cx: &mut App,
 ) {
-    if before.appearance.language != settings.appearance.language {
-        i18n::apply(&settings.appearance.language);
-        crate::menu_bar::follow_language(cx);
-        // Later: the window whose settings page changed it is being updated now.
-        cx.defer(retitle);
-        cx.refresh_windows();
+    if i18n::chosen() && before.appearance.language != settings.appearance.language {
+        if let Some((store, file)) = own::wanted(cx) {
+            // It shows when it is read and checked.
+            return own::follow(store, file, cx);
+        }
+        i18n::set_language(&bundled(settings, cx));
+        changed(cx);
     }
+}
+
+/// Shows the language in use in the menus, the titles and every window.
+fn changed(cx: &mut App) {
+    crate::menu_bar::follow_language(cx);
+    // Later: the window whose settings page changed it is being updated now.
+    cx.defer(retitle);
+    cx.refresh_windows();
+}
+
+/// The own name of the bundled language `tag`.
+pub(crate) fn name_of(tag: &str) -> String {
+    let all = i18n::languages();
+    let found = all.into_iter().find(|l| l.tag == tag);
+    found.map_or_else(|| tag.to_owned(), |l| l.name)
 }
 
 /// Gives the open project windows their title in the language in use.
@@ -60,11 +102,10 @@ pub fn shown(choice: &str) -> String {
     let langs = i18n::languages();
     if choice.trim().is_empty() || choice == i18n::SYSTEM {
         let tag = i18n::resolve(i18n::SYSTEM, None, &i18n::system_languages());
-        let name = langs
-            .iter()
-            .find(|l| l.tag == tag)
-            .map_or(tag.clone(), |l| l.name.clone());
-        return i18n::t!("settings-appearance-language-system", name = name);
+        return i18n::t!("settings-appearance-language-system", name = name_of(&tag));
+    }
+    if let Some(file) = ferris_idea_core::own_languages::of_setting(choice) {
+        return own::shown(file);
     }
     match langs.iter().find(|l| l.tag.eq_ignore_ascii_case(choice)) {
         Some(l) if l.tag == i18n::SOURCE => l.name.clone(),
@@ -88,12 +129,15 @@ pub fn shown(choice: &str) -> String {
     }
 }
 
-/// The note under the Language row while `FERRIS_IDEA_LANG` overrides the setting (behaviour
-/// 10).
+/// The note under the Language row while `FERRIS_IDEA_LANG` or `--bundled-language` overrides the
+/// setting (behaviours 10 and 37).
 pub fn override_note() -> Option<String> {
-    let v = std::env::var(i18n::ENV).ok()?;
+    let v = std::env::var(i18n::ENV).unwrap_or_default();
     let v = v.trim();
-    (!v.is_empty()).then(|| i18n::t!("settings-appearance-language-override", value = v))
+    if !v.is_empty() {
+        return Some(i18n::t!("settings-appearance-language-override", value = v));
+    }
+    is_only_bundled().then(|| i18n::protected!("own-lang-started-bundled").into())
 }
 
 /// The choice `by` steps from `current` through [`choices`].
@@ -119,7 +163,7 @@ mod tests {
         assert!(german.contains("% of the prepared texts"), "{german}");
         let scope = i18n::t!("settings-appearance-language-scope");
         assert!(
-            scope.contains("Welcome window") && scope.contains("English"),
+            scope.contains("error messages") && scope.contains("English"),
             "{scope}"
         );
     }

@@ -1,6 +1,7 @@
 //! Rows, status line and details of the test results tree in the Run tool window (`SPEC-0088`),
 //! free of the UI toolkit.
 
+use ferris_idea_i18n::t;
 use std::collections::HashSet;
 
 use ferris_idea_core::{TestCase, TestReport, TestStatus, TestSuite, Totals};
@@ -46,14 +47,14 @@ pub fn status_of(t: &Totals) -> TestStatus {
 pub fn duration_text(seconds: f64) -> String {
     let ms = (seconds * 1000.0).round() as u64;
     match ms {
-        0..1000 => format!("{ms} ms"),
+        0..1000 => t!("e5-test-ms", ms = ms),
         1000..60_000 => match ms % 1000 {
-            0 => format!("{} s", ms / 1000),
-            r => format!("{} s {r} ms", ms / 1000),
+            0 => t!("e5-test-s", s = ms / 1000),
+            r => t!("e5-test-s-ms", s = ms / 1000, ms = r),
         },
         _ => match (ms / 1000) % 60 {
-            0 => format!("{} m", ms / 60_000),
-            s => format!("{} m {s} s", ms / 60_000),
+            0 => t!("e5-test-m", m = ms / 60_000),
+            s => t!("e5-test-m-s", m = ms / 60_000, s = s),
         },
     }
 }
@@ -64,16 +65,19 @@ pub fn status_line(report: &TestReport) -> String {
     let failed = t.failed + t.errors;
     let mut parts = Vec::new();
     if failed > 0 {
-        parts.push(format!("Tests failed: {failed}"));
-        parts.push(format!("passed: {}", t.passed));
+        parts.push(t!("e5-test-failed", n = failed));
+        parts.push(t!("e5-test-also-passed", n = t.passed));
     } else {
-        parts.push(format!("Tests passed: {}", t.passed));
+        parts.push(t!("e5-test-passed", n = t.passed));
     }
     if t.skipped > 0 {
-        parts.push(format!("ignored: {}", t.skipped));
+        parts.push(t!("e5-test-ignored", n = t.skipped));
     }
-    let noun = if t.tests == 1 { "test" } else { "tests" };
-    let mut line = format!("{} of {} {noun}", parts.join(", "), t.tests);
+    let parts = parts
+        .into_iter()
+        .reduce(|first, next| t!("e5-test-list", first = first, next = next))
+        .unwrap_or_default();
+    let mut line = t!("e5-test-total", parts = parts, total = t.tests);
     let total: f64 = report.suites.iter().filter_map(|s| s.duration).sum();
     if total > 0.0 {
         line.push_str(&format!(" – {}", duration_text(total)));
@@ -153,7 +157,7 @@ pub fn rows(report: &TestReport, expanded: &HashSet<RowPath>, show_passed: bool)
         path: Vec::new(),
         is_test: false,
         depth: 0,
-        label: "Test Results".into(),
+        label: t!("e5-test-results"),
         status: status_of(&report.totals),
         duration: None,
         has_children: !report.suites.is_empty(),
@@ -196,11 +200,11 @@ impl Sort {
     }
 
     /// The button's tooltip after the name: what a click does now.
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Sort::Report => "Sort Alphabetically",
-            Sort::Name => "Sort by Duration",
-            Sort::Duration => "Sort as Run",
+            Sort::Report => t!("e5-test-sort-name"),
+            Sort::Name => t!("e5-test-sort-duration"),
+            Sort::Duration => t!("e5-test-sort-run"),
         }
     }
 }
@@ -388,7 +392,10 @@ pub fn test_source(
 /// The file `rel` below `root`: `root/rel` itself, else the shortest path of the project that ends
 /// with it (pytest names modules from its own root folder, which may be a folder of the project).
 /// Hidden folders and those of packages and builds are not looked in.
-fn module_file(root: &std::path::Path, rel: &std::path::Path) -> Option<std::path::PathBuf> {
+pub(crate) fn module_file(
+    root: &std::path::Path,
+    rel: &std::path::Path,
+) -> Option<std::path::PathBuf> {
     let direct = root.join(rel);
     if direct.is_file() {
         return Some(direct);
@@ -444,9 +451,9 @@ pub fn test_details(case: &TestCase) -> String {
     }
     if parts.is_empty() {
         return match case.status {
-            TestStatus::Passed => "Test passed".into(),
-            TestStatus::Skipped => "Test ignored".into(),
-            _ => "Test failed".into(),
+            TestStatus::Passed => t!("e5-test-one-passed"),
+            TestStatus::Skipped => t!("e5-test-one-ignored"),
+            _ => t!("e5-test-one-failed"),
         };
     }
     parts.join("\n\n")

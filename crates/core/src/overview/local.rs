@@ -95,6 +95,7 @@ fn terminal_facts() -> Facts {
         checks: Known::Not(TERMINAL.into()),
         cost: Known::Not(TERMINAL.into()),
         requests: Vec::new(),
+        runs: false,
     }
 }
 
@@ -115,6 +116,7 @@ fn hosted_facts(
             .iter()
             .map(|p| Request::of(&s.id, p))
             .collect(),
+        runs: !s.exited,
         ..terminal_facts()
     };
     if depth == Depth::Numbers {

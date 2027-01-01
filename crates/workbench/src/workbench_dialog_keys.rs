@@ -4,6 +4,7 @@
 //! [`WorkbenchView::closing_popup`]; both name what they draw, so a new one does not build before
 //! its keys are declared here.
 
+use ferris_idea_i18n::{protected, t};
 use gpui::{App, Div, div, prelude::*};
 
 use super::{Popup, WorkbenchView};
@@ -28,6 +29,7 @@ pub(super) enum Dialog {
     PluginRun,
     Push,
     Rebase,
+    ReleaseText,
     RenamePreview,
     Report,
     RoomComment,
@@ -43,7 +45,7 @@ pub(super) enum Dialog {
 
 impl Dialog {
     /// Every dialog of the window.
-    pub(super) const ALL: [Dialog; 27] = [
+    pub(super) const ALL: [Dialog; 28] = [
         Dialog::Attach,
         Dialog::Breakpoint,
         Dialog::Breakpoints,
@@ -60,6 +62,7 @@ impl Dialog {
         Dialog::PluginRun,
         Dialog::Push,
         Dialog::Rebase,
+        Dialog::ReleaseText,
         Dialog::RenamePreview,
         Dialog::Report,
         Dialog::RoomComment,
@@ -93,7 +96,7 @@ fn does(effects: Option<Vec<Effect>>) -> KeyDoes {
 }
 
 /// A dialog or popup whose Enter does `enter` and whose keys in [`MOVES`] do nothing.
-fn keys(id: &str, name: &str, enter: KeyDoes) -> Semantics {
+fn keys(id: &str, name: impl Into<String>, enter: KeyDoes) -> Semantics {
     Semantics::new(Role::Dialog)
         .name(name)
         .test_id(format!("keys-{id}"))
@@ -111,49 +114,75 @@ fn dialog_keys(view: &WorkbenchView, dialog: Dialog, cx: &App) -> Option<Semanti
     use Effect::{Debug, None as Nothing, Remote, VcsWrite, Write};
     let person = KeyDoes::Reserved(Reserved::Decision);
     Some(match dialog {
-        Dialog::CopyTable | Dialog::DbRename | Dialog::PluginNetwork | Dialog::PluginRun => {
-            return None;
-        }
+        Dialog::CopyTable
+        | Dialog::DbRename
+        | Dialog::PluginNetwork
+        | Dialog::PluginRun
+        | Dialog::ReleaseText => return None,
         // No client acts while the Settings are open.
         Dialog::Devices | Dialog::Pair | Dialog::Settings | Dialog::Share => return None,
-        Dialog::Attach => keys("attach", "Attach to Process", effects(&[Debug])),
+        Dialog::Attach => keys("attach", t!("dialog-name-attach"), effects(&[Debug])),
         // Up and Down go through the breakpoints and store what was typed for the one before.
-        Dialog::Breakpoint => keys("breakpoint", "Breakpoint", effects(&[Debug]))
-            .takes(&["up", "down"], effects(&[Debug])),
-        Dialog::Breakpoints => keys("breakpoints", "Breakpoints", effects(&[Debug]))
+        Dialog::Breakpoint => keys(
+            "breakpoint",
+            t!("dialog-name-breakpoint"),
+            effects(&[Debug]),
+        )
+        .takes(&["up", "down"], effects(&[Debug])),
+        Dialog::Breakpoints => keys("breakpoints", t!("breakpoints-title"), effects(&[Debug]))
             .takes(&["up", "down"], effects(&[Debug])),
         // Leaving a key, also with Escape, writes its value into the bundle's files.
-        Dialog::Bundle => keys("bundle", "Resource Bundle", effects(&[Write]))
+        Dialog::Bundle => keys("bundle", t!("dialog-name-bundle"), effects(&[Write]))
             .takes(&["up", "down", "escape"], effects(&[Write])),
-        Dialog::Connection => keys("connection", "Data Source", effects(&[Write])),
+        Dialog::Connection => keys(
+            "connection",
+            t!("dialog-name-connection"),
+            effects(&[Write]),
+        ),
         // It replaces the person's themes, keymaps and the like, as the Settings do.
-        Dialog::ImportPreview => keys("import-preview", "Import", person),
+        Dialog::ImportPreview => keys("import-preview", t!("dialog-name-import"), person),
         Dialog::Inspect => keys(
             "inspect",
-            "Scope",
+            t!("dialog-name-scope"),
             effects(&[match view.copyright_dialog {
                 true => Write,
                 false => Nothing,
             }]),
         ),
         // Joining reaches another person's machine with the person's name.
-        Dialog::Join => keys("join", "Join Project by Link", person),
-        Dialog::Push => keys("push", "Push", effects(&[VcsWrite, Remote])),
-        Dialog::Rebase => keys("rebase", "Rebase", effects(&[VcsWrite])),
-        Dialog::RenamePreview => keys("rename-preview", "Rename", effects(&[Write]))
+        Dialog::Join => keys("join", t!("dialog-name-join"), person),
+        Dialog::Push => keys(
+            "push",
+            protected!("git-asks-push"),
+            effects(&[VcsWrite, Remote]),
+        ),
+        Dialog::Rebase => keys("rebase", t!("dialog-name-rebase"), effects(&[VcsWrite])),
+        Dialog::RenamePreview => keys("rename-preview", t!("common-rename"), effects(&[Write]))
             .takes(&["space"], effects(&[Nothing])),
-        Dialog::Report => keys("report", "Report a Problem", effects(&[Nothing])),
+        Dialog::Report => keys("report", t!("welcome-learn-report"), effects(&[Nothing])),
         // A comment is sent in the person's name.
-        Dialog::RoomComment => keys("room-comment", "Comment", person),
-        Dialog::RoomHistory => keys("room-history", "Room History", effects(&[Nothing])),
-        Dialog::RunConfig => keys("run-config", "Run Configurations", effects(&[Write])),
+        Dialog::RoomComment => keys("room-comment", t!("dialog-name-comment"), person),
+        Dialog::RoomHistory => keys(
+            "room-history",
+            t!("dialog-name-room-history"),
+            effects(&[Nothing]),
+        ),
+        Dialog::RunConfig => keys("run-config", t!("run-list-title"), effects(&[Write])),
         Dialog::SqlChoice => {
             let list = view.sql_popup.as_ref()?.0.read(cx);
             keys("sql-choice", list.title(), does(list.effects()))
         }
-        Dialog::Stash => keys("stash", "Stash Changes", effects(&[VcsWrite])),
-        Dialog::TabList => keys("tab-list", "Tabs", effects(&[Nothing])),
-        Dialog::Update => keys("update", "Update Project", effects(&[VcsWrite, Remote])),
+        Dialog::Stash => keys(
+            "stash",
+            protected!("git-asks-stash-changes"),
+            effects(&[VcsWrite]),
+        ),
+        Dialog::TabList => keys("tab-list", t!("dialog-name-tabs"), effects(&[Nothing])),
+        Dialog::Update => keys(
+            "update",
+            protected!("git-asks-update-title"),
+            effects(&[VcsWrite, Remote]),
+        ),
     })
 }
 
@@ -170,25 +199,24 @@ fn popup_keys(view: &WorkbenchView, popup: Popup, cx: &App) -> Option<Semantics>
         Popup::RunMarker => list("choice", &view.jvm_popup)?,
         Popup::Python => list("python", &view.python_popup)?,
         Popup::CompareTargets => list("compare", &view.compare_targets)?,
-        Popup::RunChooser => keys("run-chooser", "Run", effects(&[Run, Debug])),
+        Popup::RunChooser => keys("run-chooser", t!("menu-group-run"), effects(&[Run, Debug])),
         Popup::Goto => {
             let enter = view.goto.as_ref().map(|v| v.read(cx).enter_effect());
-            keys("goto", "Go to", does(enter.map(|e| vec![e])))
+            keys("goto", t!("dialog-name-goto"), does(enter.map(|e| vec![e])))
         }
-        Popup::Everywhere => keys(
-            "everywhere",
-            "Search Everywhere",
-            does(chosen_row(view, cx)),
+        Popup::Everywhere => keys("everywhere", t!("search-popup"), does(chosen_row(view, cx))),
+        Popup::Structure => keys(
+            "structure",
+            t!("menu-file-structure-popup"),
+            effects(&[Nothing]),
         ),
-        Popup::Structure => keys("structure", "File Structure", effects(&[Nothing])),
-        Popup::Usages => keys("usages", "Usages", effects(&[Nothing])),
-        Popup::Branches => {
-            keys("branches", "Branches", git).takes(&["left", "space"], effects(&[Nothing]))
-        }
+        Popup::Usages => keys("usages", t!("dialog-name-usages"), effects(&[Nothing])),
+        Popup::Branches => keys("branches", t!("dialog-name-branches"), git)
+            .takes(&["left", "space"], effects(&[Nothing])),
         // A row opens another project; the forms clone and create one.
         Popup::Projects => keys(
             "projects",
-            "Projects",
+            t!("welcome-section-projects"),
             match view
                 .projects
                 .as_ref()
@@ -198,13 +226,21 @@ fn popup_keys(view: &WorkbenchView, popup: Popup, cx: &App) -> Option<Semantics>
                 false => KeyDoes::Unknown,
             },
         ),
-        Popup::VcsOps => keys("vcs-operations", "VCS Operations", git),
-        Popup::Stashes => keys("stashes", "Stashes", effects(&[VcsWrite])),
+        Popup::VcsOps => keys("vcs-operations", t!("git-ops-title"), git),
+        Popup::Stashes => keys("stashes", t!("dialog-name-stashes"), effects(&[VcsWrite])),
         // It writes the user's settings.
-        Popup::Themes => keys("themes", "Themes", effects(&[Write])),
-        Popup::Intentions => keys("intentions", "Context Actions", effects(&[Write])),
-        Popup::SqlHistory => keys("sql-history", "Query History", effects(&[Write])),
-        Popup::Bookmarks => keys("bookmarks", "Bookmarks", effects(&[Write])),
+        Popup::Themes => keys("themes", t!("dialog-name-themes"), effects(&[Write])),
+        Popup::Intentions => keys(
+            "intentions",
+            t!("dialog-name-intentions"),
+            effects(&[Write]),
+        ),
+        Popup::SqlHistory => keys(
+            "sql-history",
+            t!("dialog-name-sql-history"),
+            effects(&[Write]),
+        ),
+        Popup::Bookmarks => keys("bookmarks", t!("menu-group-bookmarks"), effects(&[Write])),
     })
 }
 
@@ -246,6 +282,7 @@ impl WorkbenchView {
             Dialog::PluginRun => self.plugin_run_dialog.is_some(),
             Dialog::Push => self.push.is_some(),
             Dialog::Rebase => self.rebase.is_some(),
+            Dialog::ReleaseText => self.release_ask.is_some(),
             Dialog::RenamePreview => self.rename_preview.is_some(),
             Dialog::Report => self.report_dialog.is_some(),
             Dialog::RoomComment => self.room_comment_popup().is_some(),
@@ -319,6 +356,8 @@ mod tests {
             "self.change_bar_overlay(",
             "self.doc_overlay(",
             "crate::semantics::automation_overlay(",
+            // A sentence and an ear for clicks.
+            "crate::client_choice::overlay(",
             // Sentences for a screen reader: without a look, a focus or a click.
             "self.announcer.frame(",
             "crate::semantics::frame_end(",

@@ -411,3 +411,54 @@ fn a_quiet_pause_follows_the_last_output() {
     assert!(text.contains("one") && text.contains("two"), "{text}");
     s.kill_group().unwrap();
 }
+
+/// SPEC-0393 behaviour 38: while somebody ends the program it is not reaped, also when its terminal
+/// goes meanwhile, and once it was reaped nobody can hold its number any more.
+#[test]
+fn a_held_program_keeps_its_number_until_it_is_let_go() {
+    let mut s = sh("exit 3", 5, 40);
+    let program = s.process().unwrap();
+    let hold = program.hold().unwrap();
+    assert!(s.wait_output_end(WAIT));
+    assert_eq!(s.wait_exit(Duration::from_millis(300)).unwrap(), None);
+    drop(hold);
+    assert_eq!(s.wait_exit(WAIT).unwrap(), Some(3));
+    assert!(program.hold().is_none(), "the number may mean another one");
+
+    let s = sh("exec sleep 60", 5, 40);
+    let program = s.process().unwrap();
+    let hold = program.hold().unwrap();
+    drop(s);
+    assert_eq!(program.exited(), None, "not reaped while it is held");
+    drop(hold);
+    let until = std::time::Instant::now() + WAIT;
+    while program.exited().is_none() {
+        assert!(
+            std::time::Instant::now() < until,
+            "it goes with its terminal"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// SPEC-0393 behaviour 34: which program is in front tells a running agent from its shell.
+#[test]
+fn a_program_in_front_of_its_shell_is_told() {
+    let cwd = std::env::temp_dir();
+    let cmd = ["/bin/sh".to_owned(), "-i".to_owned()];
+    let s = Session::spawn(&cmd, &cwd, 5, 40).unwrap();
+    let program = s.process().unwrap();
+    let becomes = |front: bool| {
+        let until = std::time::Instant::now() + WAIT;
+        while program.runs_in_front() != front {
+            assert!(std::time::Instant::now() < until, "front: {front}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    s.write(b"cat\n").unwrap();
+    becomes(true);
+    s.write(b"\x04").unwrap();
+    becomes(false);
+    drop(s);
+    assert!(!program.runs_in_front(), "its terminal is gone");
+}

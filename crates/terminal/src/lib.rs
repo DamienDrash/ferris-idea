@@ -11,6 +11,7 @@ mod keys;
 mod layout;
 mod links;
 mod mouse;
+mod process;
 mod registry;
 mod saved;
 mod screen;
@@ -22,6 +23,7 @@ pub use keys::{key_bytes, paste_bytes};
 pub use layout::{cell_runs, split_position};
 pub use links::{Link, LinkTarget, find_links, line_links};
 pub use mouse::{MouseAction, MouseButton, MouseInput, mouse_bytes};
+pub use process::{Hold, Process};
 pub use registry::{Registration, TabInfo, TerminalRegistry};
 pub use saved::{SAVED_FILE, SAVED_LINES, SavedShell, SavedTab, SavedTerminals, next_tab_name};
 pub use screen::{

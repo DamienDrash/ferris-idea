@@ -452,10 +452,10 @@ pub fn install(discovery_dir: Option<PathBuf>, cx: &mut App) {
     ));
     // A closed project window is no longer served (SPEC-0094 v3 behaviour 8).
     cx.set_global(ferris_idea_workbench::project_windows::OnProjectClosed(
-        std::rc::Rc::new(|root, cx| {
-            // Its agents end as the question before closing says, whoever else refers to their
-            // host (SPEC-0393 AK-2). First: the last holder of a host ends its agents at once.
-            ferris_idea_core::agent_keeper::window_closed(root, AtClose::Stop);
+        std::rc::Rc::new(|root, agents, cx| {
+            // Its agents go on or end as the person answered, whoever else refers to their host
+            // (SPEC-0393 AK-1, AK-2). First: the last holder of a host ends its agents at once.
+            ferris_idea_core::agent_keeper::window_closed(root, agents);
             ferris_idea_mcp::device_window::release_agent_host(root);
             if let Some(server) = &cx.global::<McpHttp>().server
                 && let Err(e) = server.remove_workspace(root)
@@ -505,6 +505,7 @@ pub fn running(cx: &App) -> Option<(u16, String)> {
 fn sync(cx: &mut App) {
     let wanted = ferris_idea_workbench::appearance::ide_settings(cx).mcp.http;
     let running = cx.global::<McpHttp>().server.is_some();
+    let mut problem = None;
     if wanted && !running {
         let dir = cx.global::<McpHttp>().discovery_dir.clone();
         match HttpServer::start(dir.as_deref()) {
@@ -515,11 +516,19 @@ fn sync(cx: &mut App) {
                 }
                 cx.global_mut::<McpHttp>().server = Some(server);
             }
-            Err(e) => eprintln!("warning: the MCP server over HTTP could not start: {e}"),
+            Err(e) => {
+                eprintln!("warning: the MCP server over HTTP could not start: {e}");
+                problem = Some(e.to_string());
+            }
         }
     } else if !wanted && running {
         // Dropping stops the listener and removes the discovery file.
         cx.global_mut::<McpHttp>().server = None;
+    }
+    // Settings says it in the row; told only when it is another one than before.
+    use ferris_idea_workbench::settings_outside::McpHttpProblem;
+    if problem != cx.try_global::<McpHttpProblem>().and_then(|p| p.0.clone()) {
+        cx.set_global(McpHttpProblem(problem));
     }
 }
 
@@ -614,7 +623,8 @@ fn next_request(queue: &mut VecDeque<Request>, busy: bool) -> Option<Request> {
 fn handle(request: Request, asking: Arc<std::sync::atomic::AtomicBool>, cx: &mut App) {
     match request {
         Request::Pending(reply) => {
-            let (unsaved, running) = WorkbenchView::pending_work(cx);
+            let (unsaved, running) =
+                ferris_idea_workbench::quit_model::for_agents(|| WorkbenchView::pending_work(cx));
             let _ = reply.send(PendingWork { unsaved, running });
         }
         Request::Quit(mode, reply) => {
@@ -622,10 +632,13 @@ fn handle(request: Request, asking: Arc<std::sync::atomic::AtomicBool>, cx: &mut
             use ferris_idea_workbench::quit_model::QuitChoice;
             let choice = match mode {
                 QuitMode::IfNothingPending => QuitChoice::IfNothingPending,
+                QuitMode::StopAgents => QuitChoice::StopAgents,
                 QuitMode::SaveAll => QuitChoice::SaveAll,
                 QuitMode::Discard => QuitChoice::Discard,
             };
-            let result = WorkbenchView::prepare_quit(choice, cx);
+            let result = ferris_idea_workbench::quit_model::for_agents(|| {
+                WorkbenchView::prepare_quit(choice, cx)
+            });
             let quit = result.is_ok();
             let _ = reply.send(result);
             if quit {
@@ -645,12 +658,14 @@ fn handle(request: Request, asking: Arc<std::sync::atomic::AtomicBool>, cx: &mut
         }
         // `close_project` (SPEC-0094 v3 behaviour 10).
         Request::ClosePlan(workspace, scope, reply) => {
-            let plan = WorkbenchView::close_plan_in(&workspace, &scope, cx).map(|p| {
-                ferris_idea_mcp::window::CloseReport {
-                    projects: p.projects.iter().map(|r| r.display().to_string()).collect(),
-                    unsaved: p.unsaved,
-                    running: p.running,
-                }
+            let asked = ferris_idea_workbench::quit_model::for_agents(|| {
+                WorkbenchView::close_plan_in(&workspace, &scope, cx)
+            });
+            let plan = asked.map(|p| ferris_idea_mcp::window::CloseReport {
+                projects: p.projects.iter().map(|r| r.display().to_string()).collect(),
+                unsaved: p.unsaved,
+                running: p.running.into_iter().chain(p.agents.clone()).collect(),
+                agents: p.agents,
             });
             let _ = reply.send(plan);
         }
@@ -658,11 +673,14 @@ fn handle(request: Request, asking: Arc<std::sync::atomic::AtomicBool>, cx: &mut
             use ferris_idea_workbench::quit_model::QuitChoice;
             let choice = match mode {
                 QuitMode::IfNothingPending => QuitChoice::IfNothingPending,
+                QuitMode::StopAgents => QuitChoice::StopAgents,
                 QuitMode::SaveAll => QuitChoice::SaveAll,
                 QuitMode::Discard => QuitChoice::Discard,
             };
             let projects: Vec<PathBuf> = projects.into_iter().map(PathBuf::from).collect();
-            let result = WorkbenchView::prepare_close(&projects, choice, cx);
+            let result = ferris_idea_workbench::quit_model::for_agents(|| {
+                WorkbenchView::prepare_close(&projects, choice, cx)
+            });
             let close = result.is_ok();
             let _ = reply.send(result);
             if close {
@@ -671,7 +689,7 @@ fn handle(request: Request, asking: Arc<std::sync::atomic::AtomicBool>, cx: &mut
                     cx.background_executor()
                         .timer(std::time::Duration::from_millis(300))
                         .await;
-                    cx.update(|cx| WorkbenchView::close_now(&projects, cx));
+                    cx.update(|cx| WorkbenchView::close_now(&projects, AtClose::Stop, cx));
                 })
                 .detach();
             }
@@ -789,6 +807,7 @@ pub(crate) fn ask(
         return;
     };
     let (message, detail) = request.question();
+    let detail = ferris_idea_workbench::language::asked(detail);
     let answers = request.answers();
     let buttons = permission_buttons(&request);
     let shown = target.update(cx, |_, window, cx| {
@@ -912,6 +931,40 @@ mod tests {
             workspace: PathBuf::from("/work/shop"),
             scope,
         }
+    }
+
+    /// `SPEC-0388` behaviour 50: a server that cannot start says why, to Settings too; switched
+    /// off, there is nothing to say, and switched on again once the cause is gone it runs.
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn a_server_that_cannot_start_says_why(cx: &mut gpui::TestAppContext) {
+        use ferris_idea_workbench::appearance::CurrentIdeSettings;
+        use ferris_idea_workbench::settings_outside::McpHttpProblem;
+        let dir = std::env::temp_dir().join(format!("ferris-idea-mcp-why-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // A file stands where the folder for address and token belongs.
+        std::fs::write(dir.join("mcp-http"), "").unwrap();
+        let mut ide = ferris_idea_core::IdeSettings::default();
+        cx.update(|cx| {
+            cx.set_global(CurrentIdeSettings(ide.clone()));
+            install(Some(dir.clone()), cx);
+        });
+        let mut set = |on: bool, cx: &mut gpui::TestAppContext| {
+            ide.mcp.http = on;
+            cx.update(|cx| cx.set_global(CurrentIdeSettings(ide.clone())));
+            cx.run_until_parked();
+            cx.update(|cx| {
+                let why = cx.try_global::<McpHttpProblem>().and_then(|p| p.0.clone());
+                (running(cx).is_some(), why.is_some())
+            })
+        };
+        assert_eq!(set(true, cx), (false, true));
+        assert_eq!(set(false, cx), (false, false));
+        std::fs::remove_file(dir.join("mcp-http")).unwrap();
+        assert_eq!(set(true, cx), (true, false));
+        assert_eq!(set(false, cx), (false, false));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// `SPEC-0053` v11 AK-15: a question whose call ended while it waited behind another one is
@@ -1087,7 +1140,7 @@ mod tests {
                 .global::<ferris_idea_workbench::project_windows::OnProjectClosed>()
                 .0
                 .clone();
-            closed(&roots[0], cx);
+            closed(&roots[0], AtClose::Stop, cx);
         });
         // The thread that ends the agents of the closed window holds their host until it is done
         // (`agent_host::ending::end_agents_of`), so letting go is waited for and not read at once.

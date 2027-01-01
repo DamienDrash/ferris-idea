@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::path::PathBuf;
 
+use crate::LanguageId;
 use crate::markdown_doc::{MarkdownBlock, MarkdownContent};
 use crate::markdown_text::{MarkdownStyle, MarkdownText};
 
@@ -376,6 +377,20 @@ impl<'a> MarkdownLinks<'a> {
         }
         out
     }
+}
+
+/// The language a code block names (`py`, `Python`, `rust`), and whether it is TSX.
+pub fn code_language(name: &str) -> Option<(LanguageId, bool)> {
+    let name = name.to_ascii_lowercase();
+    let language = LanguageId::from_lsp_id(&name)
+        .or_else(|| LanguageId::detect_by_name(std::path::Path::new(&format!("x.{name}"))))
+        .or(match name.as_str() {
+            "shell" | "console" => Some(LanguageId::Shell),
+            "c++" => Some(LanguageId::Cpp),
+            "postgresql" | "mysql" | "sqlite" => Some(LanguageId::Sql),
+            _ => None,
+        })?;
+    Some((language, name == "tsx"))
 }
 
 /// Shortens what is too long for one view (behaviour 78); whether it did.

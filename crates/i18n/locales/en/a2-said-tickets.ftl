@@ -1,0 +1,35 @@
+### What Tickets refuses (core tickets), by its English sentence.
+
+said-tickets-name-length = a name has 1 to { $a } characters without control characters: `{ $b }`
+said-tickets-person-agent = `{ $a }` is neither `person:<name>` nor `agent:<name>`
+said-tickets-field-chars = `{ $a }` has 1 to { $b } characters, not { $c }
+said-tickets-field-line = `{ $a }` is one line without control characters
+said-tickets-field-bytes = `{ $a }` has { $b } to { $c } bytes
+said-tickets-label = a label has 1 to { $a } characters without white space: `{ $b }`
+said-tickets-commit-link = a `commit` link is 7 to 64 hexadecimal digits: `{ $a }`
+said-tickets-ticket-link = a `ticket` link names an item by its id: `{ $a }`
+said-tickets-no-address = `{ $a }` is no address
+said-tickets-labels-max = at most { $a } labels
+said-tickets-criteria-max = at most { $a } criteria
+said-tickets-links-max = at most { $a } links
+said-tickets-no-id = no item with the id `{ $a }`
+said-tickets-no-key = no item with the key `{ $a }`
+said-tickets-many-keys = `{ $a }` names { $b } items: { $c }; give more characters
+said-tickets-self-depend = an item cannot depend on itself
+said-tickets-no-depend = `depends_on` names no item of the store: `{ $a }`
+said-tickets-own-parent = an item cannot be its own parent
+said-tickets-no-parent = `parent` names no item of the store: `{ $a }`
+said-tickets-parent-cycle = the parents would form a cycle
+said-tickets-cycle = the dependencies would form a cycle: { $a }
+said-tickets-cycle-across = the dependencies would form a cycle across projects: { $a } (SPEC-0373 behaviour 9)
+said-tickets-no-iteration = `iteration` names no iteration of the store: `{ $a }`
+said-tickets-cannot-go = `{ $a }` cannot go to `{ $b }`; it can go to: { $c }
+said-tickets-needs-assignee = `assigned` needs an assignee
+said-tickets-criteria-open = `done` needs every acceptance criterion met; not met: { $a }
+said-tickets-waits = { $a } waits for { $b }; finish them or remove the dependencies first (SPEC-0359 behaviour 5)
+said-tickets-item-exists = an item `{ $a }` exists already
+said-tickets-item-gone = the item `{ $a }` is gone
+said-tickets-file-name = an attachment's name has 1 to { $a } letters, digits, `.`, `-`, `_` or spaces and does not start with `.`: `{ $b }`
+said-tickets-files-max = an item has at most { $a } attachments
+said-tickets-file-exists = { $a } has an attachment `{ $b }` already; an attachment never changes, choose another name
+said-tickets-folder = Folder not found

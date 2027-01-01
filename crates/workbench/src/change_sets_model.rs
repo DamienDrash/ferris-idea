@@ -12,6 +12,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 
+use ferris_idea_i18n::{protected, t};
 use serde_json::{Value, json};
 
 /// One call of a change-set tool for the project at `root`.
@@ -39,12 +40,16 @@ pub fn set_change_set_source(source: ChangeSetSource) {
     }
 }
 
+/// What a build without the change-set tools answers; the view words it.
+// not-shown: said-window-no-change-sets is shown
+pub(crate) const NO_SOURCE: &str = "no change-set source is registered in this build";
+
 /// Makes `call` with the registered source; without one, says so.
 pub fn call(call: &ChangeSetCall) -> Result<Value, String> {
     let source = SOURCE.read().ok().and_then(|s| s.clone());
     match source {
         Some(source) => source(call),
-        None => Err("no change-set source is registered in this build".into()),
+        None => Err(NO_SOURCE.into()),
     }
 }
 
@@ -85,10 +90,10 @@ pub fn counts_text(counts: [usize; 4]) -> String {
         .iter()
         .zip(counts)
         .filter(|(_, n)| *n > 0)
-        .map(|(name, n)| format!("{n} {name}"))
+        .map(|(name, n)| String::from(protected!("change-sets-count", status = *name, count = n)))
         .collect();
     if parts.is_empty() {
-        "no files".into()
+        String::from(protected!("change-sets-no-files"))
     } else {
         parts.join(" · ")
     }
@@ -139,10 +144,10 @@ pub fn selection(rows: &[SetRow], kept: Option<&str>) -> Option<String> {
 pub fn cost_text(cost: &Value) -> Option<String> {
     let mut parts = Vec::new();
     if let Some(n) = cost["input_tokens"].as_u64() {
-        parts.push(format!("{n} tokens in"));
+        parts.push(t!("change-sets-tokens-in", count = n));
     }
     if let Some(n) = cost["output_tokens"].as_u64() {
-        parts.push(format!("{n} tokens out"));
+        parts.push(t!("change-sets-tokens-out", count = n));
     }
     if let Some(a) = cost["amount"].as_f64() {
         let currency = text(&cost["currency"]).unwrap_or_default();
@@ -175,19 +180,25 @@ impl HunkView {
     pub fn header(&self) -> String {
         let range = |(a, b): (usize, usize)| {
             if b < a {
-                format!("after line {b}")
+                t!("change-sets-after-line", line = b)
             } else if a == b {
-                format!("line {a}")
+                t!("change-sets-line", line = a)
             } else {
-                format!("lines {a}–{b}")
+                t!("change-sets-lines", from = a, to = b)
             }
         };
-        format!(
-            "Hunk {} · {} · {} → {}",
-            self.number,
-            self.kind,
-            range(self.old),
-            range(self.new)
+        let kind = match self.kind.as_str() {
+            "added" => t!("change-sets-kind-added"),
+            "modified" => t!("change-sets-kind-modified"),
+            "removed" | "deleted" => t!("change-sets-kind-deleted"),
+            other => other.to_owned(),
+        };
+        t!(
+            "change-sets-hunk",
+            number = self.number,
+            kind = kind,
+            old = range(self.old),
+            new = range(self.new)
         )
     }
 
@@ -236,12 +247,16 @@ impl FileView {
 
     /// The status line, e.g. "pending · new file".
     pub fn status_text(&self) -> String {
-        let mut s = self.status.clone();
+        let status = self.status.as_str();
+        let mut s = String::from(protected!("change-sets-status", status = status));
         if self.new_file {
-            s.push_str(" · new file");
+            s = format!("{s} · {}", String::from(protected!("change-sets-new-file")));
         }
         if self.delete {
-            s.push_str(" · deleted");
+            s = format!(
+                "{s} · {}",
+                String::from(protected!("change-sets-file-deleted"))
+            );
         }
         s
     }
@@ -282,16 +297,20 @@ impl SetDetail {
 /// The selected set from the answers of `change_set_status` and `change_set_diff` for its id;
 /// `secret` tells whether a path's name commonly holds secrets.
 pub fn parse_detail(status: &Value, diff: &Value, secret: impl Fn(&str) -> bool) -> SetDetail {
+    // not-shown: a field of the tool's answer
     let meta = &status["meta"];
     let mut lines = Vec::new();
+    // not-shown: the kind of a line; the view words it
     for (label, key) in [("Task", "task"), ("Agent", "agent"), ("Model", "model")] {
         if let Some(t) = text(&meta[key]) {
             lines.push((label, t));
         }
     }
     if let Some(c) = cost_text(&meta["cost"]) {
+        // not-shown: the kind of a line; the view words it
         lines.push(("Cost", c));
     }
+    // not-shown: a field of the tool's answer
     let files = status["files"]
         .as_array()
         .into_iter()
@@ -343,9 +362,9 @@ pub fn parse_detail(status: &Value, diff: &Value, secret: impl Fn(&str) -> bool)
                 })
                 .collect();
             let warning = if f["matches_base"] == json!(false) {
-                Some("Changed since the edit was proposed: accepting it is refused".to_owned())
+                Some(String::from(protected!("change-sets-stale-base")))
             } else if f["matches_written"] == json!(false) {
-                Some("Changed since the set wrote it: undoing it is refused".to_owned())
+                Some(String::from(protected!("change-sets-stale-written")))
             } else {
                 None
             };
@@ -362,9 +381,12 @@ pub fn parse_detail(status: &Value, diff: &Value, secret: impl Fn(&str) -> bool)
         })
         .collect();
     SetDetail {
+        // not-shown: a field of the tool's answer
         id: text(&status["id"]).unwrap_or_default(),
+        // not-shown: a field of the tool's answer
         name: text(&status["name"]).unwrap_or_default(),
         meta: lines,
+        // not-shown: a field of the tool's answer
         notice: text(&status["notice"]),
         files,
     }
@@ -461,22 +483,19 @@ pub fn request(
 
 /// What a successful action did, in words (behaviour 42).
 pub fn outcome(action: &Action, answer: &Value) -> String {
-    let files = |n: usize| {
-        if n == 1 {
-            "1 file".into()
-        } else {
-            format!("{n} files")
-        }
-    };
     let count = |key: &str| answer[key].as_array().map_or(0, Vec::len);
-    match action {
-        Action::AcceptSet | Action::AcceptFile(_) => format!("Applied {}", files(count("applied"))),
-        Action::UndoSet | Action::UndoFile(_) => format!("Undid {}", files(count("undone"))),
-        Action::RejectHunk(..) => "Rejected 1 hunk".into(),
-        Action::RejectSet | Action::RejectFile(_) => {
-            format!("Rejected {}", files(count("files")))
+    String::from(match action {
+        Action::AcceptSet | Action::AcceptFile(_) => {
+            protected!("change-sets-done-applied", count = count("applied"))
         }
-    }
+        Action::UndoSet | Action::UndoFile(_) => {
+            protected!("change-sets-done-undone", count = count("undone"))
+        }
+        Action::RejectHunk(..) => protected!("change-sets-done-hunk"),
+        Action::RejectSet | Action::RejectFile(_) => {
+            protected!("change-sets-done-rejected", count = count("files"))
+        }
+    })
 }
 
 /// The hybrid-mode switch as the Change Sets window shows it (`SPEC-0340` v8 behaviour 66).
@@ -535,24 +554,22 @@ pub fn hybrid_toggle(
     use ferris_idea_core::hybrid_mode::{turn_off, turn_on};
     match (what, shown) {
         (_, HybridShown::NoSettings) => {
-            Err("No settings folder: hybrid mode cannot be read".into())
+            Err(String::from(protected!("change-sets-hybrid-unreadable")))
         }
-        (HybridToggle::Switch, HybridShown::Off) => {
-            turn_on(grant, "window", now, None).map(|_| "Hybrid mode is on".to_owned())
-        }
-        (HybridToggle::Switch, _) => {
-            turn_off(grant, "window", now).map(|()| "Hybrid mode is off".to_owned())
-        }
+        (HybridToggle::Switch, HybridShown::Off) => turn_on(grant, "window", now, None)
+            .map(|_| String::from(protected!("change-sets-hybrid-now-on"))),
+        (HybridToggle::Switch, _) => turn_off(grant, "window", now)
+            .map(|()| String::from(protected!("change-sets-hybrid-now-off"))),
         (HybridToggle::AllowRuns, HybridShown::On { allow_runs, .. }) => {
             turn_on(grant, "window", now, Some(!allow_runs)).map(|h| {
                 if h.allow_runs {
-                    "Agents may start programs again".to_owned()
+                    String::from(protected!("change-sets-runs-again"))
                 } else {
-                    "Agents may no longer start programs".to_owned()
+                    String::from(protected!("change-sets-runs-no-more"))
                 }
             })
         }
-        (HybridToggle::AllowRuns, _) => Err("Hybrid mode is off".into()),
+        (HybridToggle::AllowRuns, _) => Err(String::from(protected!("change-sets-hybrid-now-off"))),
     }
 }
 

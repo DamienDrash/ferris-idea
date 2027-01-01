@@ -5,7 +5,7 @@
 use std::ops::Range;
 use std::sync::LazyLock;
 
-use ferris_idea_i18n::t;
+use ferris_idea_i18n::{protected, t};
 use ferris_idea_ui::keymap::{Keymap, Keystroke, Shortcut};
 use gpui::{Context, div, prelude::*, px, uniform_list};
 
@@ -137,6 +137,11 @@ impl SettingsView {
             return;
         };
         let keymap = crate::keymaps::current();
+        if stroke.is_way_back() {
+            let keys = stroke.display(keymap.macos);
+            self.note = Some(protected!("own-lang-key-taken", keys = keys).into());
+            return;
+        }
         let others: Vec<String> = keymap
             .actions_for(&stroke, None)
             .into_iter()
@@ -159,7 +164,7 @@ impl SettingsView {
         if !shortcuts.contains(&new) {
             shortcuts.push(new);
         }
-        let title = ferris_idea_languages::everywhere::action_title(&action).0;
+        let title = crate::action_names::name(&action);
         let added = if others.is_empty() {
             t!("settings-keymap-added", keys = shown, action = title)
         } else {
@@ -179,7 +184,7 @@ impl SettingsView {
         let Some(action) = self.selected_action() else {
             return;
         };
-        let title = ferris_idea_languages::everywhere::action_title(&action).0;
+        let title = crate::action_names::name(&action);
         self.note = Some(if restore {
             t!("settings-keymap-restored", action = title)
         } else {
@@ -241,7 +246,11 @@ impl SettingsView {
             .semantics(
                 Semantics::new(Role::Button)
                     .name(match self.rows.get(row) {
-                        Some(r) => format!("{} {}", button.label(), r.title),
+                        Some(r) => format!(
+                            "{} {}",
+                            button.label(),
+                            crate::action_names::name(&r.action)
+                        ),
                         None => button.label(),
                     })
                     .test_id(id)
@@ -312,7 +321,7 @@ impl SettingsView {
                     .flex_1()
                     .overflow_hidden()
                     .whitespace_nowrap()
-                    .child(r.title.clone()),
+                    .child(crate::action_names::name(&r.action)),
             )
             .child(div().text_color(c(p.ui_muted)).child(if recording {
                 t!("settings-keymap-press")
@@ -340,7 +349,7 @@ impl SettingsView {
             .relative()
             .semantics(
                 Semantics::new(Role::ListItem)
-                    .name(r.title.clone())
+                    .name(crate::action_names::name(&r.action))
                     .value(r.shortcuts.clone())
                     .test_id(format!("settings-keymap-row-{i}"))
                     .selected(on)

@@ -4,6 +4,7 @@
 //!
 //! It is shown in the annotation column of [`crate::blame_model`].
 
+use ferris_idea_i18n::t;
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
@@ -18,11 +19,17 @@ use crate::git_log_model::{DateStyle, LocalZone};
 /// Line Authors; closes the column while it shows them (behaviour 67).
 pub const LINE_AUTHORS: &str = "FerrisIDEA.LineAuthors";
 /// Status text without an open editor (behaviour 70).
-pub const NO_EDITOR: &str = "Open a file to see who wrote its lines";
+pub fn no_editor() -> String {
+    t!("annotate-no-editor")
+}
 /// Status text in a project on another machine (behaviour 70).
-pub const ELSEWHERE: &str = "Line authors are not available in a project on another machine yet";
+pub fn elsewhere() -> String {
+    t!("annotate-elsewhere")
+}
 /// Label of a line the person changed in this editor (behaviour 69).
-pub const YOU: &str = "You";
+pub fn you() -> String {
+    t!("annotate-you")
+}
 /// Label of a line nothing is known about (behaviour 69).
 pub const UNKNOWN: &str = "unknown";
 
@@ -73,11 +80,12 @@ fn agent_name(author: &Author) -> String {
 /// The label of an agent; one that calls itself nothing, "You" or "unknown" is named as an agent.
 fn agent_label(author: &Author) -> String {
     let name = agent_name(author);
-    if [YOU, UNKNOWN, ""]
+    // not-shown: the English name an agent must not take
+    if [you().as_str(), "You", UNKNOWN, ""]
         .iter()
         .any(|w| name.eq_ignore_ascii_case(w))
     {
-        return format!("agent {name}").trim_end().to_owned();
+        return t!("annotate-agent", name = name).trim_end().to_owned();
     }
     short_author(&name)
 }
@@ -180,11 +188,11 @@ impl LineAuthors {
         &self.lines
     }
 
-    fn label(&self, origin: Origin) -> &str {
+    fn label(&self, origin: Origin) -> std::borrow::Cow<'_, str> {
         match origin {
-            Origin::Agent(a) => &self.labels[a].0,
-            Origin::You => YOU,
-            Origin::Unknown => UNKNOWN,
+            Origin::Agent(a) => self.labels[a].0.as_str().into(),
+            Origin::You => you().into(),
+            Origin::Unknown => UNKNOWN.into(),
         }
     }
 
@@ -217,18 +225,20 @@ impl LineAuthors {
         Some(match *self.lines.get(line)? {
             Origin::Agent(a) => {
                 let author = &self.record.authors[a];
-                let mut out = vec![format!("Agent {}", agent_name(author)), self.when(author)];
-                out.extend(author.change_set.iter().map(|s| format!("Change set {s}")));
+                let mut out = vec![
+                    t!("annotate-agent-title", name = agent_name(author)),
+                    self.when(author),
+                ];
+                out.extend(
+                    author
+                        .change_set
+                        .iter()
+                        .map(|s| t!("annotate-change-set", id = s.to_string())),
+                );
                 out
             }
-            Origin::You => vec![
-                "You".into(),
-                "Changed in this editor since the file was opened.".into(),
-            ],
-            Origin::Unknown => vec![
-                "Unknown author".into(),
-                "No agent's write is recorded for this line.".into(),
-            ],
+            Origin::You => vec![you(), t!("annotate-changed-here")],
+            Origin::Unknown => vec![t!("annotate-unknown-title"), t!("annotate-unknown-note")],
         })
     }
 
@@ -238,15 +248,19 @@ impl LineAuthors {
         let who = match *self.lines.get(first)? {
             Origin::Agent(a) => {
                 let author = &self.record.authors[a];
-                format!("agent {}, {}", agent_name(author), self.when(author))
+                t!(
+                    "annotate-spoken-agent",
+                    name = agent_name(author),
+                    when = self.when(author)
+                )
             }
-            Origin::You => "you".into(),
-            Origin::Unknown => "unknown author".into(),
+            Origin::You => t!("annotate-spoken-you"),
+            Origin::Unknown => t!("annotate-spoken-unknown"),
         };
         Some(if first == last {
-            format!("Line {}: {who}", first + 1)
+            t!("annotate-line", line = first + 1, who = who)
         } else {
-            format!("Lines {} to {}: {who}", first + 1, last + 1)
+            t!("annotate-lines", from = first + 1, to = last + 1, who = who)
         })
     }
 }

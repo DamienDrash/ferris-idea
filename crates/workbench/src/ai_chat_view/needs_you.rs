@@ -4,6 +4,7 @@
 //! items for "Open inbox (N)". Only sessions that need the person count; inbox items that block no
 //! session raise nothing here. No agent event moves the focus: only F2, Go to or a click do.
 
+use ferris_idea_i18n::t;
 use std::sync::Arc;
 
 use ferris_idea_core::ai_inbox;
@@ -23,11 +24,7 @@ pub const AI_PREVIOUS_NEEDS_YOU: &str = "FerrisIDEA.AiPreviousNeedsYou";
 
 /// "1 session needs you", "2 sessions need you".
 pub fn needs_you_words(n: usize) -> String {
-    if n == 1 {
-        "1 session needs you".to_owned()
-    } else {
-        format!("{n} sessions need you")
-    }
+    t!("ai-sessions-need-you", n = n)
 }
 
 /// What the window tells the person outside its own frame (behaviours 16, 19, 20, 59).
@@ -183,15 +180,19 @@ impl AiChatView {
         let oldest = others.first()?;
         let say = self.say();
         let text = match others.len() - 1 {
-            0 => oldest.sentence(&say),
-            more => format!("{} · {more} more", oldest.sentence(&say)),
+            0 => crate::ai_words::sentence(oldest, &say),
+            more => t!(
+                "ai-sessions-and-more",
+                sentence = crate::ai_words::sentence(oldest, &say),
+                n = more
+            ),
         };
         let p = Palette::current();
         let key = crate::keymaps::label(AI_NEXT_NEEDS_YOU);
         let go = if key.is_empty() {
-            "Go to".to_owned()
+            t!("ai-sessions-go")
         } else {
-            format!("Go to {key}")
+            t!("ai-sessions-go-key", key = key.as_str())
         };
         Some(
             div()
@@ -219,7 +220,7 @@ impl AiChatView {
                         .relative()
                         .semantics(
                             Semantics::new(Role::Button)
-                                .name("Go to")
+                                .name(t!("ai-sessions-go"))
                                 .test_id("ai-needs-you-go")
                                 .action(AxAction::Click)
                                 .effects(&[Effect::None]),
@@ -235,9 +236,9 @@ impl AiChatView {
     /// The note in ⋯ when system notifications do not reach the person (behaviour 20), until the
     /// settings section shows it beside "Notify when a session needs me".
     pub(super) fn notify_note(&self) -> Option<AnyElement> {
-        let reason = self.notify_availability().reason()?.to_owned();
+        let reason = crate::crate_words::said(self.notify_availability().reason()?);
         let p = Palette::current();
-        let text = format!("Notifications: {reason}");
+        let text = t!("ai-sessions-notifications", reason = reason);
         Some(
             div()
                 .px_3()

@@ -1,6 +1,7 @@
 //! Completion list without toolkit (`SPEC-0072` behaviours 2–5).
 
 use ferris_idea_core::fuzzy_match;
+use ferris_idea_i18n::t;
 pub use ferris_idea_languages::completion_filter::{filter, is_ident, word_start};
 use ferris_idea_languages::insight::CompletionItem;
 
@@ -728,7 +729,9 @@ pub fn doc_placement(
 }
 
 /// The hint line at the bottom of the list (behaviour 14).
-pub const HINT: &str = "⏎ insert  ·  ⇥ replace";
+pub fn hint() -> String {
+    t!("e3-completion-hint")
+}
 
 /// A key the open completion list takes (behaviour 5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -780,7 +783,9 @@ pub const NEXT_TEMPLATE_VARIABLE: &str = "NextTemplateVariable";
 pub const PREVIOUS_TEMPLATE_VARIABLE: &str = "PreviousTemplateVariable";
 
 /// The status line when no live template applies at the caret (v14 behaviour 50).
-pub const NO_LIVE_TEMPLATES: &str = "No live templates here";
+pub fn no_live_templates() -> String {
+    t!("e3-no-templates")
+}
 
 /// The suggestions of `items` that are templates (the server's kind `snippet`) named by an
 /// abbreviation, sorted by it as the reference lists its templates (v22 behaviour 50, gap LT1 of

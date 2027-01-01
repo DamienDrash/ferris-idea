@@ -62,7 +62,7 @@ impl RowButton {
 impl SettingsView {
     /// The buttons of row `row` of the page shown now; none on a page whose rows have others.
     fn row_buttons(&self, row: usize) -> Vec<RowButton> {
-        if self.misses() {
+        if self.covered() {
             return Vec::new();
         }
         match self.page {
@@ -156,6 +156,12 @@ impl SettingsView {
                 self.row_cell = (self.row_cell + 1).min(count);
                 self.row_chosen = true;
             }
+            // As their description says: reserved.
+            ("enter" | "space", Some(_))
+                if matches!(
+                    self.page,
+                    Page::Plugins | Page::TrustedLocations | Page::DevContainers
+                ) && self.not_the_persons_key() => {}
             ("enter" | "space", Some(button)) => self.press_row_button(button, cx),
             // Another row starts on the row itself: its buttons are others.
             ("up" | "down", _) => {

@@ -1,0 +1,37 @@
+[package]
+name = "ferris-idea-web-preview"
+description = "Web preview, the IDE's side: starts the helper in the system's sandbox, answers its questions for files of the project and fetches allowed hosts (SPEC-0395, SPEC-0396)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+# What the IDE needs beside the messages and the rules of the engine. The helper is built without it, so that nothing of the
+# IDE stands in the process that runs foreign pages.
+ide = ["dep:ferris-idea-core", "dep:ferris-idea-plugins", "dep:ferris-idea-sandbox", "dep:ferris-idea-http", "dep:sysinfo", "dep:tempfile"]
+# Only for tests that take a limit away as a control (SPEC-0395 AK-3, AK-4); never enabled by a normal dependency.
+without-limits = ["ide"]
+
+[dependencies]
+serde.workspace = true
+serde_json = "1"
+thiserror.workspace = true
+ferris-idea-core = { workspace = true, optional = true }
+# The list of files that hold secrets (SPEC-0156 v5 behaviour 8, SPEC-0053 behaviour 10).
+ferris-idea-plugins = { workspace = true, optional = true }
+ferris-idea-sandbox = { workspace = true, optional = true }
+# Allowed hosts are fetched by the IDE (SPEC-0395 behaviour 14).
+ferris-idea-http = { workspace = true, optional = true }
+# The helper's memory, watched from outside (SPEC-0395 behaviour 23), as the crate for HTTP scripts does.
+sysinfo = { version = "0.40", default-features = false, features = ["system"], optional = true }
+# The helper's own folder, gone with it (SPEC-0395 behaviours 3 and 22).
+tempfile = { version = "3", optional = true }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

@@ -1,6 +1,6 @@
 # SPEC-0395: Security limits of the web preview (M23.2)
 
-- **Version:** 2 · **Date:** 2026-12-30 (v2: on macOS the helper itself, not the page, may reach the system's download service; behaviours 3 and 4, AK-1, AK-4)
+- **Version:** 3 · **Date:** 2026-12-30 (v3: metadata addresses never, the limits of memory in numbers, what the engine refuses by itself is not in the log; behaviours 14, 20, 23, 24, AK-11. v2: on macOS the helper itself, not the page, may reach the system's download service; behaviours 3 and 4, AK-1, AK-4)
 - **Sources:** GEN (own trial of 2026-12-30 with a hostile page, [ADR-0048](../adr/0048-embedded-web-view.md) section "Evidence"), STD (HTML, Fetch, URL,
   Content Security Policy Level 3, WebRTC, RFC 6761), OSS (`tauri-apps/wry` 0.58.2, Apache-2.0 or MIT: read for what its handlers cover),
   [SPEC-0278](SPEC-0278-project-trust-and-safe-mode.md) (trust), [SPEC-0347](SPEC-0347-agent-process-sandbox.md) (sandbox), [SPEC-0053](SPEC-0053-agent-permissions.md) (rights,
@@ -64,6 +64,7 @@ anything anywhere. This specification holds only the limits; how the preview loo
 14. **The IDE fetches.** The helper stays without a network when a host is allowed. The IDE asks the host and hands the answer over. It sends no
     cookies, sessions or credentials of its own. It checks every redirect against the permission again. A name that leads to a private or a metadata address is
     refused unless exactly that host was allowed, checked on the address actually connected to.
+    **v3:** a cloud's metadata address is refused even when it was allowed: it hands out credentials and is never a development server. [rule 12]
 15. **A development server** of the project on this computer (`localhost`, `127.0.0.1`, `[::1]` with its port) is a host like any other and needs the permission too; the
     IDE offers it when a run configuration of the project opened the port.
 16. **WebRTC and WebTransport stay off** even with allowed hosts, because no filter of the engine stops WebRTC.
@@ -76,6 +77,7 @@ anything anywhere. This specification holds only the limits; how the preview loo
     noted. A link to a page outside shows its address; only a person's click on that note opens the browser.
 20. **Devices refused:** camera, microphone, screen, location, notifications, reading the clipboard, USB, Bluetooth, serial, MIDI, sensors, passkeys. Refused by a handler of
     ours, because the engine's binding grants camera and microphone without one. Writing to the clipboard needs a person's key press or click in the page.
+    **v3:** some of these the engine refuses by itself on macOS and asks nobody. The page is told so, but the preview does not learn of it.
 21. **Input goes to the page only while it has the focus,** and it is always visible that it has it. Key chords of the IDE come first; one fixed chord and a click
     outside always lead back. The person's approvals are never drawn inside the preview, and the preview's frame says that the content is the project's.
 
@@ -84,7 +86,9 @@ anything anywhere. This specification holds only the limits; how the preview loo
 22. **Storage** (local storage, databases, cookies, caches) is separate for every preview and gone when it closes. Nothing of it is written to disk.
 23. **Limits:** memory, processor time, size of an answer and rate of pictures and of messages are bounded. A page that hangs or dies ends alone: the
     IDE goes on, says so and offers to load again; it does not load again by itself more than once.
+    **v3:** a helper over 1 GB of memory or a page's process over 2 GB ends the preview.
 24. **Log.** Refusals are counted per preview and shown by kind and address, so a person understands why a page looks broken. Nothing is sent. [ADR-0007]
+    **v3:** what the engine refuses by itself (devices of behaviour 20, a window a script opens with `window.open`) is not in the log; a link to a new window is.
 
 ### For agents (M23.4)
 
@@ -116,7 +120,8 @@ Every criterion has a control: the same attempt succeeds with the limit removed 
 - **AK-8** (16) Given an allowed page that uses WebRTC, also from an empty frame, then no datagram and no connection goes out.
 - **AK-9** (5) Given an untrusted project, then no helper process exists after a person and an agent asked for a preview; when trust is taken away, a running helper ends.
 - **AK-10** (17) Given a page, a `srcdoc` frame and a `data:` frame, then none finds a message handler.
-- **AK-11** (19, 20) Given a page that asks for each window, dialog and device, then none appears, the system asks nothing, and the log names each.
+- **AK-11** (19, 20) Given a page that asks for each window, dialog and device, then none appears, the system asks nothing, and the log names each
+  that the engine asks us about (v3: behaviour 24).
 - **AK-12** (22) Given a page that writes to every storage, when the preview is opened again in the same and in a new process, then all are empty and no file of it is on disk.
 - **AK-13** (23) Given an endless loop, a flood of messages, a page that takes memory without end and a killed engine, then the IDE's own frames keep their time and the preview says what happened.
 - **AK-14** (21) By mouse alone and by keyboard alone a person enters the page and leaves it again.

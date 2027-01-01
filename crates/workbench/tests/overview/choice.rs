@@ -19,7 +19,7 @@ use super::window::{
 };
 
 /// `key`, Tab or Shift+Tab, until the control with test id `name` has the focus.
-fn tab_to(cx: &mut VisualTestContext, key: &str, name: &str) {
+pub fn tab_to(cx: &mut VisualTestContext, key: &str, name: &str) {
     for _ in 0..20 {
         if focused(cx, name) {
             return;
@@ -123,25 +123,25 @@ fn the_keys_alone_group_and_filter(cx: &mut TestAppContext) {
 }
 
 /// Stops the agent also when a test fails: its request would wait in the next one's overview.
-struct Agent {
-    host: Arc<AgentHost>,
-    id: String,
+pub struct Agent {
+    pub host: Arc<AgentHost>,
+    pub id: String,
     root: PathBuf,
 }
 
 impl Agent {
-    fn new(root: &Path, cx: &mut VisualTestContext) -> Self {
+    pub fn new(root: &Path, cx: &mut VisualTestContext) -> Self {
         let host = agent_host::shared(root);
         let id = waiting_agent(&host, root, cx);
         let root = root.to_path_buf();
         Self { host, id, root }
     }
 
-    fn row(&self) -> String {
+    pub fn row(&self) -> String {
         task_row(&self.root, &self.id)
     }
 
-    fn waits(&self) -> bool {
+    pub fn waits(&self) -> bool {
         let s = self.host.snapshot(&self.id).unwrap();
         !s.exited && s.pending_approvals.len() == 1
     }
@@ -155,7 +155,7 @@ impl Drop for Agent {
 }
 
 /// The Welcome window with files of its own.
-fn welcome(
+pub fn welcome(
     settings: &Path,
     cx: &mut TestAppContext,
 ) -> (WindowHandle<WelcomeView>, &'static mut VisualTestContext) {

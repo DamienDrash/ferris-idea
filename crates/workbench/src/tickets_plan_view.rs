@@ -7,6 +7,7 @@ use ferris_idea_core::tickets::board::View;
 use ferris_idea_core::tickets::plan_boards::Quadrant;
 use ferris_idea_core::tickets::planning::{Day, Iteration, PlanningChange};
 use ferris_idea_core::tickets::{ItemChange, Ticket};
+use ferris_idea_i18n::t;
 use ferris_idea_ui::tooltip::Tip;
 use gpui::{AnyElement, Context, Div, Entity, SharedString, Window, div, prelude::*, px};
 
@@ -15,6 +16,7 @@ use crate::editor_view::EditorView;
 use crate::palette::{Palette, Status};
 use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
 use crate::tickets_edit::Edit;
+use crate::tickets_words as words;
 use crate::tips::Tipped;
 use crate::workbench_view::c;
 
@@ -25,7 +27,31 @@ pub(super) struct IterForm {
     fields: [Entity<EditorView>; 4],
 }
 
+// not-shown: the fields' names in the test ids; `iteration_field` words them
 const ITER_FIELDS: [&str; 4] = ["Name", "Start", "End", "Goal"];
+
+/// The label of a field of the iteration form.
+fn iteration_field(name: &str) -> String {
+    match name {
+        // not-shown: the key of a field
+        "Name" => t!("tickets-plan-name"),
+        // not-shown: the key of a field
+        "Start" => t!("tickets-plan-start"),
+        // not-shown: the key of a field
+        "End" => t!("tickets-plan-end"),
+        _ => t!("tickets-plan-goal"),
+    }
+}
+
+/// The name of a quadrant.
+fn quadrant(q: Quadrant) -> String {
+    match q {
+        Quadrant::DoNow => t!("tickets-plan-do-now"),
+        Quadrant::Plan => t!("tickets-plan-plan"),
+        Quadrant::HandOff => t!("tickets-plan-hand-off"),
+        Quadrant::Later => t!("tickets-plan-later"),
+    }
+}
 /// The width of a day on the Gantt board.
 const DAY: f32 = 18.;
 /// The height of a chart.
@@ -385,7 +411,7 @@ impl TicketsToolView {
         // Edit keeps the name: another name would be another iteration.
         let name = f.editing.clone().unwrap_or(name);
         let day = |field: &str, s: &str| {
-            Day::parse(s).ok_or_else(|| format!("`{field}` is a date YYYY-MM-DD, not `{s}`"))
+            Day::parse(s).ok_or_else(|| t!("tickets-plan-not-date", field = field, text = s))
         };
         let it = day("start", &start).and_then(|start| {
             let it = Iteration {
@@ -423,7 +449,7 @@ impl TicketsToolView {
             return None;
         }
         let id = t.item.id.clone();
-        let label = format!("Plan into {name}");
+        let label = t!("tickets-plan-into", name = name.as_str());
         Some(
             div()
                 .pt_2()
@@ -510,7 +536,8 @@ impl TicketsToolView {
     /// velocity (v4 behaviours 61–65).
     pub(super) fn scrum_view(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = Palette::current();
-        let unit = self.model.board_settings().estimate_unit.name();
+        let in_hours = self.model.board_settings().estimate_unit;
+        let unit = in_hours.name();
         let s = match self.model.scrum() {
             Some(Ok(s)) => s,
             Some(Err(e)) => return warning(e).into_any_element(),
@@ -520,7 +547,10 @@ impl TicketsToolView {
             .backlog
             .iter()
             .map(|r| {
-                let from = r.carried_from.as_ref().map(|n| format!("from {n}"));
+                let from = r
+                    .carried_from
+                    .as_ref()
+                    .map(|n| t!("tickets-plan-from", name = n));
                 let onto = r.ticket.item.id.clone();
                 div()
                     .on_drop(cx.listener(move |this, d: &CardDrag, _, cx| {
@@ -531,21 +561,23 @@ impl TicketsToolView {
                     .into_any_element()
             })
             .collect();
-        let backlog = panel(format!(
-            "Backlog  {} {unit}, {} unestimated",
-            s.backlog_points, s.backlog_unestimated
-        ))
-        .id("tickets-backlog")
-        .w(px(260.))
-        .flex_none()
-        .drag_over::<CardDrag>(move |st, _, _, _| st.bg(c(p.tree_hover)))
-        .on_drop(cx.listener(|this, d: &CardDrag, _, cx| this.plan(&d.id, None, cx)))
-        .children(rows)
-        .semantics(
-            Semantics::new(Role::Group)
-                .name("Backlog")
-                .test_id("tickets-backlog"),
+        let rest = t!(
+            "tickets-plan-unestimated-count",
+            points = words::estimate(s.backlog_points, in_hours),
+            count = s.backlog_unestimated
         );
+        let backlog = panel(t!("tickets-plan-backlog-head", rest = rest))
+            .id("tickets-backlog")
+            .w(px(260.))
+            .flex_none()
+            .drag_over::<CardDrag>(move |st, _, _, _| st.bg(c(p.tree_hover)))
+            .on_drop(cx.listener(|this, d: &CardDrag, _, cx| this.plan(&d.id, None, cx)))
+            .children(rows)
+            .semantics(
+                Semantics::new(Role::Group)
+                    .name(t!("tickets-plan-backlog"))
+                    .test_id("tickets-backlog"),
+            );
         let mut choices: Vec<AnyElement> = self
             .model
             .iterations()
@@ -565,7 +597,7 @@ impl TicketsToolView {
             .collect();
         choices.push(Self::button(
             "tickets-iteration-new".into(),
-            "New Iteration".into(),
+            t!("tickets-plan-new"),
             false,
             Effect::Write,
             cx,
@@ -576,15 +608,16 @@ impl TicketsToolView {
             let name = it.name.clone();
             choices.push(Self::button(
                 "tickets-iteration-edit".into(),
-                "Edit Iteration".into(),
+                t!("tickets-plan-edit"),
                 false,
                 Effect::Write,
                 cx,
                 move |this, window, cx| this.open_iteration_form(Some(name.clone()), window, cx),
             ));
-            let left = s
-                .days_left
-                .map_or_else(|| "ended".to_owned(), |n| format!("{n} days left"));
+            let left = s.days_left.map_or_else(
+                || t!("tickets-plan-ended"),
+                |n| t!("tickets-plan-days-left", count = n),
+            );
             body.push(
                 div()
                     .px_1()
@@ -605,7 +638,12 @@ impl TicketsToolView {
                         .map(|t| self.plan_card(t, None, cx))
                         .collect();
                     let id = format!("tickets-group-{}", g.name.replace(' ', "-"));
-                    let title = format!("{}  {} {unit}", g.name, g.points);
+                    let name = match g.name {
+                        "to do" => t!("tickets-plan-group-todo"),
+                        "in progress" => t!("tickets-plan-group-progress"),
+                        _ => t!("tickets-plan-group-done"),
+                    };
+                    let title = format!("{name}  {}", words::estimate(g.points, in_hours));
                     panel(title.clone())
                         .flex_1()
                         .min_w_0()
@@ -624,14 +662,26 @@ impl TicketsToolView {
                 .days
                 .iter()
                 .map(|d| {
-                    format!(
-                        "{} remaining {}, done {}, scope {}, ideal {:.1}",
-                        d.day, d.remaining, d.done, d.scope, d.ideal
+                    t!(
+                        "tickets-plan-burndown-day",
+                        day = d.day.to_string(),
+                        remaining = d.remaining,
+                        done = d.done,
+                        scope = d.scope,
+                        ideal = format!("{:.1}", d.ideal)
                     )
                 })
                 .collect::<Vec<_>>()
                 .join("; ");
-            body.push(chart("tickets-burndown", "Burndown", text, &days).into_any_element());
+            body.push(
+                chart(
+                    "tickets-burndown",
+                    &t!("tickets-plan-burndown"),
+                    text,
+                    &days,
+                )
+                .into_any_element(),
+            );
             // The burnup as its own chart: done as bars, the scope as a mark (v6 behaviour 80).
             let up: Vec<(String, f64, Option<f64>)> = s
                 .days
@@ -647,24 +697,29 @@ impl TicketsToolView {
             let text = s
                 .days
                 .iter()
-                .map(|d| format!("{} done {}, scope {}", d.day, d.done, d.scope))
+                .map(|d| {
+                    t!(
+                        "tickets-plan-burnup-day",
+                        day = d.day.to_string(),
+                        done = d.done,
+                        scope = d.scope
+                    )
+                })
                 .collect::<Vec<_>>()
                 .join("; ");
-            body.push(chart("tickets-burnup", "Burnup", text, &up).into_any_element());
+            body.push(
+                chart("tickets-burnup", &t!("tickets-plan-burnup"), text, &up).into_any_element(),
+            );
             if !s.unestimated.is_empty() {
                 let keys = s.unestimated.join(", ");
-                body.push(warning(format!("Unestimated, counted as 0: {keys}")).into_any_element());
+                body.push(warning(t!("tickets-plan-unestimated", keys = keys)).into_any_element());
             }
             if s.unverified > 0 {
                 let n = s.unverified;
-                body.push(
-                    warning(format!("{n} left out for an unverified state")).into_any_element(),
-                );
+                body.push(warning(t!("tickets-plan-unverified", count = n)).into_any_element());
             }
         } else {
-            body.push(
-                warning("No iteration yet: New Iteration plans one.".into()).into_any_element(),
-            );
+            body.push(warning(t!("tickets-plan-no-iteration")).into_any_element());
         }
         let bars: Vec<(String, f64, Option<f64>)> = s
             .velocity
@@ -672,26 +727,36 @@ impl TicketsToolView {
             .map(|v| (v.iteration.clone(), f64::from(v.done), None))
             .collect();
         let mean = s.velocity_mean.map_or_else(
-            || "not enough data".to_owned(),
-            |m| format!("{m:.1} {unit}, the mean of the last three"),
+            || t!("tickets-plan-no-data"),
+            |m| t!("tickets-plan-mean", mean = format!("{m:.1}"), unit = unit),
         );
         let text = s
             .velocity
             .iter()
-            .map(|v| format!("{} ended {} done {}", v.iteration, v.end, v.done))
-            .chain(std::iter::once(format!("velocity {mean}")))
+            .map(|v| {
+                t!(
+                    "tickets-plan-velocity-row",
+                    iteration = v.iteration.as_str(),
+                    end = v.end.to_string(),
+                    done = v.done
+                )
+            })
+            .chain(std::iter::once(t!(
+                "tickets-plan-velocity-mean",
+                mean = mean.as_str()
+            )))
             .collect::<Vec<_>>()
             .join("; ");
         body.push(
             chart(
                 "tickets-velocity",
-                &format!("Velocity: {mean}"),
+                &t!("tickets-plan-velocity", mean = mean.as_str()),
                 text,
                 &bars,
             )
             .into_any_element(),
         );
-        let iteration = panel("Iteration".into())
+        let iteration = panel(t!("tickets-plan-iteration"))
             .id("tickets-iteration")
             .flex_1()
             .min_w_0()
@@ -705,7 +770,7 @@ impl TicketsToolView {
             .children(body)
             .semantics(
                 Semantics::new(Role::Group)
-                    .name("Iteration")
+                    .name(t!("tickets-plan-iteration"))
                     .test_id("tickets-iteration"),
             );
         div()
@@ -720,6 +785,7 @@ impl TicketsToolView {
             .child(iteration)
             .semantics(
                 Semantics::new(Role::Group)
+                    // not-shown: the name of a method, alike in every language
                     .name("Scrum")
                     .test_id("tickets-scrum"),
             )
@@ -796,21 +862,29 @@ impl TicketsToolView {
             .map(|b| {
                 let t = b.ticket;
                 let mut name = if b.milestone() {
-                    format!("{} {} milestone on {}", t.key, t.item.title, b.start)
+                    t!(
+                        "tickets-plan-milestone",
+                        key = t.key.as_str(),
+                        title = t.item.title.as_str(),
+                        date = b.start.to_string()
+                    )
                 } else {
-                    format!(
-                        "{} {} from {} to {}",
-                        t.key, t.item.title, b.start, b.finish
+                    t!(
+                        "tickets-plan-bar",
+                        key = t.key.as_str(),
+                        title = t.item.title.as_str(),
+                        from = b.start.to_string(),
+                        to = b.finish.to_string()
                     )
                 };
                 if b.critical {
                     name.push_str(", critical");
                 }
                 if let Some(n) = b.late_by {
-                    name.push_str(&format!(", late by {n} days"));
+                    name = format!("{name}, {}", t!("tickets-plan-late", count = n));
                 }
                 if b.slack > 0 {
-                    name.push_str(&format!(", slack {} days", b.slack));
+                    name = format!("{name}, {}", t!("tickets-plan-slack", count = b.slack));
                 }
                 let after: Vec<&str> = b
                     .depends_on
@@ -818,7 +892,10 @@ impl TicketsToolView {
                     .map(|&i| sch.bars[i].ticket.key.as_str())
                     .collect();
                 if !after.is_empty() {
-                    name.push_str(&format!(", after {}", after.join(", ")));
+                    name = format!(
+                        "{name}, {}",
+                        t!("tickets-plan-after", keys = after.join(", "))
+                    );
                 }
                 let then = base.and_then(|b| b.entry(&t.item.id));
                 if let Some(v) = &variances {
@@ -902,7 +979,7 @@ impl TicketsToolView {
                             })
                             .when_some(b.late_by, |d, n| {
                                 d.child(
-                                    warning(format!("late by {n} days"))
+                                    warning(t!("tickets-plan-late", count = n))
                                         .absolute()
                                         .left(x(b.finish) + px(4.))
                                         .whitespace_nowrap(),
@@ -939,12 +1016,15 @@ impl TicketsToolView {
             .map(|&i| sch.bars[i].ticket.key.as_str())
             .collect();
         let mut head = if path.is_empty() {
-            "No critical path".to_owned()
+            t!("tickets-plan-no-path")
         } else {
-            format!("Critical path: {}", path.join(" → "))
+            t!("tickets-plan-path", path = path.join(" → "))
         };
         if let Some(f) = sch.finish {
-            head.push_str(&format!("  ·  finish {f}"));
+            head = format!(
+                "{head}  ·  {}",
+                t!("tickets-plan-finish", date = f.to_string())
+            );
         }
         div()
             .id("tickets-gantt")
@@ -959,7 +1039,7 @@ impl TicketsToolView {
             .children(
                 sch.cycles
                     .iter()
-                    .map(|cy| warning(format!("Not scheduled, in a cycle: {}", cy.join(" → ")))),
+                    .map(|cy| warning(t!("tickets-plan-cycle", path = cy.join(" → ")))),
             )
             .child(
                 div()
@@ -987,7 +1067,7 @@ impl TicketsToolView {
             )
             .semantics(
                 Semantics::new(Role::Group)
-                    .name("Gantt")
+                    .name(t!("tickets-plan-gantt"))
                     .test_id("tickets-gantt"),
             )
             .into_any_element()
@@ -1007,12 +1087,16 @@ impl TicketsToolView {
                 let cards: Vec<AnyElement> = cards
                     .iter()
                     .map(|t| {
-                        let due = t.item.planning.due.map(|d| format!("due {d}"));
+                        let due = t
+                            .item
+                            .planning
+                            .due
+                            .map(|d| t!("tickets-plan-due", date = d.to_string()));
                         self.plan_card(t, due, cx)
                     })
                     .collect();
                 let id = format!("tickets-quadrant-{}", q.name());
-                panel(format!("{}  {}", q.label(), cards.len()))
+                panel(format!("{}  {}", quadrant(q), cards.len()))
                     .id(SharedString::from(id.clone()))
                     .flex_1()
                     .min_w_0()
@@ -1022,7 +1106,7 @@ impl TicketsToolView {
                         this.drop_quadrant(&d.id, q, cx)
                     }))
                     .children(cards)
-                    .semantics(Semantics::new(Role::Group).name(q.label()).test_id(id))
+                    .semantics(Semantics::new(Role::Group).name(quadrant(q)).test_id(id))
                     .into_any_element()
             })
             .collect();
@@ -1035,14 +1119,17 @@ impl TicketsToolView {
             .flex()
             .flex_col()
             .gap_1()
-            .child(div().px_1().text_color(c(p.ui_muted)).child(format!(
-                "Important: priority high or critical. Urgent: marked urgent, or due within {days} days."
-            )))
+            .child(
+                div()
+                    .px_1()
+                    .text_color(c(p.ui_muted))
+                    .child(t!("tickets-plan-matrix-rule", count = days)),
+            )
             .child(div().flex().gap_1().children(cells))
             .child(div().flex().gap_1().children(bottom))
             .semantics(
                 Semantics::new(Role::Group)
-                    .name("Eisenhower")
+                    .name(t!("tickets-plan-eisenhower"))
                     .test_id("tickets-eisenhower"),
             )
             .into_any_element()
@@ -1055,32 +1142,36 @@ impl TicketsToolView {
             return div().into_any_element();
         };
         let title = if f.editing.is_some() {
-            "Edit iteration"
+            t!("tickets-plan-edit-title")
         } else {
-            "New iteration"
+            t!("tickets-plan-new-title")
         };
-        let rows =
-            ITER_FIELDS.iter().zip(f.fields.iter()).map(|(label, e)| {
-                div()
-                    .flex()
-                    .gap_2()
-                    .items_center()
-                    .child(
-                        div()
-                            .w(px(90.))
-                            .flex_none()
-                            .text_color(c(p.ui_dim))
-                            .child(*label),
-                    )
-                    .child(
-                        crate::metrics::field_frame()
-                            .flex_1()
-                            .child(e.clone())
-                            .semantics(Semantics::new(Role::TextInput).name(*label).test_id(
-                                format!("tickets-iteration-form-{}", label.to_lowercase()),
-                            )),
-                    )
-            });
+        let rows = ITER_FIELDS.iter().zip(f.fields.iter()).map(|(label, e)| {
+            div()
+                .flex()
+                .gap_2()
+                .items_center()
+                .child(
+                    div()
+                        .w(px(90.))
+                        .flex_none()
+                        .text_color(c(p.ui_dim))
+                        .child(iteration_field(label)),
+                )
+                .child(
+                    crate::metrics::field_frame()
+                        .flex_1()
+                        .child(e.clone())
+                        .semantics(
+                            Semantics::new(Role::TextInput)
+                                .name(iteration_field(label))
+                                .test_id(format!(
+                                    "tickets-iteration-form-{}",
+                                    label.to_lowercase()
+                                )),
+                        ),
+                )
+        });
         div()
             .id("tickets-iteration-form")
             .flex()
@@ -1088,7 +1179,11 @@ impl TicketsToolView {
             .gap_1()
             .px_3()
             .py_2()
-            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(title))
+            .child(
+                div()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(title.clone()),
+            )
             .children(rows)
             .child(
                 div()
@@ -1097,7 +1192,7 @@ impl TicketsToolView {
                     .gap_1()
                     .child(Self::button(
                         "tickets-iteration-form-save".into(),
-                        "Save".into(),
+                        t!("tickets-plan-save"),
                         false,
                         Effect::Write,
                         cx,
@@ -1105,7 +1200,7 @@ impl TicketsToolView {
                     ))
                     .child(Self::button(
                         "tickets-iteration-form-cancel".into(),
-                        "Cancel".into(),
+                        t!("tickets-plan-cancel"),
                         false,
                         Effect::None,
                         cx,

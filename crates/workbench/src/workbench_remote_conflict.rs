@@ -3,6 +3,7 @@
 //! sent before an answer that sends, and every upload is checked against the host version the
 //! user was shown, so a third change on the host asks again.
 
+use ferris_idea_i18n::t;
 use std::path::{Path, PathBuf};
 
 use gpui::{AppContext, Context, Window};
@@ -12,7 +13,9 @@ use crate::remote_conflict::{ConflictAnswer, question};
 use crate::{DiffView, MergeEvent, MergeView};
 
 /// Headers of the copy's and the host's side in the diff and the merge view.
-const SIDES: (&str, &str) = ("Your copy", "On the host");
+fn sides() -> (String, String) {
+    (t!("remote-side-yours"), t!("remote-side-host"))
+}
 
 fn name_of(path: &str) -> String {
     path.rsplit('/').next().unwrap_or(path).to_owned()
@@ -60,22 +63,22 @@ impl WorkbenchView {
         let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
         match answer {
             ConflictAnswer::Cancel => {
-                self.status = Some(format!(
-                    "Nothing was sent to {label}: your copy keeps its edits and the host keeps its version. Saving again asks again"
-                ));
+                self.status = Some(t!("remote-conflict-kept", file = &label));
                 self.focus_active(window, cx);
             }
             ConflictAnswer::Compare => {
                 let host_text = host.as_deref().map(text).unwrap_or_default();
                 let rows = ferris_idea_vcs::side_by_side(&text(&ours), &host_text);
                 let view = cx.new(|cx| {
-                    DiffView::new(format!("{name}: your copy and {label}"), rows, cx)
-                        .with_sides(SIDES.0, SIDES.1)
+                    DiffView::new(
+                        t!("remote-conflict-title", name = &name, file = &label),
+                        rows,
+                        cx,
+                    )
+                    .with_sides(&sides().0, &sides().1)
                 });
                 self.present_diff(view, window, cx);
-                self.status = Some(format!(
-                    "Nothing was sent to {label}. Save again to merge or overwrite"
-                ));
+                self.status = Some(t!("remote-conflict-compared", file = &label));
             }
             ConflictAnswer::Overwrite => {
                 // The copy goes over the version the user was shown, and only over that one.
@@ -91,7 +94,7 @@ impl WorkbenchView {
                     return;
                 };
                 let texts = [text(&opened.base), text(&ours), text(&host)];
-                let sides = (SIDES.0.to_owned(), SIDES.1.to_owned());
+                let sides = sides();
                 let target = key.clone();
                 let view = cx.new(|cx| MergeView::for_texts(target, name, texts, sides, cx));
                 self._merge_events = Some(cx.subscribe_in(
@@ -111,9 +114,7 @@ impl WorkbenchView {
                 ));
                 window.focus(&view.read(cx).focus(), cx);
                 self.merge = Some(view);
-                self.status = Some(format!(
-                    "Merging your copy with {label}: Apply uploads the result, closing sends nothing"
-                ));
+                self.status = Some(t!("remote-conflict-merging", file = &label));
             }
         }
         cx.notify();

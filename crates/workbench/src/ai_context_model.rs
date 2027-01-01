@@ -88,10 +88,12 @@ fn read_diff(root: &Path) -> Option<(String, usize)> {
             .diff_file(&s.path)
             .map(|d| d.hunks.join("\n"))
             .unwrap_or_default();
+        // not-shown: for the model
         parts.push(format!("diff --git a/{0} b/{0}\n{hunks}", s.path));
     }
     if !new.is_empty() {
         let names: Vec<&str> = new.iter().map(|s| s.path.as_str()).collect();
+        // not-shown: for the model
         parts.push(format!("Untracked files:\n{}", names.join("\n")));
     }
     Some((parts.join("\n\n"), status.len()))
@@ -130,6 +132,7 @@ pub fn git_diff(root: &Path) -> Option<(String, usize)> {
         if !text.is_empty() {
             text.push_str("\n\n");
         }
+        // not-shown: for the model
         text.push_str("Untracked files:\n");
         text.push_str(&new.join("\n"));
     }
@@ -352,6 +355,7 @@ pub fn commit_text(root: &Path, hash: &str) -> Option<String> {
             .ok()?;
         let files: Vec<&str> = d.changes.iter().map(|c| c.path.as_str()).collect();
         return Some(format!(
+            // not-shown: for the model
             "commit {hash}\n\n{}\n\n{}",
             d.message.trim_end(),
             files.join("\n")

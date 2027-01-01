@@ -3,6 +3,7 @@
 //! through [`WorkbenchView::closing_popup`] makes a mouse press outside it close it, and the window
 //! closes all of them when it stops being the active window. Dialogs are not registered.
 
+use ferris_idea_i18n::t;
 use gpui::{Context, Div, Entity, FocusHandle, Window, div, prelude::*};
 
 use super::WorkbenchView;
@@ -111,6 +112,7 @@ impl WorkbenchView {
             || self.view_menu
             || self.run_more_menu
             || self.settings_menu
+            || self.previews.menu.is_some()
             || self.change_bar.is_some()
             || self.find.as_ref().is_some_and(|f| f.menu.is_some())
     }
@@ -192,8 +194,10 @@ impl WorkbenchView {
                     // A name typed and not applied is kept for the next time and named
                     // (SPEC-0074 v3 behaviour 7).
                     if let (Some((old, new)), Some(at)) = (typed, at) {
-                        this.status = Some(format!(
-                            "Not renamed: '{old}' stays. Rename it again to go on with '{new}'."
+                        this.status = Some(t!(
+                            "e4-not-renamed",
+                            old = old.to_string(),
+                            new = new.to_string()
                         ));
                         this.rename_typed = Some((at.path, old, new));
                     }

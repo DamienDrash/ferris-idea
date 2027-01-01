@@ -614,9 +614,9 @@ impl Render for MergeView {
         let mut mono = font(crate::fonts::editor_family());
         mono.fallbacks = Some(gpui::FontFallbacks::from_fonts(vec![
             if cfg!(target_os = "macos") {
-                "Menlo".into()
+                "Menlo".into() // not-shown: name of a font
             } else {
-                "DejaVu Sans Mono".into()
+                "DejaVu Sans Mono".into() // not-shown: name of a font
             },
         ]));
         let open = self.open_conflicts();

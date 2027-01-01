@@ -1,6 +1,7 @@
 //! Rows, filter and selection of the Search Everywhere popup (`SPEC-0067` behaviours 2–4), without
 //! toolkit.
 
+use ferris_idea_i18n::t;
 use std::path::Path;
 
 use ferris_idea_languages::endpoints::EndpointHit;
@@ -172,16 +173,36 @@ impl Filter {
         }
     }
 
-    /// Tab label.
+    /// The name of the tab in ids.
     pub fn label(self) -> &'static str {
         match self {
+            // not-shown: id of the tab; `title` words it
             Filter::All => "All",
+            // not-shown: id of the tab; `title` words it
             Filter::Classes => "Classes",
+            // not-shown: id of the tab; `title` words it
             Filter::Files => "Files",
+            // not-shown: id of the tab; `title` words it
             Filter::Symbols => "Symbols",
+            // not-shown: id of the tab; `title` words it
             Filter::Actions => "Actions",
+            // not-shown: id of the tab; `title` words it
             Filter::Text => "Text",
+            // not-shown: id of the tab; `title` words it
             Filter::Endpoints => "Endpoints",
+        }
+    }
+
+    /// Tab label.
+    pub fn title(self) -> String {
+        match self {
+            Filter::All => t!("find-tab-all"),
+            Filter::Classes => t!("find-tab-classes"),
+            Filter::Files => t!("find-tab-files"),
+            Filter::Symbols => t!("find-tab-symbols"),
+            Filter::Actions => t!("find-tab-actions"),
+            Filter::Text => t!("find-tab-text"),
+            Filter::Endpoints => t!("find-tab-endpoints"),
         }
     }
 
@@ -251,13 +272,14 @@ pub fn command_hint(query: &str, key: &str) -> Option<String> {
     }
     let found = matching_commands(query);
     Some(if found.is_empty() {
-        format!("No command starts with {query}")
+        t!("find-no-command", query = query)
     } else {
         let names: Vec<&str> = found.iter().map(|f| f.command()).collect();
-        format!(
-            "{} · {key} opens the {} tab",
-            names.join("  "),
-            found[0].label()
+        t!(
+            "find-opens-tab",
+            commands = names.join("  "),
+            key = key,
+            tab = found[0].title()
         )
     })
 }

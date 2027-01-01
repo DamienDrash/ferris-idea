@@ -78,6 +78,25 @@ pub struct Explained {
     pub secondary: Option<Fix>,
     /// The muted line the transcript keeps ("Codex couldn't answer (model not available)").
     pub line: String,
+    /// What the sentence names, for a view that words the card by `kind`.
+    pub values: Values,
+}
+
+/// The values in the sentence of an [`Explained`] card.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Values {
+    /// The exit code of a crashed agent; `None` when a signal ended it.
+    pub code: Option<i32>,
+    /// The limit that stopped the turn.
+    pub limit: Option<String>,
+    /// The model the plan or the server does not have, if the error names it.
+    pub model: Option<String>,
+    /// Whether the plan is a ChatGPT account.
+    pub chatgpt: bool,
+    /// The address of a model server on this computer.
+    pub at: Option<String>,
+    /// When a used-up quota resets.
+    pub reset: Option<String>,
 }
 
 /// The model named by an agent's error that the person's plan does not include (`SPEC-0357`
@@ -160,6 +179,7 @@ pub fn explain(name: &str, problem: &Problem, log_error: Option<&str>, models: b
         fix,
         secondary,
         line: format!("{name} couldn't answer ({why})"),
+        values: Values::default(),
     };
     let text = match problem {
         Problem::Exited(code) => {
@@ -171,6 +191,10 @@ pub fn explain(name: &str, problem: &Problem, log_error: Option<&str>, models: b
                 log_error.map_or_else(|| "Restart the session to go on.".into(), first_sentence);
             return Explained {
                 line: format!("{name} ended unexpectedly"),
+                values: Values {
+                    code: *code,
+                    ..Values::default()
+                },
                 ..e(
                     "crashed",
                     format!("{name} stopped unexpectedly ({how})."),
@@ -182,14 +206,20 @@ pub fn explain(name: &str, problem: &Problem, log_error: Option<&str>, models: b
             };
         }
         Problem::Limit(l) => {
-            return e(
-                "limit",
-                format!("{name} stopped at {l}."),
-                "Send a shorter prompt or split the task.",
-                Fix::TryAgain,
-                None,
-                "limit reached",
-            );
+            return Explained {
+                values: Values {
+                    limit: Some(l.to_string()),
+                    ..Values::default()
+                },
+                ..e(
+                    "limit",
+                    format!("{name} stopped at {l}."),
+                    "Send a shorter prompt or split the task.",
+                    Fix::TryAgain,
+                    None,
+                    "limit reached",
+                )
+            };
         }
         Problem::Refusal => {
             return e(
@@ -222,6 +252,7 @@ pub fn explain(name: &str, problem: &Problem, log_error: Option<&str>, models: b
         } else {
             "your plan"
         };
+        let named = (!model.is_empty()).then(|| model.clone());
         let model = if model.is_empty() {
             "this model".to_owned()
         } else {
@@ -235,31 +266,46 @@ pub fn explain(name: &str, problem: &Problem, log_error: Option<&str>, models: b
                 "Set a model your plan includes in the agent's own settings.",
             )
         };
-        return e(
-            "model_not_in_plan",
-            format!("{name} can't use {model} with {account}."),
-            todo,
-            fix,
-            None,
-            "model not available",
-        );
+        return Explained {
+            values: Values {
+                model: named,
+                chatgpt: has(&["chatgpt"]),
+                ..Values::default()
+            },
+            ..e(
+                "model_not_in_plan",
+                format!("{name} can't use {model} with {account}."),
+                todo,
+                fix,
+                None,
+                "model not available",
+            )
+        };
     }
     let local = address(&text);
     let model_missing = has(&["model"]) && has(&["not found", "does not exist", "no such model"]);
     if let (Some(at), true) = (&local, model_missing) {
         let model = first_capture(r#"model\s+\\?["'`]?([A-Za-z0-9][\w.:/-]{0,79})"#, &text)
             .filter(|m| !matches!(m.as_str(), "not" | "does" | "is"));
-        return e(
-            "no_local_model",
-            match model {
-                Some(m) => format!("{at} has no model named {m}."),
-                None => format!("{at} has no such model."),
-            },
-            "Choose a model the server has, or pull it there.",
-            Fix::ChooseModel,
-            None,
-            "model not found",
-        );
+        let values = Values {
+            at: Some(at.to_string()),
+            model: model.clone(),
+            ..Values::default()
+        };
+        return Explained {
+            values,
+            ..e(
+                "no_local_model",
+                match model {
+                    Some(m) => format!("{at} has no model named {m}."),
+                    None => format!("{at} has no such model."),
+                },
+                "Choose a model the server has, or pull it there.",
+                Fix::ChooseModel,
+                None,
+                "model not found",
+            )
+        };
     }
     if has(&[
         "connection refused",
@@ -268,17 +314,23 @@ pub fn explain(name: &str, problem: &Problem, log_error: Option<&str>, models: b
         "failed to connect",
         "connect error",
     ]) {
-        return e(
-            "unreachable",
-            match &local {
-                Some(at) => format!("Nothing answers at {at}. Is the model server running?"),
-                None => format!("{name} can't reach its model server."),
+        return Explained {
+            values: Values {
+                at: local.clone(),
+                ..Values::default()
             },
-            "Start the server or check the network, then try again.",
-            Fix::TryAgain,
-            None,
-            "nothing answers",
-        );
+            ..e(
+                "unreachable",
+                match &local {
+                    Some(at) => format!("Nothing answers at {at}. Is the model server running?"),
+                    None => format!("{name} can't reach its model server."),
+                },
+                "Start the server or check the network, then try again.",
+                Fix::TryAgain,
+                None,
+                "nothing answers",
+            )
+        };
     }
     if model_missing || has(&["unknown model", "invalid model", "model_not_found"]) {
         return e(
@@ -304,17 +356,23 @@ pub fn explain(name: &str, problem: &Problem, log_error: Option<&str>, models: b
             r"(?i)(?:resets?|try again)\s+(?:at|in|after)\s+([^,;\n]{1,40}?)(?:\.\s|\.$|$)",
             &text,
         );
-        return e(
-            "quota",
-            match &reset {
-                Some(r) => format!("{name} has used up its quota until {r}."),
-                None => format!("{name} has used up its quota."),
+        return Explained {
+            values: Values {
+                reset: reset.clone(),
+                ..Values::default()
             },
-            "Wait for the quota to reset, or change the plan.",
-            Fix::TryAgain,
-            None,
-            "quota used up",
-        );
+            ..e(
+                "quota",
+                match &reset {
+                    Some(r) => format!("{name} has used up its quota until {r}."),
+                    None => format!("{name} has used up its quota."),
+                },
+                "Wait for the quota to reset, or change the plan.",
+                Fix::TryAgain,
+                None,
+                "quota used up",
+            )
+        };
     }
     if has(&["rate limit", "rate_limit", "too many requests"]) || lower.starts_with("429") {
         return e(
@@ -478,6 +536,7 @@ mod tests {
             quota.sentence,
             "Codex has used up its quota until 14:00 UTC."
         );
+        assert_eq!(quota.values.reset.as_deref(), Some("14:00 UTC"));
         assert_eq!(turn("429 Too Many Requests").kind, "rate_limit");
         let auth = turn("401 Unauthorized: not logged in");
         assert_eq!((auth.kind, auth.fix), ("not_signed_in", Fix::SignIn));

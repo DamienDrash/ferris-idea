@@ -14,23 +14,22 @@
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
+use std::rc::Rc;
 
-use gpui::{Context, FocusHandle, Window, div, prelude::*, px};
+use ferris_idea_i18n::{protected, t};
+use gpui::{Context, FocusHandle, KeyDownEvent, ScrollHandle, Window, div, prelude::*, px};
 use serde_json::{Value, json};
 
 use crate::change_sets_model::{
     Action, ChangeSetCall, FileView, HunkView, HybridShown, HybridToggle, SetDetail, SetRow, call,
     hybrid_shown, hybrid_toggle, outcome, parse_detail, parse_sets, request, selection,
 };
+use crate::dialog_keys::Control;
 use crate::palette::{Palette, Status};
+use crate::said::Said;
 use crate::semantics::{Annotated, AxAction, Effect, Reserved, Role, Semantics};
+use crate::tool_keys::{Press, ToolKey, ToolKeys};
 use crate::workbench_view::c;
-
-/// What the window shows for a project on another machine (behaviour 35).
-pub const REMOTE: &str = "Change sets are shown for projects on this machine only";
-
-/// What the window says beside the check boxes (behaviour 38).
-pub const DROPPED: &str = "Accept applies the checked hunks; unchecked ones are dropped";
 
 /// What one round of reading answered.
 struct Read {
@@ -54,13 +53,19 @@ pub struct ChangeSetsToolView {
     /// The sets were read once.
     loaded: bool,
     /// The last message and whether it is a refusal (behaviour 42).
-    message: Option<(String, bool)>,
+    message: Option<(Said, bool)>,
+    /// The language the sets were read in.
+    language: u64,
     /// The project lies on another machine.
     remote: bool,
     /// The grant file the hybrid-mode switch lies beside (behaviour 66).
     grant: Option<PathBuf>,
     /// The switch as last read.
     hybrid: HybridShown,
+    /// The buttons by keyboard (v10 behaviour 71).
+    keys: ToolKeys<Self>,
+    /// Of the list of sets.
+    list_scroll: ScrollHandle,
 }
 
 fn secret(path: &str) -> bool {
@@ -108,6 +113,11 @@ fn read(root: PathBuf, kept: Option<String>) -> Read {
     }
 }
 
+/// Why a call was refused, in the language of the moment it is shown.
+fn refusal(why: String) -> Said {
+    Said::new(move || crate::crate_words::said(&why))
+}
+
 impl ChangeSetsToolView {
     /// The window of the project at `root`.
     pub fn new(root: PathBuf, cx: &mut Context<Self>) -> Self {
@@ -121,9 +131,12 @@ impl ChangeSetsToolView {
             busy: false,
             loaded: false,
             message: None,
+            language: ferris_idea_i18n::revision(),
             remote: false,
             grant: None,
             hybrid: HybridShown::NoSettings,
+            keys: ToolKeys::new(),
+            list_scroll: ScrollHandle::new(),
         }
     }
 
@@ -146,10 +159,28 @@ impl ChangeSetsToolView {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
-        self.message = Some(match hybrid_toggle(&grant, &self.hybrid, what, now) {
-            Ok(said) => (said, false),
-            Err(why) => (why, true),
-        });
+        let shown = self.hybrid.clone();
+        let done = hybrid_toggle(&grant, &shown, what, now);
+        let refused = done.is_err();
+        // Said again in the language of the moment: the change itself is not made twice.
+        let said = match &done {
+            Ok(_) => match (what, &shown) {
+                (HybridToggle::Switch, HybridShown::Off) => {
+                    Said::new(|| String::from(protected!("change-sets-hybrid-now-on")))
+                }
+                (HybridToggle::Switch, _) => {
+                    Said::new(|| String::from(protected!("change-sets-hybrid-now-off")))
+                }
+                (HybridToggle::AllowRuns, HybridShown::On { allow_runs, .. }) if !*allow_runs => {
+                    Said::new(|| String::from(protected!("change-sets-runs-again")))
+                }
+                (HybridToggle::AllowRuns, _) => {
+                    Said::new(|| String::from(protected!("change-sets-runs-no-more")))
+                }
+            },
+            Err(why) => Said::from(why.clone()),
+        };
+        self.message = Some((said, refused));
         self.hybrid = hybrid_shown(Some(&grant));
         cx.notify();
     }
@@ -170,8 +201,8 @@ impl ChangeSetsToolView {
     }
 
     /// The last message and whether it is a refusal.
-    pub fn message(&self) -> Option<(&str, bool)> {
-        self.message.as_ref().map(|(m, e)| (m.as_str(), *e))
+    pub fn message(&self) -> Option<(String, bool)> {
+        self.message.as_ref().map(|(m, e)| (m.text(), *e))
     }
 
     /// A call runs.
@@ -217,11 +248,13 @@ impl ChangeSetsToolView {
         if self.selected != r.selected {
             self.unchecked.clear();
         }
+        // What a key was about to accept may read otherwise now.
+        self.keys.content_changed();
         self.rows = r.rows;
         self.selected = r.selected;
         self.detail = r.detail;
         if let Some(e) = r.error {
-            self.message = Some((e, true));
+            self.message = Some((refusal(e), true));
         }
         cx.notify();
     }
@@ -276,15 +309,18 @@ impl ChangeSetsToolView {
             let (answer, r) = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.message = Some(match &answer {
-                    Ok(v) => (outcome(&action, v), false),
-                    Err(e) => (e.clone(), true),
+                    Ok(v) => {
+                        let (action, v) = (action.clone(), v.clone());
+                        (Said::new(move || outcome(&action, &v)), false)
+                    }
+                    Err(e) => (refusal(e.clone()), true),
                 });
                 // A file decided keeps none of its unchecked marks.
                 this.unchecked.clear();
                 let error = r.error.clone();
                 this.take(Read { error: None, ..r }, cx);
                 if let (Some(e), Ok(_)) = (error, &answer) {
-                    this.message = Some((e, true));
+                    this.message = Some((refusal(e), true));
                 }
             });
         })
@@ -299,12 +335,17 @@ impl ChangeSetsToolView {
         action: Action,
         reserved: bool,
         cx: &mut Context<Self>,
-    ) -> gpui::Stateful<gpui::Div> {
+    ) -> gpui::Div {
         let p = Palette::current();
         let enabled = !self.busy;
+        // Every decision on an agent's change is the person's, by keyboard too.
+        let control = Control::button(id.clone()).decides(true);
+        let done = action.clone();
+        let press: Press<Self> = Rc::new(move |this, _, cx| this.act(done.clone(), cx));
         let mut sem = Semantics::new(Role::Button)
             .name(title)
             .test_id(id.clone())
+            .focused(self.keys.on(&id))
             .enabled(enabled)
             .action(AxAction::Click)
             .effects(&[if action.writes() {
@@ -315,7 +356,7 @@ impl ChangeSetsToolView {
         if reserved && action.writes() {
             sem = sem.reserved(Reserved::Decision);
         }
-        div()
+        let button = div()
             .id(gpui::SharedString::from(id))
             .h(px(22.))
             .px(px(6.))
@@ -330,20 +371,36 @@ impl ChangeSetsToolView {
             .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
                 window.focus(&this.focus, cx);
                 this.act(action.clone(), cx);
-            }))
+            }));
+        self.keys.stop(control, true, press, button, cx)
+    }
+
+    /// The keys of the buttons (v10 behaviour 71).
+    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match self.keys.key(event, &self.focus, window, cx) {
+            ToolKey::Pass => return,
+            ToolKey::Taken => {}
+            ToolKey::Refused(why) => {
+                self.message = Some((Said::new(move || why.text()), true));
+            }
+            ToolKey::Press(press) => press(self, window, cx),
+        }
+        cx.stop_propagation();
+        cx.notify();
     }
 
     /// The hybrid-mode switch and Allow runs (behaviour 66).
     fn hybrid_row(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let p = Palette::current();
         let check = |id: &'static str,
-                     label: &'static str,
+                     label: String,
                      line: String,
                      on: bool,
                      reserved: Reserved,
                      what: HybridToggle,
                      cx: &mut Context<Self>| {
-            div()
+            let press: Press<Self> = Rc::new(move |this, _, cx| this.toggle_hybrid(what, cx));
+            let el = div()
                 .id(id)
                 .px_1()
                 .flex()
@@ -363,28 +420,31 @@ impl ChangeSetsToolView {
                         .value(line)
                         .checked(on)
                         .test_id(id)
+                        .focused(self.keys.on(id))
                         .action(AxAction::Click)
                         .reserved(reserved),
                 )
                 .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
                     window.focus(&this.focus, cx);
                     this.toggle_hybrid(what, cx);
-                }))
+                }));
+            let control = Control::check(id).decides(true);
+            self.keys.stop(control, false, press, el, cx)
         };
         let row = div().flex_none().px_2().pb_1().flex().flex_col();
-        let switch_line = "Agents' writes wait here for your review".to_owned();
+        let switch_line = String::from(protected!("change-sets-hybrid-line"));
         match &self.hybrid {
             HybridShown::NoSettings => row
                 .child(
                     div()
                         .text_color(c(p.ui_dim))
-                        .child("No settings folder: hybrid mode cannot be read"),
+                        .child(String::from(protected!("change-sets-hybrid-unreadable"))),
                 )
                 .into_any_element(),
             HybridShown::Off => row
                 .child(check(
                     "hybrid-mode",
-                    "Hybrid mode",
+                    String::from(protected!("change-sets-hybrid")),
                     switch_line,
                     false,
                     Reserved::Settings,
@@ -395,7 +455,7 @@ impl ChangeSetsToolView {
             HybridShown::Broken(why) => row
                 .child(check(
                     "hybrid-mode",
-                    "Hybrid mode",
+                    String::from(protected!("change-sets-hybrid")),
                     switch_line,
                     true,
                     Reserved::Decision,
@@ -407,10 +467,16 @@ impl ChangeSetsToolView {
                         .id("hybrid-mode-problem")
                         .pl_3()
                         .text_color(c(p.status_text(Status::Warning)))
-                        .child(format!("Counts as on: {why}"))
+                        .child(String::from(protected!(
+                            "change-sets-hybrid-counts-on",
+                            why = why
+                        )))
                         .semantics(
                             Semantics::new(Role::Status)
-                                .name(format!("Counts as on: {why}"))
+                                .name(String::from(protected!(
+                                    "change-sets-hybrid-counts-on",
+                                    why = why
+                                )))
                                 .test_id("hybrid-mode-problem"),
                         ),
                 )
@@ -423,8 +489,12 @@ impl ChangeSetsToolView {
                 let when = crate::history_model::stamp(since * 1000, &jiff::tz::TimeZone::system());
                 row.child(check(
                     "hybrid-mode",
-                    "Hybrid mode",
-                    format!("{switch_line} · On since {when}, turned on by {by}"),
+                    String::from(protected!("change-sets-hybrid")),
+                    String::from(protected!(
+                        "change-sets-hybrid-since",
+                        when = &when,
+                        by = by.as_str()
+                    )),
                     true,
                     Reserved::Decision,
                     HybridToggle::Switch,
@@ -432,8 +502,8 @@ impl ChangeSetsToolView {
                 ))
                 .child(div().pl_3().child(check(
                     "hybrid-allow-runs",
-                    "Allow runs",
-                    "Agents may still start programs, tests and terminals".to_owned(),
+                    String::from(protected!("change-sets-allow-runs")),
+                    String::from(protected!("change-sets-allow-runs-line")),
                     *allow_runs,
                     Reserved::Decision,
                     HybridToggle::AllowRuns,
@@ -453,7 +523,10 @@ impl ChangeSetsToolView {
             second.push_str(" · ");
             second.push_str(t);
         }
-        div()
+        let stop = format!("change-sets-set-{}", r.id);
+        let shown = r.id.clone();
+        let press: Press<Self> = Rc::new(move |this, _, cx| this.select(&shown, cx));
+        let row = div()
             .id(("change-sets-row", i))
             .px_2()
             .py_1()
@@ -473,7 +546,8 @@ impl ChangeSetsToolView {
             .semantics(
                 Semantics::new(Role::ListItem)
                     .name(format!("{} — {}", r.name, r.counts_text()))
-                    .test_id(format!("change-sets-set-{}", r.id))
+                    .test_id(stop.clone())
+                    .focused(self.keys.on(&stop))
                     .selected(on)
                     .action(AxAction::Click)
                     .effects(&[Effect::None]),
@@ -481,7 +555,12 @@ impl ChangeSetsToolView {
             .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
                 window.focus(&this.focus, cx);
                 this.select(&id, cx);
-            }))
+            }));
+        // The list scrolls apart from the selected set.
+        let shown = (self.keys.on(&stop)).then(|| self.keys.shown(&self.list_scroll));
+        (self.keys)
+            .stop(Control::button(stop), false, press, row, cx)
+            .children(shown)
     }
 
     fn hunk(&self, f: &FileView, h: &HunkView, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -511,34 +590,44 @@ impl ChangeSetsToolView {
             .text_color(c(p.ui_muted))
             .child(h.header());
         let header = if h.rejected {
-            header.child(div().text_color(c(p.ui_dim)).child("Rejected"))
+            header.child(
+                div()
+                    .text_color(c(p.ui_dim))
+                    .child(String::from(protected!("change-sets-rejected"))),
+            )
         } else {
             let check_id = format!("change-sets-check-{key}");
             let (cp, cn) = (path.clone(), n);
-            header
-                .child(
-                    div()
-                        .id(gpui::SharedString::from(check_id.clone()))
-                        .px_1()
-                        .rounded(px(4.))
-                        .hover(|s| s.bg(c(p.toolbar_hover)))
-                        .child(if checked { "☑ Accept" } else { "☐ Accept" })
-                        .semantics(
-                            Semantics::new(Role::CheckBox)
-                                .name("Accept")
-                                .test_id(check_id)
-                                .checked(checked)
-                                .enabled(!self.busy)
-                                .action(AxAction::Click)
-                                .effects(&[Effect::None]),
-                        )
-                        .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                            this.toggle_hunk(&cp, cn, cx)
-                        })),
+            let (pp, control) = (path.clone(), Control::check(check_id.clone()));
+            let press: Press<Self> = Rc::new(move |this, _, cx| this.toggle_hunk(&pp, n, cx));
+            let check = div()
+                .id(gpui::SharedString::from(check_id.clone()))
+                .px_1()
+                .rounded(px(4.))
+                .hover(|s| s.bg(c(p.toolbar_hover)))
+                .child(format!(
+                    "{} {}",
+                    if checked { "☑" } else { "☐" },
+                    String::from(protected!("change-sets-accept-check"))
+                ))
+                .semantics(
+                    Semantics::new(Role::CheckBox)
+                        .name(String::from(protected!("change-sets-accept-check")))
+                        .test_id(check_id.clone())
+                        .focused(self.keys.on(&check_id))
+                        .checked(checked)
+                        .enabled(!self.busy)
+                        .action(AxAction::Click)
+                        .effects(&[Effect::None]),
                 )
+                .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                    this.toggle_hunk(&cp, cn, cx)
+                }));
+            header
+                .child(self.keys.stop(control, true, press, check, cx))
                 .child(self.button(
                     format!("change-sets-reject-hunk-{key}"),
-                    "Reject",
+                    &String::from(protected!("change-sets-reject")),
                     Action::RejectHunk(path, n),
                     false,
                     cx,
@@ -568,14 +657,14 @@ impl ChangeSetsToolView {
             buttons = buttons
                 .child(self.button(
                     format!("change-sets-accept-file-{path}"),
-                    "Accept File",
+                    &String::from(protected!("change-sets-accept-file")),
                     Action::AcceptFile(path.clone()),
                     f.secret,
                     cx,
                 ))
                 .child(self.button(
                     format!("change-sets-reject-file-{path}"),
-                    "Reject File",
+                    &String::from(protected!("change-sets-reject-file")),
                     Action::RejectFile(path.clone()),
                     f.secret,
                     cx,
@@ -584,7 +673,7 @@ impl ChangeSetsToolView {
         if f.applied() {
             buttons = buttons.child(self.button(
                 format!("change-sets-undo-file-{path}"),
-                "Undo File",
+                &String::from(protected!("change-sets-undo-file")),
                 Action::UndoFile(path.clone()),
                 f.secret,
                 cx,
@@ -620,7 +709,7 @@ impl ChangeSetsToolView {
                 d.child(
                     div()
                         .text_color(c(p.ui_dim))
-                        .child("Text withheld: the name commonly holds secrets"),
+                        .child(String::from(protected!("change-sets-withheld"))),
                 )
             })
             .children(hunks)
@@ -642,7 +731,8 @@ impl ChangeSetsToolView {
             .py_2()
             .flex()
             .flex_col()
-            .overflow_y_scroll();
+            .overflow_y_scroll()
+            .track_scroll(&self.keys.scroll);
         let Some(d) = self.detail.clone() else {
             return pane;
         };
@@ -652,14 +742,14 @@ impl ChangeSetsToolView {
             set_buttons = set_buttons
                 .child(self.button(
                     "change-sets-accept-all".into(),
-                    "Accept All",
+                    &String::from(protected!("change-sets-accept-all")),
                     Action::AcceptSet,
                     secret_inside,
                     cx,
                 ))
                 .child(self.button(
                     "change-sets-reject-all".into(),
-                    "Reject All",
+                    &String::from(protected!("change-sets-reject-all")),
                     Action::RejectSet,
                     false,
                     cx,
@@ -668,7 +758,7 @@ impl ChangeSetsToolView {
         if d.any_applied() {
             set_buttons = set_buttons.child(self.button(
                 "change-sets-undo".into(),
-                "Undo",
+                &String::from(protected!("change-sets-undo")),
                 Action::UndoSet,
                 secret_inside,
                 cx,
@@ -690,9 +780,15 @@ impl ChangeSetsToolView {
                 .child(set_buttons),
         )
         .children(d.meta.iter().map(|(label, value)| {
-            div()
-                .text_color(c(p.ui_muted))
-                .child(format!("{label}: {value}"))
+            div().text_color(c(p.ui_muted)).child(format!(
+                "{}: {value}",
+                match *label {
+                    "Task" => t!("change-sets-meta-task"),
+                    "Agent" => t!("change-sets-meta-agent"),
+                    "Model" => t!("change-sets-meta-model"),
+                    _ => t!("change-sets-meta-cost"),
+                }
+            ))
         }))
         .when_some(d.notice.clone(), |e, n| {
             e.child(div().text_color(c(p.ui_dim)).whitespace_normal().child(n))
@@ -703,7 +799,7 @@ impl ChangeSetsToolView {
                     .mt_1()
                     .text_xs()
                     .text_color(c(p.ui_dim))
-                    .child(DROPPED),
+                    .child(String::from(protected!("change-sets-dropped"))),
             )
         })
         .children(files)
@@ -711,14 +807,21 @@ impl ChangeSetsToolView {
 }
 
 impl Render for ChangeSetsToolView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // SPEC-0369: what was read is worded in the language it was read in, so it is read again.
+        let language = ferris_idea_i18n::revision();
+        if self.language != language && self.loaded && !self.remote && !self.busy {
+            self.language = language;
+            self.refresh(cx);
+        }
+        self.keys.begin(window);
         let p = Palette::current();
         let message = if self.remote {
-            Some((REMOTE.to_owned(), false))
+            Some((t!("change-sets-remote"), false))
         } else if self.loaded && self.rows.is_empty() && self.message.is_none() {
-            Some(("No change sets in this project".to_owned(), false))
+            Some((t!("change-sets-empty"), false))
         } else {
-            self.message.clone()
+            self.message.as_ref().map(|(m, e)| (m.text(), *e))
         };
         let refresh = div()
             .id("change-sets-refresh")
@@ -729,11 +832,12 @@ impl Render for ChangeSetsToolView {
             .rounded(px(4.))
             .text_color(c(p.ui_muted))
             .hover(|s| s.bg(c(p.toolbar_hover)))
-            .child("Refresh")
+            .child(t!("change-sets-refresh"))
             .semantics(
                 Semantics::new(Role::Button)
-                    .name("Refresh")
+                    .name(t!("change-sets-refresh"))
                     .test_id("change-sets-refresh")
+                    .focused(self.keys.on("change-sets-refresh"))
                     .action(AxAction::Click)
                     .effects(&[Effect::None]),
             )
@@ -742,6 +846,18 @@ impl Render for ChangeSetsToolView {
                 this.message = None;
                 this.refresh(cx);
             }));
+        let press: Press<Self> = Rc::new(|this, _, cx| {
+            this.message = None;
+            this.refresh(cx);
+        });
+        let refresh = (self.keys).stop(
+            Control::button("change-sets-refresh"),
+            false,
+            press,
+            refresh,
+            cx,
+        );
+        let hybrid = (!self.remote).then(|| self.hybrid_row(cx));
         let rows: Vec<_> = self
             .rows
             .clone()
@@ -749,9 +865,12 @@ impl Render for ChangeSetsToolView {
             .enumerate()
             .map(|(i, r)| self.set_row(i, r, cx))
             .collect();
+        let detail = self.detail_pane(cx);
+        self.keys.end(&self.focus, window, cx);
         div()
             .id("change-sets-tool-window")
             .track_focus(&self.focus)
+            .capture_key_down(cx.listener(Self::on_key))
             .size_full()
             .flex()
             .flex_col()
@@ -784,7 +903,7 @@ impl Render for ChangeSetsToolView {
                         )
                     }),
             )
-            .when(!self.remote, |d| d.child(self.hybrid_row(cx)))
+            .children(hybrid)
             .child(
                 div()
                     .flex_1()
@@ -800,14 +919,15 @@ impl Render for ChangeSetsToolView {
                             .border_r_1()
                             .border_color(c(p.separator))
                             .overflow_y_scroll()
+                            .track_scroll(&self.list_scroll)
                             .children(rows)
                             .semantics(
                                 Semantics::new(Role::List)
-                                    .name("Change sets")
+                                    .name(t!("change-sets-list"))
                                     .test_id("change-sets-list"),
                             ),
                     )
-                    .child(self.detail_pane(cx)),
+                    .child(detail),
             )
     }
 }

@@ -27,6 +27,12 @@ pub struct IdeAction {
 #[action(namespace = ferris_idea, no_json)]
 pub struct QuitIde;
 
+/// Changes from a language of the person's own to the bundled one behind it (`SPEC-0369` behaviour
+/// 37).
+#[derive(Clone, PartialEq, Debug, gpui::Action)]
+#[action(namespace = ferris_idea, no_json)]
+pub struct BundledLanguage;
+
 /// Key context of the display-only bindings; no element sets it.
 const MENU_ONLY: &str = "IdeMenuOnly";
 
@@ -92,14 +98,15 @@ pub fn toolkit_keystroke(k: &Keystroke) -> Option<String> {
 /// so the status says which action a key reached ("Resume Program (⌥⌘R) is not available here";
 /// hand test 8 of round 4 showed only the id).
 pub fn unavailable(id: &str, keymap: &ferris_idea_ui::keymap::Keymap) -> String {
-    let (title, _) = ferris_idea_languages::everywhere::action_title(id);
-    match keymap.shortcuts(id).first() {
-        Some(s) => format!(
-            "{title} ({}) is not available here",
-            s.display(cfg!(target_os = "macos"))
-        ),
-        None => format!("{title} is not available here"),
-    }
+    let title = match ferris_idea_ui::menus::menu_title(id) {
+        Some((title, _)) => menu_texts::entry(id, title),
+        None => crate::action_names::name(id),
+    };
+    let action = match keymap.shortcuts(id).first() {
+        Some(s) => format!("{title} ({})", s.display(cfg!(target_os = "macos"))),
+        None => title,
+    };
+    t!("menu-not-here", action = action)
 }
 
 /// Menu items that leave a chord to another item that has it too (`SPEC-0124` v18 behaviour 20):
@@ -242,39 +249,50 @@ fn layout_items(entries: &[LayoutItem]) -> Vec<MenuItem> {
 fn items(entries: &[Entry], layouts: &[LayoutItem], titles: &UndoTitles) -> Vec<MenuItem> {
     entries
         .iter()
-        .map(|e| match e {
-            Entry::Action(label, id) => MenuItem::action(
-                edit_title(id, label, titles),
-                IdeAction { id: id.to_string() },
-            ),
-            Entry::Separator => MenuItem::separator(),
-            // The saved layouts are not in the static menus.
-            Entry::Sub(name, _) if *name == ferris_idea_ui::menus::LAYOUTS => {
-                MenuItem::submenu(Menu {
-                    name: menu_texts::group(name).into(),
-                    items: layout_items(layouts),
-                    disabled: false,
-                })
+        .flat_map(|e| {
+            match e {
+                Entry::Action(_, id) => crate::agents_unseen::menu_items(id),
+                _ => None,
             }
-            Entry::Sub(name, sub) => MenuItem::submenu(Menu {
-                name: menu_texts::group(name).into(),
-                items: items(sub, layouts, titles),
-                disabled: false,
-            }),
+            .unwrap_or_else(|| vec![item(e, layouts, titles)])
         })
         .collect()
+}
+
+fn item(entry: &Entry, layouts: &[LayoutItem], titles: &UndoTitles) -> MenuItem {
+    match entry {
+        Entry::Action(label, id) => MenuItem::action(
+            edit_title(id, label, titles),
+            IdeAction { id: id.to_string() },
+        ),
+        Entry::Separator => MenuItem::separator(),
+        // The saved layouts are not in the static menus.
+        Entry::Sub(name, _) if *name == ferris_idea_ui::menus::LAYOUTS => MenuItem::submenu(Menu {
+            name: menu_texts::group(name).into(),
+            items: layout_items(layouts),
+            disabled: false,
+        }),
+        Entry::Sub(name, sub) => MenuItem::submenu(Menu {
+            name: menu_texts::group(name).into(),
+            items: items(sub, layouts, titles),
+            disabled: false,
+        }),
+    }
 }
 
 /// The application menu: About, Settings, Services, Quit.
 fn app_menu() -> Menu {
     Menu {
+        // not-shown: the name of the program
         name: "Ferris IDEA".into(),
         disabled: false,
         items: vec![
             // D62 (hand test 205): name and version, as every macOS application shows them.
+            // not-shown: the id of the action
             MenuItem::action(t!("menu-about"), IdeAction { id: "About".into() }),
             MenuItem::separator(),
             MenuItem::action(
+                // not-shown: the entry of the table
                 menu_texts::entry("ShowSettings", "Settings…"),
                 IdeAction {
                     id: "ShowSettings".into(),
@@ -347,7 +365,9 @@ pub fn install(cx: &mut App) {
     let menu_only = KeyBindingContextPredicate::parse(MENU_ONLY)
         .ok()
         .map(std::rc::Rc::new);
-    for id in std::iter::once("ShowSettings").chain(menu_actions()) {
+    let hidden = crate::workbench_view::show_as::hidden_actions(cx);
+    let actions = std::iter::once("ShowSettings").chain(menu_actions());
+    for id in actions.filter(|id| !hidden.contains(id)) {
         if let Some(keys) = menu_shortcut(id) {
             let keys = localized_keys(&keys, mapper.get_key_equivalents());
             let action = Box::new(IdeAction { id: id.to_owned() });
@@ -390,7 +410,25 @@ fn layouts(cx: &App) -> Vec<LayoutItem> {
     }
 }
 
+/// The id with which the menu in the window sends [`BundledLanguage`].
+// not-shown: the id of the action
+pub const BUNDLED_LANGUAGE: &str = "FerrisIDEA.BundledLanguage";
+
+/// The last entry of the View menu while a language of the person's own is in use (`SPEC-0369`
+/// behaviour 36). Its words are always Ferris IDEA's.
+fn way_back_title() -> Option<ferris_idea_i18n::Protected> {
+    let own = ferris_idea_i18n::own_in_use()?;
+    let base = crate::language::name_of(&own.based_on);
+    let name = &own.name;
+    Some(ferris_idea_i18n::protected!(
+        "own-lang-menu",
+        name = name,
+        base = base
+    ))
+}
+
 /// The id with which the menu in the window ends the program ([`QuitIde`]).
+// not-shown: the id of the action
 pub const EXIT: &str = "Exit";
 
 fn window_item(label: &str, id: &str, enabled: bool, checked: bool) -> MenuEntry {
@@ -445,13 +483,16 @@ fn window_items(entries: &[Entry], layouts: &[LayoutItem], titles: &UndoTitles) 
 pub fn window_menus(cx: &App) -> Vec<(&'static str, Vec<MenuEntry>)> {
     let titles = cx.try_global::<UndoTitles>().cloned().unwrap_or_default();
     let layouts = layouts(cx);
+    let hidden = crate::workbench_view::show_as::hidden_actions(cx);
     MENUS
         .iter()
         .map(|(name, entries)| {
-            let mut items = window_items(entries, &layouts, &titles);
+            let mut items = window_items(&without(entries, &hidden), &layouts, &titles);
             let more = match *name {
                 "File" => Some((t!("menu-exit"), EXIT)),
+                // not-shown: the id of the action
                 "Help" => Some((t!("menu-about"), "About")),
+                "View" => way_back_title().map(|title| (title.into(), BUNDLED_LANGUAGE)),
                 _ => None,
             };
             if let Some((label, id)) = more {
@@ -470,19 +511,56 @@ pub fn follow_language(cx: &mut App) {
     }
 }
 
+/// Takes the views of a file out of the menus and their keys away, or brings them back, after previews
+/// were switched off or on (`SPEC-0394` behaviour 29).
+pub(crate) fn follow_previews(cx: &mut App) {
+    if cx.has_global::<FollowsLayout>() {
+        install(cx);
+    }
+}
+
+/// The entries of a menu without the actions `hidden`; a line that would stand beside another goes too.
+fn without(entries: &[Entry], hidden: &[&str]) -> Vec<Entry> {
+    let mut left: Vec<Entry> = Vec::new();
+    for entry in entries {
+        let gone = match entry {
+            Entry::Action(_, id) => hidden.contains(id),
+            Entry::Separator => matches!(left.last(), None | Some(Entry::Separator)),
+            Entry::Sub(..) => false,
+        };
+        if !gone {
+            left.push(*entry);
+        }
+    }
+    left
+}
+
 /// Builds the menus from the static entries, the saved layouts and the titles of Undo and Redo.
 fn set_menus(cx: &mut App) {
     let titles = cx.try_global::<UndoTitles>().cloned().unwrap_or_default();
     let layouts = layouts(cx);
+    let hidden = crate::workbench_view::show_as::hidden_actions(cx);
     // macOS lists the open windows in this menu, whatever it is called.
     gpui::set_window_menu_name(menu_texts::group("Window"));
     let mut menus = vec![app_menu()];
-    menus.extend(MENUS.iter().map(|(name, entries)| Menu {
-        name: menu_texts::group(name).into(),
-        items: items(entries, &layouts, &titles),
-        disabled: false,
+    menus.extend(MENUS.iter().map(|(name, entries)| {
+        let mut items = items(&without(entries, &hidden), &layouts, &titles);
+        if *name == "View"
+            && let Some(title) = way_back_title()
+        {
+            items.push(MenuItem::separator());
+            items.push(MenuItem::action(title.to_string(), BundledLanguage));
+        }
+        Menu {
+            name: menu_texts::group(name).into(),
+            items,
+            disabled: false,
+        }
     }));
     cx.set_menus(menus);
+    // The menu of the icon in the Dock; elsewhere the program stays in the task bar with a window.
+    #[cfg(target_os = "macos")]
+    cx.set_dock_menu(crate::agents_unseen::icon_menu());
 }
 
 #[cfg(test)]
@@ -497,6 +575,22 @@ mod tests {
         assert!(shown.changed(None), "a US keyboard");
         assert!(!shown.changed(None));
         assert!(shown.changed(german()));
+    }
+
+    /// SPEC-0394 AK-19: without previews the View menu has none of the three, and no line too many.
+    #[test]
+    fn hidden_actions_leave_the_menu_without_a_trace() {
+        let view = MENUS.iter().find(|(n, _)| *n == "View").unwrap().1;
+        let hidden = [
+            "FerrisIDEA.ViewCode",
+            "FerrisIDEA.ViewSplit",
+            "FerrisIDEA.ViewPreview",
+        ];
+        assert_eq!(without(view, &[]).len(), view.len());
+        let left = without(view, &hidden);
+        assert_eq!(left.len(), view.len() - 4, "the three and their line");
+        let lines = |two: &[Entry]| two.iter().all(|e| *e == Entry::Separator);
+        assert!(!left.windows(2).any(lines));
     }
 
     #[test]
@@ -690,6 +784,8 @@ mod tests {
             include_str!("workbench_keymap_tenth.rs"),
             include_str!("workbench_keymap_eleventh.rs"),
             include_str!("workbench_keymap_thirteenth.rs"),
+            include_str!("workbench_preview.rs"),
+            include_str!("workbench_show_as.rs"),
             include_str!("workbench_tabs.rs"),
             include_str!("workbench_vcs.rs"),
             include_str!("tabs.rs"),

@@ -2,6 +2,7 @@
 //! class refactorings. Optimize Imports for scripts and Rust (`SPEC-0123` v4 behaviour 6,
 //! `SPEC-0075` v8 behaviour 9).
 
+use ferris_idea_i18n::t;
 use std::path::Path;
 
 use ferris_idea_languages::java_marks::is_java;
@@ -38,7 +39,7 @@ impl WorkbenchView {
         };
         let e = editor.read(cx);
         if e.is_read_only() {
-            return self.hint_status("The file is read-only".into(), cx);
+            return self.hint_status(t!("ts-read-only"), cx);
         }
         let revision = e.revision();
         let text = e.state.buffer.text();
@@ -50,7 +51,7 @@ impl WorkbenchView {
             Ok((done.text, line))
         });
         let task = cx.background_executor().spawn(async move { job() });
-        self.status = Some("Optimizing imports…".into());
+        self.status = Some(t!("ts-optimizing"));
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -63,11 +64,23 @@ impl WorkbenchView {
 }
 
 impl ClassRefactoring {
+    /// The name of the step in Undo and Local History: stored, so it stays English.
     fn name(self) -> &'static str {
         match self {
+            // not-shown: name of a stored Undo step; `title` is what the window shows
             Self::Interface => "Extract Interface",
+            // not-shown: as above
             Self::Superclass => "Extract Superclass",
+            // not-shown: as above
             Self::PullUp => "Pull Members Up",
+        }
+    }
+
+    fn title(self) -> String {
+        match self {
+            Self::Interface => t!("ts-extract-interface"),
+            Self::Superclass => t!("ts-extract-superclass"),
+            Self::PullUp => t!("ts-pull-up"),
         }
     }
 }
@@ -169,7 +182,7 @@ impl WorkbenchView {
     fn script_here(&mut self, what: &str, cx: &mut Context<Self>) -> Option<(Place, String)> {
         let place = self.here(cx)?;
         if !is_script(&place.path) {
-            self.status = Some(format!("{what} works in JavaScript and TypeScript files"));
+            self.status = Some(t!("ts-only-js", what = what));
             cx.notify();
             return None;
         }
@@ -205,10 +218,10 @@ impl WorkbenchView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some((place, text)) = self.script_here(kind.name(), cx) else {
+        let Some((place, text)) = self.script_here(&kind.title(), cx) else {
             return;
         };
-        if self.members_at(&place, &text, kind.name(), cx).is_none() {
+        if self.members_at(&place, &text, &kind.title(), cx).is_none() {
             return;
         }
         match kind {
@@ -235,7 +248,7 @@ impl WorkbenchView {
         let Some(text) = self.text_at(&place, cx) else {
             return;
         };
-        let Some(members) = self.members_at(&place, &text, kind.name(), cx) else {
+        let Some(members) = self.members_at(&place, &text, &kind.title(), cx) else {
             return;
         };
         let rows: Vec<_> = members
@@ -250,7 +263,7 @@ impl WorkbenchView {
             })
             .collect();
         self.member_chooser(
-            kind.name().to_owned(),
+            kind.title(),
             rows,
             interface,
             window,
@@ -342,7 +355,7 @@ impl WorkbenchView {
                 this.status = None;
                 match targets.as_slice() {
                     [] => {
-                        this.status = Some(format!("{what}: no supertype in the project"));
+                        this.status = Some(t!("ts-no-supertype", what = what));
                         cx.notify();
                     }
                     [only] => {
@@ -352,7 +365,7 @@ impl WorkbenchView {
                     _ => {
                         let names = targets.clone();
                         this.show_jvm_popup(
-                            format!("{what} to"),
+                            t!("ts-to", what = what),
                             targets,
                             window,
                             cx,
@@ -380,11 +393,11 @@ impl WorkbenchView {
         let Some(text) = self.text_at(&place, cx) else {
             return;
         };
-        let Some(members) = self.members_at(&place, &text, kind.name(), cx) else {
+        let Some(members) = self.members_at(&place, &text, &kind.title(), cx) else {
             return;
         };
         let rows: Vec<_> = members.members.into_iter().filter(|m| m.movable).collect();
-        let title = format!("{} to {target}", kind.name());
+        let title = t!("ts-to-target", what = kind.title(), target = &target);
         self.member_chooser(title, rows, false, window, cx, move |this, names, cx| {
             let (root, place, target) = (this.root.clone(), place.clone(), target.clone());
             let Some(text) = this.text_at(&place, cx) else {
@@ -422,7 +435,7 @@ impl WorkbenchView {
         chosen: impl Fn(&mut Self, Vec<String>, &mut Context<Self>) + 'static,
     ) {
         if rows.is_empty() {
-            self.status = Some(format!("{title}: no member to choose"));
+            self.status = Some(t!("ts-no-member", title = title));
             cx.notify();
             return;
         }
@@ -464,7 +477,7 @@ impl WorkbenchView {
         cx: &mut Context<Self>,
         job: impl FnOnce() -> Result<Vec<FileEdits>, String> + Send + 'static,
     ) {
-        self.status = Some(format!("{}…", kind.name()));
+        self.status = Some(format!("{}…", kind.title()));
         cx.notify();
         cx.spawn(async move |this, cx| {
             let planned = cx.background_spawn(async move { job() }).await;
@@ -483,8 +496,8 @@ impl WorkbenchView {
     ) {
         let done = planned.and_then(|files| self.apply_refactoring(kind.name(), &files, &[], cx));
         self.status = Some(match done {
-            Ok(()) => format!("{}: done", kind.name()),
-            Err(e) => format!("{}: {e}", kind.name()),
+            Ok(()) => t!("ts-done", what = kind.title()),
+            Err(e) => format!("{}: {e}", kind.title()),
         });
         cx.notify();
     }

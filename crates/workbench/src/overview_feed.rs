@@ -20,7 +20,8 @@ use ferris_idea_core::overview::{
     Changes, Checks, Computer, ComputerId, Cost, Known, Link, Overview, Project, ProjectKey, Task,
     TaskKey, WorkingCopy, canonical_root,
 };
-use ferris_idea_core::{cockpit_settings, session_history};
+use ferris_idea_core::{agent_keeper, agent_stop, cockpit_settings, session_history};
+use ferris_idea_i18n::t;
 use gpui::{App, AppContext, Context, Entity, Global, WeakEntity};
 
 use crate::overview_model::NOT_READ;
@@ -67,9 +68,47 @@ struct Asked {
     offset: i64,
 }
 
+/// The agents that run in projects without a window (`SPEC-0393` behaviour 8), also those that only
+/// wait for their next message.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WithoutWindow {
+    /// How many run.
+    pub agents: usize,
+    /// How many of them wait for the person's answer.
+    pub waiting: usize,
+}
+
+impl WithoutWindow {
+    /// As the keeper has them now. Asks every host: only in the background.
+    pub(crate) fn now() -> Self {
+        let kept = agent_keeper::kept();
+        Self {
+            agents: kept.iter().map(|k| k.agents.len()).sum(),
+            waiting: kept.iter().map(|k| k.waiting()).sum(),
+        }
+    }
+
+    /// "2 agents without a window"; `None` when there is none.
+    pub fn words(self) -> Option<String> {
+        (self.agents > 0).then(|| t!("overview-without-window", count = self.agents))
+    }
+
+    /// What the button of the overview is called with `waiting` tasks that wait in all projects.
+    pub(crate) fn button_name(self, waiting: usize) -> String {
+        let name = match waiting {
+            0 => t!("overview-title"),
+            n => t!("overview-button-waiting", count = n),
+        };
+        let all: Vec<String> = [Some(name), self.words()].into_iter().flatten().collect();
+        all.join(", ")
+    }
+}
+
 /// The overview, shared by the windows; it goes with the last one that holds it.
 pub struct OverviewFeed {
     overview: Arc<Overview>,
+    without_window: WithoutWindow,
+    stopped: bool,
     read_once: bool,
     details: Arc<HashMap<TaskKey, Details>>,
     drawn_at: Rc<Cell<u64>>,
@@ -99,6 +138,8 @@ impl OverviewFeed {
         .detach();
         Self {
             overview: Arc::new(Overview::build(Vec::new(), Vec::new())),
+            without_window: WithoutWindow::default(),
+            stopped: false,
             read_once: false,
             details: Arc::default(),
             drawn_at: Rc::default(),
@@ -111,6 +152,16 @@ impl OverviewFeed {
     /// The overview as last read.
     pub fn overview(&self) -> &Arc<Overview> {
         &self.overview
+    }
+
+    /// The agents without a window as last read.
+    pub fn without_window(&self) -> WithoutWindow {
+        self.without_window
+    }
+
+    /// Whether the person stopped all agents and has not resumed them (`SPEC-0367` behaviour 4).
+    pub(crate) fn stopped(&self) -> bool {
+        self.stopped
     }
 
     /// Whether a read has finished.
@@ -142,14 +193,21 @@ impl OverviewFeed {
             return;
         }
         self.reading_states = true;
-        let task = cx
-            .background_executor()
-            .spawn(async move { gather(&asked, Depth::Numbers) });
+        let task = cx.background_executor().spawn(async move {
+            let stopped = asked.grant.as_deref().is_some_and(stop_holds);
+            (
+                gather(&asked, Depth::Numbers),
+                WithoutWindow::now(),
+                stopped,
+            )
+        });
         cx.spawn(async move |this, cx| {
-            let projects = task.await;
+            let (projects, without_window, stopped) = task.await;
             let _ = this.update(cx, |feed, cx| {
                 feed.reading_states = false;
                 feed.read_once = true;
+                feed.without_window = without_window;
+                feed.stopped = stopped;
                 feed.put(projects);
                 cx.notify();
             });
@@ -217,9 +275,14 @@ fn fill(t: &mut Task, details: Option<&Details>) {
 fn this_computer() -> Vec<Computer> {
     vec![Computer {
         id: ComputerId::This,
-        name: ferris_idea_i18n::t!("overview-this-computer"),
+        name: t!("overview-this-computer"),
         link: Link::Live,
     }]
+}
+
+/// Whether the emergency stop beside the `grant` file is set.
+fn stop_holds(grant: &Path) -> bool {
+    agent_stop::refusal(&agent_stop::files(grant).0).is_some()
 }
 
 /// Every project of this computer that may be listed (behaviour 2), each once by its canonical
@@ -303,6 +366,7 @@ mod tests {
             checks: Known::Not(known()),
             cost: Known::Not(known()),
             requests: Vec::new(),
+            runs: true,
         }
     }
 

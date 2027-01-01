@@ -5,6 +5,7 @@
 //!
 //! What the column shows and how it follows edits is in [`crate::blame_model`] and the editor view.
 
+use ferris_idea_i18n::t;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -44,7 +45,7 @@ impl WorkbenchView {
     /// shown (behaviours 1 and 13).
     pub fn toggle_annotations(&mut self, cx: &mut Context<Self>) {
         let (Some(path), Some(editor)) = (self.active_path(), self.active_editor()) else {
-            self.status = Some(blame_model::NO_EDITOR.into());
+            self.status = Some(blame_model::no_editor());
             cx.notify();
             return;
         };
@@ -62,14 +63,14 @@ impl WorkbenchView {
     pub fn toggle_line_authors(&mut self, cx: &mut Context<Self>) {
         cx.notify();
         let (Some(path), Some(editor)) = (self.active_path(), self.active_editor()) else {
-            self.status = Some(line_authors_model::NO_EDITOR.into());
+            self.status = Some(line_authors_model::no_editor());
             return;
         };
         if editor.read(cx).line_authors().is_some() {
             return Self::close_annotations_in(&editor, cx);
         }
         if self.files_elsewhere() {
-            self.status = Some(line_authors_model::ELSEWHERE.into());
+            self.status = Some(line_authors_model::elsewhere());
             return;
         }
         let (root, view, name) = (self.root.clone(), editor.downgrade(), file_name(&path));
@@ -84,7 +85,7 @@ impl WorkbenchView {
                         view.update(cx, |e, cx| e.set_line_authors(authors, cx))
                     }
                     (Err(why), _) => {
-                        this.status = Some(format!("Cannot show the line authors of {name}: {why}"))
+                        this.status = Some(t!("small-annotate-failed", name = name, why = why))
                     }
                     (Ok(_), None) => {}
                 }
@@ -157,7 +158,7 @@ impl WorkbenchView {
         }
         let name = file_name(&path);
         if announce {
-            self.status = Some(format!("Annotating {name}…"));
+            self.status = Some(t!("small-annotating", name = &name));
             cx.notify();
         }
         cx.spawn(async move |this, cx| {

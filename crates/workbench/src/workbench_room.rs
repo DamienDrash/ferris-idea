@@ -4,6 +4,7 @@
 //! `room_presence` and `room_follow`. The decisions are in [`crate::room_model`]; this module
 //! feeds it and carries out what it says.
 
+use ferris_idea_i18n::{protected, t};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -181,10 +182,7 @@ impl WorkbenchView {
             && e.code == ErrorCode::NotGranted
             && r.room.member
         {
-            let why = format!(
-                "You are no longer in this room ({}): files are read-only and nothing you type is shared",
-                e.message
-            );
+            let why = protected!("d2-room-gone", why = e.message.as_str()).to_string();
             if r.room.removed.is_none() {
                 self.status = Some(why.clone());
             }
@@ -389,7 +387,10 @@ impl WorkbenchView {
                 live.answer_window_ask(id, json!({"error": format!("unknown request {kind}")}));
                 continue;
             }
+            // not-shown: a field of the protocol or of the room's answer
             let answer = match value["client"].as_str() {
+                // not-shown: a field of the room's answer
+                // not-shown: a field of the room's answer
                 None => Ok((view.stop(), None)),
                 Some(client) => view
                     .start_follow(client, now_ms())
@@ -512,10 +513,13 @@ impl WorkbenchView {
         };
         let part = match &r.room.view {
             Some(v) => {
+                // Agents read it: in English (SPEC-0369 behaviour 4).
                 let mut part = v.to_json();
                 // What the room widget shows (v6 behaviour 43); never a link of the dialog.
                 let connection = super::room_share::connection_of(&r.live.state());
-                part["widget"] = crate::room_share_model::Widget::of(v, connection).to_json();
+                part["widget"] = ferris_idea_i18n::in_english(|| {
+                    crate::room_share_model::Widget::of(v, connection).to_json()
+                });
                 part
             }
             None => Value::Null,
@@ -596,7 +600,7 @@ impl WorkbenchView {
         }
         if !avatars.more.is_empty() {
             let tip = ferris_idea_ui::tooltip::Tip {
-                title: format!("{} more", avatars.more.len()),
+                title: t!("d2-avatar-more", n = avatars.more.len()),
                 shortcut: String::new(),
                 details: avatars.more.clone(),
             };

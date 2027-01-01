@@ -6,6 +6,7 @@
 //! [`crate::occurrence_model`]; the request itself is
 //! [`ferris_idea_languages::occurrences::document_highlights_in`].
 
+use ferris_idea_i18n::t;
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -189,7 +190,7 @@ impl WorkbenchView {
         };
         let end = match (&symbol, &path) {
             (None, _) => Some(End::NoName),
-            (_, None) => Some(End::Failed("the editor has no file".into())),
+            (_, None) => Some(End::Failed(t!("e4-editor-no-file"))),
             (Some(_), Some(_)) if large => Some(End::TooLarge),
             (Some(_), Some(path)) => match ferris_idea_languages::LanguageId::detect(path) {
                 None => Some(End::Failed(
@@ -240,7 +241,7 @@ impl WorkbenchView {
         };
         let end = match (&symbol, &path) {
             (None, _) => Some(End::NoName),
-            (_, None) => Some(End::Failed("the editor has no file".into())),
+            (_, None) => Some(End::Failed(t!("e4-editor-no-file"))),
             (Some(_), Some(_)) if large => Some(End::TooLarge),
             (Some(_), Some(path)) => match ferris_idea_languages::LanguageId::detect(path) {
                 None => Some(End::Failed(

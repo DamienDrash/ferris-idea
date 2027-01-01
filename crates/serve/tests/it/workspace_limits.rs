@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use ferris_idea_operations::month::{Month, rfc3339};
+use ferris_idea_operations::month::{Month, rfc3339, unix_of};
 use ferris_idea_operations::org::Role;
 use ferris_idea_operations::workspace::State;
 use ferris_idea_serve::workspaces::{Program, Server};
@@ -30,6 +30,15 @@ impl Setup {
 
     fn now(&self) -> u64 {
         clock(&self.ahead)()
+    }
+
+    /// The clock goes ahead until the next month (UTC) begins in `seconds`: a budget counts per month,
+    /// so a test of one says where that boundary lies.
+    fn month_turns_in(&self, seconds: u64) {
+        let now = self.now();
+        let turn = format!("{}-01T00:00:00Z", Month::of(now + seconds).next());
+        let ahead = unix_of(&turn).unwrap() - seconds - now;
+        self.ahead.fetch_add(ahead, Ordering::SeqCst);
     }
 
     fn used(&self) -> u64 {
@@ -277,6 +286,8 @@ fn a_used_up_budget_stops_and_outlives_a_restart() {
     let set = serve(&s, &folder);
     let mut runner = session(&set, &folder, "r", Role::Runner);
     let told = runner.listen_host("container.");
+    // Two weeks from either end of a month.
+    s.month_turns_in(14 * 86_400);
     s.run();
     s.later(23 * 60);
     assert_eq!(notices(&mut runner, &told), Vec::<String>::new());
@@ -298,6 +309,35 @@ fn a_used_up_budget_stops_and_outlives_a_restart() {
         std::thread::sleep(Duration::from_millis(20));
     };
     assert!(why.contains("budget: person:7f3a's vCPU-hours"), "{why}");
+}
+
+/// AK-27 (behaviours 20, 21, 23): a budget used up shortly before a month ends (UTC) refuses starts until
+/// then and no longer.
+#[test]
+fn a_used_up_budget_is_free_again_in_the_next_month() {
+    let more = format!(
+        "{}\nidle_minutes = 240\n[organisation]\nid = \"acme\"\nbudget_vcpu_hours_per_person = 1",
+        gateway()
+    );
+    let s = setup(&more, None);
+    s.month_turns_in(40 * 60);
+    let next = Month::of(s.now()).next();
+    s.run();
+    // Two vCPUs: the hour is used up after half an hour, ten minutes before the month ends.
+    s.later(25 * 60);
+    s.later(5 * 60);
+    s.until("stopped", |s| *s == State::Stopped);
+    s.nothing_left();
+    s.later(5 * 60);
+    let why = s.ask(&RUNNER);
+    assert!(
+        why.contains("budget: person:7f3a's vCPU-hours")
+            && why.contains(&format!("start again on {next}-01 (UTC)")),
+        "{why}"
+    );
+    s.later(10 * 60);
+    assert_eq!(Month::of(s.now()), next);
+    s.run();
 }
 
 /// A server that starts with the data folder in `root`, on the engine of `s`, its clock `ahead` seconds ahead.

@@ -1,0 +1,33 @@
+### Context actions and refactorings (SPEC-0095, SPEC-0125, SPEC-0148)
+
+git-target-line = { $label } (line { $line })
+git-refactoring = Refactoring
+git-server-loading = { $server } is still loading the project; try again when it is ready.
+git-server-repeating = { $server } is still loading the project; { $name } is asked again when it is ready.
+git-progress-loading = { $what }… ({ $server } is still loading the project)
+git-refactor-failed = { $name } failed: { $why }
+git-failed-loading = { $failed }. { $then }
+git-no-context-actions = No context actions available here.
+git-not-repeated = The project is loaded, but the text or the caret changed meanwhile: { $name } was not repeated.
+git-language-server = The language server
+git-preview-unreadable = (cannot be read)
+git-preview-changed = (changed since)
+git-preview-more = … { $n } more
+git-preview-removed = (line removed)
+git-option-fix-all = Fix all '{ $name }' problems in file
+git-option-run-inspection = Run inspection on…
+git-option-suppress-statement = Suppress for statement
+git-option-suppress-method = Suppress for method
+git-option-suppress-class = Suppress for class
+git-option-suppress-all = Suppress all inspections for class
+git-option-suppress-declaration = Suppress for declaration
+git-option-suppress-file = Suppress for file
+git-option-no-highlight = Disable highlighting, keep fix
+git-option-disable = Disable inspection
+git-option-settings = Edit inspection settings
+git-context-actions = Context actions
+git-choose-expression = Choose the expression to refactor
+git-needs-file = { $name } needs a file open in the editor.
+git-needs-server = { $name } needs a language server; this file has no language.
+git-nothing-to-apply = Nothing to apply at `{ $target }`.
+git-type-name = { $what }: type the name, Enter

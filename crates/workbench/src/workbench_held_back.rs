@@ -2,7 +2,7 @@
 //! banner (`SPEC-0278` behaviours 5e and 7).
 
 use ferris_idea_core::trust;
-use ferris_idea_i18n::t;
+use ferris_idea_i18n::protected;
 
 use super::bars::measure;
 use super::*;
@@ -14,7 +14,7 @@ fn trust_keys() -> Option<String> {
     let key = crate::keymaps::label("GotoAction");
     // The title as Find Action lists it.
     let (title, _) = ferris_idea_ui::menus::menu_title("TrustProject")?;
-    (!key.is_empty()).then(|| t!("trust-by-key", key = key, title = title))
+    (!key.is_empty()).then(|| protected!("trust-by-key", key = key, title = title).to_string())
 }
 
 impl WorkbenchView {
@@ -76,19 +76,19 @@ impl WorkbenchView {
         let whole = if self.remote_untrusted() {
             self.remote_trust_text()
         } else {
-            t!("trust-banner")
+            protected!("trust-banner").to_string()
         };
         let p = Palette::current();
         let rem = f32::from(window.rem_size());
         let (text, small) = (0.875 * rem, 0.75 * rem);
         let gap = 0.5 * rem;
-        let button = t!("answer-trust");
+        let button = protected!("answer-trust").to_string();
         let keys = trust_keys();
         let wide = measure(window, text);
         // Both edges, the shield, the button with its edges, and the gaps between.
         let taken = 1.5 * rem + 16. + wide(&button) + 30. + 2. * gap;
         let note = |k: &String| measure(window, small)(k) + gap;
-        let short = t!("trust-banner-short");
+        let short = protected!("trust-banner-short").to_string();
         let (said, noted) = banner_words(
             &whole,
             &short,

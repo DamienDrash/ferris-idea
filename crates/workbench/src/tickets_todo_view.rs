@@ -5,6 +5,7 @@
 
 use ferris_idea_core::tickets::planning::Day;
 use ferris_idea_core::tickets::todo;
+use ferris_idea_i18n::t;
 use gpui::{AnyElement, Context, SharedString, div, prelude::*, px};
 
 use super::{CardDrag, TicketsToolView};
@@ -110,15 +111,19 @@ impl TicketsToolView {
                     name.push_str(&format!(", {a}"));
                 }
                 let plan = match bar {
-                    Some(b) if b.late_by.is_some() => format!(
-                        "from {} to {}, late by {} days",
-                        b.start,
-                        b.finish,
-                        b.late_by.unwrap_or(0)
+                    Some(b) if b.late_by.is_some() => t!(
+                        "tickets-todo-bar-late",
+                        n = b.late_by.unwrap_or(0),
+                        start = b.start.to_string(),
+                        end = b.finish.to_string()
                     ),
-                    Some(b) => format!("from {} to {}", b.start, b.finish),
+                    Some(b) => t!(
+                        "tickets-todo-bar",
+                        start = b.start.to_string(),
+                        end = b.finish.to_string()
+                    ),
                     None if sch.cycles.iter().flatten().any(|k| *k == t.key) => {
-                        "in a cycle".to_owned()
+                        t!("tickets-todo-cycle")
                     }
                     None => String::new(),
                 };
@@ -184,7 +189,11 @@ impl TicketsToolView {
                             .child(if r.done { "☑" } else { "☐" })
                             .semantics(
                                 Semantics::new(Role::CheckBox)
-                                    .name(format!("Done: {} {}", t.key, t.item.title))
+                                    .name(t!(
+                                        "tickets-todo-done",
+                                        key = &t.key,
+                                        title = &t.item.title
+                                    ))
                                     .test_id(box_id)
                                     .checked(r.done)
                                     .action(AxAction::Click)
@@ -264,13 +273,13 @@ impl TicketsToolView {
                             .child(crate::metrics::field_frame().child(self.todo_add.clone()))
                             .semantics(
                                 Semantics::new(Role::TextInput)
-                                    .name("Add a task")
+                                    .name(t!("tickets-todo-add"))
                                     .test_id("tickets-todo-add"),
                             ),
                     )
                     .child(self.plain_button(
                         "tickets-todo-timeline",
-                        "Show timeline",
+                        t!("tickets-todo-timeline"),
                         cx,
                         move |this, _, cx| this.set_todo_timeline(!timeline, cx),
                     )),

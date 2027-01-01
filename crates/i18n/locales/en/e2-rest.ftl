@@ -1,0 +1,59 @@
+### Relative times, field menus, frameworks and other small views (SPEC-0369).
+rest-just-now = just now
+rest-min-ago = { $n } min ago
+rest-h-ago = { $n } h ago
+rest-days-ago =
+    { $n ->
+        [one] { $n } day
+       *[other] { $n } days
+    } ago
+rest-revert = Revert
+rest-deleted = Deleted
+rest-change = Change
+rest-a-minute = a minute ago
+rest-minutes = { $n } minutes ago
+rest-an-hour = an hour ago
+rest-hours = { $n } hours ago
+rest-reformatting = Reformatting…
+rest-reformat-failed = Reformat failed: { $why }
+rest-changed-meanwhile = The file changed meanwhile; nothing was applied
+rest-reformatted-with = Reformatted with { $program }.
+rest-already-formatted = Already formatted ({ $program }).
+rest-optimizing = Optimizing imports…
+rest-nothing-to-show = { $title }: nothing to show
+rest-compare-failed = Compare with { $label } failed: { $why }
+rest-repository-failed = Show Repository at Revision failed: { $why }
+rest-files-at = Files at { $revision }
+rest-compare-with-failed = Compare with failed: { $why }
+rest-branches-title = { $branch } (+) and { $current } (-)
+rest-overrides-in = Overrides in
+rest-implements = Implements
+rest-overridden-in = Overridden in
+rest-implemented-in = Implemented in
+rest-inheritors = Has inheritors:
+rest-doc-impl-spec = Implementation Requirements
+rest-doc-impl-note = Implementation Note
+rest-doc-api-note = API Note
+rest-doc-see-also = See Also
+rest-profile = profile { $name }
+rest-definitions-of = Definitions of { $key }
+rest-usages-of = Usages of { $key }
+rest-key-undefined = The configuration key '{ $key }' is not defined in the application configuration
+rest-key-unread = The configuration key '{ $key }' is not read in the project's Java sources
+rest-key-text-input = none (text input)
+rest-key-held = { $time }  modifiers held: { $held }
+rest-key-as = (as { $us })
+rest-key-focus = · focus { $focus }
+rest-share = Share…
+rest-import = Import
+rest-import-hint = Enter imports · Escape cancels · nothing changes before you import
+rest-import-problems = This file cannot be imported: see the problems · Escape closes
+rest-settings-not-saved = The settings could not be saved: { $why }
+rest-field-undo = Undo
+rest-field-redo = Redo
+rest-field-cut = Cut
+rest-field-copy = Copy
+rest-field-paste = Paste
+rest-field-delete = Delete
+rest-field-select-all = Select All
+rest-no-type-info = No type information for this place

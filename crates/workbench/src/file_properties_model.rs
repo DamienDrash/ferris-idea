@@ -3,19 +3,76 @@
 //! lines. The properties themselves are in [`ferris_idea_core::file_properties`].
 
 use ferris_idea_core::file_properties::{
-    Charset, FileEncoding, LineSeparator, Refusal, Reload, Safety, Unrepresentable,
+    Charset, EncodingWhy, FileEncoding, LineSeparator, MAX_BYTES, Refusal, Reload, Safety,
+    Unrepresentable,
 };
+use ferris_idea_i18n::protected;
+use ferris_idea_i18n::t;
 
 use crate::dialogs::DrawnQuestion;
 
 /// Title of the list of encodings (behaviour 12).
-pub const ENCODING_TITLE: &str = "File Encoding";
+pub fn encoding_title() -> String {
+    t!("e3-encoding-title")
+}
+
 /// Title of the list of line separators the status bar opens (behaviour 21).
-pub const SEPARATORS_TITLE: &str = "Line Separators";
+pub fn separators_title() -> String {
+    t!("e3-separators-title")
+}
+
 /// Said when an action has no file to act on (behaviour 1).
-pub const NO_FILE: &str = "No file: open a file or select one in the Project tree";
+pub fn no_file() -> String {
+    t!("e3-no-file")
+}
+
 /// Said for a file of a remote project (behaviour 4).
-pub const REMOTE: &str = "File properties are not available for remote project files";
+pub fn remote() -> String {
+    t!("e3-properties-remote")
+}
+
+/// Why the file was refused, in the window's language. What the system says is shown as it comes.
+pub fn why(refusal: &Refusal) -> String {
+    match refusal {
+        Refusal::OutsideProject => t!("e3-why-outside"),
+        Refusal::Missing(e) => t!("e3-why-missing", why = e),
+        Refusal::Directory => t!("e3-why-folder"),
+        Refusal::TooLarge => t!("e3-why-large", size = MAX_BYTES >> 20),
+        Refusal::Binary => t!("e3-why-binary"),
+        Refusal::ReadOnly => t!("e3-why-read-only"),
+        Refusal::Lossy(u, charset) => lost(u, *charset),
+        Refusal::CannotReload(said) | Refusal::Bom(said) => encoding_why(said),
+        other => other.to_string(),
+    }
+}
+
+/// The core's sentence about an encoding in the window's language.
+fn encoding_why(said: &str) -> String {
+    let Some(why) = EncodingWhy::of(said) else {
+        return said.to_owned();
+    };
+    match why {
+        EncodingWhy::Marked(c) => t!("e4-enc-marked", charset = c.name()),
+        EncodingWhy::NeedsMark(c) => t!("e4-enc-needs-mark", charset = c.name()),
+        EncodingWhy::NotValid(c) => t!("e4-enc-not-valid", charset = c.name()),
+        EncodingWhy::NoMark(c) => t!("e4-enc-no-mark", charset = c.name()),
+        EncodingWhy::AlwaysMark(c) => t!("e4-enc-always-mark", charset = c.name()),
+        EncodingWhy::HasMark => t!("e4-enc-has-mark"),
+        EncodingWhy::LacksMark => t!("e4-enc-lacks-mark"),
+    }
+}
+
+/// Which characters `to` cannot hold.
+fn lost(u: &Unrepresentable, to: Charset) -> String {
+    protected!(
+        "e3-ask-lost",
+        n = u.count,
+        to = to.name(),
+        first = u.first.to_string(),
+        code = format!("U+{:04X}", u.first as u32)
+    )
+    .to_string()
+}
 
 /// A row of the File Encoding list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,8 +89,8 @@ impl EncodingRow {
     /// The row's text.
     pub fn label(self) -> String {
         match self {
-            EncodingRow::AddBom => "Add BOM".into(),
-            EncodingRow::RemoveBom => "Remove BOM".into(),
+            EncodingRow::AddBom => t!("e3-bom-add"),
+            EncodingRow::RemoveBom => t!("e3-bom-remove"),
             EncodingRow::Charset(c) => c.name().into(),
         }
     }
@@ -97,32 +154,31 @@ pub fn encoding_step(
     match reload {
         Ok(r) => {
             detail.push(match r.safety {
-                Safety::Same => format!("Reload reads the file again as {to}; its text stays the same."),
-                _ => format!(
-                    "Reload reads the bytes of the file again as {to}: the text in the editor changes, the file does not."
-                ),
+                Safety::Same => protected!("e3-ask-reload-same", to = to.name()).to_string(),
+                _ => protected!("e3-ask-reload-changes", to = to.name()).to_string(),
             });
-            buttons.push("Reload".to_owned());
+            buttons.push(protected!("e3-ask-reload").to_string());
             answers.push(EncodingAnswer::Reload);
         }
-        Err(why) => detail.push(format!("Reload is not possible: {why}.")),
+        Err(refusal) => {
+            detail.push(protected!("e3-ask-reload-not", why = why(refusal)).to_string())
+        }
     }
     detail.push(match convert {
-        (Safety::Lossy, Some(u)) => format!(
-            "Convert writes the text in {to} and loses characters: {}.",
-            u.message(to)
-        ),
-        (Safety::Same, _) => "Convert keeps the text; the file's bytes stay the same.".to_owned(),
-        _ => format!("Convert writes the text of the editor to the file in {to}."),
+        (Safety::Lossy, Some(u)) => {
+            protected!("e3-ask-convert-lossy", to = to.name(), why = lost(&u, to)).to_string()
+        }
+        (Safety::Same, _) => protected!("e3-ask-convert-same").to_string(),
+        _ => protected!("e3-ask-convert", to = to.name()).to_string(),
     });
-    buttons.push("Convert".to_owned());
+    buttons.push(protected!("e3-ask-convert-button").to_string());
     answers.push(EncodingAnswer::Convert);
-    buttons.push("Cancel".to_owned());
+    buttons.push(protected!("e3-ask-cancel").to_string());
     answers.push(EncodingAnswer::Cancel);
     let cancel = buttons.len() - 1;
     EncodingStep::Ask(
         DrawnQuestion {
-            message: format!("Change the encoding of {name} to {to}?"),
+            message: protected!("e3-ask-encoding", name = name, to = to.name()).to_string(),
             detail: detail.join("\n"),
             buttons,
             default: cancel,
@@ -137,10 +193,12 @@ pub fn encoding_step(
 /// Cancel is the default.
 pub fn reload_unsaved_question(name: &str, to: Charset) -> DrawnQuestion {
     DrawnQuestion {
-        message: format!("Reload {name} in {to} and lose its unsaved changes?"),
-        detail: "The editor's text is replaced by the file on disk. The file is not changed."
-            .into(),
-        buttons: vec!["Reload and Discard Changes".into(), "Cancel".into()],
+        message: protected!("e3-ask-reload-unsaved", name = name, to = to.name()).to_string(),
+        detail: protected!("e3-ask-reload-unsaved-detail").to_string(),
+        buttons: vec![
+            protected!("e3-ask-reload-discard").to_string(),
+            protected!("e3-ask-cancel").to_string(),
+        ],
         default: 1,
         cancel: Some(1),
         keys: Default::default(),
@@ -151,12 +209,12 @@ pub fn reload_unsaved_question(name: &str, to: Charset) -> DrawnQuestion {
 /// Cancel is the default.
 pub fn lossy_question(name: &str, to: Charset, lost: Unrepresentable) -> DrawnQuestion {
     DrawnQuestion {
-        message: format!("Convert {name} to {to} and lose characters?"),
-        detail: format!(
-            "{}. Each of them is written as ? and becomes ? in the editor.",
-            lost.message(to)
-        ),
-        buttons: vec!["Convert Anyway".into(), "Cancel".into()],
+        message: protected!("e3-ask-lossy", name = name, to = to.name()).to_string(),
+        detail: protected!("e3-ask-lossy-detail", why = self::lost(&lost, to)).to_string(),
+        buttons: vec![
+            protected!("e3-ask-convert-anyway").to_string(),
+            protected!("e3-ask-cancel").to_string(),
+        ],
         default: 1,
         cancel: Some(1),
         keys: Default::default(),
@@ -174,17 +232,11 @@ pub fn separator_summary(
     folders: &[String],
 ) -> String {
     let name = target.name();
-    let breaks = |n: usize| if n == 1 { "line break" } else { "line breaks" };
     let mut said = match results {
         [] => String::new(),
-        [(file, Ok(0))] => format!("{file} already has {name} line separators"),
-        [(file, Ok(n))] => {
-            format!(
-                "Line separators changed to {name}: {n} {} in {file}",
-                breaks(*n)
-            )
-        }
-        [(file, Err(why))] => format!("Line separators of {file} were not changed: {why}"),
+        [(file, Ok(0))] => t!("e3-separators-already", file = file, name = name),
+        [(file, Ok(n))] => t!("e3-separators-changed", name = name, n = *n, file = file),
+        [(file, Err(why))] => t!("e3-separators-not-changed", file = file, why = why),
         many => {
             let changed = many
                 .iter()
@@ -192,15 +244,24 @@ pub fn separator_summary(
                 .count();
             let already = many.iter().filter(|(_, r)| *r == Ok(0)).count();
             let refused: Vec<&SeparatorResult> = many.iter().filter(|(_, r)| r.is_err()).collect();
-            let mut said = format!(
-                "Line separators changed to {name} in {changed} of {} files",
-                many.len()
+            let mut said = t!(
+                "e3-separators-changed-many",
+                name = name,
+                changed = changed,
+                all = many.len()
             );
             if already > 0 {
-                said.push_str(&format!("; {already} already had them"));
+                said.push_str("; ");
+                said.push_str(&t!("e3-separators-already-had", count = already));
             }
             if let Some((file, Err(why))) = refused.first() {
-                said.push_str(&format!("; {} refused ({file}: {why})", refused.len()));
+                said.push_str("; ");
+                said.push_str(&t!(
+                    "e3-refused",
+                    count = refused.len(),
+                    file = file,
+                    why = why
+                ));
             }
             said
         }
@@ -209,10 +270,7 @@ pub fn separator_summary(
         if !said.is_empty() {
             said.push_str("; ");
         }
-        said.push_str(&match folders.len() {
-            1 => format!("the folder {first} was left out: select files"),
-            n => format!("{n} folders were left out: select files"),
-        });
+        said.push_str(&t!("e3-folders-left-out", n = folders.len(), first = first));
     }
     said
 }
@@ -222,34 +280,45 @@ pub type ReadOnlyResult = (String, Result<bool, String>);
 
 /// The status bar line after toggling the read-only state (behaviour 16).
 pub fn read_only_summary(results: &[ReadOnlyResult], folders: &[String]) -> String {
-    let state = |on: bool| if on { "read-only" } else { "writable" };
     let mut said = match results {
         [] => String::new(),
-        [(file, Ok(on))] => format!("{file} is now {}", state(*on)),
-        [(file, Err(why))] => format!("{file} was not changed: {why}"),
+        [(file, Ok(true))] => t!("e3-now-read-only", file = file),
+        [(file, Ok(false))] => t!("e3-now-writable", file = file),
+        [(file, Err(why))] => t!("e3-not-changed", file = file, why = why),
         many => {
             let now = |on: bool| many.iter().filter(|(_, r)| *r == Ok(on)).count();
             let refused: Vec<&ReadOnlyResult> = many.iter().filter(|(_, r)| r.is_err()).collect();
             let mut parts = Vec::new();
             for on in [true, false] {
                 if now(on) > 0 {
-                    parts.push(format!("{} now {}", now(on), state(on)));
+                    let count = now(on);
+                    parts.push(if on {
+                        t!("e3-count-read-only", count = count)
+                    } else {
+                        t!("e3-count-writable", count = count)
+                    });
                 }
             }
             if let Some((file, Err(why))) = refused.first() {
-                parts.push(format!("{} refused ({file}: {why})", refused.len()));
+                parts.push(t!(
+                    "e3-refused",
+                    count = refused.len(),
+                    file = file,
+                    why = why
+                ));
             }
-            format!("{} files: {}", many.len(), parts.join(", "))
+            t!(
+                "e3-read-only-many",
+                all = many.len(),
+                parts = parts.join(", ")
+            )
         }
     };
     if let Some(first) = folders.first() {
         if !said.is_empty() {
             said.push_str("; ");
         }
-        said.push_str(&match folders.len() {
-            1 => format!("the folder {first} was left out: select files"),
-            n => format!("{n} folders were left out: select files"),
-        });
+        said.push_str(&t!("e3-folders-left-out", n = folders.len(), first = first));
     }
     said
 }

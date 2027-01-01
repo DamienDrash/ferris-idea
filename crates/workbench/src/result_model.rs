@@ -5,6 +5,7 @@ use std::ops::Range;
 
 pub use ferris_idea_database::ExportFormat;
 use ferris_idea_database::{Dialect, ExportOptions, export, summarize_loaded};
+use ferris_idea_i18n::t;
 
 use crate::sql_console_model::NULL_TEXT;
 
@@ -73,7 +74,7 @@ pub fn summary_lines(values: &[Option<String>], total: Option<u64>) -> (String, 
         .iter()
         .map(|(v, n)| format!("{} — {n}", v.as_deref().unwrap_or(NULL_TEXT)))
         .collect();
-    (format!("Over {}", summary.scope), lines)
+    (t!("sql-over", scope = summary.scope.to_string()), lines)
 }
 
 /// A rectangular selection of the grid: anchor and cursor as (row id, column), where row ids are

@@ -14,7 +14,7 @@ use ferris_idea_remote::inprocess::{InProcessProject, Setup};
 use ferris_idea_remote::{LiveProject, Timing};
 use ferris_idea_session::{Backend, ClientSession, Peer, Right, in_process};
 use ferris_idea_workbench::appearance::{CurrentIdeSettings, IdeSettingsFile, ThemeFile};
-use ferris_idea_workbench::room_history_model::{FileState, HISTORY_NEEDS_ROOM};
+use ferris_idea_workbench::room_history_model::{FileState, history_needs_room};
 use ferris_idea_workbench::{RemoteStateDir, WorkbenchView, semantics};
 use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, WindowHandle, px};
 use serde_json::{Value, json};
@@ -308,6 +308,6 @@ fn room_history_on_a_local_project_says_what_it_needs(cx: &mut TestAppContext) {
     bench.update_in(cx, |b, window, cx| {
         b.menu_action("Room.ShowHistory", window, cx)
     });
-    assert_eq!(status(&bench, cx), HISTORY_NEEDS_ROOM);
+    assert_eq!(status(&bench, cx), history_needs_room());
     assert!(bench.read_with(cx, |b, _| b.room_history_model().is_none()));
 }

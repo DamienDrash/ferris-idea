@@ -217,7 +217,7 @@ fn upper_plugin() -> Vec<u8> {
 
 /// An `edit` action that needs the project grant: `Mark` reads `README.md` through the host; it
 /// answers "denied" without the grant, else puts `// ` before the text and selects it.
-fn marker_plugin(version: &str) -> Vec<u8> {
+pub(super) fn marker_plugin(version: &str) -> Vec<u8> {
     let denied = r#"{"edits":[],"message":"denied"}"#;
     let marked =
         r#"{"edits":[{"start":0,"end":0,"text":"// "}],"select":[0,3],"message":"marked"}"#;

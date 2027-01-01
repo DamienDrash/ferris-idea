@@ -556,3 +556,64 @@ fn the_memory_window_shows_and_changes_the_team_layer(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&settings);
 }
+
+/// SPEC-0343 v10 AK-15: Edit, Save, Confirm and Delete by keyboard alone, with the person's key and none of a
+/// program.
+#[gpui::test]
+fn only_the_persons_key_changes_the_entries(cx: &mut TestAppContext) {
+    use crate::change_sets_window::{foreign_keys, rest, tab_to};
+    semantics::set_consumer(semantics::Consumer::SelfTest, true);
+    let (root, settings) = (temp("keys-root"), temp("keys-settings"));
+    let file = write_memory(&settings, &root);
+    let (tool, cx) = open_window(cx, &root, &settings);
+    cx.update(|window, cx| window.focus(&tool.read(cx).focus(), cx));
+    rest();
+
+    let said = |cx: &mut VisualTestContext| message(&tool, cx).unwrap().0;
+    let before = std::fs::read_to_string(&file).unwrap();
+    for name in ["edit-m1", "confirm-m1", "delete-m1", "delete-m3"] {
+        foreign_keys(cx, &format!("memory-{name}"), &said);
+        assert_eq!(
+            tool.read_with(cx, |t, _| t.editing().map(str::to_owned)),
+            None
+        );
+    }
+    assert!(message(&tool, cx).unwrap().1, "a refusal");
+
+    // Edit gives the field the keys; Escape drops the change; Save refuses a program.
+    tab_to(cx, "memory-edit-m1");
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("Mine ");
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert_eq!(
+        tool.read_with(cx, |t, _| t.editing().map(str::to_owned)),
+        None
+    );
+    tab_to(cx, "memory-edit-m1");
+    cx.simulate_keystrokes("space");
+    cx.simulate_input("Mine ");
+    foreign_keys(cx, "memory-save-m1", &said);
+    settle(&tool, cx);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+    tab_to(cx, "memory-save-m1");
+    cx.simulate_keystrokes("enter");
+    settle(&tool, cx);
+    assert!(std::fs::read_to_string(&file).unwrap().contains("Mine "));
+    rest();
+    tab_to(cx, "memory-confirm-m1");
+    cx.simulate_keystrokes("enter");
+    settle(&tool, cx);
+    assert!(
+        node(cx, "memory-confirm-m1").is_none(),
+        "it is the person's now"
+    );
+    rest();
+    tab_to(cx, "memory-delete-m1");
+    cx.simulate_keystrokes("space");
+    settle(&tool, cx);
+    assert!(node(cx, "memory-entry-m1").is_none());
+    for d in [&root, &settings] {
+        let _ = std::fs::remove_dir_all(d);
+    }
+}

@@ -34,6 +34,7 @@ impl SettingsView {
                     .name(t!("settings-close"))
                     .test_id("settings-close")
                     .selected(has_keys)
+                    .announced(has_keys)
                     .action(AxAction::Click)
                     .effects(&[Effect::None]),
             )

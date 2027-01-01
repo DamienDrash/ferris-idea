@@ -2,6 +2,8 @@
 //! Action, opens a popup that runs a typed command line, a run configuration or a command run
 //! before, in the Run tool window.
 
+use crate::status_note_model::StatusAnswer;
+use ferris_idea_i18n::t;
 use gpui::{AppContext as _, Context, Window};
 
 use super::WorkbenchView;
@@ -9,19 +11,20 @@ use crate::run_anything_model::{RunRow, remember};
 
 /// The status text when a typed command line cannot be split (behaviour 20).
 pub fn unsplittable(reason: &str) -> String {
-    format!("Run Anything: {reason}")
+    t!("run-anything-error", reason = reason.to_string())
 }
 
 /// The status text for a typed command in a remote project (behaviour 20).
-pub const REMOTE_COMMAND: &str =
-    "Run Anything runs typed commands on this machine only; in a remote project use the Terminal";
+pub fn remote_command() -> String {
+    t!("run-anything-remote")
+}
 
 /// The temporary configuration that runs the typed `line` as given: split as a shell would,
 /// nothing expanded, in the project folder, several at once allowed (behaviour 20).
 pub fn command_config(line: &str) -> Result<ferris_idea_core::RunConfig, String> {
     let command = ferris_idea_core::split_command_line(line)?;
     if command.is_empty() {
-        return Err("the command is empty".into());
+        return Err(t!("run-anything-empty"));
     }
     Ok(ferris_idea_core::RunConfig {
         name: line.to_owned(),
@@ -80,8 +83,7 @@ impl WorkbenchView {
             }
             RunRow::Command(line) | RunRow::Recent(line) => {
                 if self.files_elsewhere() {
-                    self.status = Some(REMOTE_COMMAND.into());
-                    cx.notify();
+                    self.set_answer(StatusAnswer::failure(remote_command()), cx);
                     return;
                 }
                 match command_config(line) {
@@ -90,8 +92,7 @@ impl WorkbenchView {
                         self.run_temporary_config(config, window, cx);
                     }
                     Err(e) => {
-                        self.status = Some(unsplittable(&e));
-                        cx.notify();
+                        self.set_answer(StatusAnswer::failure(unsplittable(&e)), cx);
                     }
                 }
             }

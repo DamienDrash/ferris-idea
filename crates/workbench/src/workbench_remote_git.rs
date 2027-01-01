@@ -7,6 +7,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use ferris_idea_i18n::t;
+
 use ferris_idea_vcs::{
     Act, CommitAction, GitError, PushOptions, ResetMode, StashOptions, SwitchTo, TodoEntry,
 };
@@ -15,6 +17,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use super::{HostCall, WorkbenchView};
+use crate::status_note_model::StatusAnswer;
 
 /// Time limit of a host Git method: above the host's own limit for a network operation, so the
 /// host's answer (with what happened) arrives rather than a timeout here.
@@ -24,6 +27,15 @@ const GIT_LIMIT: Duration = Duration::from_secs(150);
 pub(super) fn typed<T: DeserializeOwned>(r: Result<Value, String>) -> Result<T, GitError> {
     r.map_err(GitError::Git)
         .and_then(|v| serde_json::from_value(v).map_err(|e| GitError::Git(e.to_string())))
+}
+
+/// `text` as the status bar's answer: a failure, or an outcome.
+pub(super) fn answered(text: String, failed: bool) -> StatusAnswer {
+    if failed {
+        StatusAnswer::failure(text)
+    } else {
+        StatusAnswer::outcome(text)
+    }
 }
 
 impl WorkbenchView {
@@ -39,16 +51,16 @@ impl WorkbenchView {
     /// follows through `git.changed` and the documents' own events.
     pub(super) fn remote_git(
         &mut self,
-        label: String,
+        label: crate::git_ops_model::GitOp,
         method: &'static str,
         params: Value,
-        report: impl FnOnce(&mut Self, Result<Value, String>) -> String + 'static,
+        report: impl FnOnce(&mut Self, Result<Value, String>) -> StatusAnswer + 'static,
         cx: &mut Context<Self>,
     ) {
         let Some(host) = self.remote_git_call() else {
             return;
         };
-        self.status = Some(format!("{label}…"));
+        self.status = Some(label.running());
         cx.notify();
         let task = cx
             .background_executor()
@@ -56,13 +68,12 @@ impl WorkbenchView {
         cx.spawn(async move |this, cx| {
             let done = task.await;
             let _ = this.update(cx, |this, cx| {
-                let text = report(this, done);
+                let mut answer = report(this, done);
                 // A credential the host lacks is the host's to set up.
                 let host = this.remote_host_label();
-                this.status = Some(text.replace(
-                    "or a credential helper",
-                    &format!("or a credential helper on {host}"),
-                ));
+                let theirs = t!("git-why-credentials-host", host = host);
+                answer.text = answer.text.replace(&t!("git-why-credentials"), &theirs);
+                this.say_answer(answer);
                 if let Some(r) = this.remote_project.as_mut() {
                     r.host.branch_asked = false;
                 }
@@ -77,24 +88,31 @@ impl WorkbenchView {
     /// continued in a host terminal (behaviour 38).
     pub(super) fn remote_git_operation(
         &mut self,
-        label: String,
+        label: crate::git_ops_model::GitOp,
         method: &'static str,
         params: Value,
         cx: &mut Context<Self>,
     ) {
         let name = label.clone();
-        let report =
-            move |_: &mut Self, done| crate::git_ops_model::host_report(&name, &typed(done));
+        let report = move |_: &mut Self, done| {
+            let done = typed(done);
+            let text = crate::git_ops_model::host_report(&name, &done);
+            answered(text, crate::git_ops_model::failed(&done))
+        };
         self.remote_git(label, method, params, report, cx);
     }
 
     /// Fetches every remote of the host repository (`git.fetch`).
     pub(super) fn remote_fetch(&mut self, cx: &mut Context<Self>) {
         self.remote_git(
-            "Fetch".into(),
+            crate::git_ops_model::GitOp::new("fetch"),
             "git.fetch",
             json!({}),
-            |_, done| crate::vcs_ops_model::fetch_report(&typed(done)),
+            |_, done| {
+                let done = typed(done);
+                let failed = crate::vcs_ops_model::remote_failed(&done);
+                answered(crate::vcs_ops_model::fetch_report(&done), failed)
+            },
             cx,
         );
     }
@@ -129,13 +147,17 @@ impl WorkbenchView {
     /// Pushes on the host with the Push popup's options (`git.push`).
     pub(super) fn remote_push(&mut self, o: PushOptions, count: usize, cx: &mut Context<Self>) {
         self.remote_git(
-            "Push".into(),
+            crate::git_ops_model::GitOp::new("push"),
             "git.push",
             json!({
                 "branch": o.branch, "target": o.target, "set_upstream": o.set_upstream,
                 "tags": o.tags, "force_with_lease": o.force_with_lease, "up_to": o.up_to,
             }),
-            move |_, done| crate::vcs_ops_model::push_report(&typed(done), count),
+            move |_, done| {
+                let done = typed(done);
+                let failed = crate::vcs_ops_model::remote_failed(&done);
+                answered(crate::vcs_ops_model::push_report(&done, count), failed)
+            },
             cx,
         );
     }
@@ -172,7 +194,7 @@ impl WorkbenchView {
     /// Stashes on the host with the stash dialog's options.
     pub(super) fn remote_stash_push(&mut self, o: StashOptions, cx: &mut Context<Self>) {
         self.remote_git_operation(
-            "Stash".into(),
+            crate::git_ops_model::GitOp::new("stash"),
             "git.stash_push",
             json!({
                 "message": o.message, "include_untracked": o.include_untracked,
@@ -191,19 +213,19 @@ impl WorkbenchView {
     ) -> bool {
         match event {
             crate::StashEvent::Push(untracked) => self.remote_git_operation(
-                "Stash".into(),
+                crate::git_ops_model::GitOp::new("stash"),
                 "git.stash_push",
                 json!({ "include_untracked": untracked }),
                 cx,
             ),
             crate::StashEvent::Apply(i, pop) => self.remote_git_operation(
-                if pop { "Pop stash" } else { "Apply stash" }.into(),
+                crate::git_ops_model::GitOp::new(if pop { "stash-pop" } else { "stash-apply" }),
                 "git.stash_apply",
                 json!({ "index": i, "pop": pop }),
                 cx,
             ),
             crate::StashEvent::Drop(i) => self.remote_git_operation(
-                "Drop stash".into(),
+                crate::git_ops_model::GitOp::new("stash-drop"),
                 "git.stash_drop",
                 json!({ "index": i }),
                 cx,
@@ -289,11 +311,12 @@ impl WorkbenchView {
                 self.switch_to(here(act), window, cx)
             }
             CommitAction::Undo | CommitAction::NewBranch | CommitAction::NewTag => {
-                let label = match action {
-                    CommitAction::Undo => format!("Undo commit {short}"),
-                    CommitAction::NewTag => format!("New tag at {short}"),
-                    _ => format!("New branch at {short}"),
+                let kind = match action {
+                    CommitAction::Undo => "undo",
+                    CommitAction::NewTag => "new-tag",
+                    _ => "new-branch",
                 };
+                let label = crate::git_ops_model::GitOp::of(kind, short.to_string());
                 self.remote_git_operation(
                     label,
                     "git.commit_action",
@@ -309,7 +332,7 @@ impl WorkbenchView {
                 move |this, v, _, cx| {
                     let patch = v["patch"].as_str().unwrap_or_default().to_owned();
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(patch));
-                    this.status = Some(format!("Copied {short} as a patch"));
+                    this.status = Some(t!("git-copied-patch", short = short.to_string()));
                 },
                 window,
                 cx,
@@ -321,7 +344,8 @@ impl WorkbenchView {
                     json!({ "id": commit }),
                     move |this, v, window, cx| {
                         let Some(path) = v["changes"][0]["path"].as_str().map(str::to_owned) else {
-                            this.status = Some(format!("{short} changes no file"));
+                            this.status =
+                                Some(t!("git-no-file-changed", short = short.to_string()));
                             return;
                         };
                         let shown = path.clone();
@@ -356,8 +380,7 @@ impl WorkbenchView {
                         if let Some(view) = this.commit.clone() {
                             view.update(cx, |c, cx| c.set_message(&message, cx));
                         }
-                        this.status =
-                            Some(format!("Choose the files for \"{message}\" and commit"));
+                        this.status = Some(t!("git-commit-choose", message = &message));
                     },
                     window,
                     cx,
@@ -430,7 +453,7 @@ impl WorkbenchView {
                     }
                 };
                 if entries.is_empty() {
-                    this.status = Some("Interactive rebase: no commits since the base".into());
+                    this.status = Some(t!("git-rebase-empty"));
                     return;
                 }
                 let label = crate::git_ops_model::rebase_base_label(&base, v["short"].as_str());
@@ -452,7 +475,7 @@ impl WorkbenchView {
         cx: &mut Context<Self>,
     ) {
         self.remote_git_operation(
-            "Interactive rebase".into(),
+            crate::git_ops_model::GitOp::new("irebase"),
             "git.rebase",
             json!({ "onto": onto, "entries": entries }),
             cx,
@@ -489,7 +512,13 @@ impl WorkbenchView {
                         cx,
                     );
                 });
-                this.revision_popup(format!("Files at {short}"), shown, on_choose, window, cx);
+                this.revision_popup(
+                    t!("git-files-at", short = &short),
+                    shown,
+                    on_choose,
+                    window,
+                    cx,
+                );
             },
             window,
             cx,

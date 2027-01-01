@@ -45,3 +45,10 @@ branches-do-new = Нов клон „{ $name }“
 branches-do-new-from = Нов клон „{ $name }“ от „{ $from }“
 branches-do-rename = Преименуване на „{ $old }“ на „{ $name }“
 branches-do-revision = Превключване към „{ $name }“ (отделен HEAD)
+
+## Какво казва екранният четец
+branches-title = Клонове
+branches-more = Още за { $name }
+branches-is-favorite = любим
+branches-ahead = { $n } напред
+branches-behind = { $n } назад

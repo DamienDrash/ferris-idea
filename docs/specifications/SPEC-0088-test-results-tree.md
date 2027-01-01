@@ -1,6 +1,6 @@
 # SPEC-0088: Test results tree in the Run tool window
 
-- **Version:** 5 · **Date:** 2026-11-17 (v5: the jump from a test to its source and the details from their first line, behaviours 12–13, AK-9–AK-10, beta screen run of workflow (a), hand test 19); 2026-11-13 (v4: Rerun Tests, the keymap's `RerunTests`, behaviour 11, AK-8; v3: Rerun Failed Tests, sorting, Expand and Collapse All, the history of the last 10 runs and the top node named after what ran, behaviours 7–10, AK-4–AK-7, OBS-0034 part 15 R2 and R3); 2026-11-01 (v2: summary above the console, toolbar above the tree; from hand test 15)
+- **Version:** 6 · **Date:** 2026-12-31 (v6: the reason of a failed test behind its line in the editor, behaviour 14, AK-11, M25.5); 2026-11-17 (v5: the jump from a test to its source and the details from their first line, behaviours 12–13, AK-9–AK-10, beta screen run of workflow (a), hand test 19); 2026-11-13 (v4: Rerun Tests, the keymap's `RerunTests`, behaviour 11, AK-8; v3: Rerun Failed Tests, sorting, Expand and Collapse All, the history of the last 10 runs and the top node named after what ran, behaviours 7–10, AK-4–AK-7, OBS-0034 part 15 R2 and R3); 2026-11-01 (v2: summary above the console, toolbar above the tree; from hand test 15)
 - **Sources:** GEN (after a test run the IDE shows a tree of suites and tests with their outcome and
   duration, a summary line, a filter for passed tests, and the failure message and output of the selected
   test; F-078), OSS (status icons `expui/run/testPassed|testFailed|testError|testIgnored` from
@@ -91,6 +91,15 @@ See at a glance which tests failed and why, without reading the whole output.
    the expected and received values are, whatever Scroll to End says; Scroll to End applies to the
    run's output. Before v5 a failed Jest test's details opened scrolled to the end of the stack
    trace. [GEN; beta screen run, hand test 19]
+14. **Behind its line (v6):** when a run in the window ends with a report, the reason of each test that
+   failed or had an error stands behind the line that declares it, in the open file and in one opened
+   later: "✖ Failed: …" with the expected and received value of Jest and Vitest, else the first line of
+   the message, at most 120 characters, without control characters. The mark that runs the test shows ✖
+   instead of ▶, so colour is not the only sign, still runs it, and says "failed in the last run" to a
+   screen reader. No line moves. The note moves with its test while the file is edited. It goes when a
+   later run, of whatever configuration, has the test passed; a test that was skipped or did not run keeps
+   its last result. Nothing is kept when the project closes. It works for pytest, Jest, Vitest and
+   JUnit's report of Java and Kotlin tests, at most 200 tests of a run. [GEN; design P, slice 29]
 
 ## Acceptance criteria
 - **AK-1** Rows, subtree status, the passed filter, collapsing, the summary line, durations, the test of a
@@ -132,7 +141,14 @@ See at a glance which tests failed and why, without reading the whole output.
   (`workflow_a_beta_handtests.rs`: `hand_test_19_pytest_tree`, `hand_test_19_jest_tree`).
 - **AK-10 (v5, behaviour 13)** After a failing Jest run and after a click on another test the
   console's first line is the details' first line (`hand_test_19_jest_tree`).
+- **AK-11 (v6, behaviour 14)** A failed pytest test has its reason behind its line and ✖ in the gutter; the
+  marks of the other lines stay where they are; a line typed above moves it; a run that skips the
+  test keeps it, one that passes it takes it away (`test_notes::a_failed_test_marks_its_line_until_it_passes`,
+  in the window). One entry for a test with parameters, the reason in one plain line, the line of a
+  test in Java, pytest and Vitest (`test_notes::tests::*`).
 ## Out of scope
+The note behind the line for Go, libtest and TAP, whose reports name no file, and for tests in
+nested Java and Kotlin classes, which have no mark; a mark for a test that passed; projects on another computer. The reason is not read out at the mark, it stands in the Run window.
 Live updates while the tests run (the tree appears at the end), exporting results. The jump to the
 source of a test of other runners (JUnit of Maven and Gradle, Go, libtest, TAP) — later.
 

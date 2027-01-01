@@ -10,7 +10,15 @@ behaviour 19, AK-32). `scripts/check-locales.py` runs it; `scripts/fixed-texts.t
   --root DIR                          the repository (default: this script's parent folder)
 
 A text that is no interface text (an id, a log line, a text for agents) is left out by a comment on its
-line or the line above: `// not-shown: <reason>`. The count reads the code by its calls, not its types: it
+line or the line above: `// not-shown: <reason>`; a whole table by `// not-shown-from: <reason>` above it and
+`// not-shown-to-here` below it.
+
+A table whose texts a person sees as messages (the menus, the tooltips) keeps its English names for agents,
+scripts and searches. The comment `// shown-as-messages: <file>::<test>` on a line of its own leaves out the one
+item below it (a constant, a function, a match). The named test proves the table: it fails when a text of it has
+no message in one of the languages. A comment that names no such test is an error.
+
+The count reads the code by its calls, not its types: it
 takes a string for a text when it reads like one and does not stand in a call known to take none.
 """
 import collections
@@ -45,6 +53,9 @@ TEST_ITEM = re.compile(
     r'#\[cfg\((?:all\()?(?:test|any\(test)[^\]]*\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?'
     r'(?:mod|fn|impl|const|static|use|struct)\b|#\[(?:gpui::|tokio::)?test\b')
 EXCEPTION = re.compile(r'//\s*not-shown:\s*\S+')
+MESSAGES = re.compile(r'^[ \t]*//[ \t]*shown-as-messages:[ \t]*(.*)$', re.M)
+PROOF = re.compile(r'(crates/\S+\.rs)::(\w+)')
+TABLE = re.compile(r'^\s*// not-shown-from: *\S.*?^\s*// not-shown-to-here$', re.M | re.S)
 
 # Calls whose strings no person reads in the window.
 CODE_CALLS = set('''id test_id expect debug! trace! info! warn! error! log eprintln! println! env var var_os
@@ -128,11 +139,48 @@ def is_text(value, calls, inside, before, after):
     return len(WORDS.findall(text)) >= 2 and ' ' in text.strip() or bool(ONE_WORD.match(text.strip()))
 
 
+def message_tables(src, toks):
+    """[(start, end)] of the items below a `shown-as-messages` comment: up to the `;` or the closing `}` that
+    ends the item, or to the end of the block the comment stands in."""
+    out = []
+    for m in MESSAGES.finditer(src):
+        depth, end = 0, m.end()
+        for kind, value, pos in toks:
+            if pos < m.end():
+                continue
+            if kind == 'p' and value in '([{':
+                depth += 1
+            elif kind == 'p' and value in ')]}':
+                depth -= 1
+            if depth < 0:
+                break
+            end = pos + 1
+            if depth == 0 and kind == 'p' and value in ';}':
+                break
+        out.append((m.end(), end))
+    return out
+
+
+def unproven(root, file, src):
+    """An error for every table of `src` without a test that proves it."""
+    errors = []
+    for m in MESSAGES.finditer(src):
+        named = PROOF.fullmatch(m.group(1).strip())
+        path = root / named.group(1) if named else None
+        if path and path.is_file() and re.search(
+                r'#\[(?:gpui::)?test\]\s*(?:async\s+)?fn\s+' + named.group(2) + r'\b', path.read_text(encoding='utf-8')):
+            continue
+        errors.append(f'{file}:{src.count(chr(10), 0, m.start()) + 1}: `shown-as-messages` names no test: '
+                      f'write <file>::<test>, the file from the root of the repository')
+    return errors
+
+
 def fixed_texts(src):
     """[(line, text)] of the fixed texts of one source file, tests and exceptions left out."""
     toks = tokens(src)
     tests = {m.start() for m in TEST_ITEM.finditer(src)}
     lines = src.split('\n')
+    tables = [m.span() for m in TABLE.finditer(src)] + message_tables(src, toks)
     stack, out = [], []  # stack: (call, function, in a test)
     test_next, function_next = False, ''
     line, seen = 1, 0
@@ -165,6 +213,8 @@ def fixed_texts(src):
             before = toks[t - 1][1] if t else ''
             after = toks[t + 1][1] if t + 1 < len(toks) else ''
             calls = [s[0] for s in stack if s[0]]
+            if any(start < pos < end for start, end in tables):
+                continue
             if is_text(value, calls, stack[-1][1] if stack else '', before, after):
                 line, seen = line + src.count('\n', seen, pos), pos
                 above = lines[line - 2].strip() if line > 1 else ''
@@ -173,15 +223,18 @@ def fixed_texts(src):
     return out
 
 
-def count(root):
-    """{file: [(line, text)]} of every view that has any."""
+def count(root, errors=None):
+    """{file: [(line, text)]} of every view that has any; tables without a proof go to `errors`."""
     out = {}
     for base in VIEWS:
         for f in sorted((root / base).rglob('*.rs')):
             rel = f.relative_to(root).as_posix()
             if rel in SKIP or TEST_FILE.search(f.relative_to(root / base).as_posix()):
                 continue
-            texts = fixed_texts(f.read_text(encoding='utf-8', errors='replace'))
+            src = f.read_text(encoding='utf-8', errors='replace')
+            texts = fixed_texts(src)
+            if errors is not None:
+                errors += unproven(root, rel, src)
             if texts:
                 out[rel] = texts
     return out
@@ -219,7 +272,8 @@ def added(root, file, texts):
 
 
 def check(root):
-    allowed, found, errors = ceilings(root), count(root), []
+    allowed, errors = ceilings(root), []
+    found = count(root, errors)
     for file in sorted(allowed.keys() | found.keys()):
         texts, limit = found.get(file, []), allowed.get(file, 0)
         if len(texts) > limit:
@@ -236,8 +290,10 @@ def check(root):
 
 
 def lower(root):
-    allowed = ceilings(root)
-    numbers = {file: len(texts) for file, texts in count(root).items()}
+    allowed, errors = ceilings(root), []
+    numbers = {file: len(texts) for file, texts in count(root, errors).items()}
+    if errors:
+        return errors
     before, after = sum(allowed.values()), sum(numbers.values())
     if allowed and after > before:
         return check(root) + [f'{after} fixed texts, {before} allowed: the sum only falls']
@@ -270,27 +326,57 @@ fn draw() {
 #[cfg(test)]
 mod tests { #[test] fn a() { label("A test text"); } }
 fn after() { label("After the tests"); }
+// not-shown-from: agents read the table
+const T: &[C] = &[c("In the table")];
+// not-shown-to-here
+fn behind() { label("Behind the table"); }
+// not-shown-from: a table without its end hides nothing
+fn open() { label("Without an end"); }
 '''
     view.write_text(source, encoding='utf-8')
     got = fixed_texts(source)
     assert got == [(6, 'Open the file'), (7, r'{n} files \"{name}\" changed'), (10, 'Cancel'),
-                   (10, 'Raw "text" here'), (14, 'Everybody reads this'), (18, 'After the tests')], got
-    assert any('6 fixed English texts, 0 allowed' in e for e in check(root))
+                   (10, 'Raw "text" here'), (14, 'Everybody reads this'), (18, 'After the tests'),
+                   (22, 'Behind the table'), (24, 'Without an end')], got
+    assert any('8 fixed English texts, 0 allowed' in e for e in check(root))
     assert lower(root) == [] and check(root) == []
     # One more fails and is named, also for the command that lowers.
     view.write_text(source + 'fn b() { label("One text more"); }', encoding='utf-8')
     for errors in (check(root), lower(root)):
-        assert any('a.rs:19: "One text more"' in e for e in errors), errors
-    assert ceilings(root) == {f'{VIEWS[0]}/a.rs': 6}
+        assert any('a.rs:25: "One text more"' in e for e in errors), errors
+    assert ceilings(root) == {f'{VIEWS[0]}/a.rs': 8}
     # One fewer fails until the ceiling is lowered.
     view.write_text(source.replace('label("Cancel");', ''), encoding='utf-8')
-    assert any('the ceiling is still 6' in e for e in check(root))
+    assert any('the ceiling is still 8' in e for e in check(root))
     assert lower(root) == [] and check(root) == []
     # A text may move to another file, a file without any leaves the list.
     (view.parent / 'b.rs').write_text(view.read_text(encoding='utf-8'), encoding='utf-8')
     view.write_text('', encoding='utf-8')
     assert len(check(root)) > 1
-    assert lower(root) == [] and ceilings(root) == {f'{VIEWS[0]}/b.rs': 5}
+    assert lower(root) == [] and ceilings(root) == {f'{VIEWS[0]}/b.rs': 7}
+    # A table goes out as a whole, what stands below it counts; its proof has to be there.
+    table = '''
+// shown-as-messages: crates/workbench/src/shown.rs::every_name_has_a_message
+#[rustfmt::skip]
+const MENU: &[(&str, [u8; 2]); 1] = &[("Open the file", [1; 2]), ("Cancel", [0, 1])];
+const OTHER: &str = "Close the file";
+fn name(k: Kind) -> &'static str {
+    // shown-as-messages: crates/workbench/src/shown.rs::every_name_has_a_message
+    match k { Kind::A => "Kind one", Kind::B => { "Kind two" } }
+}
+fn after() { label("After the table"); }
+'''
+    assert [t for _, t in fixed_texts(table)] == ['Close the file', 'After the table'], fixed_texts(table)
+    (view.parent / 'b.rs').unlink()
+    view.write_text(table, encoding='utf-8')
+    write(root, {f'{VIEWS[0]}/a.rs': 2})
+    assert sum('names no test' in e for e in check(root)) == 2
+    assert sum('names no test' in e for e in lower(root)) == 2
+    proof = view.parent / 'shown.rs'
+    proof.write_text('fn every_name_has_a_message() {}', encoding='utf-8')
+    assert len(check(root)) == 2
+    proof.write_text('#[test]\nfn every_name_has_a_message() {}', encoding='utf-8')
+    assert check(root) == [] and lower(root) == []
     print('fixed-texts selftest: ok')
 
 

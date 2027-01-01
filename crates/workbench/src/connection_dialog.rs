@@ -7,10 +7,13 @@ pub use ferris_idea_database::Dialect;
 use ferris_idea_database::connector::{Field, Origin, Status};
 use ferris_idea_database::connector_share;
 use ferris_idea_database::{ConnectionForm, ConnectionProfile, Connector, KeyringPrompt, SslMode};
+use ferris_idea_i18n::{protected, t};
 use gpui::{Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, Window, div, prelude::*, px};
 
+use crate::connection_words;
 use crate::editor_view::EditorView;
 use crate::palette::Palette;
+use crate::said::Said;
 use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
 use crate::workbench_view::c;
 
@@ -57,29 +60,42 @@ pub enum ConnectionDialogEvent {
     Close,
 }
 
-/// Text fields of the dialog in Tab order (v4: General, SSH/SSL and Options pages).
+/// Text fields of the dialog in Tab order (v4: General, SSH/SSL and Options pages); the window shows
+/// them by [`label`].
 const FIELDS: [&str; 20] = [
-    "Name",
-    "Host",
-    "Port",
-    "Database",
-    "User",
-    "Password",
-    "File",
-    "Comment",
-    "URL",
-    "SSH host",
-    "SSH port",
-    "SSH user",
-    "CA file",
-    "Cert file",
-    "Key file",
-    "Startup script",
-    "Connect timeout",
-    "Query timeout",
-    "Keep-alive",
-    "Schemas",
+    "name",
+    "host",
+    "port",
+    "database",
+    "user",
+    "password",
+    "file",
+    "comment",
+    "url",
+    "ssh-host",
+    "ssh-port",
+    "ssh-user",
+    "ca-file",
+    "cert-file",
+    "key-file",
+    "startup-script",
+    "connect-timeout",
+    "query-timeout",
+    "keep-alive",
+    "schemas",
 ];
+
+/// What the window calls field `i`.
+// i18n-id: conn-field-*
+fn label(i: usize) -> String {
+    ferris_idea_i18n::message(&format!("conn-field-{}", FIELDS[i]))
+}
+
+/// The field called `name` in English, as tests and the steps of the self-test ask for it.
+fn field_called(name: &str) -> Option<usize> {
+    let id = name.to_lowercase().replace(' ', "-");
+    FIELDS.iter().position(|f| *f == id)
+}
 
 /// Index of the URL field (v4 behaviour 9).
 const URL_FIELD: usize = 8;
@@ -98,23 +114,23 @@ pub enum DialogPage {
 impl DialogPage {
     const ALL: [Self; 3] = [Self::General, Self::SshSsl, Self::Options];
 
-    fn label(self) -> &'static str {
+    fn label(self) -> String {
         match self {
-            Self::General => "General",
-            Self::SshSsl => "SSH/SSL",
-            Self::Options => "Options",
+            Self::General => t!("conn-page-general"),
+            Self::SshSsl => "SSH/SSL".into(),
+            Self::Options => t!("conn-page-options"),
         }
     }
 }
 
 /// A whole number of seconds from a field; empty is `None`.
-fn seconds(field: &str, text: &str) -> Result<Option<u32>, String> {
+fn seconds(field: usize, text: &str) -> Result<Option<u32>, Said> {
     match text.trim() {
         "" => Ok(None),
         t => t
             .parse::<u32>()
             .map(Some)
-            .map_err(|_| format!("{field} must be a whole number of seconds")),
+            .map_err(|_| Said::new(move || t!("conn-seconds", field = label(field)))),
     }
 }
 
@@ -147,13 +163,13 @@ pub struct ConnectionDialog {
     fields: Vec<Entity<EditorView>>,
     /// Whether the edited connection already has a password in the keychain.
     has_password: bool,
-    note: Option<(String, bool)>,
+    note: Option<(Said, bool)>,
     /// The form the last test was made with; a note shown after it is outdated once the fields
     /// differ (v9 behaviour 18).
     tested: Option<ConnectionForm>,
     /// The detail lines of the last successful test and the note they belong to (`SPEC-0108` v3):
     /// shown only while that note is.
-    details: Option<(String, Vec<String>)>,
+    details: Option<(Said, Vec<Said>)>,
     focus: FocusHandle,
     /// The focus of every button and checkbox (v15 behaviour 25), by id.
     controls: std::collections::HashMap<&'static str, FocusHandle>,
@@ -227,7 +243,7 @@ pub fn picker_rows(query: &str) -> Vec<(String, Option<Connector>)> {
     let catalogue = ferris_idea_database::catalogue();
     let mut rows = Vec::new();
     for (category, items) in catalogue.grouped(query) {
-        rows.push((category.label().to_owned(), None));
+        rows.push((connection_words::category(category), None));
         for c in items {
             rows.push((c.name.clone(), Some(c.clone())));
         }
@@ -322,7 +338,7 @@ impl ConnectionDialog {
             .enumerate()
             .map(|(i, text)| {
                 cx.new(|cx| {
-                    let mut f = if FIELDS[i] == "Password" {
+                    let mut f = if FIELDS[i] == "password" {
                         EditorView::password_field(cx)
                     } else {
                         EditorView::field(cx)
@@ -370,14 +386,10 @@ impl ConnectionDialog {
     ) -> Result<Self, ferris_idea_nosql::StoreError> {
         let form = ferris_idea_nosql::store_form(store)?;
         let mut dialog = Self::new(None, cx);
-        dialog.fill(&form, "", cx);
-        let kept = ferris_idea_nosql::kept_options(store);
-        dialog.note = (!kept.is_empty()).then(|| {
-            (
-                format!("Kept from the saved URL: {}", kept.join(", ")),
-                false,
-            )
-        });
+        dialog.fill(&form, String::new(), cx);
+        let kept = ferris_idea_nosql::kept_options(store).join(", ");
+        dialog.note = (!kept.is_empty())
+            .then(|| (Said::new(move || t!("conn-url-kept", kept = &kept)), false));
         dialog.id = Some(store.id.clone());
         dialog.has_password = store.secret.is_some();
         dialog.store = Some(store.clone());
@@ -415,9 +427,9 @@ impl ConnectionDialog {
             options: ferris_idea_database::ConnectionOptions {
                 auto_commit: self.auto_commit,
                 startup_script: opt(15),
-                connect_timeout_secs: seconds("", &text(16)).ok().flatten(),
-                query_timeout_secs: seconds("", &text(17)).ok().flatten(),
-                keep_alive_secs: seconds("", &text(18)).ok().flatten(),
+                connect_timeout_secs: seconds(16, &text(16)).ok().flatten(),
+                query_timeout_secs: seconds(17, &text(17)).ok().flatten(),
+                keep_alive_secs: seconds(18, &text(18)).ok().flatten(),
                 schemas: text(19)
                     .split(',')
                     .map(str::trim)
@@ -449,21 +461,17 @@ impl ConnectionDialog {
     }
 
     /// Why the number fields of SSH/SSL and Options cannot be saved, if one does not parse.
-    pub fn problem(&self, cx: &gpui::App) -> Option<String> {
+    pub fn problem(&self, cx: &gpui::App) -> Option<Said> {
         let text = |i: usize| self.fields[i].read(cx).state.buffer.text();
         if !text(10).trim().is_empty() && text(10).trim().parse::<u16>().is_err() {
-            return Some("SSH port must be between 1 and 65535".into());
+            return Some(Said::new(|| t!("conn-ssh-port-range")));
         }
         if text(9).trim().is_empty() && !(text(10).trim().is_empty() && text(11).trim().is_empty())
         {
-            return Some("SSH port and user need an SSH host".into());
+            return Some(Said::new(|| t!("conn-ssh-needs-host")));
         }
-        for (i, name) in [
-            (16, "Connect timeout"),
-            (17, "Query timeout"),
-            (18, "Keep-alive"),
-        ] {
-            if let Err(e) = seconds(name, &text(i)) {
+        for i in [16, 17, 18] {
+            if let Err(e) = seconds(i, &text(i)) {
                 return Some(e);
             }
         }
@@ -536,10 +544,14 @@ impl ConnectionDialog {
         }
         let mut form = self.form(cx);
         if let Some(store) = ferris_idea_nosql::pasted_store(&form.name, &typed) {
-            self.note = Some(match store.and_then(|s| self.apply_store_url(s, cx)) {
-                Ok(note) => (note, false),
-                Err(e) => (e.to_string(), true),
-            });
+            self.note = Some(
+                match (store.map_err(|e| Said::from(e.to_string())))
+                    .and_then(|s| self.apply_store_url(s, cx))
+                {
+                    Ok(note) => (note, false),
+                    Err(e) => (e, true),
+                },
+            );
             self.fields[URL_FIELD].update(cx, |f, cx| f.set_text("", cx));
             cx.notify();
             return;
@@ -559,9 +571,9 @@ impl ConnectionDialog {
                 ] {
                     self.fields[i].update(cx, |f, cx| f.set_text(value, cx));
                 }
-                self.note = Some(("Fields taken from the URL".into(), false));
+                self.note = Some((Said::new(|| t!("conn-url-taken")), false));
             }
-            Err(e) => self.note = Some((e.to_string(), true)),
+            Err(e) => self.note = Some((e.to_string().into(), true)),
         }
         self.fields[URL_FIELD].update(cx, |f, cx| f.set_text("", cx));
         cx.notify();
@@ -578,20 +590,15 @@ impl ConnectionDialog {
         &mut self,
         store: ferris_idea_nosql::StoreProfile,
         cx: &mut Context<Self>,
-    ) -> Result<String, ferris_idea_nosql::StoreError> {
-        let form = ferris_idea_nosql::store_form(&store)?;
+    ) -> Result<Said, Said> {
+        let form = ferris_idea_nosql::store_form(&store).map_err(|e| e.to_string())?;
         let kept = ferris_idea_nosql::kept_options(&store).join(", ");
         if self.id.is_some() {
-            let refuse = |why: String| Err(ferris_idea_nosql::StoreError::Url(why));
             if self.store.as_ref().map(|s| s.system) != Some(store.system) {
-                return refuse(
-                    "a saved connection keeps its database system; add a new one".into(),
-                );
+                return Err(Said::new(|| t!("conn-url-other-system")));
             }
             if !kept.is_empty() {
-                return refuse(format!(
-                    "it says more than the fields show ({kept}); add a new connection for it"
-                ));
+                return Err(Said::new(move || t!("conn-url-says-more", kept = &kept)));
             }
         }
         self.dialect = form.dialect;
@@ -609,9 +616,9 @@ impl ConnectionDialog {
             self.pasted = Some(store);
         }
         Ok(if kept.is_empty() {
-            "Fields taken from the URL".into()
+            Said::new(|| t!("conn-url-taken"))
         } else {
-            format!("Fields taken from the URL, which also says: {kept}")
+            Said::new(move || t!("conn-url-taken-kept", kept = &kept))
         })
     }
 
@@ -634,20 +641,20 @@ impl ConnectionDialog {
 
     /// The text field `name` (tests).
     pub fn field(&self, name: &str) -> Option<Entity<EditorView>> {
-        let i = FIELDS.iter().position(|f| *f == name)?;
+        let i = field_called(name)?;
         self.fields.get(i).cloned()
     }
 
     /// Sets the text of field `name` (one of the labels), for tests and pasting a URL.
     pub fn set_field(&mut self, name: &str, text: &str, cx: &mut Context<Self>) {
-        if let Some(i) = FIELDS.iter().position(|f| *f == name) {
+        if let Some(i) = field_called(name) {
             self.fields[i].update(cx, |f, cx| f.set_text(text, cx));
         }
     }
 
     /// Fills the dialog for a new connection from `form` (a data source of the project's `.idea`,
     /// `SPEC-0089` v16 behaviour 28) and says where it came from; nothing is saved here.
-    pub fn fill(&mut self, form: &ConnectionForm, note: &str, cx: &mut Context<Self>) {
+    pub fn fill(&mut self, form: &ConnectionForm, note: impl Into<Said>, cx: &mut Context<Self>) {
         self.dialect = form.dialect;
         self.system = form.system.clone();
         self.ssl = form.ssl;
@@ -662,7 +669,7 @@ impl ConnectionDialog {
         ] {
             self.fields[i].update(cx, |f, cx| f.set_text(value, cx));
         }
-        self.note = Some((note.to_owned(), false));
+        self.note = Some((note.into(), false));
         cx.notify();
     }
 
@@ -719,7 +726,8 @@ impl ConnectionDialog {
                     crate::ConnectorImportEvent::Imported(id) => {
                         this.set_system(id, cx);
                         let name = this.connector().map(|c| c.name).unwrap_or_default();
-                        this.note = Some((format!("Imported {name}"), false));
+                        this.note =
+                            Some((Said::new(move || t!("conn-imported", name = &name)), false));
                     }
                     crate::ConnectorImportEvent::Cancel => {}
                 }
@@ -744,8 +752,12 @@ impl ConnectionDialog {
             return;
         };
         self.note = Some(match std::fs::write(path, connector_share::export(&c)) {
-            Ok(()) => (format!("Exported {} to {}", c.name, path.display()), false),
-            Err(e) => (format!("{}: {e}", path.display()), true),
+            Ok(()) => {
+                let (name, path) = (c.name.clone(), path.display().to_string());
+                let said = move || t!("conn-exported", name = &name, path = &path);
+                (Said::new(said), false)
+            }
+            Err(e) => (format!("{}: {e}", path.display()).into(), true),
         });
         cx.notify();
     }
@@ -777,13 +789,13 @@ impl ConnectionDialog {
         let (url, cut) = connector_share::share_url(&c);
         cx.open_url(&url);
         self.note = Some((
-            if cut {
-                "Opened the issue form; the definition is on the clipboard — attach it as a file."
-                    .into()
-            } else {
-                "Opened the issue form in the browser; the definition is also on the clipboard."
-                    .into()
-            },
+            Said::new(move || {
+                if cut {
+                    t!("conn-shared-cut")
+                } else {
+                    t!("conn-shared")
+                }
+            }),
             false,
         ));
         cx.notify();
@@ -803,9 +815,12 @@ impl ConnectionDialog {
             Ok(name) => {
                 let family = c.family.dialect().unwrap_or(Dialect::PostgreSql);
                 self.set_dialect(family, cx);
-                (format!("Removed {name}"), false)
+                (
+                    Said::new(move || t!("conn-removed-system", name = &name)),
+                    false,
+                )
             }
-            Err(e) => (e, true),
+            Err(e) => (e.into(), true),
         });
         cx.notify();
     }
@@ -879,24 +894,21 @@ impl ConnectionDialog {
     }
 
     /// The note under the fields: the test result or why saving failed, and whether it is an error.
-    pub fn note(&self) -> Option<&(String, bool)> {
-        self.note.as_ref()
+    pub fn note(&self) -> Option<(String, bool)> {
+        self.note
+            .as_ref()
+            .map(|(said, error)| (said.text(), *error))
     }
 
     /// Shows `text` under the fields.
-    pub fn set_note(&mut self, text: String, error: bool, cx: &mut Context<Self>) {
-        self.note = Some((text, error));
+    pub fn set_note(&mut self, text: impl Into<Said>, error: bool, cx: &mut Context<Self>) {
+        self.note = Some((text.into(), error));
         cx.notify();
     }
 
     /// Shows a successful test (behaviour 6, v3): `summary` as the note and `details` (server and
     /// version, driver, round trip, TLS, file) under it.
-    pub fn set_test_result(
-        &mut self,
-        summary: String,
-        details: Vec<String>,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn set_test_result(&mut self, summary: Said, details: Vec<Said>, cx: &mut Context<Self>) {
         self.details = (!details.is_empty()).then(|| (summary.clone(), details));
         self.note = Some((summary, false));
         cx.notify();
@@ -908,11 +920,16 @@ impl ConnectionDialog {
     }
 
     /// The detail lines of the test result shown, empty when none is (v3).
-    pub fn test_details(&self) -> &[String] {
+    fn test_lines(&self) -> &[Said] {
         match (&self.details, &self.note) {
-            (Some((owner, lines)), Some((note, false))) if owner == note => lines,
+            (Some((owner, lines)), Some((note, false))) if owner.is(note) => lines,
             _ => &[],
         }
+    }
+
+    /// The words of [`Self::test_lines`].
+    pub fn test_details(&self) -> Vec<String> {
+        self.test_lines().iter().map(Said::text).collect()
     }
 
     /// The shown test result as plain text, what Copy puts on the clipboard (v3). Holds no password:
@@ -921,8 +938,8 @@ impl ConnectionDialog {
         let lines = self.test_details();
         let (note, _) = self.note.as_ref().filter(|_| !lines.is_empty())?;
         Some(
-            std::iter::once(note.as_str())
-                .chain(lines.iter().map(String::as_str))
+            std::iter::once(note.text())
+                .chain(lines)
                 .collect::<Vec<_>>()
                 .join("\n"),
         )
@@ -967,7 +984,7 @@ impl ConnectionDialog {
             return;
         }
         self.details = None;
-        self.note = Some(("Connecting…".into(), false));
+        self.note = Some((Said::new(|| t!("conn-connecting")), false));
         self.tested = Some(self.form(cx));
         cx.emit(ConnectionDialogEvent::Test {
             id: self.id.clone(),
@@ -991,7 +1008,7 @@ impl ConnectionDialog {
             return;
         }
         self.details = None;
-        self.note = Some(("Creating the file…".into(), false));
+        self.note = Some((Said::new(|| t!("conn-creating-file")), false));
         cx.emit(ConnectionDialogEvent::CreateFile {
             form: self.form(cx),
         });
@@ -1013,7 +1030,7 @@ impl ConnectionDialog {
             .note
             .as_ref()
             .filter(|(_, error)| *error)
-            .map(|(text, _)| text.clone());
+            .map(|(said, _)| said.text());
         cx.emit(ConnectionDialogEvent::Report {
             id: self.id.clone(),
             form: self.form(cx),
@@ -1120,7 +1137,7 @@ impl ConnectionDialog {
             ),
             shown(
                 "conn-test-copy",
-                !self.test_details().is_empty() && !self.note_outdated(cx),
+                !self.test_lines().is_empty() && !self.note_outdated(cx),
             ),
             always("conn-test"),
             shown("conn-create-file", self.offers_create_file()),
@@ -1132,7 +1149,7 @@ impl ConnectionDialog {
         let fields = self.shown().into_iter().flat_map(|i| {
             [
                 Some(Stop::Field(i)),
-                shown("conn-choose-file", FIELDS[i] == "File"),
+                shown("conn-choose-file", FIELDS[i] == "file"),
             ]
         });
         above
@@ -1218,17 +1235,19 @@ impl ConnectionDialog {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Choose".into()),
+            prompt: Some(t!("conn-choose-file").into()),
         });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = chosen.await
                 && let Some(path) = paths.into_iter().next()
             {
                 let _ = this.update(cx, |this, cx| {
+                    // not-shown: the field's id
                     this.set_field("File", &path.display().to_string(), cx);
                     if this.fields[0].read(cx).state.buffer.text().is_empty()
                         && let Some(stem) = path.file_stem()
                     {
+                        // not-shown: the field's id
                         this.set_field("Name", &stem.to_string_lossy(), cx);
                     }
                     cx.notify();
@@ -1410,8 +1429,8 @@ impl Render for ConnectionDialog {
         let default_port = connector
             .as_ref()
             .and_then(|c| c.connection.default_port)
-            .map(|p| format!("{p} when empty"))
-            .unwrap_or_else(|| "default port when empty".into());
+            .map(|p| t!("conn-hint-port", port = p.to_string()))
+            .unwrap_or_else(|| t!("conn-hint-port-default"));
         let note = connector.as_ref().map(system_line);
         let show_ssl = self.shows_ssl();
         let push = |label: &str| Semantics::new(Role::Button).name(label.to_owned());
@@ -1440,7 +1459,7 @@ impl Render for ConnectionDialog {
                             .rounded(px(4.))
                             .when(on, |d| d.bg(c(p.tree_selection)))
                             .child(div().flex_1().child(label))
-                            .when_some(item.status.badge(), |d, b| {
+                            .when_some(connection_words::badge(item.status), |d, b| {
                                 d.child(status_badge(b, item.status))
                             })
                             .when_some(item.shown_note(), |d, note| {
@@ -1482,7 +1501,7 @@ impl Render for ConnectionDialog {
                         .items_center()
                         .text_color(c(p.link))
                         .cursor_pointer()
-                        .child("Import database system…")
+                        .child(t!("conn-system-import"))
                         .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
                             this.open_import(window, cx)
                         })),
@@ -1492,7 +1511,7 @@ impl Render for ConnectionDialog {
         let user_system = connector
             .as_ref()
             .is_some_and(|c| c.origin != Origin::BuiltIn);
-        let link = |id: &'static str, label: &'static str| {
+        let link = |id: &'static str, label: String| {
             div()
                 .id(id)
                 .text_xs()
@@ -1504,31 +1523,31 @@ impl Render for ConnectionDialog {
                 .border_color(gpui::transparent_black())
                 .child(label)
         };
-        let linked = |id: &'static str, label: &'static str, cx: &mut Context<Self>| {
-            self.control(link(id, label), id, push(label), window, cx)
+        let linked = |id: &'static str, label: String, cx: &mut Context<Self>| {
+            self.control(link(id, label.clone()), id, push(&label), window, cx)
         };
         let actions = div()
             .flex()
             .gap_3()
-            .child(linked("conn-system-export", "Export definition…", cx))
-            .child(linked("conn-system-share", "Share…", cx))
+            .child(linked("conn-system-export", t!("conn-system-export"), cx))
+            .child(linked("conn-system-share", t!("conn-system-share"), cx))
             .when(user_system, |d| {
-                d.child(linked("conn-system-remove", "Remove", cx))
+                d.child(linked("conn-system-remove", t!("common-remove"), cx))
             });
         let rows = self.shown().into_iter().map(|i| {
             let hint = match (FIELDS[i], self.has_password) {
-                ("Password", true) => "stored in the keychain; type to replace".to_owned(),
-                ("Password", false) => "kept in the system keychain".to_owned(),
-                ("Port", _) => default_port.clone(),
-                ("URL", _) => "paste a URL, Enter fills the fields".to_owned(),
-                ("SSH host", _) => "alias or host; keys and agent only".to_owned(),
-                ("SSH port" | "SSH user", _) => "from ~/.ssh/config when empty".to_owned(),
-                ("CA file", _) => "PEM; with verify-ca or verify-full".to_owned(),
-                ("Cert file", _) => "PEM, or .p12 (MySQL: .p12)".to_owned(),
-                ("Key file", _) => "PEM, mode 600, no passphrase".to_owned(),
-                ("Connect timeout", _) => "seconds, 10 when empty".to_owned(),
-                ("Query timeout" | "Keep-alive", _) => "seconds".to_owned(),
-                ("Schemas", _) => "e.g. app*, audit; all when empty".to_owned(),
+                ("password", true) => t!("conn-hint-password-stored"),
+                ("password", false) => t!("conn-hint-password"),
+                ("port", _) => default_port.clone(),
+                ("url", _) => t!("conn-hint-url"),
+                ("ssh-host", _) => t!("conn-hint-ssh-host"),
+                ("ssh-port" | "ssh-user", _) => t!("conn-hint-ssh-config"),
+                ("ca-file", _) => t!("conn-hint-ca"),
+                ("cert-file", _) => t!("conn-hint-cert"),
+                ("key-file", _) => t!("conn-hint-key"),
+                ("connect-timeout", _) => t!("conn-hint-connect-timeout"),
+                ("query-timeout" | "keep-alive", _) => t!("conn-hint-seconds"),
+                ("schemas", _) => t!("conn-hint-schemas"),
                 _ => String::new(),
             };
             div()
@@ -1543,7 +1562,7 @@ impl Render for ConnectionDialog {
                         .flex_none()
                         .whitespace_nowrap()
                         .text_color(c(p.ui_muted))
-                        .child(FIELDS[i]),
+                        .child(label(i)),
                 )
                 .child({
                     let frame = crate::metrics::field_frame()
@@ -1557,14 +1576,14 @@ impl Render for ConnectionDialog {
                     // leave the window: filled in screenshots, no value (SPEC-0319 behaviour 33).
                     let empty = self.fields[i].read(cx).state.buffer.text().is_empty();
                     let secret = match FIELDS[i] {
-                        "Password" => Some((Role::PasswordInput, "conn-password")),
-                        "URL" => Some((Role::TextInput, "conn-url-field")),
+                        "password" => Some((Role::PasswordInput, "conn-password")),
+                        "url" => Some((Role::TextInput, "conn-url-field")),
                         _ => None,
                     };
                     match secret {
                         Some((role, id)) => frame.debug_selector(|| id.into()).semantics(
                             Semantics::new(role)
-                                .name(FIELDS[i])
+                                .name(label(i))
                                 .test_id(id)
                                 .value(if empty { "" } else { "•" })
                                 .focused(self.fields[i].read(cx).focus().is_focused(window))
@@ -1574,12 +1593,12 @@ impl Render for ConnectionDialog {
                         None => frame,
                     }
                 })
-                .when(FIELDS[i] == "File", |d| {
+                .when(FIELDS[i] == "file", |d| {
                     let id = "conn-choose-file";
                     d.child(self.control(
-                        button(id, "Choose…".into(), false),
+                        button(id, t!("common-choose"), false),
                         id,
-                        push("Choose…").effects(&[Effect::None]),
+                        push(&t!("common-choose")).effects(&[Effect::None]),
                         window,
                         cx,
                     ))
@@ -1595,7 +1614,7 @@ impl Render for ConnectionDialog {
                 })
         });
         let rows: Vec<_> = rows.collect();
-        let check = |id: &'static str, label: &'static str, on: bool, cx: &mut Context<Self>| {
+        let check = |id: &'static str, label: String, on: bool, cx: &mut Context<Self>| {
             let mark = if on { "☑" } else { "☐" };
             self.control(
                 button(id, format!("{mark} {label}"), false),
@@ -1625,25 +1644,29 @@ impl Render for ConnectionDialog {
                             .flex_none()
                             .whitespace_nowrap()
                             .text_color(c(p.ui_muted))
-                            .child("System"),
+                            .child(t!("conn-field-system")),
                     )
-                    .child(self.control(
-                        crate::metrics::button(
+                    .child(
+                        self.control(
+                            crate::metrics::button(
+                                "conn-system",
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(system_name.clone())
+                                    .when_some(connection_words::badge(status), |d, b| {
+                                        d.child(status_badge(b, status))
+                                    })
+                                    .child("▾"),
+                                false,
+                            ),
                             "conn-system",
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .child(system_name.clone())
-                                .when_some(status.badge(), |d, b| d.child(status_badge(b, status)))
-                                .child("▾"),
-                            false,
+                            push(&t!("conn-system", system = &system_name)),
+                            window,
+                            cx,
                         ),
-                        "conn-system",
-                        push(&format!("System: {system_name}")),
-                        window,
-                        cx,
-                    )),
+                    ),
             )
             .when_some(picker, |d, picker| d.child(picker))
             .when_some(import, |d, import| d.child(import))
@@ -1660,23 +1683,21 @@ impl Render for ConnectionDialog {
                 )
             })
             // SPEC-0108 v4 behaviour 1: General, SSH/SSL and Options.
-            .child(
-                div().flex().gap_1().children(DialogPage::ALL.map(|page| {
-                    let id = match page {
-                        DialogPage::General => "conn-page-general",
-                        DialogPage::SshSsl => "conn-page-ssh-ssl",
-                        DialogPage::Options => "conn-page-options",
-                    };
-                    let on = page == self.page;
-                    self.control(
-                        button(id, page.label().into(), on),
-                        id,
-                        Semantics::new(Role::Tab).name(page.label()).selected(on),
-                        window,
-                        cx,
-                    )
-                })),
-            )
+            .child(div().flex().gap_1().children(DialogPage::ALL.map(|page| {
+                let id = match page {
+                    DialogPage::General => "conn-page-general",
+                    DialogPage::SshSsl => "conn-page-ssh-ssl",
+                    DialogPage::Options => "conn-page-options",
+                };
+                let on = page == self.page;
+                self.control(
+                    button(id, page.label(), on),
+                    id,
+                    Semantics::new(Role::Tab).name(page.label()).selected(on),
+                    window,
+                    cx,
+                )
+            })))
             .children(rows)
             .when(self.page == DialogPage::General, |d| {
                 let url = self.url(cx).unwrap_or_else(|| "—".into());
@@ -1688,16 +1709,18 @@ impl Render for ConnectionDialog {
                         .gap_1()
                         .text_xs()
                         .text_color(c(p.ui_muted))
-                        .child(div().id("conn-url").child(format!("URL: {url}")))
+                        .child(div().id("conn-url").child(t!("conn-url", url = &url)))
                         .child({
-                            let line = format!("Driver: {}", self.driver());
+                            let line = t!("conn-driver", driver = self.driver());
                             div().id("conn-driver").child(line.clone()).semantics(
-                                Semantics::new(Role::Label).name(line).test_id("conn-driver"),
+                                Semantics::new(Role::Label)
+                                    .name(line)
+                                    .test_id("conn-driver"),
                             )
                         }),
                 )
                 .child({
-                    let label = format!("Colour: {}", self.color.map_or("none", |c| c.name()));
+                    let label = t!("conn-color", color = connection_words::color(self.color));
                     let colour = button("conn-color", label.clone(), false).when_some(
                         self.color,
                         |b, color| {
@@ -1710,22 +1733,22 @@ impl Render for ConnectionDialog {
                     self.control(colour, "conn-color", push(&label), window, cx)
                 })
             })
-            .when(self.page == DialogPage::SshSsl && !self.has_ssh_ssl(), |d| {
-                d.child(
-                    div()
-                        .text_xs()
-                        .text_color(c(p.ui_muted))
-                        .child(if self.dialect == Dialect::SqlServer {
-                            "SQL Server takes a CA file; SSH tunnels and client certificates are available for PostgreSQL, MySQL and MariaDB."
+            .when(
+                self.page == DialogPage::SshSsl && !self.has_ssh_ssl(),
+                |d| {
+                    d.child(div().text_xs().text_color(c(p.ui_muted)).child(
+                        if self.dialect == Dialect::SqlServer {
+                            t!("conn-no-tunnel-sqlserver")
                         } else {
-                            "SSH tunnels and certificate files are available for PostgreSQL, MySQL and MariaDB."
-                        }),
-                )
-            })
+                            t!("conn-no-tunnel")
+                        },
+                    ))
+                },
+            )
             .when(self.page == DialogPage::Options, |d| {
                 d.child(check(
                     "conn-auto-commit",
-                    "Auto-commit in consoles and editors",
+                    t!("conn-auto-commit"),
                     self.auto_commit,
                     cx,
                 ))
@@ -1736,7 +1759,7 @@ impl Render for ConnectionDialog {
                     .items_center()
                     .gap_2()
                     .when(show_ssl && self.page != DialogPage::Options, |d| {
-                        let label = format!("SSL: {}", ssl_label(self.ssl));
+                        let label = t!("conn-ssl", mode = ssl_label(self.ssl));
                         d.child(self.control(
                             button("conn-ssl", label.clone(), false),
                             "conn-ssl",
@@ -1745,7 +1768,12 @@ impl Render for ConnectionDialog {
                             cx,
                         ))
                     })
-                    .child(check("conn-read-only", "Read-only", self.read_only, cx)),
+                    .child(check(
+                        "conn-read-only",
+                        t!("common-read-only"),
+                        self.read_only,
+                        cx,
+                    )),
             )
             // SPEC-0016 v7 behaviour 16: a weaker mode says what it does not check, with the
             // stronger mode one click away; Save is not held back.
@@ -1766,18 +1794,19 @@ impl Render for ConnectionDialog {
                                     .min_w_0()
                                     .text_xs()
                                     .text_color(c(p.status_text(crate::palette::Status::Warning)))
-                                    .child(warning.text()),
+                                    .child(String::from(connection_words::ssl_warning(&warning))),
                             )
-                            .child(
+                            .child({
+                                let stronger = String::from(protected!("conn-asks-ssl-stronger"));
                                 self.control(
-                                    button("conn-ssl-stronger", "Use verify-full".into(), false),
+                                    button("conn-ssl-stronger", stronger.clone(), false),
                                     "conn-ssl-stronger",
-                                    push("Use verify-full"),
+                                    push(&stronger),
                                     window,
                                     cx,
                                 )
-                                .flex_none(),
-                            ),
+                                .flex_none()
+                            }),
                     )
                 },
             );
@@ -1802,9 +1831,9 @@ impl Render for ConnectionDialog {
                 div()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(if self.id.is_some() {
-                        "Edit Connection"
+                        t!("conn-title-edit")
                     } else {
-                        "New Connection"
+                        t!("conn-title-new")
                     }),
             )
             .child(
@@ -1826,7 +1855,7 @@ impl Render for ConnectionDialog {
                     .child(div().absolute().top_0().bottom_0().right(px(-9.)).child(
                         crate::scroll_bar::vertical(
                             "conn-form-scroll",
-                            "Connection form",
+                            t!("conn-form"),
                             &self.scroll,
                             c(p.ui_dim),
                         ),
@@ -1846,10 +1875,11 @@ impl Render for ConnectionDialog {
                     .gap_1()
                     .semantics(
                         Semantics::new(Role::Status)
-                            .name("Test result")
+                            .name(t!("conn-test-result"))
                             .test_id("conn-result"),
                     )
                     .when_some(self.note.clone(), |d, (text, error)| {
+                        let text = crate::crate_words::said(&text.text());
                         // A test result the fields no longer match is marked outdated, not shown
                         // as if it still held (v9 behaviour 18).
                         let outdated = self.note_outdated(cx);
@@ -1860,14 +1890,14 @@ impl Render for ConnectionDialog {
                                 })
                                 .when(!error || outdated, |d| d.text_color(c(p.ui_muted)))
                                 .child(if outdated {
-                                    format!("Outdated — the fields changed since the test: {text}")
+                                    t!("conn-test-outdated", result = text)
                                 } else {
                                     text
                                 }),
                         )
                     })
                     .when(
-                        !self.test_details().is_empty() && !self.note_outdated(cx),
+                        !self.test_lines().is_empty() && !self.note_outdated(cx),
                         |d| {
                             d.child(
                                 div()
@@ -1878,10 +1908,10 @@ impl Render for ConnectionDialog {
                                     .text_xs()
                                     .text_color(c(p.ui_muted))
                                     .child(div().flex().flex_col().children(
-                                        self.test_details().iter().cloned().map(|l| div().child(l)),
+                                        self.test_details().into_iter().map(|l| div().child(l)),
                                     ))
                                     .child(div().flex_1())
-                                    .child(linked("conn-test-copy", "Copy", cx)),
+                                    .child(linked("conn-test-copy", t!("common-copy"), cx)),
                             )
                         },
                     ),
@@ -1891,40 +1921,36 @@ impl Render for ConnectionDialog {
                     .flex()
                     .gap_2()
                     .child(self.control(
-                        button("conn-test", "Test Connection".into(), false),
+                        button("conn-test", t!("conn-test"), false),
                         "conn-test",
-                        push("Test Connection"),
+                        push(&t!("conn-test")),
                         window,
                         cx,
                     ))
                     .when(self.offers_create_file(), |d| {
                         d.child(self.control(
-                            button("conn-create-file", "Create File".into(), false),
+                            button("conn-create-file", t!("conn-create-file"), false),
                             "conn-create-file",
-                            push("Create File").effects(&[Effect::Write]),
+                            push(&t!("conn-create-file")).effects(&[Effect::Write]),
                             window,
                             cx,
                         ))
                     })
                     .when(self.offers_report(), |d| {
-                        d.child(linked(
-                            "conn-report",
-                            "Report a problem with this database…",
-                            cx,
-                        ))
+                        d.child(linked("conn-report", t!("conn-report"), cx))
                     })
                     .child(div().flex_1())
                     .child(self.control(
-                        button("conn-cancel", "Cancel".into(), false),
+                        button("conn-cancel", t!("common-cancel"), false),
                         "conn-cancel",
-                        push("Cancel").effects(&[Effect::None]),
+                        push(&t!("common-cancel")).effects(&[Effect::None]),
                         window,
                         cx,
                     ))
                     .child(self.control(
-                        button("conn-save", "Save".into(), true),
+                        button("conn-save", t!("common-save"), true),
                         "conn-save",
-                        push("Save").effects(&[Effect::Write]),
+                        push(&t!("common-save")).effects(&[Effect::Write]),
                         window,
                         cx,
                     )),
@@ -1933,7 +1959,7 @@ impl Render for ConnectionDialog {
 }
 
 /// The small status label of a list row (`SPEC-0300` behaviour 7).
-fn status_badge(text: &'static str, status: Status) -> gpui::Div {
+fn status_badge(text: String, status: Status) -> gpui::Div {
     let p = Palette::current();
     let colour = match status {
         Status::Beta => p.status_text(crate::palette::Status::Warning),
@@ -1980,8 +2006,12 @@ impl Render for NoteTip {
 /// (`SPEC-0116` v3 behaviour 10).
 pub fn system_line(connector: &Connector) -> String {
     match connector.shown_note() {
-        Some(note) => format!("{}. {note}", connector.test_level()),
-        None => connector.test_level(),
+        Some(note) => t!(
+            "conn-level-note",
+            level = connection_words::test_level(connector),
+            note = note
+        ),
+        None => connection_words::test_level(connector),
     }
 }
 
@@ -2005,7 +2035,7 @@ mod tests {
     #[test]
     fn sql_server_shows_only_the_ca_file() {
         assert_eq!(ssh_ssl_fields(Dialect::SqlServer, true), [12]);
-        assert_eq!(FIELDS[12], "CA file");
+        assert_eq!(label(12), "CA file");
         assert_eq!(
             ssh_ssl_fields(Dialect::PostgreSql, true),
             [9, 10, 11, 12, 13, 14]
@@ -2055,8 +2085,14 @@ mod tests {
         changed.host = "db.example.org".into();
         assert!(test_outdated(Some(&tested), &changed));
         // The longest label fits in the label column at the dialog's font (about 7 px a letter).
-        let longest = FIELDS.iter().map(|f| f.chars().count()).max().unwrap();
-        assert!(longest as f32 * 7.5 <= LABEL_WIDTH, "{longest}");
+        let ids = FIELDS.map(|f| format!("conn-field-{f}"));
+        for language in ferris_idea_i18n::languages() {
+            let words = ferris_idea_i18n::Catalog::new(&language.tag);
+            for id in &ids {
+                let label = words.format(id, &[]);
+                assert!(label.chars().count() as f32 * 7.5 <= LABEL_WIDTH, "{label}");
+            }
+        }
     }
 
     #[test]

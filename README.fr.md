@@ -1,4 +1,4 @@
-<!-- translation-of: README.md blob: 21e114fb9717165a1e8b293ba9000b9d3d171666 review: needed -->
+<!-- translation-of: README.md blob: 9a65eada30cd5d67d9889121e3fd8aff44939f65 review: needed -->
 <!-- Ce fichier est une traduction française de README.md. En cas de divergence, la version anglaise fait foi. -->
 <p align="center">
   <picture>
@@ -67,7 +67,7 @@
   <img src="docs/images/hero-dark.webp" width="100%" alt="Fenêtre de Ferris IDEA sur un petit projet Python : l'arborescence Project à gauche, l'éditeur arrêté sur un point d'arrêt dans pricing.py avec les valeurs de discount et goods à côté du code, l'AI Chat à droite avec la demande d'un agent de démonstration de modifier un fichier, son diff et les boutons Don't allow, Don't allow, tell why… et Allow once, et en dessous la fenêtre d'outils Debug avec trois cadres de pile et les variables discount, goods et lines">
 </p>
 
-<p align="center"><sub>Un programme Python arrêté sur un point d'arrêt, et la modification d'un agent qui attend votre réponse. Dessiné hors écran le 2026-12-27 avec un build de débogage des sources v1.16.0. Le projet et l'agent sont inventés.</sub></p>
+<p align="center"><sub>Un programme Python arrêté sur un point d'arrêt, et la modification d'un agent qui attend votre réponse. Dessiné hors écran le 2027-01-01 avec un build de débogage des sources pour la v1.21.0. Le projet et l'agent sont inventés.</sub></p>
 
 Ferris IDEA est une IDE de bureau : éditeur, analyse de code (code insight), refactoring, débogueur, Git,
 outils de base de données, client HTTP et terminal dans une seule fenêtre native. Elle n'a ni prix, ni
@@ -116,18 +116,17 @@ commande d'installation de celui qui manque.
 
 <a id="whats-new"></a><a id="whats-new-in-15"></a>
 
-## Nouveautés de la 1.20
+## Nouveautés de la 1.21
 
-Publiée le 2026-12-30.
+Publiée le 2027-01-02.
 
-- Un nouvel onglet, Overview, présente vos projets avec les tâches de leurs agents : état, dernier message,
-  modifications, vérifications et coût.
-- La vue d'ensemble commence par chaque demande qui vous attend ; une commande peut y être autorisée une fois.
-- Rollback, dans la fenêtre Commit, nomme les fichiers et conserve d'abord leur texte dans Local History.
-- Un fichier supprimé garde sa ligne dans l'arborescence du projet, barrée, avec un bouton qui le rétablit.
-- La fenêtre Commit, le journal Git, les branches et les conteneurs parlent allemand, chinois simplifié et bulgare.
-- Les raccourcis, les plugins et les emplacements approuvés ont des boutons sur leurs lignes, à la souris et au clavier.
-- Un clic ouvre un résultat de Search Everywhere.
+- La fenêtre parle allemand, chinois simplifié et bulgare. Les traductions ont été faites par une IA et n'ont pas été relues par des locuteurs natifs.
+- Un aperçu à côté du code affiche Markdown, JSON, CSV, SVG et les images.
+- La fermeture d'une fenêtre de projet demande si les agents au travail continuent ou s'arrêtent.
+- Une nouvelle page de Settings, Permissions & Access, montre ce que les agents peuvent faire et retire des droits.
+- Un réglage qui réduit la sécurité demande confirmation avant d'être activé.
+- Change Sets, Knowledge, Memory et Approve and Run du client HTTP s'utilisent au clavier.
+- Python fonctionne de nouveau avec les anciennes versions de basedpyright.
 
 En clair : [What's new](https://damiendrash.github.io/ferris-idea/whats-new/) (en anglais). Toutes les
 modifications : [CHANGELOG.md](CHANGELOG.md) (en anglais).
@@ -168,7 +167,7 @@ PostgreSQL, MySQL, MariaDB et SQLite.
   <img src="docs/images/database.webp" width="100%" alt="Fenêtre de Ferris IDEA avec un fichier SQL qui joint customers et orders, en dessous la grille de résultats avec cinq lignes de customer, city, orders et spent, et à droite la fenêtre d'outils Database avec l'arborescence d'un schéma SQLite : quatre tables, les colonnes, clés et index d'orders, et une vue">
 </p>
 
-<p align="center"><sub>SQL, grille de résultats et arborescence du schéma sur une base SQLite inventée. Dessiné hors écran le 2026-12-27 avec un build de débogage des sources v1.16.0.</sub></p>
+<p align="center"><sub>SQL, grille de résultats et arborescence du schéma sur une base SQLite inventée. Dessiné hors écran le 2027-01-01 avec un build de débogage des sources pour la v1.21.0.</sub></p>
 
 **Déboguer et tester.** Points d'arrêt conditionnels, valeurs à côté du code, remplacement à chaud
 (hot swap) pour Java et arbre des résultats de test. **Fonctionne.**
@@ -230,7 +229,7 @@ modifie quelque chose laisse une ligne dans un journal local.
 > son modèle.
 > [Toutes les limites connues](https://damiendrash.github.io/ferris-idea/explanation/security-and-privacy/#known-limits) (en anglais)
 
-Ferris IDEA offre 508 outils MCP. Comptés avec la v1.20.1 le 2026-12-31. Un nombre ne dit rien de la
+Ferris IDEA offre 510 outils MCP. Comptés avec la v1.21.0 le 2027-01-02. Un nombre ne dit rien de la
 profondeur : [tous les outils avec leurs droits](https://damiendrash.github.io/ferris-idea/reference/mcp-tools/) (en anglais).
 
 ## L'utiliser, ou pas encore

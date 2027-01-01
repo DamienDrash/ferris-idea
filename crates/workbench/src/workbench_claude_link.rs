@@ -3,6 +3,7 @@
 //! in the diff viewer with Accept and Reject. The link itself (`ferris-idea-claude-link`) is
 //! toolkit-free; the app hands its questions to the functions here on the window's thread.
 
+use ferris_idea_i18n::t;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
@@ -94,7 +95,7 @@ impl WorkbenchView {
     /// `at_mentioned`; Claude Code puts a reference into its prompt, which the person sends.
     pub fn send_to_claude_code(&mut self, cx: &mut gpui::Context<Self>) {
         let Some(sel) = self.editor_selection(cx) else {
-            self.status = Some("Send to Claude Code needs an open file".into());
+            self.status = Some(t!("find-claude-needs-file"));
             cx.notify();
             return;
         };
@@ -110,15 +111,16 @@ impl WorkbenchView {
         );
         self.status = Some(
             match ferris_idea_claude_link::mention(&self.root, &sel.path, a, b) {
-                Ok(_) => format!(
-                    "Sent {} lines {}–{} to Claude Code",
-                    sel.path
+                Ok(_) => t!(
+                    "find-claude-sent",
+                    file = sel
+                        .path
                         .file_name()
                         .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
-                    a + 1,
-                    b + 1
+                    from = a + 1,
+                    to = b + 1
                 ),
-                Err(e) => format!("Not sent to Claude Code: {e}"),
+                Err(e) => t!("find-claude-not-sent", why = e.to_string()),
             },
         );
         cx.notify();
@@ -223,8 +225,10 @@ impl WorkbenchView {
         request: &OpenRequest,
         cx: &mut App,
     ) -> Result<(), String> {
+        // not-shown: answer to an agent
         let bench = bench_of(root, cx).ok_or("no project window is open for this project")?;
         let handle = crate::project_windows::project_window(&bench.read(cx).root.clone(), cx)
+            // not-shown: answer to an agent
             .ok_or("the project window is not registered")?;
         handle
             .update(cx, |_, window, cx| {
@@ -334,6 +338,7 @@ impl WorkbenchView {
             protected!("diff-asks-current")
         };
         // The program's own name.
+        // not-shown: name of a product
         let program = "Claude Code";
         let title = protected!("diff-asks-title", program = program, file = &name);
         let right = protected!("diff-asks-proposed", program = program);
@@ -514,10 +519,10 @@ impl WorkbenchView {
                 .id("claude-code-link-widget")
                 .map(super::status_widget)
                 .text_color(super::c(p.ui_text))
-                .child("Claude Code connected")
+                .child(t!("find-claude-connected"))
                 .semantics(
                     Semantics::new(Role::Status)
-                        .name("Claude Code connected")
+                        .name(t!("find-claude-connected"))
                         .test_id("claude-code-link-widget"),
                 )
                 .into_any_element(),

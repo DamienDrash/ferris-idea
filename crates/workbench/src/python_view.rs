@@ -3,6 +3,7 @@
 //! A single name typed into the field searches the package index; Enter on a match shows its
 //! versions and the install command (`SPEC-0171` behaviour 6).
 
+use ferris_idea_i18n::t;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -56,8 +57,8 @@ impl InstallFailure {
         let lines: Vec<&str> = run.output.lines().collect();
         Self {
             title: match run.exit_code {
-                Some(code) => format!("Command failed (exit code {code})"),
-                None => "Command could not be started".into(),
+                Some(code) => t!("e3-py-failed", code = code.to_string()),
+                None => t!("e3-py-not-started"),
             },
             command: Some(run.command.join(" ")),
             output: lines[lines.len().saturating_sub(FAILURE_LINES)..]
@@ -214,7 +215,7 @@ impl PythonView {
             let _ = this.update(cx, |this, cx| {
                 if this.query(cx) == text && this.searched != text {
                     this.searched = text.clone();
-                    this.note = Some(format!("Searching for {text}…"));
+                    this.note = Some(t!("e3-py-searching", text = text.to_string()));
                     cx.emit(PythonEvent::Search(text));
                     cx.notify();
                 }
@@ -230,7 +231,7 @@ impl PythonView {
         }
         self.note = names
             .is_empty()
-            .then(|| format!("No package on the index is named like {query}"));
+            .then(|| t!("e3-py-no-match", query = query.to_string()));
         self.pane = Pane::Matches(query.to_owned(), names);
         self.selected = 0;
         cx.notify();
@@ -281,7 +282,7 @@ impl PythonView {
     pub fn command_text(&self) -> Option<String> {
         let plan = self.install_plan()?;
         Some(match &plan.refused {
-            Some(why) => format!("cannot install: {why}"),
+            Some(why) => t!("e3-py-cannot-install", why = why.to_string()),
             None => plan.command.join(" "),
         })
     }
@@ -327,7 +328,7 @@ impl PythonView {
                     return true;
                 };
                 self.matches_back = Some((query.clone(), names.clone()));
-                self.note = Some(format!("Loading {name}…"));
+                self.note = Some(t!("e3-py-loading", name = name.to_string()));
                 cx.emit(PythonEvent::Details(name));
             }
             (Pane::Matches(..), "escape") => {
@@ -443,7 +444,11 @@ impl PythonView {
                 return names
                     .iter()
                     .map(|n| match self.installed_version(n) {
-                        Some(v) => format!("{n} (installed {v})"),
+                        Some(v) => t!(
+                            "e3-py-with-installed",
+                            name = n.to_string(),
+                            version = v.to_string()
+                        ),
                         None => n.clone(),
                     })
                     .collect();
@@ -451,15 +456,19 @@ impl PythonView {
             Pane::Details(info, chosen) => {
                 let mut lines = vec![format!("{} {} — {}", info.name, info.latest, info.summary)];
                 if let Some(rp) = &info.requires_python {
-                    lines.push(format!("requires-python {rp}"));
+                    lines.push(t!("e3-py-requires", spec = rp.to_string()));
                 }
                 lines.extend(info.releases.iter().enumerate().map(|(i, r)| {
                     let mark = if i == *chosen { "●" } else { " " };
-                    let pre = if r.prerelease { " (pre-release)" } else { "" };
-                    let here = if self.installed_version(&info.name) == Some(r.version.as_str()) {
-                        " (installed)"
+                    let pre = if r.prerelease {
+                        format!(" {}", t!("e3-py-pre"))
                     } else {
-                        ""
+                        String::new()
+                    };
+                    let here = if self.installed_version(&info.name) == Some(r.version.as_str()) {
+                        format!(" {}", t!("e3-py-here"))
+                    } else {
+                        String::new()
                     };
                     format!("{mark} {}{pre}{here}", r.version)
                 }));
@@ -589,14 +598,14 @@ impl Render for PythonView {
                 div()
                     // The shared tool window header (SPEC-0061 v6 behaviour 33).
                     .map(crate::metrics::panel_header)
-                    .child(crate::metrics::panel_title("Python Packages"))
+                    .child(crate::metrics::panel_title(t!("e3-py-title")))
                     .child(button("python-interpreter", self.label.clone()).on_click(
                         cx.listener(|_, _, _, cx| cx.emit(PythonEvent::ChooseInterpreter)),
                     ))
                     .child(div().text_color(c(p.ui_muted)).child(if self.loading {
-                        "Reading the environment…".to_owned()
+                        t!("e3-py-reading")
                     } else {
-                        format!("{packages} installed")
+                        t!("e3-py-count", n = packages)
                     }))
                     .child(div().flex_1())
                     .when_some(self.busy.clone(), |d, b| {
@@ -606,27 +615,29 @@ impl Render for PythonView {
                         d.child(
                             button(
                                 "python-install-missing",
-                                format!("Install missing ({missing})"),
+                                t!("e3-py-install-missing", n = missing),
                             )
                             .on_click(cx.listener(|this, _, _, cx| this.install_missing(cx))),
                         )
                     })
-                    .child(button("python-new-env", "New Environment".into()).on_click(
+                    .child(button("python-new-env", t!("e3-py-new-env")).on_click(
                         cx.listener(|_, _, _, cx| cx.emit(PythonEvent::CreateEnvironment)),
                     )),
             )
             .child(
                 div()
-                    .h(px(30.))
+                    .min_h(px(30.))
                     .flex_none()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap_2()
                     .px_3()
-                    .child(div().text_color(c(p.ui_muted)).child("Install"))
+                    .child(div().text_color(c(p.ui_muted)).child(t!("e3-py-install")))
                     .child(
                         div()
                             .flex_1()
+                            .min_w(px(180.))
                             .h(px(24.))
                             .px_2()
                             .flex()
@@ -638,9 +649,10 @@ impl Render for PythonView {
                     )
                     .child(
                         div()
+                            .max_w_full()
                             .text_xs()
                             .text_color(c(p.ui_dim))
-                            .child("a name searches the index; requirements (rich>=13) install"),
+                            .child(t!("e3-py-input-hint")),
                     ),
             )
             .children(self.detail.iter().map(|d| {
@@ -648,7 +660,7 @@ impl Render for PythonView {
                     .px_3()
                     .text_xs()
                     .text_color(c(p.ui_dim))
-                    .child(d.clone())
+                    .child(crate::crate_words::said(d))
             }))
             .when_some(self.note.clone(), |d, note| {
                 d.child(div().px_3().text_xs().text_color(c(p.ui_muted)).child(note))
@@ -686,7 +698,11 @@ impl Render for PythonView {
                         .flex()
                         .gap_2()
                         .items_center()
-                        .child(div().text_color(c(p.ui_muted)).child("Enter runs"))
+                        .child(
+                            div()
+                                .text_color(c(p.ui_muted))
+                                .child(t!("e3-py-enter-runs")),
+                        )
                         .child(
                             div()
                                 .flex_1()
@@ -746,9 +762,13 @@ impl Render for PythonView {
                     .when(
                         rows.is_empty() && !self.loading && matches!(pane, Pane::Installed),
                         |d| {
-                            d.child(div().px_3().py_2().text_color(c(p.ui_muted)).child(
-                                "No packages: choose an interpreter or create an environment",
-                            ))
+                            d.child(
+                                div()
+                                    .px_3()
+                                    .py_2()
+                                    .text_color(c(p.ui_muted))
+                                    .child(t!("e3-py-empty")),
+                            )
                         },
                     )
                     .children(rows.into_iter().enumerate().map(|(i, row)| {
@@ -776,8 +796,8 @@ impl Render for PythonView {
                                 .child(div().text_color(c(p.ui_muted)).child(req))
                                 .child(div().flex_1())
                                 .child(div().text_color(c(p.ui_dim)).child(match installed {
-                                    Some(v) => format!("installed {v}; Enter installs"),
-                                    None => "missing; Enter installs".into(),
+                                    Some(v) => t!("e3-py-row-installed", version = v.to_string()),
+                                    None => t!("e3-py-row-missing"),
                                 })),
                             Row::Package(name, version) => base
                                 .child(name)

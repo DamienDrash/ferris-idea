@@ -202,6 +202,8 @@ fn step_a_page_the_client_opened_takes_no_key_of_a_waiting_call() {
             let own =
                 w.cx.update(|_, cx| ide_settings(cx).ssh.allow_own_proxy_command);
             assert!(!own, "{last}: {r:?}");
+            let asks = shows(&mut w, "settings-exposes-turn-on");
+            assert!(!asks, "{last}: {r:?}");
             let e = r.expect_err(last);
             assert!(e.contains("the Settings dialog opened"), "{e}");
             assert!(shows(&mut w, "settings-vcs-1"), "the page is open");

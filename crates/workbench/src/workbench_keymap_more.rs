@@ -7,6 +7,8 @@
 //! last row of a list are in [`crate::list_nav`]; the decisions without a window are in
 //! [`crate::keymap_actions`] and [`crate::doc_model`].
 
+use crate::status_note_model::StatusAnswer;
+use ferris_idea_i18n::t;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -32,13 +34,13 @@ impl WorkbenchView {
             (e.custom_regions(), e.status().line.saturating_sub(1))
         };
         let Some(selected) = ferris_idea_languages::folding::region_at(&regions, line) else {
-            self.status = Some(keymap_actions::NO_CUSTOM_REGIONS.into());
+            self.status = Some(keymap_actions::no_custom_regions());
             cx.notify();
             return true;
         };
         let items = regions.iter().map(|r| r.label()).collect();
         self.choose_from(
-            keymap_actions::CUSTOM_REGION_TITLE.into(),
+            keymap_actions::custom_region_title(),
             items,
             selected,
             window,
@@ -78,7 +80,7 @@ impl WorkbenchView {
             return false;
         };
         let sent = run.update(cx, |r, _| r.send_eof());
-        self.status = Some(keymap_actions::eof_message(sent).into());
+        self.status = Some(keymap_actions::eof_message(sent));
         cx.notify();
         true
     }
@@ -151,13 +153,13 @@ impl WorkbenchView {
     ) {
         let tasks = self.background_tasks(cx);
         if tasks.is_empty() {
-            self.status = Some(keymap_actions::NO_BACKGROUND_TASKS.into());
+            self.status = Some(keymap_actions::no_background_tasks());
             cx.notify();
             return;
         }
         let items = tasks.iter().map(|(_, label)| label.clone()).collect();
         self.choose_from(
-            keymap_actions::STOP_BACKGROUND_TITLE.into(),
+            keymap_actions::stop_background_title(),
             items,
             0,
             window,
@@ -166,7 +168,7 @@ impl WorkbenchView {
                 if let Some((task, _)) = tasks.get(i) {
                     // A task that ended while the list was open is gone: nothing to stop.
                     if !this.stop_background_task(*task, cx) {
-                        this.status = Some(keymap_actions::NO_BACKGROUND_TASKS.into());
+                        this.status = Some(keymap_actions::no_background_tasks());
                         cx.notify();
                     }
                 }
@@ -186,7 +188,7 @@ impl WorkbenchView {
         let flag = Arc::new(AtomicBool::new(false));
         match task {
             BackgroundTask::CloneRepository => {
-                self.clone_job = Some((flag.clone(), "Receiving objects: 12 %".into()))
+                self.clone_job = Some((flag.clone(), "Receiving objects: 12 %".into())) // not-shown: a test hook
             }
             BackgroundTask::RemoteOpen => self.remote_opening = Some(flag.clone()),
             BackgroundTask::FindUsages => self.find_usages_stop = Some(flag.clone()),
@@ -256,8 +258,8 @@ impl WorkbenchView {
                         this.show_type_info_of(hover.as_ref().map(|h| h.text.as_str()), cx);
                     }
                     Err(e) => {
-                        this.status = Some(format!("Type info failed: {e}"));
-                        cx.notify();
+                        let why = t!("act-type-failed", why = e.to_string());
+                        this.set_answer(StatusAnswer::failure(why), cx);
                     }
                 }
             });
@@ -312,7 +314,7 @@ impl WorkbenchView {
                 true
             }
             None => {
-                self.status = Some(crate::doc_model::NO_TYPE_INFO.into());
+                self.status = Some(crate::doc_model::no_type_info());
                 cx.notify();
                 false
             }

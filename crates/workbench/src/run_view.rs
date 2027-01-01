@@ -1,7 +1,7 @@
 //! The Run tool window and the run configuration chooser (`SPEC-0087`).
 
 use crate::semantics::{Annotated, Role, Semantics};
-use ferris_idea_i18n::t;
+use ferris_idea_i18n::{protected, t};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -53,6 +53,8 @@ const POLL: Duration = Duration::from_millis(50);
 
 /// What the tool window asks the workbench to do.
 pub enum RunViewEvent {
+    /// Show this as a failure in the status line.
+    Failed(String),
     /// Hide the tool window.
     Hide,
     /// A secondary click on the console or the test tree: open the context menu at this window
@@ -68,6 +70,8 @@ pub enum RunViewEvent {
     /// Open this file with the caret at the start of this 0-based line: the source of a test
     /// (`SPEC-0088` v5 behaviour 12).
     OpenSource(PathBuf, usize),
+    /// A run finished with this report of its tests (`SPEC-0088` v6 behaviour 14).
+    TestsFinished(TestReport),
     /// Say this in the status bar.
     Status(String),
     /// The button of the empty window (behaviour 21): carry out this action.
@@ -509,9 +513,9 @@ impl RunView {
         let Some(tab) = self.tabs.get(self.selected).filter(|t| t.device.is_some()) else {
             return false;
         };
-        cx.emit(RunViewEvent::Status(format!(
-            "{} was started by a paired device; choose the configuration to run it here",
-            tab.name
+        cx.emit(RunViewEvent::Status(t!(
+            "run-device-tab",
+            name = tab.name.to_string()
         )));
         true
     }
@@ -650,8 +654,9 @@ impl RunView {
             Some((file, line)) => cx.emit(RunViewEvent::OpenSource(file, line)),
             None => {
                 let name = test_at(&tree.report, path).map_or("", |t| t.name.as_str());
-                cx.emit(RunViewEvent::Status(format!(
-                    "The source of test {name} was not found"
+                cx.emit(RunViewEvent::Failed(t!(
+                    "run-test-source-missing",
+                    name = name.to_string()
                 )));
             }
         }
@@ -730,7 +735,7 @@ impl RunView {
                 .unwrap_or_else(|| ferris_idea_ai::live::FailedTest {
                     name: row.label.clone(),
                     message: case.message.clone().unwrap_or_default(),
-                    details: test_details(case),
+                    details: ferris_idea_i18n::in_english(|| test_details(case)),
                 }),
         )
     }
@@ -881,6 +886,7 @@ impl RunView {
                                         tree.history =
                                             remember(&this.root, &tab.name, &tree.current);
                                         tab.tests = Some(tree);
+                                        cx.emit(RunViewEvent::TestsFinished(report.clone()));
                                     }
                                     grew = true;
                                 }
@@ -920,7 +926,8 @@ impl RunView {
     /// What the selected tab's test results tree shows.
     pub fn test_results(&self) -> Option<TestResults> {
         let tree = self.tabs.get(self.selected)?.tests.as_ref()?;
-        Some(TestResults {
+        // Agents read this, so it stays English.
+        Some(ferris_idea_i18n::in_english(|| TestResults {
             summary: status_line(&tree.report),
             rows: tree
                 .rows()
@@ -928,7 +935,7 @@ impl RunView {
                 .map(|r| (r.depth, r.label))
                 .collect(),
             details: tree.details(),
-        })
+        }))
     }
 
     /// Shows or hides passed tests in the selected tab's tree (behaviour 3).
@@ -1066,9 +1073,9 @@ impl Render for RunView {
         let mut mono = font(crate::fonts::editor_family());
         mono.fallbacks = Some(gpui::FontFallbacks::from_fonts(vec![
             if cfg!(target_os = "macos") {
-                "Menlo".into()
+                "Menlo".into() // not-shown: a font
             } else {
-                "DejaVu Sans Mono".into()
+                "DejaVu Sans Mono".into() // not-shown: a font
             },
         ]));
         // Soft-Wrap gives lines of different heights, so the wrapped console is a plain scrolled
@@ -1132,11 +1139,11 @@ impl Render for RunView {
                 .occlude()
                 .semantics(
                     Semantics::new(Role::Menu)
-                        .name("More")
+                        .name(t!("run-more"))
                         .test_id("run-window-menu"),
                 )
                 .children(
-                    ["Copy Command Line", "Open Run Configuration"]
+                    [t!("run-copy-command"), t!("run-open-configuration")]
                         .into_iter()
                         .enumerate()
                         .map(|(i, label)| {
@@ -1174,7 +1181,7 @@ impl Render for RunView {
             .relative()
             .semantics(
                 crate::semantics::Semantics::new(crate::semantics::Role::Pane)
-                    .name("Run")
+                    .name(t!("run-panel"))
                     .test_id("run-panel")
                     .action(crate::semantics::AxAction::Click)
                     .effects(&[crate::semantics::Effect::None]),
@@ -1239,7 +1246,7 @@ impl RunView {
                     }))
                     .child(match t.device {
                         Some(_) => device_tab_name("run", i, &t.name),
-                        None => t.name.clone().into_any_element(),
+                        None => crate::workbench_view::run_shown(&t.name).into_any_element(),
                     })
                     .child(
                         div()
@@ -1328,10 +1335,13 @@ impl RunView {
     /// Whether the selected tab's failed tests can run again, or why not (`SPEC-0088` v3
     /// behaviour 7): its runner must select single tests, and something must have failed.
     pub fn rerun_failed_state(&self) -> Result<(), String> {
-        let tab = self.tabs.get(self.selected).ok_or("No test run")?;
-        let tree = tab.tests.as_ref().ok_or("No test run")?;
+        let tab = self
+            .tabs
+            .get(self.selected)
+            .ok_or_else(|| t!("run-no-test-run"))?;
+        let tree = tab.tests.as_ref().ok_or_else(|| t!("run-no-test-run"))?;
         if tree.shown.is_some() {
-            return Err("Shows a remembered run; choose the last run in the history".into());
+            return Err(t!("run-remembered"));
         }
         let config = ferris_idea_core::RunConfig {
             name: tab.name.clone(),
@@ -1428,9 +1438,9 @@ impl RunView {
                 .hover(|s| s.bg(c(p.tree_hover)))
         };
         let rerun_tip = match &rerun {
-            Ok(()) => Tip::plain("Rerun Failed Tests"),
+            Ok(()) => Tip::plain(t!("run-rerun-failed")),
             Err(why) => Tip {
-                title: "Rerun Failed Tests".into(),
+                title: t!("run-rerun-failed"),
                 shortcut: String::new(),
                 details: vec![why.clone()],
             },
@@ -1502,7 +1512,7 @@ impl RunView {
                 .child(label)
         };
         let mut rows = vec![
-            row(0, "Last run".into(), tree.shown.is_none())
+            row(0, t!("run-last-run"), tree.shown.is_none())
                 .on_click(
                     cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.show_history(None, cx)),
                 )
@@ -1720,19 +1730,19 @@ impl RunChooserEvent {
     /// A short name of the event, for traces.
     pub fn label(&self) -> String {
         match self {
-            Self::Run(n) => format!("run {n}"),
-            Self::Select(n) => format!("select {n}"),
-            Self::Debug(n) => format!("debug {n}"),
+            Self::Run(n) => format!("run {n}"), // not-shown: the trace of the run widget's log
+            Self::Select(n) => format!("select {n}"), // not-shown: the trace of the run widget's log
+            Self::Debug(n) => format!("debug {n}"), // not-shown: the trace of the run widget's log
             Self::CurrentFile { debug, select_only } => {
-                format!("current file (debug {debug}, select only {select_only})")
+                format!("current file (debug {debug}, select only {select_only})") // not-shown: the trace of the run widget's log
             }
-            Self::Edit(n) => format!("edit {n:?}"),
-            Self::Delete(n) => format!("delete {n}"),
-            Self::TogglePin(n) => format!("pin {n}"),
-            Self::SaveTemporary(n) => format!("save temporary {n}"),
-            Self::CopyDetected(n) => format!("copy detected {n}"),
+            Self::Edit(n) => format!("edit {n:?}"), // not-shown: the trace of the run widget's log
+            Self::Delete(n) => format!("delete {n}"), // not-shown: the trace of the run widget's log
+            Self::TogglePin(n) => format!("pin {n}"), // not-shown: the trace of the run widget's log
+            Self::SaveTemporary(n) => format!("save temporary {n}"), // not-shown: the trace of the run widget's log
+            Self::CopyDetected(n) => format!("copy detected {n}"), // not-shown: the trace of the run widget's log
             Self::Close => "close".into(),
-            Self::Revoke(n) => format!("revoke {n}"),
+            Self::Revoke(n) => format!("revoke {n}"), // not-shown: the trace of the run widget's log
         }
     }
 }
@@ -2109,7 +2119,7 @@ impl Render for RunChooser {
                         .text_color(c(p.ui_muted))
                         .child(text)
                 });
-                let tag = |id: (&'static str, usize), text: &'static str| {
+                let tag = |id: (&'static str, usize), text: String| {
                     div()
                         .id(id)
                         .flex_none()
@@ -2127,14 +2137,20 @@ impl Render for RunChooser {
                     div()
                         .flex()
                         .gap_1()
-                        .child(tag(("run-plugin-tag", i), "plugin"))
+                        .child(tag(("run-plugin-tag", i), "plugin".into()))
                         .when(allowed, |d| {
-                            d.child(tag(("run-plugin-allowed", i), "always allowed ×").on_click(
-                                cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
-                                    cx.stop_propagation();
-                                    cx.emit(RunChooserEvent::Revoke(revoke_name.clone()))
-                                }),
-                            ))
+                            d.child(
+                                tag(
+                                    ("run-plugin-allowed", i),
+                                    String::from(protected!("plugin-asks-allowed")),
+                                )
+                                .on_click(cx.listener(
+                                    move |_, _: &gpui::ClickEvent, _, cx| {
+                                        cx.stop_propagation();
+                                        cx.emit(RunChooserEvent::Revoke(revoke_name.clone()))
+                                    },
+                                )),
+                            )
                         })
                 });
                 let row_icon = match &row.kind {

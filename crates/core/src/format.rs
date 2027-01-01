@@ -556,6 +556,17 @@ pub const SETTINGS: Shape = Shape::Table(&[
         "Appearance settings.",
     ),
     opt(
+        "preview",
+        Shape::Table(&[
+            opt("enabled", Shape::Bool, ""),
+            opt("markdown", Shape::Enum(&["code", "split", "preview"]), ""),
+            opt("json", Shape::Enum(&["code", "split", "preview"]), ""),
+            opt("csv", Shape::Enum(&["code", "split", "preview"]), ""),
+            opt("svg", Shape::Enum(&["code", "split", "preview"]), ""),
+        ]),
+        "Whether files have a preview, and the view chosen last for each kind of file (SPEC-0394).",
+    ),
+    opt(
         "vcs",
         Shape::Table(&[
             opt("update_method", Shape::Enum(&["merge", "rebase"]), ""),
@@ -599,6 +610,16 @@ pub const SETTINGS: Shape = Shape::Table(&[
                 "save_on_frame_deactivation",
                 Shape::Bool,
                 "Save files when the window loses the focus (off by default).",
+            ),
+            opt(
+                "agents_when_window_closes",
+                Shape::Enum(&["ask", "keep", "stop"]),
+                "What becomes of agents at work when their project's window closes (SPEC-0393); only the person sets it.",
+            ),
+            opt(
+                "agents_time_cap_offered",
+                Shape::Bool,
+                "Whether a cap of running time was offered when agents were kept the first time (SPEC-0393).",
             ),
         ]),
         "System Settings (SPEC-0337).",

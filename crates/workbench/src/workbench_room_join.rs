@@ -5,6 +5,7 @@
 //! [`crate::room_join_model`]; this module reads `known_hosts`, connects and draws. The link's
 //! secret lives only in the open dialog and in the one `room.join` call.
 
+use ferris_idea_i18n::{protected, t};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -178,10 +179,7 @@ impl Connector {
             Some(HostKeyCheck::Different { .. }) => return Err(JoinFailure::WrongHostKey),
             Some(HostKeyCheck::Unknown) => return Err(JoinFailure::UnknownHostKey),
             None => {
-                return Err(JoinFailure::Other(
-                    "Ferris IDEA cannot read your known_hosts here, so it cannot check the host"
-                        .into(),
-                ));
+                return Err(JoinFailure::NoKnownHosts);
             }
         };
         let label = link_label(link);
@@ -221,10 +219,11 @@ impl Connector {
         folder: &str,
         extra: &[String],
     ) -> Result<Box<dyn ProjectLink>, JoinFailure> {
-        let recovery =
-            self.base.as_deref().map(recovery_dir).ok_or_else(|| {
-                JoinFailure::Other("no settings folder for remote projects".into())
-            })?;
+        let recovery = self
+            .base
+            .as_deref()
+            .map(recovery_dir)
+            .ok_or(JoinFailure::NoSettingsFolder)?;
         let opts = ferris_idea_remote::ServeOptions {
             backend_dir: self.backend_dir.clone(),
             ..ferris_idea_remote::ServeOptions::default()
@@ -319,13 +318,7 @@ impl WorkbenchView {
                 d.model.busy = false;
                 match check {
                     Some(check) => d.model.set_check(check),
-                    None => d.model.fail(
-                        JoinFailure::Other(
-                            "Ferris IDEA cannot read your known_hosts here, so it cannot check the host"
-                                .into(),
-                        ),
-                        unix_s(),
-                    ),
+                    None => d.model.fail(JoinFailure::NoKnownHosts, unix_s()),
                 }
                 cx.notify();
             });
@@ -373,14 +366,15 @@ impl WorkbenchView {
             return;
         };
         d.model.busy = true;
-        d.model.error = None;
+        d.model.quiet();
+        let asked = link.role().to_owned();
         cx.notify();
         self.join_link_then(
             link,
-            |this, result, cx| {
+            move |this, result, cx| {
                 match result {
                     Ok(answer) => {
-                        this.status = Some(answer["joined"].as_str().unwrap_or("Joined").into());
+                        this.status = Some(joined_line(&answer, &asked));
                         this.room_join = None;
                     }
                     Err(f) => {
@@ -463,6 +457,7 @@ impl WorkbenchView {
                     let less = if role == link.role() {
                         String::new()
                     } else {
+                        // not-shown: part of the answer for agents; the window words its own
                         format!(", not as {} as the link says", link.role())
                     };
                     answer["joined"] = json!(format!(
@@ -473,11 +468,7 @@ impl WorkbenchView {
                     answer["folder"] = json!(link.folder());
                     match shown {
                         Ok(_) => done(this, Ok(answer), cx),
-                        Err(e) => done(
-                            this,
-                            Err(JoinFailure::Other(format!("Cannot open the window: {e}"))),
-                            cx,
-                        ),
+                        Err(e) => done(this, Err(JoinFailure::CannotOpen(e.to_string())), cx),
                     }
                 }
                 Err(f) => done(this, Err(f), cx),
@@ -497,7 +488,12 @@ impl WorkbenchView {
         let link = match JoinLink::parse(&link, now) {
             Ok(l) => l,
             Err(ferris_idea_remote::LinkError::Expired(end)) => {
-                done(Err(JoinFailure::Expired(end).text("", 0, now)), cx);
+                done(
+                    Err(ferris_idea_i18n::in_english(|| {
+                        JoinFailure::Expired(end).text("", 0, now)
+                    })),
+                    cx,
+                );
                 return;
             }
             Err(e) => {
@@ -506,6 +502,7 @@ impl WorkbenchView {
             }
         };
         let Some(bench) = crate::project_windows::workbenches(cx).into_iter().next() else {
+            // not-shown: the answer for an agent
             done(Err("no project window is open".into()), cx);
             return;
         };
@@ -513,7 +510,10 @@ impl WorkbenchView {
         bench.update(cx, |b, cx| {
             b.join_link_then(
                 link,
-                move |_, r, cx| done(r.map_err(|f| named.explain(&f, unix_s())), cx),
+                move |_, r, cx| {
+                    let said = |f| ferris_idea_i18n::in_english(|| named.explain(&f, unix_s()));
+                    done(r.map_err(said), cx)
+                },
                 cx,
             )
         });
@@ -576,8 +576,8 @@ impl WorkbenchView {
         let m = &d.model;
         let p = Palette::current();
         let now = unix_s();
-        let button = |id: &'static str, label: &'static str, primary: bool| {
-            crate::metrics::button(id, label, primary)
+        let button = |id: &'static str, label: String, primary: bool| {
+            crate::metrics::button(id, label.clone(), primary)
                 .relative()
                 .semantics(
                     Semantics::new(Role::Button)
@@ -604,13 +604,13 @@ impl WorkbenchView {
             .child(
                 div()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("Join Project by Link"),
+                    .child(t!("d2-join-title")),
             );
         if m.link().is_none() {
             body = body.child(
                 div()
                     .text_color(c(p.ui_muted))
-                    .child("Paste a room link you got from an admin of the room (⌘V)."),
+                    .child(protected!("d2-join-paste-hint").to_string()),
             );
         }
         for (label, value) in m.rows(now) {
@@ -618,7 +618,12 @@ impl WorkbenchView {
                 div()
                     .flex()
                     .gap_2()
-                    .child(div().w(px(80.)).text_color(c(p.ui_muted)).child(label))
+                    .child(
+                        div()
+                            .w(px(80.))
+                            .text_color(c(p.ui_muted))
+                            .child(crate::room_join_model::row_word(label)),
+                    )
                     .child(
                         div()
                             .id(gpui::SharedString::from(format!("room-join-row-{label}")))
@@ -639,7 +644,7 @@ impl WorkbenchView {
                     .child(line),
             );
         }
-        if let Some(e) = m.error.clone()
+        if let Some(e) = m.error()
             && m.check_line().is_none_or(|(l, _)| l != e)
         {
             body = body.child(
@@ -658,37 +663,68 @@ impl WorkbenchView {
             }
         }
         let mut buttons = div().flex().gap_2().child(
-            button("room-join-paste", "Paste", m.link().is_none())
+            button("room-join-paste", t!("d2-join-paste"), m.link().is_none())
                 .on_click(cx.listener(|this, _, _, cx| this.join_paste(cx))),
         );
         if m.link().is_some() {
             buttons = buttons.child(
-                button("room-join-clear", "Clear", false)
+                button("room-join-clear", t!("d2-join-clear"), false)
                     .on_click(cx.listener(|this, _, _, cx| this.join_clear(cx))),
             );
             if !m.can_join() && !m.busy {
                 buttons = buttons.child(
-                    button("room-join-check", "Check Again", false)
+                    button("room-join-check", t!("d2-join-check-again"), false)
                         .on_click(cx.listener(|this, _, _, cx| this.join_check(cx))),
                 );
             }
         }
         buttons = buttons.child(div().flex_1());
         if m.busy {
-            buttons = buttons.child(div().text_color(c(p.ui_muted)).child("Working…"));
+            buttons = buttons.child(div().text_color(c(p.ui_muted)).child(t!("d2-join-working")));
         }
         if m.can_join() {
             buttons = buttons.child(
-                button("room-join-go", "Join", true)
+                button("room-join-go", t!("d2-join-join"), true)
                     .on_click(cx.listener(|this, _, _, cx| this.join_go(cx))),
             );
         }
         buttons = buttons.child(
-            button("room-join-cancel", "Cancel", false)
+            button("room-join-cancel", t!("d2-join-cancel"), false)
                 .on_click(cx.listener(|this, _, window, cx| this.close_join_dialog(window, cx))),
         );
         Some(body.child(buttons).into_any_element())
     }
+}
+
+/// The status line after joining, from the room's answer; `asked` is the role the link named. The
+/// answer itself stays in English for agents.
+fn joined_line(answer: &Value, asked: &str) -> String {
+    // not-shown-from: fields of the room's answer
+    let field = |name: &str| answer[name].as_str();
+    let (Some(folder), Some(host), Some(role)) = (
+        field("folder"),
+        field("host"),
+        field("role").or(Some(asked)),
+    ) else {
+        return t!("d2-join-joined");
+    };
+    // not-shown-to-here
+    let less = if role == asked {
+        String::new()
+    } else {
+        protected!(
+            "d2-join-not-as-link",
+            role = crate::room_share_model::role_word(asked)
+        )
+        .to_string()
+    };
+    t!(
+        "d2-join-done",
+        folder = folder,
+        host = host,
+        role = crate::room_share_model::role_word(role),
+        less = less
+    )
 }
 
 #[cfg(test)]

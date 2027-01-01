@@ -6,6 +6,7 @@ use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
 use ferris_idea_database::{ConnectionForm, Dialect};
+use ferris_idea_i18n::t;
 use gpui::{Context, Window};
 
 use super::WorkbenchView;
@@ -76,13 +77,16 @@ impl WorkbenchView {
             .map_or(file.clone(), PathBuf::from)
             .display()
             .to_string();
-        let note = format!(
-            "{file_name} is a {} database. Save adds it to the Database window; nothing connects to it before.",
-            dialect.label()
-        );
+        let note = crate::said::Said::new(move || {
+            t!(
+                "conn-from-file",
+                file = &file_name,
+                system = dialect.label()
+            )
+        });
         self.open_connection_dialog(None, window, cx);
         if let Some(dialog) = &self.connection_dialog {
-            dialog.update(cx, |d, cx| d.fill(&form, &note, cx));
+            dialog.update(cx, |d, cx| d.fill(&form, note, cx));
         }
         true
     }

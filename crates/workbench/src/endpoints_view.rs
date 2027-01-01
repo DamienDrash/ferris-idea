@@ -3,6 +3,7 @@
 //! behaviour 10), and "Generate Request" writes that same request into
 //! `.ferris-idea/generated-requests.http`.
 
+use ferris_idea_i18n::t;
 use std::path::{Path, PathBuf};
 
 use ferris_idea_languages::endpoint_request::{GeneratedRequest, RequestSources};
@@ -139,7 +140,7 @@ impl EndpointsView {
     /// (behaviour 3). A client row has none: another service serves its path (v4 behaviour 7).
     pub fn generate_request(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
         let Some(e) = self.list.get(self.selected) else {
-            return Err("No endpoint selected".into());
+            return Err(t!("e3-endpoint-none-selected"));
         };
         // The request the preview shows, else read now (a row scanned before the requests).
         let shown = self.requests.get(self.selected).cloned().flatten();
@@ -147,9 +148,7 @@ impl EndpointsView {
             .map(|r| r.text())
             .or_else(|| request_text(&self.root, e))
         else {
-            return Err(
-                "A client interface calls another service; there is no request for it".into(),
-            );
+            return Err(t!("e3-endpoint-client-interface"));
         };
         let file = self.root.join(GENERATED_REQUESTS);
         if let Some(dir) = file.parent() {
@@ -212,11 +211,11 @@ impl Render for EndpointsView {
                 div()
                     // The shared tool window header (SPEC-0061 v6 behaviour 33).
                     .map(crate::metrics::panel_header)
-                    .child(crate::metrics::panel_title("Endpoints"))
+                    .child(crate::metrics::panel_title(t!("e3-endpoints-title")))
                     .child(div().text_color(c(p.ui_muted)).child(if self.loading {
-                        "Scanning…".to_owned()
+                        t!("e3-endpoints-scanning")
                     } else {
-                        format!("{} endpoints", rows.len())
+                        t!("e3-endpoints-count", n = rows.len())
                     }))
                     .child(div().flex_1())
                     .child(
@@ -228,7 +227,7 @@ impl Render for EndpointsView {
                             .border_1()
                             .border_color(c(p.separator))
                             .hover(|s| s.bg(c(p.tree_hover)))
-                            .child("Generate Request")
+                            .child(t!("e3-endpoints-generate"))
                             .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
                                 let _ = this.generate_request(cx);
                             })),
@@ -236,14 +235,17 @@ impl Render for EndpointsView {
                     .child(
                         div()
                             .id("endpoints-reload")
-                            .tip(crate::tips::declared!(OTHER_TOOL_WINDOWS, "endpoints-reload"))
+                            .tip(crate::tips::declared!(
+                                OTHER_TOOL_WINDOWS,
+                                "endpoints-reload"
+                            ))
                             .p(px(2.))
                             .rounded(px(4.))
                             .hover(|s| s.bg(c(p.tree_hover)))
                             .child(crate::icon_images::icon("general/refresh"))
-                            .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                                this.reload(cx)
-                            })),
+                            .on_click(
+                                cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.reload(cx)),
+                            ),
                     ),
             )
             .child(
@@ -258,9 +260,13 @@ impl Render for EndpointsView {
                     .border_color(c(p.separator))
                     .px_1()
                     .when(rows.is_empty() && !self.loading, |d| {
-                        d.child(div().px_3().py_2().text_color(c(p.ui_muted)).child(
-                            "No endpoints found (Spring, JAX-RS, Micronaut, NestJS, FastAPI, Flask, Express)",
-                        ))
+                        d.child(
+                            div()
+                                .px_3()
+                                .py_2()
+                                .text_color(c(p.ui_muted))
+                                .child(t!("e3-endpoints-none")),
+                        )
                     })
                     .children(rows.into_iter().enumerate().map(|(i, e)| {
                         let on = i == selected;
@@ -294,7 +300,12 @@ impl Render for EndpointsView {
                                     .child(e.method_label()),
                             )
                             .child(div().flex_none().child(e.path.clone()))
-                            .child(div().flex_none().text_color(c(p.ui_muted)).child(e.handler.clone()))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .text_color(c(p.ui_muted))
+                                    .child(e.handler.clone()),
+                            )
                             .when(e.kind == EndpointKind::Client, |d| {
                                 d.child(
                                     div()
@@ -304,11 +315,16 @@ impl Render for EndpointsView {
                                         .border_1()
                                         .border_color(c(p.separator))
                                         .text_color(c(p.ui_muted))
-                                        .child("client"),
+                                        .child(t!("e3-endpoints-client")),
                                 )
                             })
                             .child(div().flex_1())
-                            .child(div().flex_none().text_color(c(p.ui_dim)).child(format!("{} · {file}", e.framework)))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .text_color(c(p.ui_dim))
+                                    .child(format!("{} · {file}", e.framework)),
+                            )
                             .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
                                 this.selected = i;
                                 if ev.click_count() > 1 {
@@ -341,7 +357,11 @@ impl Render for EndpointsView {
                                 .gap_2()
                                 .px_3()
                                 .h(px(26.))
-                                .child(div().text_color(c(p.ui_muted)).child("HTTP Request"))
+                                .child(
+                                    div()
+                                        .text_color(c(p.ui_muted))
+                                        .child(t!("e3-endpoints-http")),
+                                )
                                 .child(div().flex_1())
                                 .when(preview.is_some(), |d| {
                                     d.child(
@@ -351,7 +371,7 @@ impl Render for EndpointsView {
                                             .rounded(px(4.))
                                             .text_color(c(p.link))
                                             .hover(|s| s.bg(c(p.tree_hover)))
-                                            .child("Open in Editor")
+                                            .child(t!("e3-endpoints-open"))
                                             .on_click(cx.listener(
                                                 |this, _: &gpui::ClickEvent, _, cx| {
                                                     let _ = this.generate_request(cx);
@@ -379,9 +399,9 @@ impl Render for EndpointsView {
                                         .collect::<Vec<_>>(),
                                     None => vec![div().text_color(c(p.ui_muted)).child(
                                         if client_selected {
-                                            "A client interface calls another service; there is no request for it"
+                                            t!("e3-endpoint-client-interface")
                                         } else {
-                                            "Select an endpoint"
+                                            t!("e3-endpoints-select")
                                         },
                                     )],
                                 }),

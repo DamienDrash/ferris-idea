@@ -270,7 +270,8 @@ fn join_paired_child(cx: &mut TestAppContext) {
     assert!(good && line.contains(&address), "{line}");
     click("room-join-go", vcx);
     until(vcx, "the dialog closed after joining", |cx| {
-        if let Some(e) = bench.read_with(cx, |b, _| b.join_model().and_then(|m| m.error.clone())) {
+        if let Some(e) = bench.read_with(cx, |b, _| b.join_model().and_then(|m| m.error().clone()))
+        {
             panic!("{e}");
         }
         bench.read_with(cx, |b, _| b.join_model().is_none())

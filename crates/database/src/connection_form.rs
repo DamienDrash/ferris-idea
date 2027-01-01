@@ -297,6 +297,11 @@ impl ConnectionTest {
         (self.ping.as_secs_f64() * 10_000.0).round() / 10.0
     }
 
+    /// The round trip as people read it: `1.5 ms`.
+    pub fn round_trip(&self) -> String {
+        format_ms(self.ping)
+    }
+
     /// The lines under the summary: server, driver, round trip, TLS (when known), file (when one).
     pub fn detail_lines(&self) -> Vec<String> {
         let mut lines = vec![match &self.server_version {

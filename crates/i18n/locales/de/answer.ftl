@@ -2,4 +2,3 @@
 ### needs native review
 
 answer-dismiss = Schließen
-answer-trust = Projekt vertrauen…

@@ -3,6 +3,8 @@
 //! that runs the statement and changes the files. v2: each file in its own dialect (other dialects
 //! only when included) and constraint or index names that embed the old name.
 
+use crate::said::Said;
+use ferris_idea_i18n::{protected, t};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -204,7 +206,9 @@ pub fn preview(
 
 /// The first answer when undo took back a database refactoring's file change (`SPEC-0164` v5
 /// behaviour 16): the database stays as it is.
-pub const KEEP_DATABASE: &str = "Keep the database as it is";
+pub fn keep_database() -> String {
+    String::from(protected!("refactor-asks-keep"))
+}
 
 /// What a database refactoring leaves with the undo step of an open file it changed (`SPEC-0164` v5
 /// behaviour 16, IMP-0419): undoing that step takes back the file only.
@@ -215,20 +219,24 @@ pub struct DbUndo {
     /// The refactoring that takes the database change back.
     pub back: ferris_idea_database::WayBack,
     /// What the database keeps, e.g. `the column is still pd_note.qty`.
-    pub keeps: String,
+    pub keeps: Said,
     /// The second answer, which opens the dialog for the way back.
-    pub offer: String,
+    pub offer: Said,
 }
 
 impl DbUndo {
     /// The status note when the step of the file `file` (its name) is undone.
     pub fn note(&self, file: &str) -> String {
-        format!("Undo took back {file} only: in the database {}", self.keeps)
+        String::from(protected!(
+            "refactor-asks-undo",
+            file = file.to_string(),
+            keeps = self.keeps.text()
+        ))
     }
 
     /// The answers of the popup, the database kept first.
     pub fn answers(&self) -> Vec<String> {
-        vec![KEEP_DATABASE.to_owned(), self.offer.clone()]
+        vec![keep_database(), self.offer.text()]
     }
 }
 
@@ -248,29 +256,65 @@ pub fn db_undo(target: &RenameTarget, input: &str) -> Option<DbUndo> {
         .iter()
         .find(|t| t.name == target.table)
         .map_or("table", |t| if t.kind == "view" { "view" } else { "table" });
+    let said = |words: fn(&str) -> String, name: String| Said::new(move || words(&name));
     let keeps = match (&target.what, &target.column) {
-        (R::Rename, Some(_)) => format!("the column is still {}.{input}", target.table),
-        (R::Rename, None) => format!("the {kind} is still called {input}"),
-        (R::RenameIndex(_), _) => format!("the index is still called {input}"),
-        (R::RenameRoutine(_), _) => format!("the routine is still called {input}"),
-        (R::RenameSequence(_), _) => format!("the sequence is still called {input}"),
-        (R::RenameConstraint { kind, .. }, _) => format!("the {kind} is still called {input}"),
-        (R::ChangeType, column) => format!(
-            "{}.{} is still {input}",
-            target.table,
-            column.clone().unwrap_or_default()
+        (R::Rename, Some(_)) => said(
+            |n| protected!("refactor-asks-keeps-column", name = n.to_string()).into(),
+            format!("{}.{input}", target.table),
         ),
+        (R::Rename, None) if kind == "view" => said(
+            |n| protected!("refactor-asks-keeps-view", name = n.to_string()).into(),
+            input.to_string(),
+        ),
+        (R::Rename, None) => said(
+            |n| protected!("refactor-asks-keeps-table", name = n.to_string()).into(),
+            input.to_string(),
+        ),
+        (R::RenameIndex(_), _) => said(
+            |n| protected!("refactor-asks-keeps-index", name = n.to_string()).into(),
+            input.to_string(),
+        ),
+        (R::RenameRoutine(_), _) => said(
+            |n| protected!("refactor-asks-keeps-routine", name = n.to_string()).into(),
+            input.to_string(),
+        ),
+        (R::RenameSequence(_), _) => said(
+            |n| protected!("refactor-asks-keeps-sequence", name = n.to_string()).into(),
+            input.to_string(),
+        ),
+        (R::RenameConstraint { kind, .. }, _) => {
+            let (kind, name) = (kind.to_string(), input.to_string());
+            Said::new(move || {
+                protected!(
+                    "refactor-asks-keeps-constraint",
+                    kind = kind.as_str(),
+                    name = name.as_str()
+                )
+                .into()
+            })
+        }
+        (R::ChangeType, column) => {
+            let column = format!("{}.{}", target.table, column.clone().unwrap_or_default());
+            let type_name = input.to_string();
+            Said::new(move || {
+                let args = (column.as_str(), type_name.as_str());
+                protected!("refactor-asks-keeps-type", column = args.0, kind = args.1).into()
+            })
+        }
     };
-    let offer = if target.what == R::ChangeType {
-        "Change the type back in the database…"
-    } else {
-        "Rename back in the database…"
-    };
+    let change_type = target.what == R::ChangeType;
+    let offer = Said::new(move || {
+        if change_type {
+            protected!("refactor-asks-type-back").into()
+        } else {
+            protected!("refactor-asks-name-back").into()
+        }
+    });
     Some(DbUndo {
         profile: target.profile.clone(),
         back,
         keeps,
-        offer: offer.into(),
+        offer,
     })
 }
 
@@ -291,7 +335,7 @@ pub struct DbRenameDialog {
     /// Text the preview was made for.
     previewed: String,
     /// Set while the workbench runs the statement, or after it failed.
-    note: Option<(String, bool)>,
+    note: Option<(Said, bool)>,
     /// Files of another dialect included by a click (labels).
     include: BTreeSet<String>,
     /// Derived names left out by a click (old names).
@@ -354,13 +398,13 @@ impl DbRenameDialog {
     }
 
     /// The text under the preview and whether it is an error.
-    pub fn note(&self) -> Option<(&str, bool)> {
-        self.note.as_ref().map(|(t, e)| (t.as_str(), *e))
+    pub fn note(&self) -> Option<(String, bool)> {
+        self.note.as_ref().map(|(t, e)| (t.text(), *e))
     }
 
     /// Shows `text` under the preview, as an error or not.
     pub fn set_note(&mut self, text: String, error: bool, cx: &mut Context<Self>) {
-        self.note = Some((text, error));
+        self.note = Some((Said::from(text), error));
         cx.notify();
     }
 
@@ -421,7 +465,7 @@ impl DbRenameDialog {
         }
         let old = self.target.current();
         self.preview = if name == old {
-            Err(self.prompt().into())
+            Err(self.prompt())
         } else {
             preview(&self.target, &name, &self.files, &self.include, &self.leave)
                 .map_err(|e| e.to_string())
@@ -432,11 +476,11 @@ impl DbRenameDialog {
     }
 
     /// What the field asks for.
-    fn prompt(&self) -> &'static str {
+    fn prompt(&self) -> String {
         if self.target.what == Refactoring::ChangeType {
-            "Type the new type"
+            t!("refactor-type-new-type")
         } else {
-            "Type the new name"
+            t!("refactor-type-new-name")
         }
     }
 
@@ -445,17 +489,19 @@ impl DbRenameDialog {
         self.update_preview(cx);
         if self.target.profile.read_only {
             self.note = Some((
-                format!(
-                    "Connection `{}` is read-only; nothing was renamed",
-                    self.target.profile.name
-                ),
+                {
+                    let name = self.target.profile.name.clone();
+                    Said::new(move || {
+                        protected!("refactor-asks-read-only", name = name.as_str()).into()
+                    })
+                },
                 true,
             ));
             cx.notify();
             return;
         }
         if let Ok(p) = &self.preview {
-            self.note = Some(("Renaming…".into(), false));
+            self.note = Some((Said::new(|| t!("refactor-db-renaming")), false));
             cx.emit(DbRenameEvent::Apply(Box::new((
                 self.target.clone(),
                 p.clone(),
@@ -480,40 +526,48 @@ impl Render for DbRenameDialog {
         let what = self.target.title();
         let prompt = self.prompt();
         let field_label = if self.target.what == Refactoring::ChangeType {
-            "New type"
+            t!("refactor-new-type")
         } else {
-            "New name"
+            t!("refactor-new-name")
         };
         let error_colour = c(p.status_text(crate::palette::Status::Error));
         let button =
-            |id: &'static str, label: &'static str, on: bool| crate::metrics::button(id, label, on);
+            |id: &'static str, label: String, on: bool| crate::metrics::button(id, label, on);
         let body = match &self.preview {
             Err(e) => div()
-                .text_color(if e == prompt {
+                .text_color(if *e == prompt {
                     c(p.ui_dim)
                 } else {
                     error_colour
                 })
-                .child(e.clone())
+                .child(crate::crate_words::said(e))
                 .into_any_element(),
             Ok(pr) => {
                 let summary = format!(
-                    "{} place(s) in {} file(s) change{}",
-                    pr.edit_count(),
-                    pr.files
-                        .iter()
-                        .filter(|f| f.included && !f.edits.is_empty())
-                        .count(),
+                    "{} {}{}",
+                    t!("refactor-places", n = pr.edit_count()),
+                    t!(
+                        "refactor-files-change",
+                        n = pr
+                            .files
+                            .iter()
+                            .filter(|f| f.included && !f.edits.is_empty())
+                            .count()
+                    ),
                     match pr.ambiguous_count() {
                         0 => String::new(),
-                        n => format!("; {n} ambiguous place(s) stay as they are"),
+                        n => t!("refactor-ambiguous-stay", n = n),
                     }
                 );
                 div()
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(div().text_color(c(p.ui_muted)).child("Statement"))
+                    .child(
+                        div()
+                            .text_color(c(p.ui_muted))
+                            .child(t!("refactor-statement")),
+                    )
                     .child(
                         div()
                             .px_2()
@@ -542,7 +596,7 @@ impl Render for DbRenameDialog {
                     .child(div().text_color(c(p.ui_muted)).child(summary))
                     .children(pr.files.iter().enumerate().map(|(i, f)| {
                         let line_of = |b: usize| f.file.text[..b].matches('\n').count() + 1;
-                        let mut detail = format!("{} change(s)", f.edits.len());
+                        let mut detail = t!("refactor-changes", n = f.edits.len());
                         if f.other {
                             detail.push_str(&format!(" · {}", f.dialect.label()));
                         }
@@ -551,16 +605,27 @@ impl Render for DbRenameDialog {
                         }
                         if let Some(name) = &f.other_connection {
                             detail.push_str(&format!(
-                                " · bound to {name}, not changed: its database keeps the old name"
+                                " {}",
+                                protected!(
+                                    "refactor-asks-other-connection",
+                                    name = name.to_string()
+                                )
                             ));
                         }
                         let optional =
                             f.other_connection.is_none() && (f.other || f.file.outside.is_some());
                         if optional && !f.included {
-                            detail.push_str(", click to include");
+                            detail.push_str(&t!("refactor-include"));
                         }
                         for (at, reason) in &f.ambiguous {
-                            detail.push_str(&format!(" · line {}: {reason}", line_of(*at)));
+                            detail.push_str(&format!(
+                                " {}",
+                                t!(
+                                    "refactor-line-reason",
+                                    line = line_of(*at).to_string(),
+                                    reason = reason.to_string()
+                                )
+                            ));
                         }
                         div()
                             .id(("db-rename-file", i))
@@ -578,7 +643,7 @@ impl Render for DbRenameDialog {
                         d.child(
                             div()
                                 .text_color(c(p.ui_muted))
-                                .child("Names that contain the old name"),
+                                .child(t!("refactor-derived")),
                         )
                     })
                     .children(pr.derived.iter().enumerate().map(|(i, (d, on))| {
@@ -650,7 +715,7 @@ impl Render for DbRenameDialog {
                     ),
             )
             .child(body)
-            .when_some(self.note.clone(), |d, (text, error)| {
+            .when_some(self.note(), |d, (text, error)| {
                 d.child(
                     div()
                         .when(error, |d| d.text_color(error_colour))
@@ -666,7 +731,7 @@ impl Render for DbRenameDialog {
                         div()
                             .text_xs()
                             .text_color(c(p.ui_dim))
-                            .child("Runs the statement on the connection, then changes the files"),
+                            .child(String::from(protected!("refactor-asks-runs"))),
                     )
                     .child(div().flex_1())
                     .child(
@@ -680,7 +745,7 @@ impl Render for DbRenameDialog {
                         )),
                     )
                     .child(
-                        button("db-rename-do", "Refactor", true).on_click(
+                        button("db-rename-do", t!("refactor-do"), true).on_click(
                             cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.apply(cx)),
                         ),
                     ),
@@ -1025,7 +1090,7 @@ mod tests {
         );
         assert_eq!(
             undo.answers(),
-            [KEEP_DATABASE, "Rename back in the database…"]
+            [keep_database().as_str(), "Rename back in the database…"]
         );
         assert_eq!(
             (
@@ -1040,7 +1105,7 @@ mod tests {
         let mut table = t.clone();
         table.column = None;
         let undo = db_undo(&table, "ht_c").unwrap();
-        assert_eq!(undo.keeps, "the table is still called ht_c");
+        assert_eq!(undo.keeps.text(), "the table is still called ht_c");
         assert_eq!(
             (undo.back.table.as_str(), undo.back.input.as_str()),
             ("ht_c", "ht_b")
@@ -1049,14 +1114,14 @@ mod tests {
         let mut index = table.clone();
         index.what = Refactoring::RenameIndex("ht_b_menge_idx".into());
         let undo = db_undo(&index, "ht_b_i").unwrap();
-        assert_eq!(undo.keeps, "the index is still called ht_b_i");
+        assert_eq!(undo.keeps.text(), "the index is still called ht_b_i");
         assert_eq!(undo.back.what, Refactoring::RenameIndex("ht_b_i".into()));
         // A type change goes back to the old type.
         let mut ty = t.clone();
         ty.what = Refactoring::ChangeType;
         let undo = db_undo(&ty, "bigint").unwrap();
-        assert_eq!(undo.keeps, "ht_b.menge is still bigint");
-        assert_eq!(undo.offer, "Change the type back in the database…");
+        assert_eq!(undo.keeps.text(), "ht_b.menge is still bigint");
+        assert_eq!(undo.offer.text(), "Change the type back in the database…");
         assert_eq!(
             (undo.back.what.clone(), undo.back.input.as_str()),
             (Refactoring::ChangeType, "integer")

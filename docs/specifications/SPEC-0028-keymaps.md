@@ -1,6 +1,6 @@
 # SPEC-0028: Keymaps
 
-- **Version:** 16 · **Date:** 2026-12-29 (v16: the key of the overview, behaviour 21 — SPEC-0392); 2026-12-27 (v15: the key of the answer's button, behaviour 20 — redesign slice
+- **Version:** 17 · **Date:** 2026-12-31 (v17: the keys of Code, Split and Preview, behaviour 22 — SPEC-0394); 2026-12-29 (v16: the key of the overview, behaviour 21 — SPEC-0392); 2026-12-27 (v15: the key of the answer's button, behaviour 20 — redesign slice
   8); 2026-12-26 (v14: the keys of the next and the previous area, behaviour 19 —
   redesign slice 5); 2026-12-26 (v13: Alt+Shift+1, 2 and 3 for Notifications, AI Chat and
   Database, and the digit key found on more keyboards, behaviour 18 — redesign slice 2); 2026-12-26 (v12: the list of keys to keep, behaviour 16, and Ctrl+Shift+` for the branches, behaviour 17 — redesign slice 1); 2026-12-26 (v11: a character typed with AltGr is text, behaviour 15 — release rehearsal on Windows with a German layout, where `~` and `µ` started commands); 2026-11-24 (v10: the editor asks the keymap for a digit with Shift first as
@@ -300,6 +300,9 @@ memory, and answer "which keys run this action" and "what does this key do".
     Alt+Shift+0 (behaviour 10). Ctrl+Shift with a letter is the same key on every Latin layout, types nothing,
     and no shell can tell it from Ctrl with the letter, so the terminal leaves it to the IDE (SPEC-0062
     behaviour 8). [GEN]
+22. **Code, Split and Preview (v17).** ⌥⌘4, ⌥⌘5 and ⌥⌘6 on macOS, elsewhere Alt+Shift+4, Alt+Shift+5 and
+    Alt+Shift+P, are the keys of `FerrisIDEA.ViewCode`, `FerrisIDEA.ViewSplit` and `FerrisIDEA.ViewPreview`
+    (SPEC-0394 behaviour 5). Alt+Shift+6 is not used: two shortcuts of two strokes begin with it. [GEN]
 
 ## Acceptance criteria
 - **AK-1** Keystroke parsing incl. `ctrl`/`control`, lower-case key names, `pressed`, invalid input.

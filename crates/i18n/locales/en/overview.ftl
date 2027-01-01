@@ -6,6 +6,10 @@ overview-button-waiting = { $count ->
     [one] Overview, 1 task waits for you
    *[other] Overview, { $count } tasks wait for you
 }
+overview-without-window = { $count ->
+    [one] 1 agent without a window
+   *[other] { $count } agents without a window
+}
 overview-close = Close Overview
 overview-merge-first = Finish or close the merge first, then open the overview.
 
@@ -80,3 +84,22 @@ overview-tasks = { $count ->
     [one] 1 task
    *[other] { $count } tasks
 }
+
+agents-show-running = Show Running Agents
+agents-stop-no-folder = No settings folder is known, so the agents cannot be stopped
+agents-stopped-all = All agents stopped: none starts, and nothing an agent would change is done until you resume them
+agents-resumed = Agents resumed
+agents-stop-failed = The emergency stop could not be changed: { $error }
+agents-window-title = { $count ->
+    [one] Ferris IDEA, 1 agent running
+   *[other] Ferris IDEA, { $count } agents running
+}
+
+overview-stop = Stop
+overview-stopping = Stopping…
+overview-stop-failed = The agent could not be stopped: { $error }
+overview-stop-still-runs = it still runs; its session says which process is left
+
+agents-notice-waits = It waits for your answer.
+agents-notice-failed = It has failed.
+agents-notice-finished = It has finished.

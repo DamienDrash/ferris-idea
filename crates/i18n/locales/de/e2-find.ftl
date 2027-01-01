@@ -1,0 +1,30 @@
+### Verwendungen suchen, Meldedialog, Terminal und Claude Code (SPEC-0369).
+### needs native review
+find-no-answer = der Sprachserver hat nicht innerhalb von { $seconds } s geantwortet
+find-none = Keine Verwendungen von { $symbol } in den Projektdateien ({ $reason } und kein Textvorkommen gefunden)
+find-title = Verwendungen von { $symbol } suchen
+find-finding = Verwendungen von { $symbol } werden gesucht…
+find-stopped = Suche abgebrochen.
+find-failed = Verwendungen suchen fehlgeschlagen: { $why }
+find-usages-of = Verwendungen von { $symbol } ({ $n })
+find-text-of = Textvorkommen von { $symbol } ({ $n })
+find-report-copied = Meldung in die Zwischenablage kopiert.
+find-report-title = Ein Problem mit { $name } melden
+find-copy = Kopieren
+find-open-issue = Meldung im Browser öffnen
+find-no-command = Kein Befehl beginnt mit { $query }
+find-opens-tab = { $commands } · { $key } öffnet den Tab { $tab }
+find-terminal-local = Lokal
+find-terminal-selection = Terminal „{ $name }“ · Auswahl
+find-terminal-exit = Prozess mit Exit-Code { $code } beendet
+find-claude-needs-file = „An Claude Code senden“ braucht eine geöffnete Datei
+find-claude-sent = Zeilen { $from }–{ $to } aus { $file } an Claude Code gesendet
+find-claude-not-sent = Nicht an Claude Code gesendet: { $why }
+find-claude-connected = Claude Code verbunden
+find-tab-all = Alle
+find-tab-classes = Klassen
+find-tab-files = Dateien
+find-tab-symbols = Symbole
+find-tab-actions = Aktionen
+find-tab-text = Text
+find-tab-endpoints = Endpunkte

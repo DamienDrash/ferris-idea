@@ -334,6 +334,33 @@ fn typing_and_waiting(cx: &mut TestAppContext) {
         bare_editor(&big, &strokes, cx)
     );
 
+    // The same keys while a screen reader is connected, which gets the lines of the editor.
+    bench.update_in(cx, |b, window, cx| {
+        b.driver_settings(None, window, cx);
+        b.focus_editor(window, cx);
+    });
+    cx.run_until_parked();
+    cx.simulate_accessibility_activation();
+    let mut read = Vec::new();
+    for turn in 0..230 {
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let painted = editor.read_with(cx, |e, _| e.latencies.len());
+        let stroke = strokes[turn % strokes.len()].clone();
+        let start = used();
+        cx.update(|window, cx| window.dispatch_keystroke(stroke, cx));
+        if turn >= 30 {
+            read.push(ms(start));
+        }
+        assert!(editor.read_with(cx, |e, _| e.latencies.len()) > painted);
+        if turn % 30 == 29 {
+            cx.run_until_parked();
+        }
+    }
+    println!(
+        "{{\"screen_reader_ms_p50_p95_p99\":{:.3?}}}",
+        percentiles(read)
+    );
+
     let (added, control) = without_a_consumer(nodes, cx);
     let (added_5000, control_5000) = without_a_consumer(5_000, cx);
     println!(

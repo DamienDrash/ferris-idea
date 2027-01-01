@@ -2,6 +2,8 @@
 //! switching to an open project's window, Clone Repository in the background with progress and
 //! cancelling, New Project.
 
+use ferris_idea_i18n::protected;
+use ferris_idea_i18n::t;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -134,7 +136,10 @@ impl WorkbenchView {
                                     crate::project_popup_model::new_project_trust_file().as_deref(),
                                     target,
                                 ) {
-                                    this.status = Some(format!("Not trusted: {e}"));
+                                    this.status = Some(
+                                        protected!("e4-not-trusted", why = e.to_string())
+                                            .to_string(),
+                                    );
                                 }
                                 this.open_project(target, cx)
                             }
@@ -188,7 +193,9 @@ impl WorkbenchView {
         cx.spawn(async move |this, cx| {
             // A vault entry of this project that fits the address is offered first.
             let url = crate::vault_git::VaultTarget::Url(source.url.clone());
-            let (lease, note) = crate::vault_git::lease(root, url, "Clone".into(), cx).await;
+            let (lease, note) =
+                crate::vault_git::lease(root, url, crate::git_ops_model::GitOp::new("clone"), cx)
+                    .await;
             job.run(source, target, lease, note);
             loop {
                 cx.background_executor()
@@ -209,7 +216,7 @@ impl WorkbenchView {
                         }
                         Some(Ok(folder)) => {
                             this.clone_job = None;
-                            this.status = Some(format!("Cloned {name}"));
+                            this.status = Some(t!("e4-cloned", name = name.to_string()));
                             this.projects = None;
                             this.open_project(folder, cx);
                         }

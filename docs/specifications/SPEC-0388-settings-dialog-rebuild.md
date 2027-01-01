@@ -1,6 +1,12 @@
 # SPEC-0388: Settings dialog, rebuilt: page tree, search that lands on the control, honest rows, agent rights
 
-- **Version:** 1.3 · **Date:** 2026-12-29 (v1.3: behaviour 17, the text fields of the AI Assistant page
+- **Version:** 1.8 · **Date:** 2027-01-01 (v1.8: behaviour 65, other projects only with the right for
+  them; behaviour 37, an entry of the filter leads to its row) · 2026-12-31 (v1.7: behaviour 48a, AK-17, what only the person presses takes no
+  key where a program chose it) · 2026-12-30 (v1.6: behaviours 54 to 56, 58 to 60, 62a and 63, the rights
+  page takes rights back and does not grant, the name and the group of every right, the order of the
+  projects, paired devices) · 2026-12-30 (v1.5: behaviours 20, 47 and 48, Undo for the switches of Dev
+  Containers, where the badge stands, a new address asks before it is taken; v1.4: behaviours 48 and 50, pressing again or leaving the
+  row keeps it off, a server that did not start is not shown as on) · 2026-12-29 (v1.3: behaviour 17, the text fields of the AI Assistant page
   keep Apply and Revert) · 2026-12-23 (v1.2: behaviour 70, an outline that can be seen where the
   theme's focus colour cannot; v1.1: behaviours 1 and 1a, leaving the dialog; v1: 2026-12-21)
 - **Sources:** GEN (a settings dialog with a page tree, a search, per-row state and reset; common
@@ -139,7 +145,9 @@ of the search-first draft; the rights table over all projects; no motto-like gro
 20. **Undo.** Undo in the status line takes back the last change, a Reset, a Reset Page or a
     Remove, restores the earlier value and leaves the focus where it was before Undo was pressed;
     when Undo is activated from the status line itself, the focus returns to the control of the
-    row it restored. The focus is never left on the window or the page body. [GEN]
+    row it restored. The focus is never left on the window or the page body. The two switches of
+    Dev Containers are kept in a file of their own and have Undo as well: it puts back the switch
+    changed and leaves the other one as the file holds it. [GEN]
 21. **Effect later.** A setting that takes effect later carries a badge after its label: "Next
     start" (Startup animation, Reopen the last project at start-up), "New terminals" (Shell
     path), "Files opened later" (both fold-on-open rows). After a change of Shell path the status
@@ -215,7 +223,8 @@ of the search-first draft; the rights table over all projects; no motto-like gro
 37. **Lowers security.** "Lowers security" lists every row of the table "Lowers security",
     whether on or off, each with its state, its sentence "Exposes: …" and, for the two rows that
     are on by default, "On by default" with the reason. It also lists every granted right that
-    the rights table marks as exposing (behaviour 59), by project. [GEN]
+    the rights table marks as exposing (behaviour 59), by project. **v1.8:** an entry leads to its
+    row on its page and switches nothing itself, so that every question stands in one place. [GEN]
 38. **Empty filter.** A filter without rows says so in words ("Nothing is changed") and is not
     disabled, so its count of 0 can be read. [GEN]
 
@@ -252,19 +261,43 @@ of the search-first draft; the rights table over all projects; no motto-like gro
 ### Settings that lower security
 47. **Marked and explained.** Every row of the table "Lowers security" carries the badge "Lowers
     security" and a sentence "Exposes: …" that names what becomes reachable and for whom, at the
-    size of normal text, with an icon; colour is not the only sign. [GEN]
+    size of normal text, with an icon; colour is not the only sign. The sentence stands under
+    the row, on or off; the badge stands after the label, or, for a text field whose label
+    column is too narrow for it, under the field. Both are part of the control's description. [GEN]
 48. **Asked in the row.** Switching such a row on asks in the row itself: the sentence "Exposes:
-    …", the buttons "Keep off" and "Turn on"; the focus is on "Keep off"; Escape keeps it off. The
+    …", the buttons "Keep off" and "Turn on"; the focus is on "Keep off"; Escape, leaving the row and pressing the
+    row again keep it off. Only the person can press "Turn on", not a program. The
     status line then repeats what is exposed ("MCP over HTTP is on. Exposes: …") and offers Undo.
     Switching it off asks nothing. This holds for a pointer, the keyboard, a search hit, "Turn on
-    …" of behaviour 41 and Find Action alike; one Space never opens a door. [GEN]
+    …" of behaviour 41 and Find Action alike; one Space never opens a door.
+
+    A row that holds an address (Endpoint, Completion endpoint, Address for database problem
+    reports) asks when a new address is applied: Enter, Apply, the Apply of the API key, whose key
+    goes there too, and "Apply" of the question before closing. The sentence names the address in
+    full and, where it is so, the key; the buttons are "Do Not Use" and "Use This Address". Until
+    then nothing is saved and nothing is sent; "Do Not Use" leaves the text of an AI field typed and
+    marked "not applied". Typing on ends the question. Only the address asked about is taken.
+    Nothing is asked for an empty address, for `off`, for the address saved already, or for one that
+    is refused because nothing is sent to it (SPEC-0138 v10 behaviour 14e). Choosing "Claude —
+    Anthropic API key" under Chat uses names its service itself and does not ask. [GEN]
+48a. **(v1.7) The person's own keys.** Some controls of the dialog are only the person's: "Turn on" and "Use
+    This Address"; Undo, Revert and Reset where they change a row that lowers security; Undo and the
+    answer of "Withdraw All…" on Permissions & Access; how Claude is connected; the AI page's buttons
+    with the effect `trust` or a reservation; a registry for Dev Containers; installing a plugin and the
+    buttons in a plugin's row. They take no key of a program (SPEC-0319 behaviour 56e). After a key or a
+    click of a program anywhere in the dialog they take no key of the person either, and the status line
+    says so, until the person pressed Tab, an arrow or Escape or clicked. The person's click on the
+    control itself always answers. Clients of the UI driver do not get that far: while the dialog is open
+    their calls are refused (SPEC-0319 behaviours 35 and 56h). [GEN; rule 12]
 49. **My Claude plan.** The first change of "Connect Claude with" to "My Claude plan" asks in the
     row by behaviour 48, with both answers reachable by keyboard. [GEN]
 50. **The outside switches.** "Let AI tools on this computer connect (MCP over HTTP)" and "Let
     agents and scripts operate this window" stand on Permissions & Access beside the rights. Their
     help says: loopback address only, a new token at each start, who can read the token; and for
     the window: everything the person can do in it, for an agent or script holding the right
-    "Operate the window". Agents cannot switch them on over MCP (unchanged). [GEN]
+    "Operate the window". Agents cannot switch them on over MCP (unchanged). When the MCP server
+    does not start, its row is not shown as on: a line under it and the status line name the
+    reason; pressing the row switches the setting off, pressing it again asks and tries anew. [GEN]
 51. **Approve with the keyboard.** Its values other than "Pointer only" lower security; the row
     says "Exposes: two key presses approve an agent's request; a key held or typed by mistake can
     grant it" and asks by behaviour 48. [GEN]
@@ -289,10 +322,15 @@ of the search-first draft; the rights table over all projects; no motto-like gro
     21 on main at `c967a0c42`: INV counted 20 before `audit-read`) as rows and every project that
     is open, recent or named in `agent-permissions.toml` as columns, with a box per right and
     project. The head row and the name column stay while scrolling. A project chooser is not
-    needed to compare projects. [GEN]
+    needed to compare projects. The columns: the project of this window, the others that hold a
+    right, the recent ones, then the rest of the file; the order stays while the dialog is open.
+    Projects that do not fit are reached by "Earlier projects" and "Later projects" in the head
+    and by the arrow keys. A right that is not granted shows a dash, no empty box: nothing can be
+    switched on there (behaviour 59). [GEN]
 55. **Plain names.** A right is named in plain words; its code word stands small beside the name
     for people who edit the file, and is never the label, the accessible name or the bold text.
-    The names: Change files (`write`); Change the repository (`vcs-write`); Trust the project
+    The names: Change files (`write`); Change the repository (`vcs-write`); Rewrite Git history (`vcs-history`);
+    Trust the project
     (`trust`); Read secret files (`secret-read`); Start programs (`run`); Debug (`debug`); Read
     the terminal (`terminal-read`); Send HTTP requests (`http`); Use Git remotes (`remote`); Reach
     SSH hosts (`ssh`); Forward ports (`ports`); Operate the window (`ui`); Change your settings
@@ -301,7 +339,12 @@ of the search-first draft; the rights table over all projects; no motto-like gro
     portfolio (`portfolio`); Read the audit log (`audit-read`). A test fails when a right of the
     grant file has no plain name; a new right cannot ship without one. [GEN]
 56. **Groups.** The rights stand under the plain headings "Files and code", "Run", "Network", "The
-    IDE itself" and "Other data"; the heading is not repeated in each row. [GEN]
+    IDE itself" and "Other data"; the heading is not repeated in each row. Files and code: from
+    Change files to Read secret files in the order of behaviour 55; Run: Start programs, Debug, Read
+    the terminal; Network: Send HTTP requests, Use Git remotes, Reach SSH hosts, Forward ports; The
+    IDE itself: Operate the window, Change your settings, Quit, Drive other agents, Read recent
+    projects; Other data: Store credentials, Change tickets, Read the portfolio, Read the audit
+    log. [GEN]
 57. **Meaning.** Each right shows the sentence of what it allows (the grant's own meaning,
     SPEC-0053). "Change the repository" says that it includes pull and push; "Use Git remotes"
     says that it includes push. Each of the two names the other: "Pushing is also allowed by …". [GEN]
@@ -309,13 +352,18 @@ of the search-first draft; the rights table over all projects; no motto-like gro
     asks first and can be undone. The page head shows per project the same count and nothing
     else; counts are numbers read from the file. [GEN]
 59. **Rights that expose.** Granting Trust the project, Read secret files, Operate the window,
-    Change your settings, Drive other agents, Start programs, Change the repository, Use Git
-    remotes, Reach SSH hosts or Read the audit log asks in the cell's row by behaviour 48 and the
+    Change your settings, Drive other agents, Start programs, Change the repository, Rewrite Git
+    history, Use Git remotes, Reach SSH hosts or Read the audit log asks in the cell's row by behaviour 48 and the
     status line repeats the exposure with the project's name ("Agents in <project> may now trust
     the project, so its code may run."). These boxes differ from the others by an icon with a
-    name, not by colour alone. No right is preselected. [GEN]
-60. **Withdrawing.** Clearing a box withdraws the right at once, with Undo; this is the place
-    where a grant made by "Always for This Workspace" is taken back, and that question names this
+    name, not by colour alone. No right is preselected.
+
+    **v1.6:** this page takes rights back and does not grant. A right is granted in the question
+    an agent's request opens, where the person sees what it is for; the page says so. The question
+    of this behaviour holds from the day a right can be granted here. [GEN]
+60. **Withdrawing.** Clearing a box withdraws the right at once, with Undo; Undo gives
+    back exactly what was taken. Only the person withdraws and undoes here, by pointer or key; a
+    click or key of a program does neither. This is the place where a grant made by "Always for This Workspace" is taken back, and that question names this
     page. [GEN]
 61. **No composed claims.** The page and the status line state single facts from the file. A
     sentence about pushing is "Agents may push in <n> of <m> projects", where a project counts when
@@ -323,15 +371,20 @@ of the search-first draft; the rights table over all projects; no motto-like gro
     has either. A test checks the sentence for all four combinations of the two rights. [GEN]
 62. **Database rights.** Under the table, the database rights per connection are shown per
     project with the names of the grant file's levels in plain words and Remove. [GEN]
+    62a. **Paired devices.** Under them each paired device (SPEC-0376) is shown with its rights in
+    plain words; its rights hold for the device, not for one project. "Devices…" opens the list
+    where they are taken back and the device is removed. [GEN]
 63. **Keyboard in the table.** The table is one Tab stop. Arrow keys move between cells, Home and
-    End to the row's ends, Space switches the box, and the cell is spoken as "<right>, <project>,
+    End to the row's ends, Space or Enter takes a granted right back, and the cell is spoken as "<right>, <project>,
     granted" or "not granted". Search hits for a single right land on its box in the column of
     the open project. [GEN]
 64. **Storage and safety.** The page writes `agent-permissions.toml` in the person's folder only;
     nothing in a project can grant a right (unchanged, IMP-0028). The storage line names that file
     for the rights, and the file of behaviour 4 for the outside switches. [GEN]
 65. **MCP.** A read-only tool `agent_rights` returns the same table (project, right, plain name,
-    granted) and the two outside switches' state. No tool lets an agent grant a right or open an
+    granted) and the two outside switches' state. **v1.8:** without an argument it names only the
+    project the agent works in; the others lie outside the workspace, so `scope: all` needs the right
+    `recent-projects` (SPEC-0094 v9 behaviour 23) and is written to the agent log. No tool lets an agent grant a right or open an
     outside switch (ADR-0008, SPEC-0053). [GEN]
 66. **Agents and models.** Agents & Sessions shows one table "Which model runs where": Chat,
     Completion and each configured agent as rows; service, model and budget as columns, read from
@@ -341,7 +394,8 @@ of the search-first draft; the rights table over all projects; no motto-like gro
 67. **Tab order.** Tab and Shift+Tab move through: search field, filters, tree, the controls of
     the page in reading order, status line (Undo), header buttons; Shift+Tab goes backwards
     everywhere. Tab never changes the page. Arrow keys move inside the tree, a list, a table, a
-    group of segments and a group of filters, each of which is one Tab stop. [STD]
+    group of segments and a group of filters, each of which is one Tab stop. A page's own search,
+    boxes and fields beside its rows are stops too (Advanced Settings, Dev Containers). [STD]
 68. **Every control by keyboard.** Every setting, list entry and button can be reached, changed,
     reset and undone without a pointer, as the table "Keyboard and screen reader" says, and every
     one by pointer alone. A scripted run over all pages proves both. [STD]
@@ -644,6 +698,9 @@ Connections); `python.toml`, `run.toml` (Toolchains); `agent-host.toml`, `agent-
   rows its definition names.
 - **AK-15** Given Find Action and the tool `ide_settings`, then both list the rows of the same
   definitions; `agent_rights` returns the table of AK-9 and no tool grants a right.
+- **AK-17** (v1.7, behaviour 48a) Given a control that only the person presses, when a program's key pressed
+  it or led to it, then nothing changes, also at the person's next Enter or Space; after the person's own
+  arrow or Tab it does, and a click always does. (`settings_led::*`)
 - **AK-16** (v1.1, behaviours 1, 1a) Given the dialog over a project window or the Welcome window,
   when the close button is clicked, or reached with Tab and pressed with Enter or Space, then it
   closes. When a button of the window below is clicked, then nothing happens there, the dialog and

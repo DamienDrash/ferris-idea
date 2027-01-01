@@ -1,6 +1,7 @@
 # SPEC-0138: AI Assistant with an endpoint of the user's choice
 
-- **Version:** 11 · **Date:** 2026-12-29 (v11: Enter takes its own field, closing asks while a field is not
+- **Version:** 12 · **Date:** 2026-12-29 (v12: every button of the page by keys, a missing agent
+  configuration is named in the dialog, behaviour 1a, AK-21, roadmap M25.3) · 2026-12-29 (v11: Enter takes its own field, closing asks while a field is not
   applied, behaviours 1, 13a and 13h, AK-20, roadmap M25.3) · 2026-12-27 (v10: plain `http` only to this computer, checked in one
   place before anything is sent and said where the address is entered; behaviour 14, AK-16 to
   AK-19; found while the documentation was written) · 2026-12-14 (v9.1: AK-15 for v9 behaviour 1) · 2026-12-13 (v9: "Enable AI Assistant" becomes **Use AI features**
@@ -71,6 +72,17 @@ goes decided by the user alone. Ferris IDEA ships no provider, no account and no
    attach). Keyboard instructions are not labels ("Enter cycles", "Enter switches"); controls are
    combo boxes, segmented buttons and spin fields operable by the keyboard by convention, and
    shortcuts go into tooltips (ADR-0009). [hand test 223, rule 12]
+1a. **(v12) Every button by keys, and the missing file.** Each button that starts something belongs
+   to a row: Sign in… of Codex and Gemini CLI to Chat uses; Install, Update, Sign in, Connect,
+   Replace Token, Remove Token, Check again, Details, Sign out and the install ways to Claude;
+   Connect…, Find Agents on This Computer… and Edit Agent Configuration to a row of their own
+   before "Sessions and agents". ← and → go over a row's buttons, Enter and Space press the one
+   with the keys, which carries the focus outline and rolls into view. A key sent by a program
+   presses none that gives or takes rights. While `agent-host.toml` does not exist, Edit Agent
+   Configuration keeps Settings open: the status line says so and what the file is for, and the
+   row offers **Create the File**. It writes comments with an example, so nothing may start by it,
+   for the file's owner alone (0600), never over a file that is there, and opens it. Escape or
+   leaving the row writes nothing. Only the person presses it. [GEN, SPEC-0388 behaviour 68]
 2. **Sending:** only when switched on with endpoint and model; otherwise the chat names what is
    missing. One request per question to `{endpoint}/chat/completions` with a short system prompt,
    the conversation so far and the question; no streaming; timeout 120 s. The key goes only to that
@@ -336,6 +348,11 @@ goes decided by the user alone. Ferris IDEA ships no provider, no account and no
   typed endpoint marked; closing asks and names it, by click and by Escape; Keep Editing and Escape
   go back into the field, Discard keeps the saved value, Apply and Close saves the new one
   (`crates/workbench/tests/it/ai_settings_apply.rs`).
+- **AK-21** (v12, behaviour 1a) Window tests, once by keys and once by clicks: Details opens and
+  closes; Edit Agent Configuration without a file leaves Settings open and names the file; Escape
+  and leaving the row write nothing; Create the File writes a file of mode 0600 that configures no
+  agent and opens it, and leaves a file that came meanwhile as it is; the example in it loads
+  (`crates/workbench/tests/it/settings_ai_buttons.rs`, `settings_view::ai_buttons::tests`).
 
 ## Out of scope
 Inline completion, commit messages, several providers at once, rating answers (thumbs: no

@@ -2,6 +2,48 @@
 //! configurations on a remote host. Moved out of `workbench_view.rs` without a change (ROADMAP M8.8).
 
 use super::*;
+use crate::status_note_model::StatusAnswer;
+use ferris_idea_i18n::t;
+
+/// What a person did with a file or folder of the host.
+#[derive(Clone, Copy)]
+pub(super) enum HostChange {
+    Created,
+    Renamed,
+    Deleted,
+}
+
+impl HostChange {
+    /// The sentence of the status bar about `file` (`host:path`).
+    fn said(self, file: &str) -> String {
+        match self {
+            Self::Created => t!("remote-did-create", file = file),
+            Self::Renamed => t!("remote-did-rename", file = file),
+            Self::Deleted => t!("remote-did-delete", file = file),
+        }
+    }
+}
+
+/// The status line of a copy between the project and a host (`SPEC-0253` v4 behaviour 10):
+/// where it went, how many files and folders, and the links left out.
+fn transferred(up: bool, done: &ferris_idea_remote::transfer::Copied) -> String {
+    let target = done.target.to_string();
+    let mut s = if up {
+        t!("remote-did-upload", n = done.files, target = target)
+    } else {
+        t!("remote-did-download", n = done.files, target = target)
+    };
+    if done.folders > 0 {
+        s.push_str(&format!(", {}", t!("remote-did-folders", n = done.folders)));
+    }
+    if done.links_skipped > 0 {
+        s.push_str(&format!(
+            "; {}",
+            t!("remote-did-links", n = done.links_skipped)
+        ));
+    }
+    s
+}
 
 impl WorkbenchView {
     pub(super) fn ensure_remote(
@@ -70,15 +112,9 @@ impl WorkbenchView {
                 crate::RemoteEvent::Problems => {
                     let problems = this.remote_problems.clone();
                     if let Some(v) = &this.remote_view {
-                        v.update(cx, |v, cx| {
-                            match problems {
+                        v.update(cx, |v, cx| match problems {
                             Some(list) => v.show_hits(list, cx),
-                            None => v.show_error(
-                                "No host file was checked yet: open one inside the backend's folder"
-                                    .into(),
-                                cx,
-                            ),
-                        }
+                            None => v.show_error(t!("remote-no-problems"), cx),
                         });
                     }
                 }
@@ -190,7 +226,7 @@ impl WorkbenchView {
             let _ = this.update(cx, |this, cx| {
                 let answer = result.as_ref().map(|_| ()).map_err(|e| e.to_string());
                 if answer.is_ok() {
-                    this.status = Some(format!("Added {alias} to Ferris IDEA's hosts"));
+                    this.status = Some(t!("remote-host-added", name = &alias));
                     this.load_remote_hosts(cx);
                 }
                 if let Some(v) = &this.remote_view {
@@ -216,7 +252,7 @@ impl WorkbenchView {
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(_) => {
-                        this.status = Some(format!("Removed {alias} from Ferris IDEA's hosts"));
+                        this.status = Some(t!("remote-host-removed", name = &alias));
                         this.load_remote_hosts(cx);
                     }
                     Err(e) => {
@@ -280,7 +316,7 @@ impl WorkbenchView {
         let label = target.host.clone();
         if let Some(v) = &self.remote_view {
             v.update(cx, |v, cx| {
-                v.show_busy(format!("Connecting to {label}…"), cx)
+                v.show_busy(t!("remote-connecting", host = &label), cx)
             });
         }
         let remote = ferris_idea_remote::Remote::new(target);
@@ -298,7 +334,7 @@ impl WorkbenchView {
                         this.remote = Some(remote);
                         this.remote_home = Some(home.clone());
                         this.remote_dir = Some(home.clone());
-                        this.status = Some(format!("Connected to {label}"));
+                        this.status = Some(t!("remote-connected", host = &label));
                         if let Some(v) = &this.remote_view {
                             v.update(cx, |v, cx| v.show_dir(label, home, entries, cx));
                         }
@@ -358,7 +394,10 @@ impl WorkbenchView {
             &remote.target,
             &path,
         ) else {
-            self.status = Some(format!("{path} cannot be opened"));
+            self.set_answer(
+                StatusAnswer::failure(t!("remote-cannot-open", file = &path)),
+                cx,
+            );
             cx.notify();
             return;
         };
@@ -403,7 +442,10 @@ impl WorkbenchView {
                             {
                                 e.update(cx, |e, cx| e.go_to(line, 0, cx));
                             }
-                            this.status = Some(format!("Opened {}:{path}", remote.target.host));
+                            this.status = Some(t!(
+                                "remote-opened",
+                                file = format!("{}:{path}", remote.target.host)
+                            ));
                             this.remote_check(path.clone(), cx);
                         }
                         Err(e) => {
@@ -428,7 +470,7 @@ impl WorkbenchView {
         };
         if let Some(v) = &self.remote_view {
             v.update(cx, |v, cx| {
-                v.show_busy(format!("Starting Ferris IDEA's backend in {folder}…"), cx)
+                v.show_busy(t!("remote-backend-starting", folder = &folder), cx)
             });
         }
         let binary = self
@@ -453,14 +495,21 @@ impl WorkbenchView {
                 match result {
                     Ok((installed, backend)) => {
                         let name = backend.server.clone();
-                        let how = match installed {
-                            ferris_idea_remote::Installed::Present(_) => "found on the host",
-                            ferris_idea_remote::Installed::Uploaded(_) => "uploaded",
-                        };
-                        this.status = Some(format!(
-                            "Backend {name} ({how}) runs in {folder} with {} tools",
-                            backend.tools.len()
-                        ));
+                        let tools = backend.tools.len();
+                        this.status = Some(match installed {
+                            ferris_idea_remote::Installed::Present(_) => t!(
+                                "remote-backend-found",
+                                name = &name,
+                                folder = &folder,
+                                tools = tools
+                            ),
+                            ferris_idea_remote::Installed::Uploaded(_) => t!(
+                                "remote-backend-uploaded",
+                                name = &name,
+                                folder = &folder,
+                                tools = tools
+                            ),
+                        });
                         this.remote_backend = Some((
                             folder.clone(),
                             std::sync::Arc::new(std::sync::Mutex::new(backend)),
@@ -508,13 +557,13 @@ impl WorkbenchView {
         };
         if let Some(v) = &self.remote_view {
             v.update(cx, |v, cx| {
-                v.show_busy(format!("Searching for {query}…"), cx)
+                v.show_busy(t!("remote-searching", text = &query), cx)
             });
         }
         let task = cx.background_executor().spawn(async move {
-            let mut b = backend.lock().map_err(|_| {
-                ferris_idea_remote::RemoteError::Failed("the backend is busy".into())
-            })?;
+            let mut b = backend
+                .lock()
+                .map_err(|_| ferris_idea_remote::RemoteError::Failed(t!("remote-backend-busy")))?;
             b.call("search_in_files", serde_json::json!({"pattern": query}))
         });
         cx.spawn(async move |this, cx| {
@@ -581,7 +630,7 @@ impl WorkbenchView {
             let result = task.await;
             let _ = cx.update_window(window_handle, |_, window, cx| {
                 let _ = this.update(cx, |this, cx| {
-                    this.remote_changed(&path, result, "Created", cx);
+                    this.remote_changed(&path, result, HostChange::Created, cx);
                     if !dir
                         && this
                             .status
@@ -602,7 +651,7 @@ impl WorkbenchView {
         &mut self,
         path: &str,
         result: Result<(), ferris_idea_remote::RemoteError>,
-        verb: &str,
+        what: HostChange,
         cx: &mut Context<Self>,
     ) {
         let host = self
@@ -612,7 +661,7 @@ impl WorkbenchView {
             .unwrap_or_default();
         match result {
             Ok(()) => {
-                self.status = Some(format!("{verb} {host}:{path}"));
+                self.status = Some(what.said(&format!("{host}:{path}")));
                 if let Some(v) = &self.remote_view {
                     let name = path.rsplit('/').next().unwrap_or(path).to_owned();
                     v.update(cx, |v, _| v.select_after_refresh(name));
@@ -640,11 +689,9 @@ impl WorkbenchView {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
                 let ok = result.is_ok();
-                this.remote_changed(&to, result, "Renamed to", cx);
+                this.remote_changed(&to, result, HostChange::Renamed, cx);
                 if ok && this.remote_files.values().any(|o| o.path == from) {
-                    this.status = Some(format!(
-                        "Renamed to {to}; the open copy still belongs to {from}"
-                    ));
+                    this.status = Some(t!("remote-did-rename-open", to = &to, from = &from));
                 }
                 cx.notify();
             });
@@ -662,7 +709,7 @@ impl WorkbenchView {
         if !local.starts_with(&self.root) {
             if let Some(v) = &self.remote_view {
                 v.update(cx, |v, cx| {
-                    v.show_error("Only files of this project are uploaded".into(), cx)
+                    v.show_error(t!("remote-upload-only-project"), cx)
                 });
             }
             return;
@@ -676,7 +723,7 @@ impl WorkbenchView {
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(done) => {
-                        this.status = Some(transfer_status("Uploaded", &done));
+                        this.status = Some(transferred(true, &done));
                         this.remote_refresh_shown(cx);
                     }
                     Err(e) => {
@@ -718,7 +765,7 @@ impl WorkbenchView {
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(()) => {
-                        this.status = Some(format!("Moved {from} to {to}"));
+                        this.status = Some(t!("remote-moved", from = &from, to = &to));
                         this.remote_refresh_shown(cx);
                     }
                     Err(e) => {
@@ -757,9 +804,9 @@ impl WorkbenchView {
                 match result {
                     Ok(done) => {
                         // The tree follows the disk on its own (`SPEC-0059` v9.11 behaviour 31).
-                        this.status = Some(transfer_status("Downloaded", &done));
+                        this.status = Some(transferred(false, &done));
                     }
-                    Err(e) => this.status = Some(e.to_string()),
+                    Err(e) => this.status = Some(crate::crate_words::said(&e.to_string())),
                 }
                 cx.notify();
             });
@@ -802,7 +849,7 @@ impl WorkbenchView {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.remote_changed(&path, result, "Deleted", cx);
+                this.remote_changed(&path, result, HostChange::Deleted, cx);
                 cx.notify();
             });
         })
@@ -821,9 +868,9 @@ impl WorkbenchView {
     )> {
         let (folder, backend) = self.remote_backend.clone()?;
         let task = cx.background_executor().spawn(async move {
-            let mut b = backend.lock().map_err(|_| {
-                ferris_idea_remote::RemoteError::Failed("the backend is busy".into())
-            })?;
+            let mut b = backend
+                .lock()
+                .map_err(|_| ferris_idea_remote::RemoteError::Failed(t!("remote-backend-busy")))?;
             b.call(tool, arguments)
         });
         Some((folder, task))
@@ -840,7 +887,9 @@ impl WorkbenchView {
             return;
         };
         if let Some(v) = &self.remote_view {
-            v.update(cx, |v, cx| v.show_busy(format!("Finding {query}…"), cx));
+            v.update(cx, |v, cx| {
+                v.show_busy(t!("remote-finding", text = &query), cx)
+            });
         }
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -923,14 +972,15 @@ impl WorkbenchView {
                                 )
                             })
                             .collect();
-                        this.status = Some(format!(
-                            "{} problems on the host in {name} (! lists them)",
-                            list.len()
-                        ));
+                        this.status = Some(t!("remote-problems", n = list.len(), file = &name));
                         this.remote_problems = Some(list);
                     }
                     Err(e) => {
-                        this.status = Some(format!("Host check of {name}: {e}"));
+                        this.status = Some(t!(
+                            "remote-check-failed",
+                            file = &name,
+                            why = crate::crate_words::said(&e.to_string())
+                        ));
                         this.remote_problems = Some(Vec::new());
                     }
                 }
@@ -969,12 +1019,7 @@ impl WorkbenchView {
                                 })
                                 .collect();
                             if configs.is_empty() {
-                                v.update(cx, |v, cx| {
-                                    v.show_error(
-                                        "The host's project has no run configurations (.ferris-idea/run.toml)".into(),
-                                        cx,
-                                    )
-                                });
+                                v.update(cx, |v, cx| v.show_error(t!("remote-no-configs"), cx));
                             } else {
                                 v.update(cx, |v, cx| v.show_configs(configs, cx));
                             }
@@ -1024,7 +1069,7 @@ impl WorkbenchView {
                             let command = match remote.script_command(&script) {
                                 Ok(c) => c,
                                 Err(e) => {
-                                    this.status = Some(e.to_string());
+                                    this.status = Some(crate::crate_words::said(&e.to_string()));
                                     cx.notify();
                                     return;
                                 }
@@ -1035,7 +1080,11 @@ impl WorkbenchView {
                             // The tab is named after the configuration (behaviour 9).
                             this.add_terminal_tab(Some(view), Some(name.clone()), window, cx);
                             this.show_terminal = true;
-                            this.status = Some(format!("Running {name} on {}", remote.target.host));
+                            this.status = Some(t!(
+                                "remote-running",
+                                name = &name,
+                                host = &remote.target.host
+                            ));
                         }
                         Err(e) => {
                             if let Some(v) = &this.remote_view {
@@ -1070,7 +1119,7 @@ impl WorkbenchView {
             return;
         };
         let label = format!("{}:{}", opened.remote.target.host, opened.path);
-        self.status = Some(format!("Uploading to {label}…"));
+        self.status = Some(t!("remote-uploading", file = &label));
         let task = cx.background_executor().spawn(async move {
             let expected = (opened.stamp != "absent").then_some(opened.stamp.as_str());
             match opened.remote.write(&opened.path, &bytes, expected) {
@@ -1096,17 +1145,24 @@ impl WorkbenchView {
                         e.base = bytes;
                         e.host = None;
                         let path = e.path.clone();
-                        this.status = Some(format!("Uploaded to {label}"));
+                        this.status = Some(t!("remote-uploaded", file = &label));
                         this.remote_check(path, cx);
                     }
                     (Ok(Err(host)), Some(e)) => {
                         e.host = Some(host);
-                        this.status = Some(format!(
-                            "{label} changed on the host since it was opened: nothing was sent"
-                        ));
+                        this.set_answer(
+                            StatusAnswer::failure(t!("remote-upload-changed", file = &label)),
+                            cx,
+                        );
                         this.ask_remote_conflict(&key, cx);
                     }
-                    (Err(err), _) => this.status = Some(format!("Upload failed: {err}")),
+                    (Err(err), _) => {
+                        let why = t!(
+                            "remote-upload-failed",
+                            why = crate::crate_words::said(&err.to_string())
+                        );
+                        this.set_answer(StatusAnswer::failure(why), cx);
+                    }
                     (Ok(_), None) => {}
                 }
                 cx.notify();
@@ -1119,7 +1175,7 @@ impl WorkbenchView {
     /// behaviour 6).
     pub fn remote_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(remote) = self.remote.clone() else {
-            self.status = Some("Connect to a host in the Remote Host window first".into());
+            self.status = Some(t!("remote-connect-first"));
             cx.notify();
             return;
         };
@@ -1129,7 +1185,7 @@ impl WorkbenchView {
         let command = match remote.shell_command(self.remote_dir.as_deref()) {
             Ok(c) => c,
             Err(e) => {
-                self.status = Some(e.to_string());
+                self.status = Some(crate::crate_words::said(&e.to_string()));
                 cx.notify();
                 return;
             }

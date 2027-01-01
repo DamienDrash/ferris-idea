@@ -2,6 +2,7 @@
 //! behaviour 13): by hand, through an agent's tool or in another process. What lowers security
 //! waits for the person or the next start, and every window says what happened.
 
+use ferris_idea_i18n::{protected, t};
 use std::time::{Duration, SystemTime};
 
 use ferris_idea_core::IdeSettings;
@@ -21,6 +22,13 @@ impl Global for FileSettings {}
 pub struct OutsideNote(pub u64, pub String);
 
 impl Global for OutsideNote {}
+
+/// Why the MCP server over HTTP is not running although it is switched on; the application sets it
+/// at every start, Settings says it in the row (`SPEC-0221` behaviour 9).
+#[derive(Default)]
+pub struct McpHttpProblem(pub Option<String>);
+
+impl Global for McpHttpProblem {}
 
 /// How often what the file is known to hold has changed: a read asked for before the latest
 /// change is out of date.
@@ -51,11 +59,25 @@ fn note(text: String, cx: &mut App) {
     }
 }
 
+/// A note that waits for a window to say it.
+struct Waiting(String);
+
+impl Global for Waiting {}
+
+/// [`note`] as soon as a window is there to say it: at the start there is none yet.
+pub(crate) fn note_in_a_window(text: String, cx: &mut App) {
+    cx.set_global(Waiting(text));
+}
+
 /// The first three of `keys` in words.
 fn named(keys: &[String]) -> String {
     match keys.len() {
         0..=3 => keys.join(", "),
-        n => format!("{} and {} more", keys[..3].join(", "), n - 3),
+        n => t!(
+            "settings-outside-more",
+            keys = keys[..3].join(", "),
+            n = n - 3
+        ),
     }
 }
 
@@ -95,13 +117,10 @@ fn take(
 fn say(taken: &[String], held: &[String], cx: &mut App) {
     let mut words = Vec::new();
     if !taken.is_empty() {
-        words.push(format!("Taken over from settings.toml: {}", named(taken)));
+        words.push(t!("settings-outside-taken", keys = named(taken)));
     }
     if !held.is_empty() {
-        words.push(format!(
-            "Not taken over, because it lowers security: {}. Set it in Settings, or restart, to use it",
-            named(held)
-        ));
+        words.push(protected!("settings-outside-held", keys = named(held)).to_string());
     }
     if !words.is_empty() {
         note(words.join(". "), cx);
@@ -139,12 +158,15 @@ pub(crate) fn watch<V: 'static>(tell: fn(&mut V, String, &mut Context<V>), cx: &
     cx.spawn(async move |this, cx| {
         let mut stamp: Option<(SystemTime, u64)> = None;
         let mut told = this
-            .update(cx, |_, cx| cx.try_global::<OutsideNote>().map_or(0, |n| n.0))
+            .update(cx, |_, cx| {
+                cx.try_global::<OutsideNote>().map_or(0, |n| n.0)
+            })
             .unwrap_or(0);
         loop {
-            cx.background_executor().timer(SETTINGS_WATCH_INTERVAL).await;
-            let Ok((file, asked)) =
-                this.update(cx, |_, cx| (ide_settings_file(cx), revision(cx)))
+            cx.background_executor()
+                .timer(SETTINGS_WATCH_INTERVAL)
+                .await;
+            let Ok((file, asked)) = this.update(cx, |_, cx| (ide_settings_file(cx), revision(cx)))
             else {
                 break;
             };
@@ -174,13 +196,15 @@ pub(crate) fn watch<V: 'static>(tell: fn(&mut V, String, &mut Context<V>), cx: &
                     Some((now, Err(e))) => {
                         stamp = Some(now);
                         note(
-                            format!(
-                                "settings.toml cannot be read: {e}. No change of a setting is saved until it is repaired"
-                            ),
+                            protected!("settings-outside-unread", why = e.to_string()).to_string(),
                             cx,
                         );
                     }
                     None => {}
+                }
+                if cx.has_global::<Waiting>() {
+                    let Waiting(text) = cx.remove_global();
+                    note(text, cx);
                 }
                 if let Some(OutsideNote(number, text)) = cx.try_global::<OutsideNote>()
                     && *number > told

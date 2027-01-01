@@ -4,7 +4,10 @@
 use std::path::Path;
 
 use crate::format;
-use crate::ide_settings::{IdeSettings, KeyboardApproval, load_ide_settings};
+use crate::ide_settings::{
+    AgentsWhenWindowCloses, IdeSettings, KeyboardApproval, load_ide_settings,
+};
+use crate::own_languages::SETTING;
 use crate::settings_file::{KIND, changed_keys};
 
 /// The settings in `file` for a window that already runs: none when there is no file or an empty
@@ -57,6 +60,11 @@ pub fn hold_back(now: &IdeSettings, next: &mut IdeSettings) -> Vec<&'static str>
         now.ai.claude_plan_confirmed,
         &mut next.ai.claude_plan_confirmed,
     );
+    switch(
+        "system.agents_time_cap_offered",
+        now.system.agents_time_cap_offered,
+        &mut next.system.agents_time_cap_offered,
+    );
     switch("mcp.http", now.mcp.http, &mut next.mcp.http);
     switch(
         "ui.driver.external",
@@ -78,6 +86,13 @@ pub fn hold_back(now: &IdeSettings, next: &mut IdeSettings) -> Vec<&'static str>
         now.ssh.allow_own_proxy_command,
         &mut next.ssh.allow_own_proxy_command,
     );
+    // Only the person in the window chooses a language of their own (SPEC-0369 behaviour 39); what
+    // the questions of agents are read beside must not change because a file did.
+    let language = &mut next.appearance.language;
+    if *language != now.appearance.language && language.trim().starts_with(SETTING) {
+        now.appearance.language.clone_into(language);
+        held.push("appearance.language");
+    }
     // Where text goes to; no address at all sends nothing.
     let mut address = |key: &'static str, now: &str, next: &mut String| {
         if next.trim() != now.trim() && !next.trim().is_empty() {
@@ -105,6 +120,12 @@ pub fn hold_back(now: &IdeSettings, next: &mut IdeSettings) -> Vec<&'static str>
     if *keyboard != now.ai.sessions.keyboard_approval && *keyboard != KeyboardApproval::Pointer {
         *keyboard = now.ai.sessions.keyboard_approval;
         held.push("ai.sessions.keyboard_approval");
+    }
+    // What becomes of agents without a window is the person's answer; asking gives nothing away.
+    let agents = &mut next.system.agents_when_window_closes;
+    if *agents != now.system.agents_when_window_closes && *agents != AgentsWhenWindowCloses::Ask {
+        *agents = now.system.agents_when_window_closes;
+        held.push("system.agents_when_window_closes");
     }
     // A branch added is protected at once, a branch taken out stays protected here.
     let (had, has) = (
@@ -148,6 +169,8 @@ mod tests {
         open.ai.completion_endpoint = "https://elsewhere.example/v1".into();
         open.ai.subscription = "codex".into();
         open.ai.sessions.keyboard_approval = KeyboardApproval::SpaceTwice;
+        open.system.agents_when_window_closes = AgentsWhenWindowCloses::Keep;
+        open.system.agents_time_cap_offered = true;
         open.mcp.http = true;
         open.ui.driver.external = true;
         open.vcs.allow_force_push = true;
@@ -155,6 +178,7 @@ mod tests {
         open.git.ssh.allow_classic_kex_for_azure_devops = true;
         open.ssh.allow_own_proxy_command = true;
         open.database.report_url = "https://elsewhere.example/{title}{body}".into();
+        open.appearance.language = "own:it-italiano".into();
         let mut next = open.clone();
         next.editor.font_size = 20.0;
         let mut held = hold_back(&safe, &mut next);

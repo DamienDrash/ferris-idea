@@ -383,11 +383,26 @@ const DEBUG_BUILD_KEEPS_KEYS_IN_FILES: bool = cfg!(all(
 const BECAUSE_NO_KEYCHAIN: &str = "no keychain on this host";
 const BECAUSE_CHOSEN: &str = "file store chosen with --key-file or FERRIS_IDEA_KEY_FILE";
 const BECAUSE_KEPT: &str = "kept from before; delete it and pair again to move to the keychain";
+const BECAUSE_ONLY_READ: &str = "only the list is read, no key";
 const BECAUSE_DEBUG: &str = "debug build: never the system keychain";
 
 /// Whether a session bus exists, so a keychain service might (`SPEC-0321` behaviour 20).
 pub fn has_session_bus() -> bool {
     std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some()
+}
+
+/// The paired devices as the list in `dir` names them, for a page that only shows them
+/// (`SPEC-0388` behaviour 62a): no key store is opened, so neither the keychain nor the Secret
+/// Service is asked, and nothing is made or written. The list is read as [`Store::open`] reads it.
+pub fn listed_devices(dir: &Path) -> Result<Vec<Device>, KeyError> {
+    Store {
+        side: Side::Serve,
+        dir: dir.to_path_buf(),
+        backing: Backing::File(BECAUSE_ONLY_READ),
+        checked: !keychain_required(),
+        memory: None,
+    }
+    .devices()
 }
 
 /// One look of the running listener at the list ([`Store::look`]).
@@ -1952,6 +1967,33 @@ mod tests {
         fn describe(&self) -> String {
             "key stored in memory".into()
         }
+    }
+
+    /// SPEC-0388 behaviour 62a: a page shows the paired devices without the key store: nothing asks
+    /// the keychain, which would answer here with an error, and nothing is made.
+    #[test]
+    fn the_list_of_devices_is_read_without_the_key_store() {
+        let (_t, dir) = root();
+        assert_eq!(listed_devices(&dir.join("none")).unwrap(), []);
+        assert!(!dir.join("none").exists());
+        let open = |broken| {
+            let secrets = Memory {
+                broken,
+                ..Memory::default()
+            };
+            Store::open_with(Side::Serve, &dir, Box::new(secrets)).unwrap()
+        };
+        let (phone, old) = ([1; 32], [2; 32]);
+        for (key, name) in [(&phone, "phone"), (&old, "old")] {
+            open(false).add_device(key, name, &["view".into()]).unwrap();
+        }
+        assert!(open(true).identity().is_err(), "the keychain is locked");
+        open(false).revoke(&fingerprint(&old), "test").unwrap();
+        let all = listed_devices(&dir).unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!((all[0].name.as_str(), all[0].rights.len()), ("phone", 1));
+        std::fs::write(dir.join("paired-keys.toml"), "no list").unwrap();
+        assert!(listed_devices(&dir).is_err());
     }
 
     /// SPEC-0356 AK-12 (behaviour 11): the remote key kept under the product's former keychain

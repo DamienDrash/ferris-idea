@@ -6,6 +6,7 @@ use ferris_idea_database::report::{
     Report, ReportInput, ReportStep, build_report, destination, issue_url,
 };
 use ferris_idea_database::{ConnectionProfile, Connector};
+use ferris_idea_i18n::{protected, t};
 use gpui::{
     ClipboardItem, Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, Window, div,
     prelude::*, px,
@@ -112,13 +113,13 @@ impl ReportDialog {
         destination(&self.setting, &self.connector)
     }
 
-    /// Toggles "Include host and database names".
+    /// Toggles &String::from(protected!("report-asks-hosts")).
     pub fn toggle_hosts(&mut self, cx: &mut Context<Self>) {
         self.include_hosts = !self.include_hosts;
         self.rebuild(cx);
     }
 
-    /// Toggles "Include the statement".
+    /// Toggles &String::from(protected!("report-asks-statement")).
     pub fn toggle_statement(&mut self, cx: &mut Context<Self>) {
         self.include_statement = !self.include_statement;
         self.rebuild(cx);
@@ -132,7 +133,7 @@ impl ReportDialog {
     /// Copies title and body to the clipboard.
     pub fn copy(&mut self, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(self.report(cx).text()));
-        self.note = Some("Copied the report to the clipboard.".into());
+        self.note = Some(t!("find-report-copied"));
         cx.notify();
     }
 
@@ -147,11 +148,9 @@ impl ReportDialog {
             Ok((url, cut)) => {
                 cx.open_url(&url);
                 self.note = Some(if cut {
-                    "Opened the issue form; the body was shortened, the full report is on the clipboard."
-                        .into()
+                    protected!("report-asks-opened-cut").into()
                 } else {
-                    "Opened the issue form in the browser; the report is also on the clipboard."
-                        .into()
+                    protected!("report-asks-opened").into()
                 });
             }
             Err(e) => self.note = Some(e),
@@ -192,11 +191,14 @@ impl Render for ReportDialog {
             .child(
                 div()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(format!("Report a problem with {}", self.connector.name)),
+                    .child(t!("find-report-title", name = &self.connector.name)),
             )
-            .child(div().text_xs().text_color(c(p.ui_muted)).child(
-                "Nothing is sent by Ferris IDEA. Check and edit the text; passwords, data and your user name are never in it.",
-            ))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(c(p.ui_muted))
+                    .child(String::from(protected!("report-asks-nothing-sent"))),
+            )
             .child(
                 div()
                     .id("report-text")
@@ -215,18 +217,24 @@ impl Render for ReportDialog {
                     .child(
                         button(
                             "report-hosts",
-                            check(self.include_hosts, "Include host and database names"),
+                            check(
+                                self.include_hosts,
+                                &String::from(protected!("report-asks-hosts")),
+                            ),
                             false,
                         )
-                        .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                            this.toggle_hosts(cx)
-                        })),
+                        .on_click(
+                            cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.toggle_hosts(cx)),
+                        ),
                     )
                     .when(self.statement.is_some(), |d| {
                         d.child(
                             button(
                                 "report-statement",
-                                check(self.include_statement, "Include the statement"),
+                                check(
+                                    self.include_statement,
+                                    &String::from(protected!("report-asks-statement")),
+                                ),
                                 false,
                             )
                             .on_click(cx.listener(
@@ -239,9 +247,12 @@ impl Render for ReportDialog {
                 d.child(div().text_color(c(p.ui_muted)).child(note))
             })
             .when(destination.is_none(), |d| {
-                d.child(div().text_xs().text_color(c(p.ui_dim)).child(
-                    "Opening an issue is switched off (setting database.report_url = \"off\"); copy the report instead.",
-                ))
+                d.child(
+                    div()
+                        .text_xs()
+                        .text_color(c(p.ui_dim))
+                        .child(String::from(protected!("report-asks-off"))),
+                )
             })
             .child(
                 div()
@@ -249,23 +260,24 @@ impl Render for ReportDialog {
                     .gap_2()
                     .child(div().flex_1())
                     .child(
-                        crate::modal_layer::dialog_button("report-cancel", ferris_idea_i18n::t!("common-cancel"), false).on_click(cx.listener(
+                        crate::modal_layer::dialog_button(
+                            "report-cancel",
+                            ferris_idea_i18n::t!("common-cancel"),
+                            false,
+                        )
+                        .on_click(cx.listener(
                             |_, _: &gpui::ClickEvent, _, cx| cx.emit(ReportDialogEvent::Close),
                         )),
                     )
                     .child(
-                        button("report-copy", "Copy".into(), destination.is_none()).on_click(
+                        button("report-copy", t!("find-copy"), destination.is_none()).on_click(
                             cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.copy(cx)),
                         ),
                     )
                     .when(destination.is_some(), |d| {
-                        d.child(
-                            button("report-open", "Open issue in browser".into(), true).on_click(
-                                cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                                    this.open_issue(cx)
-                                }),
-                            ),
-                        )
+                        d.child(button("report-open", t!("find-open-issue"), true).on_click(
+                            cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.open_issue(cx)),
+                        ))
                     }),
             )
     }

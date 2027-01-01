@@ -71,7 +71,7 @@ mod unix {
                     ferris_idea_core::arm_signal_deadline();
                     std::thread::spawn(|| leave(Grace::QUIT));
                     runtime.block_on(any(&mut signals));
-                    leave(Grace::NONE)
+                    leave(Grace::AT_ONCE)
                 }
                 Err(e) => {
                     let _ = tell.send(Err(e));

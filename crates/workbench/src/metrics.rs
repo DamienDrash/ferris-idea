@@ -13,6 +13,10 @@ use crate::workbench_view::c;
 
 /// Height of buttons and text fields (`ButtonMetrics`/`TextFieldMetrics` `minSize`).
 pub const CONTROL_HEIGHT: f32 = 28.0;
+/// What a tab's close button takes of the row.
+pub const TAB_CLOSE_SIZE: f32 = 16.0;
+/// What of a tab's close button can be hit.
+pub const TAB_CLOSE_HIT: f32 = 24.0;
 /// Smallest button width.
 pub const BUTTON_MIN_WIDTH: f32 = 72.0;
 /// Space left and right of a button's label.
@@ -115,6 +119,23 @@ pub fn tab_content(icon: impl IntoElement, label: impl IntoElement) -> Div {
         .gap(px(TAB_CONTENT_GAP))
         .child(icon)
         .child(label)
+}
+
+/// The place of a tab's close button or pin: 16 px in the row as before, while `button`, 24 px, takes
+/// the click around it, so that it is easy to hit and nothing in the row moves (`SPEC-0059` v9.15
+/// behaviour 32).
+pub fn tab_close(button: Stateful<Div>) -> Div {
+    let reach = (TAB_CLOSE_HIT - TAB_CLOSE_SIZE) / 2.;
+    div().relative().flex_none().size(px(TAB_CLOSE_SIZE)).child(
+        button
+            .absolute()
+            .top(px(-reach))
+            .left(px(-reach))
+            .size(px(TAB_CLOSE_HIT))
+            .flex()
+            .items_center()
+            .justify_center(),
+    )
 }
 
 /// The frame of a popup menu or list: corner, padding, border and shadow of the metrics; the

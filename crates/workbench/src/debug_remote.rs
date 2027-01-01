@@ -2,6 +2,8 @@
 //! differs from a local one. The adapter starts through the backend; every command, variable and
 //! stop then flows through the normal [`DebugSession`] over the session stream.
 
+use ferris_idea_i18n::protected;
+use ferris_idea_i18n::t;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -55,7 +57,9 @@ fn address_note(host: &str, port: u16) -> Option<String> {
     let bare = host.trim_start_matches('[').trim_end_matches(']');
     (!ferris_idea_debugger::is_loopback(bare)).then(|| {
         format!(
-            "[Ferris IDEA] The traffic between the host and {host}:{port} is not protected by Ferris IDEA.\n"
+            // not-shown: the name of the product
+            "[Ferris IDEA] {}\n",
+            protected!("remote-asks-traffic", address = format!("{host}:{port}"))
         )
     })
 }
@@ -78,18 +82,12 @@ pub fn host_attach_refusal(runtime: Runtime, attach: &Value) -> Option<String> {
         return None;
     }
     if attach["kind"] != "address" {
-        return Some(
-            "Cannot attach: Go on a host is attached to as a headless Delve server by its host:port on the host's loopback; start other Go programs with Debug"
-                .into(),
-        );
+        return Some(protected!("remote-asks-delve").into());
     }
     let host = attach["host"].as_str().unwrap_or_default();
     let bare = host.trim_start_matches('[').trim_end_matches(']');
-    (!ferris_idea_debugger::is_loopback(bare)).then(|| {
-        format!(
-            "Cannot attach: a Delve server's port is not protected, so it is attached to on the host's loopback only, not {host}"
-        )
-    })
+    (!ferris_idea_debugger::is_loopback(bare))
+        .then(|| protected!("remote-asks-delve-loopback", host = host).into())
 }
 
 /// What the window says when the host does not start the adapter: its code and reason, and the
@@ -116,7 +114,7 @@ pub fn start(
         link.call("dap.adapters", json!({}), Duration::from_secs(30))
             .ok()
             .and_then(|a| a["root"].as_str().map(str::to_owned))
-            .ok_or("the host named no project folder")?
+            .ok_or_else(|| t!("remote-attach-no-folder"))?
     } else {
         remote.root.clone()
     };
@@ -156,7 +154,7 @@ pub fn start(
             .with_host(Box::new(java_host(&link, &info.session, &remote.stand_in)));
     }
     if attaching {
-        let runtime = runtime.ok_or("this kind of program is not attached to")?;
+        let runtime = runtime.ok_or_else(|| t!("remote-attach-kind"))?;
         let target = match (&info.address, info.pid) {
             (Some((host, port)), _) => {
                 if let Some(note) = address_note(host, *port) {
@@ -174,7 +172,7 @@ pub fn start(
                 }
             }
             (None, Some(pid)) => Target::Pid(pid),
-            (None, None) => return Err("the host named no attach target".into()),
+            (None, None) => return Err(t!("remote-attach-target")),
         };
         let mut arguments = attach_arguments(runtime, &target, &PathBuf::from(&root))?;
         let mappings = match &remote.target_root {
@@ -194,7 +192,7 @@ pub fn start(
         } else {
             DebugSession::attach_on(client, &id, arguments, breakpoints, &launch.special)
         }
-        .map_err(|e| format!("cannot attach: {e}"));
+        .map_err(|e| t!("remote-attach-failed", why = e.to_string()));
     }
     if launch.kind == Kind::Java
         && let Some(c) = &info.classpath

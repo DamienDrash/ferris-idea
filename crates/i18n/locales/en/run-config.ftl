@@ -75,8 +75,16 @@ run-config-task-tool = Run external tool…
 run-config-task-browser = Open browser…
 
 ## Questions
-run-config-ask-discard = Discard the changes to the run configurations?
-run-config-ask-discard-detail = Nothing is written to .ferris-idea/run.toml.
-run-config-ask-delete = Delete run configuration "{ $name }"?
-run-config-ask-delete-temporary = The temporary configuration is removed from this session.
-run-config-ask-delete-file = It is removed from { $file }.
+## What the status bar says
+run-config-problem = Run configurations: { $why }
+run-config-none-yet = No run configurations: add [[run]] entries to { $file }
+run-config-gone = the configuration no longer exists
+run-config-pin-not-kept = Could not keep the pin: { $why }
+run-config-saved-file = Saved { $file }
+run-config-deleted-temporary = Deleted the temporary configuration { $name }
+run-config-deleted = Deleted { $name } from { $file }
+run-config-not-deleted = Could not delete { $name }: { $why }
+run-config-saved = Saved { $name } to { $file }
+run-config-not-saved = Could not save { $name }: { $why }
+run-config-copied = Copied { $name } to { $file }
+run-config-not-copied = Could not copy { $name }: { $why }

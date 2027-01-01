@@ -6,6 +6,7 @@
 //! [`crate::keymap_actions`], [`ferris_idea_languages::safe_delete`] and
 //! [`ferris_idea_languages::related`].
 
+use ferris_idea_i18n::t;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -60,15 +61,12 @@ impl WorkbenchView {
             return;
         }
         let Some(path) = self.active_path() else {
-            self.status = Some(
-                "Safe Delete needs a declaration in the editor or a file in the Project tree"
-                    .into(),
-            );
+            self.status = Some(t!("delete-safe-needs"));
             cx.notify();
             return;
         };
         if self.files_elsewhere() {
-            self.status = Some(keymap_actions::SAFE_DELETE_REMOTE.into());
+            self.status = Some(keymap_actions::safe_delete_remote());
             cx.notify();
             return;
         }
@@ -76,12 +74,11 @@ impl WorkbenchView {
             return;
         };
         if ferris_idea_languages::LanguageId::detect(&path).is_none() {
-            self.status = Some(format!(
-                "Safe Delete needs a language server: Ferris IDEA knows no language for {}",
-                path.file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default()
-            ));
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            self.status = Some(t!("delete-safe-no-language", name = name));
             cx.notify();
             return;
         }
@@ -157,8 +154,8 @@ impl WorkbenchView {
             return;
         }
         let noun = match plan.source {
-            UsageSource::Text => "text occurrence",
-            UsageSource::LanguageServer => "usage",
+            UsageSource::Text => keymap_actions::Found::TextOccurrences,
+            UsageSource::LanguageServer => keymap_actions::Found::Usages,
         };
         let places: Vec<UsagePlace> = plan
             .usages
@@ -254,7 +251,7 @@ impl WorkbenchView {
             }),
         };
         let deleted = done.is_some();
-        self.status = Some(done.unwrap_or_else(|| keymap_actions::SAFE_DELETE_CHANGED.into()));
+        self.status = Some(done.unwrap_or_else(keymap_actions::safe_delete_changed));
         cx.notify();
         deleted
     }
@@ -305,9 +302,12 @@ impl WorkbenchView {
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default(),
-            many => format!("{} items", many.len()),
+            many => t!("delete-items", n = many.len()),
         };
-        self.status = Some(format!("Safe Delete: looking for mentions of {name}…"));
+        self.status = Some(match paths.len() {
+            1 => t!("delete-safe-mentions", name = name.as_str()),
+            n => t!("delete-safe-mentions-many", n = n),
+        });
         cx.notify();
         let root = self.root.clone();
         cx.spawn_in(window, async move |this, cx| {
@@ -331,7 +331,11 @@ impl WorkbenchView {
                     .iter()
                     .map(|m| (m.path.clone(), m.line, m.character))
                     .collect();
-                let title = keymap_actions::safe_delete_title(&name, places.len(), "mention");
+                let title = keymap_actions::safe_delete_title(
+                    &name,
+                    places.len(),
+                    keymap_actions::Found::Mentions,
+                );
                 this.safe_delete_list(title, places, window, cx, move |this, window, cx| {
                     match ferris_idea_core::file_ops::delete_plans(&this.root, &paths) {
                         Ok(plans) => {
@@ -352,7 +356,7 @@ impl WorkbenchView {
     /// ones.
     pub fn show_reformat_file_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(path), Some(editor)) = (self.active_path(), self.active_editor()) else {
-            self.status = Some("Reformat File needs a file open in the editor".into());
+            self.status = Some(t!("act-format-needs-file"));
             cx.notify();
             return;
         };
@@ -428,7 +432,7 @@ impl WorkbenchView {
         let (text, revision, ranges, options) = {
             let e = editor.read(cx);
             if e.is_read_only() {
-                return self.hint_status("The file is read-only".into(), cx);
+                return self.hint_status(t!("act-read-only"), cx);
             }
             let buffer = &e.state.buffer;
             let picked = e.state.carets.primary().range();
@@ -499,7 +503,7 @@ impl WorkbenchView {
                 return;
             }
         }
-        self.status = Some("Reformatting…".into());
+        self.status = Some(t!("act-formatting"));
         cx.notify();
         let root = self.root.clone();
         let unsaved = self.unsaved_files(cx);
@@ -533,9 +537,9 @@ impl WorkbenchView {
         self.status = Some(match outcome {
             Err(why) => why,
             Ok(_) if !open || editor.read(cx).revision() != revision => {
-                "The file changed meanwhile; nothing was applied".into()
+                t!("act-changed-meanwhile")
             }
-            Ok(_) if editor.read(cx).is_read_only() => "The file is read-only".into(),
+            Ok(_) if editor.read(cx).is_read_only() => t!("act-read-only"),
             Ok((new, line)) => {
                 editor.update(cx, |e, cx| e.apply_reformat(&new, cx));
                 line
@@ -552,10 +556,7 @@ impl WorkbenchView {
         // A `local://` window's files are here: they are compared as in a local window; a
         // document of the store follows the disk through the backend (SPEC-0317 v16.2 detail 15).
         if self.files_elsewhere() {
-            self.status = Some(
-                "Force Refresh: the host's files were read again; their Git state comes through the session"
-                    .into(),
-            );
+            self.status = Some(t!("act-refreshed-host"));
             cx.notify();
             return;
         }
@@ -577,17 +578,14 @@ impl WorkbenchView {
         }
         self.load_bases(disk, cx);
         self.reload_run_configs();
-        self.status = Some(format!(
-            "Force Refresh: {n} open file{} compared with the disk, Git state and run configurations read again",
-            if n == 1 { "" } else { "s" }
-        ));
+        self.status = Some(t!("act-refreshed", n = n));
         cx.notify();
     }
 
     /// `SwitchHeaderSource` (F10): from a C or C++ header to its source and back, by file
     /// names among the project's own files (`SPEC-0071` v12 behaviour 19).
     pub fn header_source(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((_, relative, name)) = self.local_project_file("Header/Source", cx) else {
+        let Some((_, relative, name)) = self.local_project_file(t!("act-remote-header"), cx) else {
             return;
         };
         let Some(is_header) = ferris_idea_languages::related::is_header(&relative) else {
@@ -641,7 +639,8 @@ fn reformat_job(
         let search = ToolSearch::for_workspace(root);
         let tool = python_tools::find_formatter(&search)
             .ok_or_else(|| python_tools::missing(&search, &[ToolKind::Ruff, ToolKind::Black]))?;
-        python_tools::format(&tool, file, now, range).map_err(|e| format!("Reformat failed: {e}"))
+        python_tools::format(&tool, file, now, range)
+            .map_err(|e| t!("act-format-failed", why = e.to_string()))
     };
     let server_format = |now: &str, range: Option<&Range>| -> Result<String, String> {
         let plan = rt
@@ -653,9 +652,9 @@ fn reformat_job(
                 options,
                 std::time::Duration::from_secs(30),
             ))
-            .map_err(|e| format!("Reformat failed: {e}"))?;
+            .map_err(|e| t!("act-format-failed", why = e.to_string()))?;
         ferris_idea_languages::rename::apply_edits(now, &plan.edits.edits)
-            .map_err(|e| format!("Reformat failed: {e}"))
+            .map_err(|e| t!("act-format-failed", why = e.to_string()))
     };
     let mut now = text.clone();
     match &ranges {
@@ -684,9 +683,10 @@ fn reformat_job(
                     }
                 };
                 formatted.map_err(|why| {
-                    format!(
-                        "Reformat failed: Ferris IDEA's {} formatter changed nothing: {why}",
-                        own.language()
+                    t!(
+                        "act-format-own-failed",
+                        language = own.language().to_string(),
+                        why = why.to_string()
                     )
                 })?
             } else {
@@ -726,18 +726,17 @@ fn reformat_job(
         summary
     } else if let Some(lang) = ferris_idea_languages::jvm::Jvm::of(&file.to_string_lossy()) {
         match ferris_idea_languages::jvm::optimize_imports(lang, &now)? {
-            None => "Imports are already optimized".to_owned(),
+            None => t!("says-imports-already"),
             Some(plan) => {
                 now.replace_range(plan.range.clone(), &plan.replacement);
                 match plan.removed.len() {
-                    0 => "Imports sorted".to_owned(),
-                    1 => "Removed 1 import".to_owned(),
-                    n => format!("Removed {n} imports"),
+                    0 => t!("says-imports-sorted"),
+                    n => t!("says-imports-removed", n = n),
                 }
             }
         }
     } else {
-        format!("imports not optimized: {}", WorkbenchView::IMPORT_LANGUAGES)
+        t!("act-imports-not", why = WorkbenchView::import_languages())
     };
     Ok((
         now,

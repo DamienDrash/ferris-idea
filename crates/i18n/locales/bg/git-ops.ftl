@@ -12,10 +12,10 @@ git-ops-local-history = Локална история
 
 git-ops-update-info =
     Обновяване: { $commits ->
-        [one] 1 къмит
+        [one] { $commits } къмит
        *[other] { $commits } къмита
     }, { $files ->
-        [one] 1 файл
+        [one] { $files } файл
        *[other] { $files } файла
     } — Enter отваря
 

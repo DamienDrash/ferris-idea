@@ -5,6 +5,7 @@ use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use ferris_idea_database::{Dialect, Outcome, Problem, Statement, split_statements};
+use ferris_idea_i18n::{protected, t};
 
 use crate::sql_console_model::{statement_at, statements_to_run};
 
@@ -58,8 +59,8 @@ pub fn choice_labels(statement: &Statement, count: usize) -> [String; 2] {
         first.to_owned()
     };
     [
-        format!("Statement at caret: {shown}"),
-        format!("Whole script ({count} statements)"),
+        t!("sql-at-caret", statement = shown.to_string()),
+        t!("sql-whole-script", n = count),
     ]
 }
 
@@ -115,7 +116,7 @@ pub fn shift_notes(notes: &[LineNote], line: usize, removed: usize, added: usize
 /// "12 ms" under a second, else "1.4 s".
 pub fn duration_text(time: Duration) -> String {
     if time < Duration::from_secs(1) {
-        format!("{} ms", time.as_millis())
+        format!("{} ms", time.as_millis()) // not-shown: the unit has one name
     } else {
         format!("{:.1} s", time.as_secs_f64())
     }
@@ -135,25 +136,22 @@ pub fn timing_note(
 ) -> LineNote {
     let first = line_of(script, range.start);
     let last = line_of(script, range.end);
-    let plural = |n: usize| if n == 1 { "row" } else { "rows" };
     let (text, kind) = match outcome {
         Outcome::ResultSet { rows, .. } => (
-            format!(
-                "{} · {} {}",
-                duration_text(time),
-                rows.len(),
-                plural(rows.len())
-            ),
+            t!("sql-note-rows", time = duration_text(time), n = rows.len()),
             NoteKind::Info,
         ),
         Outcome::UpdateCount(n) => {
             let n = *n as usize;
             (
-                format!("{} · {n} {} affected", duration_text(time), plural(n)),
+                t!("sql-note-affected", time = duration_text(time), n = n),
                 NoteKind::Info,
             )
         }
-        Outcome::Error(_) => (format!("{} · failed", duration_text(time)), NoteKind::Error),
+        Outcome::Error(_) => (
+            t!("sql-note-failed", time = duration_text(time).to_string()),
+            NoteKind::Error,
+        ),
     };
     LineNote {
         first,
@@ -216,12 +214,32 @@ pub struct CatalogCache {
     pub others: Option<Vec<ferris_idea_database::SchemaEntry>>,
 }
 
+/// The question before a statement that changes every row of a table (behaviour 8), with the number
+/// of rows when it is known. What the statement does comes from `crates/database`.
+pub fn unsafe_question(problem: &ferris_idea_database::Problem, rows: Option<u64>) -> String {
+    let Some(table) = problem.table.as_deref() else {
+        return String::new();
+    };
+    match (problem.deletes(), rows) {
+        (true, Some(1)) => protected!("sql-asks-delete-only", table = table),
+        (true, Some(n)) => protected!("sql-asks-delete-rows", rows = n.to_string(), table = table),
+        (true, None) => protected!("sql-asks-delete-all", table = table),
+        (false, Some(1)) => protected!("sql-asks-update-only", table = table),
+        (false, Some(n)) => protected!("sql-asks-update-rows", rows = n.to_string(), table = table),
+        (false, None) => protected!("sql-asks-update-all", table = table),
+    }
+    .into()
+}
+
 /// Text of the unsafe-change popup's choices (behaviour 8).
 pub fn unsafe_choices(connection: &str) -> [String; 3] {
     [
-        "Run".into(),
-        format!("Run, don't ask again for {connection} in this session"),
-        "Cancel".into(),
+        String::from(protected!("sql-asks-run")),
+        String::from(protected!(
+            "sql-asks-run-session",
+            connection = connection.to_string()
+        )),
+        String::from(protected!("sql-asks-cancel")),
     ]
 }
 
@@ -233,7 +251,7 @@ pub type ByteEdit = (Range<usize>, String);
 pub fn inline_fix(text: &str, dialect: Dialect, offset: usize) -> Option<(String, Vec<ByteEdit>)> {
     let (name, edits) = ferris_idea_database::inline_cte(text, dialect, offset).ok()??;
     Some((
-        format!("Inline common table expression `{name}`"),
+        t!("sql-inline-cte", name = name.to_string()),
         edits
             .into_iter()
             .map(|e| (e.start..e.end, e.replacement))
@@ -311,16 +329,23 @@ pub fn with_dialect(
 pub fn not_offered(refactoring: &str, keys: impl Fn(&str) -> String) -> String {
     let p = |action: &str| crate::keymaps::in_parens(&keys(action));
     let intentions = keys("ShowIntentionActions");
-    let intentions = if intentions.is_empty() {
-        "the context actions".to_string()
+    let (rename, inline) = (p("RenameElement"), p("Inline")); // not-shown: ids of actions
+    if intentions.is_empty() {
+        t!(
+            "sql-not-offered",
+            refactoring = refactoring,
+            rename = rename,
+            inline = inline
+        )
     } else {
-        format!("the actions of {intentions}")
-    };
-    format!(
-        "{refactoring} is not offered in SQL files. Offered: Rename{}, Inline{} and {intentions}.",
-        p("RenameElement"),
-        p("Inline")
-    )
+        t!(
+            "sql-not-offered-keys",
+            refactoring = refactoring,
+            rename = rename,
+            inline = inline,
+            keys = intentions
+        )
+    }
 }
 
 /// The dialect the text of a `.sql` file reads like, from marks only one family uses: MySQL's
@@ -358,6 +383,7 @@ pub fn content_dialect(text: &str) -> Option<ferris_idea_database::Dialect> {
         ),
         (
             Dialect::PostgreSql,
+            // not-shown: words of PL/pgSQL looked for in the file
             usize::from(dollar) + has("::") + has("raise notice") + has(" ilike ") + has("serial"),
         ),
         (
@@ -389,16 +415,14 @@ pub fn dialect_fits(
 }
 
 /// The hint for an unbound file whose text reads like another dialect than the connection offered
-/// for it (`SPEC-0192` v5 behaviour 3a, OBS-0068 L12); `None` when it fits or nothing is clear.
-pub fn dialect_hint(text: &str, offered: ferris_idea_database::Dialect) -> Option<String> {
+/// for it (`SPEC-0192` v5 behaviour 3a, OBS-0068 L12): what it reads like and what is offered;
+/// `None` when it fits or nothing is clear.
+pub fn dialect_hint(
+    text: &str,
+    offered: ferris_idea_database::Dialect,
+) -> Option<(ferris_idea_database::Dialect, ferris_idea_database::Dialect)> {
     let content = content_dialect(text)?;
-    (!dialect_fits(content, offered)).then(|| {
-        format!(
-            "the file reads like {}, the data source is {}",
-            content.label(),
-            offered.label()
-        )
-    })
+    (!dialect_fits(content, offered)).then_some((content, offered))
 }
 
 /// What ⌘⏎ or ▶ does in a `.sql` file that has no connection by its binding, its console folder or
@@ -473,10 +497,7 @@ mod tests {
             "comments do not count"
         );
 
-        assert_eq!(
-            dialect_hint(mysql, PostgreSql).as_deref(),
-            Some("the file reads like MySQL, the data source is PostgreSQL")
-        );
+        assert_eq!(dialect_hint(mysql, PostgreSql), Some((MySql, PostgreSql)));
         assert_eq!(dialect_hint(mysql, MariaDb), None, "MySQL runs on MariaDB");
         assert_eq!(dialect_hint("select 1", PostgreSql), None);
     }

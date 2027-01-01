@@ -450,6 +450,48 @@ impl Default for AppearanceSettings {
     }
 }
 
+/// How a file with a preview is shown (`SPEC-0394` behaviour 3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PreviewView {
+    /// Its text alone.
+    #[default]
+    Code,
+    /// Its text and the preview beside or below it.
+    Split,
+    /// The preview alone.
+    Preview,
+}
+
+/// The preview beside the code: the view chosen last for each kind of file (`SPEC-0394`
+/// behaviour 4): `[preview]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PreviewSettings {
+    /// Preview beside the code: off, every file with a text is shown as code (behaviour 29).
+    pub enabled: bool,
+    /// Of Markdown files.
+    pub markdown: PreviewView,
+    /// Of JSON files.
+    pub json: PreviewView,
+    /// Of CSV files.
+    pub csv: PreviewView,
+    /// Of SVG files.
+    pub svg: PreviewView,
+}
+
+impl Default for PreviewSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            markdown: PreviewView::Code,
+            json: PreviewView::Code,
+            csv: PreviewView::Code,
+            svg: PreviewView::Code,
+        }
+    }
+}
+
 /// Settings › Appearance & Behavior › System Settings (`SPEC-0337` behaviour 2): `[system]`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -462,6 +504,24 @@ pub struct SystemSettings {
     /// A project window that stops being the active window saves its modified editors. Off by
     /// default (a deliberate deviation, `SPEC-0337`).
     pub save_on_frame_deactivation: bool,
+    /// What becomes of agents at work when their project's window closes. The person's alone: no
+    /// tool, import or project file sets it.
+    pub agents_when_window_closes: AgentsWhenWindowCloses,
+    /// Whether a cap of running time was offered when the person kept agents the first time.
+    pub agents_time_cap_offered: bool,
+}
+
+/// Agents at work when their project's window closes (`SPEC-0393` behaviour 5).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentsWhenWindowCloses {
+    /// The person is asked each time.
+    #[default]
+    Ask,
+    /// They go on without the window.
+    Keep,
+    /// They end with it.
+    Stop,
 }
 
 impl Default for SystemSettings {
@@ -470,6 +530,8 @@ impl Default for SystemSettings {
             confirm_quit: false,
             reopen_last_project: true,
             save_on_frame_deactivation: false,
+            agents_when_window_closes: AgentsWhenWindowCloses::Ask,
+            agents_time_cap_offered: false,
         }
     }
 }
@@ -1020,6 +1082,8 @@ pub struct IdeSettings {
     pub notifications: NotificationSettings,
     /// Intentions of the context actions (`SPEC-0076` v11).
     pub intentions: IntentionSettings,
+    /// The preview beside the code (`SPEC-0394`).
+    pub preview: PreviewSettings,
 }
 
 impl IdeSettings {
@@ -1539,11 +1603,17 @@ mod tests {
             ("ai.completion_endpoint", "http://localhost:8080/v1"),
             ("ai.completion_model", "coder"),
             ("ai.sessions.keyboard_approval", "space_twice"),
+            ("system.agents_when_window_closes", "keep"),
             ("vcs.update_method", "rebase"),
             ("vcs.protected_branches", "release/*"),
             ("database.report_url", "off"),
             ("appearance.editor_scheme", "Islands Dark"),
             ("appearance.language", "bg"),
+            ("preview.enabled", "false"),
+            ("preview.markdown", "split"),
+            ("preview.json", "preview"),
+            ("preview.csv", "split"),
+            ("preview.svg", "preview"),
         ];
         fn change(path: &str, v: &mut toml::Value, texts: &[(&str, &str)], seen: &mut Vec<String>) {
             match v {

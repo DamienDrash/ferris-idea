@@ -1,5 +1,6 @@
 //! The usages popup (`SPEC-0073`): every use of a symbol, Enter jumps to one.
 
+use ferris_idea_i18n::t;
 use std::ops::Range;
 
 use gpui::{
@@ -22,7 +23,9 @@ pub enum UsagesEvent {
 
 /// Usages of one symbol.
 pub struct UsagesView {
-    title: String,
+    /// `None`: the usages of `symbol`, worded when drawn.
+    title: Option<String>,
+    symbol: String,
     usages: Vec<Usage>,
     selected: usize,
     focus: FocusHandle,
@@ -34,7 +37,8 @@ impl UsagesView {
     /// A popup titled after `symbol` listing `usages`.
     pub fn new(symbol: &str, usages: Vec<Usage>, cx: &mut Context<Self>) -> Self {
         Self {
-            title: format!("Usages of {symbol} ({})", usages.len()),
+            title: None,
+            symbol: symbol.to_owned(),
             usages,
             selected: 0,
             focus: cx.focus_handle(),
@@ -44,7 +48,8 @@ impl UsagesView {
     /// A popup with its own `title`, e.g. a chooser of implementations (SPEC-0081).
     pub fn titled(title: String, usages: Vec<Usage>, cx: &mut Context<Self>) -> Self {
         Self {
-            title,
+            title: Some(title),
+            symbol: String::new(),
             usages,
             selected: 0,
             focus: cx.focus_handle(),
@@ -52,8 +57,14 @@ impl UsagesView {
     }
 
     /// The popup's title.
-    pub fn title(&self) -> &str {
-        &self.title
+    pub fn title(&self) -> String {
+        self.title.clone().unwrap_or_else(|| {
+            t!(
+                "e4-usages-of",
+                symbol = self.symbol.clone(),
+                count = self.usages.len()
+            )
+        })
     }
 
     /// Focus handle of the list.
@@ -217,7 +228,7 @@ impl Render for UsagesView {
                     .px_3()
                     .py_2()
                     .text_color(c(p.ui_muted))
-                    .child(self.title.clone()),
+                    .child(self.title()),
             )
             .child(
                 div()

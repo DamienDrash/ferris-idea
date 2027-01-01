@@ -1,0 +1,43 @@
+### Ein eigenes Gerät koppeln: was diesen Computer erreicht, die Ziffern, die Rechte (SPEC-0317, SPEC-0323).
+### needs native review
+
+d2-pair-network-warning = Geräte im Netzwerk können diesen Listener erreichen; eingelassen werden nur gekoppelte Geräte.
+d2-pair-right-view = Dateien des Projekts öffnen und lesen (immer erlaubt)
+d2-pair-right-edit = Dateien bearbeiten und speichern
+d2-pair-right-run = Läufe und Terminals starten, ihre Ausgabe lesen
+d2-pair-right-debug = Debug-Sitzungen starten und steuern
+d2-pair-right-vcs = Committen, Branches anlegen und das Repository ändern
+d2-pair-right-push = Zu Remotes pushen und von ihnen pullen
+d2-pair-right-ports = Ports weiterleiten
+d2-pair-right-agents = Die Agentenwerkzeuge des Projekts nutzen, im Rahmen der anderen Rechte
+d2-pair-right-ui = Dieses Fenster bedienen: Menüs, Schaltflächen, Tippen. Was eine Aktion ändert, braucht das eigene Recht oben
+d2-pair-port-held = Der Fernzugriff ist aus, aber der Port konnte nicht geschlossen werden: Ein anderes Programm hält noch { $address }. Dort wird niemandem geantwortet; er schließt, wenn das Programm endet.
+d2-pair-declined = Abgelehnt: Nichts wurde gespeichert.
+d2-pair-done = { $device } gekoppelt mit: { $rights }.
+d2-pair-cancelled = Abgebrochen: Nichts wurde gespeichert.
+d2-pair-no-project = Dieses Fenster hat kein Projekt dieses Computers, mit dem ein Gerät gekoppelt werden kann; den Ordner mit Datei › Öffnen öffnen.
+d2-pair-elsewhere = Dieses Projekt wird von einem anderen Rechner bereitgestellt; mit jenem Rechner koppeln.
+d2-pair-shared = Dieses Projekt ist geteilt. Vor dem Koppeln eines eigenen Geräts das Teilen beenden.
+d2-pair-already = Dieses Projekt nimmt bereits Geräte unter { $address } an. Für einen Neustart den Fernzugriff ausschalten.
+d2-pair-access-off = Der Fernzugriff ist aus; Gerätesitzungen wurden beendet.
+d2-pair-no-address = Dieser Rechner hat keine Netzwerkadresse anzubieten.
+d2-pair-no-settings = Es gibt keinen Einstellungsordner für die Geräteliste.
+d2-pair-title = Gerät koppeln
+d2-pair-network-at = Aus dem Netzwerk erreichbar ({ $address })
+d2-pair-network-none = Aus dem Netzwerk erreichbar (keine Netzwerkadresse)
+d2-pair-local-only = Nur dieser Rechner (127.0.0.1) erreicht den Listener, solange das Netzwerk nicht erlaubt ist.
+d2-pair-use-qr = QR-Code statt des Kurzcodes anzeigen
+d2-pair-cancel = Abbrechen
+d2-pair-start = Koppeln starten
+d2-pair-scan = Diesen Code innerhalb von 5 Minuten auf dem Gerät scannen; er gilt einmal.
+d2-pair-enter = Auf dem Gerät innerhalb von 5 Minuten diese Adresse und diesen Code eingeben:
+d2-pair-copy = Kopieren
+d2-pair-address = Adresse: { $address }
+d2-pair-close = Schließen
+d2-pair-wants = Gerät „{ $device }“ ({ $fingerprint }) möchte koppeln.
+d2-pair-compare = Prüfen, ob das Gerät dieselben sechs Ziffern zeigt:
+d2-pair-match = Stimmen überein
+d2-pair-mismatch = Stimmen nicht überein
+d2-pair-rights-ask = Was darf „{ $device }“ in diesem Projekt tun?
+d2-pair-pair = Koppeln
+d2-pair-qr-name = QR-Code zum Koppeln

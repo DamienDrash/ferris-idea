@@ -8,7 +8,7 @@ use ferris_idea_database::{
     Column, ConnectionProfile, DdlStatement, Dialect, ForeignKey, Index, Plan, PlanNode,
     SchemaDiff, TableConstraint, comment_text, migration_script_in, toggle_statement,
 };
-use ferris_idea_i18n::{Protected, protected};
+use ferris_idea_i18n::{Protected, protected, t};
 
 /// One step of a plan as a row of the Plan tab (behaviour 2).
 #[derive(Debug, Clone, PartialEq)]
@@ -36,20 +36,20 @@ pub fn plan_rows(plan: &Plan) -> Vec<PlanRow> {
     fn walk(node: &PlanNode, depth: usize, out: &mut Vec<PlanRow>) {
         let mut estimate = Vec::new();
         if let Some(r) = node.estimated_rows {
-            estimate.push(format!("rows {}", number(r)));
+            estimate.push(t!("dbx-est-rows", n = number(r)));
         }
         if let Some(c) = node.cost {
-            estimate.push(format!("cost {}", number(c)));
+            estimate.push(t!("dbx-est-cost", n = number(c)));
         }
         let mut actual = Vec::new();
         if let Some(r) = node.actual_rows {
-            actual.push(format!("rows {}", number(r)));
+            actual.push(t!("dbx-est-rows", n = number(r)));
         }
         if let Some(ms) = node.actual_ms {
-            actual.push(format!("{} ms", number(ms)));
+            actual.push(format!("{} ms", number(ms))); // not-shown: a number with its unit
         }
         if let Some(l) = node.loops {
-            actual.push(format!("loops {}", number(l)));
+            actual.push(t!("dbx-loops", n = number(l)));
         }
         out.push(PlanRow {
             depth,
@@ -94,7 +94,7 @@ pub fn plan_text(plan: &Plan) -> String {
             }
         }
         if !r.actual.is_empty() {
-            line.push_str(&format!("  actual {}", r.actual));
+            line.push_str(&format!("  {}", t!("dbx-actual", what = r.actual.as_str())));
         }
         if !r.details.is_empty() {
             line.push_str(&format!("  [{}]", r.details));
@@ -111,17 +111,21 @@ pub fn step_lines(row: &PlanRow) -> Vec<String> {
     let mut out = vec![if row.object.is_empty() {
         row.operation.clone()
     } else {
-        format!("{} on {}", row.operation, row.object)
+        t!(
+            "dbx-op-on",
+            operation = row.operation.as_str(),
+            object = row.object.as_str()
+        )
     }];
     out.extend(row.detail_lines.iter().map(|d| format!("  {d}")));
     if !row.estimate.is_empty() {
-        out.push(format!("Estimated: {}", row.estimate));
+        out.push(t!("dbx-estimated", what = row.estimate.as_str()));
     }
     if !row.actual.is_empty() {
-        out.push(format!("Measured: {}", row.actual));
+        out.push(t!("dbx-measured", what = row.actual.as_str()));
     }
     if row.full_scan {
-        out.push("Reads the whole table".into());
+        out.push(t!("dbx-full-scan"));
     }
     out
 }
@@ -200,7 +204,7 @@ pub struct DiffLine {
 fn column_text(c: &Column) -> String {
     let mut s = format!("{} {}", c.name, c.data_type);
     if !c.nullable {
-        s.push_str(" NOT NULL");
+        s.push_str(" NOT NULL"); // not-shown: SQL as it is written
     }
     if let Some(d) = &c.default {
         s.push_str(&format!(" DEFAULT {d}"));
@@ -209,23 +213,34 @@ fn column_text(c: &Column) -> String {
 }
 
 fn index_text(i: &Index) -> String {
-    format!(
-        "{}index {} ({}){}",
-        if i.unique { "unique " } else { "" },
-        i.name,
-        i.terms().join(", "),
-        i.condition_line()
-            .map(|c| format!(" where {c}"))
-            .unwrap_or_default()
-    )
+    {
+        let head = if i.unique {
+            t!(
+                "dbx-unique-index",
+                name = i.name.as_str(),
+                columns = i.terms().join(", ")
+            )
+        } else {
+            t!(
+                "dbx-index",
+                name = i.name.as_str(),
+                columns = i.terms().join(", ")
+            )
+        };
+        let tail = i
+            .condition_line()
+            .map(|c| format!(" {}", t!("dbx-index-where", condition = c.to_string())))
+            .unwrap_or_default();
+        format!("{head}{tail}")
+    }
 }
 
 fn foreign_key_text(f: &ForeignKey) -> String {
-    format!(
-        "foreign key ({}) → {} ({})",
-        f.columns.join(", "),
-        f.referenced_table,
-        f.referenced_columns.join(", ")
+    t!(
+        "dbx-foreign-key",
+        columns = f.columns.join(", "),
+        table = f.referenced_table.as_str(),
+        referenced = f.referenced_columns.join(", ")
     )
 }
 
@@ -234,40 +249,68 @@ pub fn diff_lines(diff: &SchemaDiff) -> Vec<DiffLine> {
     let line = |depth, mark, text: String| DiffLine { depth, mark, text };
     let mut out = Vec::new();
     for t in &diff.added {
-        out.push(line(0, Mark::Added, format!("table {t}")));
+        out.push(line(0, Mark::Added, t!("dbx-table", name = t.to_string())));
     }
     for t in &diff.removed {
-        out.push(line(0, Mark::Removed, format!("table {t}")));
+        out.push(line(
+            0,
+            Mark::Removed,
+            t!("dbx-table", name = t.to_string()),
+        ));
     }
     for v in &diff.views_added {
-        out.push(line(0, Mark::Added, format!("view {v}")));
+        out.push(line(0, Mark::Added, t!("dbx-view", name = v.to_string())));
     }
     for v in &diff.views_removed {
-        out.push(line(0, Mark::Removed, format!("view {v}")));
+        out.push(line(0, Mark::Removed, t!("dbx-view", name = v.to_string())));
     }
     for v in &diff.views_changed {
-        out.push(line(0, Mark::Changed, format!("view {v} (definition)")));
+        out.push(line(
+            0,
+            Mark::Changed,
+            t!("dbx-view-definition", name = v.to_string()),
+        ));
     }
     for t in &diff.changed {
-        out.push(line(0, Mark::Changed, format!("table {}", t.name)));
+        out.push(line(
+            0,
+            Mark::Changed,
+            t!("dbx-table", name = t.name.as_str()),
+        ));
         for c in &t.columns_added {
-            out.push(line(1, Mark::Added, format!("column {}", column_text(c))));
+            out.push(line(
+                1,
+                Mark::Added,
+                t!("dbx-column", column = column_text(c)),
+            ));
         }
         for c in &t.columns_removed {
-            out.push(line(1, Mark::Removed, format!("column {}", column_text(c))));
+            out.push(line(
+                1,
+                Mark::Removed,
+                t!("dbx-column", column = column_text(c)),
+            ));
         }
         for c in &t.columns_changed {
             out.push(line(
                 1,
                 Mark::Changed,
-                format!("column {} → {}", column_text(&c.from), column_text(&c.to)),
+                t!(
+                    "dbx-column-change",
+                    from = column_text(&c.from),
+                    to = column_text(&c.to)
+                ),
             ));
         }
         if let Some((from, to)) = &t.primary_key {
             out.push(line(
                 1,
                 Mark::Changed,
-                format!("primary key ({}) → ({})", from.join(", "), to.join(", ")),
+                t!(
+                    "dbx-primary-key",
+                    from = from.join(", "),
+                    to = to.join(", ")
+                ),
             ));
         }
         // SPEC-0018 v9 behaviour 21.
@@ -309,7 +352,11 @@ pub fn diff_lines(diff: &SchemaDiff) -> Vec<DiffLine> {
 }
 
 fn constraint_text(c: &TableConstraint) -> String {
-    format!("constraint {} {}", c.name, c.definition)
+    t!(
+        "dbx-constraint",
+        name = c.name.as_str(),
+        definition = c.definition.as_str()
+    )
 }
 
 /// The migration script: a header naming both sides on one line, then the statements as
@@ -569,7 +616,7 @@ pub fn target_choices(
     let mut out = Vec::new();
     if other_schemas && schemas_comparable(source.dialect) {
         out.push((
-            format!("{} · other schema", source.name),
+            t!("dbx-other-schema", name = source.name.as_str()),
             CompareTarget::OwnConnection,
         ));
     }
@@ -584,10 +631,10 @@ pub fn target_choices(
 
 /// The status line when there is nothing to compare `source` with (`SPEC-0110` v7 behaviour 17).
 pub fn nothing_to_compare(source: &ConnectionProfile) -> String {
-    format!(
-        "Nothing to compare `{}` with: no other {} connection and no other schema",
-        source.name,
-        source.dialect.label()
+    t!(
+        "dbx-nothing-to-compare",
+        name = source.name.as_str(),
+        dialect = source.dialect.label().to_string()
     )
 }
 

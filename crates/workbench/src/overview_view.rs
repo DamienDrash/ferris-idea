@@ -12,7 +12,8 @@ use std::sync::Arc;
 use ferris_idea_core::ai_sessions as sessions;
 use ferris_idea_core::overview::kept::GroupBy;
 use ferris_idea_core::overview::{
-    Checks, ComputerId, Known, Overview, ProjectKey, ProjectRow, State, Task, Trust, WorkingCopy,
+    Checks, ComputerId, Known, Overview, ProjectKey, ProjectRow, State, Task, TaskKey, Trust,
+    WorkingCopy,
 };
 use ferris_idea_i18n::t;
 use gpui::{
@@ -20,6 +21,7 @@ use gpui::{
     SharedString, Window, div, prelude::*, px,
 };
 
+use crate::agents_unseen::{RESUME, STOP_ALL};
 use crate::overview_feed::OverviewFeed;
 use crate::overview_model::{
     At, Row, RowKey, Rows, age_words, changes_words, checks_words, known_words, message_words,
@@ -29,10 +31,12 @@ use crate::overview_waiting_model::{WaitKey, WaitRow};
 use crate::palette::{Palette, Status as Tone};
 use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
 use crate::tips::Tipped;
-use crate::workbench_view::c;
+use crate::workbench_view::{c, does};
 
 #[path = "overview_choice.rs"]
 mod choice;
+#[path = "overview_stop.rs"]
+mod stop;
 #[path = "overview_waiting.rs"]
 mod waiting;
 
@@ -46,6 +50,8 @@ const STATE: f32 = 184.;
 const CHANGES: f32 = 116.;
 const CHECKS: f32 = 148.;
 const COST: f32 = 104.;
+/// Below this width the columns go under the task's words, so that none is cut.
+const COLUMNS_FROM: f32 = 880.;
 
 /// What the overview asks of the workbench.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,6 +73,10 @@ pub enum OverviewEvent {
 pub struct OverviewView {
     overview: Arc<Overview>,
     read_once: bool,
+    /// The person stopped all agents and has not resumed them.
+    stopped: bool,
+    /// What came of the last press of that button.
+    stop_said: Option<String>,
     /// The project of this window, by its canonical root.
     own: Option<PathBuf>,
     rows: Rows,
@@ -74,13 +84,21 @@ pub struct OverviewView {
     /// The pointer is in the list.
     pointer: bool,
     list_focus: FocusHandle,
-    /// The button of the selected project's row.
+    /// The button of the selected row: a project's Go to, a task's Stop.
     button_focus: FocusHandle,
+    /// It has the keys, as this frame is drawn.
+    button_focused: bool,
+    /// Stop All Agents, or Resume Agents.
+    stop_focus: FocusHandle,
     scroll: ScrollHandle,
     waiting: waiting::Waiting,
     choice: choice::Choice,
+    /// The tasks whose agents the person stopped here and that have not ended yet.
+    stopping: Vec<TaskKey>,
     /// Changes, checks and cost stand under a task's message: no room for their columns.
     narrow: bool,
+    /// So it is in every width: the Welcome window's.
+    always_narrow: bool,
     /// The rows as last drawn: those that wait, then projects and tasks.
     shown: Vec<RowKey>,
     drawn_at: Rc<Cell<u64>>,
@@ -104,16 +122,22 @@ impl OverviewView {
         let mut view = Self {
             overview: feed.read(cx).overview().clone(),
             read_once: false,
+            stopped: false,
+            stop_said: None,
             own,
             rows: Rows::default(),
             selected: None,
             pointer: false,
             list_focus: cx.focus_handle().tab_index(3).tab_stop(true),
             button_focus: cx.focus_handle().tab_index(4).tab_stop(true),
+            button_focused: false,
+            stop_focus: cx.focus_handle().tab_index(5).tab_stop(true),
             scroll: ScrollHandle::new(),
             waiting: waiting::Waiting::new(cx),
             choice: choice::Choice::new(cx),
+            stopping: Vec::new(),
             narrow: false,
+            always_narrow: false,
             shown: Vec::new(),
             drawn_at: feed.read(cx).drawn_at(),
             _feed: follow,
@@ -125,6 +149,7 @@ impl OverviewView {
     /// The same in a window without room for the columns, the Welcome window.
     pub(crate) fn narrow(mut self) -> Self {
         self.narrow = true;
+        self.always_narrow = true;
         self
     }
 
@@ -132,6 +157,8 @@ impl OverviewView {
         let feed = feed.read(cx);
         self.overview = feed.overview().clone();
         self.read_once = feed.read_once();
+        self.stopped = feed.stopped();
+        self.forget_ended();
     }
 
     /// Its focus: the list.
@@ -275,7 +302,9 @@ impl OverviewView {
         if m.control || m.alt || m.platform {
             return;
         }
-        let on_button = self.button_focus.is_focused(window) || self.waiting.on_button(window);
+        let on_button = self.button_focus.is_focused(window)
+            || self.stop_focus.is_focused(window)
+            || self.waiting.on_button(window);
         // Return and Space on a button are its own press.
         if on_button && matches!(k.key.as_str(), "enter" | "space") {
             return;
@@ -318,7 +347,7 @@ impl OverviewView {
         key.computer == ComputerId::This && !self.is_own(key)
     }
 
-    fn header(&self) -> impl IntoElement + use<> {
+    fn header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let p = Palette::current();
         let mut words = number_words(&self.overview.now, true);
         words.extend(self.overview.now.cost.words());
@@ -356,6 +385,57 @@ impl OverviewView {
                     )
                     .child(summary),
             )
+            .children(self.stop_button(window, cx))
+            .children(self.stop_said.clone().map(|said| {
+                div()
+                    .text_color(c(p.ui_muted))
+                    .relative()
+                    .semantics(
+                        Semantics::new(Role::Status)
+                            .name(said.clone())
+                            .test_id("overview-stop-said"),
+                    )
+                    .child(said)
+            }))
+    }
+
+    /// Whether an agent runs that can be stopped, or the stop holds.
+    fn offers_stop(&self) -> bool {
+        let now = &self.overview.now;
+        self.stopped || now.running + now.waiting > 0
+    }
+
+    /// Stop All Agents while one runs, Resume Agents while the stop holds (`SPEC-0393` behaviour
+    /// 10): both work here without a project window.
+    fn stop_button(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        if !self.offers_stop() {
+            return None;
+        }
+        let stop = !self.stopped;
+        let id = if stop { STOP_ALL } else { RESUME };
+        let label = crate::agents_unseen::stop_label(stop);
+        let focused = self.stop_focus.is_focused(window);
+        let said = Semantics::new(Role::Button)
+            .name(label.clone())
+            .test_id("overview-stop-all")
+            .action(AxAction::Click)
+            .focused(focused);
+        Some(
+            crate::metrics::button("overview-stop-all", label, false)
+                .relative()
+                .track_focus(&self.stop_focus)
+                .when(focused, |d| d.border_color(c(Palette::current().focus)))
+                .semantics(does(said, id))
+                .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                    let (Ok(said) | Err(said)) = crate::agents_unseen::change_stop(stop, cx);
+                    this.stop_said = Some(said);
+                    cx.notify();
+                })),
+        )
     }
 
     fn project_row(
@@ -481,6 +561,7 @@ impl OverviewView {
                             Semantics::new(Role::Button)
                                 .name(format!("{label}: {}", r.project.name))
                                 .test_id(id)
+                                .focused(selected && self.button_focused)
                                 .action(AxAction::Click)
                                 .effects(&[Effect::None]),
                         )
@@ -610,6 +691,7 @@ impl OverviewView {
                     ))
                     .child(column(COST, cost, None).text_right())
             })
+            .child(self.stop_place(t, selected, cx))
             .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
                 this.selected = Some(key.clone());
                 this.open(&key, cx);
@@ -707,7 +789,10 @@ fn shown_root(root: &Path) -> String {
 impl OverviewView {
     /// Keeps the selection on a row that is there, in the list that has the keys.
     fn settle_selection(&mut self, waits: &[WaitRow], window: &mut Window, cx: &mut Context<Self>) {
-        if self.waiting.has_focus(window) && waits.is_empty() {
+        // The keys never stay on something that is gone.
+        let stop_gone = self.stop_focus.is_focused(window) && !self.offers_stop()
+            || self.button_focus.is_focused(window) && !self.selected_has_button();
+        if stop_gone || self.waiting.has_focus(window) && waits.is_empty() {
             window.focus(&self.list_focus, cx);
         }
         let in_waits = self.waiting.has_focus(window);
@@ -747,7 +832,9 @@ impl Render for OverviewView {
         self.drawn_at.set(now);
         let (waits, rows) = self.put_rows(window);
         self.settle_selection(&waits, window, cx);
+        self.button_focused = self.button_focus.is_focused(window);
         self.waiting_frame(window);
+        self.fit_columns(cx);
         let overview = self.overview.clone();
         let mut drawn: Vec<gpui::AnyElement> = Vec::new();
         if !waits.is_empty() {
@@ -802,7 +889,7 @@ impl Render for OverviewView {
         div()
             .id("overview")
             .key_context("Overview")
-            // What waits, its buttons, grouping and filter, the projects, their button: Tab goes in this order.
+            // What waits, its buttons, grouping and filter, the projects, their button, Stop All: Tab goes in this order.
             .tab_group()
             .on_key_down(cx.listener(Self::on_key))
             .flex_1()
@@ -811,7 +898,7 @@ impl Render for OverviewView {
             .flex()
             .flex_col()
             .bg(c(p.island))
-            .child(self.header())
+            .child(self.header(window, cx))
             .child(
                 div()
                     .id("overview-list")

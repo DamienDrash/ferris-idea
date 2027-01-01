@@ -5,6 +5,7 @@
 //! a terminal, started by the person's click). The switch and the confirmation carry
 //! `Effect::Trust`: only the person changes how Claude is used.
 
+use ferris_idea_i18n::{Protected, protected, t};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -12,6 +13,7 @@ use ferris_idea_ai::{claude_plan, setup};
 use ferris_idea_core::ClaudeBackend;
 use gpui::{AnyElement, Context, div, prelude::*, px};
 
+use super::ai_buttons::AiButton;
 use super::{SettingsEvent, SettingsView};
 use crate::palette::Palette;
 use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
@@ -37,7 +39,7 @@ impl SettingsView {
     }
 
     /// [`Self::claude_state`] with whether a token is needed and assigned for this project.
-    fn claude_state_with(&self, cx: &gpui::App) -> (setup::Setup, bool, bool) {
+    pub(super) fn claude_state_with(&self, cx: &gpui::App) -> (setup::Setup, bool, bool) {
         let status = claude_plan::latest(&self.ide.ai.claude_program);
         let assigned = self
             .claude_token_file(cx)
@@ -107,6 +109,7 @@ impl SettingsView {
         match key {
             "left" => self.claude_answer_plan = true,
             "right" => self.claude_answer_plan = false,
+            "enter" | "space" if self.claude_answer_plan && self.not_the_persons_key() => {}
             "enter" | "space" => self.confirm_claude_plan(self.claude_answer_plan, cx),
             "escape" => self.confirm_claude_plan(false, cx),
             _ => return false,
@@ -125,10 +128,8 @@ impl SettingsView {
             cx,
         );
         let note = match backend {
-            ClaudeBackend::Plan => {
-                "Claude: My Claude plan — Claude Code runs with your own sign-in"
-            }
-            ClaudeBackend::ApiKey => "Claude: API key — Claude Code is never started for an answer",
+            ClaudeBackend::Plan => protected!("settings-claude-now-plan"),
+            ClaudeBackend::ApiKey => protected!("settings-claude-now-key"),
         };
         self.say_of_change(&before, note.into());
         if backend == ClaudeBackend::Plan {
@@ -236,6 +237,18 @@ impl SettingsView {
         }
     }
 
+    /// Remove Token: the Claude Agent has none for this project afterwards.
+    pub(super) fn remove_claude_token(&mut self, cx: &mut Context<Self>) {
+        if let Some(f) = self.claude_token_file(cx) {
+            self.note = Some(match crate::claude_token::assign(&f, None) {
+                Ok(()) => protected!("settings-claude-no-token").to_string(),
+                Err(e) => {
+                    protected!("settings-claude-token-stays", why = e.to_string()).to_string()
+                }
+            });
+        }
+    }
+
     /// Whether the first switch's question is shown (tests).
     pub fn claude_confirming(&self) -> bool {
         self.claude_confirming
@@ -245,8 +258,11 @@ impl SettingsView {
     pub(super) fn claude_section(&self, selected: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = Palette::current();
         let backend = self.claude_backend();
-        let segment = |id: &'static str, label: &'static str, on: bool, to: ClaudeBackend| {
-            crate::metrics::button(id, label, on)
+        let segment = |id: &'static str, label: String, on: bool, to: ClaudeBackend| {
+            crate::metrics::button(id, label.clone(), on)
+                // Never narrower than its word: the choice moves to the next line instead.
+                .flex_none()
+                .debug_selector(move || id.into())
                 .relative()
                 .semantics(
                     Semantics::new(Role::RadioButton)
@@ -266,13 +282,14 @@ impl SettingsView {
                 }))
         };
         let value = match backend {
-            ClaudeBackend::ApiKey => "API key",
-            ClaudeBackend::Plan => "My Claude plan",
+            ClaudeBackend::ApiKey => protected!("settings-claude-api-key").to_string(),
+            ClaudeBackend::Plan => protected!("settings-part-my-claude-plan").to_string(),
         };
         let mut block = div().flex().flex_col().gap_1().child(
             div()
                 .id(("settings-ai", 7usize))
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .gap_2()
                 .px_2()
@@ -281,13 +298,14 @@ impl SettingsView {
                 .relative()
                 .semantics(
                     Semantics::new(Role::ListItem)
-                        .name("Claude")
+                        .name(protected!("settings-part-claude"))
                         .value(value)
                         .test_id("settings-ai-7")
                         .announced(
                             selected
                                 && self.key_zone() == super::key_zones::KeyZone::Page
-                                && !self.claude_question_has_keys(),
+                                && !self.claude_question_has_keys()
+                                && self.focused_ai_button().is_none(),
                         )
                         .action(AxAction::Click)
                         .effects(&[Effect::Trust]),
@@ -301,13 +319,13 @@ impl SettingsView {
                 )
                 .child(segment(
                     "settings-ai-claude-plan",
-                    "My Claude plan",
+                    protected!("settings-part-my-claude-plan").to_string(),
                     backend == ClaudeBackend::Plan,
                     ClaudeBackend::Plan,
                 ))
                 .child(segment(
                     "settings-ai-claude-api-key",
-                    "Anthropic API key",
+                    protected!("settings-part-anthropic-api-key").to_string(),
                     backend == ClaudeBackend::ApiKey,
                     ClaudeBackend::ApiKey,
                 ))
@@ -332,8 +350,8 @@ impl SettingsView {
             } else {
                 "settings-ai-claude-confirm-keep"
             });
-        let button = |id: &'static str, label: &'static str, effect: Effect| {
-            crate::metrics::button(id, label, false)
+        let button = |id: &'static str, label: Protected, effect: Effect| {
+            crate::metrics::button(id, label.to_string(), false)
                 .relative()
                 .when(answer == Some(id), |d| {
                     d.child(super::key_zones::focus_outline())
@@ -359,9 +377,10 @@ impl SettingsView {
                     .rounded(px(4.))
                     .child(line(
                         "settings-ai-claude-confirm-text".into(),
-                        claude_plan::PLAN_NOTE.into(),
+                        protected!("settings-claude-plan-note").to_string(),
                         true,
                     ))
+                    .children(crate::language::own_words())
                     .child(
                         div()
                             .flex()
@@ -369,7 +388,7 @@ impl SettingsView {
                             .child(
                                 button(
                                     "settings-ai-claude-confirm-plan",
-                                    "Use my Claude plan",
+                                    protected!("settings-claude-use-plan"),
                                     Effect::Trust,
                                 )
                                 .on_click(cx.listener(
@@ -381,7 +400,7 @@ impl SettingsView {
                             .child(
                                 button(
                                     "settings-ai-claude-confirm-keep",
-                                    "Keep the API key",
+                                    protected!("settings-claude-keep-key"),
                                     Effect::None,
                                 )
                                 .on_click(cx.listener(
@@ -398,21 +417,29 @@ impl SettingsView {
         // the checked status, the token state and the system.
         let plan = backend == ClaudeBackend::Plan;
         let status = claude_plan::latest(&self.ide.ai.claude_program);
-        let (state, needed, assigned) = self.claude_state_with(cx);
+        let state = self.claude_state(cx);
         let headline = match &state.headline {
             _ if plan && self.claude_checking && status.is_none() => {
-                Some("Checking Claude Code…".to_owned())
+                Some(t!("settings-claude-checking"))
             }
-            Some(h) => Some(h.clone()),
-            None if plan => Some("Not checked yet.".to_owned()),
+            Some(h) => Some(crate::crate_words::said(h)),
+            None if plan => Some(t!("settings-claude-unchecked-line")),
             None => None,
         };
         if let Some(h) = headline {
             block = block.child(line("settings-ai-claude-headline".into(), h, false));
         }
         for (id, name, feature) in [
-            ("settings-ai-claude-chat", "Chat", &state.chat),
-            ("settings-ai-claude-agent", "Claude Agent", &state.agent),
+            (
+                "settings-ai-claude-chat",
+                t!("settings-part-chat"),
+                &state.chat,
+            ),
+            (
+                "settings-ai-claude-agent",
+                t!("settings-claude-agent-name"),
+                &state.agent,
+            ),
         ] {
             if let Some(l) = feature {
                 block = block.child(
@@ -430,11 +457,11 @@ impl SettingsView {
                                 .relative()
                                 .semantics(
                                     Semantics::new(Role::Label)
-                                        .name(l.text.clone())
+                                        .name(crate::crate_words::said(&l.text))
                                         .value(l.state.id())
                                         .test_id(id),
                                 )
-                                .child(l.text.clone()),
+                                .child(crate::crate_words::said(&l.text)),
                         ),
                 );
             }
@@ -442,143 +469,31 @@ impl SettingsView {
         if plan {
             block = block.child(line(
                 "settings-ai-claude-note".into(),
-                claude_plan::PLAN_NOTE.into(),
+                protected!("settings-claude-plan-note").to_string(),
                 false,
             ));
         }
+        // The next step first; Sign out and Check again stand under Details, the install ways in
+        // their sheet.
+        let buttons = self.claude_buttons(cx);
+        let under = |b: &AiButton| match b {
+            AiButton::SignOut => true,
+            AiButton::Check => state.next != Some(setup::NextStep::CheckAgain),
+            _ => false,
+        };
         let mut actions = div().flex().flex_wrap().gap_2();
-        match state.next {
-            Some(setup::NextStep::Install) => {
-                actions = actions.child(
-                    button(
-                        "settings-ai-claude-install",
-                        "Install Claude Code…",
-                        Effect::None,
-                    )
-                    .on_click(cx.listener(
-                        |this, _: &gpui::ClickEvent, _, cx| {
-                            this.claude_installing = !this.claude_installing;
-                            cx.notify();
-                        },
-                    )),
-                )
+        for b in &buttons {
+            if !under(b) && !matches!(b, AiButton::Way(_)) {
+                actions = actions.child(self.ai_button(*b, cx));
             }
-            Some(setup::NextStep::Update) => {
-                actions = actions.child(
-                    button(
-                        "settings-ai-claude-update",
-                        "Update in Terminal",
-                        Effect::None,
-                    )
-                    .on_click(
-                        cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.claude_update(cx)),
-                    ),
-                )
-            }
-            // Anthropic's own sign-in runs in the terminal, by the person's click.
-            Some(next @ (setup::NextStep::SignIn | setup::NextStep::SignInWithPlan)) => {
-                actions = actions.child(
-                    button("settings-ai-claude-sign-in", next.label(), Effect::Trust).on_click(
-                        cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.claude_sign_in(cx)),
-                    ),
-                )
-            }
-            Some(next @ (setup::NextStep::Connect | setup::NextStep::ReplaceToken)) => {
-                actions = actions.child(
-                    button("settings-ai-claude-connect", next.label(), Effect::None).on_click(
-                        cx.listener(|_, _: &gpui::ClickEvent, _, cx| {
-                            cx.emit(SettingsEvent::ConnectClaudeAgent)
-                        }),
-                    ),
-                )
-            }
-            Some(setup::NextStep::CheckAgain) => {
-                actions = actions.child(
-                    button("settings-ai-claude-check", "Check again", Effect::None).on_click(
-                        cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.check_claude(cx)),
-                    ),
-                )
-            }
-            None => {}
         }
-        let check_is_primary = state.next == Some(setup::NextStep::CheckAgain);
-        // With a token assigned: no primary button, Replace Token… and Remove Token beside.
-        if plan && needed && assigned {
-            actions = actions
-                .child(
-                    button(
-                        "settings-ai-claude-replace-token",
-                        "Replace Token…",
-                        Effect::None,
-                    )
-                    .on_click(cx.listener(|_, _: &gpui::ClickEvent, _, cx| {
-                        cx.emit(SettingsEvent::ConnectClaudeAgent)
-                    })),
-                )
-                .child(
-                    crate::metrics::button(
-                        "settings-ai-claude-remove-token",
-                        "Remove Token",
-                        false,
-                    )
-                    .relative()
-                    .semantics(
-                        Semantics::new(Role::Button)
-                            .name("Remove Token")
-                            .test_id("settings-ai-claude-remove-token")
-                            .action(AxAction::Click)
-                            .effects(&[Effect::Trust])
-                            // Only the person removes the Claude Agent's token.
-                            .reserved(crate::semantics::Reserved::Decision),
-                    )
-                    .on_click(cx.listener(
-                        move |this, _: &gpui::ClickEvent, _, cx| {
-                            if let Some(f) = this.claude_token_file(cx) {
-                                this.note = Some(match crate::claude_token::assign(&f, None) {
-                                    Ok(()) => {
-                                        "The Claude Agent has no sign-in token for this project."
-                                            .into()
-                                    }
-                                    Err(e) => format!("The sign-in token was not removed: {e}"),
-                                });
-                            }
-                            cx.notify();
-                        },
-                    )),
-                );
-        }
-        let details = self.claude_details;
-        actions = actions.child(
-            div()
-                .id("settings-ai-claude-details")
-                .text_xs()
-                .cursor_pointer()
-                .relative()
-                .semantics(
-                    Semantics::new(Role::Button)
-                        .name("Details")
-                        .test_id("settings-ai-claude-details")
-                        .expanded(details)
-                        .action(AxAction::Click)
-                        .effects(&[Effect::None]),
-                )
-                .child(if details {
-                    "Details ▾"
-                } else {
-                    "Details ▸"
-                })
-                .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                    this.claude_details = !this.claude_details;
-                    cx.notify();
-                })),
-        );
         block = block.child(actions);
         // Details: the program's path and version, the sign-in, Sign out and Check again.
-        if details {
+        if self.claude_details {
             let reason = status.as_ref().and_then(|s| s.check.reason());
             let lines: Vec<String> = match &status {
                 Some(s) => s.lines.clone(),
-                None => vec!["Not checked yet".into()],
+                None => vec![t!("settings-claude-unchecked")],
             };
             let mut more = div().flex().flex_col().gap_1().pl_3();
             for (i, l) in lines.into_iter().enumerate() {
@@ -588,22 +503,11 @@ impl SettingsView {
                     reason.is_some(),
                 ));
             }
-            let mut buttons = div().flex().flex_wrap().gap_2();
-            if reason.is_none() && status.is_some() {
-                buttons = buttons.child(
-                    button("settings-ai-claude-sign-out", "Sign out", Effect::Trust).on_click(
-                        cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.claude_sign_out(cx)),
-                    ),
-                );
+            let mut below = div().flex().flex_wrap().gap_2();
+            for b in buttons.iter().filter(|b| under(b)) {
+                below = below.child(self.ai_button(*b, cx));
             }
-            if !check_is_primary {
-                buttons = buttons.child(
-                    button("settings-ai-claude-check", "Check again", Effect::None).on_click(
-                        cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.check_claude(cx)),
-                    ),
-                );
-            }
-            block = block.child(more.child(buttons));
+            block = block.child(more.child(below));
         }
         if self.claude_installing {
             let mut sheet = div()
@@ -616,15 +520,10 @@ impl SettingsView {
                 .rounded(px(4.))
                 .child(line(
                     "settings-ai-claude-install-text".into(),
-                    format!(
-                        "Anthropic's ways to install Claude Code ({}). Open in terminal types the \
-                         command into a new terminal tab; read it and press Return to run it.",
-                        claude_plan::SETUP_PAGE
-                    ),
+                    t!("settings-claude-install", page = claude_plan::SETUP_PAGE),
                     false,
                 ));
             for (i, w) in claude_plan::install_ways().iter().enumerate() {
-                let id = format!("settings-ai-claude-install-{i}");
                 sheet = sheet.child(
                     div()
                         .flex()
@@ -640,24 +539,7 @@ impl SettingsView {
                                 .text_color(c(p.ui_muted))
                                 .child(w.command),
                         )
-                        .child(
-                            crate::metrics::button(
-                                gpui::SharedString::from(id.clone()),
-                                "Open in terminal",
-                                false,
-                            )
-                            .relative()
-                            .semantics(
-                                Semantics::new(Role::Button)
-                                    .name(format!("Open in terminal: {}", w.name))
-                                    .test_id(id)
-                                    .action(AxAction::Click)
-                                    .effects(&[Effect::None]),
-                            )
-                            .on_click(cx.listener(
-                                move |this, _: &gpui::ClickEvent, _, cx| this.claude_install(i, cx),
-                            )),
-                        ),
+                        .child(self.ai_button(AiButton::Way(i), cx)),
                 );
             }
             block = block.child(sheet);

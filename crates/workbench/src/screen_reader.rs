@@ -13,8 +13,9 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
+use ferris_idea_uidriver::text::{RUN_CHARS, run_id, word_starts};
 use ferris_idea_uidriver::tree::UiNode;
-use ferris_idea_uidriver::{AxAction, Effect, Role, Tree};
+use ferris_idea_uidriver::{AxAction, Effect, Role, ShownLine, ShownText, Tree};
 use gpui::accesskit::{self, NodeId};
 use gpui::{A11ySubtree, AccessibleAction, App, Window};
 
@@ -31,17 +32,31 @@ pub(crate) struct Shown {
 pub(crate) fn show(tree: &Tree, last: &mut Shown, window: &mut Window) {
     let scale = f64::from(window.scale_factor());
     let focus = tree.announced().map(|n| NodeId(n.id));
+    let before = &last.tree;
     window.a11y_subtree(focus, answer, |kept| {
         let changed = match kept && last.scale == scale {
-            true => tree.changed_since(&last.tree),
+            true => tree.changed_since(before),
             false => None,
         };
+        // Lines that came or went are nodes that came or went.
+        let changed = changed.filter(|nodes| nodes.iter().all(|n| same_lines(n, before.get(n.id))));
         let said = |n: &UiNode| (NodeId(n.id), translated(n, scale));
         match changed {
-            Some(nodes) => A11ySubtree::Changed(nodes.into_iter().map(said).collect()),
+            Some(nodes) => A11ySubtree::Changed(
+                nodes
+                    .into_iter()
+                    .flat_map(|n| {
+                        let then = before.get(n.id).and_then(|n| n.text.as_deref());
+                        lines(n, then, scale).chain([said(n)])
+                    })
+                    .collect(),
+            ),
             None => A11ySubtree::Whole {
                 roots: tree.roots().into_iter().map(NodeId).collect(),
-                nodes: reachable(tree).into_iter().map(said).collect(),
+                nodes: reachable(tree)
+                    .into_iter()
+                    .flat_map(|n| lines(n, None, scale).chain([said(n)]))
+                    .collect(),
             },
         }
     });
@@ -49,6 +64,108 @@ pub(crate) fn show(tree: &Tree, last: &mut Shown, window: &mut Window) {
         tree: tree.clone(),
         scale,
     };
+}
+
+/// Whether the lines of the editor `now` are those of `then`, in as many nodes.
+fn same_lines(now: &UiNode, then: Option<&UiNode>) -> bool {
+    match (now.text.as_deref(), then.and_then(|n| n.text.as_deref())) {
+        (None, None) => true,
+        (Some(now), Some(then)) => now.same_runs(then),
+        _ => false,
+    }
+}
+
+/// The nodes of the lines of the editor `node` (behaviour 45f), but for those that say what they
+/// said in `then`: a run of text each, from which the system answers what is on which line and
+/// where a character stands.
+fn lines(
+    node: &UiNode,
+    then: Option<&ShownText>,
+    scale: f64,
+) -> impl Iterator<Item = (NodeId, accesskit::Node)> {
+    let shown = node.text.as_deref().map_or(&[][..], |text| &text.lines);
+    let of = node.id;
+    let changed = shown
+        .iter()
+        .enumerate()
+        .filter(move |(at, line)| then.is_none_or(|then| then.lines.get(*at) != Some(*line)));
+    changed.flat_map(move |(_, line)| {
+        (0..line.runs()).map(move |run| {
+            (
+                NodeId(run_id(of, line.number, run)),
+                run_of(of, line, run, scale),
+            )
+        })
+    })
+}
+
+/// Run `run` of `line` in the editor `of`.
+fn run_of(of: u64, line: &ShownLine, run: usize, scale: f64) -> accesskit::Node {
+    let id = |run| NodeId(run_id(of, line.number, run));
+    let last = run + 1 == line.runs();
+    let edges = &line.edges[(run * RUN_CHARS).min(line.edges.len())..];
+    let edges = &edges[..edges.len().min(RUN_CHARS + 1)];
+    let mut words: String = line
+        .text
+        .chars()
+        .skip(run * RUN_CHARS)
+        .take(RUN_CHARS)
+        .collect();
+    let starts = word_starts(&words);
+    let start = edges.first().copied().unwrap_or_default();
+    let mut lengths: Vec<u8> = words.chars().map(|c| c.len_utf8() as u8).collect();
+    let mut places: Vec<f32> = edges
+        .iter()
+        .take(lengths.len())
+        .map(|x| x - start)
+        .collect();
+    let mut widths: Vec<f32> = edges.windows(2).map(|x| (x[1] - x[0]).max(0.)).collect();
+    let end = edges.last().copied().unwrap_or(start);
+    if last && line.breaks {
+        words.push('\n');
+        lengths.push(1);
+        places.push(end - start);
+        widths.push(0.);
+    }
+    let scaled =
+        |all: Vec<f32>| -> Vec<f32> { all.into_iter().map(|x| x * scale as f32).collect() };
+    let mut to = accesskit::Node::new(accesskit::Role::TextRun);
+    to.set_value(words);
+    to.set_text_direction(accesskit::TextDirection::LeftToRight);
+    to.set_character_lengths(lengths);
+    to.set_character_positions(scaled(places));
+    to.set_character_widths(scaled(widths));
+    to.set_word_starts(starts);
+    to.set_bounds(accesskit::Rect {
+        x0: f64::from(line.at.0 + start) * scale,
+        y0: f64::from(line.at.1) * scale,
+        x1: f64::from(line.at.0 + end) * scale,
+        y1: f64::from(line.at.1 + line.height) * scale,
+    });
+    if run > 0 {
+        to.set_previous_on_line(id(run - 1));
+    }
+    if !last {
+        to.set_next_on_line(id(run + 1));
+    }
+    to
+}
+
+/// The caret and the selection of the editor `of`; none while the caret is not in view, as only
+/// what is in view can be named. An end of the selection out of view is at the nearest line.
+fn selection(of: u64, text: &ShownText) -> Option<accesskit::TextSelection> {
+    let at = |place| {
+        let (line, run, character_index) = text.index(place)?;
+        Some(accesskit::TextPosition {
+            node: NodeId(run_id(of, text.lines[line].number, run)),
+            character_index,
+        })
+    };
+    text.caret_shown().then_some(())?;
+    Some(accesskit::TextSelection {
+        anchor: at(text.anchor)?,
+        focus: at(text.caret)?,
+    })
 }
 
 /// The nodes under the roots of `tree`, each once.
@@ -156,13 +273,16 @@ fn translated(node: &UiNode, scale: f64) -> accesskit::Node {
     for action in actions(node) {
         to.add_action(action);
     }
-    to.set_children(
-        node.children
-            .iter()
-            .copied()
-            .map(NodeId)
-            .collect::<Vec<_>>(),
-    );
+    let text = node.text.as_deref();
+    if let Some(selection) = text.and_then(|text| selection(node.id, text)) {
+        to.set_text_selection(selection);
+    }
+    let lines = text.map_or(&[][..], |text| &text.lines);
+    let runs = lines
+        .iter()
+        .flat_map(|line| (0..line.runs()).map(|run| run_id(node.id, line.number, run)));
+    let children = runs.chain(node.children.iter().copied()).map(NodeId);
+    to.set_children(children.collect::<Vec<_>>());
     to
 }
 
@@ -210,6 +330,15 @@ fn answer(id: NodeId, action: AccessibleAction, window: &mut Window, cx: &mut Ap
             .topmost_at(x, y)
             .is_some_and(|n| n.reserved.is_some() || decides(n))
     {
+        return;
+    }
+    // A press would move the caret of an editor: it gets the focus alone.
+    if action == AccessibleAction::Focus
+        && let Some(focus) = node
+            .test_id()
+            .and_then(|id| semantics::editor_focus(semantics::window_id(window), id))
+    {
+        window.focus(&focus, cx);
         return;
     }
     semantics::press_at(x, y, window, cx);

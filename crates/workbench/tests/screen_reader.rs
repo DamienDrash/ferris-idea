@@ -28,6 +28,13 @@ use gpui::{
 };
 use serde_json::Value;
 
+#[path = "it/a_language_of_the_run.rs"]
+mod a_language_of_the_run;
+#[path = "screen_reader/editor.rs"]
+mod editor;
+#[path = "screen_reader/release.rs"]
+mod release;
+
 /// One node as both sides name it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Said {
@@ -49,7 +56,8 @@ fn dump(cx: &mut VisualTestContext) -> String {
         .expect("no tree went to the system")
 }
 
-/// The nodes with a test id the system got, and how many nodes there are besides the window's.
+/// The nodes with a test id the system got, and how many nodes there are besides the window's and
+/// the lines of an editor, which the driver has as its value (their own tests: `editor`).
 fn system(dump: &str) -> (BTreeMap<String, Said>, usize) {
     let dump: Value = serde_json::from_str(dump).unwrap();
     let nodes = dump["nodes"].as_object().unwrap();
@@ -77,7 +85,8 @@ fn system(dump: &str) -> (BTreeMap<String, Said>, usize) {
             ))
         })
         .collect();
-    (said, nodes.len() - 1)
+    let lines = nodes.values().filter(|n| n["aria"]["role"] == "TextRun");
+    (said, nodes.len() - 1 - lines.count())
 }
 
 fn driver_tree(cx: &mut VisualTestContext) -> Rc<Tree> {
@@ -159,8 +168,13 @@ impl Drop for Folder {
 
 /// A project of two files in safe mode, with settings files of the test's own.
 fn project(cx: &mut TestAppContext) -> Folder {
-    let dir =
-        std::env::temp_dir().join(format!("ferris-idea-screen-reader-{}", std::process::id()));
+    // The tests run side by side, each with a folder of its own.
+    static NUMBER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let number = NUMBER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "ferris-idea-screen-reader-{}-{number}",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("project")).unwrap();
     let dir = dir.canonicalize().unwrap();
@@ -257,7 +271,7 @@ fn the_keyboard_answers_what_is_held_back_in_settings(cx: &mut TestAppContext) {
     cx.simulate_accessibility_activation();
     bench.update_in(cx, |b, window, cx| b.open_settings(Page::Ai, window, cx));
     let down_to = |id: &str, cx: &mut VisualTestContext| {
-        for _ in 0..20 {
+        for _ in 0..24 {
             if announced(cx).as_deref() == Some(id) {
                 return;
             }
@@ -270,15 +284,24 @@ fn the_keyboard_answers_what_is_held_back_in_settings(cx: &mut TestAppContext) {
         assert!(nodes[id].actions.is_empty(), "{id}: {:?}", nodes[id]);
         nodes[id].clone()
     };
-    let id = "settings-ai-4";
+    bench.update_in(cx, |b, window, cx| {
+        b.open_settings(Page::AgentRights, window, cx)
+    });
+    let id = "settings-outside-mcp";
     down_to(id, cx);
     let before = held_back(id, cx);
+    // It lowers security: the row asks, with the keys on Keep Off (SPEC-0388 behaviour 48).
     cx.simulate_keystrokes("enter");
-    assert_ne!(held_back(id, cx), before, "Enter changes nothing");
+    assert_eq!(announced(cx).as_deref(), Some("settings-exposes-keep"));
+    held_back("settings-exposes-turn-on", cx);
+    assert_eq!(held_back(id, cx).value, before.value, "only asks");
+    cx.simulate_keystrokes("right enter");
+    assert_ne!(held_back(id, cx), before, "Turn On changes nothing");
     assert_eq!(announced(cx).as_deref(), Some(id));
 
     // The Claude row asks at the first switch. Keep the API key has the keys first; ← goes to Use
     // my Claude plan (SPEC-0368 behaviour 3).
+    bench.update_in(cx, |b, window, cx| b.open_settings(Page::Ai, window, cx));
     let id = "settings-ai-7";
     let (plan, keep) = (
         "settings-ai-claude-confirm-plan",
@@ -891,4 +914,22 @@ fn ak12_the_cost_of_the_tree(cx: &mut TestAppContext) {
         }
     }
     assert!(failed.is_empty(), "{failed:?}");
+}
+
+/// SPEC-0369 AK-24: the safe mode bar and the question before a file that may hold credentials is read
+/// out keep Ferris IDEA's own words, whatever language of their own the person uses.
+#[test]
+fn no_question_takes_words_of_the_own_language() {
+    a_language_of_the_run::asks_in_its_own_words(&[
+        (
+            "workbench_held_back.rs",
+            "ak13_the_system_gets_the_tree_of_the_driver",
+            "trust-project",
+        ),
+        (
+            "workbench_release.rs",
+            "release::only_the_persons_key_releases_a_file",
+            "release-text-show",
+        ),
+    ]);
 }

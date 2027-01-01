@@ -28,17 +28,17 @@ commit-check-one = Отметнете поне един файл за къмит
 commit-nothing-to-roll-back = Няма промени за връщане назад
 commit-rolled-back =
     { $n ->
-        [one] 1 файл е върнат назад
+        [one] { $n } файл е върнат назад
        *[other] { $n } файла са върнати назад
     }
 commit-blocked = Къмитът е спрян от hook { $hook } ({ $status })
 commit-done =
     { $n ->
-        [one] Къмитнат е 1 файл: { $summary }
+        [one] Къмитнат е { $n } файл: { $summary }
        *[other] Къмитнати са { $n } файла: { $summary }
     }
 commit-done-amended =
     { $n ->
-        [one] Къмитът е поправен, 1 файл: { $summary }
+        [one] Къмитът е поправен, { $n } файл: { $summary }
        *[other] Къмитът е поправен, { $n } файла: { $summary }
     }

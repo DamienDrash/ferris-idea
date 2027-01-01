@@ -6,6 +6,7 @@
 //! text. What the tiles are is [`crate::cockpit_model`]; the workbench computes them in the
 //! background (`workbench_cockpit.rs`).
 
+use ferris_idea_i18n::t;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -17,7 +18,8 @@ use gpui::{Context, Entity, EventEmitter, FocusHandle, Window, div, prelude::*, 
 use serde_json::Value;
 
 use crate::cockpit_model::{
-    Bound, COMPUTING, CockpitModel, PERIODS, TILES, TileView, detail, sparkline,
+    Bound, CockpitModel, PERIODS, TILES, TileView, detail, heading_words, main_value, sparkline,
+    tile_title,
 };
 use crate::editor_view::EditorView;
 use crate::palette::{Palette, Status};
@@ -29,20 +31,23 @@ mod portfolio;
 mod register;
 pub use portfolio::Portfolio;
 pub use register::{
-    AgentRegister, NO_DATA, REGISTER_HEADINGS, row_cells, row_detail, source_lines,
+    AgentRegister, NO_DATA, register_headings, row_cells, row_detail, source_lines,
 };
 
 // not-shown-from: agents read these; the window shows tooltips.ftl (SPEC-0369), compared in tips.rs.
-static REFRESH: Control = Control::new("cockpit-refresh", "Refresh")
-    .detail("Computes the cockpit again; fetches connected pull requests");
-static EXPORT: Control = Control::new("cockpit-export", "Export")
-    .detail("Copies or saves the cockpit as CSV or Markdown");
-static PORTFOLIO: Control = Control::new("cockpit-portfolio-toggle", "Portfolio")
-    .detail("Shows the main values of every project of your portfolio instead of the tiles");
-static REGISTER: Control = Control::new("cockpit-register-toggle", "Agents")
-    .detail("Shows what was measured of each agent in this project instead of the tiles");
-static CUSTOMIZE: Control = Control::new("cockpit-customize", "Customize")
-    .detail("Chooses the tiles, their order, the period and the thresholds");
+static REFRESH: Control =
+    Control::new("cockpit-refresh", "Refresh") // not-shown: tip-cockpit-refresh
+        .detail("Computes the cockpit again; fetches connected pull requests"); // not-shown: tip-cockpit-refresh
+static EXPORT: Control = Control::new("cockpit-export", "Export") // not-shown: tip-cockpit-export
+    .detail("Copies or saves the cockpit as CSV or Markdown"); // not-shown: tip-cockpit-export
+static PORTFOLIO: Control = Control::new("cockpit-portfolio-toggle", "Portfolio") // not-shown: tip-cockpit-portfolio-toggle
+    .detail("Shows the main values of every project of your portfolio instead of the tiles"); // not-shown: tip-cockpit-portfolio-toggle
+static REGISTER: Control =
+    Control::new("cockpit-register-toggle", "Agents") // not-shown: tip-cockpit-register-toggle
+        .detail("Shows what was measured of each agent in this project instead of the tiles"); // not-shown: tip-cockpit-register-toggle
+static CUSTOMIZE: Control =
+    Control::new("cockpit-customize", "Customize") // not-shown: tip-cockpit-customize
+        .detail("Chooses the tiles, their order, the period and the thresholds"); // not-shown: tip-cockpit-customize
 
 // not-shown-to-here
 
@@ -250,11 +255,10 @@ impl CockpitToolView {
                 self.button(
                     format!("cockpit-budget-{}", b.name()),
                     if b == BudgetPeriod::Week {
-                        "Week"
+                        t!("b2-cockpit-week")
                     } else {
-                        "Month"
-                    }
-                    .into(),
+                        t!("b2-cockpit-month")
+                    },
                     b == self.budget_period,
                     cx,
                     move |this, cx| this.set_budget_period(b, cx),
@@ -262,8 +266,23 @@ impl CockpitToolView {
             })
             .collect();
         let saved = self.model.settings().budget.as_ref().map_or_else(
-            || "no budget".to_owned(),
-            |b| format!("{:.2} {} per {}", b.amount, b.currency, b.period.name()),
+            || t!("b2-cockpit-no-budget"),
+            |b| {
+                let amount = format!("{:.2}", b.amount);
+                if b.period == BudgetPeriod::Week {
+                    t!(
+                        "b2-cockpit-per-week-budget",
+                        amount = amount,
+                        currency = b.currency.as_str()
+                    )
+                } else {
+                    t!(
+                        "b2-cockpit-per-month-budget",
+                        amount = amount,
+                        currency = b.currency.as_str()
+                    )
+                }
+            },
         );
         div()
             .flex()
@@ -272,7 +291,7 @@ impl CockpitToolView {
             .child(
                 div()
                     .text_color(c(p.ui_dim))
-                    .child("Budget (informs only; it never stops an agent)"),
+                    .child(t!("b2-cockpit-budget-title")),
             )
             .child(
                 div()
@@ -285,21 +304,21 @@ impl CockpitToolView {
                     .children(periods)
                     .child(self.button(
                         "cockpit-budget-apply".into(),
-                        "Apply".into(),
+                        t!("b2-cockpit-apply"),
                         false,
                         cx,
                         |this, cx| this.apply_budget(cx),
                     ))
                     .child(self.button(
                         "cockpit-budget-remove".into(),
-                        "Remove".into(),
+                        t!("b2-cockpit-remove"),
                         false,
                         cx,
                         |this, cx| this.remove_budget(cx),
                     ))
                     .semantics(
                         Semantics::new(Role::Group)
-                            .name(format!("Budget: {saved}"))
+                            .name(t!("b2-cockpit-budget", saved = saved.as_str()))
                             .test_id("cockpit-budget"),
                     ),
             )
@@ -376,16 +395,19 @@ impl CockpitToolView {
                 .map(|e| ferris_idea_core::tickets::pdf::pdf(&e))
             {
                 Some(Ok(file)) => match ferris_idea_core::write_atomic(target, &file.bytes) {
-                    Ok(()) => format!(
-                        "Saved the cockpit as PDF ({} page{}) to {}",
-                        file.pages,
-                        if file.pages == 1 { "" } else { "s" },
-                        target.display()
+                    Ok(()) => t!(
+                        "b2-cockpit-saved-pdf",
+                        pages = file.pages,
+                        path = target.display().to_string()
                     ),
-                    Err(e) => format!("Could not write {}: {e}", target.display()),
+                    Err(e) => t!(
+                        "b2-cockpit-write-failed",
+                        path = target.display().to_string(),
+                        why = e.to_string()
+                    ),
                 },
-                Some(Err(e)) => format!("No PDF: {e}"),
-                None => "Nothing to export yet".into(),
+                Some(Err(e)) => t!("b2-cockpit-no-pdf", why = e.to_string()),
+                None => t!("b2-cockpit-nothing"),
             },
         );
         cx.notify();
@@ -401,9 +423,9 @@ impl CockpitToolView {
         self.info = Some(match self.export_text(format) {
             Some(text) => {
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
-                format!("Copied the cockpit as {}", format_label(format))
+                t!("b2-cockpit-copied", format = format_label(format))
             }
-            None => "Nothing to export yet".into(),
+            None => t!("b2-cockpit-nothing"),
         });
         self.exporting = false;
         cx.notify();
@@ -429,14 +451,18 @@ impl CockpitToolView {
     pub fn save_export_to(&mut self, format: Format, target: &Path, cx: &mut Context<Self>) {
         self.info = Some(match self.export_text(format) {
             Some(text) => match ferris_idea_core::write_atomic(target, text) {
-                Ok(()) => format!(
-                    "Saved the cockpit as {} to {}",
-                    format_label(format),
-                    target.display()
+                Ok(()) => t!(
+                    "b2-cockpit-saved",
+                    format = format_label(format),
+                    path = target.display().to_string()
                 ),
-                Err(e) => format!("Could not write {}: {e}", target.display()),
+                Err(e) => t!(
+                    "b2-cockpit-write-failed",
+                    path = target.display().to_string(),
+                    why = e.to_string()
+                ),
             },
-            None => "Nothing to export yet".into(),
+            None => t!("b2-cockpit-nothing"),
         });
         cx.notify();
     }
@@ -534,20 +560,27 @@ impl CockpitToolView {
             .border_1()
             .border_color(c(if on { p.focus } else { p.separator }))
             .bg(c(p.popup))
-            .child(div().text_color(c(p.ui_muted)).child(t.title.clone()))
-            .child(match &t.main {
-                Some(v) => div()
-                    .text_color(c(p.ui_text))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(v.clone()),
-                None => div()
-                    .text_color(c(p.ui_dim))
-                    .whitespace_normal()
-                    .child(format!(
-                        "Not enough data: {}",
-                        t.reason.clone().unwrap_or_default()
+            .child(
+                div()
+                    .text_color(c(p.ui_muted))
+                    .child(tile_title(&t.id, &t.title)),
+            )
+            .child(
+                match t
+                    .main
+                    .as_ref()
+                    .map(|was| main_value(&t.id, &t.raw["values"]).unwrap_or_else(|| was.clone()))
+                {
+                    Some(v) => div()
+                        .text_color(c(p.ui_text))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(v),
+                    None => div().text_color(c(p.ui_dim)).whitespace_normal().child(t!(
+                        "b2-cockpit-not-enough-why",
+                        why = crate::crate_words::said(t.reason.as_deref().unwrap_or_default())
                     )),
-            })
+                },
+            )
             .when(!bars.is_empty(), |d| {
                 d.child(
                     div()
@@ -607,13 +640,18 @@ impl CockpitToolView {
             .child(
                 div()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(t.title.clone()),
+                    .child(tile_title(&t.id, &t.title)),
             )
             .children(detail(t).into_iter().map(move |(head, lines)| {
                 div()
                     .flex()
                     .flex_col()
-                    .child(div().pt_1().text_color(c(p.ui_dim)).child(head))
+                    .child(
+                        div()
+                            .pt_1()
+                            .text_color(c(p.ui_dim))
+                            .child(heading_words(head)),
+                    )
                     .children(
                         lines
                             .into_iter()
@@ -622,7 +660,7 @@ impl CockpitToolView {
             }))
             .semantics(
                 Semantics::new(Role::Group)
-                    .name(t.title.clone())
+                    .name(tile_title(&t.id, &t.title))
                     .test_id("cockpit-detail"),
             )
     }
@@ -631,24 +669,34 @@ impl CockpitToolView {
     /// (`SPEC-0352` v9 behaviour 129).
     fn export_row(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let mut entries: Vec<_> = [
-            ("cockpit-export-copy-csv", "Copy as CSV", Format::Csv, false),
+            (
+                "cockpit-export-copy-csv",
+                t!("b2-cockpit-copy-csv"),
+                Format::Csv,
+                false,
+            ),
             (
                 "cockpit-export-copy-markdown",
-                "Copy as Markdown",
+                t!("b2-cockpit-copy-markdown"),
                 Format::Markdown,
                 false,
             ),
-            ("cockpit-export-save-csv", "Save as CSV…", Format::Csv, true),
+            (
+                "cockpit-export-save-csv",
+                t!("b2-cockpit-save-csv"),
+                Format::Csv,
+                true,
+            ),
             (
                 "cockpit-export-save-markdown",
-                "Save as Markdown…",
+                t!("b2-cockpit-save-markdown"),
                 Format::Markdown,
                 true,
             ),
         ]
         .into_iter()
         .map(|(id, title, format, save)| {
-            let b = self.button(id.into(), title.into(), false, cx, move |this, cx| {
+            let b = self.button(id.into(), title, false, cx, move |this, cx| {
                 if !save {
                     this.copy_export(format, cx);
                 }
@@ -665,7 +713,7 @@ impl CockpitToolView {
         entries.push(
             self.button(
                 "cockpit-export-save-pdf".into(),
-                "Save as PDF…".into(),
+                t!("b2-cockpit-save-pdf"),
                 false,
                 cx,
                 |_, _| {},
@@ -695,8 +743,8 @@ impl CockpitToolView {
                 let title = TILES
                     .iter()
                     .find(|t| t.0 == id)
-                    .map_or(id.as_str(), |t| t.1)
-                    .to_owned();
+                    .map_or(id.as_str(), |t| t.1);
+                let title = tile_title(id, title);
                 let (up, down) = (id.clone(), id.clone());
                 div()
                     .flex()
@@ -727,7 +775,12 @@ impl CockpitToolView {
                     })
                     .semantics(
                         Semantics::new(Role::ListItem)
-                            .name(format!("{title}, place {} of {}", at + 1, last + 1))
+                            .name(t!(
+                                "b2-cockpit-place",
+                                title = title.as_str(),
+                                at = at + 1,
+                                of = last + 1
+                            ))
                             .test_id(format!("cockpit-order-{id}")),
                     )
             })
@@ -737,11 +790,11 @@ impl CockpitToolView {
             .flex_wrap()
             .items_center()
             .gap_1()
-            .child(div().text_color(c(p.ui_dim)).child("Order"))
+            .child(div().text_color(c(p.ui_dim)).child(t!("b2-cockpit-order")))
             .children(items)
             .semantics(
                 Semantics::new(Role::List)
-                    .name("Order")
+                    .name(t!("b2-cockpit-order"))
                     .test_id("cockpit-order"),
             )
     }
@@ -764,7 +817,7 @@ impl CockpitToolView {
                         let n = name.clone();
                         self.button(
                             format!("cockpit-bound-{name}-{}", b.label().to_lowercase()),
-                            b.label().into(),
+                            b.words(),
                             b == bound,
                             cx,
                             move |this, cx| this.set_threshold_bound(&n, b, cx),
@@ -792,7 +845,11 @@ impl CockpitToolView {
                     })
                     .semantics(
                         Semantics::new(Role::Group)
-                            .name(format!("Threshold on {name}: {}", bound.label()))
+                            .name(t!(
+                                "b2-cockpit-threshold-on",
+                                name = name.as_str(),
+                                bound = bound.words()
+                            ))
                             .test_id(format!("cockpit-threshold-{name}")),
                     )
             })
@@ -801,11 +858,15 @@ impl CockpitToolView {
             .flex()
             .flex_col()
             .gap_0p5()
-            .child(div().text_color(c(p.ui_dim)).child("Thresholds"))
+            .child(
+                div()
+                    .text_color(c(p.ui_dim))
+                    .child(t!("b2-cockpit-thresholds")),
+            )
             .children(lines)
             .child(div().flex().items_center().gap_1().child(self.button(
                 "cockpit-apply-thresholds".into(),
-                "Apply Thresholds".into(),
+                t!("b2-cockpit-apply-thresholds"),
                 false,
                 cx,
                 |this, cx| this.apply_thresholds(cx),
@@ -838,7 +899,7 @@ impl CockpitToolView {
                 let id = *id;
                 self.button(
                     format!("cockpit-choose-{id}"),
-                    format!("{} {title}", if on { "☑" } else { "☐" }),
+                    format!("{} {}", if on { "☑" } else { "☐" }, tile_title(id, title)),
                     on,
                     cx,
                     move |this, cx| this.toggle_tile(id, cx),
@@ -850,7 +911,7 @@ impl CockpitToolView {
             .map(|&d| {
                 self.button(
                     format!("cockpit-period-{d}"),
-                    format!("{d} days"),
+                    t!("b2-cockpit-days", n = d),
                     d == period,
                     cx,
                     move |this, cx| this.set_period(d, cx),
@@ -875,7 +936,7 @@ impl CockpitToolView {
                     .flex()
                     .gap_1()
                     .items_center()
-                    .child(div().text_color(c(p.ui_dim)).child("Period"))
+                    .child(div().text_color(c(p.ui_dim)).child(t!("b2-cockpit-period")))
                     .children(periods),
             )
             .child(self.order(cx))
@@ -883,7 +944,7 @@ impl CockpitToolView {
             .child(self.budget_row(cx))
             .semantics(
                 Semantics::new(Role::Group)
-                    .name("Customize")
+                    .name(t!("b2-cockpit-customize"))
                     .test_id("cockpit-customize-panel"),
             )
     }
@@ -946,9 +1007,9 @@ impl Render for CockpitToolView {
             )
             .tip(&PORTFOLIO);
         let message = if !self.model.computed() {
-            Some(COMPUTING.to_owned())
+            Some(t!("b2-cockpit-computing"))
         } else {
-            self.model.error().map(str::to_owned)
+            self.model.error().map(crate::crate_words::said)
         };
         let grid: Vec<_> = tiles
             .iter()
@@ -1024,7 +1085,7 @@ impl Render for CockpitToolView {
                                 .children(grid)
                                 .semantics(
                                     Semantics::new(Role::List)
-                                        .name("Cockpit tiles")
+                                        .name(t!("b2-cockpit-tiles"))
                                         .test_id("cockpit-grid"),
                                 ),
                         )
@@ -1037,6 +1098,6 @@ impl Render for CockpitToolView {
 fn format_label(format: Format) -> &'static str {
     match format {
         Format::Csv => "CSV",
-        Format::Markdown => "Markdown",
+        Format::Markdown => "Markdown", // not-shown: the name of a format
     }
 }

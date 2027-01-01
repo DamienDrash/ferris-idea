@@ -203,11 +203,11 @@ pub fn set_compact_mode(on: bool) {
 /// scheme (`Light` with plain method declarations, `SPEC-0060` v13 behaviour 19) is not offered
 /// apart from its theme.
 pub const EDITOR_SCHEMES: [(&str, ThemeId); 5] = [
-    ("Ferris IDEA Dark", ThemeId::FerrisIdeaDark),
-    ("Ferris IDEA Light", ThemeId::FerrisIdeaLight),
-    ("Islands Dark", ThemeId::IslandsDark),
-    ("Dark", ThemeId::Dark),
-    ("Light", ThemeId::Light),
+    ("Ferris IDEA Dark", ThemeId::FerrisIdeaDark), // not-shown: name of a colour scheme
+    ("Ferris IDEA Light", ThemeId::FerrisIdeaLight), // not-shown: name of a colour scheme
+    ("Islands Dark", ThemeId::IslandsDark),        // not-shown: name of a colour scheme
+    ("Dark", ThemeId::Dark),                       // not-shown: name of a colour scheme
+    ("Light", ThemeId::Light),                     // not-shown: name of a colour scheme
 ];
 
 /// The editor scheme chosen apart from the theme: 0 for the theme's own, else the index in
@@ -349,10 +349,12 @@ impl Reader<'_> {
             .find_map(|k| Some((k, self.theme.unresolved(k)?)));
         self.notes.push(match unknown {
             Some((k, value)) => format!(
+                // not-shown: a note for the log and tests
                 "theme `{name}`: `{k}` names the unknown colour `{value}`; a colour derived \
                  from the theme's background and text is used"
             ),
             None => format!(
+                // not-shown: a note for the log and tests
                 "theme `{name}`: `{key}` is not set; a colour derived from the theme's \
                  background and text is used"
             ),
@@ -385,7 +387,8 @@ impl Palette {
         let mut plain = |what: &str, value: Option<u32>, default: u32| {
             value.unwrap_or_else(|| {
                 notes.push(format!(
-                    "scheme `{}`: `TEXT` has no {what}; the default of a {} scheme is used",
+                    // not-shown: a note for the log and tests
+                    "scheme `{}`: `TEXT` has no {what}; the default of a {} scheme is used", // not-shown: a note for the log and tests
                     scheme.name,
                     if dark { "dark" } else { "light" }
                 ));
@@ -393,12 +396,12 @@ impl Palette {
             })
         };
         let fg = plain(
-            "FOREGROUND",
+            "FOREGROUND", // not-shown: a note for the log and tests
             text.foreground,
             if dark { 0xbcbec4 } else { 0x080808 },
         );
         let bg = plain(
-            "BACKGROUND",
+            "BACKGROUND", // not-shown: a note for the log and tests
             text.background,
             if dark { 0x1e1f22 } else { 0xffffff },
         );

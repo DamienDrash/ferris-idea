@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ferris_idea_i18n::{Protected, protected, t};
 use ferris_idea_remote::ConnState;
-use ferris_idea_session::room::access::runner_warning;
+
 use ferris_idea_session::{ErrorCode, RpcError};
 use gpui::{
     AnyElement, ClipboardItem, Context, FocusHandle, KeyDownEvent, Window, div, prelude::*, px,
@@ -16,11 +16,11 @@ use gpui::{
 use serde_json::{Value, json};
 
 use super::{WorkbenchView, c, status_widget};
-use crate::ai_chat_view::NOT_FROM_KEYBOARD;
 use crate::dialog_keys::{Control, DialogKey, DialogKeys};
 use crate::palette::Palette;
 use crate::room_share_model::{
-    Connection, Lifetime, PERSON_ROLES, ShareModel, ShareRole, Widget, remaining,
+    Connection, Lifetime, PERSON_ROLES, ShareModel, ShareRole, Widget, remaining, role_button,
+    role_word,
 };
 use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
 use crate::tips::Tipped;
@@ -389,7 +389,7 @@ impl WorkbenchView {
         };
         cx.write_to_clipboard(ClipboardItem::new_string(link));
         if let Some(d) = self.share_mut() {
-            d.model.note = Some("Copied the link to the clipboard".into());
+            d.model.note = Some(protected!("d2-room-copied").to_string());
         }
         cx.notify();
     }
@@ -497,7 +497,7 @@ impl WorkbenchView {
         match d.keys.key(event, &controls, window, cx) {
             DialogKey::Pass => return,
             DialogKey::Taken => {}
-            DialogKey::Refused => self.status = Some(NOT_FROM_KEYBOARD.into()),
+            DialogKey::Refused(why) => self.status = Some(why.text_in_dialog()),
             DialogKey::Close => self.close_share_dialog(window, cx),
             DialogKey::Press(id) => self.share_press(&id, window, cx),
         }
@@ -529,8 +529,8 @@ impl WorkbenchView {
             m.confirming().map(|i| m.row_key(i)),
             m.asking_runner().map(|i| m.row_key(i)),
         ) {
-            (Some(k), _) => (format!("remove {k}"), format!("room-share-remove-keep-{k}")),
-            (None, Some(k)) => (format!("runner {k}"), format!("room-share-runner-no-{k}")),
+            (Some(k), _) => (format!("remove {k}"), format!("room-share-remove-keep-{k}")), // not-shown: a key of the controls, no text
+            (None, Some(k)) => (format!("runner {k}"), format!("room-share-runner-no-{k}")), // not-shown: a key of the controls, no text
             (None, None) => (String::new(), back.unwrap_or_default()),
         };
         let asks = !stage.is_empty();
@@ -659,7 +659,11 @@ impl WorkbenchView {
         let host = r.live.host();
         let title: Protected = match m.local {
             Some(_) => protected!("share-of", project = r.live.folder().as_str()),
-            None => Protected::english(format!("Share {} on {host}", r.live.folder())),
+            None => protected!(
+                "d2-room-share-of",
+                project = r.live.folder().as_str(),
+                host = host.as_str()
+            ),
         };
         let decide: Vec<String> = (controls(m).into_iter())
             .filter(|x| x.decides)
@@ -707,6 +711,7 @@ impl WorkbenchView {
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(title.to_string()),
             )
+            .children(crate::language::own_words())
             .child(
                 div()
                     .id("room-share-summary")
@@ -772,42 +777,43 @@ impl WorkbenchView {
         } else if m.known() && m.room_name().is_none() {
             body = body.child(div().flex().child(button(
                 "room-share-start",
-                "Start Room".into(),
+                protected!("d2-room-start"),
                 true,
             )));
         }
         if m.offers_links() {
-            let mut roles = div()
-                .flex()
-                .items_center()
-                .gap_1()
-                .child(div().w(px(70.)).text_color(c(p.ui_muted)).child("Role"));
+            let mut roles = div().flex().items_center().gap_1().child(
+                div()
+                    .w(px(70.))
+                    .text_color(c(p.ui_muted))
+                    .child(protected!("d2-room-role").to_string()),
+            );
             for role in ShareRole::ALL {
                 let on = m.choice_role == role;
-                roles = roles.child(button(role_id(role), role.label().into(), on));
+                roles = roles.child(button(role_id(role), role.label(), on));
             }
             let mut lives = div().flex().items_center().gap_1().child(
                 div()
                     .w(px(70.))
                     .text_color(c(p.ui_muted))
-                    .child("Works for"),
+                    .child(protected!("d2-room-works-for").to_string()),
             );
             for life in Lifetime::ALL {
                 let on = m.choice_life == life;
-                lives = lives.child(button(life_id(life), life.label().into(), on));
+                lives = lives.child(button(life_id(life), life.label(), on));
             }
             body = body
                 .child(
                     div()
                         .mt_1()
                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child("New link"),
+                        .child(protected!("d2-room-new-link").to_string()),
                 )
                 .child(roles)
                 .child(lives)
                 .child(div().flex().child(button(
                     "room-share-create",
-                    "Create Link".into(),
+                    protected!("d2-room-create-link"),
                     m.fresh().is_none(),
                 )));
             if let Some(f) = m.fresh() {
@@ -828,13 +834,19 @@ impl WorkbenchView {
                                     .text_xs()
                                     .child(f.link.clone()),
                             )
-                            .child(button("room-share-copy", "Copy".into(), true)),
+                            .child(button("room-share-copy", protected!("d2-room-copy"), true)),
                     )
-                    .child(div().text_xs().text_color(c(p.ui_muted)).child(format!(
-                        "{} link, {}. Shown only now. Whoever gets it also needs an account on {host} or a paired device of it.",
-                        f.role,
-                        remaining(f.expires, now)
-                    )));
+                    .child(
+                        div().text_xs().text_color(c(p.ui_muted)).child(
+                            protected!(
+                                "d2-room-link-fresh",
+                                role = role_word(&f.role),
+                                ends = remaining(f.expires, now),
+                                host = host.as_str()
+                            )
+                            .to_string(),
+                        ),
+                    );
             }
             if let Some(note) = &m.note {
                 body = body.child(
@@ -849,10 +861,14 @@ impl WorkbenchView {
                 div()
                     .mt_1()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("Links in force"),
+                    .child(protected!("d2-room-links-in-force").to_string()),
             );
             if m.links().is_empty() {
-                body = body.child(div().text_color(c(p.ui_dim)).child("No link works now"));
+                body = body.child(
+                    div()
+                        .text_color(c(p.ui_dim))
+                        .child(protected!("d2-room-no-link").to_string()),
+                );
             }
             for l in m.links() {
                 body = body.child(
@@ -867,7 +883,7 @@ impl WorkbenchView {
                         )))
                         .child(button(
                             &format!("room-share-revoke-{}", l.id),
-                            "Revoke".into(),
+                            protected!("d2-room-revoke"),
                             false,
                         )),
                 );
@@ -878,7 +894,7 @@ impl WorkbenchView {
                 div()
                     .mt_1()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("People"),
+                    .child(protected!("d2-room-people").to_string()),
             );
             if m.local.is_some() && m.people().iter().all(|x| x.you) {
                 body = body.child(
@@ -908,16 +924,16 @@ impl WorkbenchView {
                 let key = person.id.as_deref().map(|i| m.row_key(i));
                 let key = key.unwrap_or_default();
                 if person.role_changes() {
-                    for (role, label) in PERSON_ROLES {
+                    for (role, _) in PERSON_ROLES {
                         let id = format!("room-share-person-{role}-{key}");
-                        row = row.child(button(&id, label.into(), person.role == role));
+                        row = row.child(button(&id, role_button(role), person.role == role));
                     }
                 }
                 let asked = |id: Option<&str>| id.is_some() && id == person.id.as_deref();
                 let asks_remove = person.removable && asked(m.confirming());
                 if person.removable && !asks_remove {
                     let id = format!("room-share-remove-{key}");
-                    row = row.child(button(&id, "Remove".into(), false));
+                    row = row.child(button(&id, protected!("d2-room-remove"), false));
                 }
                 body = body.child(row);
                 // The question has a line of its own, as Runner's: the name stays in view.
@@ -928,20 +944,19 @@ impl WorkbenchView {
                             .items_center()
                             .gap_2()
                             .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_color(c(p.error_text))
-                                    .child(format!("Remove {}?", person.name)),
+                                div().flex_1().min_w_0().text_color(c(p.error_text)).child(
+                                    protected!("d2-room-remove-ask", name = person.name.as_str())
+                                        .to_string(),
+                                ),
                             )
                             .child(button(
                                 &format!("room-share-remove-yes-{key}"),
-                                "Remove".into(),
+                                protected!("d2-room-remove"),
                                 false,
                             ))
                             .child(button(
                                 &format!("room-share-remove-keep-{key}"),
-                                "Keep".into(),
+                                protected!("d2-room-keep"),
                                 true,
                             )),
                     );
@@ -964,17 +979,22 @@ impl WorkbenchView {
                                             name = person.name.as_str()
                                         )
                                         .to_string(),
-                                        None => runner_warning(&person.name, &host),
+                                        None => protected!(
+                                            "d2-room-runner-warning",
+                                            name = person.name.as_str(),
+                                            host = host.as_str()
+                                        )
+                                        .to_string(),
                                     }),
                             )
                             .child(button(
                                 &format!("room-share-runner-yes-{key}"),
-                                "Make Runner".into(),
+                                protected!("d2-room-make-runner"),
                                 false,
                             ))
                             .child(button(
                                 &format!("room-share-runner-no-{key}"),
-                                "Cancel".into(),
+                                protected!("d2-room-cancel"),
                                 true,
                             )),
                     );
@@ -983,8 +1003,9 @@ impl WorkbenchView {
         }
         // The room's history, reachable from the room widget's dialog (v9 behaviour 61).
         let history = m.room_name().is_some();
-        let history = history.then(|| button("room-share-history", "History".into(), false));
-        let close = button("room-share-close", "Close".into(), false);
+        let history =
+            history.then(|| button("room-share-history", protected!("d2-room-history"), false));
+        let close = button("room-share-close", protected!("d2-room-close"), false);
         body = body.child(
             div()
                 .flex()

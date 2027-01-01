@@ -5,6 +5,7 @@
 //! restore and what the dialog says before and after. Pure: the window feeds it the room's
 //! answers and the time; nothing here touches a window or the network.
 
+use ferris_idea_i18n::{protected, t};
 use std::collections::{BTreeSet, HashMap};
 
 use serde_json::{Value, json};
@@ -15,9 +16,13 @@ use crate::room_model::shown_name;
 /// Room History… in the File menu and Find Action (behaviour 61).
 pub const SHOW_HISTORY: &str = "Room.ShowHistory";
 /// The status line when there is no room to show (behaviour 61).
-pub const HISTORY_NEEDS_ROOM: &str = "Room history needs a project room (File › Share Project…)";
+pub fn history_needs_room() -> String {
+    t!("d2-history-needs-room")
+}
 /// What a person below `editor` reads instead of Restore (behaviour 65).
-pub const RESTORE_NEEDS_ROLE: &str = "Restoring needs the role editor or higher in this room.";
+pub fn restore_needs_role() -> String {
+    protected!("d2-history-needs-role").to_string()
+}
 /// How many of the newest journal entries the dialog asks for (behaviour 62).
 pub const LOAD_ENTRIES: u64 = 1000;
 /// The longest pause within one editing phase, in milliseconds (behaviour 62).
@@ -31,7 +36,9 @@ pub const CONTEXT: usize = 2;
 /// Names a summary lists before "and N more" (behaviour 62).
 pub const NAMES_SHOWN: usize = 3;
 /// The author shown for changes from outside the room (behaviour 62).
-pub const OUTSIDE: &str = "Outside the room";
+pub fn outside() -> String {
+    t!("d2-history-outside")
+}
 
 /// What one journal entry did.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,15 +78,19 @@ impl Change {
     /// How the summary says it.
     fn phrase(&self) -> String {
         match self {
-            Self::Text(p) => format!("Edited {}", shown_text(p)),
-            Self::Created(p) => format!("Created {}", shown_text(p)),
-            Self::CreatedDir(p) => format!("Created folder {}", shown_text(p)),
+            Self::Text(p) => t!("d2-history-edited", what = shown_text(p)),
+            Self::Created(p) => t!("d2-history-created", what = shown_text(p)),
+            Self::CreatedDir(p) => t!("d2-history-created-folder", what = shown_text(p)),
             Self::Renamed { from, to } => {
-                format!("Renamed {} to {}", shown_text(from), shown_text(to))
+                t!(
+                    "d2-history-renamed",
+                    from = shown_text(from),
+                    to = shown_text(to)
+                )
             }
-            Self::Deleted(p) => format!("Deleted {}", shown_text(p)),
-            Self::Changed(p) => format!("Changed {} outside the room", shown_text(p)),
-            Self::Version(n) => format!("Version “{}”", shown_text(n)),
+            Self::Deleted(p) => t!("d2-history-deleted", what = shown_text(p)),
+            Self::Changed(p) => t!("d2-history-changed-outside", what = shown_text(p)),
+            Self::Version(n) => t!("d2-history-version", name = shown_text(n)),
         }
     }
 }
@@ -105,28 +116,30 @@ impl Entry {
     /// An entry of `room.history`; `None` when it is malformed.
     pub fn from_json(v: &Value) -> Option<Self> {
         let text = |k: &str| v[k].as_str().map(str::to_owned);
-        let path = || text("path").filter(|p| !p.is_empty());
+        let path = || text("path").filter(|p| !p.is_empty()); // not-shown: a field of the room's journal
         let change = match v["kind"].as_str()? {
-            "text" => Change::Text(text("doc").filter(|d| !d.is_empty())?),
+            // not-shown: a field of the room's journal
+            "text" => Change::Text(text("doc").filter(|d| !d.is_empty())?), // not-shown: a field of the room's journal
             "file" => match v["change"].as_str()? {
+                // not-shown: a field of the room's journal
                 "created" => Change::Created(path()?),
                 "created-dir" => Change::CreatedDir(path()?),
                 "renamed" => Change::Renamed {
-                    from: text("from").filter(|p| !p.is_empty())?,
+                    from: text("from").filter(|p| !p.is_empty())?, // not-shown: a field of the room's journal
                     to: path()?,
                 },
                 "deleted" => Change::Deleted(path()?),
                 "changed" => Change::Changed(path()?),
                 _ => return None,
             },
-            "version" => Change::Version(text("name")?),
+            "version" => Change::Version(text("name")?), // not-shown: a field of the room's journal
             _ => return None,
         };
-        let author = text("author").unwrap_or_default();
+        let author = text("author").unwrap_or_default(); // not-shown: a field of the room's journal
         Some(Self {
             seq: v["seq"].as_u64().filter(|s| *s > 0)?,
-            time: v["time"].as_u64()?,
-            actor: text("actor").unwrap_or_else(|| author.clone()),
+            time: v["time"].as_u64()?, // not-shown: a field of the room's journal
+            actor: text("actor").unwrap_or_else(|| author.clone()), // not-shown: a field of the room's journal
             author,
             group: v["group"].as_u64()?,
             change,
@@ -136,7 +149,7 @@ impl Entry {
     /// The name the row shows (behaviour 62).
     fn shown_author(&self) -> String {
         if self.actor == "disk" {
-            OUTSIDE.to_owned()
+            outside()
         } else {
             shown_name(&self.author)
         }
@@ -157,7 +170,11 @@ fn moved(name: &str, from: &str, to: &str) -> Option<String> {
 fn listed(items: &[String]) -> String {
     let shown = items[..items.len().min(NAMES_SHOWN)].join(", ");
     if items.len() > NAMES_SHOWN {
-        format!("{shown} and {} more", items.len() - NAMES_SHOWN)
+        t!(
+            "d2-history-and-more",
+            shown = shown,
+            n = items.len() - NAMES_SHOWN
+        )
     } else {
         shown
     }
@@ -235,9 +252,9 @@ impl Row {
             })
             .collect();
         if edited.len() == self.changes.len() {
-            let mut s = format!("Edited {}", listed(&edited));
+            let mut s = t!("d2-history-edited", what = listed(&edited));
             if self.groups.len() > 1 {
-                s.push_str(&format!(" ({} changes)", self.groups.len()));
+                s.push_str(&t!("d2-history-changes", n = self.groups.len()));
             }
             return s;
         }
@@ -366,7 +383,7 @@ impl HistoryModel {
 
     /// The window's own role, from `room.status`.
     pub fn set_role(&mut self, status: &Value, own: &str) {
-        self.role = status["participants"]
+        self.role = status["participants"] // not-shown: a field of the room's journal
             .as_array()
             .and_then(|l| l.iter().find(|p| p["client"] == own))
             .and_then(|p| p["role"].as_str())
@@ -380,7 +397,7 @@ impl HistoryModel {
 
     /// The parameters of `room.history` after `room.status` said where the journal stands.
     pub fn history_params(status: &Value) -> Value {
-        let seq = status["seq"].as_u64().unwrap_or(0);
+        let seq = status["seq"].as_u64().unwrap_or(0); // not-shown: a field of the room's journal
         json!({ "since": seq.saturating_sub(LOAD_ENTRIES), "limit": LOAD_ENTRIES })
     }
 
@@ -446,10 +463,7 @@ impl HistoryModel {
         if let Some(name) = row.version() {
             files.push(said(
                 String::new(),
-                format!(
-                    "Version “{}” marks this point. Restore this version brings every file changed after it back to how it was here.",
-                    shown_text(name)
-                ),
+                t!("d2-history-marks", name = shown_text(name)),
             ));
         }
         let created: Vec<&str> = row
@@ -516,10 +530,7 @@ impl HistoryModel {
                 let (lines, added, removed) =
                     diff_lines(before, a["after"].as_str().unwrap_or_default());
                 if lines.is_empty() {
-                    FileState::Said(format!(
-                        "{} reads the same before and after",
-                        shown_text(&f.doc)
-                    ))
+                    FileState::Said(t!("d2-history-same", file = shown_text(&f.doc)))
                 } else {
                     FileState::Shown {
                         lines,
@@ -607,14 +618,19 @@ impl HistoryModel {
     /// The question of the first click.
     pub fn question(&self) -> String {
         let n = self.restore_docs().len();
-        let files = if n == 1 {
-            "1 file to how it was".to_owned()
-        } else {
-            format!("{n} files to how they were")
-        };
+
         match self.selected().and_then(Row::version) {
-            Some(name) => format!("Restore {files} at version “{}”?", shown_text(name)),
-            None => format!("Restore {files} after this change?"),
+            Some(name) if n == 1 => {
+                protected!("d2-history-restore-one-version", version = shown_text(name)).to_string()
+            }
+            Some(name) => protected!(
+                "d2-history-restore-many-version",
+                n = n,
+                version = shown_text(name)
+            )
+            .to_string(),
+            None if n == 1 => protected!("d2-history-restore-one-change").to_string(),
+            None => protected!("d2-history-restore-many-change", n = n).to_string(),
         }
     }
 
@@ -635,9 +651,9 @@ impl HistoryModel {
                 let n = a["changes"].as_u64().unwrap_or(0);
                 self.error = None;
                 self.note = Some(match n {
-                    0 => "Nothing to restore: the files already read like this.".to_owned(),
-                    1 => "Restored 1 file. The room's undo takes it back.".to_owned(),
-                    n => format!("Restored {n} files. The room's undo takes it back."),
+                    0 => protected!("d2-history-nothing-to-restore").to_string(),
+                    1 => protected!("d2-history-restored-one").to_string(),
+                    n => protected!("d2-history-restored-many", n = n).to_string(),
                 });
             }
             Err(reason) => {
@@ -753,7 +769,7 @@ mod tests {
             rows[2].summary(),
             "Edited x.txt, Edited y.txt, Created z.txt and 1 more"
         );
-        assert_eq!(rows[1].author, OUTSIDE);
+        assert_eq!(rows[1].author, outside());
         assert_eq!(rows[0].summary(), "Version “v1”");
         assert_eq!(rows[0].author, "Ann", "control characters dropped");
         assert_eq!(rows[0].byline(103_000 + 120_000), "Ann · 2 min ago");

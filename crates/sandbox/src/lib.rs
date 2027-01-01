@@ -15,6 +15,7 @@ use std::process::{Child, Command, Stdio};
 
 use serde::Serialize;
 
+pub mod engine;
 pub mod layers;
 #[cfg(target_os = "linux")]
 pub mod linux;

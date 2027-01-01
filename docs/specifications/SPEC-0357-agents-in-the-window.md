@@ -1,6 +1,6 @@
 # SPEC-0357: Agents in the window
 
-- **Version:** 5.9 · **Date:** 2026-12-15 (v5.9: the person starts a terminal agent from + in its
+- **Version:** 5.10 · **Date:** 2026-12-30 (v5.10: hosted agents can go on without the window, behaviour 22); 2026-12-15 (v5.9: the person starts a terminal agent from + in its
   confined terminal, and its session shows that terminal read-only; behaviour 35, AK-24) ·
   2026-12-15 (v5.8: the confined terminal exists in the agent host,
   SPEC-0348 v9.4 behaviours 60–61; its start in the window is still open; behaviour 35) · 2026-12-15 (v5.7: Start in terminal and Continue are reserved for
@@ -461,6 +461,8 @@ window could show, so a hosted agent could never change anything (OBS-0121 F4).
     (working)`, also while an answer is being written (the reference asks only while a background
     command runs). Choosing to close ends the hosted agents and the terminal sessions with the
     window; nothing is cut off without that question. [SPEC-0261 v6, SPEC-0094 v3, OBS-0121 R22]
+    **v5.10:** hosted agents go on without the window when the person says so (SPEC-0393 behaviour 5); terminal
+    sessions end with it. [SPEC-0393]
 
 ### The Claude ACP adapter and the Claude plan (v2)
 23. *(v5.1: replaced by SPEC-0368 behaviour 37 — the adapter runs the person's installed Claude

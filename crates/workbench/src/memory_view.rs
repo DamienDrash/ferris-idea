@@ -7,25 +7,26 @@
 //! its Delete declares `write` and a team entry an agent wrote offers Confirm for the team
 //! (v8 behaviour 23a). The model is [`crate::memory_model`].
 
+use crate::said::Said;
+use ferris_idea_i18n::{protected, t};
 use std::path::PathBuf;
+use std::rc::Rc;
 
-use ferris_idea_core::memory::{Layer, NOTE, team::TEAM_FILE};
-use gpui::{Context, Entity, FocusHandle, Window, div, prelude::*, px};
+use ferris_idea_core::memory::{Layer, team::TEAM_FILE};
+use gpui::{Context, Entity, FocusHandle, KeyDownEvent, Window, div, prelude::*, px};
 
 use crate::editor_view::EditorView;
 
-use crate::memory_model::{self as model, EntryRow, Loaded, SESSION_NOTE};
+use crate::dialog_keys::Control;
+use crate::memory_model::{self as model, EntryRow, Loaded};
 use crate::palette::{Palette, Status};
 use crate::semantics::{Annotated, AxAction, Effect, Reserved, Role, Semantics};
+use crate::tool_keys::{Press, ToolKey, ToolKeys};
 use crate::workbench_view::c;
 
-/// What the window shows for a project on another machine (behaviour 17).
-pub const REMOTE: &str = "Memory is shown for projects on this machine only";
-/// What the window shows without entries (behaviour 17).
-pub const EMPTY: &str = "No memory entries for this project";
 /// The line below the Team heading (v8 behaviour 23a).
 pub fn team_line() -> String {
-    format!("Shared with the project in {TEAM_FILE}")
+    t!("memory-team-line", file = TEAM_FILE)
 }
 
 /// The Memory tool window.
@@ -38,11 +39,17 @@ pub struct MemoryToolView {
     read_once: bool,
     busy: bool,
     /// The last message and whether it is a refusal.
-    message: Option<(String, bool)>,
+    message: Option<(Said, bool)>,
+    /// The language the entries were read in.
+    language: u64,
+    /// The next read is for another language: what the window said stays.
+    keep_message: bool,
     remote: bool,
     /// The entry whose text is in the field (behaviour 18a).
     editing: Option<String>,
     field: Entity<EditorView>,
+    /// The buttons by keyboard.
+    keys: ToolKeys<Self>,
 }
 
 /// A change the window makes as the person.
@@ -51,6 +58,9 @@ enum Change {
     /// Entry, new text, confirm as mine.
     Edit(String, Option<String>, bool),
 }
+
+/// What a button does with its entry.
+type Handler = dyn Fn(&mut MemoryToolView, &str, &mut Context<MemoryToolView>);
 
 impl MemoryToolView {
     /// The window of the project at `root`, with the memory beside the grant file `grant`.
@@ -63,9 +73,12 @@ impl MemoryToolView {
             read_once: false,
             busy: false,
             message: None,
+            language: ferris_idea_i18n::revision(),
+            keep_message: false,
             remote: false,
             editing: None,
             field: cx.new(EditorView::field),
+            keys: ToolKeys::new(),
         }
     }
 
@@ -90,8 +103,8 @@ impl MemoryToolView {
     }
 
     /// The last message and whether it is a refusal.
-    pub fn message(&self) -> Option<(&str, bool)> {
-        self.message.as_ref().map(|(m, e)| (m.as_str(), *e))
+    pub fn message(&self) -> Option<(String, bool)> {
+        self.message.as_ref().map(|(m, e)| (m.text(), *e))
     }
 
     /// Uses the grant file `grant` from now on.
@@ -167,7 +180,8 @@ impl MemoryToolView {
         }
         let Some(grant) = self.grant.clone() else {
             self.read_once = true;
-            self.message = Some(("No settings folder: memory cannot be read".into(), true));
+            let why = Said::new(|| t!("memory-no-settings"));
+            self.message = Some((why, true));
             cx.notify();
             return;
         };
@@ -189,11 +203,15 @@ impl MemoryToolView {
                     this.editing = None;
                 }
                 this.read_once = true;
+                // What a key was about to decide may read otherwise now.
+                this.keys.content_changed();
                 this.loaded = loaded;
-                this.message = done.map(|d| match d {
-                    Ok(m) => (m, false),
-                    Err(e) => (e, true),
-                });
+                if !std::mem::take(&mut this.keep_message) || done.is_some() {
+                    this.message = done.map(|d| match d {
+                        Ok(m) => (m, false),
+                        Err(e) => (Said::from(e), true),
+                    });
+                }
                 cx.notify();
             });
         })
@@ -203,9 +221,11 @@ impl MemoryToolView {
 
     /// A small button of a row: `label`, its test id `memory-<first word of label>-<id>`, its
     /// effect, and whether it is reserved for the person and why.
+    #[allow(clippy::too_many_arguments)]
     fn button(
         &self,
-        label: &'static str,
+        label: &str,
+        key: &str,
         id: &str,
         effect: Effect,
         reserved: Option<Reserved>,
@@ -213,19 +233,24 @@ impl MemoryToolView {
         handler: impl Fn(&mut Self, &str, &mut Context<Self>) + 'static,
     ) -> gpui::AnyElement {
         let p = Palette::current();
-        let key = label.split(' ').next().unwrap_or(label).to_lowercase();
         let test_id = format!("memory-{key}-{id}");
         let mut sem = Semantics::new(Role::Button)
             .name(label)
             .test_id(test_id.clone())
             .enabled(!self.busy)
+            .focused(self.keys.on(&test_id))
             .action(AxAction::Click)
             .effects(&[effect]);
         if let Some(reserved) = reserved {
             sem = sem.reserved(reserved);
         }
-        let id = id.to_owned();
-        div()
+        // Whatever is reserved or writes takes only the person's key.
+        let control =
+            Control::button(test_id.clone()).decides(reserved.is_some() || effect == Effect::Write);
+        let handler: Rc<Handler> = Rc::new(handler);
+        let (id, by_key, of) = (id.to_owned(), handler.clone(), id.to_owned());
+        let press: Press<Self> = Rc::new(move |this, _, cx| by_key(this, &of, cx));
+        let button = div()
             .id(gpui::SharedString::from(test_id))
             .h(px(22.))
             .px(px(6.))
@@ -235,41 +260,66 @@ impl MemoryToolView {
             .rounded(px(4.))
             .text_color(c(p.ui_muted))
             .hover(|s| s.bg(c(p.toolbar_hover)))
-            .child(label)
+            .child(label.to_owned())
             .semantics(sem)
             .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
                 window.focus(&this.focus, cx);
                 handler(this, &id, cx);
-            }))
-            .into_any_element()
+            }));
+        (self.keys.stop(control, true, press, button, cx)).into_any_element()
+    }
+
+    /// The keys of the buttons and of the field.
+    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let field = self.field.read(cx).focus();
+        if event.keystroke.key == "escape" && self.editing.is_some() {
+            self.cancel_edit(cx);
+            window.focus(&self.focus, cx);
+            cx.stop_propagation();
+            return;
+        }
+        match self.keys.key(event, &self.focus, window, cx) {
+            ToolKey::Pass => return,
+            ToolKey::Taken => {}
+            ToolKey::Refused(why) => {
+                self.message = Some((Said::new(move || why.text()), true));
+            }
+            ToolKey::Press(press) => {
+                let before = self.editing.is_some();
+                press(self, window, cx);
+                // What opens a field gives it the keys.
+                if !before && self.editing.is_some() {
+                    window.focus(&field, cx);
+                }
+            }
+        }
+        cx.stop_propagation();
+        cx.notify();
     }
 
     fn entry_row(&self, r: &EntryRow, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let p = Palette::current();
-        // The user layer is the person's own settings (behaviour 18).
-        let delete_reserved = (r.layer == Layer::User).then_some(Reserved::Settings);
-        let delete = self.button(
-            "Delete",
-            &r.id,
-            Effect::Write,
-            delete_reserved,
-            cx,
-            |t, id, cx| t.delete(id, cx),
-        );
         // Only the person edits and confirms (behaviours 18a and 18b).
         let person = Some(Reserved::Decision);
-        let edit = self.button("Edit", &r.id, Effect::Write, person, cx, |t, id, cx| {
-            t.start_edit(id, cx)
-        });
+        let edit = self.button(
+            &String::from(protected!("memory-edit")),
+            "edit", // not-shown: part of the test id
+            &r.id,
+            Effect::Write,
+            person,
+            cx,
+            |t, id, cx| t.start_edit(id, cx),
+        );
         // A team entry becomes a member's, never the person's own (v8 behaviour 23a).
         let confirm_label = if r.layer == Layer::Team {
-            "Confirm for the team"
+            String::from(protected!("memory-confirm-team"))
         } else {
-            "Confirm as mine"
+            String::from(protected!("memory-confirm-mine"))
         };
         let confirm = (!r.mine).then(|| {
             self.button(
-                confirm_label,
+                &confirm_label,
+                "confirm", // not-shown: part of the test id
                 &r.id,
                 Effect::Write,
                 person,
@@ -277,6 +327,17 @@ impl MemoryToolView {
                 |t, id, cx| t.confirm(id, cx),
             )
         });
+        // The user layer is the person's own settings (behaviour 18).
+        let delete_reserved = (r.layer == Layer::User).then_some(Reserved::Settings);
+        let delete = self.button(
+            &String::from(protected!("memory-delete")),
+            "delete", // not-shown: part of the test id
+            &r.id,
+            Effect::Write,
+            delete_reserved,
+            cx,
+            |t, id, cx| t.delete(id, cx),
+        );
         let editor = (self.editing.as_deref() == Some(r.id.as_str())).then(|| {
             div()
                 .pt_1()
@@ -284,26 +345,36 @@ impl MemoryToolView {
                 .gap_1()
                 .items_center()
                 .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(crate::metrics::field_frame().child(self.field.clone()))
-                        .semantics(
-                            Semantics::new(Role::TextInput)
-                                .name("Entry text")
-                                .test_id("memory-edit-field"),
-                        ),
+                    self.keys.field(
+                        "memory-edit-field",
+                        self.field.read(cx).focus(),
+                        crate::metrics::field_frame()
+                            .child(self.field.clone())
+                            .semantics(
+                                Semantics::new(Role::TextInput)
+                                    .name(t!("memory-entry-text"))
+                                    .test_id("memory-edit-field"),
+                            ),
+                    ),
                 )
-                .child(
-                    self.button("Save", &r.id, Effect::Write, person, cx, |t, _, cx| {
-                        t.save_edit(cx)
-                    }),
-                )
-                .child(
-                    self.button("Cancel", &r.id, Effect::None, None, cx, |t, _, cx| {
-                        t.cancel_edit(cx)
-                    }),
-                )
+                .child(self.button(
+                    &String::from(protected!("memory-save")),
+                    "save", // not-shown: part of the test id
+                    &r.id,
+                    Effect::Write,
+                    person,
+                    cx,
+                    |t, _, cx| t.save_edit(cx),
+                ))
+                .child(self.button(
+                    &String::from(protected!("memory-cancel")),
+                    "cancel", // not-shown: part of the test id
+                    &r.id,
+                    Effect::None,
+                    None,
+                    cx,
+                    |t, _, cx| t.cancel_edit(cx),
+                ))
         });
         let meta_color = if r.untrusted {
             p.status_text(Status::Warning)
@@ -351,14 +422,22 @@ impl MemoryToolView {
 }
 
 impl Render for MemoryToolView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // SPEC-0369: what was read is worded in the language it was read in, so it is read again.
+        let language = ferris_idea_i18n::revision();
+        if self.language != language && self.read_once && !self.remote && !self.busy {
+            self.language = language;
+            self.keep_message = true;
+            self.refresh(cx);
+        }
+        self.keys.begin(window);
         let p = Palette::current();
         let message = if self.remote {
-            Some((REMOTE.to_owned(), false))
+            Some((t!("memory-remote"), false))
         } else if self.message.is_some() {
-            self.message.clone()
+            self.message.as_ref().map(|(m, e)| (m.text(), *e))
         } else if self.read_once && self.loaded.rows.is_empty() {
-            Some((EMPTY.to_owned(), false))
+            Some((t!("memory-empty"), false))
         } else {
             None
         };
@@ -371,11 +450,12 @@ impl Render for MemoryToolView {
             .rounded(px(4.))
             .text_color(c(p.ui_muted))
             .hover(|s| s.bg(c(p.toolbar_hover)))
-            .child("Refresh")
+            .child(t!("memory-refresh"))
             .semantics(
                 Semantics::new(Role::Button)
-                    .name("Refresh")
+                    .name(t!("memory-refresh"))
                     .test_id("memory-refresh")
+                    .focused(self.keys.on("memory-refresh"))
                     .action(AxAction::Click)
                     .effects(&[Effect::None]),
             )
@@ -384,6 +464,12 @@ impl Render for MemoryToolView {
                 this.message = None;
                 this.refresh(cx);
             }));
+        let press: Press<Self> = Rc::new(|this, _, cx| {
+            this.message = None;
+            this.refresh(cx);
+        });
+        let refresh =
+            (self.keys).stop(Control::button("memory-refresh"), false, press, refresh, cx);
         let warn = c(p.status_text(Status::Warning));
         let mut list = div()
             .id("memory-list")
@@ -391,18 +477,26 @@ impl Render for MemoryToolView {
             .min_h_0()
             .px_1()
             .overflow_y_scroll()
-            .children(self.loaded.problems.iter().map(|problem| {
+            .track_scroll(&self.keys.scroll)
+            .children(self.loaded.problems.iter().enumerate().map(|(i, problem)| {
+                let said = crate::crate_words::said(problem);
+                // Read out too: why an entry is missing is nowhere else.
                 div()
+                    .semantics(
+                        Semantics::new(Role::Status)
+                            .name(said.clone())
+                            .test_id(format!("memory-problem-{i}")),
+                    )
                     .px_2()
                     .text_color(warn)
                     .whitespace_normal()
-                    .child(problem.clone())
+                    .child(said)
             }));
         for (layer, title) in [
-            (Layer::Task, "Task"),
-            (Layer::Project, "Project"),
-            (Layer::Team, "Team"),
-            (Layer::User, "User"),
+            (Layer::Task, t!("memory-layer-task")),
+            (Layer::Project, t!("memory-layer-project")),
+            (Layer::Team, t!("memory-layer-team")),
+            (Layer::User, t!("memory-layer-user")),
         ] {
             let rows: Vec<EntryRow> = self.loaded.of(layer).cloned().collect();
             if rows.is_empty() {
@@ -438,9 +532,11 @@ impl Render for MemoryToolView {
                         .collect::<Vec<_>>(),
                 );
         }
+        self.keys.end(&self.focus, window, cx);
         div()
             .id("memory-tool-window")
             .track_focus(&self.focus)
+            .capture_key_down(cx.listener(Self::on_key))
             .size_full()
             .flex()
             .flex_col()
@@ -479,12 +575,16 @@ impl Render for MemoryToolView {
                     .text_xs()
                     .text_color(c(p.ui_dim))
                     .whitespace_normal()
-                    .child(format!("{NOTE} {SESSION_NOTE}.")),
+                    .child(format!(
+                        "{} {}",
+                        protected!("memory-note"),
+                        model::session_note()
+                    )),
             )
             .child(
                 list.semantics(
                     Semantics::new(Role::List)
-                        .name("Memory entries")
+                        .name(t!("memory-list"))
                         .test_id("memory-list"),
                 ),
             )

@@ -16,8 +16,10 @@ pub enum Entry {
 use Entry::{Action as A, Separator as S, Sub};
 
 /// Title of the Window menu's submenu of tool window layouts (`SPEC-0333` behaviour 12).
+// shown-as-messages: crates/workbench/src/menu_texts.rs::every_name_in_the_tables_is_an_english_message
 pub const LAYOUTS: &str = "Layouts";
 
+// shown-as-messages: crates/workbench/src/menu_texts.rs::every_name_in_the_tables_is_an_english_message
 const TOOL_WINDOWS: &[Entry] = &[
     A("Project", "ActivateProjectToolWindow"),
     A("Commit", "ActivateCommitToolWindow"),
@@ -55,6 +57,7 @@ const TOOL_WINDOWS: &[Entry] = &[
 /// also hold stand in those groups' order, with their separators and action texts (`SPEC-0124` v8
 /// behaviour 11; intellij-community, `PlatformActions.xml`, `LangActions.xml` and the module
 /// descriptors named in `docs/legal/PROVENANCE.md`).
+// shown-as-messages: crates/workbench/src/menu_texts.rs::every_name_in_the_tables_is_an_english_message
 pub const MENUS: &[(&str, &[Entry])] = &[
     (
         "File",
@@ -231,6 +234,12 @@ pub const MENUS: &[(&str, &[Entry])] = &[
                     A("Success Notes", "FerrisIDEA.SuccessNotes"),
                     // SPEC-0061 v28 behaviour 77.
                     A("Button Names", "FerrisIDEA.ButtonNames"),
+                    // SPEC-0319 v22 behaviour 45g.
+                    A(
+                        // not-shown: the window shows menu-ferris-idea-release-held-back-text
+                        "Show Text to Screen Readers…",
+                        "FerrisIDEA.ReleaseHeldBackText",
+                    ),
                     // SPEC-0124 v20 behaviour 21, SPEC-0061 v20 behaviour 69.
                     S,
                     Sub(
@@ -267,6 +276,14 @@ pub const MENUS: &[(&str, &[Entry])] = &[
             S,
             A("Quick Switch Scheme…", "QuickChangeScheme"),
             A("Compact Mode", "ToggleCompactMode"),
+            S,
+            // SPEC-0394 behaviour 5.
+            // not-shown: the window shows menu-ferris-idea-view-code
+            A("Code Only", "FerrisIDEA.ViewCode"),
+            // not-shown: the window shows menu-ferris-idea-view-split
+            A("Split: Code and Preview", "FerrisIDEA.ViewSplit"),
+            // not-shown: the window shows menu-ferris-idea-view-preview
+            A("Preview Only", "FerrisIDEA.ViewPreview"),
             S,
             A(
                 "Increase Font Size in All Editors",
@@ -799,6 +816,7 @@ pub const MAIN_TOOLBAR_RIGHT: &[&str] = &[
 /// the reference's content: running with coverage, profiling, and running with parameters; Ferris IDEA
 /// offers its own actions on the selected configuration without a button of their own (coverage
 /// and the parameter dialog belong to the run configurations, F-077).
+// shown-as-messages: crates/workbench/src/menu_texts.rs::every_name_in_the_tables_is_an_english_message
 pub const RUN_WIDGET_MORE: &[Entry] = &[
     A("Profile", "Profiler.ProfileSelected"),
     A("Profile Memory", "Profiler.ProfileMemory"),
@@ -809,6 +827,7 @@ pub const RUN_WIDGET_MORE: &[Entry] = &[
 
 /// The Settings button's menu at the right end of the main toolbar (`SPEC-0061` v6 behaviour 28,
 /// OBS-0020): the entries the reference has and Ferris IDEA supports.
+// shown-as-messages: crates/workbench/src/menu_texts.rs::every_name_in_the_tables_is_an_english_message
 pub const SETTINGS_BUTTON_MENU: &[Entry] = &[
     A("Settings…", "ShowSettings"),
     A("Plugins…", "FerrisIDEA.SettingsPlugins"),
@@ -958,6 +977,10 @@ mod tests {
                 "-",
                 "Quick Switch Scheme…",
                 "Compact Mode",
+                "-",
+                "Code Only",
+                "Split: Code and Preview",
+                "Preview Only",
                 "-",
                 "Increase Font Size in All Editors",
                 "Decrease Font Size in All Editors",

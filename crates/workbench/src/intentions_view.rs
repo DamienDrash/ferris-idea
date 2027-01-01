@@ -1,6 +1,7 @@
 //! The context-actions popup (`SPEC-0076` v3): the language server's fixes and refactorings at the
 //! caret; typing filters, Enter applies, the `QuickJavaDoc` key previews the selected action.
 
+use ferris_idea_i18n::t;
 use std::ops::Range;
 
 use ferris_idea_languages::actions::CodeAction;
@@ -52,6 +53,8 @@ pub struct IntentionsView {
     preview: Option<(String, Option<Preview>)>,
     /// Submenus of rows (`SPEC-0125` v2 behaviour 8).
     options: Vec<RowOptions>,
+    /// The titles of Ferris IDEA's own fixes among the rows: only these are worded as its own.
+    own: Vec<String>,
     /// The open submenu: shown row and selected option.
     submenu: Option<(usize, usize)>,
     /// The popup's left edge in window coordinates, set by the workbench where it places the popup;
@@ -83,8 +86,25 @@ impl IntentionsView {
             focus: cx.focus_handle(),
             preview: None,
             options: Vec::new(),
+            own: Vec::new(),
             submenu: None,
             left: 0.,
+        }
+    }
+
+    /// Says which rows are Ferris IDEA's own fixes.
+    pub fn with_own(mut self, own: Vec<String>) -> Self {
+        self.own = own;
+        self
+    }
+
+    /// A row's title as the window shows it: a server's title stays as it is, except where it
+    /// names an inspection.
+    fn shown_title(&self, title: &str) -> String {
+        if self.own.iter().any(|o| o == title) {
+            crate::finding_words::title(title)
+        } else {
+            crate::inspection_words::action_title(title)
         }
     }
 
@@ -222,9 +242,9 @@ impl IntentionsView {
     pub fn footer(&self) -> String {
         let key = crate::keymaps::label("QuickJavaDoc");
         let mut out = if key.is_empty() {
-            "Preview: QuickJavaDoc".to_owned()
+            t!("e4-preview-javadoc")
         } else {
-            format!("{key} toggles preview")
+            t!("e4-preview-toggle", key = key.to_string())
         };
         if self.options_of(self.selected).is_some() {
             out.push_str(" · → options");
@@ -402,41 +422,50 @@ impl Render for IntentionsView {
         let list = uniform_list(
             "intentions",
             count,
-            cx.processor(move |_this, range: Range<usize>, _window, cx| {
+            cx.processor(move |this, range: Range<usize>, _window, cx| {
                 range
                     .map(|i| {
                         let a = &rows[i];
                         let enabled = a.disabled.is_none();
                         // Menu item metrics of Jewel (SPEC-0154 behaviour 3); disabled
                         // actions get no selection.
-                        let row =
-                            crate::metrics::menu_item(("intention", i), i == selected && enabled)
-                                .debug_selector(move || format!("intention-row-{i}"))
-                                .gap_2()
-                                .h(px(crate::metrics::MENU_ITEM_HEIGHT))
+                        let row = crate::metrics::menu_item(
+                            ("intention", i), // not-shown: element id
+                            i == selected && enabled,
+                        )
+                        .debug_selector(move || format!("intention-row-{i}"))
+                        .gap_2()
+                        .h(px(crate::metrics::MENU_ITEM_HEIGHT))
+                        .overflow_hidden()
+                        .when(!enabled, |d| d.text_color(c(p.ui_dim)))
+                        .child(icon(row_icon(a)))
+                        .when(Some(i) == first_other, |d| {
+                            d.border_t_1().border_color(c(p.separator))
+                        })
+                        .child(
+                            div()
+                                .flex_1()
                                 .overflow_hidden()
-                                .when(!enabled, |d| d.text_color(c(p.ui_dim)))
-                                .child(icon(row_icon(a)))
-                                .when(Some(i) == first_other, |d| {
-                                    d.border_t_1().border_color(c(p.separator))
-                                })
-                                .child(div().flex_1().overflow_hidden().child(a.title.clone()))
-                                .when_some(a.disabled.clone(), |d, why| {
-                                    d.child(div().text_color(c(p.ui_dim)).child(why))
-                                })
-                                .when(with_options[i], |d| {
-                                    d.child(
-                                        div()
-                                            .debug_selector(move || format!("intention-arrow-{i}"))
-                                            .text_color(c(p.ui_dim))
-                                            .child("›"),
-                                    )
-                                })
-                                .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                                    this.selected = i;
-                                    this.follow_preview(cx);
-                                    this.choose(cx);
-                                }));
+                                .child(this.shown_title(&a.title)),
+                        )
+                        .when_some(a.disabled.clone(), |d, why| {
+                            d.child(div().text_color(c(p.ui_dim)).child(why))
+                        })
+                        .when(with_options[i], |d| {
+                            d.child(
+                                div()
+                                    .debug_selector(move || format!("intention-arrow-{i}"))
+                                    .text_color(c(p.ui_dim))
+                                    .child("›"),
+                            )
+                        })
+                        .on_click(cx.listener(
+                            move |this, _: &gpui::ClickEvent, _, cx| {
+                                this.selected = i;
+                                this.follow_preview(cx);
+                                this.choose(cx);
+                            },
+                        ));
                         // A list sizes a row to its content; the column around it stretches the
                         // row to the menu's width, less its margins (SPEC-0154 behaviour 3).
                         div().w_full().flex().flex_col().child(row)
@@ -467,7 +496,7 @@ impl Render for IntentionsView {
                 items.push(
                     crate::metrics::menu_item(("intention-option", k), k == option)
                         .h(px(crate::metrics::MENU_ITEM_HEIGHT))
-                        .child(label)
+                        .child(crate::intentions_model::option_title(&label))
                         .on_click(cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
                             cx.emit(IntentionsEvent::RunOption(title.clone(), chosen.clone()));
                         })),
@@ -511,7 +540,7 @@ impl Render for IntentionsView {
                         .px_3()
                         .py_1()
                         .text_color(c(p.ui_muted))
-                        .child(format!("Search for: {}", self.query)),
+                        .child(t!("e4-search-for", query = self.query.to_string())),
                 )
             })
             .child(list)
@@ -521,7 +550,7 @@ impl Render for IntentionsView {
                         .px_3()
                         .pb_2()
                         .text_color(c(p.ui_dim))
-                        .child("Nothing matches"),
+                        .child(t!("e4-nothing-matches")),
                 )
             })
             .child(
@@ -592,7 +621,7 @@ fn preview_pane(result: Option<&Preview>, p: &Palette) -> gpui::AnyElement {
     };
     let (removed, added) = (p.console_ansi_text[1], p.console_ansi_text[2]);
     let body: Vec<gpui::AnyElement> = match result {
-        None => vec![div().child("Planning…").into_any_element()],
+        None => vec![div().child(t!("e4-planning")).into_any_element()],
         Some(Err(why)) => vec![div().child(why.clone()).into_any_element()],
         Some(Ok(lines)) => blocks_of_lines(lines)
             .into_iter()
@@ -648,8 +677,8 @@ fn preview_pane(result: Option<&Preview>, p: &Palette) -> gpui::AnyElement {
                 .pt_1()
                 .text_xs()
                 .text_color(c(p.ui_dim))
-                .child(div().flex_1().child("Before"))
-                .child(div().flex_1().child("After")),
+                .child(div().flex_1().child(t!("e4-before")))
+                .child(div().flex_1().child(t!("e4-after"))),
         )
         .child(
             div()

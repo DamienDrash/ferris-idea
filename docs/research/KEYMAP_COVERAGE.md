@@ -40,7 +40,7 @@ The reference's macOS keymap binds **419** actions.
 | **action present** | **384** | **91.6 %** | 100.0 % |
 
 Chords on which Ferris IDEA's keymap binds an action the reference keymap does not bind there: 8
-(table below). Shortcuts of Ferris IDEA on chords the reference keymap leaves free: 23.
+(table below). Shortcuts of Ferris IDEA on chords the reference keymap leaves free: 26.
 
 | Area | Bound in the reference | same | different shortcut | exists without shortcut | missing | present |
 |---|---:|---:|---:|---:|---:|---:|
@@ -89,6 +89,9 @@ Every shortcut by which the bundled keymap differs from the upstream files
 | `FerrisIDEA.Overview` | add | `alt meta 9` | SPEC-0392 | An action of Ferris IDEA's own: it opens the overview of all projects and tasks and leads back. |
 | `FerrisIDEA.PressAnswer` | add | `alt meta A` | SPEC-0028 | An action of Ferris IDEA's own: it presses the button of the answer in the status bar. |
 | `FerrisIDEA.PreviousArea` | add | `alt shift F6` | SPEC-0028 | An action of Ferris IDEA's own; F6 alone is Move. |
+| `FerrisIDEA.ViewCode` | add | `alt meta 4` | SPEC-0394 | An action of Ferris IDEA's own: it shows a file as code, as code with its preview or as the preview. |
+| `FerrisIDEA.ViewPreview` | add | `alt meta 6` | SPEC-0394 | An action of Ferris IDEA's own: it shows a file as code, as code with its preview or as the preview. |
+| `FerrisIDEA.ViewSplit` | add | `alt meta 5` | SPEC-0394 | An action of Ferris IDEA's own: it shows a file as code, as code with its preview or as the preview. |
 | `Git.Branches` | add | `control shift BACK_QUOTE` | SPEC-0028 | The reference declares Control+Shift+` with the action and leaves it without a key on macOS, where the converted key is Previous Window. |
 | `Hotswap` | add | `control alt shift F9` | SPEC-0091 | Reload Changed Classes has no key in the keymap files; Ferris IDEA gives it a free one. |
 | `MaximizeEditorInSplit` | add | `shift meta QUOTE` | SPEC-0059 | Shares the key of Maximize Tool Window; the focused part decides which of the two runs. |
@@ -134,6 +137,9 @@ Free in the keymap files; the reference's plugins may still use them.
 | `alt meta 1` | `ActivateNotificationsToolWindow` | SPEC-0028 |
 | `alt meta 2` | `FerrisIDEA.AiChat` | SPEC-0028 |
 | `alt meta 3` | `ActivateDatabaseToolWindow` | SPEC-0028 |
+| `alt meta 4` | `FerrisIDEA.ViewCode` | SPEC-0394 |
+| `alt meta 5` | `FerrisIDEA.ViewSplit` | SPEC-0394 |
+| `alt meta 6` | `FerrisIDEA.ViewPreview` | SPEC-0394 |
 | `alt meta 9` | `FerrisIDEA.Overview` | SPEC-0392 |
 | `alt meta A` | `FerrisIDEA.PressAnswer` | SPEC-0028 |
 | `alt shift BACK_SLASH` | `CallInlineCompletionAction` | SPEC-0162 |

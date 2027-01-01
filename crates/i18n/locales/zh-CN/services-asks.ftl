@@ -3,6 +3,7 @@
 
 services-asks-script = 响应处理程序 { $name } 未运行。请求文件中的脚本只有在您为此项目批准后才会运行；请先阅读该脚本。
 services-asks-approve = 批准并运行
+services-asks-not-from-keyboard = 由程序发送的按键不能批准。请在键盘上按空格键或 Enter 键，或点击。
 
 services-asks-submit = 写入
 services-asks-submit-count = 写入 ({ $n })

@@ -1,4 +1,5 @@
 ### Въпросът за доверие и какво казва прозорецът в безопасен режим (SPEC-0278, поведение 2, 3, 5 и 7).
+### protected: bundled texts only
 ### needs native review
 
 trust-question = Имате ли доверие на проекта „{ $name }“?
@@ -47,3 +48,6 @@ trust-runs-setup-py = програма, която се изпълнява пр�
 trust-runs-run = конфигурации за изпълнение
 trust-runs-gates = проверки, които стартират програми
 trust-runs-lua = приставки, които езиковият сървър на Lua изпълнява
+
+## The button of an answer that only trust can change
+answer-trust = Доверяване на проекта…

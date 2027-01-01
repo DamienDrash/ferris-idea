@@ -2,6 +2,7 @@
 //! out of `workbench_view.rs` without a change (ROADMAP M8.8).
 
 use super::*;
+use ferris_idea_i18n::{protected, t};
 
 impl WorkbenchView {
     /// Opens the rename dialog for a table or column of the Database tool window (`SPEC-0128`
@@ -209,8 +210,7 @@ impl WorkbenchView {
             self.active_path()
         };
         let Some(path) = path else {
-            self.status = Some("Open a .properties file of a resource bundle first".into());
-            cx.notify();
+            self.set_answer(StatusAnswer::outcome(t!("refactor-open-bundle")), cx);
             return true;
         };
         self.open_bundle_editor_for(&path, window, cx)
@@ -226,8 +226,7 @@ impl WorkbenchView {
     ) -> bool {
         use crate::bundle_editor::{BundleEditor, BundleEditorEvent};
         let Some(bundle) = self.read_bundle(path, cx) else {
-            self.status = Some("Not a .properties file of a resource bundle".into());
-            cx.notify();
+            self.set_answer(StatusAnswer::outcome(t!("refactor-not-bundle")), cx);
             return true;
         };
         let view = cx.new(|cx| BundleEditor::new(bundle, cx));
@@ -409,8 +408,7 @@ impl WorkbenchView {
             return;
         };
         let Some(profile) = self.console_connection(cx) else {
-            self.status = Some("Choose a connection in the Database tool window".into());
-            cx.notify();
+            self.set_answer(StatusAnswer::outcome(t!("refactor-choose-connection")), cx);
             return;
         };
         let (text, caret) = {
@@ -425,16 +423,19 @@ impl WorkbenchView {
             cx,
             move |this, tables, window, cx| {
                 let Some(tables) = tables else {
-                    this.status = Some(format!("Could not read the schema of {}", profile.name));
-                    cx.notify();
+                    this.set_answer(
+                        StatusAnswer::failure(t!("refactor-schema-failed", name = &profile.name)),
+                        cx,
+                    );
                     return;
                 };
                 match ferris_idea_database::object_at(&text, dialect, &tables, offset) {
                     Ok(object) => {
                         if change_type && object.column.is_none() {
-                            this.status =
-                                Some("Put the caret on a column to change its type".into());
-                            cx.notify();
+                            this.set_answer(
+                                StatusAnswer::outcome(t!("refactor-caret-on-column")),
+                                cx,
+                            );
                             return;
                         }
                         let target = crate::database_view::RenameTarget {
@@ -544,7 +545,7 @@ impl WorkbenchView {
                     keep: None,
                     bundle_key: None,
                     action: None,
-                    title: "Expand column list".into(),
+                    title: t!("refactor-expand-columns"),
                     edits: vec![ferris_idea_languages::jvm::TextEdit {
                         range: e.start..e.end,
                         text: e.replacement,
@@ -584,13 +585,10 @@ impl WorkbenchView {
                     })
                     .collect();
                 self.apply_text_edits(path, &text, &edits, cx);
-                self.hold_status(format!("Inlined `{name}`"), cx);
+                self.hold_status(t!("refactor-inlined", name = name.to_string()), cx);
             }
-            Ok(None) => self.hold_status(
-                "Inline: put the caret on the name of a WITH query".into(),
-                cx,
-            ),
-            Err(why) => self.hold_status(format!("Inline: {why}"), cx),
+            Ok(None) => self.hold_status(t!("refactor-inline-caret"), cx),
+            Err(why) => self.hold_status(t!("refactor-inline-why", why = why.to_string()), cx),
         }
     }
 
@@ -627,17 +625,23 @@ impl WorkbenchView {
                         .build()
                         .map_err(|e| e.to_string())?;
                     rt.block_on(async {
-                        let session = ferris_idea_database::Session::connect(&profile, &credentials)
-                            .await
-                            .map_err(|e| e.to_string())?;
+                        let session =
+                            ferris_idea_database::Session::connect(&profile, &credentials)
+                                .await
+                                .map_err(|e| e.to_string())?;
                         // SPEC-0164 v3 behaviour 11: one transaction where the database rolls DDL
                         // back; elsewhere a refused derived statement is reported and the main
                         // rename stays (SPEC-0128 v2 behaviour 5). D32: a refusal, or a run in
                         // which nothing ran, is no change.
-                        let run = ferris_idea_database::run_refactoring(&session, &ddl, &derived).await;
+                        let run =
+                            ferris_idea_database::run_refactoring(&session, &ddl, &derived).await;
                         if let Some((statement, e)) = run.failed {
                             return Err(if run.transaction && statement != ddl {
-                                format!("{e} (in `{statement}`; the whole refactoring was rolled back)")
+                                String::from(protected!(
+                                    "refactor-asks-rolled-back",
+                                    error = e.to_string(),
+                                    statement = statement.to_string()
+                                ))
                             } else {
                                 e
                             });
@@ -654,7 +658,10 @@ impl WorkbenchView {
                 let refused = match ran {
                     Ok(refused) => refused,
                     Err(e) => {
-                        let text = format!("The database refused it; nothing changed: {e}");
+                        let text = String::from(protected!(
+                            "refactor-asks-refused",
+                            error = e.to_string()
+                        ));
                         // D32: the refusal is never only inside the dialog.
                         this.status = Some(text.clone());
                         dialog.update(cx, |d, cx| d.set_note(text, true, cx));
@@ -672,29 +679,35 @@ impl WorkbenchView {
                 }
                 let old = target.current();
                 let mut msg = if target.what == ferris_idea_database::Refactoring::ChangeType {
-                    format!(
-                        "{}.{} is now {new}",
-                        target.table,
-                        target.column.clone().unwrap_or_default()
+                    t!(
+                        "refactor-type-now",
+                        column = format!(
+                            "{}.{}",
+                            target.table,
+                            target.column.clone().unwrap_or_default()
+                        ),
+                        kind = new.to_string()
                     )
                 } else {
-                    format!("Renamed {old} to {new}: {changed} place(s) changed")
+                    t!(
+                        "refactor-db-renamed",
+                        old = old.to_string(),
+                        new = new.to_string(),
+                        n = changed
+                    )
                 };
                 if preview.ambiguous_count() > 0 {
-                    msg.push_str(&format!(
-                        ", {} ambiguous place(s) left as they are",
-                        preview.ambiguous_count()
+                    msg.push_str(&t!(
+                        "refactor-ambiguous-left",
+                        n = preview.ambiguous_count()
                     ));
                 }
                 if !skipped.is_empty() {
-                    msg.push_str(&format!(
-                        "; changed meanwhile, not edited: {}",
-                        skipped.join(", ")
-                    ));
+                    msg.push_str(&t!("refactor-skipped", files = skipped.join(", ")));
                 }
                 let renamed = preview.chosen_derived().count() - refused.len();
                 if renamed > 0 {
-                    msg.push_str(&format!("; {renamed} constraint/index name(s) renamed"));
+                    msg.push_str(&t!("refactor-derived-renamed", n = renamed));
                 }
                 if !refused.is_empty() {
                     msg.push_str(&format!("; refused: {}", refused.join("; ")));
@@ -702,9 +715,13 @@ impl WorkbenchView {
                 if changed > 0 {
                     // SPEC-0128 v4 behaviour 7: how to take the file changes back.
                     let undo = crate::keymaps::label("$Undo");
-                    msg.push_str(&format!(
-                        "; {} in an open file takes its change back, Show History has the old text of the others",
-                        if undo.is_empty() { "Undo".to_owned() } else { undo }
+                    msg.push_str(&t!(
+                        "refactor-undo-hint",
+                        undo = if undo.is_empty() {
+                            t!("refactor-undo-word")
+                        } else {
+                            undo
+                        }
                     ));
                 }
                 this.status = Some(msg);

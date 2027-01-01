@@ -6,6 +6,7 @@
 //! not include is recognised; a new session starts in the agent's mode that asks before changes.
 
 use ferris_idea_core::agent_host::Offer;
+use ferris_idea_i18n::t;
 
 /// Longest summary before it is shortened (behaviour 29).
 pub const SUMMARY_CHARS: usize = 800;
@@ -32,13 +33,13 @@ pub struct Readable {
 pub use ferris_idea_core::ai_sessions::clean;
 
 /// The words of a log level, if `w` is one.
-fn level_word(w: &str) -> Option<&'static str> {
+fn level_word(w: &str) -> Option<String> {
     Some(match w {
-        "ERROR" => "Error",
-        "WARN" | "WARNING" => "Warning",
-        "INFO" => "Info",
-        "DEBUG" => "Debug",
-        "TRACE" => "Trace",
+        "ERROR" => t!("b2-agents-log-error"),
+        "WARN" | "WARNING" => t!("b2-agents-log-warning"),
+        "INFO" => t!("b2-agents-log-info"),
+        "DEBUG" => t!("b2-agents-log-debug"),
+        "TRACE" => t!("b2-agents-log-trace"),
         _ => return None,
     })
 }
@@ -226,6 +227,7 @@ fn next_json(text: &str) -> Option<(&str, serde_json::Value, &str)> {
 /// Rust debug notation right after a JSON value (`Some(Other)`, `None`) is no message.
 fn drop_debug(after: &str) -> &str {
     let t = after.trim_start();
+    // not-shown: the marks of Rust debug notation that are cut off
     for word in ["Some(", "Ok(", "Err("] {
         if let Some(inner) = t.strip_prefix(word) {
             let mut depth = 1usize;
@@ -264,14 +266,19 @@ fn describe(v: &serde_json::Value) -> String {
             .collect::<Vec<_>>()
             .join(", ");
         return if n > MODEL_NAMES {
-            format!("{n} models: {shown} and {} more", n - MODEL_NAMES)
+            t!(
+                "b2-agents-models-more",
+                n = n,
+                shown = shown.as_str(),
+                more = n - MODEL_NAMES
+            )
         } else {
-            format!("{n} model{}: {shown}", if n == 1 { "" } else { "s" })
+            t!("b2-agents-models", n = n, shown = shown.as_str())
         };
     }
     match v {
-        serde_json::Value::Object(m) => format!("data from the agent ({} fields)", m.len()),
-        serde_json::Value::Array(a) => format!("data from the agent ({} items)", a.len()),
+        serde_json::Value::Object(m) => t!("b2-agents-data-fields", n = m.len()),
+        serde_json::Value::Array(a) => t!("b2-agents-data-items", n = a.len()),
         other => other.to_string(),
     }
 }
@@ -386,15 +393,15 @@ pub fn record_words(def: &ferris_idea_core::agent_host::AgentDef) -> String {
     let record = adapter::record(def);
     let effective = Effective::of(def);
     let mut parts = vec![match record.connection {
-        Connection::HeadlessCli => "Headless CLI, runs one prompt".to_owned(),
-        Connection::ConfinedTerminal => "Terminal agent, in a confined terminal".to_owned(),
-        _ => "ACP agent".to_owned(),
+        Connection::HeadlessCli => t!("b2-agents-headless"),
+        Connection::ConfinedTerminal => t!("b2-agents-terminal-agent"),
+        _ => t!("b2-agents-acp"),
     }];
     if let Some(h) = def.adapter.confined() {
         parts.push(if h.hosts.is_empty() {
-            "no network".to_owned()
+            t!("b2-agents-no-network")
         } else {
-            format!("HTTPS to {}", h.hosts.join(", "))
+            t!("b2-agents-https", hosts = h.hosts.join(", "))
         });
     }
     let denied: Vec<String> = record
@@ -404,18 +411,18 @@ pub fn record_words(def: &ferris_idea_core::agent_host::AgentDef) -> String {
         .map(|f| f.to_string().replace('_', " "))
         .collect();
     if !denied.is_empty() {
-        parts.push(format!("without {}", denied.join(", ")));
+        parts.push(t!("b2-agents-without", features = denied.join(", ")));
     }
     if effective.tool_kinds.is_some() {
         let kinds = effective.kinds_words();
         parts.push(if kinds == "no tool calls" {
             kinds
         } else {
-            format!("tools: {kinds}")
+            t!("b2-agents-tools", kinds = kinds.as_str())
         });
     }
     if let Some(b) = effective.budget_micros {
-        parts.push(format!("budget {}", dollars(b)));
+        parts.push(t!("b2-agents-budget", amount = dollars(b)));
     }
     parts.join(" · ")
 }

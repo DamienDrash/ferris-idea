@@ -2,6 +2,7 @@
 //! file and store, running the command at the caret on a session of its own, the question before a
 //! command that asks, and stopping.
 
+use ferris_idea_i18n::{protected, t};
 use std::collections::VecDeque;
 
 use ferris_idea_nosql::{
@@ -78,8 +79,10 @@ impl WorkbenchView {
         match ferris_idea_nosql::create_store_console(&self.root, store) {
             Ok(path) => self.open(&path, window, cx),
             Err(e) => {
-                self.status = Some(format!("Could not create a console: {e}"));
-                cx.notify();
+                self.set_answer(
+                    StatusAnswer::failure(t!("sql-no-console", error = e.to_string())),
+                    cx,
+                );
             }
         }
     }
@@ -108,8 +111,7 @@ impl WorkbenchView {
         };
         let commands = ferris_idea_nosql::console_commands(system, &text, selection, caret);
         if commands.is_empty() {
-            self.status = Some("No command at the caret".into());
-            cx.notify();
+            self.set_answer(StatusAnswer::outcome(t!("sql-no-command")), cx);
             return;
         }
         self.status = None;
@@ -175,9 +177,8 @@ impl WorkbenchView {
                 if let Some(c) = this.store_consoles.get_mut(&run.path) {
                     c.stop = None;
                 }
-                let reply = reply.unwrap_or_else(|_| {
-                    Err(StoreError::File("the console's session ended".into()))
-                });
+                let reply =
+                    reply.unwrap_or_else(|_| Err(StoreError::File(t!("sql-session-ended"))));
                 if let Err(StoreError::Confirm(question)) = reply {
                     this.ask_store_command(run, question, window, cx);
                     return;
@@ -199,13 +200,12 @@ impl WorkbenchView {
                         editable,
                     }) => {
                         let (columns, rows) = ferris_idea_nosql::grid(&documents);
-                        let line = format!(
-                            "{}{} document{} in {} ms",
-                            if more && pages { "First " } else { "" },
-                            documents.len(),
-                            if documents.len() == 1 { "" } else { "s" },
-                            time.as_millis()
-                        );
+                        let (n, ms) = (documents.len(), time.as_millis().to_string());
+                        let line = if more && pages {
+                            t!("sql-first-documents", n = n, ms = ms)
+                        } else {
+                            t!("sql-documents", n = n, ms = ms)
+                        };
                         run.done.output.push((line, false));
                         run.done
                             .documents
@@ -241,7 +241,7 @@ impl WorkbenchView {
                         run.done.output.push((e.to_string(), true));
                         if !run.left.is_empty() {
                             let n = run.left.len();
-                            let line = format!("Not run: {n} more command{}", plural(n));
+                            let line = t!("sql-more-not-run", n = n);
                             run.done.output.push((line, false));
                             run.left.clear();
                         }
@@ -331,7 +331,7 @@ impl WorkbenchView {
             .get_mut(&shown.console)
             .filter(|c| c.worker.profile().id == shown.store);
         let Some(console) = console else {
-            let why = "The console of this result is closed; run the command again".to_owned();
+            let why = t!("sql-console-closed");
             view.update(cx, |v, cx| v.store_page_read(id, Err(why), cx));
             return;
         };
@@ -354,9 +354,9 @@ impl WorkbenchView {
                     Ok(Ok(ConsoleReply::Documents {
                         documents, more, ..
                     })) => Ok((documents, page, more)),
-                    Ok(Ok(_)) => Err("the command gave no documents".to_owned()),
+                    Ok(Ok(_)) => Err(t!("sql-no-documents")),
                     Ok(Err(e)) => Err(e.to_string()),
-                    Err(_) => Err("the console's session ended".to_owned()),
+                    Err(_) => Err(t!("sql-session-ended")),
                 };
                 view.update(cx, |v, cx| v.store_page_read(id, reply, cx));
                 cx.notify();
@@ -378,7 +378,10 @@ impl WorkbenchView {
         self.sql_choice(
             Some(editor),
             question,
-            vec!["Run".into(), "Cancel".into()],
+            vec![
+                String::from(protected!("sql-asks-run")),
+                String::from(protected!("sql-asks-cancel")),
+            ],
             1,
             window,
             cx,
@@ -391,9 +394,9 @@ impl WorkbenchView {
                     return;
                 }
                 let n = run.left.len();
-                let line = format!("Not run: {n} command{}", plural(n));
+                let line = t!("sql-commands-not-run", n = n);
                 run.done.output.push((line.clone(), false));
-                this.status = Some(line);
+                this.set_answer(StatusAnswer::outcome(line), cx);
                 this.finish_store_run(run, cx);
             },
         );
@@ -442,11 +445,10 @@ impl WorkbenchView {
         let mut stores = ferris_idea_nosql::load_stores(&self.root).unwrap_or_default();
         stores.retain(|s| s.system == system);
         if stores.is_empty() {
-            self.status = Some(format!(
-                "No {} connection: add one in the Database tool window",
-                system.label()
-            ));
-            cx.notify();
+            self.set_answer(
+                StatusAnswer::outcome(t!("sql-no-store", system = system.label().to_string())),
+                cx,
+            );
             return;
         }
         let current = self.store_of_console(&path);
@@ -461,7 +463,7 @@ impl WorkbenchView {
         let editor = self.active_editor();
         self.sql_choice(
             editor.clone(),
-            "Data source".into(),
+            t!("sql-data-source"),
             items,
             selected,
             window,
@@ -472,7 +474,10 @@ impl WorkbenchView {
                 };
                 if let Err(e) = ferris_idea_database::bind_file(&this.root, &path, Some(&store.id))
                 {
-                    this.status = Some(format!("Could not bind the file: {e}"));
+                    this.set_answer(
+                        StatusAnswer::failure(t!("sql-not-bound", error = e.to_string())),
+                        cx,
+                    );
                     return;
                 }
                 this.store_toolbar_cache.take();
@@ -513,11 +518,11 @@ impl WorkbenchView {
                     .or_else(|| store.default_database());
                 crate::sql_editor_model::toolbar_label(&store.name, database.as_deref())
             }
-            None => "<no data source>".into(),
+            None => t!("sql-no-data-source"),
         };
         // Running, stopping and choosing the store are the person's, like the SQL console's
         // button in the Database window (SPEC-0319 v10 behaviour 56b).
-        let button = |id: &'static str, name: &'static str| {
+        let button = |id: &'static str, name: String| {
             div()
                 .id(id)
                 .relative()
@@ -546,7 +551,7 @@ impl WorkbenchView {
                 .border_color(c(p.separator))
                 .text_sm()
                 .child(
-                    button("sql-run", "Run")
+                    button("sql-run", t!("common-run"))
                         .text_color(c(p.success_text))
                         .child("▶")
                         .on_click(cx.listener(|this, _, window, cx| {
@@ -557,7 +562,7 @@ impl WorkbenchView {
                         })),
                 )
                 .child(
-                    button("sql-cancel", "Cancel Running Statement")
+                    button("sql-cancel", t!("sql-cancel"))
                         .tip(declared!(SQL_TOOLBAR, "sql-cancel"))
                         .text_color(c(if running { p.error_text } else { p.ui_dim }))
                         .child("■")
@@ -569,7 +574,7 @@ impl WorkbenchView {
                         }),
                 )
                 .child(
-                    button("sql-data-source", "Choose Data Source")
+                    button("sql-data-source", t!("sql-choose-data-source"))
                         .text_color(c(p.ui_dim))
                         .child(label)
                         .on_click(cx.listener(|this, _, window, cx| {
@@ -586,8 +591,4 @@ impl WorkbenchView {
             .worker
             .database()
     }
-}
-
-fn plural(n: usize) -> &'static str {
-    if n == 1 { "" } else { "s" }
 }

@@ -103,6 +103,39 @@ fn adapter_reason(b: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// What a session says of itself in the debug console, for a window that words it in its own
+/// language. Agents read the English lines.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Note {
+    /// The adapter cannot evaluate conditions; the session does ([`CLIENT_SIDE_NOTE`]).
+    ClientSide,
+    /// kotlin-debug-adapter did not take the breakpoints for the classes inside `class`.
+    KotlinNested {
+        /// The source file.
+        file: String,
+        /// The class.
+        class: String,
+    },
+    /// A breakpoint cannot stop the program.
+    Unbound {
+        /// The source file.
+        file: String,
+        /// Its line.
+        line: u64,
+        /// Why, as the adapter or the session words it.
+        why: String,
+    },
+    /// A condition could not be evaluated; the program stopped there.
+    Condition {
+        /// The condition.
+        condition: String,
+        /// Where.
+        place: String,
+        /// Why, as the adapter words it.
+        why: String,
+    },
+}
+
 /// The note for the debug console when Ferris IDEA evaluates breakpoints (`SPEC-0178` behaviour 6).
 pub const CLIENT_SIDE_NOTE: &str = "[Ferris IDEA] The debug adapter cannot evaluate breakpoint conditions, hit counts or log messages; Ferris IDEA evaluates them at each hit. This is slower: the program stops briefly every time such a line is reached.\n";
 
@@ -897,6 +930,7 @@ pub enum StopState {
 pub struct DebugSession {
     client: DapClient,
     output: String,
+    notes: Vec<(String, Note)>,
     console: String,
     /// Output and console together in the order they came (D17).
     transcript: String,
@@ -1205,6 +1239,7 @@ impl DebugSession {
         let mut session = Self {
             client,
             output: String::new(),
+            notes: Vec::new(),
             console: building.clone(),
             transcript: building,
             capabilities,
@@ -1438,7 +1473,7 @@ impl DebugSession {
         if !kept.is_empty() {
             if !self.noted && kept.iter().any(Kept::client_side) {
                 self.noted = true;
-                self.note(CLIENT_SIDE_NOTE);
+                self.say(Note::ClientSide, CLIENT_SIDE_NOTE);
             }
             self.kept.insert(key, std::mem::take(&mut kept));
         }
@@ -1506,9 +1541,16 @@ impl DebugSession {
                         Some(class) => {
                             if !self.refused_sources.contains(&source) {
                                 self.refused_sources.push(source.clone());
-                                self.note(&format!(
+                                let said = format!(
                                     "[Ferris IDEA] kotlin-debug-adapter did not take the breakpoints of {file} for the classes inside `{class}`; they stop only in code of `{class}` itself and of inner classes that are loaded already.\n",
-                                ));
+                                );
+                                self.say(
+                                    Note::KotlinNested {
+                                        file: file.to_string(),
+                                        class: class.to_string(),
+                                    },
+                                    &said,
+                                );
                             }
                         }
                         None => unbound.extend(lines.iter().map(|l| (*l, UNTAKEN_KOTLIN))),
@@ -1527,9 +1569,17 @@ impl DebugSession {
         unbound.dedup_by_key(|(line, _)| *line);
         let known = self.unbindable.remove(path).unwrap_or_default();
         for (line, why) in unbound.iter().filter(|u| !known.contains(u)) {
-            self.note(&format!(
+            let said = format!(
                 "[Ferris IDEA] The breakpoint at {file}:{line} cannot stop the program: {why}.\n",
-            ));
+            );
+            self.say(
+                Note::Unbound {
+                    file: file.to_string(),
+                    line: *line,
+                    why: why.to_string(),
+                },
+                &said,
+            );
         }
         let lines = unbound.iter().map(|(line, _)| *line).collect();
         if !unbound.is_empty() {
@@ -2047,9 +2097,17 @@ impl DebugSession {
                 Err(why) => Some(why),
             };
             if let Some(why) = failed {
-                self.note(&format!(
+                let said = format!(
                     "[Ferris IDEA] The condition `{condition}` at {place} could not be evaluated: {why}. Stopped there.\n"
-                ));
+                );
+                self.say(
+                    Note::Condition {
+                        condition: condition.to_string(),
+                        place: place.to_string(),
+                        why: why.to_string(),
+                    },
+                    &said,
+                );
                 return Ok(false);
             }
         }
@@ -2388,6 +2446,17 @@ impl DebugSession {
         self.collect_output();
         self.console.push_str(text);
         self.transcript.push_str(text);
+    }
+
+    /// A note of the session's own: its English line, and its kind for a window that words it.
+    fn say(&mut self, kind: Note, line: &str) {
+        self.notes.push((line.to_owned(), kind));
+        self.note(line);
+    }
+
+    /// The notes of the session's own so far, each with the line it wrote.
+    pub fn notes(&self) -> &[(String, Note)] {
+        &self.notes
     }
 
     /// Adds a line of Ferris IDEA's own to the debug console (`SPEC-0322` behaviour 4).

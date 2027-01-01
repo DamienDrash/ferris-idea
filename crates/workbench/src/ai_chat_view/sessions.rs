@@ -5,13 +5,17 @@
 //! conversations of the chats it does not show.
 
 use super::menu_keys::{MenuRow, stop};
+use crate::ai_words;
+use ferris_idea_i18n::{protected, t};
 use std::collections::{HashMap, HashSet};
 
 use ferris_idea_ai::{Attachment, Message};
-use ferris_idea_core::ai_sessions::{self as sessions, FocusRequest, Group, Kind, Say, Session};
+use ferris_idea_core::ai_sessions::{
+    self as sessions, FocusRequest, Group, Kind, Say, Session, Status,
+};
 use gpui::{AnyElement, Context, Div, FontWeight, KeyDownEvent, Window, div, prelude::*, px};
 
-use super::{AiChatView, Asked};
+use super::{AiChatEvent, AiChatView, Asked};
 use crate::menu_button::MenuButton as _;
 use crate::palette::{Palette, Status as Tone};
 use crate::semantics::{Annotated, AxAction, Effect, KeyDoes, Reserved, Role, Semantics};
@@ -77,6 +81,31 @@ fn mask(text: &str) -> String {
 /// What the switcher holds while it is open: the rows' order and groups (behaviour 13).
 pub(super) type Held = Vec<(String, Group)>;
 
+/// What the chat uses, for the row New Chat.
+fn uses_words(uses: ferris_idea_ai::setup::ChatUses) -> String {
+    use ferris_idea_ai::setup::ChatUses;
+    match uses {
+        ChatUses::ClaudePlan => t!("ai-sessions-uses-plan"),
+        ChatUses::ClaudeApiKey => t!("ai-sessions-uses-key"),
+        ChatUses::Codex => t!("ai-sessions-uses-codex"),
+        ChatUses::Gemini => t!("ai-sessions-uses-gemini"),
+        ChatUses::Endpoint => t!("ai-sessions-uses-endpoint"),
+        ChatUses::NotSetUp => t!("ai-chat-model-none"),
+    }
+}
+
+/// Why the Claude Agent cannot start, with what repairs it (`setup::agent_blocked`).
+fn blocked_words(fix: ferris_idea_ai::setup::AgentFix) -> String {
+    use ferris_idea_ai::setup::AgentFix;
+    match fix {
+        AgentFix::UseAiFeatures => t!("ai-sessions-off"),
+        AgentFix::ClaudeSettings => t!("ai-sessions-needs-plan"),
+        AgentFix::Install => t!("ai-sessions-not-installed"),
+        AgentFix::SignIn => t!("ai-sessions-not-signed-in"),
+        AgentFix::Connect => t!("ai-sessions-needs-token"),
+    }
+}
+
 impl AiChatView {
     pub(super) fn say(&self) -> Say<'static> {
         Say {
@@ -102,7 +131,7 @@ impl AiChatView {
         self.latest
             .iter()
             .find(|s| s.id == id)
-            .map(|s| s.sentence(&say))
+            .map(|s| ai_words::sentence(s, &say))
     }
 
     /// The sessions that need the person, counted in the header (behaviour 16).
@@ -133,7 +162,7 @@ impl AiChatView {
         // for Don't allow first (behaviour 27); a chat's are the window's to send.
         self.sessions_registry.poll(pending);
         self.send_due_chats(cx);
-        let model = super::chat_model(cx).0;
+        let model = super::chat_model(cx).0.for_registry();
         let title = self
             .messages
             .iter()
@@ -178,13 +207,35 @@ impl AiChatView {
         let say = self.say();
         let drawn: Vec<(String, String, u64)> = latest
             .iter()
-            .map(|s| (s.id.clone(), s.sentence(&say), s.since / 10))
+            .map(|s| (s.id.clone(), ai_words::sentence(s, &say), s.since / 10))
             .collect();
         self.latest = latest;
+        self.speak(&say, cx);
         self.tell(&say, cx);
         if drawn != self.drawn {
             self.drawn = drawn;
             cx.notify();
+        }
+    }
+
+    /// Tells the window's announcer what changed since the last look (behaviour 68).
+    fn speak(&mut self, say: &Say, cx: &mut Context<Self>) {
+        let agents = self.agents.as_ref().map(|a| a.read(cx));
+        let host = self.sessions_registry.host();
+        let mut said = self.speaking.changes(
+            &self.latest,
+            &self.shown,
+            |id| agents.is_some_and(|a| a.without_questions(id)),
+            |id, turn| {
+                let turns = host.changes(id).unwrap_or_default();
+                let ended = turns.iter().find(|t| t.turn == turn);
+                ended.map(|t| t.files.len())
+            },
+            say,
+        );
+        said.extend(self.speaking.active(self.dock.allowable()));
+        for (sentence, hear) in said {
+            cx.emit(AiChatEvent::Say(sentence, hear));
         }
     }
 
@@ -243,7 +294,7 @@ impl AiChatView {
     /// arrives, which streams into the shown conversation.
     fn switch_chat(&mut self, id: &str) -> bool {
         if self.busy {
-            self.info = Some("Stop the answer or wait for it before showing another chat".into());
+            self.info = Some(t!("ai-sessions-stop-to-show"));
             return false;
         }
         let away = Conversation {
@@ -282,11 +333,13 @@ impl AiChatView {
             return;
         }
         if self.busy {
-            self.info = Some("Stop the answer or wait for it before starting a new chat".into());
+            self.info = Some(t!("ai-sessions-stop-to-start"));
             cx.notify();
             return;
         }
-        let id = self.sessions_registry.new_chat(&super::chat_model(cx).0);
+        let id = self
+            .sessions_registry
+            .new_chat(&super::chat_model(cx).0.for_registry());
         self.switch_chat(&id);
         self.shown = id;
         self.look(cx);
@@ -511,10 +564,11 @@ impl AiChatView {
         let say = self.say();
         let shown = self.latest.iter().find(|s| s.id == self.shown).cloned();
         let (model, details) = super::chat_model(cx);
+        let model = model.label();
         let label = match &shown {
-            _ if self.shown == CLAUDE_START => "Claude Code (Terminal) — new session".to_owned(),
-            Some(s) => s.sentence(&say),
-            None => format!("Chat · {model}"),
+            _ if self.shown == CLAUDE_START => t!("ai-sessions-new-claude"),
+            Some(s) => ai_words::sentence(s, &say),
+            None => t!("ai-sessions-chat", model = model.as_str()),
         };
         let chat =
             shown.as_ref().is_none_or(|s| s.kind == Kind::Chat) && self.shown != CLAUDE_START;
@@ -537,7 +591,9 @@ impl AiChatView {
             .semantics(
                 Semantics::new(Role::ComboBox)
                     .name(label)
-                    .value(shown.as_ref().map_or("Ready", |s| s.status.word()))
+                    .value(ai_words::status_word(
+                        shown.as_ref().map_or(Status::Ready, |s| s.status),
+                    ))
                     .expanded(open)
                     .test_id("ai-session-switcher")
                     .action(AxAction::Click)
@@ -545,34 +601,35 @@ impl AiChatView {
             )
             .when_some(shown.clone(), |d, s| d.child(Self::status_icon(&s)))
             .when(chat, |d| {
-                d.child(div().flex_none().child("Chat ·")).child(
-                    div()
-                        .id("ai-model")
-                        .min_w_0()
-                        .truncate()
-                        .text_color(c(p.ui_muted))
-                        .relative()
-                        .semantics(
-                            Semantics::new(Role::Label)
-                                .name(model.clone())
-                                .description(details.join("\n"))
-                                .test_id("ai-model"),
-                        )
-                        .child(model.clone())
-                        .tip_text(
-                            "ai-model-tip",
-                            ferris_idea_ui::tooltip::Tip {
-                                title: model.clone(),
-                                shortcut: String::new(),
-                                details,
-                            },
-                        ),
-                )
+                d.child(div().flex_none().child(t!("ai-sessions-chat-head")))
+                    .child(
+                        div()
+                            .id("ai-model")
+                            .min_w_0()
+                            .truncate()
+                            .text_color(c(p.ui_muted))
+                            .relative()
+                            .semantics(
+                                Semantics::new(Role::Label)
+                                    .name(model.clone())
+                                    .description(details.join("\n"))
+                                    .test_id("ai-model"),
+                            )
+                            .child(model.clone())
+                            .tip_text(
+                                "ai-model-tip",
+                                ferris_idea_ui::tooltip::Tip {
+                                    title: model.clone(),
+                                    shortcut: String::new(),
+                                    details,
+                                },
+                            ),
+                    )
             })
             .when(!chat, |d| {
                 let text = match &shown {
                     Some(s) => say.words(&s.name),
-                    None => "Claude Code (Terminal)".into(),
+                    None => t!("ai-sessions-claude"),
                 };
                 d.child(
                     div()
@@ -607,7 +664,7 @@ impl AiChatView {
                         } else {
                             p.ui_dim
                         }))
-                        .child(s.status.word()),
+                        .child(ai_words::status_word(s.status)),
                 )
             })
             .child(
@@ -641,11 +698,7 @@ impl AiChatView {
             .items_center()
             .gap_1()
             .when(count > 0 && self.several(), |d| {
-                let name = if count == 1 {
-                    "1 session needs you".to_owned()
-                } else {
-                    format!("{count} sessions need you")
-                };
+                let name = super::needs_you_words(count);
                 d.child(
                     div()
                         .id("ai-needs-count")
@@ -681,7 +734,7 @@ impl AiChatView {
                     .relative()
                     .semantics(
                         Semantics::new(Role::Button)
-                            .name("New session")
+                            .name(t!("ai-sessions-new"))
                             .test_id("ai-new")
                             .expanded(self.popup == Some(Popup::New))
                             .action(AxAction::Click)
@@ -706,7 +759,7 @@ impl AiChatView {
                     .relative()
                     .semantics(
                         Semantics::new(Role::Button)
-                            .name("More")
+                            .name(t!("names-more"))
                             .test_id("ai-more")
                             .expanded(self.popup == Some(Popup::More))
                             .action(AxAction::Click)
@@ -796,22 +849,25 @@ impl AiChatView {
                     .relative()
                     .semantics(
                         Semantics::new(Role::SearchInput)
-                            .name("Filter")
+                            .name(t!("ai-sessions-filter"))
                             .value(self.filter.clone())
                             .test_id("ai-switcher-filter"),
                     )
-                    .child(format!("Filter: {}", self.filter)),
+                    .child(t!("ai-sessions-filter-is", text = self.filter.as_str())),
             );
         }
         let mut ix = 0;
         for (gi, (g, rows)) in groups.iter().enumerate() {
             if several || *g == Group::Earlier {
-                frame = frame.child(Self::heading(g.title(), format!("ai-switcher-group-{gi}")));
+                frame = frame.child(Self::heading(
+                    ai_words::group_title(*g),
+                    format!("ai-switcher-group-{gi}"),
+                ));
             }
             for s in rows {
                 let selected = ix == self.cursor;
                 ix += 1;
-                let sentence = s.sentence(&say);
+                let sentence = ai_words::sentence(s, &say);
                 let id = s.id.clone();
                 let error = s.status == sessions::Status::Error && s.needs_you;
                 let dismiss_id = s.id.clone();
@@ -850,12 +906,12 @@ impl AiChatView {
                             p.ui_dim
                         }))
                         .child(if s.kind == Kind::ClaudeCodeEarlier {
-                            "finished earlier".to_owned()
+                            t!("ai-sessions-earlier")
                         } else {
                             format!(
                                 "{} · {}",
-                                s.status.word(),
-                                sessions::age(s.since, say.now, say.offset)
+                                ai_words::status_word(s.status),
+                                ai_words::age(s.since, &say)
                             )
                         }),
                 )
@@ -865,13 +921,13 @@ impl AiChatView {
                     d.child(
                         crate::metrics::button(
                             gpui::SharedString::from(test_id.clone()),
-                            "Dismiss",
+                            protected!("ai-sessions-dismiss").to_string(),
                             false,
                         )
                         .relative()
                         .semantics(
                             Semantics::new(Role::Button)
-                                .name("Dismiss error")
+                                .name(protected!("ai-sessions-dismiss-name"))
                                 .test_id(test_id)
                                 .action(AxAction::Click)
                                 .effects(&[Effect::Trust]),
@@ -914,24 +970,27 @@ impl AiChatView {
         frame
             .child(div().h(px(1.)).my_1().bg(c(p.separator)))
             .child(
-                item("ai-switcher-new-chat", "New chat ⌘N", ix).on_click(cx.listener(
-                    |this, _: &gpui::ClickEvent, window, cx| {
-                        this.activate("new-chat", false, window, cx)
-                    },
-                )),
-            )
-            .child(
-                item("ai-switcher-new-session", "New agent session ▸", ix + 1).on_click(
+                item("ai-switcher-new-chat", &t!("ai-sessions-new-chat-key"), ix).on_click(
                     cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
-                        this.open_popup(Popup::New, Some(window), cx)
+                        this.activate("new-chat", false, window, cx)
                     }),
                 ),
+            )
+            .child(
+                item(
+                    "ai-switcher-new-session",
+                    &t!("ai-sessions-new-agent"),
+                    ix + 1,
+                )
+                .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+                    this.open_popup(Popup::New, Some(window), cx)
+                })),
             )
             // The agent inbox, last (behaviour 59).
             .child({
                 let name = match self.inbox_open() {
-                    Some(n) => format!("Open inbox ({n})"),
-                    None => "Open inbox".to_owned(),
+                    Some(n) => t!("ai-sessions-inbox-count", n = n),
+                    None => t!("ai-sessions-inbox"),
                 };
                 item("ai-switcher-inbox", &name, ix + 2)
                     .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.open_inbox(cx)))
@@ -940,18 +999,16 @@ impl AiChatView {
 
     /// Whether the chat can answer now: on, and with a service chosen (`SPEC-0363` v1.6
     /// behaviour 2); the row of the settings that fixes it otherwise.
-    pub(super) fn chat_blocked(
-        ai: &ferris_idea_core::AiSettings,
-    ) -> Option<(&'static str, crate::AiRow)> {
+    pub(super) fn chat_blocked(ai: &ferris_idea_core::AiSettings) -> Option<crate::AiRow> {
         use ferris_idea_ai::setup::ChatUses;
         if !ai.enabled {
-            return Some(("AI features are off", crate::AiRow::UseAiFeatures));
+            return Some(crate::AiRow::UseAiFeatures);
         }
         let endpoint_ready = !ai.endpoint.trim().is_empty() && !ai.model.trim().is_empty();
         match ChatUses::of(ai) {
-            ChatUses::NotSetUp => Some(("Choose what chat uses", crate::AiRow::ChatUses)),
+            ChatUses::NotSetUp => Some(crate::AiRow::ChatUses),
             ChatUses::Endpoint | ChatUses::ClaudeApiKey if !endpoint_ready => {
-                Some(("Choose what chat uses", crate::AiRow::ChatUses))
+                Some(crate::AiRow::ChatUses)
             }
             _ => None,
         }
@@ -1064,14 +1121,11 @@ impl AiChatView {
         self.menu_row(
             format!("ai-new-agent-{id}"),
             name,
-            Some(
-                if off {
-                    "AI features are off"
-                } else {
-                    "Runs one prompt"
-                }
-                .to_owned(),
-            ),
+            Some(if off {
+                t!("ai-sessions-off")
+            } else {
+                protected!("ai-sessions-asks-one-prompt").into()
+            }),
             off,
             Effect::None,
             None,
@@ -1102,7 +1156,7 @@ impl AiChatView {
             .as_ref()
             .and_then(|a| a.read(cx).described(agent))
             .unwrap_or_else(|| (agent.to_owned(), String::new()));
-        let title = format!("Run {name} once");
+        let title = String::from(protected!("ai-sessions-asks-once", name = name));
         let typed = !self
             .headless_field
             .read(cx)
@@ -1126,9 +1180,15 @@ impl AiChatView {
                     .test_id("ai-headless"),
             )
             .child(title)
-            .child(div().text_xs().text_color(c(p.ui_dim)).child(format!(
-                "{words}. It works without asking, in its own worktree, without Ferris IDEA's tools."
-            )))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(c(p.ui_dim))
+                    .child(String::from(protected!(
+                        "ai-sessions-asks-once-how",
+                        words = words
+                    ))),
+            )
             .child(
                 div()
                     .h(px(crate::fonts::editor_line_height() * 3. + 6.))
@@ -1140,7 +1200,7 @@ impl AiChatView {
                     .relative()
                     .semantics(
                         Semantics::new(Role::TextInput)
-                            .name("Prompt")
+                            .name(String::from(protected!("ai-sessions-asks-prompt")))
                             .test_id("ai-headless-prompt")
                             .action(AxAction::Click)
                             .effects(&[Effect::None]),
@@ -1153,28 +1213,38 @@ impl AiChatView {
                     .justify_end()
                     .gap_2()
                     .child(
-                        self.dialog_button("ai-headless-cancel", "Cancel", false, true)
-                            .on_choose(cx, |this, _, cx| this.close_popup(cx)),
+                        self.dialog_button(
+                            "ai-headless-cancel",
+                            protected!("ai-sessions-asks-cancel"),
+                            false,
+                            true,
+                        )
+                        .on_choose(cx, |this, _, cx| this.close_popup(cx)),
                     )
                     .child(
-                        self.dialog_button("ai-headless-run", "Run", true, typed)
-                            .on_choose(cx, move |this, window, cx| {
-                                let text = this.headless_field.read(cx).state.buffer.text();
-                                // Nothing typed: the prompt field keeps the focus (the popup's
-                                // frame took it on the press).
-                                if text.trim().is_empty() {
-                                    let f = this.headless_field.read(cx).focus();
-                                    window.focus(&f, cx);
-                                    return;
-                                }
-                                let Some(agents) = this.agents.clone() else {
-                                    return;
-                                };
-                                if agents.update(cx, |a, cx| a.start_headless(&go, &text, cx)) {
-                                    this.headless_field.update(cx, |f, cx| f.set_text("", cx));
-                                    this.close_popup(cx);
-                                }
-                            }),
+                        self.dialog_button(
+                            "ai-headless-run",
+                            protected!("ai-sessions-asks-run"),
+                            true,
+                            typed,
+                        )
+                        .on_choose(cx, move |this, window, cx| {
+                            let text = this.headless_field.read(cx).state.buffer.text();
+                            // Nothing typed: the prompt field keeps the focus (the popup's
+                            // frame took it on the press).
+                            if text.trim().is_empty() {
+                                let f = this.headless_field.read(cx).focus();
+                                window.focus(&f, cx);
+                                return;
+                            }
+                            let Some(agents) = this.agents.clone() else {
+                                return;
+                            };
+                            if agents.update(cx, |a, cx| a.start_headless(&go, &text, cx)) {
+                                this.headless_field.update(cx, |f, cx| f.set_text("", cx));
+                                this.close_popup(cx);
+                            }
+                        }),
                     ),
             )
     }
@@ -1211,20 +1281,21 @@ impl AiChatView {
         // New Chat: what the chat uses, or why it cannot answer (fixed in Settings).
         let chat_blocked = Self::chat_blocked(&ai);
         let chat_second = match chat_blocked {
-            Some((why, _)) => why.to_owned(),
-            None => ferris_idea_ai::setup::ChatUses::of(&ai).label().to_owned(),
+            Some(crate::AiRow::UseAiFeatures) => t!("ai-sessions-off"),
+            Some(_) => t!("ai-sessions-choose"),
+            None => uses_words(ferris_idea_ai::setup::ChatUses::of(&ai)),
         };
         let chat = self
             .menu_row(
                 "ai-new-chat".into(),
-                "New Chat".into(),
+                t!("ai-sessions-new-chat"),
                 Some(chat_second),
                 chat_blocked.is_some(),
                 Effect::None,
                 None,
             )
             .on_choose(cx, move |this, _, cx| match chat_blocked {
-                Some((_, row)) => {
+                Some(row) => {
                     this.popup = None;
                     cx.emit(super::AiChatEvent::OpenAiSettings(row));
                     cx.notify();
@@ -1238,18 +1309,18 @@ impl AiChatView {
         let agent_row = (claude || plan_chosen).then(|| {
             use ferris_idea_ai::setup::AgentFix;
             let blocked = if !claude {
-                Some(("Claude Code is not installed — Install…", AgentFix::Install))
+                Some(AgentFix::Install)
             } else if off || setup.headline.is_some() {
-                ferris_idea_ai::setup::agent_blocked(&ai, &setup)
+                ferris_idea_ai::setup::agent_blocked(&ai, &setup).map(|(_, fix)| fix)
             } else if !plan_chosen {
                 // Not checked yet: only what the settings say.
-                Some(("Needs your Claude plan — Set up…", AgentFix::ClaudeSettings))
+                Some(AgentFix::ClaudeSettings)
             } else {
                 None
             };
             let second = blocked
-                .map(|(why, _)| why.to_owned())
-                .unwrap_or_else(|| "in this window · your Claude plan".to_owned());
+                .map(blocked_words)
+                .unwrap_or_else(|| protected!("ai-sessions-in-window").to_string());
             // Once a sign-in token is assigned, a start uses it, so only the person starts
             // (v2.4 behaviour 39a); a fix only opens a page or a sheet.
             let (effect, reserved) = match blocked {
@@ -1261,6 +1332,7 @@ impl AiChatView {
             };
             self.menu_row(
                 "ai-new-claude-plan".into(),
+                // not-shown: the name of an agent
                 "Claude Agent".into(),
                 Some(second),
                 blocked.is_some(),
@@ -1269,7 +1341,7 @@ impl AiChatView {
             )
             .on_choose(cx, move |this, _, cx| {
                 this.popup = None;
-                match blocked.map(|(_, fix)| fix) {
+                match blocked {
                     None => {
                         if let Some(agents) = this.agents.clone() {
                             agents.update(cx, |a, cx| a.start_claude_plan(false, cx));
@@ -1298,8 +1370,8 @@ impl AiChatView {
         let terminal_row = claude.then(|| {
             self.menu_row(
                 "ai-new-claude-code".into(),
-                "Claude Code in Terminal…".into(),
-                Some("Anthropic's program in a terminal tab".into()),
+                t!("ai-sessions-in-terminal"),
+                Some(t!("ai-sessions-in-terminal-what")),
                 false,
                 Effect::None,
                 None,
@@ -1353,7 +1425,7 @@ impl AiChatView {
                 self.menu_row(
                     format!("ai-new-agent-{id}"),
                     name,
-                    off.then(|| "AI features are off".to_owned()),
+                    off.then(|| t!("ai-sessions-off")),
                     off,
                     if off { Effect::None } else { Effect::Run },
                     None,
@@ -1373,7 +1445,7 @@ impl AiChatView {
             .child(
                 self.menu_row(
                     "ai-new-find".into(),
-                    format!("Find Agents on This Computer… ({found})"),
+                    t!("ai-sessions-find", n = found),
                     None,
                     false,
                     Effect::None,
@@ -1387,7 +1459,7 @@ impl AiChatView {
                 d.child(
                     self.menu_row(
                         "ai-new-edit-config".into(),
-                        "Edit Agent Configuration".into(),
+                        protected!("rights-ai-edit-config").into(),
                         None,
                         false,
                         Effect::None,
@@ -1404,7 +1476,7 @@ impl AiChatView {
             .child(
                 self.menu_row(
                     "ai-new-settings".into(),
-                    "AI Settings…".into(),
+                    t!("ai-sessions-settings"),
                     None,
                     false,
                     Effect::None,
@@ -1442,7 +1514,12 @@ impl AiChatView {
                 .collect();
             agents.read(cx).find_rows(adds, cx)
         });
-        let close = self.dialog_button("ai-find-close", "Close", false, true);
+        let close = self.dialog_button(
+            "ai-find-close",
+            protected!("ai-sessions-asks-close"),
+            false,
+            true,
+        );
         div()
             .p_2()
             .flex()
@@ -1451,13 +1528,13 @@ impl AiChatView {
             .relative()
             .semantics(
                 Semantics::new(Role::Dialog)
-                    .name("Find agents on this computer")
+                    .name(t!("ai-sessions-find-name"))
                     .test_id("ai-find-agents"),
             )
             .child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("Agents found on this computer"),
+                    .child(t!("ai-sessions-find-title")),
             )
             .children(rows)
             .child(
@@ -1486,31 +1563,42 @@ impl AiChatView {
             .relative()
             .semantics(
                 Semantics::new(Role::AlertDialog)
-                    .name("Continue this Claude Code session in a new terminal tab?")
+                    .name(String::from(protected!("ai-sessions-asks-continue")))
                     .description(title.clone())
                     .test_id("ai-continue"),
             )
-            .child("Continue this Claude Code session in a new terminal tab?")
+            .child(String::from(protected!("ai-sessions-asks-continue")))
             .child(div().text_xs().child(title))
+            .children(crate::language::own_words())
             .child(
                 div()
                     .flex()
                     .justify_end()
                     .gap_2()
                     .child(
-                        self.dialog_button("ai-continue-cancel", "Cancel", false, true)
-                            .on_choose(cx, |this, _, cx| this.close_popup(cx)),
+                        self.dialog_button(
+                            "ai-continue-cancel",
+                            protected!("ai-sessions-asks-cancel"),
+                            false,
+                            true,
+                        )
+                        .on_choose(cx, |this, _, cx| this.close_popup(cx)),
                     )
                     // It starts Claude Code in a terminal (`SPEC-0357` behaviour 25), outside the
                     // sandbox: only the person does that (ADR-0013 rule 4).
                     .child(
-                        self.dialog_button("ai-continue-confirm", "Continue", true, true)
-                            .on_choose(cx, move |this, _, cx| {
-                                this.close_popup(cx);
-                                cx.emit(super::AiChatEvent::Agents(
-                                    crate::agents_view::AgentsEvent::ResumeClaudeCode(go.clone()),
-                                ));
-                            }),
+                        self.dialog_button(
+                            "ai-continue-confirm",
+                            protected!("ai-sessions-asks-continue-yes"),
+                            true,
+                            true,
+                        )
+                        .on_choose(cx, move |this, _, cx| {
+                            this.close_popup(cx);
+                            cx.emit(super::AiChatEvent::Agents(
+                                crate::agents_view::AgentsEvent::ResumeClaudeCode(go.clone()),
+                            ));
+                        }),
                     ),
             )
     }
@@ -1546,18 +1634,19 @@ impl AiChatView {
                     _ => Role::Menu,
                 })
                 .name(match popup {
-                    Popup::Switcher => "Sessions",
-                    Popup::New => "New session",
-                    Popup::Find => "Find agents",
-                    Popup::Continue(_) => "Continue",
-                    Popup::More => "More",
-                    Popup::Headless(_) => "Run once",
-                    Popup::Confined(_) => "Start in a confined terminal",
+                    Popup::Switcher => t!("ai-sessions-title"),
+                    Popup::New => t!("ai-sessions-new"),
+                    Popup::Find => t!("ai-sessions-popup-find"),
+                    Popup::Continue(_) => protected!("ai-sessions-asks-continue-yes").into(),
+                    Popup::More => t!("names-more"),
+                    Popup::Headless(_) => t!("ai-sessions-popup-once"),
+                    Popup::Confined(_) => protected!("ai-sessions-asks-confined-popup").into(),
                 })
                 .test_id("ai-popup")
                 .handles_keys(&["up", "down", "enter", "space", "tab", "escape"]),
             )
             .child(body)
+            .children(self.led_line(true))
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_popup(cx)));
         Some(
             div()
@@ -1591,7 +1680,7 @@ impl AiChatView {
             .child(
                 div()
                     .text_xs()
-                    .child("Claude Code runs in a terminal tab of this project with your own Claude Code sign-in."),
+                    .child(String::from(protected!("ai-sessions-asks-claude"))),
             )
             .children(row)
             .into_any_element()

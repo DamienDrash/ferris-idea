@@ -4,6 +4,7 @@ use std::borrow::Cow;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 /// Family name of the bundled editor font.
+// not-shown: name of a font
 pub const EDITOR_FONT: &str = "JetBrains Mono";
 /// Editor font size in pixels and line spacing, the reference's defaults.
 pub const EDITOR_FONT_SIZE: f32 = 13.0;
@@ -100,20 +101,20 @@ pub fn set_editor_font(settings: &ferris_idea_core::IdeSettings) {
 
 /// Monospaced families offered on the Font page besides the bundled one, where installed.
 pub const KNOWN_MONOSPACE: [&str; 14] = [
-    "Menlo",
-    "Monaco",
-    "SF Mono",
-    "Courier New",
-    "Fira Code",
-    "Fira Mono",
-    "Source Code Pro",
-    "Hack",
-    "Cascadia Code",
-    "IBM Plex Mono",
-    "Ubuntu Mono",
-    "DejaVu Sans Mono",
-    "Roboto Mono",
-    "Inconsolata",
+    "Menlo",            // not-shown: name of a font
+    "Monaco",           // not-shown: name of a font
+    "SF Mono",          // not-shown: name of a font
+    "Courier New",      // not-shown: name of a font
+    "Fira Code",        // not-shown: name of a font
+    "Fira Mono",        // not-shown: name of a font
+    "Source Code Pro",  // not-shown: name of a font
+    "Hack",             // not-shown: name of a font
+    "Cascadia Code",    // not-shown: name of a font
+    "IBM Plex Mono",    // not-shown: name of a font
+    "Ubuntu Mono",      // not-shown: name of a font
+    "DejaVu Sans Mono", // not-shown: name of a font
+    "Roboto Mono",      // not-shown: name of a font
+    "Inconsolata",      // not-shown: name of a font
 ];
 
 /// The editor font families to choose from (`SPEC-0150` behaviour 1): the bundled JetBrains Mono,

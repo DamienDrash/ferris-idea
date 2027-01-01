@@ -2,6 +2,9 @@
 //! file that was opened, dropped or sent by `ferris-idea open`, the import after confirmation, and
 //! Share, which opens a prefilled GitHub issue in the browser.
 
+use crate::status_note_model::StatusAnswer;
+use ferris_idea_i18n::protected;
+use ferris_idea_i18n::t;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -62,7 +65,7 @@ impl WorkbenchView {
                 }
                 ImportPreviewEvent::Close => {
                     this.import_preview = None;
-                    this.status = Some("Import cancelled; nothing changed.".into());
+                    this.status = Some(t!("e3-import-cancelled"));
                     this.focus_active(window, cx);
                     cx.notify();
                 }
@@ -109,16 +112,20 @@ impl WorkbenchView {
                     .filter_map(|l| l.split(':').next())
                     .collect();
                 if sections.is_empty() {
-                    format!("Exported the settings to {}", target.display())
+                    t!("e3-exported", file = target.display().to_string())
                 } else {
-                    format!(
-                        "Exported the settings to {}; not exported: {}",
-                        target.display(),
-                        sections.join(", ")
+                    t!(
+                        "e3-exported-partly",
+                        file = target.display().to_string(),
+                        sections = sections.join(", ")
                     )
                 }
             }
-            Err(e) => format!("Settings not exported to {}: {e}", target.display()),
+            Err(e) => t!(
+                "e3-export-failed",
+                file = target.display().to_string(),
+                why = e.to_string()
+            ),
         });
         if written.is_ok() && target.starts_with(&self.root) {
             self.tree = self.tree.reloaded();
@@ -135,7 +142,7 @@ impl WorkbenchView {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Import".into()),
+            prompt: Some(t!("e3-import").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(paths))) = chosen.await
@@ -161,13 +168,16 @@ impl WorkbenchView {
                 crate::appearance::apply_saved_theme(cx);
                 crate::settings_outside::take_import(cx);
                 cx.refresh_windows();
-                self.status = Some(format!(
-                    "Imported {}: {} changed.",
-                    preview.file,
-                    written.join(", ")
+                self.status = Some(t!(
+                    "e3-imported",
+                    file = preview.file.clone(),
+                    changed = written.join(", ")
                 ));
             }
-            Err(e) => self.status = Some(format!("Nothing imported: {e}")),
+            Err(e) => self.set_answer(
+                StatusAnswer::failure(t!("e3-not-imported", why = e.to_string())),
+                cx,
+            ),
         }
     }
 
@@ -182,12 +192,9 @@ impl WorkbenchView {
         let (url, whole) = ferris_idea_formats::share_url(&kind, &name, &preview.text);
         cx.open_url(&url);
         self.status = Some(if whole {
-            "Opened a prefilled issue in the browser; nothing is sent until you submit it.".into()
+            protected!("e3-ask-issue-prefilled").to_string()
         } else {
-            format!(
-                "Opened an issue in the browser; {} is too large for the link, attach it there.",
-                preview.file
-            )
+            protected!("e3-ask-issue-attach", file = preview.file.clone()).to_string()
         });
         cx.notify();
     }
@@ -205,10 +212,10 @@ impl WorkbenchView {
             })
             .or(benches.last())
             .cloned()
-            .ok_or("no project window is open")?;
+            .ok_or("no project window is open")?; // not-shown: the command line reads it
         let root = bench.read(cx).root.clone();
         let handle = crate::project_windows::project_window(&root, cx)
-            .ok_or("the project window is not registered")?;
+            .ok_or("the project window is not registered")?; // not-shown: the command line reads it
         let path = path.to_path_buf();
         handle
             .update(cx, |_, window, cx| {

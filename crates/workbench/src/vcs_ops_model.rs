@@ -130,34 +130,44 @@ pub fn keys(text: &Protected, macos: bool) -> String {
 /// Status text after a reset to the upstream (`SPEC-0144` v4 behaviour 9).
 fn reset_text(done: &Result<PullOutcome, GitError>) -> String {
     match done {
-        Err(e) => format!("Reset failed: {e}"),
-        Ok(p) if !p.fetch.ok => format!("Reset failed: {}", failure(&p.fetch)),
+        Err(e) => t!("git-reset-failed", why = e.to_string()),
+        Ok(p) if !p.fetch.ok => t!("git-reset-failed", why = failure(&p.fetch)),
         Ok(p) => match &p.reset {
-            None => "Reset: nothing done".into(),
-            Some(r) if !r.ok => format!(
-                "Reset failed: {}",
-                r.output.lines().next().unwrap_or("git refused")
-            ),
+            None => t!("git-reset-nothing"),
+            Some(r) if !r.ok => match r.output.lines().next() {
+                Some(line) => t!("git-reset-failed", why = line),
+                None => t!("git-reset-failed", why = t!("git-why-refused")),
+            },
             Some(r) => {
-                let mut text = format!("Reset to {}", p.upstream);
-                if !p.dropped.is_empty() {
-                    text.push_str(&format!(
-                        "; gave up {} local commit(s): {}",
-                        p.dropped.len(),
-                        p.dropped
-                            .iter()
-                            .map(|d| d.split(' ').next().unwrap_or(d))
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    ));
+                let ids = p
+                    .dropped
+                    .iter()
+                    .map(|d| d.split(' ').next().unwrap_or(d))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let (upstream, n) = (&p.upstream, p.dropped.len());
+                let files = r.conflicts.join(", ");
+                match (n > 0, !r.conflicts.is_empty()) {
+                    (false, false) => t!("git-reset-to", upstream = upstream),
+                    (true, false) => {
+                        t!(
+                            "git-reset-to-gave-up",
+                            upstream = upstream,
+                            n = n,
+                            ids = ids
+                        )
+                    }
+                    (false, true) => {
+                        t!("git-reset-to-kept", upstream = upstream, files = files)
+                    }
+                    (true, true) => t!(
+                        "git-reset-to-both",
+                        upstream = upstream,
+                        n = n,
+                        ids = ids,
+                        files = files
+                    ),
                 }
-                if !r.conflicts.is_empty() {
-                    text.push_str(&format!(
-                        "; local changes kept in the stash, they conflict in {}",
-                        r.conflicts.join(", ")
-                    ));
-                }
-                text
             }
         },
     }
@@ -177,7 +187,8 @@ fn with_kex_notice(
 ) -> String {
     match o.and_then(|o| o.pq_notice.as_deref()) {
         Some(notice) if !shown.swap(true, std::sync::atomic::Ordering::SeqCst) => {
-            format!("{text}. Warning: {notice}")
+            let notice = crate::crate_words::said(notice);
+            t!("git-warning", report = text, notice = &notice)
         }
         _ => text,
     }
@@ -217,13 +228,13 @@ pub fn push_report(done: &Result<RemoteOutcome, GitError>, count: usize) -> Stri
 /// first message.
 fn failure(o: &RemoteOutcome) -> String {
     if let Some(why) = &o.ssh_refusal {
-        return why.clone();
+        return crate::crate_words::said(why);
     }
     if o.auth_required {
-        return "the remote needs credentials; set up an SSH key or a credential helper".into();
+        return t!("git-why-credentials");
     }
     if o.timed_out {
-        return "the remote did not answer in time".into();
+        return t!("git-why-timeout");
     }
     // `parse_updates` names git's `!` flag "rejected" (hand test 70: the reason was lost).
     if let Some(u) = o
@@ -240,30 +251,25 @@ fn failure(o: &RemoteOutcome) -> String {
             .trim_start_matches('(')
             .trim_end_matches(')')
             .to_owned();
-        return match rejection_hint(&why) {
-            Some(hint) => format!("{} rejected ({why}): {hint}", short_ref(&u.reference)),
-            None => format!("{} rejected ({why})", short_ref(&u.reference)),
-        };
+        let id = rejection_hint(&why).unwrap_or("git-rejected");
+        return t!(id, ref = short_ref(&u.reference), why = why);
     }
-    o.messages
-        .lines()
-        .find(|l| !l.trim().is_empty())
-        .unwrap_or("git failed")
-        .trim()
-        .to_owned()
+    match o.messages.lines().find(|l| !l.trim().is_empty()) {
+        Some(line) => line.trim().to_owned(),
+        None => t!("git-why-failed"),
+    }
 }
 
-/// What the user can do about a rejected reference, from git's reason (`SPEC-0144` v2
-/// behaviour 4).
+/// The message of a rejected reference that says what the user can do about it, from git's reason
+/// (`SPEC-0144` v2 behaviour 4).
+// i18n-id: git-rejected git-rejected-stale git-rejected-behind git-rejected-tag
 fn rejection_hint(why: &str) -> Option<&'static str> {
     if why.contains("stale info") {
-        Some(
-            "someone pushed to it since the last fetch; fetch, look at their commits, then push again",
-        )
+        Some("git-rejected-stale")
     } else if why.contains("fetch first") || why.contains("non-fast-forward") {
-        Some("the remote has commits that the branch lacks; Update Project first, then push")
+        Some("git-rejected-behind")
     } else if why.contains("already exists") {
-        Some("the remote has a different tag of that name")
+        Some("git-rejected-tag")
     } else {
         None
     }
@@ -276,7 +282,7 @@ fn short_ref(reference: &str) -> String {
         reference.strip_prefix("refs/tags/"),
     ) {
         (Some(b), _) => b.to_owned(),
-        (_, Some(t)) => format!("tag {t}"),
+        (_, Some(tag)) => t!("git-ref-tag", name = tag),
         _ => reference.to_owned(),
     }
 }
@@ -284,11 +290,11 @@ fn short_ref(reference: &str) -> String {
 /// Status text after a fetch.
 fn fetch_text(done: &Result<RemoteOutcome, GitError>) -> String {
     match done {
-        Err(e) => format!("Fetch failed: {e}"),
-        Ok(o) if !o.ok => format!("Fetch failed: {}", failure(o)),
+        Err(e) => t!("git-fetch-failed", why = e.to_string()),
+        Ok(o) if !o.ok => t!("git-fetch-failed", why = failure(o)),
         Ok(o) => match o.updates.iter().filter(|u| u.kind != "=").count() {
-            0 => "Fetch: everything is up to date".into(),
-            n => format!("Fetched {n} reference(s)"),
+            0 => t!("git-fetch-current"),
+            n => t!("git-fetch-done", n = n),
         },
     }
 }
@@ -296,28 +302,32 @@ fn fetch_text(done: &Result<RemoteOutcome, GitError>) -> String {
 /// Status text after Update Project (fetch and merge of the upstream).
 fn pull_text(done: &Result<PullOutcome, GitError>) -> String {
     match done {
-        Err(e) => format!("Update failed: {e}"),
-        Ok(p) if !p.fetch.ok => format!("Update failed: {}", failure(&p.fetch)),
+        Err(e) => t!("git-update-failed", why = e.to_string()),
+        Ok(p) if !p.fetch.ok => t!("git-update-failed", why = failure(&p.fetch)),
         Ok(p) if p.rebase.is_some() => rebase_report(p),
         Ok(p) => match &p.merge {
-            None => format!("Update: nothing merged from {}", p.upstream),
-            Some(m) if !m.local_conflicts.is_empty() => format!(
-                "Update stopped: local changes in {} would be overwritten",
-                m.local_conflicts.join(", ")
+            None => t!("git-update-nothing", upstream = &p.upstream),
+            Some(m) if !m.local_conflicts.is_empty() => {
+                t!("git-update-local", files = m.local_conflicts.join(", "))
+            }
+            Some(m) if m.kind == MergeKind::Conflict => t!(
+                "git-update-conflict",
+                files = m.merge_conflicts.join(", "),
+                upstream = &p.upstream
             ),
-            Some(m) if m.kind == MergeKind::Conflict => format!(
-                "Update stopped: {} conflicts with {} — resolve with Resolve Conflicts…",
-                m.merge_conflicts.join(", "),
-                p.upstream
-            ),
-            Some(m) if m.kind == MergeKind::UpToDate => "Update: already up to date".into(),
-            Some(m) => format!(
-                "Updated from {}: {} file(s) changed",
-                p.upstream,
-                m.changes.len()
+            Some(m) if m.kind == MergeKind::UpToDate => t!("git-update-current"),
+            Some(m) => t!(
+                "git-update-done",
+                upstream = &p.upstream,
+                n = m.changes.len()
             ),
         },
     }
+}
+
+/// Whether [`fetch_report`] or [`push_report`] of `done` says that something did not happen.
+pub fn remote_failed(done: &Result<RemoteOutcome, GitError>) -> bool {
+    !matches!(done, Ok(o) if o.ok)
 }
 
 /// The rows of a stash's diff (`SPEC-0145`): per file a header row (line 0) with its path and
@@ -347,33 +357,33 @@ fn rebase_report(p: &PullOutcome) -> String {
         return String::new();
     };
     if r.ok && r.output.contains("is up to date") {
-        "Update: already up to date".into()
+        t!("git-update-current")
     } else if r.ok {
-        format!(
-            "Updated from {} by rebase: {} commit(s) replayed",
-            p.upstream,
-            p.replayed.len()
+        t!(
+            "git-update-rebased",
+            upstream = &p.upstream,
+            n = p.replayed.len()
         )
     } else if !r.conflicts.is_empty() {
-        format!(
-            "Update stopped: {} conflicts while rebasing onto {} — resolve, then Git.Continue or Git.Abort",
-            r.conflicts.join(", "),
-            p.upstream
+        t!(
+            "git-update-rebase-conflict",
+            files = r.conflicts.join(", "),
+            upstream = &p.upstream
         )
     } else {
-        format!(
-            "Update failed: {}",
-            r.output.lines().next().unwrap_or("rebase stopped")
-        )
+        match r.output.lines().next() {
+            Some(line) => t!("git-update-failed", why = line),
+            None => t!("git-update-failed", why = t!("git-why-rebase-stopped")),
+        }
     }
 }
 
 /// Status text after a push of `count` commits.
 fn push_text(done: &Result<RemoteOutcome, GitError>, count: usize) -> String {
     match done {
-        Err(e) => format!("Push failed: {e}"),
-        Ok(o) if !o.ok => format!("Push failed: {}", failure(o)),
-        Ok(_) => format!("Pushed {count} commit(s)"),
+        Err(e) => t!("git-push-failed", why = e.to_string()),
+        Ok(o) if !o.ok => t!("git-push-failed", why = failure(o)),
+        Ok(_) => t!("git-push-done", n = count),
     }
 }
 

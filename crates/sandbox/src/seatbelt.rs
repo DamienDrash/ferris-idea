@@ -172,7 +172,7 @@ pub const LISTEN_LOOPBACK: &str = "; listening: TCP on this machine's own addres
 
 /// A path as an SBPL string literal. Validation keeps `"`, `\` and control characters out of
 /// roots, so quoting is enough; the escapes are kept as a second line of defence.
-fn quoted(path: &Path) -> String {
+pub(crate) fn quoted(path: &Path) -> String {
     let mut s = String::from("\"");
     for c in path.to_string_lossy().chars() {
         match c {

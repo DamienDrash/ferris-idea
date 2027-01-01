@@ -4,6 +4,7 @@
 //! `SPEC-0062` (terminal tool window) and `SPEC-0063` (Commit tool window) and `SPEC-0076` (context actions) from `docs/specifications/`. The toolkit-free parts live in
 //! [`layout`] and are tested on every platform; the views need macOS or Linux.
 
+pub mod action_names;
 pub mod appearance;
 mod attach_view;
 pub mod authors_model;
@@ -20,10 +21,12 @@ pub mod change_bar_model;
 pub mod change_sets_model;
 pub mod changelist_model;
 pub mod chrome;
+pub mod client_choice;
 pub mod close_model;
 pub mod closed_history;
 pub mod cockpit_model;
 pub mod code_preview;
+mod command_warning_words;
 pub mod commit_model;
 pub mod completion_model;
 pub mod context_menu;
@@ -33,7 +36,9 @@ pub mod db_rename_dialog;
 pub mod db_tree_model;
 pub mod debug_model;
 mod debug_remote;
+mod step_words;
 pub use debug_remote::RemoteLaunch;
+pub(crate) mod crate_words;
 mod debug_view;
 pub mod decl_icon_model;
 pub mod decl_marks_model;
@@ -44,14 +49,18 @@ pub mod diff_actions;
 pub mod diff_model;
 pub mod doc_model;
 pub mod drawn_prompt;
+mod drawn_question;
 pub mod editor_layout;
 pub mod er_view_model;
 pub mod everywhere_model;
+pub(crate) mod explain_words;
 pub mod file_clipboard;
 pub mod file_properties_model;
+pub mod file_texts;
 pub mod find_in_files_model;
 pub mod find_model;
 pub mod find_usages_model;
+mod finding_words;
 mod floating;
 pub mod fold_model;
 pub mod fonts;
@@ -70,6 +79,7 @@ pub mod history_model;
 pub mod hit_targets;
 pub mod http_model;
 pub mod inlay_model;
+mod inspection_words;
 pub mod intentions_model;
 pub mod key_diagnostics;
 pub mod keymap_actions;
@@ -90,6 +100,7 @@ pub mod palette;
 pub mod plan_view_model;
 pub mod plugin_run_model;
 pub mod popup_place;
+pub mod preview_pane;
 pub mod problem_marks;
 pub mod problems_model;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
@@ -100,6 +111,7 @@ pub mod project_windows;
 pub mod python_fixes;
 pub mod python_widget;
 pub mod quit_model;
+mod remote_words;
 pub mod result_model;
 pub mod room_comment_popup;
 pub mod room_comments_model;
@@ -115,6 +127,7 @@ pub mod run_debug_actions;
 pub mod run_editor_model;
 pub mod run_list_model;
 pub mod run_model;
+pub mod said;
 mod screen_reader;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod second_click;
@@ -137,6 +150,7 @@ pub mod tickets_model;
 pub mod tips;
 pub mod title_bar;
 pub mod todo_model;
+mod tool_keys;
 pub mod toolbar_fit;
 pub mod tree_nav;
 pub mod trust_model;
@@ -148,10 +162,13 @@ pub mod vcs_ops_model;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub mod x11_wake;
 
+pub mod agents_notices;
+pub mod agents_unseen;
 pub mod agents_view;
 mod ai_chat_view;
 pub mod ai_context_model;
 pub mod ai_markdown;
+mod ai_words;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod bookmarks_view;
 mod branches_view;
@@ -167,6 +184,7 @@ mod cockpit_view;
 mod commit_view;
 pub mod committed_text;
 mod connection_dialog;
+mod connection_words;
 mod connector_import;
 mod console_session;
 mod containers_pane;
@@ -250,6 +268,7 @@ pub mod text_pointer;
 mod themes_view;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod tickets_view;
+mod tickets_words;
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod todo_view;
 mod vcs_ops_view;
@@ -282,7 +301,7 @@ pub mod window_menu;
 mod workbench_view;
 
 pub use agents_view::AgentsView;
-pub use ai_chat_view::{AiChatEvent, AiChatView};
+pub use ai_chat_view::{AiChatEvent, AiChatView, Hear};
 pub use attach_view::{AttachEvent, AttachRow, AttachView, attach_rows};
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub use bookmarks_view::{BookmarkEvent, BookmarksPopup, BookmarksToolView};
@@ -296,7 +315,7 @@ pub use choice_view::{ChoiceEvent, ChoiceView};
 pub use cockpit_model::{CockpitRequest, CockpitSource, set_cockpit_source};
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub use cockpit_view::{
-    AgentRegister, CockpitEvent, CockpitToolView, NO_DATA, Portfolio, REGISTER_HEADINGS, row_cells,
+    AgentRegister, CockpitEvent, CockpitToolView, NO_DATA, Portfolio, register_headings, row_cells,
     row_detail, source_lines,
 };
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
@@ -305,7 +324,7 @@ pub use connection_dialog::{
     CONNECTION_RESULT_HEIGHT, ConnectionDialog, ConnectionDialogEvent, Dialect, DialogPage,
 };
 pub use connector_import::{ConnectorImport, ConnectorImportEvent};
-pub use containers_view::{ContainerTarget, ContainersEvent, ContainersView};
+pub use containers_view::{ContainerTarget, ContainersEvent, ContainersView, UpdatesPaused};
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub use database_view::{DatabaseEvent, DatabaseView};
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]

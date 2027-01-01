@@ -3,6 +3,7 @@
 //! in [`crate::todo_model`]; the workbench scans, sets what was found and carries out what the
 //! window asks for ([`crate::workbench_view`], `workbench_todo.rs`).
 
+use ferris_idea_i18n::t;
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 use std::path::PathBuf;
@@ -19,8 +20,8 @@ use crate::palette::Palette;
 use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
 use crate::tips::{Tipped, declared};
 use crate::todo_model::{
-    Entry, Filter, Grouping, NO_FILE, Node, REMOTE, SCANNING, Scope, ancestors, closable,
-    count_label, file_tree, notes, nothing_found, parent, step, totals_label, tree,
+    Entry, Filter, Grouping, Node, Scope, ancestors, closable, count_label, file_tree, no_file,
+    notes, nothing_found, parent, remote, scanning, step, totals_label, tree,
 };
 use crate::workbench_view::c;
 
@@ -417,7 +418,7 @@ impl TodoToolView {
     fn tool(
         &self,
         control: &'static ferris_idea_ui::tooltip::Control,
-        label: &'static str,
+        label: &str,
         on: bool,
         enabled: bool,
         cx: &mut Context<Self>,
@@ -438,7 +439,7 @@ impl TodoToolView {
             .text_color(c(if enabled { p.ui_muted } else { p.ui_dim }))
             .when(on, |d| d.bg(c(p.tree_selection)))
             .when(enabled, |d| d.hover(|s| s.bg(c(p.toolbar_hover))))
-            .child(label)
+            .child(label.to_owned())
             .semantics(
                 Semantics::new(Role::Button)
                     .name(crate::tips::title(control))
@@ -478,21 +479,21 @@ impl TodoToolView {
             .child(gap())
             .child(self.tool(
                 declared!(TODO_TOOLBAR, "todo-filter-all"),
-                Filter::All.label(),
+                &Filter::All.label(),
                 self.filter == Filter::ALL[0],
                 true,
                 cx,
             ))
             .child(self.tool(
                 declared!(TODO_TOOLBAR, "todo-filter-todo"),
-                Filter::ALL[1].label(),
+                &Filter::ALL[1].label(),
                 self.filter == Filter::ALL[1],
                 true,
                 cx,
             ))
             .child(self.tool(
                 declared!(TODO_TOOLBAR, "todo-filter-fixme"),
-                Filter::ALL[2].label(),
+                &Filter::ALL[2].label(),
                 self.filter == Filter::ALL[2],
                 true,
                 cx,
@@ -561,11 +562,11 @@ impl TodoToolView {
     /// What the window says in place of the tree, if anything (behaviour 22).
     pub fn message(&self) -> Option<String> {
         if self.remote {
-            return Some(REMOTE.into());
+            return Some(remote());
         }
         match self.scope {
-            Scope::Project if self.entries.is_none() => Some(SCANNING.into()),
-            Scope::File if self.file.is_none() => Some(NO_FILE.into()),
+            Scope::Project if self.entries.is_none() => Some(scanning()),
+            Scope::File if self.file.is_none() => Some(no_file()),
             _ => {
                 let items = self.nodes.iter().any(Node::is_item)
                     || self.nodes.iter().any(|n| match n {
@@ -599,13 +600,25 @@ impl Render for TodoToolView {
                             Node::Project {
                                 name, items, files, ..
                             } => {
-                                format!("project {name}, {}", totals_label(*items, *files))
+                                t!(
+                                    "small-todo-project",
+                                    name = name,
+                                    totals = totals_label(*items, *files)
+                                )
                             }
                             Node::Module { name, items, .. } => {
-                                format!("module {name}, {}", count_label(*items))
+                                t!(
+                                    "small-todo-module",
+                                    name = name,
+                                    totals = count_label(*items)
+                                )
                             }
                             Node::Folder { name, items, .. } => {
-                                format!("folder {name}, {}", count_label(*items))
+                                t!(
+                                    "small-todo-folder",
+                                    name = name,
+                                    totals = count_label(*items)
+                                )
                             }
                             Node::File { path, items, .. } => {
                                 format!("{path}, {}", count_label(*items))

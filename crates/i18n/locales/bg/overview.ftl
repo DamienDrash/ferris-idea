@@ -7,6 +7,10 @@ overview-button-waiting = { $count ->
     [one] Преглед, 1 задача ви чака
    *[other] Преглед, { $count } задачи ви чакат
 }
+overview-without-window = { $count ->
+    [one] 1 агент без прозорец
+   *[other] { $count } агента без прозорец
+}
 overview-close = Затваряне на прегледа
 overview-merge-first = Първо завършете или затворете сливането, после отворете прегледа.
 
@@ -93,3 +97,22 @@ overview-tasks = { $count ->
     [one] 1 задача
    *[other] { $count } задачи
 }
+
+agents-show-running = Показване на работещите агенти
+agents-stop-no-folder = Няма известна папка с настройки, затова агентите не могат да бъдат спрени
+agents-stopped-all = Всички агенти са спрени: никой не започва и нищо, което агент би променил, не се прави, докато не ги продължите
+agents-resumed = Агентите продължават
+agents-stop-failed = Аварийното спиране не можа да бъде променено: { $error }
+agents-window-title = { $count ->
+    [one] Ferris IDEA, работи 1 агент
+   *[other] Ferris IDEA, работят { $count } агента
+}
+
+overview-stop = Спиране
+overview-stopping = Спира се…
+overview-stop-failed = Агентът не можа да бъде спрян: { $error }
+overview-stop-still-runs = той още работи; сесията му казва кой процес е останал
+
+agents-notice-waits = Той чака вашия отговор.
+agents-notice-failed = Той се провали.
+agents-notice-finished = Той приключи.

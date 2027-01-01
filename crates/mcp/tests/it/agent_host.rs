@@ -4,6 +4,7 @@
 
 use ferris_idea_core::Grant;
 use ferris_idea_core::agent_host::host_file;
+use ferris_idea_core::agent_keeper::{self, AtClose};
 use serde_json::json;
 
 use super::protocol::{connect_exact, error_message, is_error, json_text};
@@ -270,6 +271,13 @@ async fn a_hosted_agent_is_prompted_asks_for_approval_and_is_stopped() {
     assert_eq!(always["allowed"], false);
     let list = json_text(&client.call("agent_host_list", json!({})).await);
     assert_eq!(list["hosted"][0]["state"], "waiting_for_approval", "{list}");
+    // SPEC-0393 behaviour 32: whether the agent's project has a window.
+    assert_eq!(list["hosted"][0]["window"], true, "{list}");
+    agent_keeper::window_closed(&root, AtClose::Keep);
+    let kept = json_text(&client.call("agent_host_list", json!({})).await);
+    assert_eq!(kept["hosted"][0]["window"], false, "{kept}");
+    assert_eq!(kept["hosted"][0]["state"], "waiting_for_approval", "{kept}");
+    agent_keeper::window_opened(&root);
     assert!(
         list["notices"]
             .as_array()

@@ -1,4 +1,5 @@
 ### Die Vertrauensfrage und was das Fenster im sicheren Modus sagt (SPEC-0278 Verhalten 2, 3, 5 und 7).
+### protected: bundled texts only
 ### needs native review
 
 trust-question = Vertrauen Sie dem Projekt „{ $name }“?
@@ -47,3 +48,6 @@ trust-runs-setup-py = ein Programm, das beim Installieren oder Verpacken des Pro
 trust-runs-run = Run-Konfigurationen
 trust-runs-gates = Prüfungen, die Programme starten
 trust-runs-lua = Plugins, die der Lua-Sprachserver ausführt
+
+## The button of an answer that only trust can change
+answer-trust = Projekt vertrauen…

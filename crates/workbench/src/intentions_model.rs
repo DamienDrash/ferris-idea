@@ -1,5 +1,6 @@
 //! Order and filter of the context-actions popup (`SPEC-0076`), free of the UI toolkit.
 
+use ferris_idea_i18n::t;
 use ferris_idea_languages::actions::{CodeAction, OwnRefactoring, RefactoringTarget};
 
 /// How long the language server has in all to say where a refactoring can act, and again to plan
@@ -77,8 +78,8 @@ pub fn is_fix(a: &CodeAction) -> bool {
     !a.fixes.is_empty() || a.kind.as_deref().is_some_and(|k| k.starts_with("quickfix"))
 }
 
-/// Indices of the actions whose title contains every word of `query`, ignoring case (speed search,
-/// behaviour 3).
+/// Indices of the actions whose title, or the title the window shows, contains every word of
+/// `query`, ignoring case (speed search, behaviour 3).
 pub fn filter(actions: &[CodeAction], query: &str) -> Vec<usize> {
     let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
     actions
@@ -86,7 +87,10 @@ pub fn filter(actions: &[CodeAction], query: &str) -> Vec<usize> {
         .enumerate()
         .filter(|(_, a)| {
             let title = a.title.to_lowercase();
-            words.iter().all(|w| title.contains(w.as_str()))
+            let shown = crate::finding_words::title(&a.title).to_lowercase();
+            words
+                .iter()
+                .all(|w| title.contains(w.as_str()) || shown.contains(w.as_str()))
         })
         .map(|(i, _)| i)
         .collect()
@@ -135,7 +139,11 @@ pub fn target_choices(
                 .unwrap_or_default();
         }
         if out.iter().any(|o| o.label == label) {
-            label = format!("{label} (line {})", t.range.start_line + 1);
+            label = t!(
+                "git-target-line",
+                label = label,
+                line = (t.range.start_line + 1).to_string()
+            );
         }
         out.push(TargetChoice {
             label,
@@ -268,11 +276,77 @@ pub enum Step {
     Waiting(String),
 }
 
+/// The name of `refactoring` as the menus have it.
+pub fn refactoring_name(refactoring: Refactoring) -> String {
+    let name = match refactoring {
+        Refactoring::Variable => t!("menu-introduce-variable"),
+        Refactoring::Constant => t!("menu-introduce-constant"),
+        Refactoring::Field => t!("menu-introduce-field"),
+        Refactoring::Method => t!("menu-extract-method"),
+        Refactoring::Parameter => t!("menu-introduce-parameter"),
+        Refactoring::Inline => t!("menu-inline"),
+        Refactoring::Any => t!("git-refactoring"),
+    };
+    name.trim_end_matches('…').to_owned()
+}
+
+/// What the status bar says when `server` is still loading the project and nothing is asked again.
+pub fn loading_message(server: &str) -> String {
+    t!("git-server-loading", server = server)
+}
+
+/// What the status bar says while `refactoring` waits for `server`.
+fn repeating_message(refactoring: Refactoring, server: &str) -> String {
+    let name = match refactoring {
+        Refactoring::Any => t!("menu-refactorings-quick-list-popup-action")
+            .trim_end_matches('…')
+            .to_owned(),
+        other => refactoring_name(other),
+    };
+    t!("git-server-repeating", server = server, name = name)
+}
+
+/// Whether `line` is one of the sentences that say something failed.
+pub fn reports_failure(line: &str) -> bool {
+    let probe = t!("git-refactor-failed", name = "\u{1}", why = "\u{1}");
+    probe
+        .split('\u{1}')
+        .nth(1)
+        .is_some_and(|middle| line.contains(middle))
+}
+
+/// An entry of a context action's submenu as the window shows it; the English entry stays the key
+/// of the choice.
+pub fn option_title(label: &str) -> String {
+    let fix_all = label
+        .strip_prefix("Fix all '") // not-shown: the key of the entry
+        .and_then(|rest| rest.strip_suffix("' problems in file")); // not-shown: the key of the entry
+    if let Some(name) = fix_all {
+        return t!(
+            "git-option-fix-all",
+            name = crate::inspection_words::name_of_english(name)
+        );
+    }
+    match label {
+        "Run inspection on…" => t!("git-option-run-inspection"),
+        "Suppress for statement" => t!("git-option-suppress-statement"),
+        "Suppress for method" => t!("git-option-suppress-method"),
+        "Suppress for class" => t!("git-option-suppress-class"),
+        "Suppress all inspections for class" => t!("git-option-suppress-all"),
+        "Suppress for declaration" => t!("git-option-suppress-declaration"),
+        "Suppress for file" => t!("git-option-suppress-file"),
+        "Disable highlighting, keep fix" => t!("git-option-no-highlight"),
+        "Disable inspection" => t!("git-option-disable"),
+        "Edit inspection settings" => t!("git-option-settings"),
+        other => other.to_owned(),
+    }
+}
+
 /// What the status bar says from the moment a request named `what` starts, `loading` naming a
 /// language server that is still starting or loading the project (`SPEC-0095` v10 behaviour 11).
 pub fn progress_message(what: &str, loading: Option<&str>) -> String {
     match loading {
-        Some(server) => format!("{what}… ({server} is still loading the project)"),
+        Some(server) => t!("git-progress-loading", what = what, server = server),
         None => format!("{what}…"),
     }
 }
@@ -281,11 +355,15 @@ pub fn progress_message(what: &str, loading: Option<&str>) -> String {
 /// language server that is still starting or loading the project.
 pub fn failed_message(what: &str, error: &str, loading: Option<&str>) -> String {
     match loading {
-        Some(server) => format!(
-            "{what} failed: {error}. {}",
-            ferris_idea_languages::actions::loading_message(server)
-        ),
-        None => format!("{what} failed: {error}"),
+        Some(server) => {
+            let failed = t!("git-refactor-failed", name = what, why = error);
+            t!(
+                "git-failed-loading",
+                failed = failed,
+                then = loading_message(server)
+            )
+        }
+        None => t!("git-refactor-failed", name = what, why = error),
     }
 }
 
@@ -293,18 +371,15 @@ pub fn failed_message(what: &str, error: &str, loading: Option<&str>) -> String 
 /// that is still starting or loading the project (`SPEC-0095` v10 behaviour 12).
 pub fn no_actions_message(loading: Option<&str>) -> String {
     match loading {
-        Some(server) => ferris_idea_languages::actions::loading_message(server),
-        None => "No context actions available here.".into(),
+        Some(server) => loading_message(server),
+        None => t!("git-no-context-actions"),
     }
 }
 
 /// What the status bar says when the server has loaded the project but the repeated answer is
 /// not used, because the text or the caret is no longer what was asked about.
 pub fn not_repeated_message(refactoring: Refactoring) -> String {
-    format!(
-        "The project is loaded, but the text or the caret changed meanwhile: {} was not repeated.",
-        refactoring.name()
-    )
+    t!("git-not-repeated", name = refactoring_name(refactoring))
 }
 
 /// Asks `server` once and says where the request stands: an answer with places is taken; an
@@ -325,9 +400,7 @@ pub fn ask_again(
     asked: &Asked,
     left: std::time::Duration,
 ) -> Outcome {
-    let still = Outcome::Status(ferris_idea_languages::actions::loading_message(
-        &server.name(),
-    ));
+    let still = Outcome::Status(loading_message(&server.name()));
     if left.is_zero() || !server.loaded_within(left) {
         return still;
     }
@@ -404,12 +477,16 @@ fn answer(
             Some(own) => return Step::Done(Outcome::Status(own)),
             None => none(),
         },
-        Err(e) => format!("{} failed: {e}", refactoring.name()),
+        Err(e) => t!(
+            "git-refactor-failed",
+            name = refactoring_name(refactoring),
+            why = e.to_string()
+        ),
     };
     if !loading {
         Step::Done(Outcome::Status(said))
     } else if may_wait {
-        Step::Waiting(refactoring.repeating_message(&name))
+        Step::Waiting(repeating_message(refactoring, &name))
     } else {
         Step::Done(Outcome::Status(loading_message(&name)))
     }
@@ -439,7 +516,7 @@ impl FileServer {
         let name = ferris_idea_languages::LanguageId::detect(path)
             .and_then(|language| ferris_idea_languages::servers::resolve_for(language, root).ok())
             .map_or_else(
-                || "The language server".to_owned(),
+                || t!("git-language-server"),
                 |s| s.candidate.program.to_owned(),
             );
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -514,13 +591,13 @@ pub fn preview(
     for file in ferris_idea_languages::context_actions::preview_files(files, root, text_of) {
         out.push(file.path);
         let Some(hunks) = file.hunks else {
-            out.push("  (cannot be read)".into());
+            out.push(format!("  {}", t!("git-preview-unreadable")));
             continue;
         };
         let mut changed = Vec::new();
         for hunk in hunks {
             let Some(after) = hunk.after else {
-                changed.push("  (changed since)".to_owned());
+                changed.push(format!("  {}", t!("git-preview-changed")));
                 continue;
             };
             changed.extend(hunk.before.iter().map(|l| format!("- {l}")));
@@ -529,7 +606,7 @@ pub fn preview(
         let more = changed.len().saturating_sub(PREVIEW_LINES);
         out.extend(changed.into_iter().take(PREVIEW_LINES));
         if more > 0 {
-            out.push(format!("  … {more} more"));
+            out.push(format!("  {}", t!("git-preview-more", n = more)));
         }
     }
     out
@@ -635,8 +712,9 @@ pub fn finding_options_with(
             && !safe_delete
             && ferris_idea_languages::inspections::fix_all_applies(f.id)
         {
-            labels.push(format!("Fix all '{name}' problems in file"));
+            labels.push(format!("Fix all '{name}' problems in file")); // not-shown: the key of the entry, option_title words it
         }
+        // not-shown-from: the keys of the entries, `option_title` words them
         labels.push("Run inspection on…".into());
         if java {
             labels.extend(
@@ -669,6 +747,7 @@ pub fn finding_options_with(
         }
         labels.push("Disable inspection".into());
         labels.push("Edit inspection settings".into());
+        // not-shown-to-here
         if fix.is_none() {
             rows.push(title.clone());
         }
@@ -708,7 +787,7 @@ pub fn own_fix_preview(text: &str, edits: &[ferris_idea_languages::jvm::TextEdit
     let mut out: Vec<String> = text[start..end].lines().map(|l| format!("- {l}")).collect();
     out.extend(after.lines().map(|l| format!("+ {l}")));
     if after.is_empty() {
-        out.push("+ (line removed)".into());
+        out.push(format!("+ {}", t!("git-preview-removed")));
     }
     out
 }

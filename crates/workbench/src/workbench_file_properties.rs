@@ -3,6 +3,8 @@
 //! offer, ask and say is in [`crate::file_properties_model`]; the properties and every write to
 //! a file that is not open are in [`ferris_idea_core::file_properties`].
 
+use crate::status_note_model::StatusAnswer;
+use ferris_idea_i18n::t;
 use std::path::{Path, PathBuf};
 
 use ferris_idea_core::file_properties as fp;
@@ -62,12 +64,17 @@ impl WorkbenchView {
         cx.notify();
     }
 
+    /// Says in the status bar what did not happen, as a failure in every language.
+    fn fail(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
+        self.set_answer(StatusAnswer::failure(text), cx);
+    }
+
     /// Whether the action stops here because the project's files are on another machine
     /// (behaviour 4); a `local://` window's files are here (`SPEC-0317` v16.2 detail 14).
     fn no_properties_for_remote(&mut self, cx: &mut Context<Self>) -> bool {
         let remote = self.files_elsewhere();
         if remote {
-            self.say(model::REMOTE, cx);
+            self.say(model::remote(), cx);
         }
         remote
     }
@@ -84,16 +91,21 @@ impl WorkbenchView {
         }
         let (files, folders) = self.property_targets(window);
         if files.is_empty() && folders.is_empty() {
-            return self.say(model::NO_FILE, cx);
+            return self.say(model::no_file(), cx);
         }
         let results: Vec<model::SeparatorResult> = files
             .iter()
             .map(|path| {
                 let result = self.convert_separators_of(path, target, cx);
-                (name_of(path), result.map_err(|why| why.to_string()))
+                (name_of(path), result.map_err(|why| model::why(&why)))
             })
             .collect();
-        self.say(model::separator_summary(target, &results, &folders), cx);
+        let said = model::separator_summary(target, &results, &folders);
+        if results.iter().any(|(_, r)| r.is_err()) {
+            self.fail(said, cx);
+        } else {
+            self.say(said, cx);
+        }
     }
 
     /// One file: an open editor's text changes as one undo step, a file that is not open is
@@ -120,14 +132,14 @@ impl WorkbenchView {
             return;
         }
         if self.active_path().is_none() {
-            return self.say(model::NO_FILE, cx);
+            return self.say(model::no_file(), cx);
         }
         let items = fp::LineSeparator::ALL
             .iter()
             .map(|s| s.title().to_owned())
             .collect();
         self.show_jvm_popup(
-            model::SEPARATORS_TITLE.into(),
+            model::separators_title(),
             items,
             window,
             cx,
@@ -150,20 +162,24 @@ impl WorkbenchView {
             return None;
         }
         let Some(path) = self.active_path() else {
-            self.say(model::NO_FILE, cx);
+            self.say(model::no_file(), cx);
             return None;
         };
         if let Err(why) = fp::resolve(&self.root, &path) {
-            self.say(
-                format!("The encoding of {} is not changed: {why}", name_of(&path)),
+            self.fail(
+                t!(
+                    "e3-encoding-not-changed",
+                    name = name_of(&path),
+                    why = model::why(&why)
+                ),
                 cx,
             );
             return None;
         }
         // The store holds UTF-8 text only: the file opens from disk first (SPEC-0317 v16.2).
         if let Err(why) = self.store_to_disk(&path, window, cx) {
-            self.say(
-                format!("The encoding of {} is not changed: {why}", name_of(&path)),
+            self.fail(
+                t!("e3-encoding-not-changed", name = name_of(&path), why = why),
                 cx,
             );
             return None;
@@ -180,7 +196,7 @@ impl WorkbenchView {
         let (rows, selected) = model::encoding_rows(editor.read(cx).encoding());
         let items = rows.iter().map(|r| r.label()).collect();
         self.show_jvm_popup(
-            model::ENCODING_TITLE.into(),
+            model::encoding_title(),
             items,
             window,
             cx,
@@ -211,11 +227,13 @@ impl WorkbenchView {
             (e.encoding(), e.state.buffer.text())
         };
         if current.charset == to {
-            return self.say(format!("{name} already is {to}"), cx);
+            return self.say(t!("e3-encoding-already", name = name, to = to.name()), cx);
         }
         let bytes = match std::fs::read(path) {
             Ok(bytes) => bytes,
-            Err(e) => return self.say(format!("{name} cannot be read: {e}"), cx),
+            Err(e) => {
+                return self.fail(t!("e3-unreadable", name = name, why = e.to_string()), cx);
+            }
         };
         let reload = fp::reload_safety(&bytes, &text, to);
         let convert = fp::convert_safety(&text, &bytes, fp::FileEncoding::of(to));
@@ -228,7 +246,7 @@ impl WorkbenchView {
                         cx.notify();
                     });
                 }
-                self.say(format!("{name} is read and saved as {to} from now on"), cx);
+                self.say(t!("e3-encoding-set", name = name, to = to.name()), cx);
             }
             EncodingStep::Ask(question, answers) => {
                 self.drawn_question = Some((
@@ -300,7 +318,15 @@ impl WorkbenchView {
             .map_err(|e| fp::Refusal::Missing(e.to_string()))
             .and_then(|bytes| fp::reload_safety(&bytes, "", to));
         if let Err(why) = possible {
-            return self.say(format!("{name} was not reloaded in {to}: {why}"), cx);
+            return self.fail(
+                t!(
+                    "e3-not-reloaded",
+                    name = name,
+                    to = to.name(),
+                    why = model::why(&why)
+                ),
+                cx,
+            );
         }
         fp::choose(path, to);
         editor.update(cx, |e, cx| e.reload_from_disk(cx));
@@ -309,7 +335,7 @@ impl WorkbenchView {
             view.update(cx, |e, _| e.set_encoding(encoding));
         }
         self.mirror(path, Some(editor), &[], cx);
-        self.say(format!("{name} was reloaded in {}", encoding.label()), cx);
+        self.say(t!("e3-reloaded", name = name, to = encoding.label()), cx);
     }
 
     /// Writes the open file `path` in `encoding` (behaviours 14, 15); `lossy` is the answer
@@ -332,21 +358,19 @@ impl WorkbenchView {
                     view.update(cx, |e, _| e.set_encoding(encoding));
                 }
                 self.mirror(path, Some(editor), &[], cx);
-                let mut said = format!("{name} was converted to {}", encoding.label());
+                let mut said = t!("e3-converted", name = name, to = encoding.label());
                 if replaced > 0 {
-                    said.push_str(&format!(
-                        ": {replaced} {} written as ?",
-                        if replaced == 1 {
-                            "character was"
-                        } else {
-                            "characters were"
-                        }
-                    ));
+                    said = t!("e3-characters-written", said = said, n = replaced);
                 }
                 self.say(said, cx);
             }
-            Err(why) => self.say(
-                format!("{name} was not converted to {}: {why}", encoding.label()),
+            Err(why) => self.fail(
+                t!(
+                    "e3-not-converted",
+                    name = name,
+                    to = encoding.label(),
+                    why = why
+                ),
                 cx,
             ),
         }
@@ -359,11 +383,20 @@ impl WorkbenchView {
         };
         let current = editor.read(cx).encoding();
         if let Err(why) = fp::bom_change(current, on) {
-            let verb = if on { "added to" } else { "removed from" };
-            return self.say(
-                format!("No byte order mark was {verb} {}: {why}", name_of(&path)),
-                cx,
-            );
+            let said = if on {
+                t!(
+                    "e3-bom-not-added",
+                    name = name_of(&path),
+                    why = model::why(&why)
+                )
+            } else {
+                t!(
+                    "e3-bom-not-removed",
+                    name = name_of(&path),
+                    why = model::why(&why)
+                )
+            };
+            return self.fail(said, cx);
         }
         let encoding = fp::FileEncoding {
             charset: current.charset,
@@ -380,7 +413,7 @@ impl WorkbenchView {
         }
         let (files, folders) = self.property_targets(window);
         if files.is_empty() && folders.is_empty() {
-            return self.say(model::NO_FILE, cx);
+            return self.say(model::no_file(), cx);
         }
         let results: Vec<model::ReadOnlyResult> = files
             .iter()
@@ -393,12 +426,17 @@ impl WorkbenchView {
                 (name_of(path), result)
             })
             .collect();
-        self.say(model::read_only_summary(&results, &folders), cx);
+        let said = model::read_only_summary(&results, &folders);
+        if results.iter().any(|(_, r)| r.is_err()) {
+            self.fail(said, cx);
+        } else {
+            self.say(said, cx);
+        }
     }
 
     /// One file; the new state.
     fn toggle_read_only_of(&mut self, path: &Path, cx: &mut Context<Self>) -> Result<bool, String> {
-        let resolved = fp::resolve(&self.root, path).map_err(|why| why.to_string())?;
+        let resolved = fp::resolve(&self.root, path).map_err(|why| model::why(&why))?;
         let make_read_only = !fp::is_read_only(&resolved).map_err(|e| e.to_string())?;
         let views = self.views_of(path);
         if make_read_only
@@ -407,12 +445,12 @@ impl WorkbenchView {
         {
             editor.update(cx, |e, cx| e.run_action("SaveDocument", cx));
             if editor.read(cx).is_modified() {
-                return Err("its unsaved changes could not be saved, so it stays writable".into());
+                return Err(t!("e3-why-unsaved"));
             }
             self.mirror(path, Some(editor), &[], cx);
         }
         fp::set_read_only(&self.root, path, make_read_only, false)
-            .map_err(|why| why.to_string())?;
+            .map_err(|why| model::why(&why))?;
         for view in views {
             view.update(cx, |e, cx| {
                 e.follow_file_attribute();

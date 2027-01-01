@@ -2,13 +2,15 @@
 //! without a change (ROADMAP M8.8).
 
 use super::*;
+use crate::said::Said;
+use ferris_idea_i18n::{protected, t};
 
 impl WorkbenchView {
     /// Runs a stash, cherry-pick or rebase in the background, then reports it in the status bar,
     /// refreshes the branch and lets open editors pick up the new file contents (SPEC-0106).
     pub fn git_operation(
         &mut self,
-        label: String,
+        label: crate::git_ops_model::GitOp,
         op: impl FnOnce(&Repo) -> Result<ferris_idea_vcs::OpOutcome, ferris_idea_vcs::GitError>
         + Send
         + 'static,
@@ -20,7 +22,7 @@ impl WorkbenchView {
     /// As [`Self::git_operation`], then `then` with the outcome when the operation ran.
     pub fn git_operation_then(
         &mut self,
-        label: String,
+        label: crate::git_ops_model::GitOp,
         op: impl FnOnce(&Repo) -> Result<ferris_idea_vcs::OpOutcome, ferris_idea_vcs::GitError>
         + Send
         + 'static,
@@ -28,7 +30,7 @@ impl WorkbenchView {
         cx: &mut Context<Self>,
     ) {
         let root = self.root.clone();
-        self.status = Some(format!("{label}…"));
+        self.status = Some(label.running());
         cx.notify();
         let task = cx
             .background_executor()
@@ -36,7 +38,12 @@ impl WorkbenchView {
         cx.spawn(async move |this, cx| {
             let done = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.status = Some(crate::git_ops_model::report(&label, &done));
+                let text = crate::git_ops_model::report(&label, &done);
+                if crate::git_ops_model::failed(&done) {
+                    this.say_failure(text);
+                } else {
+                    this.status = Some(text);
+                }
                 this.open_conflicts_next = matches!(&done, Ok(o) if !o.conflicts.is_empty());
                 this.close_merge_next = this.merge.is_some() && !this.open_conflicts_next;
                 this.refresh_branch();
@@ -93,18 +100,24 @@ impl WorkbenchView {
                 }
                 match event.clone() {
                     crate::StashEvent::Push(untracked) => this.git_operation(
-                        "Stash".into(),
+                        crate::git_ops_model::GitOp::new("stash"),
                         move |r| r.stash_push(None, untracked),
                         cx,
                     ),
                     crate::StashEvent::Apply(i, pop) => this.git_operation(
-                        if pop { "Pop stash" } else { "Apply stash" }.into(),
+                        crate::git_ops_model::GitOp::new(if pop {
+                            "stash-pop"
+                        } else {
+                            "stash-apply"
+                        }),
                         move |r| r.stash_apply(i, pop),
                         cx,
                     ),
-                    crate::StashEvent::Drop(i) => {
-                        this.git_operation("Drop stash".into(), move |r| r.stash_drop(i), cx)
-                    }
+                    crate::StashEvent::Drop(i) => this.git_operation(
+                        crate::git_ops_model::GitOp::new("stash-drop"),
+                        move |r| r.stash_drop(i),
+                        cx,
+                    ),
                     crate::StashEvent::Show(i) => {
                         this.show_stash_diff(i, window, cx);
                         cx.notify();
@@ -207,7 +220,7 @@ impl WorkbenchView {
     /// (`SPEC-0089` v20 behaviour 32).
     pub(super) fn offer_connection(
         &mut self,
-        why: &str,
+        why: impl Into<crate::said::Said>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -269,8 +282,13 @@ impl WorkbenchView {
                     let pasted = view.read(cx).pasted().cloned();
                     // SPEC-0016 v7 behaviour 16: the status after saving repeats what a weaker
                     // mode does not check.
-                    let weaker = view.read(cx).ssl_warning().map(|w| w.text());
-                    view.update(cx, |v, cx| v.set_note("Saving…".into(), false, cx));
+                    let weaker = view
+                        .read(cx)
+                        .ssl_warning()
+                        .map(|w| crate::connection_words::ssl_warning(&w));
+                    view.update(cx, |v, cx| {
+                        v.set_note(Said::new(|| t!("conn-saving")), false, cx)
+                    });
                     let keyring = keyring.clone();
                     let task = cx.background_executor().spawn(async move {
                         let secrets = ferris_idea_database::SystemStore::asking(keyring);
@@ -308,10 +326,16 @@ impl WorkbenchView {
                             match saved {
                                 Ok(name) => {
                                     this.connection_dialog = None;
-                                    this.status = Some(match &weaker {
-                                        Some(w) => format!("Connection `{name}` saved. {w}"),
-                                        None => format!("Connection `{name}` saved"),
-                                    });
+                                    let said = match &weaker {
+                                        Some(w) => protected!(
+                                            "conn-asks-saved-weaker",
+                                            name = &name,
+                                            warning = w
+                                        )
+                                        .into(),
+                                        None => t!("conn-saved", name = &name),
+                                    };
+                                    this.set_answer(StatusAnswer::outcome(said), cx);
                                     if let Some(db) = &this.database {
                                         db.update(cx, |d, cx| d.reload_keeping(cx));
                                     }
@@ -374,7 +398,7 @@ impl WorkbenchView {
                                 password.as_deref(),
                                 &secrets,
                             )
-                            .map(|note| (note, Vec::new())),
+                            .map(|note| (Said::from(note), Vec::new())),
                             Some(Err(e)) => Err(e.to_string()),
                             // SPEC-0108 v3: the summary plus version, driver, round trip, TLS.
                             None => ferris_idea_database::test_form(
@@ -384,7 +408,7 @@ impl WorkbenchView {
                                 password.as_deref(),
                                 &secrets,
                             )
-                            .map(|test| (test.summary(), test.detail_lines())),
+                            .map(crate::connection_words::tested),
                         }
                     });
                     cx.spawn(async move |_, cx| {
@@ -504,7 +528,9 @@ impl WorkbenchView {
         };
         let target = ferris_idea_plugins::Target::new(host, port);
         let Some(dir) = self.plugins_dir.clone() else {
-            dialog.update(cx, |v, cx| v.set_note("No plugins folder".into(), true, cx));
+            dialog.update(cx, |v, cx| {
+                v.set_note(Said::new(|| t!("conn-no-plugins")), true, cx)
+            });
             return true;
         };
         let non_empty = |s: &str| Some(s.trim().to_owned()).filter(|s| !s.is_empty());
@@ -591,9 +617,7 @@ impl WorkbenchView {
                                 .map_or_else(|_| pending.module.clone(), |p| p.manifest.name);
                                 pending.dialog.update(cx, |v, cx| {
                                     v.set_note(
-                                        format!(
-                                            "Not connected: plugin “{name}” was not allowed to connect."
-                                        ),
+                                        Said::new(move || t!("conn-plugin-refused", name = &name)),
                                         true,
                                         cx,
                                     )
@@ -644,14 +668,16 @@ impl WorkbenchView {
                     let result = task.await;
                     dialog.update(cx, |v, cx| match result {
                         Ok(a) if a.ok => v.set_note(
-                            a.note
-                                .unwrap_or_else(|| "Connected through the plugin".into()),
+                            a.note.map_or_else(
+                                || Said::new(|| t!("conn-plugin-connected")),
+                                Said::from,
+                            ),
                             false,
                             cx,
                         ),
                         Ok(a) => v.set_note(
                             a.error
-                                .unwrap_or_else(|| "The plugin could not connect".into()),
+                                .map_or_else(|| Said::new(|| t!("conn-plugin-failed")), Said::from),
                             true,
                             cx,
                         ),
@@ -714,8 +740,7 @@ impl WorkbenchView {
             .as_ref()
             .and_then(|d| d.read(cx).selected_profile())
         else {
-            self.status = Some("Select a connection in the Database tool window first".into());
-            cx.notify();
+            self.set_answer(StatusAnswer::outcome(t!("conn-select-first")), cx);
             return;
         };
         let dir = std::env::var_os("HOME")
@@ -743,8 +768,7 @@ impl WorkbenchView {
             .as_ref()
             .and_then(|d| d.read(cx).selected_profile());
         let Some(profile) = selected else {
-            self.status = Some("Select a connection in the Database tool window first".into());
-            cx.notify();
+            self.set_answer(StatusAnswer::outcome(t!("conn-select-first")), cx);
             return;
         };
         let catalogue = ferris_idea_database::catalogue();
@@ -752,11 +776,9 @@ impl WorkbenchView {
             .for_profile(profile.dialect, profile.system.as_deref())
             .cloned()
         else {
-            self.status = Some(format!(
-                "Unknown database system `{}`",
-                profile.system.clone().unwrap_or_default()
-            ));
-            cx.notify();
+            let system = profile.system.clone().unwrap_or_default();
+            let said = t!("conn-unknown-system", system = system);
+            self.set_answer(StatusAnswer::failure(said), cx);
             return;
         };
         self.open_report_dialog(
@@ -797,10 +819,11 @@ impl WorkbenchView {
         removed: Result<String, String>,
         cx: &mut Context<Self>,
     ) {
-        self.status = Some(match removed {
-            Ok(name) => format!("Connection `{name}` removed"),
-            Err(e) => e,
-        });
+        let answer = match removed {
+            Ok(name) => StatusAnswer::outcome(t!("conn-removed", name = name)),
+            Err(e) => StatusAnswer::failure(e),
+        };
+        self.set_answer(answer, cx);
         if let Some(db) = &self.database {
             db.update(cx, |d, cx| d.reload_keeping(cx));
         }
@@ -809,15 +832,16 @@ impl WorkbenchView {
 }
 
 /// What the dialog says after Create File, with the path as people write it (`SPEC-0207`).
-fn created_note(file: &std::path::Path) -> String {
-    format!("Created {}", ferris_idea_core::verbatim::shown(file))
+fn created_note(file: &std::path::Path) -> Said {
+    let path = ferris_idea_core::verbatim::shown(file).to_string();
+    Said::new(move || t!("conn-created-file", path = &path))
 }
 
 #[cfg(test)]
 mod tests {
     #[test]
     fn create_file_names_the_path_without_the_verbatim_prefix() {
-        let note = |file: &str| super::created_note(std::path::Path::new(file));
+        let note = |file: &str| super::created_note(std::path::Path::new(file)).text();
         assert_eq!(
             note(r"\\?\C:\work\neu.sqlite"),
             r"Created C:\work\neu.sqlite"

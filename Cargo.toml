@@ -4,7 +4,7 @@ members = ["crates/*"]
 exclude = ["fuzz", "vendor/gpui", "vendor/gpui-0.3"]
 
 [workspace.package]
-version = "1.20.1"
+version = "1.21.0"
 edition = "2024"
 rust-version = "1.100"
 license = "Apache-2.0"
@@ -47,6 +47,8 @@ ferris-idea-win-acl = { path = "crates/win-acl" }
 ferris-idea-identity = { path = "crates/identity" }
 # Network of web IDE workspaces and previews (SPEC-0387, M18.5).
 ferris-idea-netguard = { path = "crates/netguard" }
+# The IDE's side of the web preview (SPEC-0395, SPEC-0396, M23.3).
+ferris-idea-web-preview = { path = "crates/web-preview", default-features = false }
 ferris-idea-hybrid-kx = { path = "crates/hybrid-kx" }
 # The preview beside the code (SPEC-0394, M23.1).
 ferris-idea-preview = { path = "crates/preview" }
@@ -104,6 +106,17 @@ opt-level = 3
 [profile.dev.package.adler2]
 opt-level = 3
 [profile.dev.package.simd-adler32]
+opt-level = 3
+
+# What draws an SVG in the preview beside the code (SPEC-0394): unoptimised, a picture of 2000 pixels
+# took about a second, so a window started from a debug build seemed to hang.
+[profile.dev.package.usvg]
+opt-level = 3
+[profile.dev.package.resvg]
+opt-level = 3
+[profile.dev.package.tiny-skia]
+opt-level = 3
+[profile.dev.package.tiny-skia-path]
 opt-level = 3
 
 # The Markdown grammars and the parser that runs them are C code. Built unoptimised, reading the

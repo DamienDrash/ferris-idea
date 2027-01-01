@@ -2,6 +2,7 @@
 //! and `ResetIdeScaleAction` zoom every window of Ferris IDEA as a whole, in fixed steps, and the
 //! zoom is kept in the settings (`appearance.ide_zoom`).
 
+use ferris_idea_i18n::t;
 use gpui::{Context, Window};
 
 use super::WorkbenchView;
@@ -30,7 +31,7 @@ pub fn zoom_step(percent: u16, up: bool) -> u16 {
 
 /// The status text after a zoom action.
 pub fn zoom_note(percent: u16) -> String {
-    format!("Zoom {percent} %")
+    t!("small-zoom", percent = percent)
 }
 
 impl WorkbenchView {
@@ -53,7 +54,7 @@ impl WorkbenchView {
         s.appearance.ide_zoom = percent;
         self.status = Some(match crate::appearance::set_ide_settings(s, cx) {
             Ok(()) => zoom_note(crate::palette::ide_zoom()),
-            Err(e) => format!("Settings not saved: {e}"),
+            Err(e) => t!("small-settings-not-saved", why = e.to_string()),
         });
         cx.refresh_windows();
         cx.notify();

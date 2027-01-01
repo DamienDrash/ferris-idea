@@ -6,6 +6,7 @@
 //! the MCP tool `window_layouts`. The file is read again before every action, so two windows do
 //! not overwrite each other's layouts (behaviour 15).
 
+use ferris_idea_i18n::{protected, t};
 use std::path::PathBuf;
 
 use ferris_idea_ui::tool_windows::ToolWindow;
@@ -54,7 +55,7 @@ impl WorkbenchView {
     /// status line, without a settings folder.
     fn layouts_to_change(&mut self) -> Option<(PathBuf, Layouts)> {
         let Some(file) = self.window_layouts_file.clone() else {
-            self.status = Some("Layouts need a settings folder (HOME is not set)".into());
+            self.status = Some(t!("layouts-no-folder"));
             return None;
         };
         let layouts = Layouts::load(&file);
@@ -70,7 +71,7 @@ impl WorkbenchView {
     ) -> Result<(), String> {
         layouts
             .save(file)
-            .map_err(|e| format!("Layouts not saved: {e}"))?;
+            .map_err(|e| t!("layouts-not-saved", why = e.to_string()))?;
         // The file is whole again; the menu shows what it holds.
         Self::show_layout_menu(&Layouts::load(file), cx);
         Ok(())
@@ -97,7 +98,7 @@ impl WorkbenchView {
                 } else if let Some(name) = id.strip_prefix(model::RENAME) {
                     match self.window_layouts().get(name).map(|(n, _)| n.to_owned()) {
                         Some(saved) => self.start_rename_layout_prompt(saved, window, cx),
-                        None => self.status = Some(format!("There is no layout named \"{name}\"")),
+                        None => self.status = Some(t!("layouts-unknown", name = name)),
                     }
                 } else if let Some(name) = id.strip_prefix(model::DELETE) {
                     self.ask_delete_layout(name);
@@ -125,19 +126,19 @@ impl WorkbenchView {
         let applied = match layouts.select(name) {
             Ok(applied) => applied,
             Err(e) => {
-                self.status = Some(e.to_string());
+                self.status = Some(crate::crate_words::layout_error(&e));
                 return;
             }
         };
         let (changed, unsaved) = self.apply_arrangement(&applied, window, cx);
         let mut status = match (&applied.name, changed) {
-            (Some(name), _) => format!("Layout \"{name}\" applied"),
-            (None, true) => "Tool windows are back in the default layout".into(),
-            (None, false) => "Tool windows are in the default layout".into(),
+            (Some(name), _) => t!("layouts-applied", name = name),
+            (None, true) => t!("layouts-default-back"),
+            (None, false) => t!("layouts-default-is"),
         };
         // The selection is the only thing to write; a file that cannot be read stays as it is.
         if let Some(problem) = &layouts.problem {
-            status = problem.message();
+            status = crate::crate_words::layout_problem(problem);
         } else if before.as_deref() != layouts.selected()
             && let Err(e) = self.store_layouts(&file, &layouts, cx)
         {
@@ -153,12 +154,12 @@ impl WorkbenchView {
         let applied = layouts.current();
         let (changed, unsaved) = self.apply_arrangement(&applied, window, cx);
         let mut status = match (&applied.name, changed) {
-            (Some(name), _) => format!("Layout \"{name}\" restored"),
-            (None, true) => "Tool windows are back in the default layout".into(),
-            (None, false) => "Tool windows are in the default layout".into(),
+            (Some(name), _) => t!("layouts-restored", name = name),
+            (None, true) => t!("layouts-default-back"),
+            (None, false) => t!("layouts-default-is"),
         };
         if let Some(problem) = &layouts.problem {
-            status = problem.message();
+            status = crate::crate_words::layout_problem(problem);
         }
         self.status = Some(unsaved.unwrap_or(status));
         cx.notify();
@@ -172,10 +173,10 @@ impl WorkbenchView {
         };
         let saved = layouts
             .save_changes(arrangement)
-            .map_err(|e| e.to_string())
+            .map_err(|e| crate::crate_words::layout_error(&e))
             .and_then(|name| self.store_layouts(&file, &layouts, cx).map(|()| name));
         self.status = Some(match saved {
-            Ok(name) => format!("Layout \"{name}\" saved"),
+            Ok(name) => t!("layouts-saved", name = name),
             Err(e) => e,
         });
         cx.notify();
@@ -194,9 +195,9 @@ impl WorkbenchView {
         };
         let name = layouts
             .save_new(name, arrangement)
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| crate::crate_words::layout_error(&e))?;
         self.store_layouts(&file, &layouts, cx)?;
-        self.status = Some(format!("Layout \"{name}\" saved"));
+        self.status = Some(t!("layouts-saved", name = name));
         Ok(())
     }
 
@@ -210,9 +211,12 @@ impl WorkbenchView {
         let Some((file, mut layouts)) = self.layouts_to_change() else {
             return Err(self.status.clone().unwrap_or_default());
         };
-        if let Some(new) = layouts.rename(old, new).map_err(|e| e.to_string())? {
+        if let Some(new) = layouts
+            .rename(old, new)
+            .map_err(|e| crate::crate_words::layout_error(&e))?
+        {
             self.store_layouts(&file, &layouts, cx)?;
-            self.status = Some(format!("Layout \"{old}\" renamed to \"{new}\""));
+            self.status = Some(t!("layouts-renamed", old = old, new = new));
         }
         Ok(())
     }
@@ -223,9 +227,12 @@ impl WorkbenchView {
             Ok(saved) => {
                 self.drawn_question = Some((
                     crate::dialogs::DrawnQuestion {
-                        message: format!("Delete layout \"{saved}\"?"),
-                        detail: "The tool windows stay as they are.".into(),
-                        buttons: vec!["Delete".into(), "Cancel".into()],
+                        message: protected!("layouts-asks-delete", name = &saved).into(),
+                        detail: protected!("layouts-asks-delete-detail").into(),
+                        buttons: vec![
+                            protected!("layouts-asks-delete-button").into(),
+                            protected!("layouts-asks-cancel").into(),
+                        ],
                         default: 1,
                         cancel: Some(1),
                         keys: Default::default(),
@@ -233,7 +240,7 @@ impl WorkbenchView {
                     DrawnFor::DeleteLayout(saved),
                 ));
             }
-            Err(e) => self.status = Some(e.to_string()),
+            Err(e) => self.status = Some(crate::crate_words::layout_error(&e)),
         }
     }
 
@@ -244,10 +251,10 @@ impl WorkbenchView {
         };
         let deleted = layouts
             .delete(name)
-            .map_err(|e| e.to_string())
+            .map_err(|e| crate::crate_words::layout_error(&e))
             .and_then(|name| self.store_layouts(&file, &layouts, cx).map(|()| name));
         self.status = Some(match deleted {
-            Ok(name) => format!("Layout \"{name}\" deleted"),
+            Ok(name) => t!("layouts-deleted", name = name),
             Err(e) => e,
         });
         cx.notify();
@@ -316,7 +323,7 @@ impl WorkbenchView {
             .tool_layout
             .save(&self.root)
             .err()
-            .map(|e| format!("Tool window layout not saved: {e}"));
+            .map(|e| t!("layouts-tool-not-saved", why = e.to_string()));
         (changed, unsaved)
     }
 }

@@ -2,6 +2,7 @@
 //! behaviour 5): the exact program, arguments, folder and environment, and Cancel, Run Once or
 //! Always Allow in This Workspace.
 
+use ferris_idea_i18n::protected;
 use gpui::{Context, EventEmitter, FocusHandle, KeyDownEvent, Window, div, font, prelude::*, px};
 
 use crate::palette::Palette;
@@ -111,9 +112,13 @@ impl Render for PluginRunDialog {
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(self.confirmation.title.clone()),
             )
-            .child(div().text_color(c(p.ui_muted)).text_xs().child(
-                "Plugins cannot start programs. Ferris IDEA starts exactly this, without a shell:",
-            ))
+            .child(
+                div()
+                    .text_color(c(p.ui_muted))
+                    .text_xs()
+                    .child(protected!("git-plugin-starts").to_string()),
+            )
+            .children(crate::language::own_words())
             .child(
                 div()
                     .flex()
@@ -169,9 +174,9 @@ impl Render for PluginRunDialog {
                     .text_xs()
                     .text_color(c(p.ui_dim))
                     .child(if self.program_key {
-                        "Keys sent by a program do not decide this: press the key yourself"
+                        protected!("git-plugin-press-yourself").to_string()
                     } else {
-                        "↑↓ or Tab choose · Enter confirms · Escape cancels"
+                        protected!("git-plugin-run-keys").to_string()
                     }),
             )
     }

@@ -5,6 +5,7 @@
 //! (`SPEC-0368` behaviour 6): on the plan "Same as chat" is disabled and says so.
 
 use ferris_idea_ai::setup::ChatUses;
+use ferris_idea_i18n::{protected, t};
 use gpui::{AnyElement, Context, div, prelude::*, px};
 
 use super::SettingsView;
@@ -12,6 +13,7 @@ use super::chat_uses_section::AiList;
 use super::{AI_COMPLETION_ENDPOINT, AI_COMPLETION_USES_ROW, AI_ENDPOINT, AI_OPTION_ROWS};
 use crate::palette::Palette;
 use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
+use crate::settings_model::Page;
 use crate::workbench_view::c;
 
 /// Where inline completion asks.
@@ -32,17 +34,13 @@ pub const COMPLETION_USES_ITEMS: [CompletionUses; 3] = [
     CompletionUses::Other,
 ];
 
-/// The line on the plan (`SPEC-0368` behaviour 6).
-pub const NEVER_THE_PLAN: &str =
-    "Inline completion never uses your Claude plan. Choose an API to switch it on.";
-
 impl CompletionUses {
-    /// The item's name.
-    pub fn label(self) -> &'static str {
+    /// The item's name in the language of the interface.
+    pub fn label(self) -> String {
         match self {
-            CompletionUses::SameAsChat => "Same as chat",
-            CompletionUses::Api => "OpenAI-compatible API",
-            CompletionUses::Other => "Other endpoint…",
+            CompletionUses::SameAsChat => t!("settings-uses-same"),
+            CompletionUses::Api => t!("settings-part-open-ai-compatible-api"),
+            CompletionUses::Other => t!("settings-uses-other"),
         }
     }
 
@@ -68,7 +66,7 @@ impl SettingsView {
     }
 
     /// Why `item` cannot be chosen now, if it cannot.
-    pub fn completion_uses_blocked(&self, item: CompletionUses) -> Option<&'static str> {
+    pub fn completion_uses_blocked(&self, item: CompletionUses) -> Option<String> {
         let plan = self.chat_uses() == ChatUses::ClaudePlan;
         // With Codex, Gemini or Claude Code behind the chat, completion asks that program.
         let program = !plan
@@ -76,11 +74,13 @@ impl SettingsView {
                 .subscription
                 .is_empty();
         match item {
-            CompletionUses::SameAsChat if plan => Some(NEVER_THE_PLAN),
-            CompletionUses::Api | CompletionUses::Other if program => {
-                Some("Inline completion uses the chat's program")
+            CompletionUses::SameAsChat if plan => {
+                Some(protected!("settings-never-the-plan").to_string())
             }
-            CompletionUses::Api if !plan => Some("The chat's API is used: Same as chat"),
+            CompletionUses::Api | CompletionUses::Other if program => {
+                Some(t!("settings-uses-program"))
+            }
+            CompletionUses::Api if !plan => Some(t!("settings-uses-chat-api")),
             _ => None,
         }
     }
@@ -89,7 +89,7 @@ impl SettingsView {
     pub fn choose_completion_uses(&mut self, item: CompletionUses, cx: &mut Context<Self>) {
         self.ai_list = None;
         if let Some(reason) = self.completion_uses_blocked(item) {
-            self.note = Some(reason.to_owned());
+            self.note = Some(reason);
             cx.notify();
             return;
         }
@@ -117,6 +117,7 @@ impl SettingsView {
         let p = Palette::current();
         let now = self.completion_uses();
         let open = self.ai_list == Some(AiList::CompletionUses);
+        let uses = crate::settings_rows::label_at(Page::Ai, AI_COMPLETION_USES_ROW);
         let mut block = div().flex().flex_col().gap_1().child(
             div()
                 .id(("settings-ai", AI_COMPLETION_USES_ROW))
@@ -130,7 +131,7 @@ impl SettingsView {
                 .relative()
                 .semantics(
                     Semantics::new(Role::ComboBox)
-                        .name("Completion uses")
+                        .name(uses.clone())
                         .value(now.label())
                         .test_id(format!("settings-ai-{AI_COMPLETION_USES_ROW}"))
                         .expanded(open)
@@ -143,8 +144,9 @@ impl SettingsView {
                         .flex_none()
                         .text_color(c(p.ui_muted))
                         .child(super::options::row_label(
-                            "Completion uses",
-                            "Completion uses",
+                            "Completion uses", // not-shown: its test id
+                            &uses,
+                            uses.clone(),
                         )),
                 )
                 .child(
@@ -174,7 +176,7 @@ impl SettingsView {
                     .enabled(blocked.is_none())
                     .action(AxAction::Click)
                     .effects(&[Effect::None]);
-                if let Some(reason) = blocked {
+                if let Some(reason) = blocked.clone() {
                     node = node.description(reason);
                 }
                 list = list.child(
@@ -213,10 +215,10 @@ impl SettingsView {
                     .relative()
                     .semantics(
                         Semantics::new(Role::Label)
-                            .name(NEVER_THE_PLAN)
+                            .name(protected!("settings-never-the-plan"))
                             .test_id("settings-ai-completion-uses-note"),
                     )
-                    .child(NEVER_THE_PLAN),
+                    .child(protected!("settings-never-the-plan").to_string()),
             );
         }
         self.measured_when_open(block, open).into_any_element()

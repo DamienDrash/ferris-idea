@@ -1,6 +1,7 @@
 //! The debug session behind the Debug tool window (`SPEC-0091`): a thread owning the adapter
 //! session that takes commands and reports what happened, and the variables tree.
 
+use ferris_idea_i18n::t;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
@@ -283,7 +284,13 @@ fn java_session(
         }
         let client = java_client(server)?;
         return DebugSession::attach_on(client, "java", arguments, breakpoints, &launch.special)
-            .map_err(|e| format!("cannot attach to {target}: {e}"));
+            .map_err(|e| {
+                t!(
+                    "debug-note-attach-failed",
+                    target = target.to_string(),
+                    why = e.to_string()
+                )
+            });
     }
     let class = launch.program.to_string_lossy().into_owned();
     // A single source file joins jdtls's workspace only once it is opened.
@@ -421,12 +428,12 @@ fn browser_profile(
     let profile = launch
         .browser
         .as_ref()
-        .ok_or("no folder for the browser profile (no home folder)")?;
+        .ok_or_else(|| t!("debug-note-no-profile-folder"))?;
     let lock = ferris_idea_debugger::ProfileLock::acquire(&profile.folder, PROFILE_WAIT)
-        .ok_or("the browser of the previous session of this project is still closing")?;
+        .ok_or_else(|| t!("debug-note-browser-closing"))?;
     let old = profile
         .prepare()
-        .map_err(|e| format!("the browser profile folder: {e}"))?;
+        .map_err(|e| t!("debug-note-profile-folder", why = e.to_string()))?;
     if let Some(note) = profile.note(&old) {
         send(Update::Output(note));
     }
@@ -501,14 +508,15 @@ fn run(launch: Launch, commands: &Receiver<Command>, updates: &Sender<Update>) {
                     send(Update::Output(text));
                 }
                 if !o.status.success() {
-                    send(Update::Failed(
-                        "the build failed; nothing was debugged".into(),
-                    ));
+                    send(Update::Failed(t!("debug-note-build-failed")));
                     return;
                 }
             }
             Err(e) => {
-                send(Update::Failed(format!("the build could not start: {e}")));
+                send(Update::Failed(t!(
+                    "debug-note-build-not-started",
+                    why = e.to_string()
+                )));
                 return;
             }
         }
@@ -538,10 +546,10 @@ fn run(launch: Launch, commands: &Receiver<Command>, updates: &Sender<Update>) {
         }) {
             Some(Ok(arguments)) => java_session(&launch, arguments, &breakpoints),
             Some(Err(e)) => Err(e),
-            None => Err("nothing to attach to".into()),
+            None => Err(t!("debug-note-nothing-to-attach")),
         }
     } else if launch.attach.is_some() {
-        Err("pages are not attached to; debug the page's run configuration".into())
+        Err(t!("debug-note-pages"))
     } else if launch.kind == Kind::Java {
         java_session(&launch, arguments, &breakpoints)
     } else if matches!(
@@ -591,9 +599,16 @@ fn run(launch: Launch, commands: &Receiver<Command>, updates: &Sender<Update>) {
     // conditions, SPEC-0178 behaviour 6) go to the same console, in the order they came (D17).
     let mut flush = |session: &mut DebugSession| {
         let all = session.transcript();
-        if all.len() > sent {
-            send(Update::Output(all[sent..].to_owned()));
-            sent = all.len();
+        let len = all.len();
+        if len > sent {
+            let mut said = all[sent..].to_owned();
+            // The session words its own lines in English, which agents read; the window
+            // shows the same lines in its language.
+            for (english, note) in session.notes() {
+                said = said.replace(english.as_str(), &console_line(worded(note)));
+            }
+            send(Update::Output(said));
+            sent = len;
         }
     };
     let mut thread = 0;
@@ -629,7 +644,7 @@ fn run(launch: Launch, commands: &Receiver<Command>, updates: &Sender<Update>) {
                         .then(|| session.exception_info(thread_id))
                         .flatten()
                     {
-                        Some(info) => format!("exception: {info}"),
+                        Some(info) => t!("debug-note-exception", info = info.to_string()),
                         None => reason,
                     };
                     stack = frames.clone();
@@ -684,18 +699,18 @@ fn run(launch: Launch, commands: &Receiver<Command>, updates: &Sender<Update>) {
                     }
                     Ok(Command::Special(special)) => {
                         if let Err(e) = session.set_special_breakpoints(&special) {
-                            send(Update::Output(format!("[Ferris IDEA] {e}\n")));
+                            send(Update::Output(format!("[Ferris IDEA] {e}\n"))); // not-shown: the product's name before the sentence
                         }
                     }
                     Ok(Command::Pause) => {
                         if let Err(e) = session.pause(thread) {
-                            send(Update::Output(format!("[Ferris IDEA] Pause: {e}\n")));
+                            send(Update::Output(format!("[Ferris IDEA] Pause: {e}\n"))); // not-shown: the action's name before the adapter's words
                         }
                     }
                     // SPEC-0091 v12 behaviour 27.
                     Ok(Command::PauseAll) => {
                         if let Err(e) = session.pause_all(thread, false) {
-                            send(Update::Output(format!("[Ferris IDEA] Pause All: {e}\n")));
+                            send(Update::Output(format!("[Ferris IDEA] Pause All: {e}\n"))); // not-shown: the action's name before the adapter's words
                         }
                     }
                     // Hot swap works while the program runs (v12 behaviour 37).
@@ -753,7 +768,7 @@ fn run(launch: Launch, commands: &Receiver<Command>, updates: &Sender<Update>) {
                     launch.kind,
                     thread,
                     done,
-                    "Smart Step Into",
+                    "Smart Step Into", // not-shown: the action named before the adapter\'s own words in the console
                     &mut stack,
                     &send,
                 );
@@ -769,7 +784,7 @@ fn run(launch: Launch, commands: &Receiver<Command>, updates: &Sender<Update>) {
                     launch.kind,
                     thread,
                     done,
-                    "Step Out of Code Block",
+                    "Step Out of Code Block", // not-shown: the action named before the adapter\'s own words in the console
                     &mut stack,
                     &send,
                 );
@@ -778,7 +793,7 @@ fn run(launch: Launch, commands: &Receiver<Command>, updates: &Sender<Update>) {
             Command::ResumeAll => session.resume_all(thread),
             Command::PauseAll => {
                 if let Err(e) = session.pause_all(thread, true) {
-                    send(Update::Output(format!("[Ferris IDEA] Pause All: {e}\n")));
+                    send(Update::Output(format!("[Ferris IDEA] Pause All: {e}\n"))); // not-shown: the action's name before the adapter's words
                 }
                 if let Ok(threads) = session.threads() {
                     send(Update::Threads(threads, thread));
@@ -788,7 +803,7 @@ fn run(launch: Launch, commands: &Receiver<Command>, updates: &Sender<Update>) {
             Command::ForceReturn(frame) => {
                 if let Err(e) = session.force_return(frame) {
                     send(Update::Output(format!(
-                        "[Ferris IDEA] Force Return: {}\n",
+                        "[Ferris IDEA] Force Return: {}\n", // not-shown: the name of the action before the adapter\'s own words
                         error_summary(&e.to_string())
                     )));
                 }
@@ -797,7 +812,7 @@ fn run(launch: Launch, commands: &Receiver<Command>, updates: &Sender<Update>) {
             Command::ThrowException(frame) => {
                 if let Err(e) = session.throw_exception(frame, "") {
                     send(Update::Output(format!(
-                        "[Ferris IDEA] Throw Exception: {}\n",
+                        "[Ferris IDEA] Throw Exception: {}\n", // not-shown: the name of the action before the adapter\'s own words
                         error_summary(&e.to_string())
                     )));
                 }
@@ -813,7 +828,7 @@ fn run(launch: Launch, commands: &Receiver<Command>, updates: &Sender<Update>) {
                         ));
                     }
                     Err(e) => send(Update::Output(format!(
-                        "[Ferris IDEA] Threads: {}\n",
+                        "[Ferris IDEA] Threads: {}\n", // not-shown: the name of the action before the adapter\'s own words
                         error_summary(&e.to_string())
                     ))),
                 }
@@ -869,7 +884,7 @@ fn run(launch: Launch, commands: &Receiver<Command>, updates: &Sender<Update>) {
             Command::Settings(settings) => {
                 if let Err(e) = session.update_settings(&settings) {
                     send(Update::Output(format!(
-                        "[Ferris IDEA] {}\n",
+                        "[Ferris IDEA] {}\n", // not-shown: the product's name before the sentence
                         error_summary(&e.to_string())
                     )));
                 }
@@ -899,7 +914,7 @@ fn run(launch: Launch, commands: &Receiver<Command>, updates: &Sender<Update>) {
                 Ok(()) => Ok(()),
                 Err(e) => {
                     send(Update::Output(format!(
-                        "[Ferris IDEA] Reset Frame: {}\n",
+                        "[Ferris IDEA] Reset Frame: {}\n", // not-shown: the name of the action before the adapter\'s own words
                         error_summary(&e.to_string())
                     )));
                     continue;
@@ -929,7 +944,7 @@ fn run(launch: Launch, commands: &Receiver<Command>, updates: &Sender<Update>) {
                     },
                     Ok(targets) => send(Update::StepTargets(targets)),
                     Err(e) => send(Update::Output(format!(
-                        "[Ferris IDEA] Smart Step Into: {}\n",
+                        "[Ferris IDEA] Smart Step Into: {}\n", // not-shown: the name of the action before the adapter\'s own words
                         error_summary(&e.to_string())
                     ))),
                 }
@@ -948,7 +963,7 @@ fn run(launch: Launch, commands: &Receiver<Command>, updates: &Sender<Update>) {
                     Ok(()) => Ok(()),
                     Err(e) => {
                         send(Update::Output(format!(
-                            "[Ferris IDEA] Force Run to Cursor: {e}\n"
+                            "[Ferris IDEA] Force Run to Cursor: {e}\n" // not-shown: the name of the action before the adapter\'s own words
                         )));
                         continue;
                     }
@@ -971,7 +986,7 @@ fn run(launch: Launch, commands: &Receiver<Command>, updates: &Sender<Update>) {
                 Ok(()) => Ok(()),
                 Err(e) => {
                     send(Update::Output(format!(
-                        "[Ferris IDEA] Run to Cursor: {e}\n"
+                        "[Ferris IDEA] Run to Cursor: {e}\n" // not-shown: the name of the action before the adapter\'s own words
                     )));
                     continue;
                 }
@@ -985,7 +1000,7 @@ fn run(launch: Launch, commands: &Receiver<Command>, updates: &Sender<Update>) {
                     Some(r) => session
                         .set_variable(r, &name, &value)
                         .map_err(|e| error_summary(&e.to_string())),
-                    None => Err("the frame has no variables".into()),
+                    None => Err(t!("debug-no-variables")),
                 };
                 let changed = result.is_ok();
                 send(Update::ValueSet(name, result));
@@ -1011,7 +1026,7 @@ fn run(launch: Launch, commands: &Receiver<Command>, updates: &Sender<Update>) {
             }
             Command::Special(special) => {
                 if let Err(e) = session.set_special_breakpoints(&special) {
-                    send(Update::Output(format!("[Ferris IDEA] {e}\n")));
+                    send(Update::Output(format!("[Ferris IDEA] {e}\n"))); // not-shown: the product's name before the sentence
                 }
                 continue;
             }
@@ -1107,10 +1122,47 @@ fn run(launch: Launch, commands: &Receiver<Command>, updates: &Sender<Update>) {
     }
 }
 
+/// A line Ferris IDEA itself writes into the debug console.
+fn console_line(said: impl std::fmt::Display) -> String {
+    format!("[Ferris IDEA] {said}\n") // not-shown: the name of the product
+}
+
+/// The session's own note in the window's language.
+fn worded(note: &ferris_idea_debugger::Note) -> String {
+    use ferris_idea_debugger::Note;
+    match note {
+        Note::ClientSide => t!("e4-console-client-side"),
+        Note::KotlinNested { file, class } => t!(
+            "e4-console-kotlin-nested",
+            file = file.clone(),
+            class = class.clone()
+        ),
+        Note::Unbound { file, line, why } => t!(
+            "e4-console-unbound",
+            file = file.clone(),
+            line = *line,
+            why = why.clone()
+        ),
+        Note::Condition {
+            condition,
+            place,
+            why,
+        } => t!(
+            "e4-console-condition",
+            condition = condition.clone(),
+            place = place.clone(),
+            why = why.clone()
+        ),
+    }
+}
+
 /// Says who else made the program run.
 fn resumed_note(who: &str, send: &dyn Fn(Update)) {
     let who: String = who.chars().filter(|c| !c.is_control()).take(80).collect();
-    send(Update::Output(format!("[Ferris IDEA] resumed by {who}\n")));
+    send(Update::Output(format!(
+        "[Ferris IDEA] {}\n", // not-shown: the product's name before the sentence
+        t!("debug-resumed-by", who = who.as_str())
+    )));
     send(Update::Running);
 }
 
@@ -1150,10 +1202,10 @@ fn report_steps(
         }
         Ok(_) => false,
         Err(e) => {
-            send(Update::Output(format!(
-                "[Ferris IDEA] {what}: {}\n",
+            send(Update::Output(console_line(format!(
+                "{what}: {}",
                 error_summary(&e.to_string())
-            )));
+            ))));
             // Show where the program is now; if it ended, the wait reports that.
             match session.stopped_state("step", thread, FRAMES) {
                 Ok(StopState::Stopped { frames, locals, .. }) => {
@@ -1180,7 +1232,7 @@ fn build_changed(session: &mut DebugSession, files: Vec<PathBuf>) -> Update {
     match session.build_changed(&files, HOT_SWAP_BUILD) {
         Ok(()) => Update::CodeChanged(files),
         Err(e) => Update::Output(format!(
-            "[Ferris IDEA] Hot swap: {}\n",
+            "[Ferris IDEA] Hot swap: {}\n", // not-shown: the name of the action before the adapter\'s own words
             error_summary(&e.to_string())
         )),
     }
@@ -1195,6 +1247,7 @@ fn source_file_name(name: &str) -> String {
 /// The thread dump's text for the console (`SPEC-0091` v12 behaviour 26): a header, then per
 /// thread `"name" STATE group` and its frames, `running` for a thread that is not suspended.
 pub fn dump_text(threads: &[(ferris_idea_debugger::ThreadInfo, Vec<Frame>)]) -> String {
+    // not-shown: a thread dump, in the one format other programs read
     let mut out = format!("Thread dump: {} threads\n", threads.len());
     for (t, frames) in threads {
         let mut head = format!("\"{}\"", t.name);
@@ -1203,6 +1256,7 @@ pub fn dump_text(threads: &[(ferris_idea_debugger::ThreadInfo, Vec<Frame>)]) -> 
             head.push_str(&t.state);
         }
         if !t.group.is_empty() {
+            // not-shown: a thread dump
             head.push_str(&format!(" (group {})", t.group));
         }
         out.push_str(&head);
@@ -1217,6 +1271,7 @@ pub fn dump_text(threads: &[(ferris_idea_debugger::ThreadInfo, Vec<Frame>)]) -> 
                 .and_then(|p| p.file_name())
                 .map(|n| source_file_name(&n.to_string_lossy()))
                 .unwrap_or_default();
+            // not-shown: a thread dump
             out.push_str(&format!("\tat {} ({file}:{})\n", f.name, f.line));
         }
         out.push('\n');
@@ -1630,11 +1685,7 @@ pub fn frame_rows(
 
 /// The text of a folded row.
 pub fn hidden_label(count: usize) -> String {
-    if count == 1 {
-        "1 hidden frame".to_owned()
-    } else {
-        format!("{count} hidden frames")
-    }
+    t!("debug-note-hidden-frames", n = count)
 }
 
 /// Which buttons of the Debug window's toolbar are enabled (`SPEC-0194` v3 behaviour 6); View and
@@ -2091,9 +2142,13 @@ pub fn unbound_lines(path: &std::path::Path, placed: &[Breakpoint]) -> BTreeMap<
 
 /// What the status bar says when Quick Evaluate Expression finds the program running
 /// (`SPEC-0091` v19 behaviour 44).
-pub const NOT_PAUSED: &str = "Cannot evaluate: the program is not paused";
+pub fn not_paused() -> String {
+    t!("debug-note-not-paused")
+}
 /// What it says without an expression at the caret.
-pub const NOTHING_TO_EVALUATE: &str = "Nothing to evaluate at the caret";
+pub fn nothing_to_evaluate() -> String {
+    t!("debug-note-nothing-to-evaluate")
+}
 
 /// The hint of Quick Evaluate Expression: `expression = value` or `expression: error`.
 pub fn quick_text(expression: &str, result: &Result<String, String>) -> String {
@@ -2106,11 +2161,11 @@ pub fn quick_text(expression: &str, result: &Result<String, String>) -> String {
 /// What the status bar says after Remove All Breakpoints (in File) (`SPEC-0127` v15 behaviour
 /// 32).
 pub fn removed_breakpoints_note(removed: usize, in_file: bool) -> String {
-    let place = if in_file { " in this file" } else { "" };
-    match removed {
-        0 => format!("No breakpoints{place} to remove"),
-        1 => format!("1 breakpoint removed{place}"),
-        n => format!("{n} breakpoints removed{place}"),
+    match (removed, in_file) {
+        (0, false) => t!("debug-note-breakpoints-none"),
+        (0, true) => t!("debug-note-breakpoints-none-file"),
+        (n, false) => t!("debug-note-breakpoints-removed", n = n),
+        (n, true) => t!("debug-note-breakpoints-removed-file", n = n),
     }
 }
 
@@ -2259,7 +2314,7 @@ mod tests {
             quick_text("nope", &Err("name 'nope' is not defined".into())),
             "nope: name 'nope' is not defined"
         );
-        assert_ne!(NOT_PAUSED, NOTHING_TO_EVALUATE);
+        assert_ne!(not_paused(), nothing_to_evaluate());
     }
 
     /// SPEC-0127 v5 AK-9: the unbound lines are the lines asked for, with the adapter's reason or

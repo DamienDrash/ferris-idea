@@ -1,6 +1,6 @@
 # SPEC-0396: Web preview: pages of the project and of a development server (M23.3)
 
-- **Version:** 1 · **Date:** 2026-12-30
+- **Version:** 2 · **Date:** 2026-12-30 (v2: the right button is not passed on; behaviour 13)
 - **Sources:** GEN (own trials of 2026-12-30, [ADR-0048](../adr/0048-embedded-web-view.md) section "Evidence"), STD (HTML, CSS, Fetch, URL, HTTP/1.1),
   [SPEC-0395](SPEC-0395-web-preview-security-limits.md) (every limit), [SPEC-0394](SPEC-0394-preview-beside-the-code.md) (the frame Code, Split, Preview),
   [SPEC-0278](SPEC-0278-project-trust-and-safe-mode.md) (trust), [SPEC-0220](SPEC-0220-document-registry.md) (unsaved text), [SPEC-0369](SPEC-0369-localised-user-interface.md) (languages).
@@ -48,6 +48,7 @@ desktop, without a browser window and without giving the page a way out. Where t
     four times a second, and after input or a renewal at once at full rate again. A preview nobody can see (another tab, a hidden window) sends none. [SPEC-0395 behaviour 23]
 12. **No window of the helper is ever put on a screen,** nor does the helper show itself in the dock or take the focus. [GEN]
 13. **Input:** mouse, wheel, keys and an input method's text reach the page as a person's input, only while the preview has the focus. [SPEC-0395 behaviour 21]
+    **v2:** the right button is not passed on, because the engine would open the system's own menu, a window of the helper (behaviour 12). [rule 12]
 
 ### When it does not work
 

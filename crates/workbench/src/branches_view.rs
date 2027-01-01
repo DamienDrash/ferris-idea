@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 
 use ferris_idea_i18n::t;
+use ferris_idea_uidriver::Live;
 use ferris_idea_vcs::Branch;
 use gpui::{
     Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, Subscription,
@@ -118,6 +119,16 @@ fn merges(k: &gpui::Keystroke, macos: bool) -> bool {
         false => (m.control, m.platform),
     };
     k.key == "enter" && held && !other && !m.alt && !m.shift
+}
+
+/// The star of a branch: whether it is a favourite. Favourites are kept with the project.
+pub(crate) fn star_said(id: String, on: bool) -> Semantics {
+    Semantics::new(Role::CheckBox)
+        .name(t!("branches-is-favorite"))
+        .test_id(id)
+        .checked(on)
+        .action(AxAction::Click)
+        .effects(&[Effect::Write])
 }
 
 impl EventEmitter<BranchesEvent> for BranchesView {}
@@ -546,6 +557,42 @@ impl BranchesView {
         }
     }
 
+    /// What the row is called.
+    fn row_words(&self, row: &BranchRow) -> String {
+        match row {
+            BranchRow::Header(title) => heading(title),
+            BranchRow::New(text) => self.confirm_label(text),
+            BranchRow::Op(_, label) => label.clone(),
+            BranchRow::Action(a) => a.label(),
+            BranchRow::Folder(Group::Tags, ..) => {
+                t!("branches-tags-count", n = self.data.tags.len())
+            }
+            BranchRow::Folder(_, prefix, _) => prefix.clone(),
+            BranchRow::Tag(t) => t.name.clone(),
+            BranchRow::Branch(b) => b.name.clone(),
+        }
+    }
+
+    /// What the row shows beside its name, in words: the branch checked out, a favourite, the
+    /// upstream with how far they are apart, the commit (v19 behaviour 41).
+    fn row_details(&self, row: &BranchRow) -> String {
+        match row {
+            BranchRow::Tag(t) => t.target.clone(),
+            BranchRow::Branch(b) => {
+                let told = [
+                    b.current.then(|| t!("branches-current")),
+                    (self.data.row_favorite(row)).then(|| t!("branches-is-favorite")),
+                    (!b.remote)
+                        .then(|| self.data.tracking_words(&b.name))
+                        .flatten(),
+                    Some(b.target.clone()),
+                ];
+                told.into_iter().flatten().collect::<Vec<_>>().join(", ")
+            }
+            _ => String::new(),
+        }
+    }
+
     fn confirm_label(&self, text: &str) -> String {
         match &self.naming {
             Some(Naming::NewBranch(Some(from))) => {
@@ -692,6 +739,19 @@ impl Render for BranchesView {
                 _ => None,
             })
             .collect();
+        let words: Vec<(String, String)> = rows
+            .iter()
+            .map(|r| (self.row_words(r), self.row_details(r)))
+            .collect();
+        // The focus stays in the field while Up and Down go through the rows, so the chosen one is
+        // told when it changes; in the submenu its entry is.
+        let chosen = selected
+            .and_then(|i| words.get(i))
+            .filter(|_| self.submenu.is_none())
+            .map(|(name, details)| match details.is_empty() {
+                true => name.clone(),
+                false => format!("{name}, {details}"),
+            });
         let tag_count = self.data.tags.len();
         let favorites: Vec<bool> = rows.iter().map(|r| self.data.row_favorite(r)).collect();
         let submenu_for = self.submenu.as_ref().map(|s| s.row.clone());
@@ -724,23 +784,15 @@ impl Render for BranchesView {
                         };
                         // What a click does is not declared: most rows change the repository.
                         let mut said = Semantics::new(Role::ListItem)
-                            .name(match &rows[i] {
-                                BranchRow::Header(title) => heading(title),
-                                BranchRow::New(_) => labels[i].clone(),
-                                BranchRow::Op(_, label) => label.clone(),
-                                BranchRow::Action(a) => a.label(),
-                                BranchRow::Folder(Group::Tags, ..) => {
-                                    t!("branches-tags-count", n = tag_count)
-                                }
-                                BranchRow::Folder(_, prefix, _) => prefix.clone(),
-                                BranchRow::Tag(t) => t.name.clone(),
-                                BranchRow::Branch(b) => b.name.clone(),
-                            })
+                            .name(words[i].0.clone())
                             .test_id(format!("branches-row-{i}"))
                             .selected(on)
                             .action(AxAction::Click);
                         if let BranchRow::Folder(_, _, open) = &rows[i] {
                             said = said.expanded(*open);
+                        }
+                        if !words[i].1.is_empty() {
+                            said = said.description(words[i].1.clone());
                         }
                         let pick = |d: gpui::Stateful<gpui::Div>| {
                             d.mx_1()
@@ -773,6 +825,14 @@ impl Render for BranchesView {
                             let open = submenu_for.as_ref() == Some(row);
                             div()
                                 .id(("br-more", i))
+                                .semantics(
+                                    Semantics::new(Role::Button)
+                                        .name(t!("branches-more", name = &words[i].0))
+                                        .test_id(format!("branches-more-{i}"))
+                                        .expanded(open)
+                                        .action(AxAction::Click)
+                                        .effects(&[Effect::None]),
+                                )
                                 .flex_none()
                                 .rounded(px(3.))
                                 .when(open, |d| d.bg(c(p.toolbar_hover)))
@@ -789,6 +849,11 @@ impl Render for BranchesView {
                         };
                         match &rows[i] {
                             BranchRow::Header(title) => row
+                                .semantics(
+                                    Semantics::new(Role::Heading)
+                                        .name(words[i].0.clone())
+                                        .test_id(format!("branches-heading-{i}")),
+                                )
                                 .mx_1()
                                 .mt_1()
                                 .text_size(px(11.))
@@ -866,6 +931,7 @@ impl Render for BranchesView {
                                 let group = format!("br-row-{i}");
                                 let star = div()
                                     .id(("br-star", i))
+                                    .semantics(star_said(format!("branches-star-{i}"), fav))
                                     .flex_none()
                                     .size(px(16.))
                                     .when(fav, |d| d.child(icon("ferris-idea/star")))
@@ -929,6 +995,7 @@ impl Render for BranchesView {
                     .semantics(
                         Semantics::new(Role::TextInput)
                             .name(placeholder.clone())
+                            .value(self.text(cx))
                             .test_id("branches-field"),
                     )
                     .m_2()
@@ -980,6 +1047,11 @@ impl Render for BranchesView {
                     .border_t_1()
                     .border_color(c(p.separator))
                     .py_1()
+                    .semantics(
+                        Semantics::new(Role::List)
+                            .name(t!("branches-title"))
+                            .test_id("branches-list"),
+                    )
                     .child(list),
             )
             .when_some(whole, |d, (name, upstream)| {
@@ -1011,10 +1083,25 @@ impl Render for BranchesView {
                         )),
                 )
             });
+        let told = chosen.map(|sentence| {
+            div()
+                .absolute()
+                .bottom_0()
+                .left_0()
+                .size(px(1.))
+                .semantics(Semantics::spoken("branches-chosen", sentence, Live::Polite))
+        });
         let submenu = self.submenu.as_ref().map(|menu| {
             let chosen = menu.selected;
             div()
                 .id("branches-submenu")
+                .semantics(
+                    Semantics::new(Role::Menu)
+                        .name(t!("branches-more", name = self.row_words(&menu.row)))
+                        .test_id("branches-submenu")
+                        // It has the keys while the focus stays in the field: its entry is read.
+                        .focused(true),
+                )
                 .w(px(300.))
                 .py_1()
                 .border_l_1()
@@ -1024,6 +1111,14 @@ impl Render for BranchesView {
                 .children(menu.items.iter().enumerate().map(|(i, (_, label))| {
                     div()
                         .id(("br-sub", i))
+                        // What it does is not declared: most entries change the repository.
+                        .semantics(
+                            Semantics::new(Role::MenuItem)
+                                .name(label.clone())
+                                .test_id(format!("branches-submenu-{i}"))
+                                .announced(i == chosen)
+                                .action(AxAction::Click),
+                        )
                         .h(px(26.))
                         .mx_1()
                         .px_2()
@@ -1050,6 +1145,7 @@ impl Render for BranchesView {
         });
         div()
             .id("branches-popup")
+            .relative()
             .occlude()
             .flex()
             .flex_row()
@@ -1062,6 +1158,7 @@ impl Render for BranchesView {
             .capture_key_down(cx.listener(Self::on_key))
             .child(main)
             .children(submenu)
+            .children(told)
     }
 }
 

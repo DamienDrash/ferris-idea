@@ -3,6 +3,7 @@
 //! without a change (ROADMAP M8.8).
 
 use super::*;
+use ferris_idea_i18n::t;
 
 impl WorkbenchView {
     /// Opens `place` and puts the caret there.
@@ -28,13 +29,16 @@ impl WorkbenchView {
         if !place.path.is_file() {
             self.nav.forget(&place.path);
             // Never a silent no-op (SPEC-0071 v6 behaviour 8).
-            self.status = Some(format!(
-                "Cannot open {}: the file does not exist.",
-                place
-                    .path
-                    .strip_prefix(&self.root)
-                    .unwrap_or(&place.path)
-                    .display()
+            self.status = Some(t!(
+                "e4-goto-no-file",
+                place = format!(
+                    "{}",
+                    place
+                        .path
+                        .strip_prefix(&self.root)
+                        .unwrap_or(&place.path)
+                        .display()
+                )
             ));
             cx.notify();
             return;
@@ -116,9 +120,9 @@ impl WorkbenchView {
             return;
         }
         let what = match kind {
-            LocationKind::Definition | LocationKind::References => "declaration",
-            LocationKind::TypeDefinition => "type declaration",
-            LocationKind::Implementation => "implementation",
+            LocationKind::Definition | LocationKind::References => "decl",
+            LocationKind::TypeDefinition => "type",
+            LocationKind::Implementation => "impl",
         };
         // The server gets the editor's text, so unsaved edits count.
         let text = self.active_editor().map(|e| e.read(cx).state.buffer.text());
@@ -129,7 +133,7 @@ impl WorkbenchView {
             .map_or(here.column, |line| {
                 crate::nav_model::symbol_column(&line, here.column)
             });
-        self.status = Some(format!("Looking for the {what}…"));
+        self.status = Some(t!("e4-goto-looking", kind = what));
         cx.notify();
         let root = self.root.clone();
         let from = here.clone();
@@ -164,7 +168,12 @@ impl WorkbenchView {
                             (ferris_idea_languages::lsp::LspError::NoServer(why), Some(l)) => {
                                 ferris_idea_languages::servers::no_server_message(l, &why)
                             }
-                            (e, _) => format!("The language server gave no answer: {e}"),
+                            (e, _) => {
+                                t!(
+                                    "e4-goto-no-answer",
+                                    why = crate::crate_words::said(&e.to_string())
+                                )
+                            }
                         })?;
                     // Several targets: the class, package and module of each for the chooser,
                     // within 5 s (SPEC-0081 v2 behaviour 4).
@@ -247,7 +256,9 @@ impl WorkbenchView {
                             } else {
                                 let class = ferris_idea_languages::javadoc::library_class(uri)?;
                                 std::fs::read_to_string(&file)
-                                    .map(|t| ferris_idea_languages::javadoc::declaration_line(&t, &class))
+                                    .map(|t| {
+                                        ferris_idea_languages::javadoc::declaration_line(&t, &class)
+                                    })
                                     .unwrap_or(0)
                             };
                             Some((file, line))
@@ -275,19 +286,19 @@ impl WorkbenchView {
                                         e.go_to(line, 0, cx);
                                     });
                                 }
-                                this.status = Some(format!(
-                                    "Library source from {archive}: read-only, not checked and not used by the build"
-                                ));
+                                this.status =
+                                    Some(t!("e4-goto-library", archive = archive.to_string()));
                             }
                             None => {
-                                this.status = Some(format!(
-                                    "The {what} is in the library class {}; its sources are not downloaded (Download Sources in the build tools window)",
-                                    outside.join(", ")
+                                this.status = Some(t!(
+                                    "e4-goto-not-downloaded",
+                                    kind = what,
+                                    class = outside.join(", ")
                                 ))
                             }
                         }
                     }
-                    0 => this.status = Some(format!("Cannot find a {what} to go to.")),
+                    0 => this.status = Some(t!("e4-goto-none", kind = what)),
                     1 => {
                         this.status = None;
                         this.nav.jumped(here.clone());
@@ -305,26 +316,23 @@ impl WorkbenchView {
                         let contexts: Vec<Option<ferris_idea_languages::context::PlaceContext>> =
                             targets
                                 .iter()
-                                .map(|t| {
-                                    known.iter().find(|(p, _)| p == t).map(|(_, c)| c.clone())
-                                })
+                                .map(|t| known.iter().find(|(p, _)| p == t).map(|(_, c)| c.clone()))
                                 .collect();
-                        let symbol = contexts
-                            .iter()
-                            .flatten()
-                            .find_map(|c| c.symbol.clone());
-                        let list = usages_model::chooser(
-                            &this.root,
-                            targets,
-                            &contexts,
-                            |path, line| match open.get(path) {
-                                Some(b) => b
-                                    .line(line)
-                                    .map(|t| t.trim_end_matches(['\n', '\r']).to_owned()),
-                                None => usages_model::disk_line(path, line),
-                            },
+                        let symbol = contexts.iter().flatten().find_map(|c| c.symbol.clone());
+                        let list =
+                            usages_model::chooser(&this.root, targets, &contexts, |path, line| {
+                                match open.get(path) {
+                                    Some(b) => b
+                                        .line(line)
+                                        .map(|t| t.trim_end_matches(['\n', '\r']).to_owned()),
+                                    None => usages_model::disk_line(path, line),
+                                }
+                            });
+                        let title = usages_model::chooser_title(
+                            &t!("f2-goto-what", kind = what),
+                            symbol.as_deref(),
+                            n,
                         );
-                        let title = usages_model::chooser_title(what, symbol.as_deref(), n);
                         let view = cx.new(|cx| UsagesView::titled(title, list, cx));
                         this.show_usages(view, window, cx);
                     }

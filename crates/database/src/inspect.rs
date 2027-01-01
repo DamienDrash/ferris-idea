@@ -39,15 +39,16 @@ pub struct Problem {
 }
 
 impl Problem {
+    /// Whether the statement deletes the rows of [`Self::table`], not only changes them.
+    pub fn deletes(&self) -> bool {
+        self.message.starts_with("DELETE")
+    }
+
     /// For an unsafe change, the question to ask before running it (`SPEC-0192` behaviour 8):
     /// "Delete all 42 rows of `stock`?", or "… all rows …" when the count is unknown.
     pub fn confirmation(&self, rows: Option<u64>) -> Option<String> {
         let table = self.table.as_deref()?;
-        let verb = if self.message.starts_with("DELETE") {
-            "Delete"
-        } else {
-            "Update"
-        };
+        let verb = if self.deletes() { "Delete" } else { "Update" };
         Some(match rows {
             Some(1) => format!("{verb} the only row of `{table}`?"),
             Some(n) => format!("{verb} all {n} rows of `{table}`?"),

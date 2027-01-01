@@ -10,7 +10,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use ferris_idea_editor::documents::DocumentRegistry;
-use ferris_idea_i18n::t;
+use ferris_idea_i18n::{protected, t};
 use ferris_idea_vcs::{
     Act, CommitAction, GitError, HERE, OpOutcome, Repo, SmartOutcome, SwitchOutcome, SwitchTo,
 };
@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 
 use super::WorkbenchView;
 use super::remote_git::typed;
-use crate::git_ops_model::{host_report, report, short_file_list, smart_checkout_outcome};
+use crate::git_ops_model::{GitOp, host_report, report, short_file_list, smart_checkout_outcome};
 use crate::status_note_model::StatusAnswer;
 
 /// An answer of the question.
@@ -33,7 +33,7 @@ enum Answer {
 
 /// The answers before `to`, in the order shown; the last one is selected.
 fn answers(to: &SwitchTo) -> Vec<(Answer, String)> {
-    let cancel = (Answer::Cancel, "Cancel".to_owned());
+    let cancel = (Answer::Cancel, protected!("git-switch-cancel").into());
     // The version these end with does not exist yet.
     match to {
         SwitchTo::Rebase { .. } => {
@@ -45,9 +45,9 @@ fn answers(to: &SwitchTo) -> Vec<(Answer, String)> {
         }
         _ => {}
     }
-    let aside = "Put my changes aside, switch, bring them back".to_owned();
+    let aside = protected!("git-switch-aside").into();
     vec![
-        (Answer::ShowBoth, "Show both versions".to_owned()),
+        (Answer::ShowBoth, protected!("git-switch-both").into()),
         (Answer::Aside, aside),
         cancel,
     ]
@@ -89,24 +89,45 @@ fn question(files: &[String], to: &SwitchTo, branch: &str) -> String {
         );
     }
     let branch = version_of(to, branch);
-    let have = if count == 1 { "has" } else { "have" };
-    format!("Not switched: {shown} {have} changes here and another version on '{branch}'")
+    protected!(
+        "git-switch-question",
+        files = shown,
+        count = count,
+        branch = branch
+    )
+    .into()
 }
 
 /// What the status bar calls a rebase or an action on the branch here.
-fn label(to: &SwitchTo) -> String {
+fn label(to: &SwitchTo) -> GitOp {
     match to {
-        SwitchTo::Rebase { branch, onto } if branch == HERE => format!("Rebase onto {onto}"),
-        SwitchTo::Rebase { branch, onto } => format!("Rebase {branch} onto {onto}"),
+        SwitchTo::Rebase { branch, onto } if branch == HERE => GitOp::of("rebase-onto", onto),
+        SwitchTo::Rebase { branch, onto } => GitOp::pair("rebase", branch, onto),
         SwitchTo::Here { act, rev } => match act {
-            Act::Merge => format!("Merge {rev}"),
-            Act::CherryPick => format!("Cherry-pick {}", short(rev)),
-            Act::Revert => format!("Revert {}", short(rev)),
-            Act::Reset(mode) => format!("Reset ({}) to {}", mode.id(), short(rev)),
-            Act::Drop => format!("Drop {}", short(rev)),
+            Act::Merge => GitOp::of("merge", rev),
+            Act::CherryPick => GitOp::of("cherry-pick", short(rev)),
+            Act::Revert => GitOp::of("revert", short(rev)),
+            Act::Reset(mode) => GitOp::pair("reset", mode.id(), short(rev)),
+            Act::Drop => GitOp::of("drop", short(rev)),
         },
-        _ => format!("Checkout {}", short(to.name())),
+        _ => GitOp::of("checkout", short(to.name())),
     }
+}
+
+/// [`label`] of the same switch with the changes put aside around it.
+fn smart(to: &SwitchTo) -> GitOp {
+    let mut op = label(to);
+    op.kind = match op.kind {
+        "rebase-onto" => "smart-rebase-onto",
+        "rebase" => "smart-rebase",
+        "merge" => "smart-merge",
+        "cherry-pick" => "smart-cherry-pick",
+        "revert" => "smart-revert",
+        "reset" => "smart-reset",
+        "drop" => "smart-drop",
+        _ => "smart-checkout",
+    };
+    op
 }
 
 /// The method of the host that switches to `to`, and what it takes (`SPEC-0318` behaviours 50 to
@@ -155,8 +176,8 @@ fn aside_outcome(done: SmartOutcome<SwitchOutcome>, saved: &[String]) -> OpOutco
     let mut out = smart_checkout_outcome(done);
     if !saved.is_empty() {
         let saved = short_file_list(&saved.join(", "));
-        let note = format!("\nlocal changes saved first: {saved}");
-        out.output.push_str(&note);
+        let note = t!("git-note-saved", files = saved);
+        crate::git_ops_model::add_note(&mut out, &note);
     }
     out
 }
@@ -279,7 +300,7 @@ impl WorkbenchView {
         cx: &mut Context<Self>,
     ) {
         self.status = Some(match &to {
-            SwitchTo::Rebase { .. } | SwitchTo::Here { .. } => format!("{}…", label(&to)),
+            SwitchTo::Rebase { .. } | SwitchTo::Here { .. } => label(&to).running(),
             _ => t!("switch-running", branch = short(to.name())),
         });
         cx.notify();
@@ -309,7 +330,7 @@ impl WorkbenchView {
                 StatusAnswer::failure(text)
             }
             (done, SwitchTo::Rebase { .. } | SwitchTo::Here { .. }) => {
-                let silent = || GitError::Rejected("no answer to it".into());
+                let silent = || GitError::Rejected(t!("git-why-no-answer"));
                 let done = done.and_then(|d| d.out.rebase.ok_or_else(silent));
                 if let Ok(done) = &done {
                     self.after_merge(&to, done);
@@ -317,16 +338,16 @@ impl WorkbenchView {
                 self.action_said(&label(&to), &done)
             }
             (Ok(Switched { out, unsaved, .. }), _) if out.switched && !unsaved.is_empty() => {
-                StatusAnswer::outcome(format!(
-                    "Checked out {}; unsaved text came along: {}",
-                    short(&out.branch),
-                    short_file_list(&unsaved.join(", "))
+                StatusAnswer::outcome(t!(
+                    "git-checked-out-unsaved",
+                    branch = short(&out.branch),
+                    files = short_file_list(&unsaved.join(", "))
                 ))
             }
             (Ok(done), _) => {
-                StatusAnswer::outcome(format!("Checked out {}", short(&done.out.branch)))
+                StatusAnswer::outcome(t!("git-checked-out", branch = short(&done.out.branch)))
             }
-            (Err(e), _) => StatusAnswer::failure(format!("Checkout failed: {e}")),
+            (Err(e), _) => StatusAnswer::failure(t!("git-checkout-failed", why = e.to_string())),
         };
         self.set_answer(said, cx);
         if self.files_elsewhere() {
@@ -360,7 +381,7 @@ impl WorkbenchView {
 
     /// What a rebase or an action on the branch here did; one that stopped opens the merge view, on
     /// the host it is only named.
-    fn action_said(&mut self, label: &str, done: &Result<OpOutcome, GitError>) -> StatusAnswer {
+    fn action_said(&mut self, label: &GitOp, done: &Result<OpOutcome, GitError>) -> StatusAnswer {
         let stopped = matches!(done, Ok(o) if !o.conflicts.is_empty());
         let text = match self.files_elsewhere() {
             true => host_report(label, done),
@@ -420,10 +441,7 @@ impl WorkbenchView {
         if let [file] = files {
             return self.show_both(rev, branch, file, window, cx);
         }
-        let (title, files) = (
-            format!("Both versions: here and '{branch}'"),
-            files.to_vec(),
-        );
+        let (title, files) = (t!("git-both-here", branch = branch), files.to_vec());
         let (rev, branch, choose) = (rev.to_owned(), branch.to_owned(), files.clone());
         let choose: super::revisions::OnChoose = Rc::new(move |this, i, window, cx| {
             if let Some(file) = choose.get(i) {
@@ -470,25 +488,22 @@ impl WorkbenchView {
         if !left.is_empty() {
             let left = short_file_list(&left.join(", "));
             let why = match &to {
-                SwitchTo::Rebase { .. } | SwitchTo::Here { .. } => {
-                    format!("{} failed: {left} could not be saved", label(&to))
-                }
-                _ => format!("Not switched: {left} could not be saved"),
+                SwitchTo::Rebase { .. } | SwitchTo::Here { .. } => label(&to).unsaved(&left),
+                _ => t!("git-switch-unsaved", files = &left),
             };
             self.set_answer(StatusAnswer::failure(why), cx);
             return;
         }
         let saved: Vec<String> = unsaved.into_keys().collect();
-        let mut label = label(&to);
-        label[..1].make_ascii_lowercase();
-        let label = format!("Smart {label}");
+        let label = smart(&to);
         if self.files_elsewhere() {
             let (method, mut params) = host_method(&to);
             (params["aside"], params["unsaved"]) = (json!(true), json!([]));
             let what = label.clone();
             let report = move |_: &mut Self, done| {
                 let done = typed(done).map(|done| aside_outcome(done, &saved));
-                host_report(&what, &done)
+                let text = host_report(&what, &done);
+                super::remote_git::answered(text, crate::git_ops_model::failed(&done))
             };
             return self.remote_git(label, method, params, report, cx);
         }

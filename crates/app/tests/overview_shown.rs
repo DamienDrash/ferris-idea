@@ -134,6 +134,8 @@ mod shown {
                 cx.set_global(IdeSettingsFile(settings.to_path_buf()));
                 let mut ide = ferris_idea_core::IdeSettings::default();
                 ide.ai.enabled = true;
+                // As the application does: a process that never chose a language stays English.
+                ferris_idea_workbench::language::apply_at_start(&ide);
                 cx.set_global(CurrentIdeSettings(ide));
             });
             let root = root.to_path_buf();
@@ -188,6 +190,10 @@ mod shown {
                 set_ide_settings(s, cx).unwrap();
                 palette::set_current_theme(theme);
             });
+            assert_eq!(
+                ferris_idea_workbench::language::current_language(),
+                language
+            );
             let end = Instant::now() + Duration::from_secs(20);
             loop {
                 self.draw();

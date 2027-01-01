@@ -35,7 +35,7 @@ use crate::git_log_model::{
 use crate::icon_images::icon;
 use crate::menu_button::MenuButton as _;
 use crate::palette::Palette;
-use crate::semantics::{Annotated, Role, Semantics};
+use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
 use crate::tips::{Tipped, declared};
 use crate::workbench_view::c;
 
@@ -209,6 +209,12 @@ pub enum GitLogEvent {
     Close,
 }
 
+mod described;
+use described::{
+    KeysGoTo, commit_said, entry_said, field as field_said, file_said, filter_stop, instead, part,
+    remove_stop,
+};
+
 #[path = "git_workspace/log_parts.rs"]
 #[allow(dead_code, reason = "the tab that shows these parts follows")]
 pub(crate) mod workspace_parts;
@@ -275,6 +281,10 @@ pub struct GitLogView {
     /// The branches pane lists only the favourites (v10 behaviour 19).
     only_favorites: bool,
     focus: FocusHandle,
+    /// The focus of each button (v15 behaviour 22).
+    stops: [FocusHandle; described::STOPS.len()],
+    /// The filter button whose list a key opened: it gets the focus back.
+    menu_from: Option<usize>,
     /// The repository of a remote project's host (`SPEC-0318` v2 detail 7).
     remote: Option<crate::workbench_view::HostCall>,
     /// Counts the reads started; only the latest one's result is shown, so a read of this
@@ -429,6 +439,8 @@ impl GitLogView {
             favorites: ferris_idea_core::RepoFavorites::default(),
             only_favorites: false,
             focus: cx.focus_handle(),
+            stops: described::stops(cx),
+            menu_from: None,
             remote: None,
             reads: 0,
             workspace: None,
@@ -877,6 +889,7 @@ impl GitLogView {
 
     /// Opens the list of a filter, or closes it when it is open (`SPEC-0086` v5 behaviour 10).
     pub fn toggle_menu(&mut self, kind: FilterKind, cx: &mut Context<Self>) {
+        self.menu_from = None;
         self.menu = match &self.menu {
             Some(m) if m.kind == kind => None,
             _ => Some(Menu {
@@ -940,6 +953,18 @@ impl GitLogView {
                 items
             }
         }
+    }
+
+    /// Whether the entry is what the filter is set to; `None` for an entry that does something else.
+    fn is_filter(&self, item: &MenuItem) -> Option<bool> {
+        Some(match item {
+            MenuItem::AllBranches => self.branch_filter.is_none(),
+            MenuItem::Branch(b) => self.branch_filter.as_ref() == Some(b),
+            MenuItem::AllUsers => self.filter.author.is_none(),
+            MenuItem::User(a) => self.filter.author.as_ref() == Some(a),
+            MenuItem::Date(d) => self.filter.date == *d,
+            MenuItem::AddPath(_) | MenuItem::RemovePath(_) | MenuItem::ClearPaths => return None,
+        })
     }
 
     /// Applies an entry of a filter list; the paths list stays open for more paths.
@@ -1056,7 +1081,6 @@ impl GitLogView {
             "enter" => self.activate_tree_row(self.tree_row, cx),
             // Space marks or unmarks the highlighted branch (v10 behaviour 19).
             "space" => self.toggle_row_favorite(self.tree_row, cx),
-            "tab" => self.in_branches = false,
             "escape" if !self.tree_filter.is_empty() => self.tree_filter.clear(),
             "escape" => self.in_branches = false,
             "backspace" => {
@@ -1199,7 +1223,11 @@ impl GitLogView {
     }
 
     /// Keys of behaviours 3–5.
-    fn on_key(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // A button has the keys (v15 behaviour 22): nothing here acts on the selected commit.
+        if self.focused_button(window).is_some() {
+            return;
+        }
         let k = &event.keystroke;
         let plain = !(k.modifiers.control || k.modifiers.alt || k.modifiers.platform);
         // Typed text arrives through the platform's text input, not as the key behind it
@@ -1278,9 +1306,16 @@ impl GitLogView {
                 .as_deref()
                 .filter(|t| !t.is_empty() && t.chars().all(|ch| !ch.is_control()));
             if self.on_menu_key(k.key.as_str(), text, cx) {
+                self.leave_menu(window, cx);
                 cx.stop_propagation();
                 cx.notify();
             }
+            return;
+        }
+        if plain && k.key == "tab" {
+            self.on_tab(k.modifiers.shift, window, cx);
+            cx.stop_propagation();
+            cx.notify();
             return;
         }
         // ⌥R regular expression, ⌥C case (`SPEC-0086` v5 behaviour 3).
@@ -1332,12 +1367,6 @@ impl GitLogView {
                 "up" if self.in_files => self.file = self.file.saturating_sub(1),
                 "down" => self.select(self.selected.map_or(0, |s| s + 1), cx),
                 "up" => self.select(self.selected.map_or(0, |s| s.saturating_sub(1)), cx),
-                // Commits → files (when there are any) → branches → commits (v4 behaviour 9).
-                "tab" if !self.in_files && files > 0 => self.in_files = true,
-                "tab" => {
-                    self.in_files = false;
-                    self.in_branches = true;
-                }
                 "enter" if self.in_files => self.open_file(cx),
                 "escape" if self.in_files => self.in_files = false,
                 "escape" if !self.filter.text.is_empty() => self.set_filter(String::new(), cx),
@@ -1396,6 +1425,7 @@ impl GitLogView {
             return div()
                 .p_3()
                 .text_color(c(p.ui_muted))
+                .semantics(instead(&t!("git-log-loading")))
                 .child(t!("git-log-loading"))
                 .into_any_element();
         };
@@ -1412,6 +1442,7 @@ impl GitLogView {
             return div()
                 .p_3()
                 .text_color(c(p.ui_muted))
+                .semantics(instead(&text))
                 .child(text)
                 .into_any_element();
         }
@@ -1448,7 +1479,8 @@ impl GitLogView {
         let graph_w = lanes.min(MAX_LANES) as f32 * LANE + 4.;
         let colors = lane_colors(p);
         let (selected, active) = (self.selected, !self.in_files);
-        uniform_list(
+        let keys = self.keys_go_to() == KeysGoTo::Commits;
+        let list = uniform_list(
             "git-log",
             rows.len(),
             cx.processor(move |log, range: Range<usize>, _window, cx| {
@@ -1456,8 +1488,11 @@ impl GitLogView {
                     .map(|i| {
                         let (commit, labels, graph) = &rows[i];
                         let weak = this.clone();
+                        let date = date_text(commit.time, now, &zone, &style);
+                        let on = selected == Some(i);
                         let row = div()
                             .id(("git-log-row", i))
+                            .semantics(commit_said(i, commit, labels, date.clone(), on, keys))
                             .w_full()
                             .h(px(ROW))
                             .flex()
@@ -1517,7 +1552,7 @@ impl GitLogView {
                                     .flex_none()
                                     .whitespace_nowrap()
                                     .text_color(c(p.ui_muted))
-                                    .child(date_text(commit.time, now, &zone, &style)),
+                                    .child(date),
                             )
                             .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
                                 this.select(i, cx);
@@ -1538,10 +1573,15 @@ impl GitLogView {
                     .collect::<Vec<_>>()
             }),
         )
-        .w_full()
-        .px_1()
-        .flex_1()
-        .into_any_element()
+        .size_full()
+        .px_1();
+        div()
+            .w_full()
+            .flex_1()
+            .min_h_0()
+            .semantics(part(Role::List, "git-log-commits", t!("git-log-commits")))
+            .child(list)
+            .into_any_element()
     }
 
     fn details_pane(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -1554,13 +1594,25 @@ impl GitLogView {
                 String::new()
             };
             return div()
+                .debug_selector(|| "git-log-details-empty".into())
                 .size_full()
                 .flex()
                 .items_center()
                 .justify_center()
                 .p_3()
                 .text_color(c(p.ui_muted))
-                .child(hint)
+                .when(!hint.is_empty(), |d| {
+                    d.semantics(part(Role::Label, "git-log-hint", hint.clone()))
+                })
+                // A long translation breaks inside the pane.
+                .overflow_hidden()
+                .child(
+                    div()
+                        .debug_selector(|| "git-log-select-hint".into())
+                        .min_w_0()
+                        .max_w_full()
+                        .child(hint),
+                )
                 .into_any_element();
         };
         let date = date_text(
@@ -1577,6 +1629,13 @@ impl GitLogView {
             .map(|id| id[..7.min(id.len())].to_owned())
             .collect::<Vec<_>>()
             .join(", ");
+        let written = t!(
+            "git-log-written",
+            commit = &d.info.short_id,
+            author = &d.info.author,
+            email = &d.info.email,
+            date = date
+        );
         div()
             .size_full()
             .flex()
@@ -1584,6 +1643,7 @@ impl GitLogView {
             .child(
                 div()
                     .id("git-log-files")
+                    .semantics(part(Role::List, "git-log-files", t!("git-log-files")))
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
@@ -1593,8 +1653,10 @@ impl GitLogView {
                             .scheme_color(status_color_key(change.kind, false))
                             .unwrap_or(p.text);
                         let current = self.in_files && i == self.file;
+                        let keys = current && self.keys_go_to() == KeysGoTo::Files;
                         div()
                             .id(("git-log-file", i))
+                            .semantics(file_said(i, &change.path, change.kind, keys))
                             .h(px(22.))
                             .px_2()
                             .flex()
@@ -1621,6 +1683,7 @@ impl GitLogView {
             .child(
                 div()
                     .id("git-log-details")
+                    .semantics(part(Role::Group, "git-log-details", t!("git-log-details")))
                     .h(px(120.))
                     .flex_none()
                     .overflow_y_scroll()
@@ -1631,28 +1694,36 @@ impl GitLogView {
                     .child(
                         div()
                             .whitespace_normal()
+                            .semantics(part(
+                                Role::Label,
+                                "git-log-message",
+                                d.message.trim_end().to_owned(),
+                            ))
                             .child(d.message.trim_end().to_owned()),
                     )
-                    .child(div().text_color(c(p.ui_muted)).child(t!(
-                        "git-log-written",
-                        commit = &d.info.short_id,
-                        author = &d.info.author,
-                        email = &d.info.email,
-                        date = date
-                    )))
+                    .child(
+                        div()
+                            .text_color(c(p.ui_muted))
+                            .semantics(part(Role::Label, "git-log-written", written.clone()))
+                            .child(written),
+                    )
                     // Who committed it, when not the author (`SPEC-0086` v7 behaviour 15).
                     .when_some(d.info.committer.clone(), |e, by| {
+                        let by = t!("git-log-committed-by", name = by);
                         e.child(
                             div()
                                 .text_color(c(p.ui_muted))
-                                .child(t!("git-log-committed-by", name = by)),
+                                .semantics(part(Role::Label, "git-log-committer", by.clone()))
+                                .child(by),
                         )
                     })
                     .when(!parents.is_empty(), |e| {
+                        let parents = t!("git-log-parents", parents = parents);
                         e.child(
                             div()
                                 .text_color(c(p.ui_dim))
-                                .child(t!("git-log-parents", parents = parents)),
+                                .semantics(part(Role::Label, "git-log-parents", parents.clone()))
+                                .child(parents),
                         )
                     }),
             )
@@ -1665,6 +1736,24 @@ impl GitLogView {
     fn branches_pane(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let p = Palette::current();
         let rows = self.branch_rows();
+        let keys = self.keys_go_to();
+        let said = match &self.tree_new {
+            Some(name) => field_said(
+                "git-log-branches-field",
+                t!(
+                    "git-log-new-branch-from",
+                    start = self.highlighted_branch().unwrap_or_else(|| "HEAD".into())
+                ),
+                name,
+                keys == KeysGoTo::NewBranch,
+            ),
+            None => field_said(
+                "git-log-branches-field",
+                t!("git-log-filter-branches"),
+                &self.tree_filter,
+                false,
+            ),
+        };
         let field = match &self.tree_new {
             // The new-branch field of the action bar (`SPEC-0086` v7 behaviour 16).
             Some(name) if name.is_empty() => div().text_color(c(p.ui_dim)).child(t!(
@@ -1686,6 +1775,7 @@ impl GitLogView {
             .flex_col()
             .child(
                 div()
+                    .semantics(said)
                     .m_1()
                     .px_2()
                     .py(px(2.))
@@ -1707,6 +1797,7 @@ impl GitLogView {
             .child(
                 div()
                     .id("git-log-branches")
+                    .semantics(part(Role::Tree, "git-log-branches", t!("branches-title")))
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
@@ -1726,8 +1817,10 @@ impl GitLogView {
                         }
                         .map(|(ahead, behind)| tracking_text(ahead, behind))
                         .filter(|t| !t.is_empty());
+                        let said = self.branch_said(i, &row, is_chosen);
                         div()
                             .id(("git-log-branch", i))
+                            .semantics(said)
                             .h(px(22.))
                             .pl(px(4. + 14. * row.depth as f32))
                             .pr_1()
@@ -1756,6 +1849,12 @@ impl GitLogView {
                                 d.group(group.clone()).child(
                                     div()
                                         .id(("git-log-branch-star", i))
+                                        .when(!head, |d| {
+                                            d.semantics(crate::branches_view::star_said(
+                                                format!("git-log-branch-star-{i}"),
+                                                star,
+                                            ))
+                                        })
                                         .w(px(16.))
                                         .flex_none()
                                         .when(!head && star, |d| d.child(icon("ferris-idea/star")))
@@ -1821,11 +1920,14 @@ impl GitLogView {
         control: &'static ferris_idea_ui::tooltip::Control,
         text: &'static str,
         on: bool,
-        flip: fn(&mut LogFilter),
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let p = Palette::current();
-        div()
+        let said = Semantics::new(Role::CheckBox)
+            .name(crate::tips::title(control))
+            .checked(on);
+        let el = div()
             .id(control.name)
             .tip(control)
             .flex_none()
@@ -1835,15 +1937,18 @@ impl GitLogView {
             .when(on, |d| d.bg(c(p.accent)))
             .when(!on, |d| d.hover(|s| s.bg(c(p.tree_hover))))
             .child(text)
-            .on_click(
-                cx.listener(move |this, _: &gpui::ClickEvent, _, cx| this.update_filter(flip, cx)),
-            )
-            .into_any_element()
+            .on_click(Self::pressed(control.name, cx));
+        self.stop(control.name, el, said, window).into_any_element()
     }
 
     /// A filter button naming its choice, with its list under it when open (`SPEC-0086` v5
     /// behaviour 10).
-    fn filter_button(&self, kind: FilterKind, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn filter_button(
+        &self,
+        kind: FilterKind,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
         let p = Palette::current();
         let (name, choice) = match kind {
             FilterKind::Branch => (t!("git-log-filter-branch"), self.branch_filter.clone()),
@@ -1868,19 +1973,18 @@ impl GitLogView {
         };
         let open = self.menu.as_ref().is_some_and(|m| m.kind == kind);
         let menu = open.then(|| self.menu_list(cx));
-        let name = match kind {
-            FilterKind::Branch => "git-log-filter-branch",
-            FilterKind::User => "git-log-filter-user",
-            FilterKind::Date => "git-log-filter-date",
-            FilterKind::Paths => "git-log-filter-paths",
-        };
+        let name = filter_stop(kind);
+        let said = Semantics::new(Role::Button)
+            .name(label.clone())
+            .description(filter_by(kind))
+            .expanded(open);
         // The whole choice, also when the button cuts it short (`SPEC-0294` behaviour 1).
         let tip = match &choice {
             Some(_) => ferris_idea_ui::tooltip::Tip::plain(label.clone())
                 .with_detail(t!("git-log-filter-change")),
             None => ferris_idea_ui::tooltip::Tip::plain(filter_by(kind)),
         };
-        div()
+        let el = div()
             .id(name)
             .tip_text(name, tip)
             .flex_none()
@@ -1900,32 +2004,25 @@ impl GitLogView {
             .when(!set, |d| d.child(icon("general/chevronDown")))
             .when(set, |d| {
                 // Removes this filter alone (the branch: `SPEC-0086` v4 behaviour 9).
-                d.child(
-                    div()
-                        .id(("git-log-filter-remove", kind as usize))
-                        .tip(declared!(GIT_LOG_TOOLBAR, "git-log-filter-remove"))
-                        .rounded(px(3.))
-                        .hover(|s| s.bg(c(p.tree_hover)))
-                        .child(icon("general/closeSmall"))
-                        .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                            cx.stop_propagation();
-                            match kind {
-                                FilterKind::Branch => this.clear_branch_filter(cx),
-                                FilterKind::User => this.update_filter(|f| f.author = None, cx),
-                                FilterKind::Date => {
-                                    this.update_filter(|f| f.date = DateRange::All, cx)
-                                }
-                                FilterKind::Paths => this.update_filter(|f| f.paths.clear(), cx),
-                            }
-                        })),
-                )
+                let id = remove_stop(kind);
+                let remove = declared!(GIT_LOG_TOOLBAR, "git-log-filter-remove");
+                let el = div()
+                    .id(id)
+                    .tip_with(id, move || crate::tips::of(remove))
+                    .rounded(px(3.))
+                    .hover(|s| s.bg(c(p.tree_hover)))
+                    .child(icon("general/closeSmall"))
+                    .on_click(Self::pressed(id, cx));
+                let said = part(
+                    Role::Button,
+                    id,
+                    t!("git-log-remove-this", filter = filter_by(kind)),
+                );
+                d.child(self.stop(id, el, said, window))
             })
-            .on_menu_click(
-                open,
-                cx.listener(move |this, _: &gpui::ClickEvent, _, cx| this.toggle_menu(kind, cx)),
-            )
-            .children(menu)
-            .into_any_element()
+            .on_menu_click(open, Self::pressed(name, cx))
+            .children(menu);
+        self.stop(name, el, said, window).into_any_element()
     }
 
     /// The open filter list, under its button.
@@ -1939,6 +2036,7 @@ impl GitLogView {
             _ => t!("git-log-filter-narrow"),
         };
         let name = filter_by(menu.kind);
+        let typed = field_said("git-log-filter-query", hint.clone(), &menu.query, false);
         let query = if menu.query.is_empty() {
             div().text_color(c(p.ui_dim)).child(hint)
         } else {
@@ -1970,11 +2068,24 @@ impl GitLogView {
                         .py_1()
                         .border_b_1()
                         .border_color(c(p.separator))
+                        .semantics(typed)
                         .child(query),
                 )
                 .children(items.into_iter().enumerate().map(|(i, (text, item))| {
+                    let mut said = part(
+                        Role::MenuItem,
+                        &format!("git-log-filter-item-{i}"),
+                        text.clone(),
+                    )
+                    .announced(i == row)
+                    .action(AxAction::Click)
+                    .effects(&[Effect::None]);
+                    if let Some(on) = self.is_filter(&item) {
+                        said = said.checked(on);
+                    }
                     div()
                         .id(("git-log-filter-item", i))
+                        .semantics(said)
                         .px_2()
                         .h(px(22.))
                         .flex()
@@ -2542,6 +2653,7 @@ impl GitLogView {
                 .child(text)
         };
         let mut body: Vec<gpui::AnyElement> = Vec::new();
+        let mut title = t!("git-log-revision", commit = &short);
         match &menu.page {
             MenuPage::Main => {
                 let mut group = None;
@@ -2568,7 +2680,13 @@ impl GitLogView {
                             let action = e.action;
                             let page =
                                 action == CommitAction::Checkout && !menu.checkout.is_empty();
-                            item.when(!e.enabled, |d| d.text_color(c(p.ui_dim)))
+                            let name = row_label(e, &menu.checkout);
+                            let mut said = entry_said(i, name, menu.cursor == Some(i));
+                            if let Some(why) = e.why.filter(|_| !e.enabled) {
+                                said = said.enabled(false).description(why_text(why));
+                            }
+                            item.semantics(said)
+                                .when(!e.enabled, |d| d.text_color(c(p.ui_dim)))
                                 .child(div().min_w_0().child(row_label(e, &menu.checkout)))
                                 .children(
                                     e.shortcut.map(|s| {
@@ -2583,7 +2701,9 @@ impl GitLogView {
                         }
                         MenuRow::Branch(name, _) => {
                             let name = name.clone();
-                            item.child(div().min_w_0().child(t!("git-log-branch", branch = &name)))
+                            let shown = t!("git-log-branch", branch = &name);
+                            item.semantics(entry_said(i, shown.clone(), menu.cursor == Some(i)))
+                                .child(div().min_w_0().child(shown))
                                 .child(div().text_color(c(p.ui_dim)).child("›"))
                                 .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
                                     cx.stop_propagation();
@@ -2611,6 +2731,7 @@ impl GitLogView {
                             .text_xs()
                             .text_color(c(p.ui_muted))
                             .whitespace_normal()
+                            .semantics(part(Role::Label, "git-log-commit-why", why.clone()))
                             .child(why)
                             .into_any_element(),
                     );
@@ -2618,19 +2739,19 @@ impl GitLogView {
             }
             MenuPage::Reset(cursor) => {
                 let branch = self.current.clone().unwrap_or_else(|| "HEAD".into());
-                body.push(
-                    header(String::from(protected!(
-                        "git-asks-log-reset-title",
-                        branch = branch,
-                        commit = short
-                    )))
-                    .into_any_element(),
-                );
+                title = String::from(protected!(
+                    "git-asks-log-reset-title",
+                    branch = branch,
+                    commit = short
+                ));
+                body.push(header(title.clone()).into_any_element());
                 for (i, mode) in ResetMode::ALL.into_iter().enumerate() {
+                    let name = String::from(mode_text(mode));
                     body.push(
                         crate::metrics::menu_item(("git-log-reset-mode", i), *cursor == i)
+                            .semantics(entry_said(i, name.clone(), *cursor == i))
                             .whitespace_normal()
-                            .child(div().min_w_0().child(String::from(mode_text(mode))))
+                            .child(div().min_w_0().child(name))
                             .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
                                 cx.stop_propagation();
                                 this.choose_reset_mode(mode, cx)
@@ -2640,14 +2761,15 @@ impl GitLogView {
                 }
             }
             MenuPage::Checkout(cursor) | MenuPage::Branch { cursor, .. } => {
-                let title = match &menu.page {
+                title = match &menu.page {
                     MenuPage::Branch { name, .. } => t!("git-log-branch", branch = name),
                     _ => t!("git-log-checkout-at", commit = short),
                 };
-                body.push(header(title).into_any_element());
+                body.push(header(title.clone()).into_any_element());
                 for (i, label) in self.commit_menu_page_items().into_iter().enumerate() {
                     body.push(
                         crate::metrics::menu_item(("git-log-page-item", i), *cursor == i)
+                            .semantics(entry_said(i, label.clone(), *cursor == i))
                             .whitespace_normal()
                             .child(div().min_w_0().child(label))
                             .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
@@ -2663,26 +2785,29 @@ impl GitLogView {
                 text,
                 error,
             } => {
-                let title = match purpose {
+                title = match purpose {
                     NameKind::BranchFrom(start) => t!("git-log-new-branch-from", start = start),
                     NameKind::Rename(old) => t!("git-log-rename", branch = old),
                     NameKind::Tag => t!("git-log-new-tag-at", commit = short),
                     NameKind::Branch => t!("git-log-new-branch-at", commit = short),
                 };
-                body.push(header(title).into_any_element());
+                body.push(header(title.clone()).into_any_element());
+                let asked = if *purpose == NameKind::Tag {
+                    t!("git-log-tag-name")
+                } else {
+                    t!("git-log-branch-name")
+                };
+                let below = error.clone().unwrap_or_else(|| t!("git-log-name-keys"));
+                let said = field_said("git-log-commit-name", asked.clone(), text, true)
+                    .description(below.clone());
                 let field = if text.is_empty() {
-                    div()
-                        .text_color(c(p.ui_dim))
-                        .child(if *purpose == NameKind::Tag {
-                            t!("git-log-tag-name")
-                        } else {
-                            t!("git-log-branch-name")
-                        })
+                    div().text_color(c(p.ui_dim)).child(asked)
                 } else {
                     div().child(text.clone())
                 };
                 body.push(
                     crate::metrics::field_frame()
+                        .semantics(said)
                         .mx_2()
                         .border_color(c(p.focus))
                         .child(field)
@@ -2698,13 +2823,22 @@ impl GitLogView {
                         } else {
                             p.ui_dim
                         }))
-                        .child(error.clone().unwrap_or_else(|| t!("git-log-name-keys")))
+                        .when(error.is_some(), |d| {
+                            d.semantics(Semantics::spoken(
+                                "git-log-commit-name-error",
+                                below.clone(),
+                                ferris_idea_uidriver::Live::Polite,
+                            ))
+                        })
+                        .child(below)
                         .into_any_element(),
                 );
             }
         }
         let frame = crate::metrics::menu_frame()
             .id("git-log-commit-menu")
+            // The menu has the keys while the focus stays in the panel: its entry is read.
+            .semantics(part(Role::Menu, "git-log-commit-menu", title).focused(true))
             .occlude()
             .min_w(px(260.))
             .max_w(px(360.))
@@ -2833,7 +2967,7 @@ impl GitLogView {
     }
 
     /// The vertical action bar left of the branches tree.
-    fn branch_actions_bar(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn branch_actions_bar(&self, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let p = Palette::current();
         let buttons = [
             (
@@ -2886,7 +3020,14 @@ impl GitLogView {
             .border_color(c(p.separator))
             .children(buttons.map(|(action, control, key)| {
                 let pressed = action == BranchAction::OnlyFavorites && only;
-                div()
+                let name = crate::tips::title(control);
+                let said = match action {
+                    BranchAction::OnlyFavorites => {
+                        Semantics::new(Role::CheckBox).name(name).checked(only)
+                    }
+                    _ => Semantics::new(Role::Button).name(name),
+                };
+                let el = div()
                     .id(control.name)
                     .tip(control)
                     .p(px(3.))
@@ -2894,9 +3035,8 @@ impl GitLogView {
                     .when(pressed, |d| d.bg(c(p.toolbar_hover)))
                     .hover(|s| s.bg(c(p.tree_hover)))
                     .child(icon(key))
-                    .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                        this.branch_action(action, cx)
-                    }))
+                    .on_click(Self::pressed(control.name, cx));
+                self.stop(control.name, el, said, window)
             }))
             .into_any_element()
     }
@@ -2964,7 +3104,7 @@ fn label_chip(label: &Label, p: &Palette) -> gpui::AnyElement {
 crate::committed_text::committed_text_input!(GitLogView, take_committed);
 
 impl Render for GitLogView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::current();
         let filter = if self.filter.text.is_empty() {
             div()
@@ -2975,8 +3115,19 @@ impl Render for GitLogView {
                 .when(self.text_error.is_some(), |d| d.text_color(c(p.error_text)))
                 .child(self.filter.text.clone())
         };
+        let text = field_said(
+            "git-log-text",
+            t!("git-log-filter-text"),
+            &self.filter.text,
+            false,
+        );
         div()
             .id("git-log-panel")
+            .semantics(part(
+                Role::Group,
+                "git-log-panel",
+                crate::button_names::window_name(ferris_idea_ui::tool_windows::ToolWindow::Git),
+            ))
             .track_focus(&self.focus)
             // Typed text from the text input (`SPEC-0004` v8 behaviour 17b).
             .relative()
@@ -2984,6 +3135,7 @@ impl Render for GitLogView {
             .size_full()
             .flex()
             .flex_col()
+            .capture_key_down(cx.listener(Self::on_button_key))
             .on_key_down(cx.listener(Self::on_key))
             .child(
                 div()
@@ -2998,6 +3150,7 @@ impl Render for GitLogView {
                     // behaviour 18).
                     .child(
                         div()
+                            .semantics(text)
                             .w(px(260.))
                             .flex_none()
                             .px_2()
@@ -3014,7 +3167,7 @@ impl Render for GitLogView {
                                 declared!(GIT_LOG_TOOLBAR, "git-log-regex"),
                                 ".*",
                                 self.filter.regex,
-                                |f| f.regex = !f.regex,
+                                window,
                                 cx,
                             ))
                             .child(self.toggle(
@@ -3022,7 +3175,7 @@ impl Render for GitLogView {
                                 // not-shown: a sign like the .* beside it, the same in every language
                                 "Cc",
                                 self.filter.case,
-                                |f| f.case = !f.case,
+                                window,
                                 cx,
                             )),
                     )
@@ -3033,21 +3186,20 @@ impl Render for GitLogView {
                             FilterKind::Date,
                             FilterKind::Paths,
                         ]
-                        .map(|k| self.filter_button(k, cx)),
+                        .map(|k| self.filter_button(k, window, cx)),
                     )
-                    .when(self.filter.active() || self.branch_filter.is_some(), |d| {
-                        d.child(
-                            div()
-                                .id("git-log-clear-filters")
-                                .tip(declared!(GIT_LOG_TOOLBAR, "git-log-clear-filters"))
-                                .p(px(2.))
-                                .rounded(px(4.))
-                                .hover(|s| s.bg(c(p.tree_hover)))
-                                .child(icon("general/closeSmall"))
-                                .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                                    this.clear_filters(cx)
-                                })),
-                        )
+                    .when(self.any_filter(), |d| {
+                        let clear = declared!(GIT_LOG_TOOLBAR, "git-log-clear-filters");
+                        let el = div()
+                            .id(clear.name)
+                            .tip(clear)
+                            .p(px(2.))
+                            .rounded(px(4.))
+                            .hover(|s| s.bg(c(p.tree_hover)))
+                            .child(icon("general/closeSmall"))
+                            .on_click(Self::pressed(clear.name, cx));
+                        let said = Semantics::new(Role::Button).name(crate::tips::title(clear));
+                        d.child(self.stop(clear.name, el, said, window))
                     })
                     .child(div().flex_1()),
             )
@@ -3062,7 +3214,7 @@ impl Render for GitLogView {
                             .flex_none()
                             .min_h_0()
                             .flex()
-                            .child(self.branch_actions_bar(cx))
+                            .child(self.branch_actions_bar(window, cx))
                             .child(
                                 div()
                                     .flex_1()

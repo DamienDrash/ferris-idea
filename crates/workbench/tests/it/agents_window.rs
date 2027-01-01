@@ -1353,6 +1353,22 @@ pub(crate) fn scroll_settings(cx: &mut VisualTestContext, over: &str, by: f32) {
     draw(cx);
 }
 
+/// Rolls the AI page to its end and back until `row` is seen whole: how long the page is depends on
+/// how its texts wrap.
+pub(crate) fn roll_to_agent(cx: &mut VisualTestContext, row: &str) {
+    scroll_settings(cx, "settings-ai-0", 3000.);
+    let whole = |cx: &mut VisualTestContext| {
+        node(cx, row).is_some_and(|n| n.visible_bounds.is_some_and(|v| v.h >= n.bounds().h))
+    };
+    for _ in 0..50 {
+        if whole(cx) {
+            return;
+        }
+        scroll_settings(cx, "settings-page-area", -40.);
+    }
+    panic!("{row} is on the page, seen whole");
+}
+
 /// SPEC-0138 v9 behaviour 1, Agents: the AI settings list each configured agent with its state,
 /// then Find Agents on This Computer…, which opens the AI Chat window's Find dialog, and Edit
 /// Agent Configuration, which opens `agent-host.toml`.
@@ -1370,7 +1386,7 @@ fn settings_agents_section_lists_and_opens(cx: &mut TestAppContext) {
             b.open_settings(ferris_idea_workbench::settings_model::Page::Ai, window, cx)
         });
         crate::ai_assistant_handtests::ai_page_settled(bench, cx);
-        scroll_settings(cx, "settings-ai-0", 3000.);
+        roll_to_agent(cx, "settings-ai-agents-agent-fake");
     };
     open(&bench, cx);
     let agent = node(cx, "settings-ai-agents-agent-fake").expect("the agent is listed");
@@ -1416,7 +1432,7 @@ fn a_headless_cli_runs_once_from_plus_with_its_prompt(cx: &mut TestAppContext) {
         b.open_settings(ferris_idea_workbench::settings_model::Page::Ai, window, cx)
     });
     crate::ai_assistant_handtests::ai_page_settled(&bench, cx);
-    scroll_settings(cx, "settings-ai-0", 3000.);
+    roll_to_agent(cx, "settings-ai-agents-agent-cli");
     let row = node(cx, "settings-ai-agents-agent-cli").expect("the agent is listed");
     assert_eq!(
         row.raw_value(),
@@ -1613,8 +1629,8 @@ fn settings_agents_section_shows_the_budget_across_agents(cx: &mut TestAppContex
         b.open_settings(ferris_idea_workbench::settings_model::Page::Ai, window, cx)
     });
     crate::ai_assistant_handtests::ai_page_settled(&bench, cx);
-    scroll_settings(cx, "settings-ai-0", 3000.);
     let value = |cx: &mut VisualTestContext, id: &str| {
+        crate::ai_assistant_handtests::roll_settings_to(cx, id);
         node(cx, id)
             .unwrap_or_else(|| panic!("{id} is shown"))
             .raw_value()

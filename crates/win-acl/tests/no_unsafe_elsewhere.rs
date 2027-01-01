@@ -1,6 +1,7 @@
 //! `unsafe` code stays where it was allowed (ADR-0036 D3): in this crate's Win32 module, in
 //! UniFFI's generated code of `mobile` (not in its sources) and in the files of the binary crate
-//! `app` listed below, which predate the decision and do not use the workspace lints. Every other
+//! `app` listed below, which predate the decision and do not use the workspace lints, and in the files of the
+//! web preview's helper listed below (ADR-0048). Every other
 //! crate keeps the workspace's `forbid(unsafe_code)`. Runs on every system.
 
 use std::path::{Path, PathBuf};
@@ -20,8 +21,12 @@ const APP_FILES: [&str; 8] = [
     "src/traffic_lights.rs",
 ];
 
+/// The files with `unsafe` blocks of the web preview's helper, a program of its own that runs foreign pages in the system's
+/// sandbox (decision of 2026-12-30, ADR-0048). The IDE's process does not contain this crate.
+const PREVIEW_HELPER_FILES: [&str; 2] = ["src/macos.rs", "src/macos/view.rs"];
+
 /// Crates that set their own lints instead of the workspace's (`[lints] workspace = true`).
-const OWN_LINTS: [&str; 3] = ["app", "mobile", "win-acl"];
+const OWN_LINTS: [&str; 4] = ["app", "mobile", "web-preview-helper", "win-acl"];
 
 fn crates_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -174,6 +179,7 @@ fn no_crate_but_win_acl_has_unsafe_code() {
     let crates = crates_dir();
     let mut found = Vec::new();
     let mut app_files = Vec::new();
+    let mut helper_files = Vec::new();
     let mut entries: Vec<_> = std::fs::read_dir(&crates)
         .unwrap()
         .flatten()
@@ -204,6 +210,10 @@ fn no_crate_but_win_acl_has_unsafe_code() {
                 app_files.push(relative);
                 continue;
             }
+            if name == "web-preview-helper" && PREVIEW_HELPER_FILES.contains(&relative.as_str()) {
+                helper_files.push(relative);
+                continue;
+            }
             found.push(format!("crates/{name}/{relative}: lines {lines:?}"));
         }
     }
@@ -217,6 +227,11 @@ fn no_crate_but_win_acl_has_unsafe_code() {
     expected.sort();
     app_files.sort();
     assert_eq!(app_files, expected, "update APP_FILES");
+    helper_files.sort();
+    assert_eq!(
+        helper_files, PREVIEW_HELPER_FILES,
+        "update PREVIEW_HELPER_FILES"
+    );
 }
 
 #[test]

@@ -37,6 +37,7 @@ pub(crate) fn hint_over(hint: impl Into<SharedString>) -> Div {
         .overflow_hidden()
         .whitespace_nowrap()
         .text_color(c(Palette::current().ui_dim))
+        // not-shown: test id
         .debug_selector(|| format!("field-hint {hint}"))
         .child(hint.clone())
 }

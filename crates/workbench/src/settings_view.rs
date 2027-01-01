@@ -15,6 +15,7 @@ use gpui::{
 };
 
 mod agents_section;
+mod ai_buttons;
 pub(crate) mod ai_sessions_section;
 mod change_words;
 mod chat_uses_section;
@@ -23,15 +24,21 @@ mod close_button;
 mod completion_uses_section;
 mod devcontainers_page;
 mod edit_actions;
+mod exposing;
 mod general_pages;
+mod inspections_page;
 mod key_zones;
 mod keymap_page;
 pub use key_zones::KeyZone;
 mod follow;
 mod font_stops;
 mod language_row;
+mod led;
+mod lowers_security;
 mod options;
+pub(crate) mod rights_page;
 mod row_buttons;
+mod said;
 mod search_miss;
 mod status_line;
 mod stepper;
@@ -75,6 +82,8 @@ pub enum SettingsEvent {
     ConnectClaudeAgent,
     /// Open the AI Chat window's Find Agents dialog (`SPEC-0138` v9 behaviour 1, Agents).
     FindAgents,
+    /// Close the dialog and open the list of paired devices (`SPEC-0388` behaviour 62a).
+    Devices,
     /// Open the agent host's configuration file in the editor.
     EditAgentConfiguration(PathBuf),
     /// A trusted location was removed: windows check their trust again (`SPEC-0278`).
@@ -128,9 +137,14 @@ pub struct SettingsView {
     header_at: Option<usize>,
     /// The selected row rolls into view in the frames that follow (`SPEC-0388` behaviour 70).
     reveal_row: std::rc::Rc<std::cell::Cell<bool>>,
+    /// Where the open question of `exposing.rs` was drawn last.
+    question_place: key_zones::QuestionPlace,
     /// The roll of the lists that Keymap, Inspections and Grammar keep themselves.
     keymap_scroll: gpui::UniformListScrollHandle,
     table_scroll: gpui::ScrollHandle,
+    /// The roll of the description of the inspection `about_of` (`SPEC-0315` behaviour 9).
+    about_scroll: gpui::ScrollHandle,
+    about_of: Option<&'static str>,
     /// What the status line says beside or instead of the last change: a conflict, what an action
     /// answered.
     note: Option<String>,
@@ -142,6 +156,8 @@ pub struct SettingsView {
     asking_reset: Option<usize>,
     /// Closing asks about AI fields that are not applied (`SPEC-0138` v11 behaviour 13h).
     asking_close: bool,
+    /// The list of paired devices opens when the dialog closes.
+    devices_next: bool,
     /// The button of the status line that has the keys.
     status_at: Option<usize>,
     /// The user's plugins folder and what it holds (Plugins page).
@@ -181,11 +197,16 @@ pub struct SettingsView {
     advanced_query: String,
     /// Advanced Settings shows only the settings changed from their default.
     advanced_modified_only: bool,
+    /// The filter "Lowers security" is on: its list stands in place of the page (`SPEC-0388`
+    /// behaviour 37).
+    lowering: bool,
     /// Endpoint, model and API key fields of the AI Assistant page (`SPEC-0138`), then the
     /// completion's own model and endpoint (`SPEC-0157` v3 behaviour 6).
     ai_fields: [gpui::Entity<crate::editor_view::EditorView>; 5],
     /// The question of "Approve with the keyboard" (`SPEC-0388` behaviour 51).
-    approval_asked: Option<ai_sessions_section::ApprovalAsked>,
+    exposure_asked: Option<exposing::Asked>,
+    /// Whose key or click came last (`SPEC-0388` behaviour 48a).
+    led: led::Led,
     /// Watches the text rows, so leaving a field applies it (`SPEC-0388` behaviour 17).
     text_rows_watched: Vec<gpui::Subscription>,
     /// Whether the keychain holds a key for the completion endpoint's host, read with the chat's.
@@ -231,6 +252,10 @@ pub struct SettingsView {
     claude_answer_plan: bool,
     /// The install sheet of Claude Code is open (`SPEC-0368` behaviour 10).
     claude_installing: bool,
+    /// The buttons of the selected row of the AI page as last drawn.
+    ai_buttons: Vec<ai_buttons::AiButton>,
+    /// Edit Agent Configuration found no file and offers to create it.
+    agent_config_missing: bool,
     /// The Claude block's Details are open (`SPEC-0368` v2.5 behaviour 3).
     claude_details: bool,
     /// Claude Code and its sign-in are being checked.
@@ -249,6 +274,8 @@ pub struct SettingsView {
     devc_switches: ferris_idea_containers::devcontainer::Switches,
     devc_registries: Vec<String>,
     devc_field: gpui::Entity<crate::editor_view::EditorView>,
+    /// The page Permissions & Access (`SPEC-0388` behaviour 54).
+    rights: rights_page::Rights,
     /// The text field of Advanced Settings and the key it edits (`SPEC-0337` behaviour 5).
     advanced_field: gpui::Entity<crate::editor_view::EditorView>,
     advanced_editing: Option<&'static str>,
@@ -295,8 +322,11 @@ impl SettingsView {
             page_before: page,
             header_at: None,
             reveal_row: Default::default(),
+            question_place: Default::default(),
             keymap_scroll: gpui::UniformListScrollHandle::new(),
             table_scroll: gpui::ScrollHandle::new(),
+            about_scroll: gpui::ScrollHandle::new(),
+            about_of: None,
             note: None,
             error: None,
             undo: None,
@@ -328,6 +358,7 @@ impl SettingsView {
             advanced_search: cx.new(crate::editor_view::EditorView::field),
             advanced_query: String::new(),
             advanced_modified_only: false,
+            lowering: false,
             ai_fields: [
                 cx.new(crate::editor_view::EditorView::field),
                 cx.new(crate::editor_view::EditorView::field),
@@ -335,8 +366,10 @@ impl SettingsView {
                 cx.new(crate::editor_view::EditorView::field),
                 cx.new(crate::editor_view::EditorView::field),
             ],
-            approval_asked: None,
+            exposure_asked: None,
+            led: led::Led::default(),
             asking_close: false,
+            devices_next: false,
             text_rows_watched: Vec::new(),
             ai_completion_key_stored: None,
             ai_key_stored: None,
@@ -357,12 +390,15 @@ impl SettingsView {
             claude_confirming: false,
             claude_answer_plan: false,
             claude_installing: false,
+            ai_buttons: Vec::new(),
+            agent_config_missing: false,
             claude_details: false,
             claude_checking: false,
             claude_seen: 0,
             root: None,
             info: Vec::new(),
             trusted: Vec::new(),
+            rights: Default::default(),
             devc_switches: Default::default(),
             devc_registries: Vec::new(),
             devc_field: cx.new(crate::editor_view::EditorView::field),
@@ -385,16 +421,32 @@ impl SettingsView {
             cx.notify();
         })
         .detach();
+        cx.observe_global::<crate::settings_outside::McpHttpProblem>(|this: &mut Self, cx| {
+            if let Some(why) = this.mcp_http_problem(cx) {
+                this.tell(Err(why));
+            }
+            cx.notify();
+        })
+        .detach();
         // The page's own search follows its field as one types (SPEC-0337 v2 behaviour 5b).
         cx.observe(&view.advanced_search, |this: &mut Self, f, cx| {
             let text = f.read(cx).state.buffer.text();
             if text != this.advanced_query {
                 this.advanced_query = text;
                 this.selected = 0;
+                this.exposure_asked = None;
                 cx.notify();
             }
         })
         .detach();
+        for field in [
+            &view.ai_fields[AI_ENDPOINT],
+            &view.ai_fields[AI_COMPLETION_ENDPOINT],
+            &view.advanced_field,
+        ] {
+            cx.observe(field, |this: &mut Self, f, cx| this.field_typed(&f, cx))
+                .detach();
+        }
         let installed = cx.text_system().all_font_names();
         view.fonts = crate::fonts::font_choices(&installed, &view.ide.editor.font_family);
         let ai = view.ide.ai.clone();
@@ -403,6 +455,9 @@ impl SettingsView {
         view.ai_fields[3].update(cx, |f, cx| f.set_text(&ai.completion_model, cx));
         view.ai_fields[4].update(cx, |f, cx| f.set_text(&ai.completion_endpoint, cx));
         view.read_info(cx);
+        // The number on the filter "Lowers security".
+        view.read_rights(cx);
+        view.devc_info(cx);
         view.refresh();
         if page == Page::Appearance {
             view.selected = ThemeId::ALL
@@ -506,6 +561,8 @@ impl SettingsView {
             .position(|r| r.id == id)
         {
             self.selected = i;
+            // A row far down the list comes into view.
+            self.reveal_inspection();
         }
         cx.notify();
     }
@@ -530,6 +587,7 @@ impl SettingsView {
             return;
         };
         let (enabled, level) = self.inspection_profile.state(row.id);
+        let shown = crate::inspection_words::name(row.id);
         let said = if cycle {
             let next = match level {
                 Level::Error => Level::Warning,
@@ -539,10 +597,10 @@ impl SettingsView {
                 Level::Info => Level::Error,
             };
             self.inspection_profile.set(row.id, None, Some(next));
-            format!("Severity of {} changed", row.name)
+            t!("settings-severity-changed", name = shown)
         } else {
             self.inspection_profile.set(row.id, Some(!enabled), None);
-            format!("{} is now {}", row.name, on_off(!enabled))
+            is_now(&shown, !enabled)
         };
         self.save_inspection_profile(&root, said, cx);
     }
@@ -559,13 +617,13 @@ impl SettingsView {
         match row {
             GrammarRow::Rule(id) => {
                 let Some(root) = self.root.clone() else {
-                    self.note = Some("The rules belong to a project: open one first".into());
+                    self.note = Some(t!("settings-rules-need-project"));
                     cx.notify();
                     return;
                 };
                 let (enabled, _) = self.inspection_profile.state(id);
                 self.inspection_profile.set(id, Some(!enabled), None);
-                let said = format!("{id} is now {}", on_off(!enabled));
+                let said = is_now(&crate::inspection_words::name(id), !enabled);
                 self.save_inspection_profile(&root, said, cx);
             }
             row => {
@@ -590,7 +648,10 @@ impl SettingsView {
         };
         if let Some(row) = crate::settings_model::inspection_rows(&self.query).get(self.selected) {
             self.inspection_profile.reset(row.id);
-            let said = format!("{} reset to its default", row.name);
+            let said = t!(
+                "settings-inspection-reset",
+                name = crate::inspection_words::name(row.id)
+            );
             self.save_inspection_profile(&root, said, cx);
         }
     }
@@ -603,7 +664,10 @@ impl SettingsView {
     ) {
         match ferris_idea_languages::inspection_profile::save(root, &self.inspection_profile) {
             Ok(()) => self.note = Some(said),
-            Err(e) => self.tell(Err(format!("Cannot write the inspection profile: {e}"))),
+            Err(e) => self.tell(Err(t!(
+                "settings-inspection-not-saved",
+                why = e.to_string()
+            ))),
         }
         cx.emit(SettingsEvent::InspectionsChanged);
         cx.notify();
@@ -671,8 +735,8 @@ impl SettingsView {
                 self.ai_fields[i].update(cx, |f, cx| f.set_text(&now, cx));
             }
         }
+        self.exposure_asked = None;
         if before.ai != self.ide.ai {
-            self.approval_asked = None;
             self.chat_uses_endpoint = false;
             self.completion_other = false;
             if self.page == Page::Ai {
@@ -719,7 +783,7 @@ impl SettingsView {
     pub fn apply_font_field(&mut self, i: usize, cx: &mut Context<Self>) -> bool {
         let text = self.font_fields[i].read(cx).state.buffer.text();
         let Ok(n) = text.trim().replace(',', ".").parse::<f32>() else {
-            self.tell(Err(format!("“{}” is not a number", text.trim())));
+            self.tell(Err(t!("settings-not-a-number", text = text.trim())));
             self.sync_font_field(i, cx);
             cx.notify();
             return false;
@@ -771,13 +835,7 @@ impl SettingsView {
         crate::settings_model::copy_page(page, &self.opened, &mut next);
         self.change_page(
             next,
-            |n| {
-                let what = change_words::settings_words(n);
-                format!(
-                    "{what} of {} set back to when Settings opened",
-                    page.title()
-                )
-            },
+            |n| t!("settings-set-back", n = n, page = page.shown()),
             cx,
         );
     }
@@ -863,6 +921,11 @@ impl SettingsView {
         );
     }
 
+    /// Switches the preview beside the code (`SPEC-0394` behaviour 29).
+    pub fn toggle_previews(&mut self, cx: &mut Context<Self>) {
+        self.change_ide(|s| s.preview.enabled = !s.preview.enabled, cx);
+    }
+
     /// Switches following the system's light or dark appearance (`SPEC-0131` behaviour 1).
     pub fn toggle_sync(&mut self, cx: &mut Context<Self>) {
         self.change_ide(
@@ -880,8 +943,8 @@ impl SettingsView {
             cx,
         );
         let note = match &self.ide.terminal.shell {
-            Some(sh) => format!("New terminals start {sh}"),
-            None => "New terminals start $SHELL".into(),
+            Some(sh) => t!("settings-shell-now", shell = sh),
+            None => t!("settings-shell-system"),
         };
         self.say_of_change(&before, note);
         cx.notify();
@@ -899,6 +962,7 @@ impl SettingsView {
                 AI_COMPLETION_MODEL,
                 AI_COMPLETION_ENDPOINT,
             ],
+            None,
             cx,
         );
     }
@@ -914,15 +978,22 @@ impl SettingsView {
     /// Apply beside AI field `i` (`SPEC-0138` v7 behaviour 13a): takes that field alone; the
     /// key's Apply takes a changed endpoint first, so a key never goes to the host saved before.
     /// Nothing happens while the field is unchanged.
-    pub fn apply_ai_field(&mut self, i: usize, cx: &mut Context<Self>) {
+    /// A new address asks first; `true`: it does.
+    pub fn apply_ai_field(
+        &mut self,
+        i: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if !self.ai_field_changed(i, cx) {
-            return;
+            return false;
         }
-        if i == AI_KEY {
-            self.apply_ai_fields(&[AI_ENDPOINT, AI_KEY], cx);
+        let which: &[usize] = if i == AI_KEY {
+            &[AI_ENDPOINT, AI_KEY]
         } else {
-            self.apply_ai_fields(&[i], cx);
-        }
+            &[i]
+        };
+        self.apply_ai_or_ask(which, false, window, cx)
     }
 
     /// The rows of the AI page's text fields (`SPEC-0138` v7 behaviour 13): label, field (or the
@@ -932,9 +1003,9 @@ impl SettingsView {
     fn ai_field_rows(&self, selected: usize, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         use crate::semantics::Reserved;
         let p = Palette::current();
-        let button = |id: String, label: &'static str, enabled: bool, effect: Effect| {
+        let button = |id: String, label: String, enabled: bool, effect: Effect| {
             let mut node = Semantics::new(Role::Button)
-                .name(label)
+                .name(label.clone())
                 .test_id(id.clone())
                 .enabled(enabled)
                 .action(AxAction::Click)
@@ -955,7 +1026,14 @@ impl SettingsView {
             .unwrap_or_default();
         let mut rows = Vec::new();
         for (i, f) in self.ai_fields.iter().enumerate() {
-            let label = label_at(Page::Ai, AI_OPTION_ROWS + i);
+            let field_row = crate::settings_rows::row_at(Page::Ai, AI_OPTION_ROWS + i);
+            // The English label is part of the test ids.
+            let id = field_row.map_or("", |r| r.label);
+            let label = match i {
+                // Where the key is typed (SPEC-0369 behaviour 33).
+                AI_KEY => protected!("settings-claude-api-key").into(),
+                _ => field_row.map_or_else(String::new, |r| r.shown()),
+            };
             let changed = self.ai_field_changed(i, cx);
             let masked = i == AI_KEY && self.ai_key_shows_mask(cx);
             let row_selected = selected == AI_OPTION_ROWS + i;
@@ -974,7 +1052,7 @@ impl SettingsView {
                         .items_center()
                         .gap_1()
                         .text_color(c(p.ui_muted))
-                        .child(row_label(label, label))
+                        .child(row_label(id, &label, label.clone()))
                         // The dot marks a field that is not applied (behaviour 13b).
                         .when(changed, |d| {
                             d.child(div().text_color(c(p.accent)).child("●"))
@@ -996,22 +1074,22 @@ impl SettingsView {
                             // The masked text only, never the key (behaviour 13c).
                             .semantics(
                                 Semantics::new(Role::Label)
-                                    .name("API key stored in the keychain")
+                                    .name(protected!("settings-key-stored-name").to_string())
                                     .value(shown.clone())
                                     .test_id("settings-ai-key-masked"),
                             )
                             .child(div().text_color(c(p.ui_text)).child(shown))
                             .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(c(p.ui_muted))
-                                    .child(format!("in the keychain for {account}")),
+                                div().text_xs().text_color(c(p.ui_muted)).child(
+                                    protected!("settings-key-stored-for", account = &account)
+                                        .to_string(),
+                                ),
                             ),
                     )
                     .child(
                         button(
                             "settings-ai-key-replace".into(),
-                            "Replace",
+                            protected!("settings-key-replace").to_string(),
                             true,
                             Effect::None,
                         )
@@ -1024,7 +1102,7 @@ impl SettingsView {
                     .child(
                         button(
                             "settings-ai-key-remove".into(),
-                            "Remove…",
+                            protected!("settings-key-remove").to_string(),
                             true,
                             Effect::None,
                         )
@@ -1034,8 +1112,8 @@ impl SettingsView {
                     );
             } else {
                 let mut field = Semantics::new(Role::TextInput)
-                    .name(label)
-                    .test_id(format!("settings-ai-field-{label}"))
+                    .name(label.clone())
+                    .test_id(format!("settings-ai-field-{id}"))
                     .action(AxAction::Click)
                     .effects(&[Effect::None]);
                 if i == AI_KEY {
@@ -1052,8 +1130,8 @@ impl SettingsView {
                     )
                     .child(
                         button(
-                            format!("settings-ai-apply-{label}"),
-                            "Apply",
+                            format!("settings-ai-apply-{id}"),
+                            t!("settings-field-apply"),
                             changed,
                             Effect::Http,
                         )
@@ -1061,8 +1139,8 @@ impl SettingsView {
                             move |this, _: &gpui::ClickEvent, window, cx| {
                                 if this.ai_field_changed(i, cx) {
                                     this.selected = AI_OPTION_ROWS + i;
-                                    this.apply_ai_field(i, cx);
                                     window.focus(&this.focus, cx);
+                                    this.apply_ai_field(i, window, cx);
                                 }
                             },
                         )),
@@ -1071,8 +1149,8 @@ impl SettingsView {
                 if revertable {
                     line = line.child(
                         button(
-                            format!("settings-ai-revert-{label}"),
-                            "Revert",
+                            format!("settings-ai-revert-{id}"),
+                            t!("settings-field-revert"),
                             true,
                             Effect::None,
                         )
@@ -1086,7 +1164,7 @@ impl SettingsView {
                     );
                 }
                 if changed {
-                    let note = format!("{label} not applied");
+                    let note = t!("settings-unsaved-name", field = &label);
                     line = line.child(
                         div()
                             .flex_none()
@@ -1096,9 +1174,9 @@ impl SettingsView {
                             .semantics(
                                 Semantics::new(Role::Status)
                                     .name(note)
-                                    .test_id(format!("settings-ai-unsaved-{label}")),
+                                    .test_id(format!("settings-ai-unsaved-{id}")),
                             )
-                            .child("not applied"),
+                            .child(t!("settings-field-not-applied")),
                     );
                 }
             }
@@ -1106,6 +1184,20 @@ impl SettingsView {
             let refused = matches!(i, AI_ENDPOINT | AI_COMPLETION_ENDPOINT)
                 .then(|| ferris_idea_ai::plain_http_refusal(&self.ai_field_text(i, cx)))
                 .flatten();
+            let lowers = matches!(i, AI_ENDPOINT | AI_COMPLETION_ENDPOINT).then(|| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    // The label's column is too narrow for the badge.
+                    .child(
+                        div()
+                            .pl(px(140.))
+                            .flex()
+                            .child(exposing::badge(AI_OPTION_ROWS + i)),
+                    )
+                    .children(self.exposing_lines(AI_OPTION_ROWS + i, cx))
+            });
             rows.push(match refused {
                 Some(why) => div()
                     .flex()
@@ -1124,6 +1216,14 @@ impl SettingsView {
                             )
                             .child(why),
                     )
+                    .children(lowers)
+                    .into_any_element(),
+                None if lowers.is_some() => div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(line)
+                    .children(lowers)
                     .into_any_element(),
                 None => line.into_any_element(),
             });
@@ -1131,24 +1231,22 @@ impl SettingsView {
                 rows.push(
                     div()
                         .flex()
+                        .flex_wrap()
                         .items_center()
                         .gap_2()
                         .pl(px(140.))
                         .relative()
                         .semantics(
                             Semantics::new(Role::AlertDialog)
-                                .name(format!(
-                                    "Remove the API key for {account} from the keychain?"
-                                ))
+                                .name(protected!("settings-key-ask", account = &account))
                                 .test_id("settings-ai-key-remove-question"),
                         )
-                        .child(format!(
-                            "Remove the API key for {account} from the keychain?"
-                        ))
+                        .child(protected!("settings-key-ask", account = &account).to_string())
+                        .children(crate::language::own_words().map(|line| line.w_full()))
                         .child(
                             button(
                                 "settings-ai-key-remove-confirm".into(),
-                                "Remove",
+                                protected!("settings-key-ask-remove").to_string(),
                                 true,
                                 Effect::None,
                             )
@@ -1159,7 +1257,7 @@ impl SettingsView {
                         .child(
                             button(
                                 "settings-ai-key-remove-cancel".into(),
-                                "Cancel",
+                                protected!("settings-key-ask-cancel").to_string(),
                                 true,
                                 Effect::None,
                             )
@@ -1291,8 +1389,7 @@ impl SettingsView {
         }
         self.ai_key_removing = false;
         let endpoint = self.ide.ai.endpoint.clone();
-        self.ai_key_confirmation =
-            Some("Removing the key… (if the system asks for keychain access, allow it)".into());
+        self.ai_key_confirmation = Some(protected!("settings-key-removing").to_string());
         let target = endpoint.clone();
         let task = cx.background_executor().spawn(async move {
             ferris_idea_ai::remove_key(&ferris_idea_database::SystemStore, &target)
@@ -1314,9 +1411,13 @@ impl SettingsView {
                             this.ai_key_mask = None;
                         }
                         this.ai_key_replacing = false;
-                        this.ai_key_confirmation = Some("Key removed".into());
+                        this.ai_key_confirmation =
+                            Some(protected!("settings-key-removed").to_string());
                     }
-                    Err(e) => this.ai_key_confirmation = Some(format!("Key not removed: {e}")),
+                    Err(e) => {
+                        this.ai_key_confirmation =
+                            Some(protected!("settings-key-not-removed", why = e.to_string()).into())
+                    }
                 }
                 cx.notify();
             });
@@ -1327,7 +1428,8 @@ impl SettingsView {
 
     /// Takes the AI fields `which` (`AI_ENDPOINT` and the others); the others keep their saved
     /// values (`SPEC-0138` behaviour 1, v7 behaviour 13a).
-    fn apply_ai_fields(&mut self, which: &[usize], cx: &mut Context<Self>) {
+    /// `said`: what the status line says of it, in place of where questions go.
+    fn apply_ai_fields(&mut self, which: &[usize], said: Option<String>, cx: &mut Context<Self>) {
         let text = |f: &gpui::Entity<crate::editor_view::EditorView>, cx: &mut Context<Self>| {
             f.read(cx).state.buffer.text().trim().to_owned()
         };
@@ -1380,24 +1482,27 @@ impl SettingsView {
         {
             u.row = AI_OPTION_ROWS + i;
         }
-        let note = if ferris_idea_ai::claude_in_terminal(&self.ide.ai) {
+        let note = if let Some(said) = said {
+            said
+        } else if ferris_idea_ai::claude_in_terminal(&self.ide.ai) {
+            // not-shown: a name compared
             if ferris_idea_ai::provider_of(&endpoint) == Some("Anthropic") {
-                format!("Claude uses the API key; questions go to {endpoint}")
+                // not-shown: a name compared
+                protected!("settings-goes-claude-key", endpoint = &endpoint).to_string()
             } else {
-                "Claude uses the API key; nothing is sent from AI Chat without the Anthropic API"
-                    .to_owned()
+                protected!("settings-goes-claude-nowhere").to_string()
             }
         } else if let Some(cli) =
             ferris_idea_ai::subscription::Cli::from_id(&self.ide.ai.subscription)
         {
-            format!("Questions go to {}", cli.name())
+            protected!("settings-goes-to", endpoint = cli.name()).to_string()
         } else if endpoint.is_empty() {
-            "No endpoint: nothing can be sent".to_owned()
+            protected!("settings-goes-nowhere").to_string()
         } else if let Some(refusal) = ferris_idea_ai::plain_http_refusal(&endpoint) {
             // SPEC-0138 v10 behaviour 14e.
             refusal
         } else {
-            format!("Questions go to {endpoint}")
+            protected!("settings-goes-to", endpoint = &endpoint).to_string()
         };
         if !key.is_empty() {
             // The keychain is written off the UI thread (OBS-0026 L26): a system prompt for
@@ -1408,13 +1513,10 @@ impl SettingsView {
             self.ai_key_stored = None;
             self.ai_key_mask = None;
             self.ai_key_removing = false;
-            self.ai_key_confirmation =
-                Some("Storing the key… (if the system asks for keychain access, allow it)".into());
+            self.ai_key_confirmation = Some(protected!("settings-key-storing").to_string());
             self.ai_key_endpoint = Some(endpoint.clone());
             self.say_of_change(&before, note.clone());
-            self.note = Some(format!(
-                "{note}; storing the API key in the keychain… (if the system asks for keychain access, allow it)"
-            ));
+            self.note = Some(protected!("settings-key-storing-too", note = &note).to_string());
             let target = endpoint.clone();
             let task = cx.background_executor().spawn(async move {
                 use ferris_idea_database::SecretStore;
@@ -1436,18 +1538,21 @@ impl SettingsView {
                                 this.ai_key_mask = mask;
                             }
                             this.ai_key_replacing = false;
-                            this.ai_key_confirmation = Some("Key stored in the keychain".into());
+                            this.ai_key_confirmation =
+                                Some(protected!("settings-key-stored").to_string());
                         }
                         Err(e) => {
-                            this.ai_key_confirmation = Some(format!("Key not stored: {e}"));
+                            this.ai_key_confirmation =
+                                Some(protected!("settings-key-not-stored", why = e).to_string());
                             // What the keychain holds now is read again.
                             this.ai_key_endpoint = None;
                             this.read_ai_key(cx);
                         }
                     }
                     let note = match stored {
-                        Ok(()) => format!("{note}; API key stored in the keychain"),
-                        Err(e) => format!("{note}; API key not stored: {e}"),
+                        Ok(()) => protected!("settings-key-stored-too", note = &note).to_string(),
+                        Err(e) => protected!("settings-key-not-stored-too", note = &note, why = e)
+                            .to_string(),
                     };
                     this.note = Some(note.clone());
                     if !endpoint.is_empty()
@@ -1550,7 +1655,10 @@ impl SettingsView {
                 if this.note.as_deref() != Some(note.as_str()) {
                     return;
                 }
-                this.note = Some(models_note(&note, models));
+                this.note = Some(models_note(
+                    &note,
+                    models.map_err(|e| crate::crate_words::said(&e.to_string())),
+                ));
                 cx.notify();
             });
         })
@@ -1600,15 +1708,15 @@ impl SettingsView {
         use ferris_idea_ai::subscription::{Cli, Login};
         let Some(cli) = Cli::from_id(&self.ide.ai.subscription).filter(|c| *c != Cli::Claude)
         else {
-            self.note = Some("Sign in is for Codex and Gemini CLI in Chat uses".into());
+            self.note = Some(t!("settings-sign-in-where"));
             cx.notify();
             return;
         };
         if self.ai_login == Some(Login::NotInstalled) {
-            self.note = Some(format!(
-                "{} is not installed; {}",
-                cli.program(),
-                cli.install_hint()
+            self.note = Some(t!(
+                "settings-not-installed",
+                program = cli.program(),
+                hint = cli.install_hint()
             ));
             cx.notify();
             return;
@@ -1646,9 +1754,9 @@ impl SettingsView {
             let before = self.ide.clone();
             self.change_ide(|s| s.editor.spelling_dictionary = code.to_owned(), cx);
             let note = if installed {
-                format!("{} is used for typos", entry.name)
+                t!("settings-dict-used", name = entry.name)
             } else {
-                format!("{} is built in and used for typos", entry.name)
+                t!("settings-dict-built-in-used", name = entry.name)
             };
             self.say_of_change(&before, note);
             cx.notify();
@@ -1661,10 +1769,10 @@ impl SettingsView {
             return;
         }
         self.downloading = Some(code);
-        self.note = Some(format!(
-            "Downloading {} from the LibreOffice project ({} KB)…",
-            entry.name,
-            (entry.dic.0 + entry.aff.0) / 1024
+        self.note = Some(t!(
+            "settings-dict-downloading",
+            name = entry.name,
+            size = ((entry.dic.0 + entry.aff.0) / 1024).to_string()
         ));
         cx.notify();
         let task = cx.background_executor().spawn(async move {
@@ -1695,12 +1803,9 @@ impl SettingsView {
                         let before = this.ide.clone();
                         this.change_ide(|s| s.editor.spelling_dictionary = code.to_owned(), cx);
                         let name = d::entry(code).map_or(code, |e| e.name);
-                        this.say_of_change(
-                            &before,
-                            format!("{name} downloaded, checked and used for typos"),
-                        );
+                        this.say_of_change(&before, t!("settings-dict-downloaded", name = name));
                     }
-                    Err(e) => this.tell(Err(format!("Not downloaded: {e}"))),
+                    Err(e) => this.tell(Err(t!("settings-dict-failed", why = e.to_string()))),
                 }
                 cx.notify();
             });
@@ -1718,18 +1823,15 @@ impl SettingsView {
             return;
         };
         if d::is_built_in(entry.code) && !d::is_installed(&dir, entry.code) {
-            self.note = Some(format!("{} is built in; nothing to remove", entry.name));
+            self.note = Some(t!("settings-dict-nothing-to-remove", name = entry.name));
             cx.notify();
             return;
         }
         let removed = d::remove(&dir, entry.code).map(|()| {
             if d::is_built_in(entry.code) {
-                format!(
-                    "The downloaded copy of {} removed; the built-in one stays",
-                    entry.name
-                )
+                t!("settings-dict-copy-removed", name = entry.name)
             } else {
-                format!("{} removed", entry.name)
+                t!("settings-dict-removed", name = entry.name)
             }
         });
         // The removed dictionary leaves the ones used (SPEC-0159 v4); a built-in one stays.
@@ -1753,7 +1855,7 @@ impl SettingsView {
         };
         let dir = d::dictionaries_dir();
         if !d::usable(dir.as_deref(), entry.code) {
-            self.note = Some(format!("Press Enter to download {} first", entry.name));
+            self.note = Some(t!("settings-dict-download-first", name = entry.name));
             cx.notify();
             return;
         }
@@ -1766,7 +1868,7 @@ impl SettingsView {
             .iter()
             .filter_map(|c| d::entry(c).map(|e| e.name))
             .collect();
-        let note = format!("Used for typos: {}", names.join(", "));
+        let note = t!("settings-dict-all-used", names = names.join(", "));
         let before = self.ide.clone();
         self.change_ide(|s| s.editor.spelling_dictionary = next, cx);
         self.say_of_change(&before, note);
@@ -1815,6 +1917,9 @@ impl SettingsView {
         if self.page == Page::Ai {
             self.read_ai_key(cx);
         }
+        if self.page == Page::AgentRights {
+            self.read_rights(cx);
+        }
         self.info = match self.page {
             Page::BuildTools => build_tools_info(self.root.as_deref()),
             Page::Languages => languages_info(),
@@ -1833,29 +1938,27 @@ impl SettingsView {
             Ok(list) => self.trusted = list,
             Err(e) => {
                 self.trusted.clear();
-                out.push((format!("The trust file cannot be read: {e}"), true));
+                out.push((
+                    protected!("settings-trust-unread", why = e.to_string()).to_string(),
+                    true,
+                ));
             }
         }
         self.selected = self.selected.min(self.trusted.len().saturating_sub(1));
         if let Some(root) = &self.root {
             let status = settings.status(root);
             out.push(match &status.source {
-                Some(source) => (
-                    format!("This project is trusted: {}", source.describe()),
-                    false,
-                ),
-                None => (
-                    "This project is in safe mode: nothing of it runs until you trust it".into(),
-                    true,
-                ),
+                Some(source) => (said::trusted(source), false),
+                None => (protected!("settings-trust-none").to_string(), true),
             });
         }
         if let Some(env) = &settings.env {
             out.push((
-                format!(
-                    "{}={env} trusts projects for this session",
-                    ferris_idea_core::trust::TRUST_ENV
-                ),
+                protected!(
+                    "settings-trust-environment",
+                    variable = format!("{}={env}", ferris_idea_core::trust::TRUST_ENV)
+                )
+                .to_string(),
                 false,
             ));
         }
@@ -1875,10 +1978,11 @@ impl SettingsView {
             cx.emit(SettingsEvent::TrustChanged);
         }
         self.tell(removed.map(|_| {
-            format!(
-                "{} removed: its projects open in safe mode",
-                entry.path.display()
+            protected!(
+                "settings-trust-removed",
+                path = entry.path.display().to_string()
             )
+            .to_string()
         }));
         self.read_info(cx);
         cx.notify();
@@ -2034,7 +2138,7 @@ impl SettingsView {
     /// Disk…, SPEC-0126 behaviour 2, SPEC-0211 behaviour 2); a file that does not load is refused.
     pub fn install_plugin(&mut self, path: &Path, cx: &mut Context<Self>) {
         let Some(dir) = self.plugins_dir.clone() else {
-            self.note = Some("No settings folder for plugins".into());
+            self.note = Some(protected!("settings-plugin-no-folder").to_string());
             cx.notify();
             return;
         };
@@ -2053,7 +2157,11 @@ impl SettingsView {
             }
             Err(e) => {
                 self.plugin_review = None;
-                self.tell(Err(format!("Not installed: {e}")));
+                self.tell(Err(protected!(
+                    "settings-plugin-failed",
+                    why = e.to_string()
+                )
+                .to_string()));
             }
         }
         cx.notify();
@@ -2087,21 +2195,15 @@ impl SettingsView {
                     forget_plugin_runs(&review.file);
                 }
                 cx.emit(SettingsEvent::PluginsChanged);
-                let done = review.headline();
-                let done = done
-                    .replacen("Install ", "Installed ", 1)
-                    .replacen("Update ", "Updated ", 1)
-                    .replacen("Reinstall ", "Reinstalled ", 1)
-                    .replacen("Downgrade ", "Downgraded ", 1)
-                    .replacen("Replace ", "Replaced ", 1);
-                let what = ferris_idea_plugins::contributions(&m);
+                let done = said::installed(&review);
+                let what = said::contributions(&m);
                 if what.is_empty() {
                     done
                 } else {
                     format!("{done}: {}", what.join(", "))
                 }
             }
-            Err(e) => format!("Not installed: {e}"),
+            Err(e) => protected!("settings-plugin-failed", why = e.to_string()).to_string(),
         });
         self.refresh();
         cx.notify();
@@ -2139,7 +2241,7 @@ impl SettingsView {
     /// Escape on a review: drops it.
     pub fn cancel_plugin_review(&mut self, cx: &mut Context<Self>) {
         if self.plugin_review.take().is_some() {
-            self.note = Some("Nothing installed".into());
+            self.note = Some(protected!("settings-plugin-none-installed").to_string());
             cx.notify();
         }
     }
@@ -2150,7 +2252,7 @@ impl SettingsView {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Install Plugin".into()),
+            prompt: Some(protected!("settings-plugin-prompt").to_string().into()),
         });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = answer.await
@@ -2200,34 +2302,37 @@ impl SettingsView {
                     .when(downgrade, |d| d.text_color(warning))
                     .semantics(
                         crate::semantics::Semantics::new(crate::semantics::Role::Heading)
-                            .name(review.headline())
+                            .name(said::headline(review))
                             .test_id("plugin-review-headline"),
                     )
-                    .child(review.headline()),
+                    .child(said::headline(review)),
             )
             .when(!review.manifest.description.is_empty(), |d| {
                 d.child(review.manifest.description.clone())
             })
-            .child(div().text_color(c(p.ui_muted)).child(format!(
-                "Contributes: {}",
-                if review.contributions.is_empty() {
-                    "nothing".to_owned()
-                } else {
-                    review.contributions.join(", ")
-                }
-            )))
+            .child(
+                div().text_color(c(p.ui_muted)).child(
+                    if review.contributions.is_empty() {
+                        protected!("settings-plugin-contributes-nothing")
+                    } else {
+                        let what = said::contributions(&review.manifest).join(", ");
+                        protected!("settings-plugin-contributes", what = what)
+                    }
+                    .to_string(),
+                ),
+            )
             .when(asks.is_empty(), |d| {
                 d.child(
                     div()
                         .text_color(c(p.ui_muted))
-                        .child("Asks for no permissions"),
+                        .child(protected!("settings-plugin-asks-nothing").to_string()),
                 )
             })
             .when(!asks.is_empty(), |d| {
                 d.child(
                     div()
                         .text_color(c(p.ui_muted))
-                        .child("Permissions (Space or click to grant at install):"),
+                        .child(protected!("settings-plugin-asks").to_string()),
                 )
                 .children(asks.into_iter().enumerate().map(|(i, (perm, on))| {
                     div()
@@ -2236,7 +2341,7 @@ impl SettingsView {
                         // Granting a plugin's rights is the user's decision (SPEC-0319 UISEC-4).
                         .semantics(
                             crate::semantics::Semantics::new(crate::semantics::Role::CheckBox)
-                                .name(perm.describe())
+                                .name(said::right(perm))
                                 .test_id(format!("plugin-review-grant-{i}"))
                                 .checked(on)
                                 .action(crate::semantics::AxAction::Click)
@@ -2248,11 +2353,14 @@ impl SettingsView {
                         .gap_2()
                         .hover(|s| s.bg(c(p.tree_hover)))
                         .child(if on { "☑" } else { "☐" })
-                        .child(format!(
-                            "{} ({})",
-                            perm.describe(),
-                            if on { "grant" } else { "not granted" }
-                        ))
+                        .child(
+                            if on {
+                                protected!("settings-plugin-grant", right = said::right(perm))
+                            } else {
+                                protected!("settings-plugin-not-granted", right = said::right(perm))
+                            }
+                            .to_string(),
+                        )
                         .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
                             this.toggle_review_grant(Some(perm), cx)
                         }))
@@ -2264,34 +2372,42 @@ impl SettingsView {
                     .gap_2()
                     .child(div().flex_1())
                     .child(
-                        crate::metrics::button("plugin-review-cancel", "Cancel", false)
-                            .relative()
-                            .semantics(
-                                crate::semantics::Semantics::new(crate::semantics::Role::Button)
-                                    .name("Cancel")
-                                    .test_id("plugin-review-cancel")
-                                    .action(crate::semantics::AxAction::Click)
-                                    .effects(&[crate::semantics::Effect::None]),
-                            )
-                            .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                                this.cancel_plugin_review(cx)
-                            })),
+                        crate::metrics::button(
+                            "plugin-review-cancel",
+                            protected!("settings-plugin-cancel").to_string(),
+                            false,
+                        )
+                        .relative()
+                        .semantics(
+                            crate::semantics::Semantics::new(crate::semantics::Role::Button)
+                                .name(protected!("settings-plugin-cancel"))
+                                .test_id("plugin-review-cancel")
+                                .action(crate::semantics::AxAction::Click)
+                                .effects(&[crate::semantics::Effect::None]),
+                        )
+                        .on_click(cx.listener(
+                            |this, _: &gpui::ClickEvent, _, cx| this.cancel_plugin_review(cx),
+                        )),
                     )
                     .child(
-                        crate::metrics::button("plugin-review-install", "Install", true)
-                            .relative()
-                            // Installing a plugin is the user's decision (SPEC-0319 UISEC-4).
-                            .semantics(
-                                crate::semantics::Semantics::new(crate::semantics::Role::Button)
-                                    .name("Install")
-                                    .test_id("plugin-review-install")
-                                    .action(crate::semantics::AxAction::Click)
-                                    .effects(&[crate::semantics::Effect::None])
-                                    .reserved(crate::semantics::Reserved::Decision),
-                            )
-                            .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                                this.confirm_plugin_install(cx)
-                            })),
+                        crate::metrics::button(
+                            "plugin-review-install",
+                            protected!("settings-plugin-confirm").to_string(),
+                            true,
+                        )
+                        .relative()
+                        // Installing a plugin is the user's decision (SPEC-0319 UISEC-4).
+                        .semantics(
+                            crate::semantics::Semantics::new(crate::semantics::Role::Button)
+                                .name(protected!("settings-plugin-confirm"))
+                                .test_id("plugin-review-install")
+                                .action(crate::semantics::AxAction::Click)
+                                .effects(&[crate::semantics::Effect::None])
+                                .reserved(crate::semantics::Reserved::Decision),
+                        )
+                        .on_click(cx.listener(
+                            |this, _: &gpui::ClickEvent, _, cx| this.confirm_plugin_install(cx),
+                        )),
                     ),
             )
     }
@@ -2343,7 +2459,8 @@ impl SettingsView {
             .unwrap_or_default();
         let file = p.file.clone();
         if asks.is_empty() {
-            self.note = Some(format!("{file} asks for no permissions"));
+            self.note =
+                Some(protected!("settings-plugin-no-permissions", file = &file).to_string());
             cx.notify();
             return;
         }
@@ -2353,13 +2470,18 @@ impl SettingsView {
         if !on {
             forget_plugin_runs(&file);
         }
-        let what: Vec<&str> = asks.iter().map(|perm| perm.describe()).collect();
+        let what: Vec<String> = asks.iter().map(|perm| said::right(*perm)).collect();
+        let what = what.join(", ");
         self.note = Some(match result {
-            Ok(()) => format!(
-                "{file} {}: {}",
-                if on { "granted" } else { "withdrawn" },
-                what.join(", ")
-            ),
+            Ok(()) if on => {
+                protected!("settings-plugin-rights-granted", file = &file, what = what).into()
+            }
+            Ok(()) => protected!(
+                "settings-plugin-rights-withdrawn",
+                file = &file,
+                what = what
+            )
+            .into(),
             Err(e) => e.to_string(),
         });
         self.refresh();
@@ -2376,11 +2498,10 @@ impl SettingsView {
         let file = p.file.clone();
         self.note = Some(
             match ferris_idea_plugins::revoke_network(&dir, &file, None, None) {
-                Ok(0) => format!("{file} has no network grants"),
-                Ok(n) => format!(
-                    "{file}: {n} network grant{} revoked",
-                    if n == 1 { "" } else { "s" }
-                ),
+                Ok(0) => protected!("settings-plugin-no-network", file = &file).to_string(),
+                Ok(n) => {
+                    protected!("settings-plugin-network-revoked", file = &file, n = n).to_string()
+                }
                 Err(e) => e.to_string(),
             },
         );
@@ -2398,21 +2519,14 @@ impl SettingsView {
             .unwrap_or_default()
             .into_iter()
             .filter(|g| g.plugin == file)
-            .map(|g| {
-                format!(
-                    "network: {} ({}, {})",
-                    g.target().label(),
-                    g.holder.label(),
-                    g.granted.get(..10).unwrap_or(&g.granted)
-                )
-            })
+            .map(|g| said::network_grant(&g))
             .collect();
         lines.extend(
             self.plugins
                 .iter()
                 .filter(|p| p.file == file)
                 .filter_map(|p| p.manifest.as_ref())
-                .filter_map(ferris_idea_plugins::tls_upgrade_line),
+                .filter_map(said::tls_upgrade),
         );
         lines
     }
@@ -2444,7 +2558,7 @@ impl SettingsView {
             Ok(()) => {
                 forget_plugin_runs(&file);
                 cx.emit(SettingsEvent::PluginsChanged);
-                format!("{file} removed")
+                protected!("settings-plugin-removed", file = &file).to_string()
             }
             Err(e) => e.to_string(),
         });
@@ -2467,11 +2581,13 @@ impl SettingsView {
         self.status_at = None;
         self.page = page;
         self.page_before = page;
+        self.lowering = false;
         self.reveal_page = true;
         self.selected = 0;
         self.row_cell = 0;
         self.removing = None;
-        self.approval_asked = None;
+        self.exposure_asked = None;
+        self.agent_config_missing = false;
         self.asking_close = false;
         self.recording = false;
         self.row_chosen = false;
@@ -2487,6 +2603,9 @@ impl SettingsView {
     }
 
     fn count(&self) -> usize {
+        if self.lowering {
+            return self.lowering_rows().len();
+        }
         if self.misses() {
             return self.miss_offers().len();
         }
@@ -2494,10 +2613,10 @@ impl SettingsView {
             // The themes, the editor scheme (SPEC-0337), Sync with OS (SPEC-0131), Compact
             // mode (SPEC-0165), the startup animation (SPEC-0355), the names on
             // buttons (SPEC-0061) and the language (SPEC-0369).
-            Page::Appearance => ThemeId::ALL.len() + 6,
+            Page::Appearance => ThemeId::ALL.len() + 7,
             // Confirm before quitting, Reopen the last project, Save on focus loss (SPEC-0337): the
             // rows drawn, no more (SPEC-0388 behaviour 69).
-            Page::SystemSettings => 3,
+            Page::SystemSettings => 4,
             Page::Notifications => 1,
             Page::Advanced => self.advanced_rows().len(),
             Page::Keymap => self.rows.len(),
@@ -2523,17 +2642,23 @@ impl SettingsView {
             // Debugger, sudo, then one row per allowed registry (SPEC-0371 v7).
             Page::DevContainers => devcontainers_page::SWITCH_ROWS + self.devc_registries.len(),
             // Enable, then Provider (SPEC-0143).
-            // Enable, Provider, Inline completion, Sign in (SPEC-0160), MCP over HTTP (SPEC-0221),
-            // Terminal lines to attach (SPEC-0313), Allow agents and scripts to operate the
-            // window (SPEC-0319), Claude plan (SPEC-0160 v2), Completion API (SPEC-0157 v3).
+            // Enable, Provider, Inline completion, Sign in (SPEC-0160),
+            // Terminal lines to attach (SPEC-0313), Claude plan (SPEC-0160 v2), Completion API (SPEC-0157 v3).
             // Then one row per text field (SPEC-0138 v7 behaviour 13g).
-            Page::Ai => ai_sessions_section::SILENCE_ROW + 1,
+            Page::Ai => ai_buttons::AGENTS_ROW + 1,
+            // The head with "Withdraw All…", one row per right, the two switches, one per database
+            // connection, "Devices…".
+            Page::AgentRights => self.rights_rows(),
         }
     }
 
     /// Enter: chooses the theme or starts recording a shortcut for the selected action.
     fn activate(&mut self, cx: &mut Context<Self>) {
-        match self.page {
+        if self.asks_before_exposing() {
+            return;
+        }
+        let page = self.page;
+        match page {
             Page::Appearance => {
                 if let Some(t) = ThemeId::ALL.get(self.selected) {
                     cx.emit(SettingsEvent::Theme(*t));
@@ -2547,11 +2672,14 @@ impl SettingsView {
                     self.toggle_startup_animation(cx);
                 } else if self.selected == ThemeId::ALL.len() + 4 {
                     self.toggle_button_names(cx);
+                } else if self.selected == ThemeId::ALL.len() + 5 {
+                    self.toggle_previews(cx);
                 } else {
                     self.step_language(1, cx);
                 }
             }
             Page::Keymap => self.start_recording(),
+            Page::Plugins if self.not_the_persons_key() => {}
             Page::Plugins => self.toggle_plugin(cx),
             Page::SystemSettings | Page::Notifications => self.toggle_general(self.selected, cx),
             Page::Advanced => self.step_advanced(0, cx),
@@ -2573,8 +2701,10 @@ impl SettingsView {
                 self.toggle_ai_list(chat_uses_section::AiList::CompletionUses, cx)
             }
             Page::Ai if self.selected == 2 => self.toggle_inline_completion(cx),
-            Page::Ai if self.selected == 4 => self.toggle_mcp_http(cx),
-            Page::Ai if self.selected == 6 => self.toggle_ui_driver_external(cx),
+            Page::AgentRights => {
+                self.switch_now(cx);
+            }
+            Page::Ai if self.selected == 7 && self.not_the_persons_key() => {}
             Page::Ai if self.selected == 7 => self.toggle_claude_backend(cx),
             Page::Ai if self.selected == 8 => self.cycle_completion_api(cx),
             // Only its own row: Enter on Terminal lines to attach has nothing to do (SPEC-0388
@@ -2587,6 +2717,7 @@ impl SettingsView {
     /// Keys of the text fields, before the field itself sees them (D19, hand test 56): Enter
     /// applies the field, Escape and Tab leave it; every other key types into the field.
     fn on_field_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.follow_keys(event, cx);
         // The Connect sheet over the dialog has the keys.
         if self.token_sheet_open(cx) {
             return;
@@ -2604,14 +2735,14 @@ impl SettingsView {
                 "enter" => {
                     // This field alone: what is half typed in another one stays (v11 behaviour 1).
                     let typed_key = i == AI_KEY && self.ai_field_changed(i, cx);
-                    if i == AI_KEY {
-                        self.apply_ai_field(i, cx);
+                    let asks = if i == AI_KEY {
+                        self.apply_ai_field(i, window, cx)
                     } else {
                         // Also unchanged: the endpoint is asked for its models again (13a).
-                        self.apply_ai_fields(&[i], cx);
-                    }
+                        self.apply_ai_or_ask(&[i], false, window, cx)
+                    };
                     // The key field gives way to the masked key: the keys go to its row.
-                    if typed_key {
+                    if typed_key && !asks {
                         self.selected = AI_OPTION_ROWS + AI_KEY;
                         window.focus(&self.focus, cx);
                     }
@@ -2672,8 +2803,9 @@ impl SettingsView {
         if preview || search {
             match k.key.as_str() {
                 "tab" if preview => self.tab(k.modifiers.shift, window, cx),
-                "escape" | "tab" => window.focus(&self.focus, cx),
-                "enter" if search => window.focus(&self.focus, cx),
+                "tab" => self.tab_from_tool_field(k.modifiers.shift, window, cx),
+                "escape" | "enter" if search => self.leave_button(window, cx),
+                "escape" => window.focus(&self.focus, cx),
                 _ => return,
             }
             cx.stop_propagation();
@@ -2684,7 +2816,7 @@ impl SettingsView {
         if self.advanced_field.read(cx).focus().is_focused(window) {
             match k.key.as_str() {
                 "enter" => {
-                    if self.apply_advanced_field(cx) {
+                    if self.apply_advanced_field(window, cx) {
                         self.leave_advanced_field(window, cx);
                     }
                 }
@@ -2721,8 +2853,10 @@ impl SettingsView {
         // The registry field of Dev Containers: Enter adds the entry (SPEC-0371 v7).
         if self.devc_field.read(cx).focus().is_focused(window) {
             match k.key.as_str() {
+                "enter" if self.not_the_persons_key() => {}
                 "enter" => self.add_devc_registry(window, cx),
-                "escape" | "tab" => window.focus(&self.focus, cx),
+                "tab" => self.tab_from_tool_field(k.modifiers.shift, window, cx),
+                "escape" => self.leave_button(window, cx),
                 _ => return,
             }
             cx.stop_propagation();
@@ -2763,12 +2897,20 @@ impl SettingsView {
             }
             return;
         }
+        // What on_field_key leaves to the Advanced Settings field is text: `=` and `-` are no steps
+        // of a number while an address is typed (SPEC-0337 behaviour 5).
+        if self.advanced_field.read(cx).focus().is_focused(window) {
+            return;
+        }
         // A plugin under review takes Enter and Escape (SPEC-0211 behaviour 2).
-        if self.page == Page::Plugins && self.plugin_review.is_some() {
+        if self.page == Page::Plugins && self.plugin_review.is_some() && !self.lowering {
             // Installing and granting are the person's (SPEC-0319 behaviour 56e, UISEC-4).
             let decides = matches!(k.key.as_str(), "enter" | "space");
-            if decides && crate::semantics::key_of_a_program() {
-                self.note = Some("Keys sent by a program do not install a plugin".into());
+            let program = crate::semantics::key_of_a_program();
+            if decides && (program || self.not_the_persons_key()) {
+                if program {
+                    self.note = Some(protected!("settings-plugin-by-program").to_string());
+                }
                 cx.stop_propagation();
                 cx.notify();
                 return;
@@ -2825,6 +2967,7 @@ impl SettingsView {
         if let Some(id) = edit_actions::edit_action_of(event)
             && self.edit_action(&id, window, cx)
         {
+            // not-shown: the diagnostics of keys, English for every reader
             crate::key_diagnostics::note_ran(&id, "settings search");
             cx.stop_propagation();
             return;
@@ -2869,6 +3012,11 @@ impl SettingsView {
             return;
         }
         let key = list_key(&k.key, &self.query, on_row);
+        if self.roll_about(key) {
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         // Tab, the search and the header's buttons first (SPEC-0388 behaviours 27, 67, 69).
         if let Some(done) = self.zone_key(key, m, window, cx) {
             if done {
@@ -2904,6 +3052,10 @@ impl SettingsView {
                     self.list_has_keys = false;
                     self.list_keys = true;
                     self.reveal_row.set(true);
+                    // Terminal is one field: what is typed next is the path, no search.
+                    if self.page == Page::Terminal && !self.covered() {
+                        self.focus_shell(window, cx);
+                    }
                     true
                 }
                 "left" | "space" | "delete" | "-" | "+" | "=" => true,
@@ -2939,6 +3091,9 @@ impl SettingsView {
     ) -> bool {
         match key {
             _ if self.page == Page::Keymap && self.keymap_key(key, cx) => {}
+            // The question of a row that lowers security (SPEC-0388 behaviour 48).
+            _ if self.exposure_key(key, window, cx) => {}
+            _ if self.rights_key(key, window, cx) => {}
             _ if self.row_button_key(key, cx) => {}
             "left" | "-" if self.page == Page::Font => self.adjust(-1.0, cx),
             // The columns of a file type's row (SPEC-0155 v8 behaviour 14).
@@ -2976,12 +3131,12 @@ impl SettingsView {
             }
             // SPEC-0369 behaviour 8.
             "left" | "-"
-                if self.page == Page::Appearance && self.selected == ThemeId::ALL.len() + 5 =>
+                if self.page == Page::Appearance && self.selected == ThemeId::ALL.len() + 6 =>
             {
                 self.step_language(-1, cx)
             }
             "right" | "+" | "=" | "space"
-                if self.page == Page::Appearance && self.selected == ThemeId::ALL.len() + 5 =>
+                if self.page == Page::Appearance && self.selected == ThemeId::ALL.len() + 6 =>
             {
                 self.step_language(1, cx)
             }
@@ -2994,6 +3149,8 @@ impl SettingsView {
             "right" | "+" | "=" if self.page == Page::Advanced => self.step_advanced(1, cx),
             "enter" if self.page == Page::Advanced && self.edit_advanced(window, cx) => {}
             "delete" if self.page == Page::Advanced => self.reset_advanced(cx),
+            // The buttons of a row (SPEC-0388 behaviour 68).
+            _ if self.ai_button_key(key, window, cx) => {}
             // Sessions and agents (SPEC-0363 behaviour 72).
             _ if self.session_row_key(key, cx) => {}
             // The Claude row's question: ← and → choose, Enter answers, Escape keeps the API key.
@@ -3057,6 +3214,7 @@ impl SettingsView {
             "delete" | "backspace" if self.page == Page::DevContainers => {
                 self.remove_devc_registry(cx)
             }
+            "space" if self.page == Page::Plugins && self.not_the_persons_key() => {}
             "space" if self.page == Page::Plugins => self.toggle_plugin_grant(cx),
             "space" if self.page == Page::NaturalLanguages => self.toggle_dictionary(cx),
             "space" if self.page == Page::Grammar => self.toggle_grammar(cx),
@@ -3100,6 +3258,7 @@ impl SettingsView {
         if self.query.is_empty() {
             self.page_before = self.page;
         }
+        self.exposure_asked = None;
         if self.page != before {
             self.page_scroll.set_offset(gpui::Point::default());
             self.clear_note();
@@ -3158,7 +3317,8 @@ impl EntityInputHandler for SettingsView {
         cx: &mut Context<Self>,
     ) {
         crate::committed_text::note_typed(text);
-        let reviewing = self.page == Page::Plugins && self.plugin_review.is_some();
+        let reviewing =
+            self.page == Page::Plugins && self.plugin_review.is_some() && !self.lowering;
         if self.recording || reviewing || !searchable_text(text) {
             return;
         }
@@ -3233,8 +3393,21 @@ fn list_key<'a>(key: &'a str, query: &str, on_row: bool) -> &'a str {
     }
 }
 
-fn on_off(on: bool) -> &'static str {
-    if on { "on" } else { "off" }
+fn on_off(on: bool) -> String {
+    if on {
+        t!("settings-on")
+    } else {
+        t!("settings-off")
+    }
+}
+
+/// The answer after a rule or an inspection was switched.
+fn is_now(name: &str, on: bool) -> String {
+    if on {
+        t!("settings-is-on", name = name)
+    } else {
+        t!("settings-is-off", name = name)
+    }
 }
 
 /// A small button beside a value (‹ and ›).
@@ -3261,37 +3434,42 @@ fn small_button(
 /// problems, and how Maven and Gradle run (`SPEC-0129` behaviour 5).
 fn build_tools_info(root: Option<&Path>) -> Vec<(String, bool)> {
     let Some(root) = root else {
-        return vec![("No project".into(), false)];
+        return vec![(t!("settings-found-no-project"), false)];
     };
     let env = ferris_idea_core::java_environment(&ferris_idea_core::JavaSearch::from_env(root));
     let mut out = vec![("JDKs".into(), false)];
     if env.jdks.is_empty() {
-        out.push((
-            "  none found (JAVA_HOME, /Library/Java, SDKMAN, PATH)".into(),
-            true,
-        ));
+        out.push((format!("  {}", t!("settings-found-no-jdk")), true));
     }
     for (i, j) in env.jdks.iter().enumerate() {
+        let jdk = format!(
+            "{} {} {} — {}",
+            if env.selected == Some(i) {
+                "●"
+            } else {
+                "○"
+            },
+            j.feature
+                .map(|f| f.to_string())
+                .unwrap_or_else(|| "?".into()),
+            j.vendor.clone().unwrap_or_default(),
+            j.home,
+        );
+        let line = if j.has_compiler {
+            jdk
+        } else {
+            t!("settings-found-no-javac", jdk = jdk)
+        };
+        out.push((line, false));
+    }
+    if let Some(reason) = &env.reason {
         out.push((
-            format!(
-                "{} {} {} — {}{}",
-                if env.selected == Some(i) {
-                    "●"
-                } else {
-                    "○"
-                },
-                j.feature
-                    .map(|f| f.to_string())
-                    .unwrap_or_else(|| "?".into()),
-                j.vendor.clone().unwrap_or_default(),
-                j.home,
-                if j.has_compiler { "" } else { " (no javac)" }
+            t!(
+                "settings-found-chosen",
+                why = crate::crate_words::said(reason)
             ),
             false,
         ));
-    }
-    if let Some(reason) = &env.reason {
-        out.push((format!("Chosen: {reason}"), false));
     }
     for p in &env.problems {
         out.push((p.clone(), true));
@@ -3300,26 +3478,27 @@ fn build_tools_info(root: Option<&Path>) -> Vec<(String, bool)> {
         std::env::var_os("PATH")
             .is_some_and(|path| std::env::split_paths(&path).any(|d| d.join(p).is_file()))
     };
-    out.push(("Build tools".into(), false));
+    out.push((t!("settings-found-tools"), false));
     for (wrapper, tool, file) in [
         ("mvnw", "mvn", "pom.xml"),
         ("gradlew", "gradle", "build.gradle"),
     ] {
         let used = root.join(file).exists() || root.join(format!("{file}.kts")).exists();
-        let how = if root.join(wrapper).is_file() {
-            format!("{tool}: the project's ./{wrapper}")
-        } else if on_path(tool) {
-            format!("{tool}: from PATH")
+        let own = root.join(wrapper).is_file();
+        let there = own || on_path(tool);
+        let how = if own {
+            t!("settings-found-wrapper", tool = tool, wrapper = wrapper)
+        } else if there {
+            t!("settings-found-path", tool = tool)
         } else {
-            format!("{tool}: not installed")
+            t!("settings-found-missing", tool = tool)
         };
-        out.push((
-            format!(
-                "  {how}{}",
-                if used { " (used by this project)" } else { "" }
-            ),
-            used && how.ends_with("not installed"),
-        ));
+        let how = if used {
+            t!("settings-found-used", line = how)
+        } else {
+            how
+        };
+        out.push((format!("  {how}"), used && !there));
     }
     out
 }
@@ -3340,15 +3519,19 @@ fn languages_lines(
         .map(|l| match l.selected {
             Some(program) => (format!("{}: {program}", l.language), false),
             None if l.candidates.is_empty() => {
-                (format!("{}: built in (Ferris IDEA)", l.language), false)
+                (t!("settings-found-built-in", language = l.language), false)
             }
             None => {
-                let hint = l
-                    .candidates
-                    .first()
-                    .map(|c| c.candidate.install)
-                    .unwrap_or("no server known");
-                (format!("{}: missing — {hint}", l.language), true)
+                let hint = l.candidates.first().map_or_else(
+                    || t!("settings-found-unknown-server"),
+                    |c| crate::crate_words::said(c.candidate.install),
+                );
+                let line = t!(
+                    "settings-found-no-server",
+                    language = l.language,
+                    hint = hint
+                );
+                (line, true)
             }
         })
         .collect()
@@ -3373,17 +3556,18 @@ impl Render for SettingsView {
         let mut shown_row = None;
         for pg in self.listed() {
             if pg.group() != last_group
-                && let Some(g) = pg.group()
+                && let Some(g) = pg.group_shown()
             {
                 page_list.push(
                     div()
-                        .h(px(24.))
+                        // A long name wraps instead of being cut.
+                        .min_h(px(24.))
                         .px_3()
                         .mx_1()
                         .flex()
                         .items_center()
                         .text_color(c(p.ui_muted))
-                        .child(g)
+                        .child(div().min_w_0().child(g))
                         .into_any_element(),
                 );
             }
@@ -3394,7 +3578,7 @@ impl Render for SettingsView {
             page_list.push(
                 div()
                     .id(pg.title())
-                    .h(px(26.))
+                    .min_h(px(26.))
                     .px_3()
                     .when(pg.group().is_some(), |d| d.pl_6())
                     .mx_1()
@@ -3407,18 +3591,19 @@ impl Render for SettingsView {
                         d.child(key_zones::focus_outline())
                     })
                     .when(pg != page, |d| d.hover(|s| s.bg(c(p.tree_hover))))
-                    .child(pg.title())
+                    .child(div().min_w_0().child(pg.shown()))
                     // A page whose settings go with the project (`SPEC-0105` v9 behaviour 13).
                     .when(pg.scope().0 == crate::settings_model::Scope::Project, |d| {
                         d.child(
                             div()
+                                .flex_none()
                                 .pl_2()
                                 .text_xs()
                                 .text_color(c(p.ui_muted))
-                                .child("project")
+                                .child(t!("settings-page-of-project"))
                                 .semantics(
                                     Semantics::new(Role::Label)
-                                        .name("Settings of this project")
+                                        .name(t!("settings-page-of-project-name"))
                                         .test_id(format!("settings-page-project-{}", pg.title())),
                                 ),
                         )
@@ -3427,11 +3612,16 @@ impl Render for SettingsView {
                     // behaviour 9).
                     .when(crate::settings_model::page_modified(pg, &self.ide), |d| {
                         d.child(
-                            div().pl_1().text_color(c(p.link)).child("•").semantics(
-                                Semantics::new(Role::Label)
-                                    .name("Modified")
-                                    .test_id(format!("settings-page-modified-{}", pg.title())),
-                            ),
+                            div()
+                                .flex_none()
+                                .pl_1()
+                                .text_color(c(p.link))
+                                .child("•")
+                                .semantics(
+                                    Semantics::new(Role::Label)
+                                        .name(t!("settings-page-modified"))
+                                        .test_id(format!("settings-page-modified-{}", pg.title())),
+                                ),
                         )
                     })
                     .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
@@ -3440,7 +3630,7 @@ impl Render for SettingsView {
                     }))
                     .semantics(
                         Semantics::new(Role::ListItem)
-                            .name(pg.title())
+                            .name(pg.shown())
                             .test_id(format!("settings-page-{}", pg.title()))
                             .selected(pg == page)
                             .action(AxAction::Click)
@@ -3460,10 +3650,7 @@ impl Render for SettingsView {
             && self.focused_row_button().is_none();
         let row = |id: (&'static str, usize), on: bool| {
             // Only lists of things keep a row fill (SPEC-0388 behaviour 70).
-            let list = matches!(
-                id.0,
-                "settings-inspection" | "settings-grammar" | "settings-dict" | "trusted-row"
-            );
+            let list = matches!(id.0, "settings-grammar" | "settings-dict" | "trusted-row");
             div()
                 .id(id)
                 .h(px(28.))
@@ -3508,7 +3695,7 @@ impl Render for SettingsView {
                 .gap_0p5()
                 .children(lines.iter().map(|(text, problem)| {
                     let heading = !text.starts_with(' ')
-                        && !text.contains(':')
+                        && !text.contains([':', '：'])
                         && !text.starts_with('●')
                         && !text.starts_with('○');
                     div()
@@ -3519,7 +3706,10 @@ impl Render for SettingsView {
         };
         let ide = self.ide.clone();
         let query = self.label_query();
+        // First: it says how many columns the rows have.
+        let rights_head = self.rights_head(window, cx);
         let content = match page {
+            _ if self.lowering => self.lowering_page(cx),
             _ if self.misses() => self.miss_page(cx),
             Page::EditorTabs => {
                 let rows = crate::settings_model::tab_setting_rows(&ide.editor.tabs);
@@ -3535,25 +3725,30 @@ impl Render for SettingsView {
                                 ("settings-tabs", i),
                                 format!("settings-tabs-{i}"),
                                 options::Mark::Check(value == "☑"),
-                                label,
+                                label_at(Page::EditorTabs, i),
                                 cx,
                             );
                         }
+                        let name = label_at(Page::EditorTabs, i);
                         row(("settings-tabs", i), i == selected)
-                                .child(div().w(px(260.)).child(row_label(label, label)))
-                                    .child(small_button(("tabs-less", i), "‹").on_click(
-                                        cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                                            this.selected = i;
-                                            this.adjust(-1.0, cx);
-                                        }),
-                                    ))
-                                    .child(div().min_w(px(150.)).child(value.clone()))
-                                    .child(small_button(("tabs-more", i), "›").on_click(
-                                        cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                                            this.selected = i;
-                                            this.adjust(1.0, cx);
-                                        }),
-                                    ))
+                            .child(
+                                div()
+                                    .w(px(260.))
+                                    .child(row_label(label, &name, name.clone())),
+                            )
+                            .child(small_button(("tabs-less", i), "‹").on_click(cx.listener(
+                                move |this, _: &gpui::ClickEvent, _, cx| {
+                                    this.selected = i;
+                                    this.adjust(-1.0, cx);
+                                },
+                            )))
+                            .child(div().min_w(px(150.)).child(value.clone()))
+                            .child(small_button(("tabs-more", i), "›").on_click(cx.listener(
+                                move |this, _: &gpui::ClickEvent, _, cx| {
+                                    this.selected = i;
+                                    this.adjust(1.0, cx);
+                                },
+                            )))
                             .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
                                 this.give_page_keys(i, window, cx);
                                 cx.notify();
@@ -3564,15 +3759,15 @@ impl Render for SettingsView {
                             .pt_2()
                             .text_xs()
                             .text_color(c(p.ui_muted))
-                            .child("Enter or Space switches, Left and Right change the value; every group follows at once"),
+                            .child(t!("settings-tabs-help")),
                     )
                     .into_any_element()
             }
             Page::Editor => {
                 // SPEC-0083 v8 behaviour 22: the last row is a choice of two, shown by its value.
                 let arrows = match ide.editor.folding_arrows {
-                    ferris_idea_core::FoldingArrows::Always => "always",
-                    ferris_idea_core::FoldingArrows::Hover => "on hover",
+                    ferris_idea_core::FoldingArrows::Always => t!("settings-arrows-always"),
+                    ferris_idea_core::FoldingArrows::Hover => t!("settings-arrows-hover"),
                 };
                 let checks = [
                     ide.editor.strip_trailing_spaces,
@@ -3592,25 +3787,25 @@ impl Render for SettingsView {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(div().text_color(c(p.ui_muted)).pb_1().child("On Save"))
+                    .child(
+                        div()
+                            .text_color(c(p.ui_muted))
+                            .pb_1()
+                            .child(t!("settings-part-on-save")),
+                    )
                     .children(checks.into_iter().enumerate().map(|(i, on)| {
-                        let mut label = label_at(Page::Editor, i).to_owned();
+                        let mut label = label_at(Page::Editor, i);
                         let title = match i {
-                            2 => Some("Code Insight"),
-                            8 => Some("Code Folding"),
+                            2 => Some(t!("settings-part-code-insight")),
+                            8 => Some(t!("settings-part-code-folding")),
                             _ => None,
                         };
-                        let heading = title.map(|t| {
-                            div()
-                                .text_color(c(p.ui_muted))
-                                .pt_2()
-                                .pb_1()
-                                .child(t)
-                        });
+                        let heading =
+                            title.map(|t| div().text_color(c(p.ui_muted)).pt_2().pb_1().child(t));
                         // The last row is the choice of the folding arrows (SPEC-0083 v8
                         // behaviour 22); every other row is a check box (v11 behaviour 17).
                         let mark = if i == 11 {
-                            label = format!("{label}: {arrows}");
+                            label = t!("settings-editor-folding-arrows-now", when = &arrows);
                             options::Mark::Choice
                         } else {
                             options::Mark::Check(on)
@@ -3630,25 +3825,33 @@ impl Render for SettingsView {
                                 .text_color(c(p.ui_muted))
                                 .pt_2()
                                 .pb_1()
-                                .child("Disabled Intentions"),
+                                .child(t!("settings-part-disabled-intentions")),
                         )
-                        .children(ide.intentions.disabled.iter().enumerate().map(|(k, title)| {
-                            let i = 12 + k;
-                            row(("settings-editor", i), i == selected)
-                                .child("☐")
-                                .child(title.clone())
-                                .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                                    this.selected = i;
-                                    this.adjust(0.0, cx);
-                                }))
-                        }))
+                        .children(
+                            ide.intentions
+                                .disabled
+                                .iter()
+                                .enumerate()
+                                .map(|(k, title)| {
+                                    let i = 12 + k;
+                                    row(("settings-editor", i), i == selected)
+                                        .child("☐")
+                                        .child(title.clone())
+                                        .on_click(cx.listener(
+                                            move |this, _: &gpui::ClickEvent, _, cx| {
+                                                this.selected = i;
+                                                this.adjust(0.0, cx);
+                                            },
+                                        ))
+                                }),
+                        )
                     })
                     .child(
                         div()
                             .pt_2()
                             .text_xs()
                             .text_color(c(p.ui_muted))
-                            .child("Enter or Space switches the selected option; on a disabled intention it turns it on again"),
+                            .child(t!("settings-editor-help")),
                     )
                     .into_any_element()
             }
@@ -3659,10 +3862,11 @@ impl Render for SettingsView {
                 // behaviour 10).
                 let step = |more: bool, i: usize, label: &str| {
                     Semantics::new(Role::Button)
-                        .name(format!(
-                            "{} {label}",
-                            if more { "Increase" } else { "Decrease" }
-                        ))
+                        .name(if more {
+                            t!("settings-increase", field = label)
+                        } else {
+                            t!("settings-decrease", field = label)
+                        })
                         .test_id(format!(
                             "settings-font-{}-{i}",
                             if more { "more" } else { "less" }
@@ -3703,9 +3907,14 @@ impl Render for SettingsView {
                                     .effects(&[Effect::None]),
                             )
                     }));
-                let number_row = |i: usize, label: &'static str, value: String, field: gpui::Entity<crate::editor_view::EditorView>, cx: &mut Context<Self>| {
+                let number_row = |i: usize,
+                                  key: &str,
+                                  value: String,
+                                  field: gpui::Entity<crate::editor_view::EditorView>,
+                                  cx: &mut Context<Self>| {
+                    let label = label_of(key);
                     row(("settings-font", i), i == selected)
-                        .child(div().w(px(110.)).child(row_label(label, hit_label(label, &query, p))))
+                        .child(div().w(px(110.)).child(setting_label(key, &query, p)))
                         .child(
                             small_button(("font-less", i), "−")
                                 .relative()
@@ -3718,7 +3927,7 @@ impl Render for SettingsView {
                                     this.adjust(-1.0, cx);
                                 }))
                                 .semantics(
-                                    step(false, i, label)
+                                    step(false, i, &label)
                                         .focused(font_stop == Some(FontStop::Step(i, false))),
                                 ),
                         )
@@ -3739,7 +3948,7 @@ impl Render for SettingsView {
                                 )
                                 .semantics(
                                     Semantics::new(Role::TextInput)
-                                        .name(label)
+                                        .name(label.clone())
                                         .value(value)
                                         .test_id(format!("settings-font-value-{i}")),
                                 ),
@@ -3756,7 +3965,7 @@ impl Render for SettingsView {
                                     this.adjust(1.0, cx);
                                 }))
                                 .semantics(
-                                    step(true, i, label)
+                                    step(true, i, &label)
                                         .focused(font_stop == Some(FontStop::Step(i, true))),
                                 ),
                         )
@@ -3771,35 +3980,42 @@ impl Render for SettingsView {
                         row(("settings-font", 0), selected == 0)
                             .h(px(104.))
                             .items_start()
-                            .child(div().w(px(110.)).pt_1().child(setting_label("editor.font_family", &query, p)))
+                            .child(div().w(px(110.)).pt_1().child(setting_label(
+                                "editor.font_family",
+                                &query,
+                                p,
+                            )))
                             .child(families),
                     )
                     .child(number_row(
                         1,
-                        label_of("editor.font_size"),
+                        "editor.font_size",
                         format!("{}", ide.editor.font_size),
                         self.font_fields[0].clone(),
                         cx,
                     ))
                     .child(number_row(
                         2,
-                        label_of("editor.line_spacing"),
+                        "editor.line_spacing",
                         format!("{:.1}", ide.editor.line_spacing),
                         self.font_fields[1].clone(),
                         cx,
                     ))
                     // The ligatures checkbox under the font rows (SPEC-0150 v2 behaviour 1a).
-                    .child(
-                        self.option_row(
-                            ("settings-font", 3),
-                            "settings-font-ligatures".into(),
-                            options::Mark::Check(ide.editor.ligatures),
-                            label_of("editor.ligatures"),
-                            cx,
-                        ),
-                    )
+                    .child(self.option_row(
+                        ("settings-font", 3),
+                        "settings-font-ligatures".into(),
+                        options::Mark::Check(ide.editor.ligatures),
+                        label_of("editor.ligatures"),
+                        cx,
+                    ))
                     // A preview of one's own text, in the editors' font (v7 behaviour 10).
-                    .child(div().pt_1().text_color(c(p.ui_muted)).child("Preview"))
+                    .child(
+                        div()
+                            .pt_1()
+                            .text_color(c(p.ui_muted))
+                            .child(t!("settings-font-preview")),
+                    )
                     .child(
                         div()
                             .h(px(96.))
@@ -3829,148 +4045,20 @@ impl Render for SettingsView {
                             )
                             .semantics(
                                 Semantics::new(Role::TextInput)
-                                    .name("Preview")
+                                    .name(t!("settings-font-preview"))
                                     .test_id("settings-font-preview"),
                             ),
                     )
-                    .child(div().pt_1().text_xs().text_color(c(p.ui_muted)).child(
-                        "Left/Right or −/+ change the selected value, Enter in a field applies it; editors follow at once",
-                    ))
-                    .into_any_element()
-            }
-            Page::Inspections => {
-                use ferris_idea_languages::inspections::{Level, description};
-                let rows = crate::settings_model::inspection_rows(&self.query);
-                let level_name = |l: Level| match l {
-                    Level::Error => "Error",
-                    Level::Warning => "Warning",
-                    Level::Weak => "Weak Warning",
-                    Level::Info => "No highlighting, only fix",
-                };
-                let chosen = rows.get(selected).cloned();
-                let list = div()
-                    .id("settings-inspections")
-                    .track_scroll(&self.table_scroll)
-                    .w(px(340.))
-                    .flex_none()
-                    .h_full()
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_col()
-                    .children(rows.iter().enumerate().map(|(i, r)| {
-                        let (enabled, level) = self.inspection_profile.state(r.id);
-                        let changed = self.inspection_profile.is_changed(r.id);
-                        row(("settings-inspection", i), selected == i)
-                            .when(changed, |d| d.text_color(c(p.link)))
-                            .child(
-                                div()
-                                    .id(("settings-inspection-check", i))
-                                    .w(px(14.))
-                                    .child(if enabled { "☑" } else { "☐" })
-                                    .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                                        this.selected = i;
-                                        this.change_inspection(false, cx);
-                                    })),
-                            )
-                            .child(div().flex_1().min_w_0().text_ellipsis().child(r.name))
-                            .child(div().w(px(64.)).text_xs().text_color(c(p.ui_muted)).child(r.language))
-                            .child(
-                                div()
-                                    .w(px(84.))
-                                    .text_xs()
-                                    .text_color(c(p.ui_muted))
-                                    .child(level_name(level)),
-                            )
-                            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                                this.selected = i;
-                                cx.notify();
-                            }))
-                    }));
-                let details = chosen.map(|r| {
-                    let (enabled, level) = self.inspection_profile.state(r.id);
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(r.name))
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(c(p.ui_muted))
-                                .child(match r.short_name {
-                                    Some(s) => format!("{} · {s}", r.id),
-                                    None => r.id.to_owned(),
-                                }),
-                        )
-                        .children(
-                            crate::doc_model::description_blocks(description(r.id).unwrap_or_default())
-                                .into_iter()
-                                .map(|b| match b {
-                                    crate::doc_model::DocBlock::Code(t) => div()
-                                        .font_family(crate::fonts::editor_family())
-                                        .text_color(c(p.ui_muted))
-                                        .children(t.lines().map(|l| div().child(l.to_owned())).collect::<Vec<_>>()),
-                                    crate::doc_model::DocBlock::Text(t, _) => div().child(t),
-                                    _ => div(),
-                                }),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .gap_2()
-                                .items_center()
-                                .child(div().text_color(c(p.ui_muted)).child("Severity:"))
-                                .child(
-                                    div()
-                                        .id("settings-inspection-severity")
-                                        .px_2()
-                                        .rounded(px(4.))
-                                        .border_1()
-                                        .border_color(c(p.separator))
-                                        .hover(|s| s.bg(c(p.tree_hover)))
-                                        .child(level_name(level))
-                                        .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                                            this.change_inspection(true, cx)
-                                        })),
-                                )
-                                .child(div().text_color(c(p.ui_muted)).child(if enabled { "on" } else { "off" }))
-                                .child(
-                                    div()
-                                        .id("settings-inspection-reset")
-                                        .text_color(c(p.link))
-                                        .cursor_pointer()
-                                        .child("Reset")
-                                        .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                                            this.reset_inspection(cx)
-                                        })),
-                                ),
-                        )
-                });
-                div()
-                    .size_full()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(div().text_color(c(p.ui_muted)).child(
-                        "Profile: Project Default · stored in project (.idea/inspectionProfiles)",
-                    ))
                     .child(
                         div()
-                            .flex_1()
-                            .min_h_0()
-                            .flex()
-                            .gap_3()
-                            .child(list)
-                            .children(details),
+                            .pt_1()
+                            .text_xs()
+                            .text_color(c(p.ui_muted))
+                            .child(t!("settings-font-help")),
                     )
-                    .child(div().text_xs().text_color(c(p.ui_muted)).child(
-                        "Space turns the selected inspection on or off, Enter changes its severity, \
-                         Delete resets it; type to filter",
-                    ))
                     .into_any_element()
             }
+            Page::Inspections => self.inspections_page(window, cx),
             Page::Grammar => {
                 use crate::settings_model::{GrammarRow, grammar_rows};
                 let g = ide.editor.grammar.clone();
@@ -3987,7 +4075,7 @@ impl Render for SettingsView {
                     .flex_col()
                     .children(rows.into_iter().enumerate().map(|(i, r)| {
                         let on = selected == i;
-                        let cell = |k: usize, label: &'static str, value: bool| {
+                        let cell = |k: usize, label: String, value: bool| {
                             div()
                                 .id(("settings-grammar-cell", i * 8 + k))
                                 .w(px(if k == 0 { 170. } else { 130. }))
@@ -4004,31 +4092,41 @@ impl Render for SettingsView {
                         };
                         let line = row(("settings-grammar", i), on);
                         match r {
-                            GrammarRow::CommitMessages => {
-                                line.child(
-                                    cell(0, "Commit messages", g.commit_messages)
-                                        .relative()
-                                        .semantics(
-                                            Semantics::new(Role::Label)
-                                                .name("Commit messages")
-                                                .test_id("settings-commit-messages-label"),
-                                        ),
+                            GrammarRow::CommitMessages => line.child(
+                                cell(
+                                    0,
+                                    label_of("editor.grammar.commit_messages"),
+                                    g.commit_messages,
                                 )
-                            }
+                                .relative()
+                                .semantics(
+                                    Semantics::new(Role::Label)
+                                        .name(label_of("editor.grammar.commit_messages"))
+                                        .test_id("settings-commit-messages-label"),
+                                ),
+                            ),
                             GrammarRow::FileType(ty) => {
                                 let scope = g.scope(ty);
-                                line.child(cell(0, ty, scope.enabled))
-                                    .child(cell(1, "Comments", scope.comments))
-                                    .child(cell(2, "Documentation", scope.documentation))
-                                    .child(cell(3, "String literals", scope.string_literals))
+                                line.flex_none()
+                                    .h_auto()
+                                    .min_h(px(28.))
+                                    .flex_wrap()
+                                    .child(cell(0, ty.to_owned(), scope.enabled))
+                                    .child(cell(1, t!("settings-part-comments"), scope.comments))
+                                    .child(cell(
+                                        2,
+                                        t!("settings-part-documentation"),
+                                        scope.documentation,
+                                    ))
+                                    .child(cell(
+                                        3,
+                                        t!("settings-part-string-literals"),
+                                        scope.string_literals,
+                                    ))
                             }
                             GrammarRow::Rule(id) => {
                                 let (enabled, _) = self.inspection_profile.state(id);
-                                line.child(cell(
-                                    0,
-                                    ferris_idea_languages::inspections::name_of(id),
-                                    enabled,
-                                ))
+                                line.child(cell(0, crate::inspection_words::name(id), enabled))
                             }
                         }
                     }));
@@ -4037,13 +4135,20 @@ impl Render for SettingsView {
                     .flex_col()
                     .gap_1()
                     .h_full()
-                    .child(div().text_color(c(p.ui_muted)).pb_1().child(
-                        "Where grammar and spelling are checked: commit messages, then per file type its comments, documentation and string literals; the writing rules below are those of the project's inspection profile.",
-                    ))
+                    .child(
+                        div()
+                            .text_color(c(p.ui_muted))
+                            .pb_1()
+                            .child(t!("settings-grammar-head")),
+                    )
                     .child(list)
-                    .child(div().pt_1().text_xs().text_color(c(p.ui_muted)).child(
-                        "Space or Enter turns the selected switch over; Left and Right choose a column of a file type; open editors follow at once",
-                    ))
+                    .child(
+                        div()
+                            .pt_1()
+                            .text_xs()
+                            .text_color(c(p.ui_muted))
+                            .child(t!("settings-grammar-help")),
+                    )
                     .into_any_element()
             }
             Page::NaturalLanguages => {
@@ -4054,31 +4159,44 @@ impl Render for SettingsView {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(div().text_color(c(p.ui_muted)).pb_1().child(
-                        "Grammar in comments, Markdown and text: repeated words and a/an. Typos with English word lists; English (United States) and English (United Kingdom) are built in:",
-                    ))
+                    .child(
+                        div()
+                            .text_color(c(p.ui_muted))
+                            .pb_1()
+                            .child(t!("settings-dict-head")),
+                    )
                     .children(d::CATALOG.iter().enumerate().map(|(i, e)| {
                         let built_in = d::is_built_in(e.code);
                         let installed = !built_in
-                            && dir.as_deref().is_some_and(|dir| d::is_installed(dir, e.code));
+                            && dir
+                                .as_deref()
+                                .is_some_and(|dir| d::is_installed(dir, e.code));
                         let used = active.contains(&e.code);
                         let state = if self.downloading == Some(e.code) {
-                            "downloading…".to_owned()
+                            t!("settings-dict-state-loading")
                         } else if used && built_in {
-                            "built in, used".to_owned()
+                            t!("settings-dict-state-built-in-used")
                         } else if used {
-                            "used".to_owned()
+                            t!("settings-dict-state-used")
                         } else if installed {
-                            "downloaded".to_owned()
+                            t!("settings-dict-state-downloaded")
                         } else if built_in {
-                            "built in".to_owned()
+                            t!("settings-dict-state-built-in")
                         } else {
                             format!("{} KB", (e.dic.0 + e.aff.0) / 1024)
                         };
                         row(("settings-dict", i), selected == i)
                             .child(div().w(px(14.)).child(if used { "●" } else { "○" }))
                             .child(div().w(px(200.)).child(e.name))
-                            .child(div().w(px(110.)).text_color(c(p.ui_muted)).child(state))
+                            .child(
+                                div()
+                                    .debug_selector(move || format!("settings-dict-state-{i}"))
+                                    .flex_none()
+                                    .min_w(px(110.))
+                                    .whitespace_nowrap()
+                                    .text_color(c(p.ui_muted))
+                                    .child(state),
+                            )
                             .child(
                                 div()
                                     .flex_1()
@@ -4094,27 +4212,33 @@ impl Render for SettingsView {
                                 this.use_dictionary(cx);
                             }))
                     }))
-                    .child(div().pt_1().text_xs().text_color(c(p.ui_muted)).child(format!(
-                        "Enter uses only the selected dictionary, downloading it first unless it is built in; \
-                         Space adds it to the ones used or takes it away; Delete removes a downloaded one. The \
-                         built-in ones come from SCOWL; the others are Hunspell dictionaries of the LibreOffice \
-                         project, checked by size and SHA-256 and kept in {}.",
-                        dir.map(|d| d.display().to_string()).unwrap_or_else(|| "the settings folder".into()),
+                    .child(div().pt_1().text_xs().text_color(c(p.ui_muted)).child(t!(
+                        "settings-dict-help",
+                        folder =
+                            dir.map_or_else(|| t!("settings-folder"), |d| d.display().to_string())
                     )))
                     .into_any_element()
             }
             Page::CodeStyle => {
                 let cs = ide.code_style.clone();
                 let margin = row(("settings-style", 0usize), selected == 0)
-                    .child(div().w(px(140.)).child(setting_label("code_style.right_margin", &query, p)))
+                    .child(div().w(px(140.)).child(setting_label(
+                        "code_style.right_margin",
+                        &query,
+                        p,
+                    )))
                     .child(self.stepper(
                         0,
                         "settings-style",
-                        label_of("code_style.right_margin"),
+                        &label_of("code_style.right_margin"),
                         cs.right_margin.to_string(),
                         cx,
                     ))
-                    .child(div().text_color(c(p.ui_muted)).child(t!("settings-style-columns")))
+                    .child(
+                        div()
+                            .text_color(c(p.ui_muted))
+                            .child(t!("settings-style-columns")),
+                    )
                     .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
                         this.give_page_keys(0, window, cx);
                         cx.notify();
@@ -4132,7 +4256,12 @@ impl Render for SettingsView {
                     .gap_1()
                     .child(margin)
                     .child(show)
-                    .child(div().pt_2().text_color(c(p.ui_muted)).child("Indentation"))
+                    .child(
+                        div()
+                            .pt_2()
+                            .text_color(c(p.ui_muted))
+                            .child(t!("settings-part-indentation")),
+                    )
                     .children(
                         ferris_idea_core::CODE_STYLE_LANGUAGES
                             .iter()
@@ -4141,7 +4270,7 @@ impl Render for SettingsView {
                                 let st = cs.indent_for(lang);
                                 let at = i + 2;
                                 row(("settings-style", at), selected == at)
-                                    .child(div().w(px(140.)).child(row_label(lang, *lang)))
+                                    .child(div().w(px(140.)).child(row_label(lang, lang, *lang)))
                                     .child(self.tabs_or_spaces(at, lang, st.use_tabs, cx))
                                     .child(self.stepper(
                                         at,
@@ -4166,9 +4295,13 @@ impl Render for SettingsView {
                                     ))
                             }),
                     )
-                    .child(div().pt_1().text_xs().text_color(c(p.ui_muted)).child(
-                        t!("settings-style-help"),
-                    ))
+                    .child(
+                        div()
+                            .pt_1()
+                            .text_xs()
+                            .text_color(c(p.ui_muted))
+                            .child(t!("settings-style-help")),
+                    )
                     .into_any_element()
             }
             Page::VersionControl => {
@@ -4179,25 +4312,37 @@ impl Render for SettingsView {
                     .gap_1()
                     .child(
                         row(("settings-vcs", 0usize), selected == 0)
-                            .child(div().w(px(160.)).child(setting_label("vcs.update_method", &query, p)))
+                            .child(div().w(px(160.)).child(setting_label(
+                                "vcs.update_method",
+                                &query,
+                                p,
+                            )))
                             .child(match v.update_method {
-                                ferris_idea_core::UpdateMethod::Merge => "Merge",
-                                ferris_idea_core::UpdateMethod::Rebase => "Rebase",
+                                ferris_idea_core::UpdateMethod::Merge => {
+                                    t!("settings-update-merge")
+                                }
+                                ferris_idea_core::UpdateMethod::Rebase => {
+                                    t!("settings-update-rebase")
+                                }
                             })
-                            .child(div().text_xs().text_color(c(p.ui_muted)).child("Enter switches"))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(c(p.ui_muted))
+                                    .child(t!("settings-update-hint")),
+                            )
                             .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
                                 this.click_option(0, window, cx);
                             })),
                     )
-                    .child(
-                        self.option_row(
-                            ("settings-vcs", 1usize),
-                            "settings-vcs-1".into(),
-                            options::Mark::Check(v.allow_force_push),
-                            label_of("vcs.allow_force_push"),
-                            cx,
-                        ),
-                    )
+                    .child(self.option_row(
+                        ("settings-vcs", 1usize),
+                        "settings-vcs-1".into(),
+                        options::Mark::Check(v.allow_force_push),
+                        label_of("vcs.allow_force_push"),
+                        cx,
+                    ))
+                    .children(self.exposing_lines(1, cx))
                     .child(
                         div()
                             .flex()
@@ -4224,33 +4369,34 @@ impl Render for SettingsView {
                                     ),
                             ),
                     )
-                    .child(div().text_xs().text_color(c(p.ui_muted)).child(
-                        "Comma-separated, * matches any text. Protected branches are never force pushed, \
-                         from the Push dialog or through MCP. Enter or leaving the field saves, Esc restores.",
-                    ))
                     .child(
-                        self.option_row(
-                            ("settings-vcs", 3usize),
-                            "settings-vcs-3".into(),
-                            options::Mark::Check(ide.git.ssh.allow_classic_kex_for_azure_devops),
-                            label_of("git.ssh.allowClassicKexForAzureDevOps"),
-                            cx,
-                        ),
+                        div()
+                            .text_xs()
+                            .text_color(c(p.ui_muted))
+                            .child(protected!("settings-force-push-help").to_string()),
                     )
-                    .child(div().text_xs().text_color(c(p.ui_muted)).child(
-                        "Git over SSH needs a post-quantum key exchange. Azure DevOps offers none yet; \
-                         with this on, Git to ssh.dev.azure.com and vs-ssh.visualstudio.com also accepts \
-                         its strongest classical one and warns. HTTPS with a token avoids it.",
+                    .child(self.option_row(
+                        ("settings-vcs", 3usize),
+                        "settings-vcs-3".into(),
+                        options::Mark::Check(ide.git.ssh.allow_classic_kex_for_azure_devops),
+                        label_of("git.ssh.allowClassicKexForAzureDevOps"),
+                        cx,
                     ))
+                    .children(self.exposing_lines(3, cx))
                     .child(
-                        self.option_row(
-                            ("settings-vcs", 4usize),
-                            "settings-vcs-4".into(),
-                            options::Mark::Check(ide.ssh.allow_own_proxy_command),
-                            label_of("ssh.allowOwnProxyCommand"),
-                            cx,
-                        ),
+                        div()
+                            .text_xs()
+                            .text_color(c(p.ui_muted))
+                            .child(protected!("settings-classic-kex-help").to_string()),
                     )
+                    .child(self.option_row(
+                        ("settings-vcs", 4usize),
+                        "settings-vcs-4".into(),
+                        options::Mark::Check(ide.ssh.allow_own_proxy_command),
+                        label_of("ssh.allowOwnProxyCommand"),
+                        cx,
+                    ))
+                    .children(self.exposing_lines(4, cx))
                     .child(
                         div()
                             .text_xs()
@@ -4260,13 +4406,9 @@ impl Render for SettingsView {
                                 p.ui_muted
                             }))
                             .child(if ide.ssh.allow_own_proxy_command {
-                                "Warning: a ProxyCommand runs a program Ferris IDEA cannot hold to the \
-                                 post-quantum key exchange; its hops may be classical. Each use is \
-                                 logged in ssh-proxy-command.log. ProxyJump needs no exception."
+                                protected!("settings-proxy-on").to_string()
                             } else {
-                                "Off: hosts whose SSH configuration runs its own ProxyCommand are \
-                                 refused. ProxyJump works and every jump host gets the post-quantum \
-                                 key exchange (ADR-0025)."
+                                protected!("settings-proxy-off").to_string()
                             }),
                     )
                     .into_any_element()
@@ -4276,33 +4418,40 @@ impl Render for SettingsView {
             Page::Notifications => self.notifications_page(cx),
             Page::Advanced => self.advanced_page(cx),
             Page::DevContainers => self.devcontainers_page(cx),
+            Page::AgentRights => self.rights_page(cx),
             // SPEC-0278 behaviour 8.
             Page::TrustedLocations => div()
                 .flex()
                 .flex_col()
                 .w_full()
                 .gap_1()
-                .child(div().text_color(c(p.ui_muted)).child(
-                    "Projects in these locations may run their code: build scripts, build-tool sync, run configurations, tests and tasks.",
-                ))
+                .child(
+                    div()
+                        .text_color(c(p.ui_muted))
+                        .child(protected!("settings-trust-head").to_string()),
+                )
                 .child(
                     div()
                         .text_color(c(p.ui_muted))
                         .text_xs()
-                        .child("Delete removes the selected location; its projects open in safe mode"),
+                        .child(protected!("settings-trust-help").to_string()),
                 )
                 .when(self.trusted.is_empty(), |d| {
                     d.child(
                         div()
                             .py_2()
                             .text_color(c(p.ui_muted))
-                            .child("No trusted locations."),
+                            .child(protected!("settings-trust-empty").to_string()),
                     )
                 })
                 .children(self.trusted.iter().enumerate().map(|(i, l)| {
                     let kind = match l.kind {
-                        ferris_idea_core::trust::TrustKind::Project => "project",
-                        ferris_idea_core::trust::TrustKind::Folder => "folder and its projects",
+                        ferris_idea_core::trust::TrustKind::Project => {
+                            protected!("settings-trust-kind-project").to_string()
+                        }
+                        ferris_idea_core::trust::TrustKind::Folder => {
+                            protected!("settings-trust-kind-folder").to_string()
+                        }
                     };
                     row(("trusted-row", i), i == selected)
                         // One line, cut with an ellipsis: a wrapped long path overlapped the
@@ -4326,30 +4475,52 @@ impl Render for SettingsView {
                 .into_any_element(),
             Page::Ai => {
                 self.reveal_ai_list(cx);
+                self.agents_config(cx);
+                self.follow_ai_buttons(cx);
                 let agents_rows = self.agents_section(cx);
                 let field_rows = self.ai_field_rows(selected, cx);
                 // Where inline completion goes and with which key (SPEC-0157 v3 behaviour 6).
                 let completion_note = {
                     let own = ferris_idea_ai::completion_settings(&ide.ai);
-                    let key = match ferris_idea_ai::completion_key_source(
+                    let model = match own.model.as_str() {
+                        "" => t!("settings-completion-chat-model"),
+                        m => m.to_owned(),
+                    };
+                    let endpoint = match own.endpoint.as_str() {
+                        "" => t!("settings-completion-chat-endpoint"),
+                        e => e.to_owned(),
+                    };
+                    let asks = match ferris_idea_ai::completion_key_source(
                         &ide.ai,
                         self.ai_completion_key_stored == Some(true),
                     ) {
-                        "chat" => "key: the chat's",
-                        "stored" => "key: stored for that host",
-                        _ if self.ai_completion_key_stored.is_none() => "key: checking the keychain…",
-                        _ => "no key: fine for a local server",
+                        "chat" => t!(
+                            "settings-completion-key-chat",
+                            model = model,
+                            endpoint = endpoint
+                        ),
+                        "stored" => t!(
+                            "settings-completion-key-own",
+                            model = model,
+                            endpoint = endpoint
+                        ),
+                        _ if self.ai_completion_key_stored.is_none() => t!(
+                            "settings-completion-key-checking",
+                            model = model,
+                            endpoint = endpoint
+                        ),
+                        _ => t!(
+                            "settings-completion-key-none",
+                            model = model,
+                            endpoint = endpoint
+                        ),
                     };
                     if ide.ai.completion_model.trim().is_empty()
                         && ide.ai.completion_endpoint.trim().is_empty()
                     {
-                        "Inline completion uses the chat's model and endpoint; name a completion model or endpoint to use another.".to_owned()
+                        t!("settings-completion-as-chat")
                     } else {
-                        format!(
-                            "Inline completion asks {} at {} ({key}).",
-                            if own.model.is_empty() { "the chat's model" } else { own.model.as_str() },
-                            if own.endpoint.is_empty() { "the chat's endpoint" } else { own.endpoint.as_str() },
-                        )
+                        asks
                     }
                 };
                 // SPEC-0138 v9 behaviour 1: the page in sections, each row under the feature it
@@ -4357,7 +4528,9 @@ impl Render for SettingsView {
                 let mut fields: Vec<Option<gpui::AnyElement>> =
                     field_rows.into_iter().map(Some).collect();
                 let mut field = |i: usize| fields.get_mut(i).and_then(Option::take);
+                // `title` is the English name in `Page::sections`.
                 let section = |title: &'static str| {
+                    let shown = crate::settings_model::part(title);
                     div()
                         .pt_3()
                         .pb_1()
@@ -4365,18 +4538,22 @@ impl Render for SettingsView {
                         .relative()
                         .semantics(
                             crate::semantics::Semantics::new(crate::semantics::Role::Heading)
-                                .name(title)
-                                .test_id(format!("settings-ai-section-{}", title.to_lowercase().replace(' ', "-"))),
+                                .name(shown.clone())
+                                .test_id(format!(
+                                    "settings-ai-section-{}",
+                                    title.to_lowercase().replace(' ', "-")
+                                )),
                         )
-                        .child(title)
+                        .child(shown)
                 };
                 let style = ide.ai.completion_api;
                 let style_segment = |id: &'static str, to: ferris_idea_core::CompletionApi| {
-                    crate::metrics::button(id, to.label(), style == to)
+                    crate::metrics::button(id, request_style_name(to), style == to)
+                        .flex_none()
                         .relative()
                         .semantics(
                             crate::semantics::Semantics::new(crate::semantics::Role::RadioButton)
-                                .name(to.label())
+                                .name(request_style_name(to))
                                 .checked(style == to)
                                 .test_id(id)
                                 .action(crate::semantics::AxAction::Click)
@@ -4390,124 +4567,157 @@ impl Render for SettingsView {
                             }
                         }))
                 };
+                // As high as its hint: long names leave it little room.
                 let request_style = row(("settings-ai", 8usize), selected == 8)
-                                .relative()
-                                .semantics(crate::semantics::Semantics::new(crate::semantics::Role::ListItem).name(label_of("ai.completion_api")).value(style.label()).test_id("settings-ai-8").action(crate::semantics::AxAction::Click).effects(&[crate::semantics::Effect::None]))
-                                .child(div().w(px(132.)).flex_none().text_color(c(p.ui_muted)).child(setting_label("ai.completion_api", "", p)))
-                                .child(style_segment("settings-ai-request-style-chat", ferris_idea_core::CompletionApi::Chat))
-                                .child(style_segment("settings-ai-request-style-fim", ferris_idea_core::CompletionApi::Fim))
-                                .child(div().text_xs().text_color(c(p.ui_muted)).child(
-                                    "Fill in the middle sends the code before and after the caret to /completions",
-                                ))
-                                .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                                    this.selected = 8;
-                                    cx.notify();
-                                }));
+                    .h_auto()
+                    .min_h(px(28.))
+                    .relative()
+                    .semantics(
+                        crate::semantics::Semantics::new(crate::semantics::Role::ListItem)
+                            .name(label_of("ai.completion_api"))
+                            .value(request_style_name(style))
+                            .test_id("settings-ai-8")
+                            .action(crate::semantics::AxAction::Click)
+                            .effects(&[crate::semantics::Effect::None]),
+                    )
+                    .child(
+                        div()
+                            .w(px(132.))
+                            .flex_none()
+                            .text_color(c(p.ui_muted))
+                            .child(setting_label("ai.completion_api", "", p)),
+                    )
+                    .child(style_segment(
+                        "settings-ai-request-style-chat",
+                        ferris_idea_core::CompletionApi::Chat,
+                    ))
+                    .child(style_segment(
+                        "settings-ai-request-style-fim",
+                        ferris_idea_core::CompletionApi::Fim,
+                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_xs()
+                            .text_color(c(p.ui_muted))
+                            .child(t!("settings-request-hint")),
+                    )
+                    .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                        this.selected = 8;
+                        cx.notify();
+                    }));
                 div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(
-                            self.option_row(
-                                ("settings-ai", 0usize),
-                                "settings-ai-0".into(),
-                                options::Mark::Check(ide.ai.enabled),
-                                label_of("ai.enabled"),
-                                cx,
-                            ),
-                        )
-                        .child(help_line(
-                            "settings-ai-help-0",
-                            "Chat, Explain Code, inline completion and agents. While this is off, nothing is sent to an AI service and no agent starts.",
-                        ))
-                        // SPEC-0368 v2.5 behaviours 1, 3: how Claude is connected, and its status.
-                        .child(section("Claude"))
-                        .child(self.claude_section(selected == 7, cx))
-                        // SPEC-0160 v4 behaviour 1: what the chat uses, and its model.
-                        .child(section("Chat"))
-                        .child(self.chat_uses_row(selected == 1, cx))
-                        .children(field(AI_MODEL))
-                        // SPEC-0143 v2 behaviour 1: the OpenAI-compatible API.
-                        // Only while the chat or inline completion uses it (SPEC-0138 v9).
-                        .when(self.api_fields_shown(), |d| {
-                            d.child(section("OpenAI-compatible API"))
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(self.option_row(
+                        ("settings-ai", 0usize),
+                        "settings-ai-0".into(),
+                        options::Mark::Check(ide.ai.enabled),
+                        label_of("ai.enabled"),
+                        cx,
+                    ))
+                    .children(self.exposing_lines(0, cx))
+                    .child(help_line(
+                        "settings-ai-help-0",
+                        protected!("settings-ai-help").to_string(),
+                    ))
+                    // SPEC-0368 v2.5 behaviours 1, 3: how Claude is connected, and its status.
+                    .child(section("Claude")) // not-shown: `part` words it
+                    .child(self.claude_section(selected == 7, cx))
+                    // SPEC-0160 v4 behaviour 1: what the chat uses, and its model.
+                    .child(section("Chat")) // not-shown: `part` words it
+                    .child(self.chat_uses_row(selected == 1, cx))
+                    .children(field(AI_MODEL))
+                    // SPEC-0143 v2 behaviour 1: the OpenAI-compatible API.
+                    // Only while the chat or inline completion uses it (SPEC-0138 v9).
+                    .when(self.api_fields_shown(), |d| {
+                        d.child(section("OpenAI-compatible API")) // not-shown: `part` words it
                                 .children(self.service_row(selected == AI_SERVICE_ROW, cx))
                                 .children(field(AI_ENDPOINT))
                                 .children(field(AI_KEY))
                                 .child(help_line(
                                     "settings-ai-billing-note",
-                                    "API use is billed by the provider, separately from a chat subscription.",
+                                    t!("settings-ai-billing"),
                                 ))
-                        })
-                        // SPEC-0157 v4 behaviour 8: inline completion apart from the chat's rows.
-                        .child(section("Inline completion"))
-                        .child(self.option_row(
+                    })
+                    // SPEC-0157 v4 behaviour 8: inline completion apart from the chat's rows.
+                    .child(section("Inline completion")) // not-shown: `part` words it
+                    .child(
+                        self.option_row(
                             ("settings-ai", 2usize),
                             "settings-ai-2".into(),
                             options::Mark::Check(ide.ai.inline_completion),
                             label_of("ai.inline_completion"),
                             cx,
-                        ).child(div().text_xs().text_color(c(p.ui_muted)).child("Tab accepts")))
-                        .child(request_style)
-                        .children(field(AI_COMPLETION_MODEL))
-                        .child(self.completion_uses_row(selected == AI_COMPLETION_USES_ROW, cx))
-                        .when(self.completion_endpoint_shown(), |d| {
-                            d.children(field(AI_COMPLETION_ENDPOINT))
-                        })
-                        .child(div().text_xs().text_color(c(p.ui_muted)).relative().semantics(crate::semantics::Semantics::new(crate::semantics::Role::Status).name(completion_note.clone()).test_id("settings-ai-completion-note")).child(completion_note))
-                        .child(section("Agents"))
-                        .child(agents_rows)
-                        .child(self.ai_sessions_section(cx))
-                        .child(section("Automation"))
-                        .child(
-                            self.option_row(
-                                ("settings-ai", 4usize),
-                                "settings-ai-4".into(),
-                                options::Mark::Check(ide.mcp.http),
-                                label_of("mcp.http"),
-                                cx,
-                            ),
                         )
-                        .child(help_line(
-                            "settings-ai-help-4",
-                            "127.0.0.1 only, with a token per start; address and token in mcp-http/ of the settings folder",
-                        ))
+                        .flex_wrap()
                         .child(
-                            self.option_row(
-                                ("settings-ai", 6usize),
-                                "settings-ai-6".into(),
-                                options::Mark::Check(ide.ui.driver.external),
-                                label_of("ui.driver.external"),
-                                cx,
-                            ),
-                        )
-                        .child(help_line(
-                            "settings-ai-help-6",
-                            "With the right \"ui\" per project; marked while it happens; Esc or Stop ends it and switches this off.",
-                        ))
-                        .child(
-                            row(("settings-ai", 5usize), selected == 5)
-                                .relative()
-                                .semantics(crate::semantics::Semantics::new(crate::semantics::Role::ListItem).name(label_of("ai.terminal_lines")).test_id("settings-ai-5").action(crate::semantics::AxAction::Click).effects(&[crate::semantics::Effect::None]))
-                                .child(div().text_color(c(p.ui_muted)).child(setting_label("ai.terminal_lines", "", p)))
-                                .child(self.stepper(
+                            options::option_note(
+                                "settings-ai-2-note".into(),
+                                t!("settings-tab-accepts"),
+                            )
+                            .text_xs(),
+                        ),
+                    )
+                    .child(request_style)
+                    .children(field(AI_COMPLETION_MODEL))
+                    .child(self.completion_uses_row(selected == AI_COMPLETION_USES_ROW, cx))
+                    .when(self.completion_endpoint_shown(), |d| {
+                        d.children(field(AI_COMPLETION_ENDPOINT))
+                    })
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(c(p.ui_muted))
+                            .relative()
+                            .semantics(
+                                crate::semantics::Semantics::new(crate::semantics::Role::Status)
+                                    .name(completion_note.clone())
+                                    .test_id("settings-ai-completion-note"),
+                            )
+                            .child(completion_note),
+                    )
+                    .child(section("Agents")) // not-shown: `part` words it
+                    .child(agents_rows)
+                    .child(self.ai_sessions_section(cx))
+                    .child(section("Attachments")) // not-shown: `part` words it
+                    .child(
+                        row(("settings-ai", 5usize), selected == 5)
+                            .relative()
+                            .semantics(
+                                crate::semantics::Semantics::new(crate::semantics::Role::ListItem)
+                                    .name(label_of("ai.terminal_lines"))
+                                    .test_id("settings-ai-5")
+                                    .action(crate::semantics::AxAction::Click)
+                                    .effects(&[crate::semantics::Effect::None]),
+                            )
+                            .child(div().text_color(c(p.ui_muted)).child(setting_label(
+                                "ai.terminal_lines",
+                                "",
+                                p,
+                            )))
+                            .child(
+                                self.stepper(
                                     5,
                                     "settings-ai",
-                                    label_of("ai.terminal_lines"),
+                                    &label_of("ai.terminal_lines"),
                                     ferris_idea_ai::context::terminal_lines(ide.ai.terminal_lines)
                                         .to_string(),
                                     cx,
-                                ))
-                                .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
-                                    this.give_page_keys(5, window, cx);
-                                    cx.notify();
-                                })),
-                        )
-                        .child(help_line(
-                            "settings-ai-help-5",
-                            "Terminals are read only when you attach or share a tab.",
-                        ))
-                        .into_any_element()
+                                ),
+                            )
+                            .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+                                this.give_page_keys(5, window, cx);
+                                cx.notify();
+                            })),
+                    )
+                    .child(help_line(
+                        "settings-ai-help-5",
+                        protected!("settings-terminal-help").to_string(),
+                    ))
+                    .into_any_element()
             }
             Page::Terminal => div()
                 .flex()
@@ -4527,9 +4737,9 @@ impl Render for SettingsView {
                         .child(self.shell.clone())
                         .when(page_keys, |d| d.child(key_zones::focus_outline())),
                 )
-                .child(div().text_xs().text_color(c(p.ui_muted)).child(format!(
-                    "Empty: {}. Enter or leaving the field saves, Esc restores; new terminals use it.",
-                    match crate::terminal_view::default_command(None).first() {
+                .child(div().text_xs().text_color(c(p.ui_muted)).child(t!(
+                    "settings-shell-help",
+                    shell = match crate::terminal_view::default_command(None).first() {
                         Some(shell) => shell.clone(),
                         None => format!(
                             "$SHELL ({})",
@@ -4544,7 +4754,11 @@ impl Render for SettingsView {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(div().text_color(c(p.ui_muted)).pb_1().child(setting_label("appearance.theme", &query, p)))
+                    .child(div().text_color(c(p.ui_muted)).pb_1().child(setting_label(
+                        "appearance.theme",
+                        &query,
+                        p,
+                    )))
                     .children(ThemeId::ALL.iter().enumerate().map(|(i, t)| {
                         let t = *t;
                         div()
@@ -4560,7 +4774,7 @@ impl Render for SettingsView {
                             })
                             .when(i != selected, |d| d.hover(|s| s.bg(c(p.tree_hover))))
                             .child(div().w(px(14.)).child(if t == now { "●" } else { "○" }))
-                            .child(row_label(t.name(), t.name()))
+                            .child(row_label(t.name(), t.name(), t.name()))
                             .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
                                 this.selected = i;
                                 cx.emit(SettingsEvent::Theme(t));
@@ -4578,11 +4792,15 @@ impl Render for SettingsView {
                             cx,
                         )
                         .mt_2()
-                            .child(div().text_color(c(p.ui_muted)).child(t!(
+                        .flex_wrap()
+                        .child(options::option_note(
+                            format!("settings-theme-{i}-note"),
+                            t!(
                                 "settings-appearance-sync-themes",
                                 dark = &a.dark_theme,
                                 light = &a.light_theme
-                            )))
+                            ),
+                        ))
                     })
                     .child({
                         let i = ThemeId::ALL.len() + 2;
@@ -4594,9 +4812,11 @@ impl Render for SettingsView {
                             t!("settings-appearance-compact-mode"),
                             cx,
                         )
-                            .child(div().text_color(c(p.ui_muted)).child(
-                                t!("settings-appearance-compact-mode-hint"),
-                            ))
+                        .flex_wrap()
+                        .child(options::option_note(
+                            format!("settings-theme-{i}-note"),
+                            t!("settings-appearance-compact-mode-hint"),
+                        ))
                     })
                     .child({
                         let i = ThemeId::ALL.len() + 3;
@@ -4608,9 +4828,11 @@ impl Render for SettingsView {
                             t!("settings-appearance-startup-animation"),
                             cx,
                         )
-                            .child(div().text_color(c(p.ui_muted)).child(
-                                t!("settings-appearance-startup-animation-hint"),
-                            ))
+                        .flex_wrap()
+                        .child(options::option_note(
+                            format!("settings-theme-{i}-note"),
+                            t!("settings-appearance-startup-animation-hint"),
+                        ))
                     })
                     .child({
                         let i = ThemeId::ALL.len() + 4;
@@ -4622,15 +4844,35 @@ impl Render for SettingsView {
                             t!("settings-appearance-button-names"),
                             cx,
                         )
-                            .child(div().text_color(c(p.ui_muted)).child(
-                                t!("settings-appearance-button-names-hint"),
-                            ))
+                        .flex_wrap()
+                        .child(options::option_note(
+                            format!("settings-theme-{i}-note"),
+                            t!("settings-appearance-button-names-hint"),
+                        ))
                     })
-                    .child(self.language_row(ThemeId::ALL.len() + 5, cx))
+                    .child({
+                        let i = ThemeId::ALL.len() + 5;
+                        let on = self.ide.preview.enabled;
+                        self.option_row(
+                            ("settings-theme", i),
+                            format!("settings-theme-{i}"),
+                            options::Mark::Check(on),
+                            t!("settings-appearance-previews"),
+                            cx,
+                        )
+                        .flex_wrap()
+                        .child(options::option_note(
+                            format!("settings-theme-{i}-note"),
+                            t!("settings-appearance-previews-hint"),
+                        ))
+                    })
+                    .child(self.language_row(ThemeId::ALL.len() + 6, cx))
                     .child(
-                        div().pt_1().text_xs().text_color(c(p.ui_muted)).child(
-                            t!("settings-appearance-sync-note"),
-                        ),
+                        div()
+                            .pt_1()
+                            .text_xs()
+                            .text_color(c(p.ui_muted))
+                            .child(t!("settings-appearance-sync-note")),
                     )
                     .into_any_element()
             }
@@ -4640,7 +4882,7 @@ impl Render for SettingsView {
                     .plugins_dir
                     .as_ref()
                     .map(|d| d.display().to_string())
-                    .unwrap_or_else(|| "no settings folder".into());
+                    .unwrap_or_else(|| protected!("settings-plugin-list-no-folder").to_string());
                 // At least the area's height, so the folder stands at its foot; taller, the page
                 // rolls (`SPEC-0105` v8 behaviour 12).
                 div()
@@ -4654,35 +4896,40 @@ impl Render for SettingsView {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(div().flex_1().text_color(c(p.ui_muted)).child("Installed"))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_color(c(p.ui_muted))
+                                    .child(t!("settings-part-installed")),
+                            )
                             .child(
                                 crate::metrics::button(
                                     "install-plugin",
-                                    "Install Plugin from Disk…",
+                                    t!("settings-part-install-plugin-from-disk"),
                                     false,
                                 )
                                 .relative()
                                 // Opens the file dialog; installing waits for the review.
                                 .semantics(
-                                    crate::semantics::Semantics::new(crate::semantics::Role::Button)
-                                        .name("Install Plugin from Disk…")
-                                        .test_id("settings-plugins-install-from-disk")
-                                        .action(crate::semantics::AxAction::Click)
-                                        .effects(&[crate::semantics::Effect::None]),
+                                    crate::semantics::Semantics::new(
+                                        crate::semantics::Role::Button,
+                                    )
+                                    .name(t!("settings-part-install-plugin-from-disk"))
+                                    .test_id("settings-plugins-install-from-disk")
+                                    .action(crate::semantics::AxAction::Click)
+                                    .effects(&[crate::semantics::Effect::None]),
                                 )
                                 .on_click(cx.listener(
                                     |this, _: &gpui::ClickEvent, _, cx| this.choose_plugin_file(cx),
                                 )),
                             ),
                     )
-                    .child(
-                        div().text_color(c(p.ui_muted)).text_xs().child(
-                            ferris_idea_ui::keymap::local_keys(
-                                "Enter enables or disables · Space grants or withdraws its permissions · ⇧Delete revokes network grants · Delete twice removes · ⌘O installs",
-                                cfg!(target_os = "macos"),
-                            ),
+                    .child(div().text_color(c(p.ui_muted)).text_xs().child(
+                        ferris_idea_ui::keymap::local_keys(
+                            protected!("settings-plugin-list-help").as_str(),
+                            cfg!(target_os = "macos"),
                         ),
-                    )
+                    ))
                     .when_some(self.plugin_review.clone(), |d, (_, review)| {
                         d.child(self.plugin_review_box(&review, cx))
                     })
@@ -4691,7 +4938,7 @@ impl Render for SettingsView {
                             div()
                                 .py_2()
                                 .text_color(c(p.ui_muted))
-                                .child("No plugins installed."),
+                                .child(protected!("settings-plugin-list-empty").to_string()),
                         )
                     })
                     .children(self.plugins.iter().enumerate().map(|(i, pl)| {
@@ -4706,7 +4953,7 @@ impl Render for SettingsView {
                                         m.description.as_str()
                                     },
                                     // What it contributes (SPEC-0211 behaviour 1).
-                                    ferris_idea_plugins::contributions(m).join(" · "),
+                                    said::contributions(m).join(" · "),
                                     // The access it asks for and whether it has it (SPEC-0156,
                                     // SPEC-0276).
                                     m.permissions
@@ -4715,14 +4962,23 @@ impl Render for SettingsView {
                                             let on = self.plugins_dir.as_deref().is_some_and(|d| {
                                                 ferris_idea_plugins::granted(d, &pl.file, *perm)
                                             });
-                                            format!(
-                                                " · {} ({})",
-                                                perm.describe(),
-                                                if on { "granted" } else { "not granted" }
-                                            )
+                                            let right = said::right(*perm);
+                                            let said = if on {
+                                                protected!("settings-plugin-granted", right = right)
+                                            } else {
+                                                protected!(
+                                                    "settings-plugin-not-granted",
+                                                    right = right
+                                                )
+                                            };
+                                            format!(" · {said}")
                                         })
                                         .collect::<String>(),
-                                    if pl.enabled { "" } else { " · disabled" }
+                                    if pl.enabled {
+                                        String::new()
+                                    } else {
+                                        format!(" · {}", protected!("settings-plugin-disabled"))
+                                    }
                                 ),
                             ),
                             None => (pl.file.clone(), pl.problem.clone().unwrap_or_default()),
@@ -4795,10 +5051,11 @@ impl Render for SettingsView {
             (f32::from(viewport.width), f32::from(viewport.height)),
             dialog_top(),
         );
+        let list_width = page_list_width(width, window);
         let thumb = c(p.ui_dim).opacity(0.6);
         // A page taller than its area rolls as a whole; Keymap and Inspections roll their lists.
         self.reveal_in_table();
-        let body = if crate::settings_model::page_rolls_itself(page) && !self.misses() {
+        let body = if crate::settings_model::page_rolls_itself(page) && !self.covered() {
             div()
                 .flex_1()
                 .min_h_0()
@@ -4811,29 +5068,45 @@ impl Render for SettingsView {
                 .min_h_0()
                 .flex()
                 .child(
+                    // Around what rolls: inside it the area's node would roll away with the rows.
                     div()
-                        .id("settings-page-area")
                         .relative()
                         .semantics(
                             crate::semantics::Semantics::new(crate::semantics::Role::Group)
-                                .name("Page")
+                                .name(t!("settings-area-page"))
                                 .test_id("settings-page-area"),
                         )
                         .flex_1()
                         .min_w_0()
                         .h_full()
-                        .overflow_y_scroll()
-                        .track_scroll(&self.page_scroll)
-                        .p_3()
-                        .child(content),
+                        .child(
+                            div()
+                                .id("settings-page-area")
+                                .size_full()
+                                .overflow_y_scroll()
+                                .track_scroll(&self.page_scroll)
+                                .p_3()
+                                .child(content),
+                        ),
                 )
                 .child(crate::scroll_bar::vertical(
                     "settings-page-scrollbar",
-                    "Page",
+                    t!("settings-area-page"),
                     &self.page_scroll,
                     thumb,
                 ))
                 .into_any_element()
+        };
+        let body = match rights_head {
+            Some(head) => div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .child(head)
+                .child(body)
+                .into_any_element(),
+            None => body,
         };
         let input = cx.entity();
         let input_focus = self.focus.clone();
@@ -4856,6 +5129,7 @@ impl Render for SettingsView {
             )
             .track_focus(&self.focus)
             .occlude()
+            .capture_any_mouse_down(cx.listener(Self::follow_mouse))
             .capture_key_down(cx.listener(Self::on_field_key))
             .on_key_down(cx.listener(Self::on_key))
             .w(px(width))
@@ -4872,7 +5146,7 @@ impl Render for SettingsView {
             // The first of its children, so that the others are in it.
             .semantics(
                 Semantics::new(Role::Dialog)
-                    .name("Settings")
+                    .name(t!("settings-title"))
                     .test_id("settings-dialog"),
             )
             .child(
@@ -4883,7 +5157,20 @@ impl Render for SettingsView {
                     .items_center()
                     .border_b_1()
                     .border_color(c(p.separator))
-                    .child(div().flex_1().child(t!("settings-title")))
+                    // The filter stands over the page, beside the search.
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(list_width - 12.))
+                            .child(t!("settings-title")),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .child(self.lowering_filter(cx)),
+                    )
                     .child(self.close_button(cx)),
             )
             .child(
@@ -4893,7 +5180,7 @@ impl Render for SettingsView {
                     .min_h_0()
                     .child(
                         div()
-                            .w(px(200.))
+                            .w(px(list_width))
                             .flex_none()
                             .pt_2()
                             .border_r_1()
@@ -4963,6 +5250,7 @@ impl Render for SettingsView {
                                             .name(t!("settings-search"))
                                             .value(self.query.clone())
                                             .selected(self.query_marked)
+                                            .announced(self.key_zone() == KeyZone::Search)
                                             .test_id("settings-search")
                                             .action(AxAction::Click)
                                             .effects(&[Effect::None]),
@@ -4988,7 +5276,7 @@ impl Render for SettingsView {
                                     )
                                     .child(crate::scroll_bar::vertical(
                                         "settings-pages-scrollbar",
-                                        "Pages",
+                                        t!("settings-area-pages"),
                                         &self.page_list_scroll,
                                         thumb,
                                     )),
@@ -5061,7 +5349,7 @@ impl SettingsView {
                 .inset_0()
                 .semantics(
                     Semantics::new(Role::Group)
-                        .name("Connect the Claude Agent")
+                        .name(protected!("settings-token-sheet"))
                         .test_id("settings-token-sheet"),
                 )
                 .rounded(px(8.))
@@ -5074,6 +5362,33 @@ impl SettingsView {
                 .into_any_element(),
         )
     }
+}
+
+/// The width of the page list in a dialog `dialog` wide: as wide as its longest name needs, so that
+/// the names stand in one line and the whole list fits a usual window (`SPEC-0105` v8 behaviour 12),
+/// but never much more than a quarter of the dialog, where a long name wraps. All pages count, not
+/// only those a search lists, so that the list keeps its width while somebody types.
+fn page_list_width(dialog: f32, window: &Window) -> f32 {
+    // Margins, padding and the scroll bar with the border beside a name.
+    const BESIDE: f32 = 8. + 24. + 9.;
+    let name = crate::workbench_view::measure(window, 13.);
+    let small = crate::workbench_view::measure(window, 12.);
+    let needed = crate::settings_model::pages("")
+        .into_iter()
+        .flat_map(|pg| {
+            let indent = if pg.group().is_some() { 12. } else { 0. };
+            let mark = if pg.scope().0 == crate::settings_model::Scope::Project {
+                8. + small(&t!("settings-page-of-project"))
+            } else {
+                0.
+            };
+            let group = pg.group_shown().map_or(0., |g| name(&g));
+            [name(&pg.shown()) + indent + mark, group]
+        })
+        .fold(0., f32::max);
+    (needed + BESIDE)
+        .ceil()
+        .clamp(200., (dialog * 0.264).max(200.))
 }
 
 /// How far the dialog's top stands below the window's: 40 points below the toolbar (`SPEC-0105`
@@ -5110,6 +5425,7 @@ pub(crate) const AI_COMPLETION_USES_ROW: usize = 9;
 pub(crate) const AI_SERVICE_ROW: usize = 3;
 
 /// The example text the Font page's preview starts with; it can be edited.
+// not-shown: a sample of code
 const FONT_PREVIEW: &str = "fn main() -> Result<(), Error> {\n    println!(\"Hello, Ferris IDEA\"); // 0O 1lI != <= ->\n    Ok(())\n}\n";
 
 /// A setting's label on its page; while the search text matches it, it is marked with a frame
@@ -5140,25 +5456,40 @@ pub(crate) fn hit_label(
 
 /// The label of the setting that writes `key`, in the language shown, marked as [`hit_label`].
 fn setting_label(key: &str, query: &str, p: &Palette) -> gpui::Div {
-    let label = crate::settings_rows::by_key(key).map_or_else(String::new, |r| r.shown());
-    options::row_label(&label, hit_label(label.clone(), query, p))
+    let row = crate::settings_rows::by_key(key);
+    let label = row.map_or_else(String::new, |r| r.shown());
+    let drawn = hit_label(label.clone(), query, p);
+    options::row_label(row.map_or("", |r| r.label), &label, drawn)
+}
+
+/// How a completion is asked for, in the language of the interface.
+fn request_style_name(style: ferris_idea_core::CompletionApi) -> String {
+    match style {
+        ferris_idea_core::CompletionApi::Chat => t!("settings-request-chat"),
+        ferris_idea_core::CompletionApi::Fim => t!("settings-request-fim"),
+    }
 }
 
 /// The note after a model list arrived: its first ids, or why there is none.
-fn models_note(note: &str, models: Result<Vec<String>, ferris_idea_ai::AiError>) -> String {
+fn models_note(note: &str, models: Result<Vec<String>, String>) -> String {
     match models {
-        Ok(ids) if ids.is_empty() => format!("{note}; the endpoint lists no models"),
+        Ok(ids) if ids.is_empty() => t!("settings-models-none", note = note),
         Ok(ids) => {
             let shown: Vec<&str> = ids.iter().take(12).map(String::as_str).collect();
             let more = ids.len().saturating_sub(shown.len());
-            let tail = if more > 0 {
-                format!(" and {more} more")
+            let models = shown.join(", ");
+            if more > 0 {
+                t!(
+                    "settings-models-more",
+                    note = note,
+                    models = models,
+                    more = more
+                )
             } else {
-                String::new()
-            };
-            format!("{note}; models: {}{tail}", shown.join(", "))
+                t!("settings-models", note = note, models = models)
+            }
         }
-        Err(e) => format!("{note}; no model list: {e}"),
+        Err(e) => t!("settings-models-failed", note = note, why = e.to_string()),
     }
 }
 
@@ -5248,7 +5579,13 @@ mod tests {
         ]
         .concat();
         // Labels drawn through the message catalogue are its English messages (SPEC-0369).
-        let english = include_str!("../../i18n/locales/en/settings.ftl");
+        let english = concat!(
+            include_str!("../../i18n/locales/en/settings.ftl"),
+            include_str!("../../i18n/locales/en/rights.ftl"),
+            include_str!("../../i18n/locales/en/settings-guarded.ftl"),
+            include_str!("../../i18n/locales/en/settings-pages.ftl"),
+            include_str!("../../i18n/locales/en/settings-rows.ftl")
+        );
         let messages: Vec<&str> = english
             .lines()
             .filter_map(|l| l.split_once(" = ").map(|(_, v)| v.trim()))

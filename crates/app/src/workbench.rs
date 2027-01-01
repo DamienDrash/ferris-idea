@@ -230,6 +230,8 @@ fn start(
             .collect();
         ferris_idea_workbench::queue_opened(files);
     });
+    // A click on the icon in the Dock while no window is open (SPEC-0393 behaviour 8).
+    app.on_reopen(ferris_idea_workbench::agents_unseen::reopened);
     crate::no_window::run(app, move |cx: &mut App| {
         with_startup_animation(
             splash && !selftest,
@@ -384,13 +386,23 @@ pub(crate) fn run_started(
     // The window's language: the setting, the system's or FERRIS_IDEA_LANG; the self-test keeps
     // English unless FERRIS_IDEA_LANG asks otherwise (SPEC-0369 behaviours 8-10, 13).
     if !selftest || std::env::var_os(ferris_idea_workbench::language::ENV).is_some() {
-        let settings = ferris_idea_workbench::appearance::ide_settings(cx);
-        ferris_idea_workbench::language::apply_at_start(&settings);
+        use ferris_idea_workbench::language;
+        // First, so nothing that takes keys for itself stands before the way back from a language
+        // of the person's own (SPEC-0369 behaviour 37).
+        language::way_back::install(cx);
+        language::start(language::AT_START, cx);
     }
     ferris_idea_workbench::keymaps::load(cx);
     // A key press hides the shown tooltip (SPEC-0294 behaviour 6).
     ferris_idea_workbench::tips::install(cx);
     ferris_idea_workbench::menu_bar::install(cx);
+    // Agents without a window: the sign on the icon in the Dock and its menu (SPEC-0393
+    // behaviour 8).
+    #[cfg(all(target_os = "macos", not(test)))]
+    cx.set_global(ferris_idea_workbench::agents_unseen::IconSign(
+        std::rc::Rc::new(crate::app_icon::sign),
+    ));
+    ferris_idea_workbench::agents_unseen::install(cx);
     // MCP over HTTP for agents (SPEC-0221); the self-test keeps its discovery file to itself.
     let discovery = if selftest {
         Some(std::env::temp_dir().join(format!(
@@ -13589,7 +13601,7 @@ fn prompt_keys_steps() -> Vec<Step> {
 }
 
 /// SPEC-0221 v3 AK-5 and AK-8, SPEC-0220 AK-3: MCP over HTTP is off by default and switching it on
-/// in Settings › Tools › AI Assistant starts the server; an unsaved edit is in the document registry and a
+/// in Settings › Tools › Permissions & Access starts the server; an unsaved edit is in the document registry and a
 /// client over HTTP reads it while Settings is open; switching `mcp.http` off closes the port.
 fn mcp_http_steps() -> Vec<Step> {
     use ferris_idea_workbench::settings_model::Page;
@@ -13615,13 +13627,13 @@ fn mcp_http_steps() -> Vec<Step> {
         Step::Act(Box::new(|b, _, cx| {
             if let Some(v) = b.settings_dialog() {
                 v.update(cx, |v, cx| {
-                    v.show(Page::Ai, cx);
+                    v.show(Page::AgentRights, cx);
                     v.toggle_mcp_http(cx);
                 });
             }
         })),
         Step::Expect(
-            "switching it on in Settings › Tools › AI Assistant starts the server at once",
+            "switching it on in Settings › Tools › Permissions & Access starts the server at once",
             Box::new(|_, cx| {
                 ferris_idea_workbench::appearance::ide_settings(cx).mcp.http
                     && crate::mcp_http::running(cx).is_some()
@@ -13713,7 +13725,7 @@ fn mcp_http_steps() -> Vec<Step> {
         Step::Act(Box::new(|b, _, cx| {
             if let Some(v) = b.settings_dialog() {
                 v.update(cx, |v, cx| {
-                    v.show(Page::Ai, cx);
+                    v.show(Page::AgentRights, cx);
                     v.toggle_mcp_http(cx);
                 });
             }
@@ -16473,7 +16485,7 @@ fn dialect_steps() -> Vec<Step> {
                     let v = v.read(cx);
                     v.form(cx).dialect == ferris_idea_workbench::Dialect::SqlServer
                         && v.note()
-                            .is_some_and(|(n, error)| *error && n.contains("127.0.0.1:1"))
+                            .is_some_and(|(n, error)| error && n.contains("127.0.0.1:1"))
                 })
             }),
         ),
@@ -16502,7 +16514,7 @@ fn dialect_steps() -> Vec<Step> {
                 b.connection_dialog().is_some_and(|v| {
                     v.read(cx)
                         .note()
-                        .is_some_and(|(n, error)| *error && n.contains("127.0.0.1:1"))
+                        .is_some_and(|(n, error)| error && n.contains("127.0.0.1:1"))
                 })
             }),
         ),
@@ -16868,7 +16880,7 @@ fn plugin_network_steps() -> Vec<Step> {
         b.connection_dialog().is_some_and(|v| {
             v.read(cx)
                 .note()
-                .is_some_and(|(n, e)| *e == error && n.contains(text))
+                .is_some_and(|(n, e)| e == error && n.contains(text))
         })
     }
     // A connector plugin that answers without connecting anywhere.
@@ -17102,7 +17114,7 @@ fn connection_steps() -> Vec<Step> {
                 b.connection_dialog().is_some_and(|v| {
                     let v = v.read(cx);
                     v.note()
-                        .is_some_and(|(n, error)| *error && !n.contains("pw1234"))
+                        .is_some_and(|(n, error)| error && !n.contains("pw1234"))
                         && v.form(cx).dialect == ferris_idea_workbench::Dialect::Sqlite
                         && v.url(cx).is_some_and(|u| u.starts_with("sqlite:"))
                 })
@@ -17122,7 +17134,7 @@ fn connection_steps() -> Vec<Step> {
             Box::new(|b, cx| {
                 b.connection_dialog().is_some_and(|v| {
                     v.read(cx).note().is_some_and(|(n, error)| {
-                        *error && n.contains("Query timeout must be a whole number")
+                        error && n.contains("Query timeout must be a whole number")
                     })
                 })
             }),
@@ -20194,8 +20206,9 @@ fn settings_steps() -> Vec<Step> {
                     .is_some_and(|v| v.read(cx).pages() == Page::ALL)
             }),
         ),
-        // SPEC-0388 behaviour 67: Tab never changes the page, it goes to the page list; the arrow
-        // keys go through the pages of Appearance & Behavior to Keymap.
+        // SPEC-0388 behaviour 67: Tab never changes the page, it goes over the filter to the page
+        // list; the arrow keys go through the pages of Appearance & Behavior to Keymap.
+        Step::Key("tab", None),
         Step::Key("tab", None),
         Step::Expect(
             "Tab goes from the search to the page list and keeps the page",

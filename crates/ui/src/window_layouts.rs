@@ -20,6 +20,7 @@ pub const MAX_NAME: usize = 64;
 /// Most saved layouts (behaviour 4).
 pub const MAX_LAYOUTS: usize = 50;
 /// Title of the default layout; no saved layout has this name (behaviour 2).
+// shown-as-messages: crates/workbench/src/menu_texts.rs::every_name_in_the_tables_is_an_english_message
 pub const DEFAULT_TITLE: &str = "Default";
 
 /// Prefix of the action that applies the layout named after it (behaviour 6).
@@ -389,12 +390,14 @@ impl Layouts {
     }
 
     /// The entries of the Layouts submenu (behaviour 12).
+    // shown-as-messages: crates/workbench/src/menu_texts.rs::every_name_in_the_tables_is_an_english_message
     pub fn menu(&self) -> Vec<MenuItem> {
         let mut out = vec![
             MenuItem::action(DEFAULT_TITLE, "RestoreFactoryDefaultLayout")
                 .checked(self.active.is_none()),
             MenuItem::Separator,
         ];
+        // not-shown-from: menu entries, worded by the menu tables under these names
         for (name, _) in &self.list {
             let selected = self.active.as_deref() == Some(name.as_str());
             let mut items = if selected {
@@ -428,6 +431,7 @@ impl Layouts {
                 .enabled(self.active.is_some()),
             MenuItem::action("Save Current Layout as New…", "StoreNewLayout"),
         ]);
+        // not-shown-to-here
         out
     }
 

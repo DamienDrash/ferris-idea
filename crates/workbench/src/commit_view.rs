@@ -86,6 +86,8 @@ pub enum CommitEvent {
     HeldBack,
     /// A text for the status bar (v10 behaviour 22: the message history).
     Status(String),
+    /// Something did not happen; the status bar says what.
+    Failed(String),
 }
 
 /// The last commit, for the amend switch (v5 behaviour 13).
@@ -215,6 +217,14 @@ fn host_status(
             message: d.message.trim_end().to_owned(),
         });
     Ok((status, last))
+}
+
+/// A row's name for a screen reader: a changelist's as it is drawn.
+fn shown_label(row: &Row) -> String {
+    match row.kind {
+        RowKind::Changelist { .. } => crate::changelist_model::shown_name(&row.label),
+        _ => row.label.clone(),
+    }
 }
 
 impl CommitView {
@@ -487,7 +497,7 @@ impl CommitView {
         }
         if self.files_elsewhere() {
             cx.emit(CommitEvent::Status(
-                crate::commit_model::NO_REMOTE_MESSAGE_HISTORY.into(),
+                crate::commit_model::no_remote_message_history(),
             ));
             return;
         }
@@ -499,7 +509,7 @@ impl CommitView {
                 crate::commit_model::history_unreadable(why),
             )),
             (None, None) => cx.emit(CommitEvent::Status(
-                crate::commit_model::NO_MESSAGE_HISTORY.into(),
+                crate::commit_model::no_message_history(),
             )),
             (Some(_), None) => {
                 self.history_scroll = gpui::ScrollHandle::new();
@@ -1015,7 +1025,7 @@ impl CommitView {
             && let Err(e) =
                 ferris_idea_core::commit_messages::remember_commit_message(&self.root, &message)
         {
-            cx.emit(CommitEvent::Status(crate::commit_model::history_not_saved(
+            cx.emit(CommitEvent::Failed(crate::commit_model::history_not_saved(
                 &e,
             )));
         }
@@ -1345,7 +1355,7 @@ impl CommitView {
 
     /// The words of a row above files: its name and how many files are below it.
     fn node(&self, row: &Row) -> Semantics {
-        pressed(Role::ListItem, row.label.clone())
+        pressed(Role::ListItem, shown_label(row))
             .description(t!("commit-files", n = row.paths.len()))
     }
 
@@ -1354,7 +1364,7 @@ impl CommitView {
     fn ticked(&self, row: &Row) -> Semantics {
         let all = row.paths.len();
         let some = row.paths.iter().filter(|p| self.list.is_checked(p)).count();
-        let said = pressed(Role::CheckBox, row.label.clone()).checked(all > 0 && some == all);
+        let said = pressed(Role::CheckBox, shown_label(row)).checked(all > 0 && some == all);
         if all < 2 {
             return said;
         }
@@ -1571,6 +1581,7 @@ impl CommitView {
                 .border_color(c(p.popup_border))
                 .bg(c(p.popup))
                 .children(lines.into_iter().map(|line| div().child(line)))
+                .children(crate::language::own_words())
                 .children((!again).then(|| {
                     div()
                         .id("commit-rollback-delete-added")
@@ -2039,7 +2050,7 @@ impl CommitView {
             )
             .when_some(self.history_list(cx), |d, list| d.child(list))
             .when(self.held, |d| {
-                let words = ferris_idea_i18n::t!("trust-held-commit");
+                let words = ferris_idea_i18n::protected!("trust-held-commit").to_string();
                 d.child(
                     div()
                         .id("commit-held")

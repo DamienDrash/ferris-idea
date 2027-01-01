@@ -10,6 +10,7 @@ tip-project-widget = Zuletzt geöffnete Projekte
 tip-branch-widget = Git-Branches
     .detail = Klicken für Branches und Git-Aktionen
 tip-save-button = Alles speichern
+tip-show-as = Diese Datei zeigen als
 tip-run-widget = Run-/Debug-Konfigurationen
 tip-run-button = Ausführen
 tip-stop-button = Stoppen

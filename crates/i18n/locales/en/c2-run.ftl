@@ -1,0 +1,44 @@
+### The Run tool window, run configurations and Run Anything (SPEC-0087, SPEC-0327).
+
+run-device-tab = { $name } was started by a paired device; choose the configuration to run it here
+run-test-source-missing = The source of test { $name } was not found
+run-more = More
+run-copy-command = Copy Command Line
+run-open-configuration = Open Run Configuration
+run-panel = Run
+run-no-test-run = No test run
+run-remembered = Shows a remembered run; choose the last run in the history
+run-rerun-failed = Rerun Failed Tests
+run-last-run = Last run
+run-not-saved = Not started: could not save { $file }
+run-not-saved-more = Not started: could not save { $file } and { $count } more
+run-cannot-start = Cannot start { $name }: { $reason }
+run-cannot-run = Cannot run program: { $error }
+run-report-error = Test report: { $error }
+run-tests-summary = Tests passed: { $passed }, failed: { $failed }, skipped: { $skipped }
+run-stopped-mark = (stopped)
+run-timed-out-mark = (timed out)
+run-finished = Process finished with exit code { $code }
+run-chain-stopped = Run stopped: { $name } failed
+run-page-opened = Opened { $url } in the default browser · Debug{ $keys } debugs it in Chrome with its own profile
+run-plugin-heading = From plugin: { $plugin } › { $kind }
+run-plugin-only-run = { $name }: plugin configurations can only be run
+run-plugin = Plugin
+run-type = Type
+run-program = Program
+run-arguments = Arguments
+run-none = (none)
+run-folder = Folder
+run-environment = Environment
+run-env-line = line { $line }: write NAME=value
+run-timeout-number = the timeout is a number of seconds
+run-task-line = task line { $line }: { $error }
+run-template-problem = Template { $kind }: { $problem }
+run-folder-exists = a folder of that name exists already
+run-no-folder = no folder { $name }
+run-row-command = Run command
+run-row-configuration = Run configuration
+run-row-recent = Recent command
+run-anything-error = Run Anything: { $reason }
+run-anything-remote = Run Anything runs typed commands on this machine only; in a remote project use the Terminal
+run-anything-empty = the command is empty

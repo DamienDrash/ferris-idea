@@ -262,6 +262,8 @@ enum Used {
     Inbox,
     /// The list of hosted agents, asked for over MCP.
     List,
+    /// Nothing, and the person answers Keep Agents Running.
+    Kept,
 }
 
 /// `SPEC-0393` AK-2: closing a project window with an agent at work asks, and after *Stop and Close*
@@ -309,6 +311,46 @@ fn closed_agent_list_child(cx: &mut TestAppContext) {
     closed_agent(Used::List, cx);
 }
 
+/// `SPEC-0393` AK-1: with Keep Agents Running the same agent goes on without the window, its request
+/// waits, and the project opened again shows it; with the last answer Escape gives, nothing closes.
+#[test]
+fn a_closed_window_keeps_its_agent_when_the_person_says_so() {
+    in_a_home_of_its_own("closed_agent_kept_child", ai_features_on);
+}
+
+#[gpui::test]
+fn closed_agent_kept_child(cx: &mut TestAppContext) {
+    closed_agent(Used::Kept, cx);
+}
+
+/// The window of `root` closed with Keep: what then holds, until the project is open again.
+fn kept_agent(
+    root: &Path,
+    id: &str,
+    running: &dyn Fn() -> usize,
+    ticks: &dyn Fn() -> u64,
+    cx: &mut TestAppContext,
+) {
+    use ferris_idea_core::{agent_host, agent_keeper};
+    let written = ticks();
+    std::thread::sleep(Duration::from_secs(4));
+    cx.run_until_parked();
+    assert!(ticks() > written, "it works on");
+    let kept = agent_keeper::kept();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!((kept[0].root.as_path(), kept[0].waiting()), (root, 1));
+
+    let new = cx.update(|cx| project_windows::open_project(root, cx));
+    assert_eq!(new, Ok(true));
+    cx.run_until_parked();
+    assert!(agent_keeper::kept().is_empty(), "it has a window");
+    let s = agent_host::shared(root).snapshot(id).unwrap();
+    assert!(!s.exited && s.pending_approvals.len() == 1, "{s:?}");
+    ferris_idea_core::end_started_programs(agent_host::ending::Grace::NONE);
+    assert_eq!(running(), 0);
+    println!("child done");
+}
+
 fn ai_features_on(home: &Path) {
     std::fs::write(home.join("config/settings.toml"), "[ai]\nenabled = true\n").unwrap();
 }
@@ -333,7 +375,7 @@ fn closed_agent(used: Used, cx: &mut TestAppContext) {
     match used {
         Used::Chat => bench.update_in(vcx, |b, window, cx| b.show_ai_chat(false, window, cx)),
         Used::Inbox => bench.update_in(vcx, |b, window, cx| b.open_inbox(window, cx)),
-        Used::Nothing | Used::List => {}
+        Used::Nothing | Used::List | Used::Kept => {}
     }
     vcx.run_until_parked();
 
@@ -405,8 +447,25 @@ fn closed_agent(used: Used, cx: &mut TestAppContext) {
     vcx.run_until_parked();
     let asked = bench.read_with(vcx, |b, _| b.drawn_question().map(|q| format!("{q:?}")));
     let asked = asked.expect("closing asks about the agent");
-    assert!(asked.contains("ended when the window closes"), "{asked}");
-    bench.update_in(vcx, |b, window, cx| b.answer_drawn_question(0, window, cx));
+    assert!(
+        asked.contains("Agents are still working in greeter"),
+        "{asked}"
+    );
+    if used == Used::Kept {
+        // Escape closes nothing and ends nothing.
+        bench.update_in(vcx, |b, window, cx| b.answer_drawn_question(2, window, cx));
+        vcx.run_until_parked();
+        assert!(bench.read_with(vcx, |b, _| b.drawn_question().is_none()));
+        assert!(running() >= before);
+        bench.update_in(vcx, |b, window, cx| {
+            b.menu_action("CloseProject", window, cx)
+        });
+        vcx.run_until_parked();
+    }
+    let answer = usize::from(used != Used::Kept);
+    bench.update_in(vcx, |b, window, cx| {
+        b.answer_drawn_question(answer, window, cx)
+    });
     drop(bench);
     let cx = &mut vcx.cx;
     cx.run_until_parked();
@@ -415,6 +474,9 @@ fn closed_agent(used: Used, cx: &mut TestAppContext) {
             .is_none()
     );
 
+    if used == Used::Kept {
+        return kept_agent(&root, &id, &running, &ticks, cx);
+    }
     let end = Instant::now() + Duration::from_secs(8);
     while running() > 0 && Instant::now() < end {
         cx.executor().advance_clock(Duration::from_millis(250));
@@ -578,7 +640,8 @@ fn late_agent(stage: StartIs, cx: &mut TestAppContext) {
     });
     vcx.run_until_parked();
     if bench.read_with(vcx, |b, _| b.drawn_question().is_some()) {
-        bench.update_in(vcx, |b, window, cx| b.answer_drawn_question(0, window, cx));
+        // Stop Agents and Close.
+        bench.update_in(vcx, |b, window, cx| b.answer_drawn_question(1, window, cx));
     }
     drop(bench);
     let cx = &mut vcx.cx;

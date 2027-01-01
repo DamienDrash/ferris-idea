@@ -112,14 +112,14 @@ impl Refusal {
     /// The status line's text for a side titled `title`.
     pub fn message(self, title: &str) -> String {
         match self {
-            Self::Fixed => format!("{title} is not a file of the project: it cannot be changed"),
+            Self::Fixed => t!("diff-acts-fixed", title = title),
             Self::Remote => {
-                format!("{title} belongs to a remote project: the diff viewer does not change it")
+                t!("diff-acts-remote", title = title)
             }
-            Self::Missing => format!("{title} no longer exists: nothing was changed"),
-            Self::ReadOnlyFile => format!("{title} is read-only: nothing was changed"),
+            Self::Missing => t!("diff-acts-missing", title = title),
+            Self::ReadOnlyFile => t!("diff-acts-read-only", title = title),
             Self::ReadOnlyEditor => {
-                format!("{title} is read-only in the editor: nothing was changed")
+                t!("diff-acts-editor-read-only", title = title)
             }
         }
     }
@@ -139,32 +139,41 @@ pub fn refusal(side: &Side, facts: &TargetFacts) -> Option<Refusal> {
 }
 
 /// What taking says without a current difference.
-pub const NO_DIFFERENCE: &str = "No difference is selected: nothing to take";
+pub fn no_difference() -> String {
+    t!("diff-acts-none-selected")
+}
 /// What taking says when the target's lines are already those of the source.
-pub const ALREADY_EQUAL: &str = "The lines are already equal: nothing was changed";
+pub fn already_equal() -> String {
+    t!("diff-acts-equal")
+}
 /// What taking says when the sides changed since the viewer read them (behaviour 18).
-pub const SIDES_CHANGED: &str =
-    "The files changed since the diff was shown: nothing was written, the diff shows them now";
+pub fn sides_changed() -> String {
+    t!("diff-acts-sides-changed")
+}
 /// What Select Opposite Diff Pane says in the unified view (behaviour 19).
-pub const ONE_PANE: &str = "The unified view has one pane";
+pub fn one_pane() -> String {
+    t!("diff-acts-one-pane")
+}
 /// What the file actions say in a viewer without a list of files (behaviour 20).
-pub const NO_FILE_LIST: &str = "This diff has no list of files to go through";
+pub fn no_file_list() -> String {
+    t!("diff-acts-no-list")
+}
 
 /// What the file actions say at the end of the list (behaviour 20).
-pub fn no_further_file(forward: bool) -> &'static str {
+pub fn no_further_file(forward: bool) -> String {
     if forward {
-        "No next file to compare"
+        t!("diff-acts-no-next")
     } else {
-        "No previous file to compare"
+        t!("diff-acts-no-previous")
     }
 }
 
 /// What the first press of F7 (⇧F7) at the last (first) difference says (behaviour 21).
 pub fn press_again(forward: bool, file: &str) -> String {
     if forward {
-        format!("No further difference: press again to go to the next file, {file}")
+        t!("diff-acts-next-file", file = file)
     } else {
-        format!("No earlier difference: press again to go to the previous file, {file}")
+        t!("diff-acts-previous-file", file = file)
     }
 }
 
@@ -228,13 +237,11 @@ pub fn pane_line(rows: &[DiffRow], row: usize, pane: Pane) -> Option<usize> {
 
 /// What the status line says about the current pane (behaviour 19).
 pub fn pane_status(pane: Pane, title: &str, line: Option<usize>) -> String {
-    let side = match pane {
-        Pane::Left => "Left",
-        Pane::Right => "Right",
-    };
-    match line {
-        Some(line) => format!("{side} pane: {title}, line {line}"),
-        None => format!("{side} pane: {title}"),
+    match (pane, line) {
+        (Pane::Left, Some(line)) => t!("diff-acts-left-line", title = title, line = line),
+        (Pane::Right, Some(line)) => t!("diff-acts-right-line", title = title, line = line),
+        (Pane::Left, None) => t!("diff-acts-left", title = title),
+        (Pane::Right, None) => t!("diff-acts-right", title = title),
     }
 }
 

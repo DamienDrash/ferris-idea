@@ -2,6 +2,7 @@
 //! out of `workbench_view.rs` without a change (ROADMAP M8.8).
 
 use super::*;
+use ferris_idea_i18n::t;
 
 impl WorkbenchView {
     /// The active editor of the main group.
@@ -75,7 +76,7 @@ impl WorkbenchView {
             return;
         };
         if let Err(e) = ferris_idea_languages::highlighting::set_level(&self.root, &path, level) {
-            self.status = Some(format!("Cannot store the highlighting level: {e}"));
+            self.status = Some(t!("small-level-not-stored", why = e.to_string()));
         }
         editor.update(cx, |e, cx| {
             e.set_highlight_level(level);
@@ -158,7 +159,7 @@ impl WorkbenchView {
                     div()
                         .pt_1()
                         .text_color(c(p.ui_muted))
-                        .child("Highlighting level:"),
+                        .child(t!("small-level")),
                 )
                 .children(rows)
                 .into_any_element(),
@@ -465,10 +466,12 @@ impl WorkbenchView {
             .children(marks.into_iter().map(|m| {
                 let fraction = crate::diagnostics_model::stripe_fraction(m.line, lines);
                 let offset = m.offset;
+                // The mark keeps no inspection id: an own message has its source in front.
+                let shown = |s: &String| crate::finding_words::problem(s, None);
                 let tip = ferris_idea_ui::tooltip::Tip {
-                    title: m.messages.first().cloned().unwrap_or_default(),
+                    title: m.messages.first().map(shown).unwrap_or_default(),
                     shortcut: String::new(),
-                    details: m.messages.iter().skip(1).cloned().collect(),
+                    details: m.messages.iter().skip(1).map(shown).collect(),
                 };
                 div()
                     .id(("stripe-mark", m.line))

@@ -3,6 +3,7 @@
 //! profiles, seconds for cProfile, a size for memory profiles) and a description with total and
 //! self share, time and function; per file the SHA-256 digest of the text that was profiled.
 
+use ferris_idea_i18n::t;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -41,15 +42,7 @@ fn mark(run: &ProfileRun, p: &ferris_idea_profiler::Profile, cost: &LineCost) ->
     LineMark {
         line: cost.line.saturating_sub(1) as usize,
         label: time(cost.total),
-        detail: format!(
-            "Line {}: {} of the run ({}), self {} ({}) in {}",
-            cost.line,
-            percent(cost.total, p.total),
-            time(cost.total),
-            percent(cost.self_cost, p.total),
-            time(cost.self_cost),
-            cost.function
-        ),
+        detail: t!("profiler-line", line = cost.line, share = percent(cost.total, p.total).to_string(), total = time(cost.total).to_string(), own_share = percent(cost.self_cost, p.total).to_string(), own = time(cost.self_cost).to_string(), where = cost.function.to_string()),
         function: cost.function.clone(),
         reported: cost.file.clone(),
     }

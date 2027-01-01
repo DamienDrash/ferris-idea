@@ -4,6 +4,7 @@
 //! the Add Comment entry of the editor's menu. Pure: the window feeds it the room's answers, the
 //! texts of its documents and the time; nothing here touches a window or the network.
 
+use ferris_idea_i18n::t;
 use std::collections::BTreeMap;
 
 use serde_json::Value;
@@ -19,8 +20,9 @@ pub const MAX_TEXT: usize = 16 * 1024;
 /// again (behaviour 59), in milliseconds.
 pub const REFRESH_QUIET_MS: u64 = 800;
 /// The status line when the window cannot comment (behaviour 54).
-pub const CANNOT_COMMENT: &str =
-    "Comments need a project room and the role commenter or higher in it";
+pub fn cannot_comment() -> String {
+    t!("d2-comment-cannot")
+}
 
 /// One comment as the room lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -140,17 +142,13 @@ impl CommentMark {
 
     /// The mark's tooltip: "1 comment", "3 comments · 1 resolved thread".
     pub fn tooltip(&self) -> String {
-        let count = if self.comments == 1 {
-            "1 comment".to_owned()
-        } else {
-            format!("{} comments", self.comments)
-        };
+        let count = t!("d2-comment-count", n = self.comments);
         if self.open {
             count
         } else if self.threads == 1 {
-            format!("{count} · resolved")
+            t!("d2-comment-one-resolved", count = count)
         } else {
-            format!("{count} · all resolved")
+            t!("d2-comment-all-resolved", count = count)
         }
     }
 }
@@ -317,10 +315,10 @@ pub enum InputError {
 
 impl InputError {
     /// The line the popup shows.
-    pub fn text(self) -> &'static str {
+    pub fn text(self) -> String {
         match self {
-            Self::Empty => "Write a comment first",
-            Self::TooLong => "A comment has at most 16384 bytes",
+            Self::Empty => t!("d2-comment-empty"),
+            Self::TooLong => t!("d2-comment-too-long"),
         }
     }
 }
@@ -362,9 +360,9 @@ pub fn shown_text(text: &str) -> String {
 pub fn time_text(time: u64, now: u64) -> String {
     let age = now.saturating_sub(time) / 1000;
     match age {
-        a if a < 60 => "just now".to_owned(),
-        a if a < 3600 => format!("{} min ago", a / 60),
-        a if a < 86_400 => format!("{} h ago", a / 3600),
+        a if a < 60 => t!("d2-comment-just-now"),
+        a if a < 3600 => t!("d2-join-ago-minutes", n = a / 60),
+        a if a < 86_400 => t!("d2-join-ago-hours", n = a / 3600),
         _ => {
             let (y, m, d) = civil_day((time / 86_400_000) as i64);
             format!("{y:04}-{m:02}-{d:02}")
@@ -399,7 +397,7 @@ pub fn with_comment_entry(mut menu: Vec<MenuEntry>, room: Option<bool>) -> Vec<M
     menu.insert(
         at,
         MenuEntry::Item(MenuItem {
-            label: "Add Comment".to_owned(),
+            label: t!("d2-comment-add"),
             action: ADD_COMMENT.to_owned(),
             enabled,
             checked: false,

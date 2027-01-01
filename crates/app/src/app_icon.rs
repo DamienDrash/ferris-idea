@@ -35,3 +35,19 @@ pub fn install() -> bool {
 pub fn install() -> bool {
     false
 }
+
+/// Shows `text` on the icon in the Dock, `None` takes it away (`SPEC-0393` behaviour 8). Does nothing
+/// off the main thread.
+#[cfg(all(target_os = "macos", not(test)))]
+pub fn sign(text: Option<&str>) {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSApplication;
+    use objc2_foundation::NSString;
+
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let text = text.map(NSString::from_str);
+    let tile = NSApplication::sharedApplication(mtm).dockTile();
+    tile.setBadgeLabel(text.as_deref());
+}

@@ -43,11 +43,22 @@ impl Keys for KeymapKeys {
 /// Runs `action` on the terminal as an external client with `rights`, delivering what the engine
 /// plans; the error code when it is refused.
 fn drive(cx: &mut VisualTestContext, action: Action, rights: &[&str]) -> Result<(), ErrorCode> {
+    let terminal = Target::Locator(Locator::id("terminal-view"));
+    drive_on(cx, terminal, action, rights)
+}
+
+/// The same on `target`; the window sees the input as the driver's.
+pub(super) fn drive_on(
+    cx: &mut VisualTestContext,
+    target: Target,
+    action: Action,
+    rights: &[&str],
+) -> Result<(), ErrorCode> {
     let mut engine = Engine::new();
     let wid = cx.update(|window, _| semantics::window_id(window));
     let request = Request {
         op: Op::Act {
-            target: Target::Locator(Locator::id("terminal-view")),
+            target,
             action,
             level: None,
             force: false,
@@ -73,11 +84,11 @@ fn drive(cx: &mut VisualTestContext, action: Action, rights: &[&str]) -> Result<
         for cmd in out.commands {
             if let DriverCommand::Deliver { inputs, .. } = cmd {
                 for input in inputs {
-                    match input {
+                    semantics::synthesizing(|| match input {
                         Input::Key(k) => cx.simulate_keystrokes(&k.to_text()),
                         Input::Text { text } => cx.simulate_input(&text),
                         _ => {}
-                    }
+                    });
                 }
             }
         }

@@ -99,6 +99,15 @@ pub fn toggle_button<V: 'static>(
     cx: &mut Context<V>,
     flip: impl Fn(&mut V, &mut Context<V>) + 'static,
 ) -> impl IntoElement {
+    toggle(control, label, on).on_click(cx.listener(move |this, _, _, cx| flip(this, cx)))
+}
+
+/// The same button without what a click does.
+pub fn toggle(
+    control: &'static ferris_idea_ui::tooltip::Control,
+    label: &str,
+    on: bool,
+) -> gpui::Stateful<gpui::Div> {
     let p = crate::palette::Palette::current();
     use crate::tips::Tipped;
     div()
@@ -116,6 +125,5 @@ pub fn toggle_button<V: 'static>(
         })
         .when(!on, |d| d.text_color(crate::workbench_view::c(p.ui_muted)))
         .hover(|s| s.bg(crate::workbench_view::c(p.toolbar_hover)))
-        .child(label)
-        .on_click(cx.listener(move |this, _, _, cx| flip(this, cx)))
+        .child(label.to_owned())
 }

@@ -84,6 +84,9 @@ pub const MAIN_TOOLBAR: &[Control] = &[
     c("branch-widget", "Git Branches").detail("Click for branches and Git actions"),
     // SPEC-0061 v28 behaviour 76.
     c("save-button", "Save All").action("SaveAll"),
+    // SPEC-0394 behaviour 28.
+    // not-shown: the window shows tip-show-as
+    c("show-as", "Show This File As"),
     c("run-widget", "Run/Debug Configurations").action("ChooseRunConfiguration"),
     c("run-button", "Run").action("Run"),
     c("stop-button", "Stop").action("Stop"),
@@ -635,58 +638,6 @@ pub fn stripe(window: crate::tool_windows::ToolWindow, keymap: &Keymap, macos: b
     Tip::of_action(window.title(), window.action(), keymap, macos)
 }
 
-/// A ▶ run marker in the gutter (behaviour 4).
-pub fn run_marker(keymap: &Keymap, macos: bool) -> Tip {
-    Tip::of_action("Run", "RunClass", keymap, macos).with_detail("Click to run or debug")
-}
-
-/// A folding mark in the gutter (behaviour 4).
-pub fn fold_mark(folded: bool) -> Tip {
-    Tip::plain(if folded {
-        "Click to unfold"
-    } else {
-        "Click to fold"
-    })
-}
-
-/// What a breakpoint does besides stopping, for its tooltip.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct BreakpointFacts<'a> {
-    /// Switched off.
-    pub disabled: bool,
-    /// Condition expression.
-    pub condition: Option<&'a str>,
-    /// Pass count.
-    pub hit_condition: Option<&'a str>,
-    /// Message logged instead of stopping.
-    pub log_message: Option<&'a str>,
-    /// Why the running debug session could not bind it (`SPEC-0127` v5 behaviour 14).
-    pub not_bound: Option<&'a str>,
-}
-
-/// A breakpoint in the gutter (behaviour 4).
-pub fn breakpoint(facts: BreakpointFacts<'_>) -> Tip {
-    let mut tip = Tip::plain(if facts.disabled {
-        "Line breakpoint (disabled)"
-    } else {
-        "Line breakpoint"
-    });
-    if let Some(c) = facts.condition {
-        tip = tip.with_detail(format!("Condition: {c}"));
-    }
-    if let Some(h) = facts.hit_condition {
-        tip = tip.with_detail(format!("Pass count: {h}"));
-    }
-    if let Some(m) = facts.log_message {
-        tip = tip.with_detail(format!("Logs: {m}"));
-        tip = tip.with_detail("Does not suspend");
-    }
-    if let Some(r) = facts.not_bound {
-        tip = tip.with_detail(format!("Not bound: {r}"));
-    }
-    tip.with_detail("Right click to edit")
-}
-
 /// Colours of the tooltip box (behaviour 8).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TooltipColors {
@@ -1103,53 +1054,6 @@ mod tests {
             let tip = stripe(w, &mac, true);
             assert_eq!(tip.title, w.title());
         }
-    }
-
-    // SPEC-0294 AK-4.
-    #[test]
-    fn gutter_icons_explain_themselves() {
-        let mac = Keymap::bundled_macos();
-        assert_eq!(
-            run_marker(&mac, true).text(),
-            "Run ⌃⇧R\nClick to run or debug"
-        );
-        assert_eq!(fold_mark(false).text(), "Click to fold");
-        assert_eq!(fold_mark(true).text(), "Click to unfold");
-        assert_eq!(
-            breakpoint(BreakpointFacts::default()).text(),
-            "Line breakpoint\nRight click to edit"
-        );
-        let full = breakpoint(BreakpointFacts {
-            disabled: true,
-            condition: Some("i > 3"),
-            hit_condition: Some("2"),
-            log_message: Some("i={i}"),
-            not_bound: None,
-        });
-        assert_eq!(
-            full.text(),
-            "Line breakpoint (disabled)\nCondition: i > 3\nPass count: 2\nLogs: i={i}\nDoes not suspend\nRight click to edit"
-        );
-        let long = breakpoint(BreakpointFacts {
-            condition: Some(&"x".repeat(300)),
-            ..BreakpointFacts::default()
-        });
-        assert_eq!(long.details[0].chars().count(), MAX_DETAIL_CHARS);
-        assert!(long.details[0].ends_with('…'));
-    }
-
-    // SPEC-0127 v5 AK-9: a breakpoint the session did not bind says why, before the edit hint.
-    #[test]
-    fn breakpoint_not_bound_line() {
-        let tip = breakpoint(BreakpointFacts {
-            condition: Some("n == 2"),
-            not_bound: Some("no code at this line"),
-            ..BreakpointFacts::default()
-        });
-        assert_eq!(
-            tip.text(),
-            "Line breakpoint\nCondition: n == 2\nNot bound: no code at this line\nRight click to edit"
-        );
     }
 
     // SPEC-0294 AK-5 (the part without a window), behaviour 10.

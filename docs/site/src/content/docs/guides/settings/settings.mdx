@@ -36,8 +36,13 @@ or any setting on them match stay in the list, and on the page you see, the matc
 framed. **Keymap** stays in the list too, because it searches its actions by name, id and
 shortcut: typing `reformat` finds **Reformat Code** and its keys.
 
+**Lowers security** under the search field lists everything that lowers security, with its state and
+what it exposes, and the rights agents hold in each project. Choose an entry to go to its setting;
+the list itself changes nothing. The search text narrows it.
+
 With the keyboard alone: <kbd>↩</kbd> or <kbd>↓</kbd> in the search field goes to the first match.
-<kbd>Tab</kbd> goes in turn to the search field, the page list, the page and the buttons;
+<kbd>Tab</kbd> goes in turn to the search field, **Lowers security**, the page list, the page and the
+buttons;
 <kbd>↑</kbd> and <kbd>↓</kbd> choose a page in the list or a setting on the page, and
 <kbd>Space</kbd> or <kbd>↩</kbd> switches it. With the mouse, a click on a label switches its option.
 
@@ -62,7 +67,8 @@ With the keyboard alone: <kbd>↩</kbd> or <kbd>↓</kbd> in the search field go
 | | **Dev Containers** | which protections of a [dev container](/guides/remote/dev-containers/) you lifted for this project, and which registries its features may come from; only you can change them, no agent |
 | — | **Languages & Frameworks** | the language servers and runtimes found (read only) |
 | Tools | **Terminal** | the shell: [Use the terminal](/guides/terminal/terminal/#choose-the-shell) |
-| | **AI Assistant** | the chat's endpoint and model, and serving MCP over HTTP: [Connect an AI agent](/start/connect-an-agent/#connect-over-http-with-the-window) |
+| | **Permissions & Access** | what agents may do in every project, each right to take back: [Grant rights to an agent](/guides/ai/rights/); serving MCP over HTTP: [Connect an AI agent](/start/connect-an-agent/#connect-over-http-with-the-window); paired devices |
+| | **AI Assistant** | the chat's endpoint and model, inline completion, sessions and agents |
 | — | **Advanced Settings** | rarely changed settings in a flat list, each with its key and default |
 
 A line above each page says where its settings are stored, such as **IDE · settings.toml, the same

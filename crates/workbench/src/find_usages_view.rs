@@ -1,6 +1,7 @@
 //! The Find tool window for Find Usages (`SPEC-0293`): the search's tab, a vertical toolbar, the
 //! tree of usages grouped by file and a preview of the selected usage.
 
+use ferris_idea_i18n::t;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::PathBuf;
@@ -743,10 +744,10 @@ impl FindUsagesView {
                 return div()
                     .p_3()
                     .text_color(c(p.ui_muted))
-                    .child(format!(
-                        "Searching for usages of {}… {} s",
-                        self.symbol,
-                        since.elapsed().as_secs()
+                    .child(t!(
+                        "e4-searching-usages",
+                        symbol = self.symbol.to_string(),
+                        seconds = since.elapsed().as_secs()
                     ))
                     .into_any_element();
             }
@@ -940,7 +941,7 @@ impl Render for FindUsagesView {
                 div()
                     // The shared tool window header (SPEC-0061 v6 behaviour 33).
                     .map(crate::metrics::panel_header)
-                    .child(crate::metrics::panel_title("Find"))
+                    .child(crate::metrics::panel_title(t!("e4-find-window")))
                     .child(
                         div()
                             .px_2()

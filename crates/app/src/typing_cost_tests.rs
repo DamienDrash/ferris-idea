@@ -25,6 +25,41 @@ fn percentiles(mut all: Vec<f64>) -> [f64; 2] {
     [50, 95].map(|p| all[all.len() * p / 100])
 }
 
+/// The project window with a Markdown file as large as a preview may be, shown in Split.
+fn document<'a>(dir: &Path, cx: &'a mut TestAppContext) -> &'a mut VisualTestContext {
+    let root = dir.join("document");
+    std::fs::create_dir_all(&root).unwrap();
+    let file = root.join("large.md");
+    let part = "## Shelf\n\nBooks of the *old* town, see [the notes](notes.md).\n\n| Day | From |\n|:--|--:|\n| Friday | 10:00 |\n\n";
+    std::fs::write(&file, part.repeat((1 << 20) / part.len() - 40)).unwrap();
+    let handle = cx.add_window(move |_, cx| WorkbenchView::new(&root, cx));
+    let bench = handle.root(cx).unwrap();
+    let cx = VisualTestContext::from_window(handle.into(), cx).into_mut();
+    cx.simulate_resize(gpui::size(px(1700.), px(860.)));
+    cx.run_until_parked();
+    bench.update_in(cx, |b, window, cx| {
+        b.open(&file, window, cx);
+        b.focus_editor(window, cx);
+    });
+    cx.run_until_parked();
+    bench.update_in(cx, |b, window, cx| {
+        b.set_preview_view(ferris_idea_core::PreviewView::Split, window, cx);
+    });
+    bench
+        .read_with(cx, |b, _| b.active_editor_entity())
+        .expect("the file is open")
+        .update(cx, |e, cx| e.go_to(42, 4, cx));
+    for _ in 0..4 {
+        cx.run_until_parked();
+        redraw(cx);
+    }
+    let shown = bench.read_with(cx, |b, cx| {
+        b.preview_pane(cx).is_some_and(|p| p.read(cx).up_to_date())
+    });
+    assert!(shown, "the preview is beside the code");
+    cx
+}
+
 /// The project window with a generated Rust file of `lines` lines open, the caret in its middle.
 fn project<'a>(
     dir: &Path,
@@ -141,5 +176,19 @@ fn where_a_key_goes() {
         assert_in_budget("an arrow key", lines, arrows);
         assert_in_budget("a letter", lines, letters);
     }
+    // SPEC-0394 AK-16: with the preview beside a large document, slowly enough that every letter also
+    // meets a preview renewed since the last one.
+    let cx = document(&dir, &mut cx);
+    let mut letters = Vec::new();
+    for t in 0..turns {
+        letters.push(press(if t % 2 == 0 { "a" } else { "backspace" }, cx));
+        if t % 5 == 0 {
+            cx.executor().advance_clock(Duration::from_millis(1100));
+            cx.run_until_parked();
+        }
+    }
+    let letters = percentiles(letters);
+    println!("letter with a preview in Split: {letters:.3?}");
+    assert_in_budget("a letter beside a preview", 9000, letters);
     let _ = std::fs::remove_dir_all(&dir);
 }

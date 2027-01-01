@@ -4,19 +4,21 @@
 //! on This Computer… and Edit Agent Configuration, which open what the + menu opens
 //! (`SPEC-0363` behaviour 3).
 
-use ferris_idea_ai::setup::{LineState, NextStep};
+use ferris_idea_ai::setup::LineState;
 use ferris_idea_core::agent_host::{self as host, LoadedHostConfig};
+use ferris_idea_i18n::{protected, t};
 use gpui::{AnyElement, Context, div, prelude::*, px};
 
-use super::{SettingsEvent, SettingsView};
+use super::SettingsView;
+use super::ai_buttons::{AGENTS_ROW, AiButton};
 use crate::palette::Palette;
-use crate::semantics::{Annotated, AxAction, Effect, Role, Semantics};
+use crate::semantics::{Annotated, Role, Semantics};
 use crate::workbench_view::c;
 
 impl SettingsView {
     /// The agent host's configuration beside the settings file, read once per opening of the
     /// page (the + menu reads it again when it opens).
-    fn agents_config(&mut self, cx: &gpui::App) -> &LoadedHostConfig {
+    pub(super) fn agents_config(&mut self, cx: &gpui::App) -> &LoadedHostConfig {
         if self.agents_config.is_none() {
             let file = crate::appearance::ide_settings_file(cx)
                 .and_then(|f| f.parent().map(|d| d.join(host::HOST_FILE)));
@@ -27,12 +29,18 @@ impl SettingsView {
                     ..LoadedHostConfig::default()
                 },
                 (None, _) => LoadedHostConfig {
-                    problem: Some("no settings folder is known, so no agent is configured".into()),
+                    problem: Some(t!("settings-agents-no-folder")),
                     ..LoadedHostConfig::default()
                 },
             });
         }
         self.agents_config.as_ref().expect("read above")
+    }
+
+    /// The file of [`Self::agents_config`], once read; `None` where no settings folder is known.
+    pub(super) fn agent_config_file(&self) -> Option<std::path::PathBuf> {
+        let file = &self.agents_config.as_ref()?.file;
+        (!file.as_os_str().is_empty()).then(|| file.clone())
     }
 
     /// The budget across agents as the host keeps it, in lines (`SPEC-0348` v9.8 behaviour 67):
@@ -82,7 +90,6 @@ impl SettingsView {
             })
             .collect();
         let problem = config.problem.clone();
-        let file = config.file.clone();
         let budget = self.agents_budget();
         let state = self.claude_state(cx);
         let line = |id: String, name: String, text: String, warn: bool| {
@@ -113,47 +120,31 @@ impl SettingsView {
                         .child(text),
                 )
         };
-        let button = |id: &'static str, label: String| {
-            crate::metrics::button(id, label.clone(), false)
-                .flex_none()
-                .relative()
-                .semantics(
-                    Semantics::new(Role::Button)
-                        .name(label)
-                        .test_id(id)
-                        .action(AxAction::Click)
-                        .effects(&[Effect::None]),
-                )
-        };
+        // The Claude Agent's button stands on its line, the others below all lines.
+        let mut buttons = self.agents_buttons(cx);
+        let at = (buttons.iter())
+            .position(|b| matches!(b, AiButton::AgentConnect | AiButton::AgentReplaceToken));
+        let connect = at.map(|i| buttons.remove(i));
         let mut rows = div().flex().flex_col().gap_1();
         // The Claude Agent, once Claude Code was checked (behaviour 5: listed whenever found).
         if let Some(agent) = &state.agent {
             let text = if off {
-                "AI features are off.".to_owned()
+                t!("settings-agents-off")
             } else {
-                agent.text.clone()
+                crate::crate_words::said(&agent.text)
             };
             let mut row = line(
                 "settings-ai-agents-claude".into(),
-                "Claude Agent".into(),
+                t!("settings-claude-agent-name"),
                 text,
                 agent.state == LineState::Needs,
             );
-            if matches!(state.next, Some(NextStep::Connect | NextStep::ReplaceToken)) {
-                let label = state.next.map(|n| n.label()).unwrap_or_default();
-                row = row.child(
-                    button("settings-ai-agents-claude-connect", label.to_owned()).on_click(
-                        cx.listener(|_, _: &gpui::ClickEvent, _, cx| {
-                            cx.emit(SettingsEvent::ConnectClaudeAgent)
-                        }),
-                    ),
-                );
-            }
+            row = row.children(connect.map(|b| self.ai_button(b, cx)));
             rows = rows.child(row);
         }
         for (id, name, words) in configured {
             let text = if off {
-                "AI features are off.".to_owned()
+                t!("settings-agents-off")
             } else {
                 words
             };
@@ -183,29 +174,20 @@ impl SettingsView {
                     .child(problem),
             );
         }
-        // Without a project (the Welcome screen) there is no AI Chat window and no editor.
         if self.root.is_none() {
             return rows.into_any_element();
         }
-        let mut actions = div().flex().items_center().gap_2().px_2().child(
-            button(
-                "settings-ai-agents-find",
-                "Find Agents on This Computer…".into(),
-            )
-            .on_click(
-                cx.listener(|_, _: &gpui::ClickEvent, _, cx| cx.emit(SettingsEvent::FindAgents)),
-            ),
-        );
-        if !file.as_os_str().is_empty() {
-            actions = actions.child(
-                button(
-                    "settings-ai-agents-edit-config",
-                    "Edit Agent Configuration".into(),
-                )
-                .on_click(cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
-                    cx.emit(SettingsEvent::EditAgentConfiguration(file.clone()))
-                })),
-            );
+        let mut actions = div()
+            .id(("settings-ai", AGENTS_ROW))
+            .relative()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .when(self.selected == AGENTS_ROW, |d| d.child(self.row_in_view()));
+        for b in buttons {
+            actions = actions.child(self.ai_button(b, cx));
         }
         rows.child(actions).into_any_element()
     }
@@ -215,25 +197,27 @@ impl SettingsView {
 fn spent_of(spent: u64, cap: Option<u64>) -> String {
     let dollars = crate::agents_view::agents_text::dollars;
     match cap {
-        Some(cap) => format!("{} of {} spent", dollars(spent), dollars(cap)),
-        None => format!("{} spent, no cap", dollars(spent)),
+        Some(cap) => t!(
+            "settings-budget-spent",
+            spent = dollars(spent),
+            cap = dollars(cap)
+        ),
+        None => t!("settings-budget-no-cap", spent = dollars(spent)),
     }
 }
 
-/// What the total does not contain (`SPEC-0348` v10.7 behaviour 69): turns without a price, and
-/// that they hold the budget. Empty when every turn had one.
-fn unpriced_words(turns: u64, holds: bool) -> String {
-    let n = match turns {
-        0 => return String::new(),
-        1 => "1 turn".to_owned(),
-        n => format!("{n} turns"),
-    };
-    let held = if holds {
-        "; the budget counts as used up until the configuration is read once without a budget"
+/// The total `spent` with what it does not contain (`SPEC-0348` v10.7 behaviour 69): turns without
+/// a price, and that they hold the budget. `spent` alone when every turn had one.
+fn with_unpriced(spent: String, turns: u64, holds: bool) -> String {
+    if turns == 0 {
+        return spent;
+    }
+    let all = t!("settings-budget-unpriced", spent = spent, n = turns);
+    if holds {
+        t!("settings-budget-holds", spent = all)
     } else {
-        ""
-    };
-    format!(", plus {n} whose price was not reported{held}")
+        all
+    }
 }
 
 /// The lines of the budget across agents of the host of `root` (`SPEC-0348` v9.8 behaviour 67):
@@ -257,8 +241,8 @@ pub(crate) fn budget_lines(
     }
     let mut lines = vec![(
         "settings-ai-agents-budget-total".to_owned(),
-        "All agents".to_owned(),
-        spent_of(spent, total) + &unpriced_words(unpriced, holds),
+        t!("settings-budget-all"),
+        with_unpriced(spent_of(spent, total), unpriced, holds),
     )];
     for (caller, v) in &conductors {
         lines.push((
@@ -272,10 +256,10 @@ pub(crate) fn budget_lines(
     {
         lines.push((
             "settings-ai-agents-budget-conductors".to_owned(),
-            "Each conductor".to_owned(),
-            format!(
-                "{} each; no conductor started an agent yet",
-                crate::agents_view::agents_text::dollars(cap)
+            t!("settings-budget-each"),
+            t!(
+                "settings-budget-each-unused",
+                cap = crate::agents_view::agents_text::dollars(cap)
             ),
         ));
     }
@@ -283,8 +267,14 @@ pub(crate) fn budget_lines(
         let when = crate::history_model::stamp(r.time.saturating_mul(1000), zone);
         lines.push((
             "settings-ai-agents-budget-refusal".to_owned(),
-            "Last refusal".to_owned(),
-            format!("{when}, {} of {}: {}", r.refused, r.agent, r.reason),
+            t!("settings-budget-refusal"),
+            t!(
+                "settings-budget-refused",
+                when = when,
+                what = r.refused.to_string(),
+                agent = r.agent.to_string(),
+                why = r.reason.to_string()
+            ),
         ));
     }
     lines
@@ -306,39 +296,43 @@ pub(crate) fn limit_lines(
                 .parse::<jiff::Timestamp>()
                 .map(|t| crate::history_model::stamp(t.as_millisecond().max(0) as u64, zone))
                 .unwrap_or_else(|_| since.to_owned());
-            format!("Holds since {when}; Tools › Resume Agents lifts it")
+            protected!("settings-stop-holds-since", when = when).to_string()
         }
-        (Some(true), None) => stop["reason"].as_str().unwrap_or("Holds").to_owned(),
-        _ => "Not set".to_owned(),
+        (Some(true), None) => match stop["reason"].as_str() {
+            Some(reason) => reason.to_owned(),
+            None => protected!("settings-stop-holds").to_string(),
+        },
+        _ => protected!("settings-stop-not-set").to_string(),
     };
     let mut lines = vec![
         (
             "settings-ai-agents-stop".to_owned(),
-            "Emergency stop".to_owned(),
+            protected!("settings-stop").to_string(),
             stop_text,
         ),
         (
             "settings-ai-agents-rate".to_owned(),
-            "Rate limit".to_owned(),
-            format!(
-                "{} changes per minute for each MCP client",
-                view["rate_limit"]["changes_per_minute"]
+            t!("settings-limit-rate"),
+            t!(
+                "settings-limit-rate-each",
+                n = view["rate_limit"]["changes_per_minute"].to_string()
             ),
         ),
     ];
     let budget = &view["budget"];
+    let cap = |key: &str| budget[key].as_u64().map(|n| n.to_string());
     let caps: Vec<String> = [
-        ("session_calls", "tool calls"),
-        ("session_files", "files"),
-        ("session_seconds", "s running time"),
+        cap("session_calls").map(|n| t!("settings-limit-calls", n = n)),
+        cap("session_files").map(|n| t!("settings-limit-files", n = n)),
+        cap("session_seconds").map(|n| t!("settings-limit-seconds", n = n)),
     ]
-    .iter()
-    .filter_map(|(k, what)| budget[*k].as_u64().map(|n| format!("{n} {what}")))
+    .into_iter()
+    .flatten()
     .collect();
     if !caps.is_empty() {
         lines.push((
             "settings-ai-agents-session-caps".to_owned(),
-            "Each session".to_owned(),
+            t!("settings-limit-session"),
             caps.join(", "),
         ));
     }
@@ -348,11 +342,11 @@ pub(crate) fn limit_lines(
             lines.push((
                 format!("settings-ai-agents-share-{id}"),
                 id.clone(),
-                format!(
-                    "{} of a {} share of `{}` spent",
-                    dollars(h["spent_micros"].as_u64().unwrap_or(0)),
-                    dollars(h["share_micros"].as_u64().unwrap_or(0)),
-                    h["caller"].as_str().unwrap_or("")
+                t!(
+                    "settings-limit-share",
+                    spent = dollars(h["spent_micros"].as_u64().unwrap_or(0)),
+                    share = dollars(h["share_micros"].as_u64().unwrap_or(0)),
+                    caller = h["caller"].as_str().unwrap_or("")
                 ),
             ));
         }
@@ -363,9 +357,11 @@ pub(crate) fn limit_lines(
             lines.push((
                 format!("settings-ai-agents-session-{key}"),
                 key.to_owned(),
-                format!(
-                    "{} tool calls, {} files, {} s",
-                    u["calls"], u["files"], u["seconds"]
+                t!(
+                    "settings-limit-used",
+                    calls = u["calls"].to_string(),
+                    files = u["files"].to_string(),
+                    seconds = u["seconds"].to_string()
                 ),
             ));
         }
@@ -380,13 +376,16 @@ mod tests {
     /// SPEC-0348 AK-36: the total says what it does not contain, and what that means.
     #[test]
     fn the_total_says_how_many_turns_had_no_price() {
-        assert_eq!(unpriced_words(0, false), "");
         assert_eq!(
-            spent_of(4_500, None) + &unpriced_words(1, false),
+            with_unpriced(spent_of(4_500, None), 0, false),
+            "$0.0045 spent, no cap"
+        );
+        assert_eq!(
+            with_unpriced(spent_of(4_500, None), 1, false),
             "$0.0045 spent, no cap, plus 1 turn whose price was not reported"
         );
         assert_eq!(
-            spent_of(4_500, Some(10_000)) + &unpriced_words(2, true),
+            with_unpriced(spent_of(4_500, Some(10_000)), 2, true),
             "$0.0045 of $0.01 spent, plus 2 turns whose price was not reported; the budget counts \
              as used up until the configuration is read once without a budget"
         );

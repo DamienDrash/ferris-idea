@@ -2,8 +2,9 @@
 //! Save Baseline… asks for a name and saves today's schedule as the person; the Baseline choice
 //! draws each item's saved span as a thin bar and names its variance in words.
 
-use ferris_idea_core::tickets::baseline::{self, default_name};
+use ferris_idea_core::tickets::baseline::default_name;
 use ferris_idea_core::tickets::planning::Day;
+use ferris_idea_i18n::t;
 use gpui::{AnyElement, Context, Entity, Window, div, prelude::*, px};
 
 use super::TicketsToolView;
@@ -77,14 +78,14 @@ impl TicketsToolView {
                     .child(crate::metrics::field_frame().child(field.clone()))
                     .semantics(
                         Semantics::new(Role::TextInput)
-                            .name("Baseline name")
+                            .name(t!("tickets-baseline-name"))
                             .test_id("tickets-baseline-name"),
                     )
                     .into_any_element(),
             );
             row.push(Self::button(
                 "tickets-baseline-save".into(),
-                "Save".into(),
+                t!("tickets-save"),
                 false,
                 Effect::Write,
                 cx,
@@ -92,7 +93,7 @@ impl TicketsToolView {
             ));
             row.push(Self::button(
                 "tickets-baseline-cancel".into(),
-                "Cancel".into(),
+                t!("common-cancel"),
                 false,
                 Effect::None,
                 cx,
@@ -101,7 +102,7 @@ impl TicketsToolView {
         } else if !self.model.remote {
             row.push(Self::button(
                 "tickets-baseline-new".into(),
-                "Save Baseline…".into(),
+                t!("tickets-baseline-save"),
                 false,
                 Effect::None,
                 cx,
@@ -113,12 +114,12 @@ impl TicketsToolView {
             div()
                 .pl_2()
                 .text_color(c(p.ui_dim))
-                .child("Baseline")
+                .child(t!("tickets-baseline"))
                 .into_any_element(),
         );
         row.push(Self::button(
             "tickets-baseline-none".into(),
-            "None".into(),
+            t!("common-none"),
             chosen.is_none(),
             Effect::None,
             cx,
@@ -137,13 +138,14 @@ impl TicketsToolView {
         }
         let status = match (chosen.as_deref(), self.model.chosen_baseline()) {
             (None, _) => None,
-            (Some(n), None) => Some(format!("The baseline `{n}` is not in the store")),
+            (Some(n), None) => Some(t!("tickets-baseline-gone", name = n)),
             (Some(_), Some(b)) => match (finish, b.finish) {
-                (Some(now), Some(then)) => Some(format!(
-                    "Finish {}",
-                    baseline::variance_text(Some(now.0 - then.0))
-                )),
-                _ => Some("No finish to compare".to_owned()),
+                (Some(now), Some(then)) => Some(match now.0 - then.0 {
+                    0 => t!("tickets-baseline-as"),
+                    n if n > 0 => t!("tickets-baseline-later", n = n),
+                    n => t!("tickets-baseline-earlier", n = -n),
+                }),
+                _ => Some(t!("tickets-baseline-no-finish")),
             },
         };
         if let Some(s) = status {

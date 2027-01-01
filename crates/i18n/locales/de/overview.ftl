@@ -7,6 +7,10 @@ overview-button-waiting = { $count ->
     [one] Übersicht, 1 Aufgabe wartet auf Sie
    *[other] Übersicht, { $count } Aufgaben warten auf Sie
 }
+overview-without-window = { $count ->
+    [one] 1 Agent ohne Fenster
+   *[other] { $count } Agenten ohne Fenster
+}
 overview-close = Übersicht schließen
 overview-merge-first = Beenden oder schließen Sie erst den Merge, dann die Übersicht öffnen.
 
@@ -87,3 +91,22 @@ overview-tasks = { $count ->
     [one] 1 Aufgabe
    *[other] { $count } Aufgaben
 }
+
+agents-show-running = Laufende Agenten zeigen
+agents-stop-no-folder = Kein Einstellungsordner ist bekannt, daher lassen sich die Agenten nicht stoppen
+agents-stopped-all = Alle Agenten gestoppt: Keiner startet, und nichts, was ein Agent ändern würde, geschieht, bis Sie sie fortsetzen
+agents-resumed = Agenten fortgesetzt
+agents-stop-failed = Der Not-Halt ließ sich nicht ändern: { $error }
+agents-window-title = { $count ->
+    [one] Ferris IDEA, 1 Agent läuft
+   *[other] Ferris IDEA, { $count } Agenten laufen
+}
+
+overview-stop = Stoppen
+overview-stopping = Wird gestoppt…
+overview-stop-failed = Der Agent konnte nicht gestoppt werden: { $error }
+overview-stop-still-runs = Er läuft noch; seine Sitzung nennt den Prozess, der übrig ist
+
+agents-notice-waits = Er wartet auf Ihre Antwort.
+agents-notice-failed = Er ist fehlgeschlagen.
+agents-notice-finished = Er ist fertig.

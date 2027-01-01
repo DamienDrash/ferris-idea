@@ -36,6 +36,7 @@ impl WorkbenchView {
             return done
                 .map_err(|(_, why)| why)?
                 .pop()
+                // not-shown: answered to the agent over MCP
                 .ok_or_else(|| "the store answered nothing".into());
         }
         let registry = DocumentRegistry::global();
@@ -43,10 +44,12 @@ impl WorkbenchView {
         let view = crate::project_windows::workbenches(cx)
             .into_iter()
             .find_map(|bench| bench.read(cx).editor_of_key(&edit.path))
+            // not-shown: answered to the agent over MCP
             .ok_or("no editor of a project window shows the file")?;
         view.update(cx, |v, cx| v.apply_agent_edit(&edit.text, edit.save, cx))?;
         let doc = registry
             .get(&edit.path)
+            // not-shown: answered to the agent over MCP
             .ok_or("the file is no longer open in an editor")?;
         Ok(DocumentEdited {
             revision: doc.revision,
@@ -79,12 +82,15 @@ impl WorkbenchView {
             let (bench, view) = benches
                 .iter()
                 .find_map(|bench| Some((bench.clone(), bench.read(cx).editor_of_key(&edit.path)?)))
+                // not-shown: answered to the agent over MCP
                 .ok_or_else(|| refused("no editor of a project window shows the file".into()))?;
             if let Some(why) = view.read(cx).agent_edit_refusal() {
                 return Err(refused(why.into()));
             }
             if edit.save
-                && let Some(why) = view.update(cx, |v, cx| v.others_refuse(cx))
+                && let Some(why) = view.update(cx, |v, cx| {
+                    ferris_idea_i18n::in_english(|| v.others_refuse(cx))
+                })
             {
                 return Err(refused(why));
             }
@@ -99,6 +105,7 @@ impl WorkbenchView {
                 .map_err(refused)?;
             let doc = registry
                 .get(&edit.path)
+                // not-shown: answered to the agent over MCP
                 .ok_or_else(|| refused("the file is no longer open in an editor".into()))?;
             done.push(DocumentEdited {
                 revision: doc.revision,

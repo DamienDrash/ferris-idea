@@ -4,6 +4,7 @@
 //! view (`SPEC-0348` v9.9 behaviour 61a) and the height of its panel (v10.1 behaviour 61b), and its screen is a terminal tab that MCP
 //! `terminal_read` reads with the `terminal-read` right, as any other tab.
 
+use ferris_idea_i18n::t;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -35,7 +36,7 @@ pub struct Screens(HashMap<String, Screen>);
 
 /// The name of the terminal tab of a confined terminal (behaviour 61a).
 fn tab_name(id: &str) -> String {
-    format!("Agent {id} (confined)")
+    t!("b2-agents-confined-tab", id = id)
 }
 
 fn locked(t: &Mutex<Terminal>) -> std::sync::MutexGuard<'_, Terminal> {
@@ -56,14 +57,20 @@ impl AgentsView {
     pub fn start_terminal(&mut self, agent: &str, cx: &mut Context<Self>) -> bool {
         self.reload();
         let started = match (&self.config.problem, self.config.config.get(agent).cloned()) {
-            (Some(p), _) => Err(format!("Nothing can be started: {p}")),
-            (None, None) => Err(format!("`{agent}` is not in agent-host.toml")),
+            (Some(p), _) => Err(t!("b2-agents-nothing-starts", why = p.to_string())),
+            (None, None) => Err(t!("b2-agents-not-configured", agent = agent)),
             (None, Some(def)) => host::plan(&def, &self.root, |n| std::env::var_os(n))
                 .and_then(|plan| {
                     self.host
                         .start_terminal(&def, plan, self.config.config.max_agents, SIZE)
                 })
-                .map_err(|e| format!("Starting {} failed: {e}", def.id)),
+                .map_err(|e| {
+                    t!(
+                        "b2-agents-start-failed",
+                        agent = def.id.as_str(),
+                        why = e.to_string()
+                    )
+                }),
         };
         let ok = started.is_ok();
         match started {

@@ -18,6 +18,8 @@ use crate::ui_driver_window_tests::{WINDOWS, Window as Shown, project, pump, unt
 /// "Approve with the keyboard" of the AI page and the guarded switch of Version Control.
 const APPROVAL_ROW: usize = 17;
 const GUARDED_ROW: usize = 4;
+/// "Turn On" of the question such a row asks before it is switched on.
+const ROW_ASKS: &str = "settings-exposes-turn-on";
 
 fn act(w: &mut Shown, settings: &std::path::Path, args: serde_json::Value) -> Result<(), String> {
     let job = send_call(settings, "ui_act", args);
@@ -70,6 +72,11 @@ fn led(w: &mut Shown, settings: &std::path::Path, key: &str, rights: &[&str]) ->
 }
 
 fn guarded(w: &mut Shown) -> bool {
+    // Switching it on asks in its row first, so the question counts as much as the setting.
+    shows(w, ROW_ASKS) || proxy_command(w)
+}
+
+fn proxy_command(w: &mut Shown) -> bool {
     w.cx.update(|_, cx| ide_settings(cx).ssh.allow_own_proxy_command)
 }
 
@@ -315,17 +322,7 @@ fn step_tab_of_a_client_ends_before_each_control_of_the_person() {
             led(&mut w, &settings, "tab", ALL);
             let _ = press(&mut w, &settings, "shift-tab");
             assert_ne!(focus_of(&mut w), control, "{kind}");
-            if kind == "sign-in" {
-                // Tab leads nobody there; the focus comes with the view's own function.
-                let bench = w.bench.clone();
-                let chat = bench.read_with(w.cx, |b, _| b.ai_chat_view()).unwrap();
-                chat.update_in(w.cx, |v, window, cx| {
-                    assert!(v.focus_trust_control(&control, window, cx))
-                });
-                assert_eq!(focus_of(&mut w), control);
-            } else {
-                person_goes_to(&mut w, "tab", &control);
-            }
+            person_goes_to(&mut w, "tab", &control);
             // The rule sees it there, for a client with every right.
             let stands = stands_out_of_reach(&tree_of(&mut w), &Grants::of(ALL));
             assert!(
@@ -584,9 +581,10 @@ fn step_the_person_works_as_before_while_a_client_is_connected() {
         // The person's click and keys on a page of Settings, which take a client's call nowhere.
         open_settings(&mut w, Page::VersionControl, 0);
         person_clicks(&mut w, "settings-vcs-4");
-        w.cx.run_until_parked();
-        let asked = w.cx.pending_prompt().is_some();
-        assert!(guarded(&mut w) || asked, "the click counts");
+        appears(&mut w, ROW_ASKS);
+        assert!(!proxy_command(&mut w), "it asks first");
+        person_clicks(&mut w, ROW_ASKS);
+        assert!(proxy_command(&mut w), "the click counts");
         close(w);
     });
 }

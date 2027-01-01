@@ -12,10 +12,10 @@ git-ops-local-history = Lokaler Verlauf
 
 git-ops-update-info =
     Aktualisierung: { $commits ->
-        [one] 1 Commit
+        [one] { $commits } Commit
        *[other] { $commits } Commits
     }, { $files ->
-        [one] 1 Datei
+        [one] { $files } Datei
        *[other] { $files } Dateien
     } — Enter öffnet
 

@@ -2,6 +2,18 @@
 //! save and restore. Moved out of `workbench_view.rs` without a change (ROADMAP M8.8).
 
 use super::*;
+use ferris_idea_i18n::t;
+
+/// A tab's name as the window says it: the one a new tab is given, "Local" or "Local (2)", is in
+/// the window's language; the saved tabs and the MCP tools keep it.
+pub(crate) fn shown_tab(name: &str) -> String {
+    match name.strip_prefix("Local") {
+        Some(rest) if rest.is_empty() || rest.starts_with(" (") => {
+            format!("{}{rest}", t!("frame-terminal-local"))
+        }
+        _ => name.to_owned(),
+    }
+}
 
 impl WorkbenchView {
     /// Shows the terminal tool window and focuses it, or hides it when it already has focus
@@ -67,7 +79,7 @@ impl WorkbenchView {
         });
         self.add_terminal_tab(
             Some(view),
-            Some(crate::claude_token::PRIVATE_TAB.to_owned()),
+            Some(crate::claude_token::private_tab()),
             window,
             cx,
         );
@@ -189,7 +201,7 @@ impl WorkbenchView {
             return;
         };
         if current.read(cx).is_watched() {
-            self.status = Some("Another person's or device's terminal is only shown here".into());
+            self.status = Some(t!("small-foreign-terminal"));
             cx.notify();
             return;
         }

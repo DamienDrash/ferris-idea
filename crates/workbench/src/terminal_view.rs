@@ -3,6 +3,7 @@
 //! (`SPEC-0206`), split and close keys and the end of the shell (`SPEC-0205`).
 
 use crate::semantics::Annotated;
+use ferris_idea_i18n::{protected, t};
 use std::ops::Range;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -176,8 +177,10 @@ fn editor_font() -> Font {
     let mut f = font(crate::fonts::editor_family());
     f.fallbacks = Some(gpui::FontFallbacks::from_fonts(vec![
         if cfg!(target_os = "macos") {
+            // not-shown: name of a font
             "Menlo".into()
         } else {
+            // not-shown: name of a font
             "DejaVu Sans Mono".into()
         },
     ]));
@@ -476,13 +479,13 @@ impl TerminalView {
         if self.is_private() {
             return None;
         }
-        let name = self.label().unwrap_or_else(|| "Local".to_owned());
+        let name = self.label().unwrap_or_else(|| t!("find-terminal-local"));
         match kind {
             Source::TerminalSelection => {
                 let text = self.selection_text().filter(|t| !t.trim().is_empty())?;
                 Some(attachment(
                     Source::TerminalSelection,
-                    format!("Terminal \"{name}\" · selection"),
+                    t!("find-terminal-selection", name = name),
                     "console",
                     &text,
                     budget,
@@ -1629,7 +1632,7 @@ impl Focusable for TerminalView {
 
 /// The line over a program's kept output once it ended.
 fn exit_note(code: u32) -> String {
-    format!("Process finished with exit code {code}")
+    t!("find-terminal-exit", code = code)
 }
 
 /// Keys the terminal sends to its shell before the keymap sees them (`on_key_down`).
@@ -1690,15 +1693,15 @@ impl Render for TerminalView {
                 // A private tab is always masked and typing into it stays the person's
                 // (`SPEC-0368` behaviour 12a).
                 if self.is_private() {
-                    s.name("Terminal (private)")
+                    s.name(protected!("find-terminal-private"))
                         .secret()
                         .reserved(crate::semantics::Reserved::Secret)
                 } else if crate::semantics::active() && self.shows_a_secret() {
                     // A token on the screen leaves in no screenshot (`SPEC-0319` behaviour 33).
-                    s.name("Terminal")
+                    s.name(protected!("find-terminal"))
                         .text_class(crate::semantics::TextClass::TerminalSecret)
                 } else {
-                    s.name("Terminal")
+                    s.name(protected!("find-terminal"))
                 }
             })
             .track_focus(&self.focus)
@@ -1943,6 +1946,7 @@ impl TerminalView {
                 .child(div().w(px(220.)).child(search.field.clone()))
                 .child(crate::find_bar::toggle_button(
                     crate::tips::declared!(TERMINAL_TOOLBAR, "terminal-search-case"),
+                    // not-shown: mark of the Match Case toggle
                     "Cc",
                     search.match_case,
                     cx,

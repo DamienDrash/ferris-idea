@@ -33,10 +33,10 @@ impl PlanMode {
     /// The switch's label.
     pub fn label(self) -> &'static str {
         match self {
-            PlanMode::Tree => "Tree",
-            PlanMode::Diagram => "Diagram",
-            PlanMode::Flame => "Flame",
-            PlanMode::Raw => "Raw",
+            PlanMode::Tree => "Tree",       // not-shown: the name for programs and ids
+            PlanMode::Diagram => "Diagram", // not-shown: the name for programs and ids
+            PlanMode::Flame => "Flame",     // not-shown: the name for programs and ids
+            PlanMode::Raw => "Raw",         // not-shown: the name for programs and ids
         }
     }
 
@@ -81,9 +81,9 @@ impl FlameMetric {
     /// The switch's label.
     pub fn label(self) -> &'static str {
         match self {
-            FlameMetric::Total => "Total cost",
-            FlameMetric::Startup => "Startup cost",
-            FlameMetric::Time => "Time",
+            FlameMetric::Total => "Total cost", // not-shown: the name for programs and ids
+            FlameMetric::Startup => "Startup cost", // not-shown: the name for programs and ids
+            FlameMetric::Time => "Time",        // not-shown: the name for programs and ids
         }
     }
 

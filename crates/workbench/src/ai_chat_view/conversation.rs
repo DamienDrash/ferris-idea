@@ -7,6 +7,7 @@
 
 use super::menu_keys::MenuRow;
 use ferris_idea_core::ai_sessions::{Kind, Session, Status};
+use ferris_idea_i18n::{protected, t};
 use gpui::{AnyElement, Context, Div, ScrollEvent, Window, div, prelude::*, px};
 
 use super::sessions::CLAUDE_START;
@@ -165,7 +166,7 @@ impl AiChatView {
             .relative()
             .semantics(
                 Semantics::new(Role::Group)
-                    .name("Conversation")
+                    .name(t!("ai-chat-conversation"))
                     .test_id("ai-transcript"),
             )
             .child(
@@ -194,12 +195,12 @@ impl AiChatView {
                         .flex()
                         .justify_center()
                         .child(
-                            crate::metrics::button("ai-newest", "Newest ↓", false)
+                            crate::metrics::button("ai-newest", t!("ai-chat-newest"), false)
                                 .text_xs()
                                 .relative()
                                 .semantics(
                                     Semantics::new(Role::Button)
-                                        .name("Newest ↓")
+                                        .name(t!("ai-chat-newest"))
                                         .test_id("ai-newest")
                                         .action(AxAction::Click)
                                         .effects(&[Effect::None]),
@@ -219,36 +220,32 @@ impl AiChatView {
     pub(super) fn status_line(&self, cx: &mut Context<Self>) -> Option<Div> {
         let p = Palette::current();
         let say = self.say();
-        let (icon, text) = if self.shown == self.chat_id {
+        let (icon, text, open) = if self.shown == self.chat_id {
             if !self.busy {
                 return None;
             }
             let secs = self.started.map(|s| s.elapsed().as_secs()).unwrap_or(0);
             (
                 Status::Working.icon(),
-                format!(
-                    "{} is answering · {secs} s",
-                    // The model or service, without the header's "· local" or "· your plan".
-                    super::chat_model(cx)
-                        .0
-                        .split(" · ")
-                        .next()
-                        .unwrap_or_default()
+                t!(
+                    "ai-chat-answering",
+                    name = super::chat_model(cx).0.service(),
+                    secs = secs
                 ),
+                false,
             )
         } else {
             let s = self.shown_entry()?;
-            let age = ferris_idea_core::ai_sessions::age(s.since, say.now, say.offset);
+            let age = crate::ai_words::age(s.since, &say);
             // A mode without questions stands in the line in the warning style (behaviour 37).
             let open = self
                 .agents
                 .as_ref()
                 .is_some_and(|a| a.read(cx).without_questions(&self.shown));
-            let mut warn = if open {
-                format!("{} · no questions · ", s.name)
-            } else {
-                String::new()
-            };
+            let mut warn = Vec::new();
+            if open {
+                warn.push(String::from(protected!("ai-chat-asks-no-questions")));
+            }
             // An agent the person gave the login keychain says so while shown (`SPEC-0348` v5.4
             // behaviour 42, `SPEC-0363` v1.4 behaviour 37).
             if self
@@ -259,20 +256,24 @@ impl AiChatView {
                 .and_then(|a| a.sandbox)
                 .is_some_and(|b| b.keychain)
             {
-                warn = format!("{} · may read your login keychain · {warn}", s.name);
+                // The name stands before each warning, as before.
+                if open {
+                    warn.insert(0, s.name.clone());
+                }
+                warn.insert(0, protected!("ai-chat-asks-keychain").into());
             }
-            (
-                s.status.icon(),
-                format!("{warn}{} · {age}", s.sentence(&say)),
-            )
+            let warned = !warn.is_empty();
+            if warned {
+                warn.insert(0, s.name.clone());
+            }
+            warn.extend([crate::ai_words::sentence(s, &say), age]);
+            (s.status.icon(), warn.join(" · "), warned)
         };
-        let open = text.contains(" · no questions · ")
-            || text.contains(" · may read your login keychain · ");
         let key = crate::keymaps::label(AI_STOP);
         let stop = if key.is_empty() {
-            "Stop".to_owned()
+            t!("ai-chat-stop")
         } else {
-            format!("Stop {key}")
+            t!("ai-chat-stop-key", key = key.as_str())
         };
         Some(
             div()
@@ -313,7 +314,7 @@ impl AiChatView {
                             .relative()
                             .semantics(
                                 Semantics::new(Role::Button)
-                                    .name("Stop")
+                                    .name(t!("ai-chat-stop"))
                                     .value(key)
                                     .test_id("ai-stop")
                                     .action(AxAction::Click)
@@ -392,17 +393,17 @@ impl AiChatView {
                     .relative()
                     .semantics(
                         Semantics::new(Role::Label)
-                            .name("Type in Claude Code's terminal")
+                            .name(t!("ai-chat-terminal-line"))
                             .test_id("ai-terminal-line"),
                     )
-                    .child("Type in Claude Code's terminal"),
+                    .child(t!("ai-chat-terminal-line")),
             )
             .child(
-                crate::metrics::button("ai-show-terminal", "Show terminal", true)
+                crate::metrics::button("ai-show-terminal", t!("ai-chat-show-terminal"), true)
                     .relative()
                     .semantics(
                         Semantics::new(Role::Button)
-                            .name("Show terminal")
+                            .name(t!("ai-chat-show-terminal"))
                             .test_id("ai-show-terminal")
                             .action(AxAction::Click)
                             .effects(&[Effect::None]),
@@ -440,12 +441,16 @@ impl AiChatView {
         });
         let empty = self.question(cx).trim().is_empty();
         let queues = self.queues_now();
-        let send = if queues { "Queue" } else { "Send" };
+        let send = if queues {
+            t!("ai-chat-queue")
+        } else {
+            t!("ai-chat-send")
+        };
         let can = can || queues;
-        let small = |id: &'static str, label: &'static str, name: &'static str| {
+        let small = |id: &'static str, label: String, name: String| {
             super::small_button(id, label)
                 .relative()
-                .semantics(super::button_semantics(name, id.into(), Effect::None))
+                .semantics(super::button_semantics(&name, id.into(), Effect::None))
         };
         div()
             .p_2()
@@ -467,18 +472,24 @@ impl AiChatView {
                             .flex_wrap()
                             .gap_1()
                             .child(
-                                small("agents-attach-file", "+ File", "Attach the open file")
-                                    .on_click(cx.listener(|_, _: &gpui::ClickEvent, _, cx| {
+                                small(
+                                    "agents-attach-file",
+                                    t!("ai-chat-add-file"),
+                                    t!("ai-chat-add-file-name"),
+                                )
+                                .on_click(cx.listener(
+                                    |_, _: &gpui::ClickEvent, _, cx| {
                                         cx.emit(AiChatEvent::Agents(AgentsEvent::AttachContext(
                                             ContextKind::File,
                                         )))
-                                    })),
+                                    },
+                                )),
                             )
                             .child(
                                 small(
                                     "agents-attach-selection",
-                                    "+ Selection",
-                                    "Attach the selection",
+                                    t!("ai-chat-add-selection"),
+                                    t!("ai-chat-add-selection-name"),
                                 )
                                 .on_click(cx.listener(
                                     |_, _: &gpui::ClickEvent, _, cx| {
@@ -493,7 +504,7 @@ impl AiChatView {
                                 super::small_button(("agents-context", i), format!("{label} ×"))
                                     .relative()
                                     .semantics(super::button_semantics(
-                                        &format!("Remove {label}"),
+                                        &t!("ai-chat-context-remove", label = label.as_str()),
                                         format!("agents-context-{i}"),
                                         Effect::None,
                                     ))
@@ -503,21 +514,21 @@ impl AiChatView {
                             })),
                     )
                     .child(self.field(
-                        if answer {
-                            "Message for the agent: it waits for your answer"
+                        &if answer {
+                            t!("ai-chat-message-answer")
                         } else {
-                            "Message for the agent"
+                            t!("ai-chat-message")
                         },
                         if answer {
-                            format!("Answer {name}…")
+                            t!("ai-chat-answer-hint", name = name)
                         } else {
-                            format!("Message {name}…")
+                            t!("ai-chat-message-hint", name = name)
                         },
                         cx,
                     ))
                     .child(
                         div().w_full().flex().justify_end().child(
-                            crate::metrics::button("ai-send", send, true)
+                            crate::metrics::button("ai-send", send.clone(), true)
                                 .when(!can || empty, |d| d.opacity(0.5))
                                 .relative()
                                 .semantics(
@@ -587,10 +598,10 @@ impl AiChatView {
             .agents
             .as_ref()
             .is_some_and(|a| a.read(cx).claude_token_needed(cx));
-        let item = |id: &'static str, name: &'static str| MenuRow {
+        let item = |id: &'static str, name: String| MenuRow {
             view: self,
             id: id.into(),
-            row: Self::popup_row(id.into(), name.into(), Role::MenuItem, Effect::None, false)
+            row: Self::popup_row(id.into(), name.clone(), Role::MenuItem, Effect::None, false)
                 .child(name),
             person: false,
         };
@@ -599,17 +610,19 @@ impl AiChatView {
             .flex_col()
             .when(terminal, |d| {
                 let id = self.shown.clone();
-                d.child(item("ai-more-terminal", "Show terminal").on_choose(
-                    cx,
-                    move |this, _, cx| {
-                        this.close_popup(cx);
-                        cx.emit(AiChatEvent::Agents(AgentsEvent::ShowTerminal(id.clone())))
-                    },
-                ))
+                d.child(
+                    item("ai-more-terminal", t!("ai-chat-show-terminal")).on_choose(
+                        cx,
+                        move |this, _, cx| {
+                            this.close_popup(cx);
+                            cx.emit(AiChatEvent::Agents(AgentsEvent::ShowTerminal(id.clone())))
+                        },
+                    ),
+                )
             })
             .when(hosted, |d| {
                 d.child(
-                    item("ai-more-log", "Agent log").on_choose(cx, |this, _, cx| {
+                    item("ai-more-log", t!("ai-chat-menu-log")).on_choose(cx, |this, _, cx| {
                         this.close_popup(cx);
                         this.open_agent_log(cx);
                     }),
@@ -617,29 +630,33 @@ impl AiChatView {
             })
             .when(closable, |d| {
                 let id = self.shown.clone();
-                d.child(
-                    item("ai-more-close", "Close session").on_choose(cx, move |this, _, cx| {
+                d.child(item("ai-more-close", t!("ai-chat-menu-close")).on_choose(
+                    cx,
+                    move |this, _, cx| {
                         this.close_popup(cx);
                         if let Some(a) = this.agents.clone() {
                             a.update(cx, |a, cx| a.stop(&id, cx));
                         }
-                    }),
-                )
-            })
-            // The Claude Agent's sign-in token for this project (`SPEC-0363` v1.6 behaviour 4).
-            .when(claude_agent && token_needed, |d| {
-                d.child(item("ai-more-sign-in-token", "Sign-in Token…").on_choose(
-                    cx,
-                    |this, _, cx| {
-                        this.close_popup(cx);
-                        let agents = this.ensure_agents(cx);
-                        agents.update(cx, |a, cx| a.open_claude_token_card(cx));
                     },
                 ))
             })
+            // The Claude Agent's sign-in token for this project (`SPEC-0363` v1.6 behaviour 4).
+            .when(claude_agent && token_needed, |d| {
+                d.child(
+                    item(
+                        "ai-more-sign-in-token",
+                        protected!("ai-chat-asks-token").into(),
+                    )
+                    .on_choose(cx, |this, _, cx| {
+                        this.close_popup(cx);
+                        let agents = this.ensure_agents(cx);
+                        agents.update(cx, |a, cx| a.open_claude_token_card(cx));
+                    }),
+                )
+            })
             // The agent inbox (behaviour 59) and why notifications do not reach the person.
             .child(
-                item("ai-more-inbox", "Open inbox")
+                item("ai-more-inbox", t!("ai-chat-menu-inbox"))
                     .on_choose(cx, |this, _, cx| this.open_inbox(cx)),
             )
             .children(self.notify_note())

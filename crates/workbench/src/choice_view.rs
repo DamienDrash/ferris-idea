@@ -703,14 +703,14 @@ impl Render for ChoiceView {
                         d.child(div().text_color(c(p.ui_text)).child(text))
                     })
                     .when(hidden > 0, |d| {
-                        d.child(format!("· {hidden} checked not shown"))
+                        d.child(t!("small-hidden-checked", hidden = hidden))
                     }),
             )
             .when(nothing, |d| {
                 d.child(
                     crate::metrics::menu_item("choice-none", false)
                         .text_color(c(p.ui_dim))
-                        .child("No matching row"),
+                        .child(t!("small-no-row")),
                 )
             })
             .children(

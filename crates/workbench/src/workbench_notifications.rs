@@ -5,6 +5,7 @@
 //! first shows it, the MCP tool `notifications` reads it.
 
 use ferris_idea_core::notifications::{Kind, Notification, NotificationRegistry};
+use ferris_idea_i18n::t;
 use gpui::{Context, KeyDownEvent, ScrollHandle, Window, div, prelude::*, px};
 
 use super::spoken::Urgency;
@@ -21,7 +22,9 @@ fn keeps_info(cx: &gpui::App) -> bool {
 }
 
 /// What the window says without notifications.
-pub const EMPTY: &str = "No notifications";
+pub fn empty() -> String {
+    t!("e4-no-notifications")
+}
 
 /// The state of the Notifications tool window in the workbench.
 #[derive(Default)]
@@ -88,6 +91,27 @@ impl WorkbenchView {
         cx.notify();
     }
 
+    /// Shows `answer` as the status note. A failure keeps its kind in every language; an outcome is a
+    /// plain sentence, which the switch Success Notes never hides.
+    pub(super) fn say_answer(&mut self, answer: StatusAnswer) {
+        self.status = Some(answer.text.clone());
+        if answer.kind == Kind::Error {
+            self.notifications.given = Some(answer);
+            self.notifications.anew = true;
+        }
+    }
+
+    /// Shows `text` as the status note: something did not happen, and why.
+    pub(super) fn say_failure(&mut self, text: String) {
+        self.say_answer(StatusAnswer::failure(text));
+    }
+
+    /// As [`Self::say_failure`], held in front of the problem at the caret until the user moves on.
+    pub(super) fn hold_failure(&mut self, text: String, cx: &mut Context<Self>) {
+        self.hold_status(text.clone(), cx);
+        self.say_failure(text);
+    }
+
     /// The status note with its kind and button (SPEC-0070 v15 behaviour 4e).
     pub fn status_answer(&self) -> Option<StatusAnswer> {
         self.status_note().map(|note| self.answer_of(note))
@@ -104,7 +128,10 @@ impl WorkbenchView {
             answer.kind = Kind::Error;
             answer.text = words;
             if answer.button.is_none() {
-                answer = answer.with_button(ferris_idea_i18n::t!("answer-trust"), "TrustProject");
+                answer = answer.with_button(
+                    ferris_idea_i18n::protected!("answer-trust").to_string(),
+                    "TrustProject",
+                );
             }
         }
         answer
@@ -229,7 +256,7 @@ impl WorkbenchView {
     /// What the content of the window is: Return does what the button of the highlighted row does.
     pub(super) fn notifications_semantics(&self) -> Semantics {
         let said = Semantics::new(Role::Group)
-            .name("Notifications")
+            .name(t!("e4-notifications"))
             .test_id("notifications-content")
             .handles_keys(&["enter"]);
         let list = self.notifications();
@@ -256,7 +283,7 @@ impl WorkbenchView {
                 .items_center()
                 .justify_center()
                 .text_color(c(p.ui_muted))
-                .child(EMPTY)
+                .child(empty())
                 .into_any_element();
         }
         let zone = crate::git_log_model::LocalZone::system();
@@ -290,7 +317,7 @@ impl WorkbenchView {
                 )
                 .semantics(
                     Semantics::new(Role::ListItem)
-                        .name(n.text.clone())
+                        .name(crate::crate_words::said(&n.text))
                         .test_id(format!("notification-{i}"))
                         .selected(i == selected)
                         .announced(focused && i == selected),
@@ -306,7 +333,11 @@ impl WorkbenchView {
                         .flex()
                         .flex_col()
                         .gap_1()
-                        .child(div().text_color(c(p.ui_text)).child(n.text))
+                        .child(
+                            div()
+                                .text_color(c(p.ui_text))
+                                .child(crate::crate_words::said(&n.text)),
+                        )
                         .child(div().text_xs().text_color(c(p.ui_muted)).child(meta)),
                 )
                 .children(button)

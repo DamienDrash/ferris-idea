@@ -9,6 +9,8 @@ settings-appearance-startup-animation = Startup animation
 settings-appearance-startup-animation-hint = while { -product } starts; Reduce Motion shows the logo still
 settings-appearance-button-names = Button Names
 settings-appearance-button-names-hint = names and keys under the icons of the side bars, words beside Save, Run, Debug and Stop
+settings-appearance-previews = Preview beside the code
+settings-appearance-previews-hint = the button in the top bar, its keys and its menu entries for Markdown, JSON, CSV and SVG; off: every file opens as code
 settings-appearance-sync-note = With Sync with OS, choosing a theme makes it the one for its kind
 settings-appearance-editor-scheme = Editor color scheme
 settings-appearance-editor-scheme-hint = ←/→ or Enter chooses; editors, consoles and diffs follow, the window keeps the theme
@@ -18,7 +20,7 @@ settings-appearance-scheme-same-as-theme = Same as theme
 
 settings-appearance-language = Language
 settings-appearance-language-hint = ←/→ or Enter chooses; translated texts switch at once
-settings-appearance-language-scope = So far only parts of the window are prepared for translation, such as the Welcome window and the questions about trust and saving; everything else is in English
+settings-appearance-language-scope = The window is translated, but some texts are still in English, such as parts of error messages and what programs and servers report
 settings-appearance-language-system = System ({ $name })
 settings-appearance-language-share = { $name } · { $share } % of the prepared texts translated
 settings-appearance-language-review = { $name } · { $share } % of the prepared texts translated, needs review
@@ -28,7 +30,6 @@ settings-appearance-language-override = { $value } is set in the environment var
 
 settings-title = Settings
 settings-search = Search settings
-settings-revert = Revert changes
 settings-reset-page = Reset Page…
 settings-close = Close
 dialog-close-first = Close the dialog first
@@ -68,8 +69,10 @@ settings-style-help = − and + or Left/Right change the number, Space or Enter 
 settings-unsaved = ● not applied
 settings-unsaved-name = { $field } not applied
 
-# Closing while AI fields are not applied (SPEC-0138 v11 behaviour 13h).
-settings-close-ask = Not applied yet: { $fields }. Close anyway?
-settings-close-stay = Keep Editing
-settings-close-discard = Discard
-settings-close-apply = Apply and Close
+settings-agents-cap-offered = Time limit for agents without a window was offered
+
+settings-mcp-http-failed = On, but not running: { $reason }. Switch it off and on again to try once more.
+
+# The last change of a switch in the status line (SPEC-0388 behaviour 18). $setting is its label.
+settings-switch-now-on = { $setting } is now on (was off)
+settings-switch-now-off = { $setting } is now off (was on)

@@ -13,6 +13,7 @@
 //! press them; there is never an "always allow". Adding a program to the configuration is
 //! reserved for the user too.
 
+use ferris_idea_i18n::{protected, t};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -79,11 +80,18 @@ pub enum AgentsEvent {
     CloseTokenTerminal,
 }
 
-/// What runs and would end with the window, for the questions on closing and quitting
-/// (`SPEC-0357` v2 behaviour 22): hosted agents that are Working or Need approval, and Claude
-/// Code sessions working on a turn.
+/// What runs and would end with Ferris IDEA, for the question on quitting (`SPEC-0357` v2
+/// behaviour 22): [`working_agents`], and Claude Code sessions working on a turn.
 pub fn running_agents(root: &Path, terminals: &Registry) -> Vec<String> {
-    let mut out: Vec<String> = host::shared(root)
+    let mut out = working_agents(root);
+    out.extend(terminals.running_names());
+    out
+}
+
+/// The hosted agents that are Working or Need approval: they can go on without the window
+/// (`SPEC-0393` behaviours 3 and 5).
+pub fn working_agents(root: &Path) -> Vec<String> {
+    host::shared(root)
         .list()
         .into_iter()
         .filter(|s| {
@@ -93,24 +101,39 @@ pub fn running_agents(root: &Path, terminals: &Registry) -> Vec<String> {
                     AgentState::Working | AgentState::WaitingForApproval
                 )
         })
-        .map(|s| {
-            format!(
-                "agent \"{}\" ({})",
-                s.id,
-                state_words(s.state).to_lowercase()
-            )
-        })
-        .collect();
-    out.extend(terminals.running_names());
-    out
+        .map(|s| hosted_words(&s.id, s.state))
+        .collect()
+}
+
+/// An agent as the questions before closing and quitting name it.
+pub(crate) fn hosted_words(id: &str, state: AgentState) -> String {
+    match state {
+        AgentState::Working => protected!("b2-agents-running-working", id = id).into(),
+        AgentState::WaitingForApproval => protected!("b2-agents-running-approval", id = id).into(),
+        other => protected!(
+            "b2-agents-running-other",
+            id = id,
+            state = state_words(other)
+        )
+        .into(),
+    }
+}
+
+/// [`working_agents`] of the project at `root`, each with the project's name.
+pub(crate) fn named_with_project(root: &Path) -> Vec<String> {
+    let project = crate::close_model::project_name(root);
+    let agents = working_agents(root).into_iter();
+    agents.map(|name| format!("{project}: {name}")).collect()
 }
 
 /// The label of the Claude Code ACP adapter by the Claude plan mode (v2 behaviour 23).
-pub fn claude_acp_label(plan: ferris_idea_core::ClaudePlanMode) -> &'static str {
+pub fn claude_acp_label(plan: ferris_idea_core::ClaudePlanMode) -> String {
     match plan {
-        ferris_idea_core::ClaudePlanMode::Chat => "may use your Claude plan, as the chat does",
+        ferris_idea_core::ClaudePlanMode::Chat => {
+            String::from(protected!("b2-agents-asks-plan-chat"))
+        }
         ferris_idea_core::ClaudePlanMode::Terminal => {
-            "needs your own Anthropic API key — with the plan, use Claude Code (Terminal)"
+            String::from(protected!("b2-agents-asks-plan-key"))
         }
     }
 }
@@ -148,9 +171,13 @@ impl Needed {
     /// The name of the needs-you block.
     pub fn heading(self) -> &'static str {
         match self {
+            // not-shown: no view draws it
             Self::Approval => "Needs your approval",
+            // not-shown: no view draws it
             Self::SignIn => "Sign in to continue",
+            // not-shown: no view draws it
             Self::Answer => "The agent waits for your answer",
+            // not-shown: no view draws it
             Self::Terminal => "Answer Claude Code in its terminal",
         }
     }
@@ -158,9 +185,13 @@ impl Needed {
     /// Where the badge goes, in words.
     pub fn target(self) -> &'static str {
         match self {
+            // not-shown: no view draws it
             Self::Approval => "the approval",
+            // not-shown: no view draws it
             Self::SignIn => "the sign-in",
+            // not-shown: no view draws it
             Self::Answer => "the task field",
+            // not-shown: no view draws it
             Self::Terminal => "the terminal",
         }
     }
@@ -264,31 +295,24 @@ struct ClaudeQuestion {
     keys: Vec<(usize, gpui::FocusHandle)>,
 }
 
-/// What the configuration question adds without the edit right (`SPEC-0368` v2.10 behaviour 23).
-const ASKS_WITHOUT_CONFIG: &str = "Choose Run without it to let Claude change files: it asks you before each change. With a configuration it can't change files, because its rules could allow changes without asking.";
-/// The session's note when a configuration keeps the edit tools off (behaviour 19a).
-const NO_EDITS_WITH_CONFIG: &str = "Claude can't change files in this session, because your own Claude configuration could allow changes without asking. Start a new session and choose Run without it.";
-/// The same for an administrator's settings.
-const NO_EDITS_WHEN_MANAGED: &str = "Claude can't change files in this session, because your organisation's Claude settings could allow changes without asking. Start Claude in a terminal from the + menu instead.";
-
 /// The agent id of plan sessions in the host (`SPEC-0368`; `ai_sessions` kind `claude_plan`).
 pub const CLAUDE_PLAN_AGENT: &str = "claude-plan";
 
 /// A Claude Agent's session folder, created private (0700) because it is a sandbox root.
 fn private_folder(folder: &Path) -> Result<(), String> {
     ferris_idea_core::private_fs::create_dir_all(folder)
-        .map_err(|e| format!("its session folder: {e}"))
+        .map_err(|e| t!("b2-agents-session-folder", why = e.to_string()))
 }
 
-fn state_words(s: AgentState) -> &'static str {
+pub(crate) fn state_words(s: AgentState) -> String {
     match s {
-        AgentState::Working => "Working",
-        AgentState::WaitingForApproval => "Needs approval",
-        AgentState::WaitingForInput => "Needs input",
-        AgentState::Idle => "Idle",
-        AgentState::Done => "Done",
-        AgentState::Failed => "Failed",
-        AgentState::Unknown => "Unknown",
+        AgentState::Working => t!("b2-agents-working"),
+        AgentState::WaitingForApproval => t!("b2-agents-needs-approval"),
+        AgentState::WaitingForInput => t!("b2-agents-needs-input"),
+        AgentState::Idle => t!("b2-agents-idle"),
+        AgentState::Done => t!("b2-agents-done"),
+        AgentState::Failed => t!("b2-agents-failed"),
+        AgentState::Unknown => t!("b2-agents-unknown"),
     }
 }
 
@@ -418,7 +442,7 @@ impl AgentsView {
         self.config = match &self.file {
             Some(f) => host::load_host_config(f, &self.root),
             None => LoadedHostConfig {
-                problem: Some("no settings folder is known, so no agent is configured".into()),
+                problem: Some(t!("b2-agents-no-settings")),
                 ..LoadedHostConfig::default()
             },
         };
@@ -474,11 +498,17 @@ impl AgentsView {
                 .find(|o| o.id == mode)
                 .map_or_else(|| mode.clone(), |o| masked(&o.name));
             self.note = Some(match self.host.set_mode(&s.id, &mode) {
-                Ok(()) => format!(
-                    "{} started in {name}, which asks before changes; choose another under Mode",
-                    s.id
+                Ok(()) => t!(
+                    "b2-agents-started-in-mode",
+                    id = s.id.as_str(),
+                    mode = name.as_str()
                 ),
-                Err(e) => format!("{} could not be switched to {name}: {e}", s.id),
+                Err(e) => t!(
+                    "b2-agents-mode-switch-failed",
+                    id = s.id.as_str(),
+                    mode = name.as_str(),
+                    why = e.to_string()
+                ),
             });
             cx.notify();
         }
@@ -524,7 +554,7 @@ impl AgentsView {
     pub fn start_claude_code(&mut self, cx: &mut Context<Self>) {
         let model = self.model.read(cx).state.buffer.text().trim().to_owned();
         if !model.is_empty() && !terms::valid_model(&model) {
-            self.note = Some(format!("`{model}` is no model name"));
+            self.note = Some(t!("b2-agents-no-model-name", model = model.as_str()));
             cx.notify();
             return;
         }
@@ -543,7 +573,7 @@ impl AgentsView {
                 self.select(&id, cx);
                 cx.emit(AgentsEvent::Started(id));
             }
-            Err(e) => self.note = Some(format!("Starting Claude Code failed: {e}")),
+            Err(e) => self.note = Some(t!("b2-agents-claude-code-failed", why = e.to_string())),
         }
         cx.notify();
     }
@@ -565,12 +595,7 @@ impl AgentsView {
             .into_iter()
             .map(|s| {
                 let (mode, _) = s.mode_line();
-                (
-                    s.id.clone(),
-                    s.title.clone(),
-                    state_words(s.state).to_owned(),
-                    mode,
-                )
+                (s.id.clone(), s.title.clone(), state_words(s.state), mode)
             })
             .collect()
     }
@@ -595,12 +620,12 @@ impl AgentsView {
     pub fn start(&mut self, agent: &str, cx: &mut Context<Self>) {
         self.reload();
         if let Some(p) = &self.config.problem {
-            self.note = Some(format!("Nothing can be started: {p}"));
+            self.note = Some(t!("b2-agents-nothing-starts", why = p.to_string()));
             cx.notify();
             return;
         }
         let Some(def) = self.config.config.get(agent).cloned() else {
-            self.note = Some(format!("`{agent}` is not in agent-host.toml"));
+            self.note = Some(t!("b2-agents-not-configured", agent = agent));
             cx.notify();
             return;
         };
@@ -622,7 +647,13 @@ impl AgentsView {
                 self.select(&id, cx);
                 cx.emit(AgentsEvent::Started(id.clone()));
             }
-            Err(e) => self.note = Some(format!("Starting {} failed: {e}", def.id)),
+            Err(e) => {
+                self.note = Some(t!(
+                    "b2-agents-start-failed",
+                    agent = def.id.as_str(),
+                    why = e.to_string()
+                ))
+            }
         }
         cx.notify();
     }
@@ -653,14 +684,20 @@ impl AgentsView {
         let text = text.trim();
         let started = match (&self.config.problem, self.config.config.get(agent).cloned()) {
             _ if text.is_empty() => return false,
-            (Some(p), _) => Err(format!("Nothing can be started: {p}")),
-            (None, None) => Err(format!("`{agent}` is not in agent-host.toml")),
+            (Some(p), _) => Err(t!("b2-agents-nothing-starts", why = p.to_string())),
+            (None, None) => Err(t!("b2-agents-not-configured", agent = agent)),
             (None, Some(def)) => host::plan(&def, &self.root, |n| std::env::var_os(n))
                 .and_then(|plan| {
                     self.host
                         .start_headless(&def, plan, self.config.config.max_agents, text)
                 })
-                .map_err(|e| format!("Starting {} failed: {e}", def.id)),
+                .map_err(|e| {
+                    t!(
+                        "b2-agents-start-failed",
+                        agent = def.id.as_str(),
+                        why = e.to_string()
+                    )
+                }),
         };
         let ok = started.is_ok();
         match started {
@@ -703,7 +740,9 @@ impl AgentsView {
         if running.len() >= max {
             self.note = Some(format!(
                 "{} {}",
-                ferris_idea_ai::claude_plan::Reason::SessionLimit(running.len()).sentence(),
+                crate::crate_words::said(
+                    &ferris_idea_ai::claude_plan::Reason::SessionLimit(running.len()).sentence(),
+                ),
                 running.join(", ")
             ));
             self.plan_limit = self.note.clone();
@@ -713,7 +752,7 @@ impl AgentsView {
         let safe = !ferris_idea_core::trust::allows_project_code(&self.root);
         let root = self.root.clone();
         let token_source = self.token_source(cx);
-        self.note = Some("Checking Claude Code…".into());
+        self.note = Some(t!("b2-agents-checking"));
         cx.notify();
         let task = cx.background_executor().spawn(async move {
             use ferris_idea_ai::claude_config::{Level, read};
@@ -734,7 +773,11 @@ impl AgentsView {
             let (status, mine, project, token) = task.await;
             let _ = this.update(cx, |this, cx| {
                 if let Some(r) = status.check.reason() {
-                    this.note = Some(format!("{} {}", r.sentence(), r.fix()));
+                    this.note = Some(format!(
+                        "{} {}",
+                        crate::crate_words::said(&r.sentence()),
+                        crate::crate_words::said(r.fix())
+                    ));
                     cx.notify();
                     return;
                 }
@@ -742,7 +785,7 @@ impl AgentsView {
                 // start continues after Save and Connect (`SPEC-0368` v2.5 behaviour 39a).
                 let token = match token {
                     Some(Err(e)) => {
-                        this.note = Some(format!("The Claude Agent's sign-in token: {e}"));
+                        this.note = Some(t!("b2-agents-token-error", why = e.to_string()));
                         this.open_claude_token_card_for_start(chat, Some(e), cx);
                         return;
                     }
@@ -828,7 +871,7 @@ impl AgentsView {
                 answers.set(Level::Project, &self.root, &q.project, project);
             }
             if let Err(e) = answers.save(&file) {
-                self.note = Some(format!("The answer was not saved: {e}"));
+                self.note = Some(t!("b2-agents-answer-unsaved", why = e.to_string()));
             }
         }
         self.launch_claude_plan(&q, use_, cx);
@@ -873,10 +916,9 @@ impl AgentsView {
         let asks = !q.chat && !q.safe && !has(Grant::Write);
         let no_edits = match (asks, use_) {
             (false, _) => None,
-            (true, ConfigUse::Nothing) => {
-                ferris_idea_ai::claude_config::managed_settings().then_some(NO_EDITS_WHEN_MANAGED)
-            }
-            (true, _) => Some(NO_EDITS_WITH_CONFIG),
+            (true, ConfigUse::Nothing) => ferris_idea_ai::claude_config::managed_settings()
+                .then(|| String::from(protected!("b2-agents-asks-no-edits-managed"))),
+            (true, _) => Some(String::from(protected!("b2-agents-asks-no-edits-config"))),
         };
         let me = std::env::current_exe().unwrap_or_default();
         let folder = ferris_idea_ai::claude_plan::session_folder();
@@ -919,6 +961,7 @@ impl AgentsView {
         let oauth = host::claude_adapter::OAUTH_TOKEN_VAR;
         let def = host::AgentDef {
             id: CLAUDE_PLAN_AGENT.into(),
+            // not-shown: the name of a product
             name: Some("Claude Agent".into()),
             command: me,
             args,
@@ -958,9 +1001,9 @@ impl AgentsView {
         match started {
             Ok(id) => {
                 self.note = if q.safe {
-                    Some("Claude Agent runs with Ferris IDEA's tools only: the project is not trusted".into())
+                    Some(String::from(protected!("b2-agents-asks-tools-only")))
                 } else {
-                    no_edits.map(str::to_owned)
+                    no_edits.clone()
                 };
                 if q.chat {
                     self.plan_chats.insert(id.clone());
@@ -972,7 +1015,7 @@ impl AgentsView {
                 self.select(&id, cx);
                 cx.emit(AgentsEvent::Started(id));
             }
-            Err(e) => self.note = Some(format!("Starting Claude Agent failed: {e}")),
+            Err(e) => self.note = Some(t!("b2-agents-claude-agent-failed", why = e.to_string())),
         }
         cx.notify();
     }
@@ -1006,10 +1049,10 @@ impl AgentsView {
             .relative()
             .semantics(
                 Semantics::new(Role::Dialog)
-                    .name("Claude Code would run this configuration in Ferris IDEA")
+                    .name(String::from(protected!("b2-agents-asks-config")))
                     .test_id("agents-claude-config"),
             )
-            .child("Claude Code would run this configuration in Ferris IDEA:");
+            .child(String::from(protected!("b2-agents-asks-config-label")));
         // A long configuration (many hooks and plugins) scrolls inside the card: the answers
         // below it and the composer stay in view whatever the person's Claude Code holds.
         let mut list = div()
@@ -1019,7 +1062,13 @@ impl AgentsView {
             .flex()
             .flex_col()
             .gap_1();
-        for (title, found) in [("Yours", &q.mine), ("This project's", &q.project)] {
+        for (title, found) in [
+            (String::from(protected!("b2-agents-asks-yours")), &q.mine),
+            (
+                String::from(protected!("b2-agents-asks-project")),
+                &q.project,
+            ),
+        ] {
             if found.entries.is_empty() {
                 continue;
             }
@@ -1031,24 +1080,27 @@ impl AgentsView {
         card = card.child(list);
         if q.asks_edits {
             card = card.child(
-                text_block(ASKS_WITHOUT_CONFIG).relative().semantics(
-                    Semantics::new(Role::Label)
-                        .name(ASKS_WITHOUT_CONFIG)
-                        .test_id("agents-claude-config-edits"),
-                ),
+                text_block(String::from(protected!("b2-agents-asks-without-edits")))
+                    .relative()
+                    .semantics(
+                        Semantics::new(Role::Label)
+                            .name(String::from(protected!("b2-agents-asks-without-edits")))
+                            .test_id("agents-claude-config-edits"),
+                    ),
             );
         }
         let mut buttons = div().flex().flex_wrap().gap_2();
         for (n, handle) in q.keys.clone() {
             let label = [
-                "Run without it",
-                "Use mine",
-                "Use mine and the project's",
-                "Cancel",
-            ][n];
+                String::from(protected!("b2-agents-asks-without")),
+                String::from(protected!("b2-agents-asks-mine")),
+                String::from(protected!("b2-agents-asks-both")),
+                String::from(protected!("b2-agents-asks-cancel")),
+            ][n]
+                .clone();
             let id = format!("agents-claude-config-{n}");
             buttons = buttons.child(
-                crate::metrics::button(gpui::SharedString::from(id.clone()), label, n == 0)
+                crate::metrics::button(gpui::SharedString::from(id.clone()), label.clone(), n == 0)
                     .track_focus(&handle)
                     .focus(|s| s.border_color(c(pal.ui_text)))
                     .relative()
@@ -1124,8 +1176,17 @@ impl AgentsView {
             return;
         };
         self.note = Some(match agent_detect::add(&file, &found) {
-            Ok(id) => format!("Added {} as `{id}` to {}", found.name, file.display()),
-            Err(e) => format!("Adding {} failed: {e}", found.name),
+            Ok(id) => t!(
+                "b2-agents-added",
+                name = found.name.as_str(),
+                id = id.as_str(),
+                file = file.display().to_string()
+            ),
+            Err(e) => t!(
+                "b2-agents-add-failed",
+                name = found.name.as_str(),
+                why = e.to_string()
+            ),
         });
         self.reload();
         cx.notify();
@@ -1142,6 +1203,7 @@ impl AgentsView {
         }
         let mut prompt = text.trim_end().to_owned();
         for (label, body) in &self.context {
+            // not-shown: part of the prompt the agent reads
             prompt.push_str(&format!("\n\nContext — {label}:\n```\n{body}\n```"));
         }
         let sent = match self.host.prompt(&id, &prompt) {
@@ -1201,8 +1263,8 @@ impl AgentsView {
             self.host.undo_turn(&id, turn)
         };
         self.note = Some(match undone {
-            Ok(back) => format!("Turn {turn} undone: {} file(s) put back", back.len()),
-            Err(e) => format!("Undo refused: {e}"),
+            Ok(back) => t!("b2-agents-turn-undone", turn = turn, files = back.len()),
+            Err(e) => t!("b2-agents-undo-refused", why = e.to_string()),
         });
         cx.notify();
     }
@@ -1351,7 +1413,7 @@ impl AgentsView {
         self.host
             .list()
             .into_iter()
-            .map(|s| (s.id, state_words(s.state).to_owned()))
+            .map(|s| (s.id, state_words(s.state)))
             .collect()
     }
 
@@ -1472,6 +1534,17 @@ impl AgentsView {
         vec![mode.clone(), self.model.read(cx).focus(), start.clone()]
     }
 
+    /// The focus is on Start of the `card`, or on an answer that allows a configuration: only the
+    /// person's keys press these.
+    pub(crate) fn on_person(&self, card: bool, window: &Window) -> bool {
+        let allows = |q: &ClaudeQuestion| {
+            let on = |(n, h): &(usize, FocusHandle)| matches!(n, 1 | 2) && h.is_focused(window);
+            q.keys.iter().any(on)
+        };
+        card && self.card_keys[1].is_focused(window)
+            || self.claude_question.as_ref().is_some_and(allows)
+    }
+
     /// Return or Space on the start card's Mode or Start (`SPEC-0363` v1.14 behaviour 57). Start is
     /// the person's: no key a program sent and no held key presses it. Whether the key was taken.
     pub(crate) fn card_key(
@@ -1503,9 +1576,9 @@ impl AgentsView {
         let pal = Palette::current();
         let mode = self.mode;
         let words = match mode {
-            Mode::Manual => "Asks before changes",
-            Mode::AcceptEdits => "Edits without asking",
-            Mode::Plan => "Plans only",
+            Mode::Manual => t!("b2-agents-mode-asks"),
+            Mode::AcceptEdits => t!("b2-agents-mode-edits"),
+            Mode::Plan => t!("b2-agents-mode-plans"),
         };
         let warn = mode == Mode::AcceptEdits;
         div()
@@ -1517,8 +1590,12 @@ impl AgentsView {
                     button(
                         "agents-claude-mode",
                         format!(
-                            "Mode: {words} ({}){}",
-                            mode.words(),
+                            "{}{}",
+                            t!(
+                                "b2-agents-mode-button",
+                                words = words.as_str(),
+                                mode = mode.words()
+                            ),
                             if warn { " ⚠" } else { "" }
                         ),
                     )
@@ -1530,7 +1607,7 @@ impl AgentsView {
                     .relative()
                     .semantics(
                         Semantics::new(Role::Button)
-                            .name("Mode for Claude Code")
+                            .name(t!("b2-agents-mode-for-claude"))
                             .value(mode.words())
                             .test_id("agents-claude-mode")
                             .action(AxAction::Click)
@@ -1545,14 +1622,14 @@ impl AgentsView {
                     .items_center()
                     .gap_2()
                     .text_xs()
-                    .child("Model")
+                    .child(t!("b2-agents-model"))
                     .child(
                         div()
                             .id("agents-claude-model")
                             .relative()
                             .semantics(
                                 Semantics::new(Role::TextInput)
-                                    .name("Model for Claude Code (empty: its default)")
+                                    .name(t!("b2-agents-model-for-claude"))
                                     .test_id("agents-claude-model"),
                             )
                             .w(px(140.))
@@ -1566,28 +1643,32 @@ impl AgentsView {
                     .child(
                         div()
                             .text_color(c(pal.ui_dim))
-                            .child("empty: Claude Code's default"),
+                            .child(t!("b2-agents-model-empty")),
                     ),
             )
             .child(
                 div().flex().child(
-                    crate::metrics::button("agents-start-claude-code", "Start in terminal", true)
-                        .track_focus(&self.card_keys[1])
-                        .focus(|b| b.border_color(c(pal.ui_text)))
-                        .relative()
-                        // Claude Code runs there outside the sandbox: only the person starts it
-                        // (ADR-0013 rule 4).
-                        .semantics(
-                            button_node(
-                                "Start Claude Code in a terminal",
-                                "agents-start-claude-code".into(),
-                                Effect::Trust,
-                            )
-                            .reserved(Reserved::Decision),
+                    crate::metrics::button(
+                        "agents-start-claude-code",
+                        protected!("b2-agents-start-terminal").to_string(),
+                        true,
+                    )
+                    .track_focus(&self.card_keys[1])
+                    .focus(|b| b.border_color(c(pal.ui_text)))
+                    .relative()
+                    // Claude Code runs there outside the sandbox: only the person starts it
+                    // (ADR-0013 rule 4).
+                    .semantics(
+                        button_node(
+                            protected!("b2-agents-start-terminal-spoken").as_str(),
+                            "agents-start-claude-code".into(),
+                            Effect::Trust,
                         )
-                        .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                            this.start_claude_code(cx)
-                        })),
+                        .reserved(Reserved::Decision),
+                    )
+                    .on_click(
+                        cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.start_claude_code(cx)),
+                    ),
                 ),
             )
             .when_some(self.own_note(), |d, n| {

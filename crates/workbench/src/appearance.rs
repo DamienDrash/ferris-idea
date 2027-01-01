@@ -197,6 +197,7 @@ pub fn fold_arrows_always(cx: &App) -> bool {
 /// editor's first inspection and ⌥↩ on a typo do not wait for them (`SPEC-0155` v6 behaviour 7).
 fn prepare_spelling() {
     let _ = std::thread::Builder::new()
+        // not-shown: name of a thread
         .name("spelling".into())
         .spawn(ferris_idea_languages::grazie::prepare);
 }
@@ -302,6 +303,9 @@ pub(crate) fn put_in_effect(settings: &ferris_idea_core::IdeSettings, cx: &mut A
     cx.set_global(CurrentIdeSettings(settings.clone()));
     // A new language at once, in every window (SPEC-0369 behaviour 11).
     crate::language::follow_setting(&before, settings, cx);
+    if before.preview.enabled != settings.preview.enabled {
+        crate::menu_bar::follow_previews(cx);
+    }
     // The theme for the system's appearance, or without syncing the chosen one (behaviour 3a).
     // A theme chosen in an older version is still in its own file (SPEC-0303 behaviour 14).
     let older = || {

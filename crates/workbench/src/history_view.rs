@@ -2,6 +2,7 @@
 //! chosen one against the current text on the right; Revert brings that state back. And the
 //! deleted files of a folder, one of which Restore puts back (behaviours 19 to 22).
 
+use ferris_idea_i18n::t;
 use std::ops::Range;
 
 use ferris_idea_core::{DeletedFiles, MAX_DELETED_LISTED, Revision};
@@ -99,7 +100,7 @@ impl HistoryView {
     /// The view's title: "Local History: <file name>" (behaviour 7).
     pub fn heading(&self) -> String {
         let name = self.title.rsplit('/').next().unwrap_or(&self.title);
-        format!("Local History: {name}")
+        t!("popups-history", name = name)
     }
 
     /// Focus handle of the view.
@@ -300,7 +301,7 @@ impl Render for HistoryView {
         )
         .px_1()
         .flex_1();
-        let button = |id: &'static str, label: &'static str, effect: Effect, primary: bool| {
+        let button = |id: &'static str, label: String, effect: Effect, primary: bool| {
             div()
                 .id(id)
                 .px_2()
@@ -309,7 +310,7 @@ impl Render for HistoryView {
                 .cursor_pointer()
                 .when(primary, |d| d.bg(c(p.accent)).text_color(c(p.accent_text)))
                 .when(!primary, |d| d.hover(|s| s.bg(c(p.toolbar_hover))))
-                .child(label)
+                .child(label.clone())
                 .semantics(
                     Semantics::new(Role::Button)
                         .name(label)
@@ -360,14 +361,13 @@ impl Render for HistoryView {
                             .px_2()
                             .pb_1()
                             .child(
-                                button("history-revert", "Revert", Effect::Write, true).on_click(
-                                    cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                                button("history-revert", t!("popups-revert"), Effect::Write, true)
+                                    .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
                                         this.revert(cx)
-                                    }),
-                                ),
+                                    })),
                             )
                             .child(
-                                button("history-patch", "Create Patch", Effect::None, false)
+                                button("history-patch", t!("popups-patch"), Effect::None, false)
                                     .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
                                         this.create_patch(cx)
                                     })),
@@ -385,10 +385,10 @@ impl Render for HistoryView {
                                 .border_color(c(p.accent))
                                 .overflow_hidden()
                                 .whitespace_nowrap()
-                                .child(format!("Search: {}", self.query))
+                                .child(t!("popups-search-query", query = &self.query))
                                 .semantics(
                                     Semantics::new(Role::TextInput)
-                                        .name("Search")
+                                        .name(t!("popups-search"))
                                         .value(self.query.clone())
                                         .test_id("history-search"),
                                 ),
@@ -400,10 +400,10 @@ impl Render for HistoryView {
                                 .px_3()
                                 .py_2()
                                 .text_color(c(p.ui_muted))
-                                .child(format!("No entry contains {}", self.query))
+                                .child(t!("popups-no-entry", query = &self.query))
                                 .semantics(
                                     Semantics::new(Role::Status)
-                                        .name(format!("No entry contains {}", self.query))
+                                        .name(t!("popups-no-entry", query = &self.query))
                                         .test_id("history-none"),
                                 ),
                         )
@@ -453,7 +453,7 @@ impl DeletedView {
             })
             .collect();
         Self {
-            heading: format!("Deleted Files: {name}"),
+            heading: t!("popups-deleted-files", name = name),
             files,
             more: deleted.more,
             selected: 0,
@@ -555,7 +555,7 @@ impl Render for DeletedView {
         .track_scroll(&self.scroll)
         .px_1()
         .flex_1();
-        let button = |id: &'static str, label: &'static str, effect: Effect, primary: bool| {
+        let button = |id: &'static str, label: String, effect: Effect, primary: bool| {
             div()
                 .id(id)
                 .px_2()
@@ -564,7 +564,7 @@ impl Render for DeletedView {
                 .cursor_pointer()
                 .when(primary, |d| d.bg(c(p.accent)).text_color(c(p.accent_text)))
                 .when(!primary, |d| d.hover(|s| s.bg(c(p.toolbar_hover))))
-                .child(label)
+                .child(label.clone())
                 .semantics(
                     Semantics::new(Role::Button)
                         .name(label)
@@ -596,12 +596,13 @@ impl Render for DeletedView {
                     .px_2()
                     .pb_1()
                     .child(
-                        button("deleted-restore", "Restore", Effect::Write, true).on_click(
-                            cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.restore(cx)),
-                        ),
+                        button("deleted-restore", t!("popups-restore"), Effect::Write, true)
+                            .on_click(
+                                cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.restore(cx)),
+                            ),
                     )
                     .child(
-                        button("deleted-close", "Close", Effect::None, false).on_click(
+                        button("deleted-close", t!("popups-close"), Effect::None, false).on_click(
                             cx.listener(|_, _: &gpui::ClickEvent, _, cx| {
                                 cx.emit(DeletedEvent::Close)
                             }),
@@ -611,9 +612,7 @@ impl Render for DeletedView {
             .when(self.more, |d| {
                 d.child(note(
                     "deleted-more",
-                    format!(
-                        "Only the newest {MAX_DELETED_LISTED} are listed; open a folder below for the rest."
-                    ),
+                    t!("popups-newest", max = MAX_DELETED_LISTED),
                 ))
             })
             .child(div().flex_1().min_h_0().flex().flex_col().child(list))

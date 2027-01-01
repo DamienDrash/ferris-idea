@@ -17,12 +17,14 @@ use ferris_idea_ai::presence_check::{self, PresenceAction, PresenceCheck, Presen
 use ferris_idea_core::KeyboardApproval;
 
 use ferris_idea_core::agent_host::{AgentSnapshot, Choice, PendingPermission};
-use ferris_idea_core::ai_sessions::{Kind, Status, command_warnings};
+use ferris_idea_core::ai_sessions::{Kind, Status};
+use ferris_idea_i18n::protected;
 use gpui::{
     AnyElement, BackgroundExecutor, ClipboardItem, Context, Div, Entity, FocusHandle, FontWeight,
     KeyDownEvent, Stateful, Window, div, prelude::*, px,
 };
 
+use super::keyboard_approval::{NOT_ENTER, NOT_FROM_KEYBOARD, POINTER_ONLY};
 use super::sessions::CLAUDE_START;
 use super::{AiChatEvent, AiChatView};
 use crate::agents_view::{AgentsEvent, CARD_LINES, clean, readable};
@@ -137,6 +139,11 @@ impl Dock {
         }
     }
 
+    /// The focus is on a Trust control.
+    pub(super) fn on_trust(&self, window: &Window) -> bool {
+        self.trust_keys.values().any(|h| h.is_focused(window))
+    }
+
     /// The focus handle of the Trust control `id` (a Tab stop in every setting, behaviour 69).
     fn trust_handle<T>(&mut self, id: &str, cx: &mut Context<T>) -> FocusHandle {
         self.trust_keys
@@ -161,6 +168,14 @@ impl Dock {
         self.key_armed
             .as_ref()
             .is_some_and(|(i, at)| i == id && self.since(*at) < super::keyboard_approval::ARMED_FOR)
+    }
+
+    /// The request shown whose Allow once can be pressed now.
+    pub(super) fn allowable(&self) -> Option<&str> {
+        let allow = |t: &TrustTarget| matches!(t, TrustTarget::Allow { .. });
+        // The part behind `@` is the size of the window.
+        let request = self.key.split('@').next().unwrap_or_default();
+        (self.armed() && self.trust_targets.values().any(allow)).then_some(request)
     }
 
     fn armed(&self) -> bool {
@@ -421,6 +436,8 @@ impl AiChatView {
         }
         if self.shown != self.chat_id {
             stops.extend(self.dock.stops.iter().cloned());
+        } else if super::not_ready(cx).is_some() {
+            stops.push(self.menu.fix.clone());
         }
         stops
     }
@@ -544,14 +561,14 @@ impl AiChatView {
         let approving = matches!(k.key.as_str(), "space" | "enter");
         match verdict(self.keyboard_setting(cx), key, since, armed, now) {
             Verdict::Nothing(None) => return approving,
-            Verdict::Nothing(Some(why)) => self.dock.note = Some(why.to_owned()),
+            Verdict::Nothing(Some(why)) => self.dock.note = Some(words(why).into()),
             Verdict::Disarm => {
                 self.dock.key_armed = None;
                 self.dock.note = None;
             }
             Verdict::Arm => {
                 self.dock.key_armed = Some((id.to_owned(), now));
-                self.dock.note = Some("Press Space again within 2 seconds to allow.".into());
+                self.dock.note = Some(String::from(protected!("ai-dock-press-again-note")));
                 cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(ARMED_FOR).await;
                     this.update(cx, |_, cx| cx.notify()).ok();
@@ -600,7 +617,7 @@ impl AiChatView {
             return;
         }
         self.dock.asking = true;
-        self.dock.note = Some("Confirm in the system's dialog…".into());
+        self.dock.note = Some(String::from(protected!("ai-dock-check-confirm")));
         let check = self.dock.presence.clone();
         let key = self.dock.key.clone();
         cx.spawn(async move |this, cx| {
@@ -615,16 +632,16 @@ impl AiChatView {
                         None
                     }
                     PresenceOutcome::Confirmed => {
-                        Some("The request changed meanwhile; nothing was allowed.".into())
+                        Some(String::from(protected!("ai-dock-check-changed")))
                     }
                     PresenceOutcome::Refused => {
-                        Some("The system check was not passed; nothing was allowed.".into())
+                        Some(String::from(protected!("ai-dock-check-refused")))
                     }
                     PresenceOutcome::Cancelled => {
-                        Some("The system check was cancelled; nothing was allowed.".into())
+                        Some(String::from(protected!("ai-dock-check-cancelled")))
                     }
                     PresenceOutcome::Failed(why) => {
-                        Some(format!("The system check could not run: {why}"))
+                        Some(String::from(protected!("ai-dock-check-failed", why = why)))
                     }
                 };
                 cx.notify();
@@ -637,8 +654,7 @@ impl AiChatView {
     /// Allow once of `request` (behaviours 28, 29): ignored while the dock arms.
     fn allow(&mut self, request: u64, option: String, cx: &mut Context<Self>) {
         if !self.dock.armed() {
-            self.dock.note =
-                Some("Allow once is not active yet: the request just changed. Click again.".into());
+            self.dock.note = Some(String::from(protected!("ai-dock-allow-inactive")));
             cx.notify();
             return;
         }
@@ -695,8 +711,7 @@ impl AiChatView {
 
     pub(super) fn sign_in(&mut self, method: String, cx: &mut Context<Self>) {
         if !self.dock.armed() {
-            self.dock.note =
-                Some("This button is not active yet: the dock just changed. Click again.".into());
+            self.dock.note = Some(String::from(protected!("ai-dock-button-inactive")));
             cx.notify();
             return;
         }
@@ -710,11 +725,10 @@ impl AiChatView {
     /// (`SPEC-0348` v5.3 behaviour 44, `SPEC-0363` v1.3 behaviour 31).
     fn open_sign_in_page(&mut self, url: String, cx: &mut Context<Self>) {
         if !self.dock.armed() {
-            self.dock.note =
-                Some("This button is not active yet: the dock just changed. Click again.".into());
+            self.dock.note = Some(String::from(protected!("ai-dock-button-inactive")));
         } else {
             cx.open_url(&url);
-            self.dock.note = Some("Opened in your browser.".into());
+            self.dock.note = Some(String::from(protected!("ai-dock-opened")));
         }
         cx.notify();
     }
@@ -795,6 +809,7 @@ impl AiChatView {
             .map_or_else(|| self.shown.clone(), |s| masked(&s.name));
         let p = Palette::current();
         let error = matches!(ask, Ask::Error(_));
+        let persons = matches!(ask, Ask::Approval(_) | Ask::SignIn(_));
         let (heading, warn, body, footer) = match ask {
             Ask::Error(s) => self.error_parts(&s, cx)?,
             Ask::Approval(s) => self.approval(&s, &name, cx),
@@ -831,8 +846,13 @@ impl AiChatView {
                 let footer = div()
                     .text_xs()
                     .text_color(c(p.ui_dim))
-                    .child("Type your answer in the message field below.");
-                (format!("{name} asks you"), false, body, footer)
+                    .child(String::from(protected!("ai-dock-type-answer")));
+                (
+                    String::from(protected!("ai-dock-asks-you", name = name)),
+                    false,
+                    body,
+                    footer,
+                )
             }
             Ask::Terminal(text) => {
                 let id = self.shown.clone();
@@ -842,25 +862,32 @@ impl AiChatView {
                     .semantics(node(Role::Label, text.clone(), "ai-dock-terminal-text"))
                     .child(text);
                 let footer = div().flex().child(
-                    crate::metrics::button("ai-dock-show-terminal", "Show terminal", true)
-                        .relative()
-                        .semantics(button_node(
-                            "Show terminal",
-                            "ai-dock-show-terminal",
-                            Effect::None,
-                        ))
-                        .on_click(cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
+                    crate::metrics::button(
+                        "ai-dock-show-terminal",
+                        String::from(protected!("ai-dock-show-terminal")),
+                        true,
+                    )
+                    .relative()
+                    .semantics(button_node(
+                        protected!("ai-dock-show-terminal").as_str(),
+                        "ai-dock-show-terminal",
+                        Effect::None,
+                    ))
+                    .on_click(cx.listener(
+                        move |_, _: &gpui::ClickEvent, _, cx| {
                             cx.emit(AiChatEvent::Agents(AgentsEvent::ShowTerminal(id.clone())))
-                        })),
+                        },
+                    )),
                 );
                 (
-                    "Claude Code is waiting for your answer in its terminal".to_owned(),
+                    String::from(protected!("ai-dock-terminal-waits")),
                     false,
                     body,
                     footer,
                 )
             }
         };
+        let body = body.when(persons, |d| d.children(crate::language::own_words()));
         let note = self.dock.note.clone();
         Some(
             div()
@@ -947,11 +974,11 @@ impl AiChatView {
             return None;
         }
         let (at, _) = self.shown_request(&s);
-        let text = format!("{} of {n}", at + 1);
-        let arrow = |id: &'static str, label: &'static str, name: &'static str, delta: isize| {
+        let text = String::from(protected!("ai-dock-pager", at = at + 1, n = n));
+        let arrow = |id: &'static str, label: &'static str, name: String, delta: isize| {
             super::small_button(id, label)
                 .relative()
-                .semantics(button_node(name, id, Effect::None))
+                .semantics(button_node(&name, id, Effect::None))
                 .on_click(
                     cx.listener(move |this, _: &gpui::ClickEvent, _, cx| this.page_dock(delta, cx)),
                 )
@@ -963,27 +990,49 @@ impl AiChatView {
                 .items_center()
                 .gap_1()
                 .text_xs()
-                .child(arrow("ai-dock-previous", "‹", "Previous request", -1))
+                .child(arrow(
+                    "ai-dock-previous",
+                    "‹",
+                    String::from(protected!("ai-dock-previous")),
+                    -1,
+                ))
                 .child(
                     div()
                         .relative()
                         .semantics(node(Role::Status, text.clone(), "ai-dock-pager"))
                         .child(text),
                 )
-                .child(arrow("ai-dock-next", "›", "Next request", 1)),
+                .child(arrow(
+                    "ai-dock-next",
+                    "›",
+                    String::from(protected!("ai-dock-next")),
+                    1,
+                )),
         )
     }
 
     pub(super) fn details_toggle(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let open = self.dock.details;
-        let label = if open { "Hide details" } else { "Details" };
-        super::small_button("ai-dock-details", label)
+        let label = String::from(if open {
+            protected!("ai-dock-hide-details")
+        } else {
+            protected!("ai-dock-details")
+        });
+        super::small_button("ai-dock-details", label.clone())
             .relative()
-            .semantics(button_node(label, "ai-dock-details", Effect::None).expanded(open))
+            .semantics(button_node(&label, "ai-dock-details", Effect::None).expanded(open))
             .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
                 this.dock.details = !this.dock.details;
                 cx.notify();
             }))
+    }
+
+    /// [`Self::details_toggle`] as the next stop of Tab (behaviour 69).
+    fn details_stop(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let handle = self.dock.plain_stop("ai-dock-details", cx);
+        self.details_toggle(cx)
+            .track_focus(&handle)
+            .focus(|s| s.border_color(c(Palette::current().ui_text)))
     }
 
     /// The filling bar under a button that is not active yet (behaviour 28).
@@ -1019,35 +1068,70 @@ impl AiChatView {
             (r.kind == "execute").then(|| r.command.clone().unwrap_or_else(|| r.title.clone()));
         let files = r.diffs.len();
         let (heading, warn) = match r.kind.as_str() {
-            "execute" => (format!("{name} wants to run a command"), false),
-            "delete" => (format!("{name} wants to delete a file"), true),
-            "move" => (format!("{name} wants to move a file"), false),
-            "edit" | "" if files > 1 => (format!("{name} wants to edit {files} files"), false),
-            "edit" => (format!("{name} wants to edit 1 file"), false),
-            "read" => (format!("{name} wants to read a file"), false),
-            "fetch" => (format!("{name} wants to fetch from the web"), false),
-            "search" => (format!("{name} wants to search"), false),
-            _ if files > 0 => (format!("{name} wants to edit {files} file(s)"), false),
-            _ => (format!("{name} asks for your approval"), false),
+            "execute" => (
+                String::from(protected!("ai-dock-wants-command", name = name)),
+                false,
+            ),
+            "delete" => (
+                String::from(protected!("ai-dock-wants-delete", name = name)),
+                true,
+            ),
+            "move" => (
+                String::from(protected!("ai-dock-wants-move", name = name)),
+                false,
+            ),
+            "edit" | "" if files > 1 => (
+                String::from(protected!("ai-dock-wants-edit", name = name, files = files)),
+                false,
+            ),
+            "edit" => (
+                String::from(protected!(
+                    "ai-dock-wants-edit",
+                    name = name,
+                    files = 1_usize
+                )),
+                false,
+            ),
+            "read" => (
+                String::from(protected!("ai-dock-wants-read", name = name)),
+                false,
+            ),
+            "fetch" => (
+                String::from(protected!("ai-dock-wants-fetch", name = name)),
+                false,
+            ),
+            "search" => (
+                String::from(protected!("ai-dock-wants-search", name = name)),
+                false,
+            ),
+            _ if files > 0 => (
+                String::from(protected!("ai-dock-wants-edit", name = name, files = files)),
+                false,
+            ),
+            _ => (
+                String::from(protected!("ai-dock-wants-approval", name = name)),
+                false,
+            ),
         };
+        let calls_it = String::from(protected!(
+            "ai-dock-calls-it",
+            name = name,
+            title = masked(&r.title)
+        ));
         let mut body = div().flex().flex_col().gap_1().min_w_0().child(
             div()
                 .text_xs()
                 .text_color(c(p.ui_muted))
                 .relative()
-                .semantics(node(
-                    Role::Label,
-                    format!("{name} calls it: {}", masked(&r.title)),
-                    "ai-dock-calls-it",
-                ))
-                .child(format!("{name} calls it: {}", masked(&r.title))),
+                .semantics(node(Role::Label, calls_it.clone(), "ai-dock-calls-it"))
+                .child(calls_it),
         );
         if r.similar_refused.is_some() {
             body = body.child(
                 div()
                     .text_xs()
                     .text_color(c(p.status_text(Tone::Warning)))
-                    .child("You refused a similar request in this turn."),
+                    .child(String::from(protected!("ai-dock-refused-similar"))),
             );
         }
         if let Some(cmd) = &command {
@@ -1056,10 +1140,12 @@ impl AiChatView {
             let cwd = r.cwd.as_deref().map(Path::new);
             let folder = cwd.unwrap_or(&root);
             let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
-            let mut place = format!("in {}", crate::chrome::tilde(folder, home.as_deref()));
-            if folder == root {
-                place.push_str(", the project folder");
-            }
+            let shown = crate::chrome::tilde(folder, home.as_deref());
+            let place = if folder == root {
+                String::from(protected!("ai-dock-in-project", folder = shown))
+            } else {
+                String::from(protected!("ai-dock-in-folder", folder = shown))
+            };
             let copy = cmd.clone();
             body = body
                 .child(
@@ -1087,22 +1173,29 @@ impl AiChatView {
                                 .child(place),
                         )
                         .child(
-                            super::small_button("ai-copy-command", "Copy command")
-                                .relative()
-                                .semantics(button_node(
-                                    "Copy command",
-                                    &format!("ai-copy-command-{request}"),
-                                    Effect::None,
-                                ))
-                                .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                            super::small_button(
+                                "ai-copy-command",
+                                String::from(protected!("ai-dock-copy-command")),
+                            )
+                            .relative()
+                            .semantics(button_node(
+                                protected!("ai-dock-copy-command").as_str(),
+                                &format!("ai-copy-command-{request}"),
+                                Effect::None,
+                            ))
+                            .on_click(cx.listener(
+                                move |this, _: &gpui::ClickEvent, _, cx| {
                                     cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
-                                    this.dock.note = Some("Copied the command".into());
+                                    this.dock.note =
+                                        Some(String::from(protected!("ai-dock-copied-command")));
                                     cx.notify();
-                                })),
+                                },
+                            )),
                         ),
                 );
-            for (i, w) in command_warnings::warnings(&cmd, cwd, &root)
+            for (i, w) in crate::command_warning_words::warnings(&cmd, cwd, &root)
                 .into_iter()
+                .map(String::from)
                 .enumerate()
             {
                 body = body.child(
@@ -1140,10 +1233,31 @@ impl AiChatView {
                     .semantics(node(Role::Table, masked(&d.path), "ai-dock-diff"))
                     .children(lines.into_iter().map(|(n, sign, text)| {
                         let text = masked(&text);
-                        let (colour, what) = match sign {
-                            '+' => (p.status_text(Tone::Success), "added"),
-                            '−' => (p.status_text(Tone::Error), "removed"),
-                            _ => (p.ui_dim, "unchanged"),
+                        let (colour, spoken) = match sign {
+                            '+' => (
+                                p.status_text(Tone::Success),
+                                String::from(protected!(
+                                    "ai-dock-line-added",
+                                    n = n,
+                                    text = text.as_str()
+                                )),
+                            ),
+                            '−' => (
+                                p.status_text(Tone::Error),
+                                String::from(protected!(
+                                    "ai-dock-line-removed",
+                                    n = n,
+                                    text = text.as_str()
+                                )),
+                            ),
+                            _ => (
+                                p.ui_dim,
+                                String::from(protected!(
+                                    "ai-dock-line-unchanged",
+                                    n = n,
+                                    text = text.as_str()
+                                )),
+                            ),
                         };
                         div()
                             .flex()
@@ -1151,9 +1265,7 @@ impl AiChatView {
                             .whitespace_nowrap()
                             .text_color(c(colour))
                             .relative()
-                            .semantics(
-                                Semantics::new(Role::Row).name(format!("line {n}, {what}: {text}")),
-                            )
+                            .semantics(Semantics::new(Role::Row).name(spoken))
                             .child(
                                 div()
                                     .w(px(36.))
@@ -1166,7 +1278,7 @@ impl AiChatView {
                         d.child(
                             div()
                                 .text_color(c(p.ui_dim))
-                                .child(format!("{more} more lines")),
+                                .child(String::from(protected!("ai-dock-more-lines", more = more))),
                         )
                     }),
             );
@@ -1176,21 +1288,22 @@ impl AiChatView {
         let reject = reject_option(&r);
         let standing = r.options.iter().any(|o| o.kind == "allow_always");
         let scope = if command.is_some() {
-            "Allow once runs this exact command one time. It asks again for the next one."
+            protected!("ai-dock-scope-command")
         } else if files > 0 || r.kind == "edit" {
-            "Allow once covers this edit only. It asks again next time."
+            protected!("ai-dock-scope-edit")
         } else {
-            "Allow once covers this request only. It asks again next time."
+            protected!("ai-dock-scope-request")
         };
+        let scope = String::from(scope);
         let mut notes = div().flex().flex_col().gap_1().child(
             div()
                 .text_xs()
                 .relative()
-                .semantics(node(Role::Label, scope, "ai-dock-scope"))
+                .semantics(node(Role::Label, scope.clone(), "ai-dock-scope"))
                 .child(scope),
         );
         if reject.as_ref().is_some_and(|r| r.1) {
-            let line = format!("{name} may not ask again for this.");
+            let line = String::from(protected!("ai-dock-may-not-ask-again", name = name));
             notes = notes.child(
                 div()
                     .text_xs()
@@ -1200,8 +1313,7 @@ impl AiChatView {
             );
         }
         if standing && *self.dock.noted.entry(s.id.clone()).or_insert(request) == request {
-            let line =
-                format!("{name} also offers standing approvals; Ferris IDEA asks every time.");
+            let line = String::from(protected!("ai-dock-standing", name = name));
             notes = notes.child(
                 div()
                     .text_xs()
@@ -1211,7 +1323,13 @@ impl AiChatView {
                     .child(line),
             );
         }
-        let label_tip = |label: &str| format!("{name}'s label: {}", masked(label));
+        let label_tip = |label: &str| {
+            String::from(protected!(
+                "ai-dock-agent-label",
+                name = name,
+                label = masked(label)
+            ))
+        };
         let mut buttons = div().flex().flex_wrap().items_start().gap_2();
         if let Some((option, _, label)) = reject.clone() {
             let id = format!("ai-dont-allow-{request}");
@@ -1220,13 +1338,17 @@ impl AiChatView {
                 .child(
                     crate::metrics::button(
                         gpui::SharedString::from(id.clone()),
-                        "Don't allow",
+                        String::from(protected!("ai-dock-dont-allow")),
                         false,
                     )
                     .track_focus(&handle)
                     .focus(|s| s.border_color(c(p.ui_text)))
                     .relative()
-                    .semantics(button_node("Don't allow", &id, Effect::None))
+                    .semantics(button_node(
+                        protected!("ai-dock-dont-allow").as_str(),
+                        &id,
+                        Effect::None,
+                    ))
                     .tip_text(
                         format!("{id}-tip"),
                         ferris_idea_ui::tooltip::Tip::plain(label_tip(&label)),
@@ -1243,13 +1365,17 @@ impl AiChatView {
                     let session = s.id.clone();
                     crate::metrics::button(
                         gpui::SharedString::from(id.clone()),
-                        "Don't allow, tell why…",
+                        String::from(protected!("ai-dock-dont-allow-why")),
                         false,
                     )
                     .track_focus(&handle)
                     .focus(|s| s.border_color(c(p.ui_text)))
                     .relative()
-                    .semantics(button_node("Don't allow, tell why…", &id, Effect::None))
+                    .semantics(button_node(
+                        protected!("ai-dock-dont-allow-why").as_str(),
+                        &id,
+                        Effect::None,
+                    ))
                     .on_click(cx.listener(
                         move |this, _: &gpui::ClickEvent, window, cx| {
                             this.dock.why = Some((session.clone(), request));
@@ -1261,41 +1387,53 @@ impl AiChatView {
                 });
         }
         let setting = self.keyboard_setting(cx);
-        let hint = super::keyboard_approval::hint(setting);
+        let hint = String::from(super::keyboard_approval::hint(setting));
         if let Some(a) = allow {
             let id = format!("ai-allow-{request}");
             let armed = self.dock.armed();
             let option = a.option_id.clone();
             let what = match (&command, r.diffs.first()) {
-                (Some(cmd), _) => format!("run {}", masked(cmd)),
-                (None, Some(d)) if files == 1 => format!("edit {}", masked(&d.path)),
-                (None, _) if files > 1 => format!("edit {files} files"),
-                _ => masked(&r.title),
+                (Some(cmd), _) => String::from(protected!(
+                    "ai-dock-presence-run",
+                    name = name,
+                    command = masked(cmd)
+                )),
+                (None, Some(d)) if files == 1 => String::from(protected!(
+                    "ai-dock-presence-edit",
+                    name = name,
+                    path = masked(&d.path)
+                )),
+                (None, _) if files > 1 => String::from(protected!(
+                    "ai-dock-presence-edit-files",
+                    name = name,
+                    files = files
+                )),
+                _ => String::from(protected!(
+                    "ai-dock-presence-other",
+                    name = name,
+                    title = masked(&r.title)
+                )),
             };
             self.dock.trust_targets.insert(
                 id.clone(),
                 TrustTarget::Allow {
                     request,
                     option: option.clone(),
-                    action: format!("Ferris IDEA: allow {name} to {what} once"),
+                    action: what,
                 },
             );
             let handle = self.dock.trust_handle(&id, cx);
             self.dock.stops.push(handle.clone());
             let key_armed = self.dock.key_armed(&id);
-            let label = if key_armed {
-                "Press Space again to allow"
+            let label = String::from(if key_armed {
+                protected!("ai-dock-press-again-allow")
             } else {
-                "Allow once"
-            };
+                protected!("ai-dock-allow-once")
+            });
             let a11y = match setting {
-                KeyboardApproval::Pointer => "Allow once — only you can approve; click",
-                KeyboardApproval::SpaceTwice => {
-                    "Allow once — only you can approve; click, or press Space twice"
-                }
-                KeyboardApproval::SystemCheck => {
-                    "Allow once — only you can approve; click, or press Space and confirm"
-                }
+                KeyboardApproval::Pointer => protected!("ai-dock-allow-spoken-pointer"),
+                KeyboardApproval::SpaceTwice => protected!("ai-dock-allow-spoken-space"),
+                KeyboardApproval::SystemCheck => protected!("ai-dock-allow-spoken-system"),
             };
             buttons = buttons.child(
                 div()
@@ -1308,13 +1446,13 @@ impl AiChatView {
                             .focus(|s| s.border_color(c(p.ui_text)))
                             .when(!armed, |b| b.opacity(0.6))
                             .relative()
-                            .semantics(
-                                button_node(a11y, &id, Effect::Trust).description(if armed {
-                                    ""
+                            .semantics(button_node(a11y.as_str(), &id, Effect::Trust).description(
+                                if armed {
+                                    String::new()
                                 } else {
-                                    "not yet active"
-                                }),
-                            )
+                                    String::from(protected!("ai-dock-not-yet-active"))
+                                },
+                            ))
                             .tip_text(
                                 format!("{id}-tip"),
                                 ferris_idea_ui::tooltip::Tip::plain(label_tip(&a.name)),
@@ -1338,7 +1476,7 @@ impl AiChatView {
                     .text_xs()
                     .text_color(c(p.ui_muted))
                     .relative()
-                    .semantics(node(Role::Label, hint, "ai-allow-hint"))
+                    .semantics(node(Role::Label, hint.clone(), "ai-allow-hint"))
                     .child(hint),
             );
         }
@@ -1348,7 +1486,7 @@ impl AiChatView {
     /// The one-line field "Tell <agent> why (optional)" with Don't allow and send and Cancel.
     fn reason_row(&self, name: &str, cx: &mut Context<Self>) -> Div {
         let p = Palette::current();
-        let placeholder = format!("Tell {name} why (optional)");
+        let placeholder = String::from(protected!("ai-dock-tell-why", name = name));
         div()
             .flex()
             .items_center()
@@ -1382,25 +1520,35 @@ impl AiChatView {
                     )),
             )
             .child(
-                crate::metrics::button("ai-dont-allow-send", "Don't allow and send", false)
-                    .relative()
-                    .semantics(button_node(
-                        "Don't allow and send",
-                        "ai-dont-allow-send",
-                        Effect::None,
-                    ))
-                    .on_click(
-                        cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.send_reason(cx)),
-                    ),
+                crate::metrics::button(
+                    "ai-dont-allow-send",
+                    String::from(protected!("ai-dock-send-refusal")),
+                    false,
+                )
+                .relative()
+                .semantics(button_node(
+                    protected!("ai-dock-send-refusal").as_str(),
+                    "ai-dont-allow-send",
+                    Effect::None,
+                ))
+                .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.send_reason(cx))),
             )
             .child(
-                crate::metrics::button("ai-dont-allow-cancel", "Cancel", false)
-                    .relative()
-                    .semantics(button_node("Cancel", "ai-dont-allow-cancel", Effect::None))
-                    .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                        this.dock.why = None;
-                        cx.notify();
-                    })),
+                crate::metrics::button(
+                    "ai-dont-allow-cancel",
+                    String::from(protected!("ai-dock-cancel")),
+                    false,
+                )
+                .relative()
+                .semantics(button_node(
+                    protected!("ai-dock-cancel").as_str(),
+                    "ai-dont-allow-cancel",
+                    Effect::None,
+                ))
+                .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                    this.dock.why = None;
+                    cx.notify();
+                })),
             )
     }
 
@@ -1422,7 +1570,7 @@ impl AiChatView {
         // The person gave this agent the login keychain (`SPEC-0348` v5.4 behaviour 42): said
         // where it signs in.
         let keychain = s.sandbox.as_ref().is_some_and(|b| b.keychain).then(|| {
-            let line = format!("{name} may read your login keychain.");
+            let line = String::from(protected!("ai-dock-keychain", name = name));
             div()
                 .text_color(c(p.status_text(Tone::Warning)))
                 .relative()
@@ -1430,10 +1578,11 @@ impl AiChatView {
                 .child(line)
         });
         if let Some(m) = &s.signing {
-            let line = format!(
-                "Signing in with {}… Finish it where {name} opened it.",
-                method_name(m)
-            );
+            let line = String::from(protected!(
+                "ai-dock-signing-in",
+                name = name,
+                method = method_name(m)
+            ));
             let mut body = div()
                 .flex()
                 .flex_col()
@@ -1448,7 +1597,11 @@ impl AiChatView {
                 .children(keychain);
             let mut footer = div().flex().gap_2();
             if let Some(r) = &s.open_request {
-                let wants = format!("{name} wants to open: {}", r.host);
+                let wants = String::from(protected!(
+                    "ai-dock-wants-open",
+                    name = name,
+                    host = r.host.as_str()
+                ));
                 body = body.child(
                     div()
                         .relative()
@@ -1470,34 +1623,44 @@ impl AiChatView {
                     id.to_owned(),
                     TrustTarget::OpenUrl {
                         url: r.url.clone(),
-                        action: format!("Ferris IDEA: open {} for {name}", r.host),
+                        action: String::from(protected!(
+                            "ai-dock-presence-open",
+                            name = name,
+                            host = r.host.as_str()
+                        )),
                     },
                 );
                 let handle = self.dock.trust_handle(id, cx);
+                self.dock.stops.push(handle.clone());
+                let copy_stop = self.dock.plain_stop("ai-sign-in-copy-link", cx);
                 let armed = self.dock.armed();
-                let open_label = if self.dock.key_armed(id) {
-                    "Press Space again to open".to_owned()
+                let open_label = String::from(if self.dock.key_armed(id) {
+                    protected!("ai-dock-press-again-open")
                 } else {
-                    "Open in browser".to_owned()
-                };
+                    protected!("ai-dock-open-browser")
+                });
                 let url = r.url.clone();
                 let copy = r.url.clone();
                 footer = footer
                     .child(
                         crate::metrics::button(id, open_label, true)
                             .track_focus(&handle)
+                            .focus(|s| s.border_color(c(p.ui_text)))
                             .when(!armed, |b| b.opacity(0.6))
                             .relative()
                             .semantics(
                                 button_node(
-                                    &format!("Open {} in your browser", r.host),
+                                    &String::from(protected!(
+                                        "ai-dock-open-spoken",
+                                        host = r.host.as_str()
+                                    )),
                                     id,
                                     Effect::Trust,
                                 )
                                 .description(if armed {
-                                    ""
+                                    String::new()
                                 } else {
-                                    "not yet active"
+                                    String::from(protected!("ai-dock-not-yet-active"))
                                 }),
                             )
                             .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
@@ -1507,45 +1670,67 @@ impl AiChatView {
                             })),
                     )
                     .child(
-                        crate::metrics::button("ai-sign-in-copy-link", "Copy link", false)
-                            .relative()
-                            .semantics(button_node(
-                                "Copy link",
-                                "ai-sign-in-copy-link",
-                                Effect::None,
-                            ))
-                            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                        crate::metrics::button(
+                            "ai-sign-in-copy-link",
+                            String::from(protected!("ai-dock-copy-link")),
+                            false,
+                        )
+                        .track_focus(&copy_stop)
+                        .focus(|s| s.border_color(c(p.ui_text)))
+                        .relative()
+                        .semantics(button_node(
+                            protected!("ai-dock-copy-link").as_str(),
+                            "ai-sign-in-copy-link",
+                            Effect::None,
+                        ))
+                        .on_click(cx.listener(
+                            move |this, _: &gpui::ClickEvent, _, cx| {
                                 cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
-                                this.dock.note = Some("Link copied.".into());
+                                this.dock.note =
+                                    Some(String::from(protected!("ai-dock-copied-link")));
                                 cx.notify();
-                            })),
+                            },
+                        )),
                     )
-                    .child(self.details_toggle(cx));
+                    .child(self.details_stop(cx));
             }
+            let cancel_stop = self.dock.plain_stop("ai-sign-in-cancel", cx);
             let footer = footer.child(
-                crate::metrics::button("ai-sign-in-cancel", "Cancel", false)
-                    .relative()
-                    .semantics(button_node(
-                        "Cancel the sign-in",
-                        "ai-sign-in-cancel",
-                        Effect::None,
-                    ))
-                    .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                        if let Err(e) = this.sessions_registry.host().cancel_sign_in(&this.shown) {
-                            this.dock.note = Some(e);
-                        }
-                        cx.notify();
-                    })),
+                crate::metrics::button(
+                    "ai-sign-in-cancel",
+                    String::from(protected!("ai-dock-cancel")),
+                    false,
+                )
+                .track_focus(&cancel_stop)
+                .focus(|s| s.border_color(c(p.ui_text)))
+                .relative()
+                .semantics(button_node(
+                    protected!("ai-dock-cancel-sign-in").as_str(),
+                    "ai-sign-in-cancel",
+                    Effect::None,
+                ))
+                .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                    if let Err(e) = this.sessions_registry.host().cancel_sign_in(&this.shown) {
+                        this.dock.note = Some(e);
+                    }
+                    cx.notify();
+                })),
             );
-            return (format!("{name} needs you to sign in"), false, body, footer);
+            return (
+                String::from(protected!("ai-dock-needs-sign-in", name = name)),
+                false,
+                body,
+                footer,
+            );
         }
         let mut body = div().flex().flex_col().gap_1().min_w_0().children(keychain);
         if let Some((m, why)) = &s.sign_in_failure {
-            let line = format!(
-                "Signing in with {} didn't work: {}.",
-                method_name(m),
-                readable(&masked(why)).summary.trim_end_matches('.')
-            );
+            let why = readable(&masked(why)).summary;
+            let line = String::from(protected!(
+                "ai-dock-sign-in-failed",
+                method = method_name(m),
+                why = why.trim_end_matches('.')
+            ));
             body = body.child(
                 div()
                     .text_color(c(p.status_text(Tone::Warning)))
@@ -1554,9 +1739,7 @@ impl AiChatView {
                     .child(line),
             );
         }
-        let sentence = format!(
-            "Choose how. {name} opens its own sign-in; Ferris IDEA never sees your password or key."
-        );
+        let sentence = String::from(protected!("ai-dock-choose-how", name = name));
         body = body.child(
             div()
                 .relative()
@@ -1574,11 +1757,7 @@ impl AiChatView {
                     .child(why),
             );
         }
-        let verb = if s.sign_in_failure.is_some() {
-            "Try again"
-        } else {
-            "Sign in"
-        };
+        let again = s.sign_in_failure.is_some();
         let armed = self.dock.armed();
         let all = s.auth_methods.len();
         let shown = if self.dock.more_ways {
@@ -1588,7 +1767,11 @@ impl AiChatView {
         };
         let mut methods = div().flex().flex_col().gap_1();
         for (i, m) in s.auth_methods.iter().take(shown).enumerate() {
-            let label = format!("{verb}: {}", masked(&m.name));
+            let label = if again {
+                String::from(protected!("ai-dock-retry", method = masked(&m.name)))
+            } else {
+                String::from(protected!("ai-dock-sign-in", method = masked(&m.name)))
+            };
             let id = format!("ai-sign-in-{i}");
             let method = m.id.clone();
             let description = masked(&m.description);
@@ -1596,10 +1779,15 @@ impl AiChatView {
                 id.clone(),
                 TrustTarget::SignIn {
                     method: method.clone(),
-                    action: format!("Ferris IDEA: sign in to {name} with {}", masked(&m.name)),
+                    action: String::from(protected!(
+                        "ai-dock-presence-sign-in",
+                        name = name,
+                        method = masked(&m.name)
+                    )),
                 },
             );
             let handle = self.dock.trust_handle(&id, cx);
+            self.dock.stops.push(handle.clone());
             methods = methods.child(
                 div()
                     .flex()
@@ -1609,22 +1797,23 @@ impl AiChatView {
                             crate::metrics::button(
                                 gpui::SharedString::from(id.clone()),
                                 if self.dock.key_armed(&id) {
-                                    "Press Space again to sign in".to_owned()
+                                    String::from(protected!("ai-dock-press-again-sign-in"))
                                 } else {
                                     label.clone()
                                 },
                                 i == 0,
                             )
                             .track_focus(&handle)
+                            .focus(|s| s.border_color(c(p.ui_text)))
                             .when(!armed, |b| b.opacity(0.6))
                             .relative()
-                            .semantics(
-                                button_node(&label, &id, Effect::Trust).description(if armed {
-                                    ""
+                            .semantics(button_node(&label, &id, Effect::Trust).description(
+                                if armed {
+                                    String::new()
                                 } else {
-                                    "not yet active"
-                                }),
-                            )
+                                    String::from(protected!("ai-dock-not-yet-active"))
+                                },
+                            ))
                             .on_click(cx.listener(
                                 move |this, e: &gpui::ClickEvent, _, cx| {
                                     if by_pointer(e) {
@@ -1657,11 +1846,14 @@ impl AiChatView {
                     }),
             );
         }
-        let mut row = div().flex().gap_2().child(self.details_toggle(cx));
+        let mut row = div().flex().gap_2().child(self.details_stop(cx));
         if all > shown {
-            let label = format!("More ways ({})", all - shown);
+            let more_stop = self.dock.plain_stop("ai-sign-in-more", cx);
+            let label = String::from(protected!("ai-dock-more-ways", n = all - shown));
             row = row.child(
                 super::small_button("ai-sign-in-more", label.clone())
+                    .track_focus(&more_stop)
+                    .focus(|s| s.border_color(c(p.ui_text)))
                     .relative()
                     .semantics(button_node(&label, "ai-sign-in-more", Effect::None))
                     .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
@@ -1677,7 +1869,22 @@ impl AiChatView {
             .child(methods)
             .children(self.arming_bar())
             .child(row);
-        (format!("{name} needs you to sign in"), false, body, footer)
+        (
+            String::from(protected!("ai-dock-needs-sign-in", name = name)),
+            false,
+            body,
+            footer,
+        )
+    }
+}
+
+/// The words of a key that allowed nothing.
+fn words(why: &str) -> ferris_idea_i18n::Protected {
+    match why {
+        POINTER_ONLY => protected!("ai-dock-key-pointer-only"),
+        NOT_FROM_KEYBOARD => protected!("ai-dock-key-from-program"),
+        NOT_ENTER => protected!("ai-dock-key-not-enter"),
+        _ => protected!("ai-dock-key-too-soon"),
     }
 }
 
@@ -1693,6 +1900,15 @@ fn reject_option(r: &PendingPermission) -> Option<(String, bool, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `SPEC-0363` behaviour 29: every refusal of a key is told in its own sentence.
+    #[test]
+    fn each_refusal_of_a_key_has_its_own_sentence() {
+        use super::super::keyboard_approval::TOO_SOON;
+        for why in [POINTER_ONLY, NOT_FROM_KEYBOARD, NOT_ENTER, TOO_SOON] {
+            assert_eq!(String::from(words(why)), why);
+        }
+    }
 
     #[test]
     fn diff_lines_carry_their_numbers_and_signs() {

@@ -26,6 +26,29 @@ tolerance_pct = 30
 mode = "headless"
 bar = "colours, problems and folds follow within 0.5 s; the reference drops code insight above 2.5 MB (DOC)"
 
+# --- The same with the preview of the largest Markdown file beside it (SPEC-0394 AK-16) ---------
+
+[[budget]]
+metric = "preview_typing_sync_ms_p99"
+max = 4.0
+tolerance_pct = 50
+mode = "headless"
+bar = "as typing_sync_ms_p99: the preview is read on a thread of its own"
+
+[[budget]]
+metric = "preview_typing_sync_ms_p50"
+max = 1.0
+tolerance_pct = 50
+mode = "headless"
+bar = "as typing_sync_ms_p50"
+
+[[budget]]
+metric = "preview_read_ms_p95"
+max = 1000.0
+tolerance_pct = 30
+mode = "headless"
+bar = "SPEC-0394 behaviour 8: renewed at the latest every second"
+
 [[budget]]
 metric = "typing_frame_ms_p50"
 max = 8.0

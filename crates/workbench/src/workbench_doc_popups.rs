@@ -2,6 +2,8 @@
 //! out of `workbench_view.rs` without a change (ROADMAP M8.8).
 
 use super::*;
+use crate::status_note_model::StatusAnswer;
+use ferris_idea_i18n::t;
 
 impl WorkbenchView {
     /// Asks the language server for the documentation of the symbol at the caret on the editor's
@@ -54,7 +56,13 @@ impl WorkbenchView {
                     Ok(Some(h)) => crate::doc_model::blocks(&h.text),
                     Ok(None) => Vec::new(),
                     Err(e) => {
-                        this.status = Some(format!("Documentation failed: {e}"));
+                        this.set_answer(
+                            StatusAnswer::failure(t!(
+                                "e3-doc-failed",
+                                why = crate::crate_words::said(&e.to_string())
+                            )),
+                            cx,
+                        );
                         cx.notify();
                         return;
                     }
@@ -64,7 +72,7 @@ impl WorkbenchView {
                     return;
                 }
                 if blocks.is_empty() {
-                    this.status = Some("No documentation found.".into());
+                    this.status = Some(t!("e3-doc-none"));
                 } else {
                     this.doc = Some(DocPopup {
                         path: here.path.clone(),
@@ -92,7 +100,7 @@ impl WorkbenchView {
                 .map(|p| p.range.start)
         };
         let Some(start) = target else {
-            self.status = Some("No problems in this file.".into());
+            self.status = Some(t!("e3-no-problems-file"));
             cx.notify();
             return;
         };
@@ -136,14 +144,15 @@ impl WorkbenchView {
         {
             problem.described = true;
             if let Some(id) = problem.inspection
-                && let Some(text) = ferris_idea_languages::inspections::description(id)
+                && ferris_idea_languages::inspections::description(id).is_some()
             {
                 doc.blocks.push(crate::doc_model::DocBlock::Rule);
                 doc.blocks.push(crate::doc_model::DocBlock::Heading(
-                    ferris_idea_languages::inspections::name_of(id).to_owned(),
+                    crate::inspection_words::name(id),
                 ));
-                doc.blocks
-                    .extend(crate::doc_model::description_blocks(text));
+                doc.blocks.extend(crate::doc_model::description_blocks(
+                    &crate::inspection_words::about(id),
+                ));
             }
             cx.notify();
             return;
@@ -176,7 +185,10 @@ impl WorkbenchView {
                 under
             };
             (
-                found.iter().map(|p| p.message.clone()).collect::<Vec<_>>(),
+                found
+                    .iter()
+                    .map(|p| crate::finding_words::problem(&p.message, p.inspection))
+                    .collect::<Vec<_>>(),
                 found.iter().find_map(|p| p.inspection),
                 e.state.buffer.text(),
             )
@@ -408,7 +420,7 @@ impl WorkbenchView {
                 apply_byte_edits(&editor, &text, &fix.edits, true, cx);
                 self.status = Some(fix.title);
             }
-            None => self.status = Some("No quick fix here.".into()),
+            None => self.status = Some(t!("e3-no-quick-fix")),
         }
         self.focus_active(window, cx);
         cx.notify();
@@ -447,9 +459,9 @@ impl WorkbenchView {
             }
             Some(FindingOption::Disable) => {
                 self.set_inspection(id, Some(false), None, cx);
-                self.status = Some(format!(
-                    "Inspection '{}' turned off for this project",
-                    ferris_idea_languages::inspections::name_of(id)
+                self.status = Some(t!(
+                    "e3-inspection-off",
+                    name = crate::inspection_words::name(id)
                 ));
                 cx.notify();
                 return;
@@ -468,10 +480,12 @@ impl WorkbenchView {
                     Some(ferris_idea_languages::inspections::Level::Info),
                     cx,
                 );
-                self.status = Some(format!(
-                    "Inspection '{}' no longer highlighted; its fix stays in the context actions{}",
-                    ferris_idea_languages::inspections::name_of(id),
-                    crate::keymaps::in_parens(&crate::keymaps::label("ShowIntentionActions"))
+                self.status = Some(t!(
+                    "e3-inspection-quiet",
+                    name = crate::inspection_words::name(id),
+                    note =
+                        (crate::keymaps::in_parens(&crate::keymaps::label("ShowIntentionActions")))
+                            .to_string()
                 ));
                 cx.notify();
                 return;
@@ -494,7 +508,7 @@ impl WorkbenchView {
                 apply_byte_edits(&editor, &text, &edits, true, cx);
                 self.status = Some(label.to_owned());
             }
-            None => self.status = Some("Nothing to change here".into()),
+            None => self.status = Some(t!("e3-nothing-to-change")),
         }
         cx.notify();
     }
@@ -512,7 +526,10 @@ impl WorkbenchView {
         let mut current = profile::load(&self.root).unwrap_or_default();
         current.set(id, enabled, level);
         if let Err(e) = profile::save(&self.root, &current) {
-            self.status = Some(format!("Cannot write the inspection profile: {e}"));
+            self.set_answer(
+                StatusAnswer::failure(t!("e3-profile-not-written", why = e.to_string())),
+                cx,
+            );
         }
         self.reinspect_editors(cx);
     }
@@ -523,7 +540,10 @@ impl WorkbenchView {
         let mut current = profile::load(&self.root).unwrap_or_default();
         current.reset(id);
         if let Err(e) = profile::save(&self.root, &current) {
-            self.status = Some(format!("Cannot write the inspection profile: {e}"));
+            self.set_answer(
+                StatusAnswer::failure(t!("e3-profile-not-written", why = e.to_string())),
+                cx,
+            );
         }
         self.reinspect_editors(cx);
     }
@@ -596,12 +616,18 @@ impl WorkbenchView {
                 let symbols = match found {
                     Ok(s) if !s.is_empty() => s,
                     Ok(_) => {
-                        this.status = Some("No symbols in this file.".into());
+                        this.status = Some(t!("e3-no-symbols"));
                         cx.notify();
                         return;
                     }
                     Err(e) => {
-                        this.status = Some(format!("File structure failed: {e}"));
+                        this.set_answer(
+                            StatusAnswer::failure(t!(
+                                "e3-structure-failed",
+                                why = crate::crate_words::said(&e.to_string())
+                            )),
+                            cx,
+                        );
                         cx.notify();
                         return;
                     }
@@ -676,7 +702,7 @@ impl WorkbenchView {
         else {
             return;
         };
-        self.status = Some("Looking for inherited members…".into());
+        self.status = Some(t!("e3-looking-inherited"));
         let root = self.root.clone();
         cx.spawn_in(window, async move |this, cx| {
             let found = cx
@@ -710,13 +736,17 @@ impl WorkbenchView {
                 match found {
                     Ok(symbols) => {
                         let none = symbols.iter().all(|s| s.inherited_from.is_none());
-                        this.status = none.then(|| {
-                            "The language server named no supertypes in project files.".into()
-                        });
+                        this.status = none.then(|| t!("e3-no-supertypes"));
                         view.update(cx, |v, cx| v.set_inherited(symbols, cx));
                     }
                     Err(e) => {
-                        this.status = Some(format!("The language server gave no supertypes: {e}"));
+                        this.set_answer(
+                            StatusAnswer::failure(t!(
+                                "e3-supertypes-failed",
+                                why = crate::crate_words::said(&e.to_string())
+                            )),
+                            cx,
+                        );
                     }
                 }
                 cx.notify();
@@ -825,13 +855,19 @@ impl WorkbenchView {
                     Ok(None) => {
                         this.params = None;
                         if ask == ParamsAsk::Open {
-                            this.status = Some("No parameters to show here.".into());
+                            this.status = Some(t!("e3-no-parameters"));
                         }
                     }
                     Err(e) => {
                         this.params = None;
                         if ask == ParamsAsk::Open {
-                            this.status = Some(format!("Parameter info failed: {e}"));
+                            this.set_answer(
+                                StatusAnswer::failure(t!(
+                                    "e3-parameters-failed",
+                                    why = e.to_string()
+                                )),
+                                cx,
+                            );
                         }
                     }
                 }
@@ -1107,7 +1143,7 @@ impl WorkbenchView {
                     d.child(
                         link(
                             "problem-fix-link",
-                            title,
+                            crate::finding_words::title(&title),
                             crate::keymaps::label("MoveToolWindowTabToEditorAction"),
                         )
                         .on_click(
@@ -1118,7 +1154,7 @@ impl WorkbenchView {
                 .child(
                     link(
                         "problem-more-actions",
-                        "More actions…".into(),
+                        t!("e3-more-actions"),
                         crate::keymaps::label("ShowIntentionActions"),
                     )
                     .on_click(
@@ -1126,52 +1162,56 @@ impl WorkbenchView {
                     ),
                 )
         });
+        // Below the word, and kept inside the window like the parameter popup above.
         Some(
-            div()
-                .id("doc-popup")
-                .on_hover(cx.listener(|this, inside: &bool, _, cx| {
-                    let Some(doc) = this.doc.as_mut() else {
-                        return;
-                    };
-                    // Documentation shown on hover closes when the pointer leaves it (SPEC-0077
-                    // v6 behaviour 5), unless the pointer went back onto its word.
-                    if let Some(pointer) = doc.pointer.as_mut() {
-                        *pointer = *inside;
-                    }
-                    let leave = match doc.problem.as_mut() {
-                        Some(problem) => {
-                            problem.pointer_in = *inside;
-                            problem.hover && !*inside
-                        }
-                        None => doc.pointer == Some(false) && this.doc_hover_ask.is_none(),
-                    };
-                    if leave {
-                        this.doc = None;
-                        cx.notify();
-                    }
-                }))
-                .absolute()
-                .left(at.x)
-                .top(at.y + px(2.))
-                .w(px(520.))
-                .max_h(px(360.))
-                .overflow_y_scroll()
-                .occlude()
-                .flex()
-                .flex_col()
-                .py_1()
-                .bg(c(p.island))
-                .border_1()
-                .border_color(c(p.separator))
-                .rounded(px(6.))
-                .shadow_lg()
-                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                    if this.close_popup(Popup::Doc) {
-                        cx.notify();
-                    }
-                }))
-                .children(blocks)
-                .children(links),
+            gpui::anchored()
+                .position(gpui::point(at.x, at.y + px(2.)))
+                .snap_to_window_with_margin(px(4.))
+                .child(
+                    div()
+                        .id("doc-popup")
+                        .debug_selector(|| "doc-popup".into())
+                        .on_hover(cx.listener(|this, inside: &bool, _, cx| {
+                            let Some(doc) = this.doc.as_mut() else {
+                                return;
+                            };
+                            // Documentation shown on hover closes when the pointer leaves it (SPEC-0077
+                            // v6 behaviour 5), unless the pointer went back onto its word.
+                            if let Some(pointer) = doc.pointer.as_mut() {
+                                *pointer = *inside;
+                            }
+                            let leave = match doc.problem.as_mut() {
+                                Some(problem) => {
+                                    problem.pointer_in = *inside;
+                                    problem.hover && !*inside
+                                }
+                                None => doc.pointer == Some(false) && this.doc_hover_ask.is_none(),
+                            };
+                            if leave {
+                                this.doc = None;
+                                cx.notify();
+                            }
+                        }))
+                        .w(px(520.))
+                        .max_h(px(360.))
+                        .overflow_y_scroll()
+                        .occlude()
+                        .flex()
+                        .flex_col()
+                        .py_1()
+                        .bg(c(p.island))
+                        .border_1()
+                        .border_color(c(p.separator))
+                        .rounded(px(6.))
+                        .shadow_lg()
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                            if this.close_popup(Popup::Doc) {
+                                cx.notify();
+                            }
+                        }))
+                        .children(blocks)
+                        .children(links),
+                ),
         )
     }
 

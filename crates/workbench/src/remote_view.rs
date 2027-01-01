@@ -7,6 +7,7 @@
 //! Add Host… and Remove Host change Ferris IDEA's own host list; the hosts of `~/.ssh/config` stay
 //! read-only (`SPEC-0121` v5 behaviours 1b and 5).
 
+use ferris_idea_i18n::protected;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
@@ -102,7 +103,15 @@ pub enum Pending {
 }
 
 /// The labels of the Add Host… form's fields, in order (`SPEC-0121` v5 behaviour 5).
-pub const ADD_HOST_FIELDS: [&str; 5] = ["Alias", "Host name", "Port", "User", "Identity file"];
+fn add_host_fields() -> [String; 5] {
+    [
+        t!("remote-field-alias"),
+        t!("remote-field-host"),
+        t!("remote-field-port"),
+        t!("remote-field-user"),
+        t!("remote-field-identity"),
+    ]
+}
 
 /// The Add Host… form: its fields, the one with the focus, and a refusal.
 struct AddForm {
@@ -286,8 +295,8 @@ fn row_label(r: &Row) -> String {
             text.trim()
         ),
         Row::Config(name, command) => format!("▶ {name}  {command}"),
-        Row::Recent(r) => format!("Recent: {}  {}", r.label(), r.folder),
-        Row::OpenHere(folder) => format!("Open {folder} as a remote project"),
+        Row::Recent(r) => t!("remote-row-recent", host = r.label(), folder = &r.folder),
+        Row::OpenHere(folder) => t!("remote-row-open", folder = folder),
         Row::ThisComputer => this_computer_row(),
     }
 }
@@ -297,28 +306,19 @@ pub fn pending_prompt(p: &Pending) -> String {
     let base = |path: &str| path.rsplit('/').next().unwrap_or(path).to_owned();
     match p {
         Pending::NewFile(dir) => {
-            format!("New file in {dir}: type a name, Enter creates, Escape cancels")
+            t!("remote-new-file", folder = dir)
         }
         Pending::NewDir(dir) => {
-            format!("New folder in {dir}: type a name, Enter creates, Escape cancels")
+            t!("remote-new-folder", folder = dir)
         }
         Pending::Rename(path) => {
-            format!(
-                "Rename {}: type the new name or path, Enter renames, Escape cancels",
-                base(path)
-            )
+            t!("remote-rename", name = base(path))
         }
-        Pending::Delete(path, 0) => {
-            format!("Delete {}? Enter deletes, Escape keeps it", base(path))
+        Pending::Delete(path, 0) => protected!("remote-asks-delete", name = base(path)).into(),
+        Pending::Delete(path, n) => {
+            protected!("remote-asks-delete-folder", n = *n, name = base(path)).into()
         }
-        Pending::Delete(path, n) => format!(
-            "Delete {}/ and its {n} {}? Enter deletes, Escape keeps it",
-            base(path),
-            if *n == 1 { "entry" } else { "entries" }
-        ),
-        Pending::RemoveHost(alias) => {
-            format!("Remove {alias} from Ferris IDEA's hosts? Enter removes, Escape keeps it")
-        }
+        Pending::RemoveHost(alias) => protected!("remote-asks-remove-host", name = alias).into(),
     }
 }
 
@@ -358,7 +358,7 @@ impl RemoteView {
         if self.place.is_some() || self.chooser_only {
             return;
         }
-        let fields = ADD_HOST_FIELDS
+        let fields = add_host_fields()
             .iter()
             .map(|_| cx.new(EditorView::field))
             .collect();
@@ -434,12 +434,7 @@ impl RemoteView {
                 self.pending = Some(Pending::RemoveHost(h.alias));
                 self.error = None;
             }
-            HostSource::SshConfig => {
-                self.error = Some(format!(
-                    "{} comes from ~/.ssh/config, which Ferris IDEA never changes; edit that file yourself",
-                    h.alias
-                ))
-            }
+            HostSource::SshConfig => self.error = Some(t!("remote-from-config", name = &h.alias)),
         }
         cx.notify();
         true
@@ -472,7 +467,7 @@ impl RemoteView {
                     p => match p.parse::<u16>() {
                         Ok(p) if p > 0 => Some(p),
                         _ => {
-                            form.error = Some("Port: a number from 1 to 65535".into());
+                            form.error = Some(t!("remote-port-range"));
                             form.at = 2;
                             cx.emit(RemoteEvent::FocusField);
                             cx.notify();
@@ -838,7 +833,7 @@ impl RemoteView {
     pub fn show_error(&mut self, error: String, cx: &mut Context<Self>) {
         self.asked = None;
         self.busy = None;
-        self.error = Some(error);
+        self.error = Some(crate::crate_words::said(&error));
         cx.notify();
     }
 
@@ -1095,11 +1090,7 @@ impl RemoteView {
                             Some(Ok((host, folder))) if self.project_mode => {
                                 cx.emit(RemoteEvent::OpenProject(host, folder))
                             }
-                            Some(Ok(_)) => self.show_error(
-                                "Containers, WSL and paired hosts open from Remote Development"
-                                    .into(),
-                                cx,
-                            ),
+                            Some(Ok(_)) => self.show_error(t!("remote-open-elsewhere"), cx),
                             Some(Err(e)) => self.show_error(e, cx),
                             None => cx.emit(RemoteEvent::Connect(typed)),
                         },
@@ -1130,13 +1121,7 @@ impl RemoteView {
                             if e.kind == EntryKind::Dir {
                                 cx.emit(RemoteEvent::Browse(path));
                             } else if self.chooser_only {
-                                self.show_error(
-                                    format!(
-                                        "{} is a file: choose a folder to open as a remote project",
-                                        e.name
-                                    ),
-                                    cx,
-                                );
+                                self.show_error(t!("remote-is-file", name = &e.name), cx);
                             } else {
                                 cx.emit(RemoteEvent::Open(path));
                             }
@@ -1246,26 +1231,26 @@ impl Render for RemoteView {
         let connected = self.place.clone();
         let field_focused = self.field.read(cx).focus().is_focused(window);
         let placeholder = if connected.is_some() {
-            "Path on the host (absolute, ~ or relative), Enter goes there"
+            t!("remote-hint-path")
         } else {
-            "Host alias or user@host[:port], Enter connects"
+            t!("remote-hint-connect")
         };
-        let help = keys(if self.chooser_only && connected.is_some() {
-            "Go to the project folder, then Enter on its Open row · Escape goes back"
+        let help = keys(&if self.chooser_only && connected.is_some() {
+            t!("remote-help-chooser")
         } else if self.project_mode && connected.is_some() {
-            "Go to the project folder, then Enter on its Open row · Escape stops opening"
+            t!("remote-help-project")
         } else if self.project_mode {
-            "Recent remote projects, Ferris IDEA's hosts and ~/.ssh/config · Enter opens or connects"
+            t!("remote-help-recent")
         } else if connected.is_some() && self.backend.is_some() {
-            "Enter opens · ⌘N file · ⇧⌘N folder · ⇧F6 rename · ⌘⌫ delete · ?text @symbol ! problems > run"
+            t!("remote-help-backend")
         } else if connected.is_some() {
-            "Enter opens · ⌥↑ up · F5 reads again · ⌘N file · ⇧⌘N folder · ⇧F6 rename · ⌘⌫ delete"
+            t!("remote-help-files")
         } else {
-            "Ferris IDEA's hosts and ~/.ssh/config · Enter connects with your SSH keys and agent · ⌘⌫ removes one of Ferris IDEA's"
+            t!("remote-help-hosts")
         });
         // Each button and row is annotated with its id, so window tests click it with real mouse
         // events (the semantic tree; nothing unless a consumer is active).
-        let button = |id: &'static str, label: &'static str, effects: &'static [Effect]| {
+        let button = |id: &'static str, label: String, effects: &'static [Effect]| {
             div()
                 .id(id)
                 .relative()
@@ -1277,7 +1262,7 @@ impl Render for RemoteView {
                 .border_1()
                 .border_color(c(p.separator))
                 .hover(|s| s.bg(c(p.tab_hover)))
-                .child(label)
+                .child(label.clone())
                 .semantics(
                     Semantics::new(Role::Button)
                         .name(label)
@@ -1287,12 +1272,13 @@ impl Render for RemoteView {
                 )
         };
         let form = self.adding.as_ref().map(|f| {
+            let labels = add_host_fields();
             let hints = [
-                "a name to connect with, e.g. test-vm",
-                "name or address, e.g. 192.168.64.5",
-                "optional, 22",
-                "optional, your login name",
-                "optional, e.g. ~/.ssh/id_ed25519 (else your keys and agent)",
+                t!("remote-hint-alias"),
+                t!("remote-hint-host"),
+                t!("remote-hint-port"),
+                t!("remote-hint-user"),
+                t!("remote-hint-identity"),
             ];
             div()
                 .id("remote-add-host-form")
@@ -1307,21 +1293,30 @@ impl Render for RemoteView {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(button("remote-add-host-ok", "Add", &[Effect::Ssh]).on_click(cx.listener(
-                            |this, _, _, cx| {
-                                this.press_form("enter", cx);
-                            },
-                        )))
-                        .child(button("remote-add-host-cancel", "Cancel", &[Effect::None]).on_click(
-                            cx.listener(|this, _, _, cx| {
+                        .child(
+                            button("remote-add-host-ok", t!("remote-add"), &[Effect::Ssh])
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.press_form("enter", cx);
+                                })),
+                        )
+                        .child(
+                            button(
+                                "remote-add-host-cancel",
+                                t!("common-cancel"),
+                                &[Effect::None],
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
                                 this.press_form("escape", cx);
-                            }),
-                        ))
-                        .child(div().text_color(c(p.ui_muted)).child(keys(
-                            "Add a host to Ferris IDEA's list · Tab next field · Enter adds · Escape cancels",
-                        ))),
+                            })),
+                        )
+                        .child(
+                            div()
+                                .text_color(c(p.ui_muted))
+                                .child(keys(&t!("remote-add-help"))),
+                        ),
                 )
                 .when_some(f.error.clone(), |d, e| {
+                    let e = crate::crate_words::said(&e);
                     d.child(div().text_color(rgb(p.console_ansi_text[1])).child(e))
                 })
                 .children(f.fields.iter().enumerate().map(|(i, field)| {
@@ -1336,7 +1331,7 @@ impl Render for RemoteView {
                                 .w(px(96.))
                                 .flex_none()
                                 .text_color(c(p.ui_muted))
-                                .child(ADD_HOST_FIELDS[i]),
+                                .child(labels[i].clone()),
                         )
                         .child(
                             div()
@@ -1349,14 +1344,20 @@ impl Render for RemoteView {
                                 .items_center()
                                 .rounded(px(4.))
                                 .border_1()
-                                .border_color(if focused { c(p.focus) } else { c(p.field_border()) })
+                                .border_color(if focused {
+                                    c(p.focus)
+                                } else {
+                                    c(p.field_border())
+                                })
                                 .relative()
-                                .child(div().flex_1().min_w_0().h(px(18.)).child(crate::field_hint::with_hint(field, hints[i], cx)))
+                                .child(div().flex_1().min_w_0().h(px(18.)).child(
+                                    crate::field_hint::with_hint(field, hints[i].clone(), cx),
+                                ))
                                 // Typing edits the form; Enter in it adds the host as Add
                                 // does (`ssh`, SPEC-0319 v7 behaviour 56).
                                 .semantics(
                                     Semantics::new(Role::TextInput)
-                                        .name(ADD_HOST_FIELDS[i])
+                                        .name(labels[i].clone())
                                         .value(value)
                                         .focused(focused)
                                         .test_id(format!("remote-add-host-field-{i}"))
@@ -1385,16 +1386,11 @@ impl Render for RemoteView {
             _ if self.pending.is_some() => {
                 self.pending.as_ref().map(|p| (pending_prompt(p), false))
             }
-            _ if !self.typed.is_empty() => Some((format!("Jump to: {}", self.typed), false)),
+            _ if !self.typed.is_empty() => Some((t!("remote-jump", text = &self.typed), false)),
             (Some(b), _, _) => Some((b.clone(), false)),
             (None, Some(e), _) => Some((e.clone(), true)),
-            (None, None, None) if rows.is_empty() => Some((
-                "No hosts yet: Add Host…, or type user@host into the field".into(),
-                false,
-            )),
-            (None, None, Some(_)) if rows.len() <= 1 => {
-                Some(("This folder is empty".into(), false))
-            }
+            (None, None, None) if rows.is_empty() => Some((t!("remote-no-hosts"), false)),
+            (None, None, Some(_)) if rows.len() <= 1 => Some((t!("remote-empty-folder"), false)),
             _ => None,
         };
         let panel_focused = self.focus.is_focused(window);
@@ -1409,9 +1405,9 @@ impl Render for RemoteView {
             .semantics(
                 Semantics::new(Role::Group)
                     .name(if self.project_mode {
-                        "Remote Development"
+                        t!("remote-title-development")
                     } else {
-                        "Remote Host"
+                        t!("remote-title")
                     })
                     .test_id("remote-panel")
                     .focused(panel_focused)
@@ -1450,23 +1446,25 @@ impl Render for RemoteView {
                     // The shared tool window header (SPEC-0061 v6 behaviour 33).
                     .map(crate::metrics::panel_header)
                     .child(crate::metrics::panel_title(if self.project_mode {
-                        "Remote Development"
+                        t!("remote-title-development")
                     } else {
-                        "Remote Host"
+                        t!("remote-title")
                     }))
                     // A long folder is shortened, never the buttons: they stay in view however
                     // narrow the window is (SPEC-0158 v4 behaviour 4).
                     .child(
                         div()
                             .min_w_0()
-                            .flex_shrink_1()
+                            // "not connected" stays whole; a long host and path give way.
+                            .when(connected.is_none(), |d| d.flex_none())
+                            .when(connected.is_some(), |d| d.flex_shrink_1())
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
                             .text_color(c(p.ui_muted))
                             .child(match &connected {
                                 Some((host, path)) => format!("{host}:{path}"),
-                                None => "not connected".into(),
+                                None => t!("remote-not-connected"),
                             }),
                     )
                     // Ferris IDEA's own hosts (SPEC-0121 v5 behaviour 5).
@@ -1474,14 +1472,20 @@ impl Render for RemoteView {
                         connected.is_none() && !self.chooser_only && self.adding.is_none(),
                         |d| {
                             d.child(
-                                button("remote-add-host", "Add Host…", &[Effect::None])
+                                button("remote-add-host", t!("remote-add-host"), &[Effect::None])
                                     .on_click(cx.listener(|this, _, _, cx| this.open_add_host(cx))),
                             )
                             .child(
-                                button("remote-remove-host", "Remove Host", &[Effect::Ssh])
-                                    .on_click(cx.listener(|this, _, _, cx| {
+                                button(
+                                    "remote-remove-host",
+                                    t!("remote-remove-host"),
+                                    &[Effect::Ssh],
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
                                         this.ask_remove_host(cx);
-                                    })),
+                                    },
+                                )),
                             )
                         },
                     )
@@ -1489,21 +1493,23 @@ impl Render for RemoteView {
                         d.child(
                             button(
                                 "remote-terminal",
-                                "SSH Terminal",
+                                t!("remote-terminal"),
                                 &[Effect::Ssh, Effect::Run],
                             )
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(RemoteEvent::Terminal))),
                         )
                         .child(
-                            button("remote-hosts", "Hosts", &[Effect::None])
+                            button("remote-hosts", t!("remote-hosts"), &[Effect::None])
                                 .on_click(cx.listener(|_, _, _, cx| cx.emit(RemoteEvent::Hosts))),
                         )
                         .children(
                             [
-                                ("remote-new-file", "New File", "new-file"),
-                                ("remote-new-dir", "New Folder", "new-dir"),
-                                ("remote-rename", "Rename", "rename"),
-                                ("remote-delete", "Delete", "delete"),
+                                ("remote-new-file", t!("remote-button-file"), "new-file"),
+                                ("remote-new-dir", t!("remote-button-folder"), "new-dir"),
+                                // not-shown: the name of a key press
+                                ("remote-rename", t!("common-rename"), "rename"),
+                                // not-shown: the name of a key press
+                                ("remote-delete", t!("common-delete"), "delete"),
                             ]
                             .map(|(id, label, key)| {
                                 button(id, label, &[Effect::Ssh]).on_click(cx.listener(
@@ -1522,11 +1528,11 @@ impl Render for RemoteView {
                                 .whitespace_nowrap()
                                 .text_ellipsis()
                                 .text_color(c(p.ui_muted))
-                                .child(format!("Backend: {name} in {folder}"))
+                                .child(t!("remote-backend-runs", name = name, folder = folder))
                                 .into_any_element(),
                             None => button(
                                 "remote-backend",
-                                "Start Backend",
+                                t!("remote-backend-start"),
                                 &[Effect::Ssh, Effect::Run],
                             )
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(RemoteEvent::StartBackend)))
@@ -1558,7 +1564,11 @@ impl Render for RemoteView {
                             .w(px(36.))
                             .flex_none()
                             .text_color(c(p.ui_muted))
-                            .child(if connected.is_some() { "Path" } else { "Host" }),
+                            .child(if connected.is_some() {
+                                t!("remote-path")
+                            } else {
+                                t!("remote-host")
+                            }),
                     )
                     .child(
                         div()
@@ -1585,7 +1595,11 @@ impl Render for RemoteView {
                             // SSH (SPEC-0319 v7 behaviour 56).
                             .semantics(
                                 Semantics::new(Role::TextInput)
-                                    .name(if connected.is_some() { "Path" } else { "Host" })
+                                    .name(if connected.is_some() {
+                                        t!("remote-path")
+                                    } else {
+                                        t!("remote-host")
+                                    })
                                     .value(self.field_text(cx))
                                     .focused(field_focused)
                                     .test_id("remote-field")
@@ -1748,9 +1762,7 @@ fn other_host(typed: &str) -> Option<Result<(String, String), String>> {
     }
     let folder = rest.trim();
     Some(if folder.is_empty() {
-        Err(format!(
-            "Type the folder after the host: {host} /path/to/project"
-        ))
+        Err(t!("remote-type-folder", host = host))
     } else {
         Ok((host.to_owned(), folder.to_owned()))
     })
@@ -1785,7 +1797,7 @@ fn move_target(drag: &RemoteDrag, into: &str) -> Result<Option<String>, String> 
     let into_t = into.trim_end_matches('/');
     let name = from.rsplit('/').next().unwrap_or(from);
     if drag.dir && (into_t == from || into_t.starts_with(&format!("{from}/"))) {
-        return Err(format!("Cannot move {from} into itself"));
+        return Err(t!("remote-move-into-itself", name = from));
     }
     if ferris_idea_remote::parent(from).trim_end_matches('/') == into_t {
         return Ok(None);

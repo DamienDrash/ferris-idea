@@ -6,6 +6,9 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::git_ops_model::GitOp;
+
+use ferris_idea_i18n::{protected, t};
 use ferris_idea_vcs::{CredentialAnswer, CredentialLease, CredentialOffer, Repo};
 use gpui::AsyncApp;
 
@@ -38,12 +41,18 @@ impl VaultTarget {
 }
 
 /// The question's buttons, in the order of [`answer_of`]: Deny first, the default and safe one.
-pub(crate) const ANSWERS: [&str; 3] = ["Deny", "Allow Once", "Allow for This Session"];
+/// The buttons as they are named in English, for the tests.
+#[cfg(test)]
+pub(crate) const ANSWERS: [&str; 3] = ["Deny", "Allow Once", "Allow for This Session"]; // not-shown: what the tests expect
 
 /// The question's buttons: Deny is the named safe answer, so it holds the keyboard focus and Space
 /// never lets the vault's token go (`SPEC-0281` v3 behaviour 8).
 pub(crate) fn question_buttons() -> Vec<gpui::PromptButton> {
-    let [deny, grants @ ..] = ANSWERS;
+    let deny = protected!("git-vault-deny").to_string();
+    let grants = [
+        protected!("git-vault-once").to_string(),
+        protected!("git-vault-session").to_string(),
+    ];
     std::iter::once(gpui::PromptButton::safe(deny))
         .chain(grants.map(gpui::PromptButton::new))
         .collect()
@@ -59,23 +68,23 @@ pub(crate) fn answer_of(index: Option<usize>) -> CredentialAnswer {
 }
 
 /// The question and its detail for `offer` before the Git action `action`; never a value.
-pub(crate) fn question(offer: &CredentialOffer, action: &str) -> (String, String) {
+pub(crate) fn question(offer: &CredentialOffer, action: &GitOp) -> (String, String) {
+    let op = action.kind;
     (
-        format!(
-            "Use the vault entry \u{201c}{}\u{201d} for {action}?",
-            offer.name
-        ),
-        format!(
-            "Ferris IDEA gives its value to this one Git command for {} only: a password once through its credential helper, an SSH key through a private agent that signs once. Key files your SSH settings name for the host may be tried after it. Your own credential helpers and SSH agent are not asked during this command. Deny runs {action} without it.",
-            offer.destination
-        ),
+        protected!("git-vault-question", name = &offer.name, op = op).into(),
+        protected!(
+            "git-vault-detail",
+            destination = &offer.destination,
+            op = op
+        )
+        .into(),
     )
 }
 
 /// The note for an entry that fits but cannot be used here, instead of the question.
 fn refusal(offer: &CredentialOffer) -> Option<String> {
     let why = offer.refused.as_ref()?;
-    Some(format!("vault not used: {why}"))
+    Some(t!("git-vault-unused", why = why.to_string()))
 }
 
 /// The credential of the Git action `action` of the project `root` towards `target`, after the
@@ -83,7 +92,7 @@ fn refusal(offer: &CredentialOffer) -> Option<String> {
 pub(crate) async fn lease(
     root: PathBuf,
     target: VaultTarget,
-    action: String,
+    action: GitOp,
     cx: &mut AsyncApp,
 ) -> (Option<CredentialLease>, Option<String>) {
     let Some(source) = ferris_idea_vcs::credential_source() else {
@@ -106,6 +115,7 @@ pub(crate) async fn lease(
     }
     let answer = if offer.ask {
         let (message, detail) = question(&offer, &action);
+        let detail = crate::language::asked(detail);
         let shown = cx.update(|cx| {
             let target =
                 crate::project_windows::project_window(&root, cx).or_else(|| cx.active_window())?;
@@ -133,9 +143,9 @@ pub(crate) async fn lease(
     };
     cx.background_executor()
         .spawn(async move {
-            match source.take(&root, &offer, answer, &action) {
+            match source.take(&root, &offer, answer, action.english()) {
                 Ok(lease) => (lease, None),
-                Err(e) => (None, Some(format!("vault not used: {e}"))),
+                Err(e) => (None, Some(t!("git-vault-unused", why = e.to_string()))),
             }
         })
         .await
@@ -148,7 +158,10 @@ pub(crate) fn with_note(
     note: Option<String>,
 ) -> String {
     match (lease, note) {
-        (Some(lease), _) => format!("{report} · vault: {}", lease.outcome()),
+        (Some(lease), _) => {
+            let outcome = lease.outcome().to_string();
+            t!("git-vault-outcome", report = report, outcome = outcome)
+        }
         (None, Some(note)) => format!("{report} · {note}"),
         (None, None) => report,
     }
@@ -187,7 +200,7 @@ mod tests {
             refused: None,
         };
         assert_eq!(refusal(&offer), None);
-        let (message, detail) = question(&offer, "Push");
+        let (message, detail) = question(&offer, &GitOp::new("push"));
         assert_eq!(
             message,
             "Use the vault entry \u{201c}git-token\u{201d} for Push?"

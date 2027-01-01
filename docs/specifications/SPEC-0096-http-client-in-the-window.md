@@ -1,6 +1,7 @@
 # SPEC-0096: HTTP client in the window
 
-- **Version:** 9 · **Date:** 2026-12-04 (v9: cookies leave "Out of scope", which v8 forgot; they
+- **Version:** 10 · **Date:** 2026-12-31 (v10: Approve and Run by keyboard, behaviour 12, AK-14,
+  roadmap M25.5); 2026-12-04 (v9: cookies leave "Out of scope", which v8 forgot; they
   are behaviour 11; no change of behaviour); 2026-11-24 (v8 with SPEC-0046 v7: a response handler waits above
   the response for a person's Approve and Run, approved handlers run after each response and
   their results go to Output, the window keeps cookies in memory and Clear HTTP Cookies forgets
@@ -134,6 +135,20 @@ Try an HTTP endpoint from a request file and read the answer without leaving the
     also in Find Action) forgets the window's cookies and globals and says how many in the status
     bar. Agents have their own cookies in the MCP server (`http_cookies`, `clear_http_cookies`).
     [PO decision of 2026-11-24, STD]
+12. **Approve and Run by keyboard (v10).** The banner's sentence is spoken when it appears. It never
+    takes the focus. While it is shown, Tab or Shift+Tab in the Services window goes to Approve and Run,
+    which shows the focus; Up, Down, Page Up and Page Down then scroll the script; Tab, Shift+Tab and Escape
+    go back to the window. Enter or Space on the button approves as a click does.
+    - Only the person's own fresh key does: a key of the UI driver or one the platform marks as posted by
+      a program is refused, and the banner says so (SPEC-0319 behaviour 56e); a key held down does nothing,
+      and neither does a key within 1 s after the focus came to the button.
+    - Where a key of a program moved the focus to the button, the person's key does not approve either, and the
+      banner says so: that key was meant for something else. Tab pressed by the person clears this.
+    - The button keeps the effect `trust`, so the driver refuses it before delivery and a screen reader
+      gets no action for it (SPEC-0319 behaviour 45a).
+    - When another run ends while the button has the focus, the focus goes back to the window: a key pressed
+      for one script never approves the next one.
+    [SPEC-0319 behaviours 35 and 56e; GEN]
 
 ## Acceptance criteria
 - **AK-1** Request at the caret, response text with indented JSON, status line, a decoded body with
@@ -188,6 +203,11 @@ Try an HTTP endpoint from a request file and read the answer without leaving the
   globals; the project holds no new file.
 - **AK-13 (v8, behaviour 11)** Unit test `menus::tests::the_request_at_the_caret_has_a_menu_entry`:
   Clear HTTP Cookies is under Tools › HTTP Client and its label is its title in Find Action.
+- **AK-14 (v10, behaviour 12)** In a window of the test harness against a local server: Tab reaches Approve
+  and Run, Tab and Escape leave it; Enter and Space outside it, a synthesised Enter and Space on it and a
+  held Enter approve nothing, nor do Enter right after Tab and the person's Enter where a synthesised Tab moved the
+  focus; after another run the button has lost the focus; the person's Enter runs the
+  script and stores the approval, and the window keeps the keys.
 
 ## Out of scope
 Saving responses to files, request history, multipart helpers, a

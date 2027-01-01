@@ -1,6 +1,7 @@
 # SPEC-0170: The Python language server uses the selected interpreter
 
-- **Version:** 1 · **Date:** 2026-11-03
+- **Version:** 2 · **Date:** 2027-01-01
+- **Changes:** v2: behaviour 3a and AK-6, a server that waits for the settings notification.
 - **Sources:** GEN (an IDE resolves imports against the project's interpreter and its installed
   packages, and follows a change of interpreter without a restart; F-035), STD (LSP 3.17
   `workspace/configuration` with dotted `section` names and `workspace/didChangeConfiguration`;
@@ -27,6 +28,9 @@ takes effect in the open editor at once.
    server picks its own default. [STD, GEN]
 3. The settings are in place before `initialize`, so the first analysis already uses the
    interpreter. [STD]
+3a. **v2:** Right after `initialized` they are also sent with `workspace/didChangeConfiguration`.
+   Older basedpyright versions (seen with 1.31.7) ask for their configuration only then and give no
+   completion, usages or diagnostics before; for pyright and newer versions it changes nothing. [STD]
 4. When the selected interpreter of a workspace changes (a new choice, a new `.venv`, the
    automatic choice restored), every running pyright/basedpyright server of that workspace gets the
    new settings and `workspace/didChangeConfiguration` with them; the server asks for its
@@ -51,6 +55,8 @@ takes effect in the open editor at once.
   checks that the push is made for the workspace).
 - **AK-5** Hand test: an import that resolves only in `.venv` is clean in the editor; switching to an
   interpreter without the package marks it, switching back clears it, without reopening the file.
+- **AK-6** (v2) Settings with a `python` section are sent once, right after `initialized`, an empty
+  section too; a server without settings gets no such notification.
 
 ## Out of scope
 Per-folder interpreters in one workspace, stub packages (`typeshed` paths), `extraPaths` settings,

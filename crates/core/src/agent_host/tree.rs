@@ -26,7 +26,7 @@ const PS: &str = "/bin/ps";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Row {
     parent: u32,
-    group: u32,
+    pub(super) group: u32,
     /// Ended, not yet reaped by its parent.
     ended: bool,
     /// The start time as `ps` words it.
@@ -126,9 +126,10 @@ impl Tree {
     /// Takes in what `now` shows and answers the agent's processes that still run. `held` says
     /// that the agent itself is not reaped, so that its number still means it.
     pub(super) fn look(&mut self, now: &Table, held: bool) -> Vec<u32> {
-        // A number with another start time belongs to somebody else now.
+        // A number with another start time belongs to somebody else now. One that is missing stays
+        // known: of two who look at once, one may have an older list.
         self.known
-            .retain(|pid, start| now.get(pid).is_some_and(|r| r.start == *start));
+            .retain(|pid, start| now.get(pid).is_none_or(|r| r.start == *start));
         if held
             && let Some(r) = now.get(&self.leader)
             && r.parent == self.me.0
@@ -154,7 +155,9 @@ impl Tree {
                 .filter(|(pid, r)| {
                     !known.contains_key(pid)
                         && self.mine(**pid)
-                        && (known.contains_key(&r.parent) || ours.contains(&r.group))
+                        // A missing parent may be another user's process with that number by now.
+                        && (known.contains_key(&r.parent) && now.contains_key(&r.parent)
+                            || ours.contains(&r.group))
                 })
                 .map(|(pid, r)| (*pid, r.start.clone()))
                 .collect();
@@ -173,32 +176,79 @@ impl Tree {
         running
     }
 
+    /// Whether the agent itself was in any list yet.
+    pub(super) fn saw_its_agent(&self) -> bool {
+        self.known.contains_key(&self.leader)
+    }
+
     /// Whether `pid` may be an agent's at all: never the system's first processes nor this program.
     fn mine(&self, pid: u32) -> bool {
         pid > 1 && pid != self.me.0 && pid != self.me.1
     }
 }
 
-/// Sends `signal` to the single process `pid` that [`Tree::look`] just answered.
-pub(super) fn signal(pid: u32, signal: Signal) {
-    if let Ok(pid) = i32::try_from(pid)
-        && pid > 1
+/// Sends `signal` to the single process `pid` that [`Tree::look`] just answered for `now`. A list may
+/// have taken a while: the process gets nothing once its group is another than in that list.
+pub(super) fn signal(pid: u32, now: &Table, signal: Signal) {
+    if still_there(pid, now)
+        && let Ok(pid) = i32::try_from(pid)
     {
         let _ = kill(Pid::from_raw(pid), signal);
     }
 }
 
-/// Sends `signal` to the agent `leader` without a list of the processes: to its group when it leads
-/// one of its own, else to it alone. Only while it is not reaped, so that both numbers are its own.
-pub(super) fn signal_unlisted(leader: u32, signal: Signal) {
+/// Whether the running process `leader` leads a group that is not this program's.
+pub(super) fn leads(leader: u32) -> bool {
+    i32::try_from(leader)
+        .is_ok_and(|p| p > 1 && getpgid(Some(Pid::from_raw(p))) == Ok(Pid::from_raw(p)))
+        && getpgrp() != Pid::from_raw(leader.cast_signed())
+}
+
+/// Sends `signal` to the agent `leader` without a list of the processes: to its group when it `leads`
+/// one of its own, which the system does not say any more once it has ended, and to itself. Only
+/// while it is not reaped, so that both numbers are its own.
+pub(super) fn signal_unlisted(leader: u32, leads: bool, signal: Signal) {
     let Some(pid) = i32::try_from(leader).ok().filter(|p| *p > 1) else {
         return;
     };
     let pid = Pid::from_raw(pid);
-    if getpgid(Some(pid)) == Ok(pid) && pid != getpgrp() {
+    if leads {
         let _ = killpg(pid, signal);
     }
     let _ = kill(pid, signal);
+}
+
+/// Whether the process `pid` of the list `seen` still runs in the same group, without a new list.
+pub(super) fn still_there(pid: u32, seen: &Table) -> bool {
+    let Some(group) = seen.get(&pid).map(|r| r.group) else {
+        return false;
+    };
+    let of = i32::try_from(pid).ok().filter(|p| *p > 1);
+    // Linux answers for an ended process that is not reaped yet as well.
+    #[cfg(target_os = "linux")]
+    let of = of.filter(|p| {
+        std::fs::read_to_string(format!("/proc/{p}/stat")).is_ok_and(|s| !s.contains(") Z "))
+    });
+    of.and_then(|p| getpgid(Some(Pid::from_raw(p))).ok())
+        .is_some_and(|g| u32::try_from(g.as_raw()) == Ok(group))
+}
+
+/// What a list shows now of the processes in `seen`, made without the system's `ps`, so that a test
+/// says itself how long a list takes. This program's own children are not reaped meanwhile.
+#[cfg(test)]
+pub(super) fn still(seen: &Table) -> Table {
+    let runs = |pid: &u32| still_there(*pid, seen);
+    seen.iter()
+        .filter(|(pid, r)| runs(pid) || r.parent == std::process::id())
+        .map(|(pid, r)| {
+            let mut r = r.clone();
+            r.ended = !runs(pid);
+            if !runs(&r.parent) {
+                r.parent = 1;
+            }
+            (*pid, r)
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -291,6 +341,27 @@ mod tests {
         // A tree that never saw its agent answers nothing for a stranger with that number.
         let mut t = Tree::seen_by(ME, 500);
         assert_eq!(t.look(&with(&[]), true), Vec::<u32>::new());
+    }
+
+    /// Of two lists under way at once the older may come last: nothing is forgotten by it.
+    #[test]
+    fn an_older_list_loses_nothing() {
+        let mut t = Tree::seen_by(ME, 200);
+        let older = with(&[(200, 100, 200, "e")]);
+        let newer = with(&[(200, 100, 200, "e"), (201, 200, 201, "f")]);
+        assert_eq!(t.look(&newer, true), [200, 201]);
+        assert_eq!(t.look(&older, true), [200]);
+        assert_eq!(t.look(&with(&[(201, 1, 201, "f")]), true), [201]);
+        // The number of 200 may be another user's by now, who is in no list: its child is not ours.
+        assert_eq!(
+            t.look(&with(&[(201, 1, 201, "f"), (300, 200, 300, "g")]), true),
+            [201]
+        );
+        // Its number under another start time is somebody else's.
+        assert_eq!(
+            t.look(&with(&[(201, 1, 201, "x")]), true),
+            Vec::<u32>::new()
+        );
     }
 
     /// AK-4: an agent in the group of this program (a server in a terminal) takes neither that

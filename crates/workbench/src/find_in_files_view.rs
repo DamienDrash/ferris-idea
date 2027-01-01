@@ -4,13 +4,15 @@ use std::ops::Range;
 use std::path::PathBuf;
 
 use ferris_idea_core::{Query, Workspace};
+use ferris_idea_i18n::t;
+use ferris_idea_uidriver::Live;
 use gpui::{
     Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, Subscription,
     UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 
 use crate::EditorView;
-use crate::find_bar::toggle_button;
+use crate::find_bar::toggle;
 use crate::find_in_files_model::{ResultList, ResultRow, Scope, SearchRequest};
 use crate::icon_images::icon;
 use crate::palette::Palette;
@@ -22,9 +24,28 @@ use ferris_idea_languages::syntax::SearchContext;
 /// Most matches listed (SPEC-0029 behaviour 5).
 const MAX_MATCHES: usize = 1000;
 
-/// The buttons Tab reaches after the fields (`SPEC-0066` v8 behaviour 20), in its order. Close is the
-/// last one, so Shift+Tab from the query does not land on Replace All.
-const STOPS: [&str; 3] = ["fif-replace", "fif-replace-all", "fif-close"];
+/// The buttons as they are drawn: Left and Right go from one to the next (`SPEC-0066` v9 behaviour
+/// 21). Tab stops only at Replace, Replace All and Close, in this order (v8 behaviour 20), so
+/// Shift+Tab from the query does not land on Replace All.
+const STOPS: [&str; 14] = [
+    "fif-filter",
+    "fif-preview",
+    "fif-pin",
+    "fif-close",
+    "fif-newline",
+    "fif-case",
+    "fif-words",
+    "fif-regex",
+    "fif-scope-project",
+    "fif-scope-directory",
+    "fif-scope-open-files",
+    "fif-include-non-project",
+    "fif-replace",
+    "fif-replace-all",
+];
+const CLOSE: usize = 3;
+const REPLACE: usize = 12;
+const REPLACE_ALL: usize = 13;
 
 /// What the panel asks the workbench to do.
 pub enum FindInFilesEvent {
@@ -76,6 +97,8 @@ pub struct FindInFilesView {
     /// Also search and replace in libraries and ignored files (v4 behaviour 15).
     include_non_project: bool,
     context_menu: bool,
+    /// The filter of the open menu on which the arrow keys stand.
+    menu_at: usize,
     /// Opening a match keeps the panel open (v3 behaviour 10).
     pinned: bool,
     /// The preview of the selected match (v3 behaviour 9).
@@ -85,7 +108,7 @@ pub struct FindInFilesView {
     replacement: Entity<EditorView>,
     replacing: bool,
     /// The focus of each button of [`STOPS`].
-    stops: [FocusHandle; 3],
+    stops: [FocusHandle; STOPS.len()],
     match_case: bool,
     whole_words: bool,
     regex: bool,
@@ -213,6 +236,7 @@ impl FindInFilesView {
             context: SearchContext::Anywhere,
             include_non_project: false,
             context_menu: false,
+            menu_at: 0,
             pinned: false,
             preview: true,
             preview_cache: None,
@@ -581,6 +605,11 @@ impl FindInFilesView {
     /// Up/Down move through the matches, Enter opens one, Escape closes (behaviours 3 and 5).
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &event.keystroke;
+        if self.context_menu && self.on_menu_key(event, cx) {
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         // Tab and Shift+Tab move between search text, replacement, file mask and the buttons.
         if k.key == "tab" && !k.modifiers.control && !k.modifiers.alt && !k.modifiers.platform {
             let mut stops = vec![self.query.read(cx).focus()];
@@ -588,9 +617,21 @@ impl FindInFilesView {
                 stops.push(self.replacement.read(cx).focus());
             }
             stops.push(self.mask.read(cx).focus());
-            let buttons = if self.replacing { 0.. } else { 2.. };
-            stops.extend_from_slice(&self.stops[buttons]);
-            let at = stops.iter().position(|f| f.is_focused(window)).unwrap_or(0);
+            if self.scope_tab == ScopeTab::Directory {
+                stops.push(self.directory.read(cx).focus());
+            }
+            if self.replacing {
+                stops.push(self.stops[REPLACE].clone());
+                stops.push(self.stops[REPLACE_ALL].clone());
+            }
+            stops.push(self.stops[CLOSE].clone());
+            // A button reached with the arrow keys is left as Close is.
+            let other = match self.focused_button(window) {
+                Some(_) => stops.len() - 1,
+                None => 0,
+            };
+            let at = stops.iter().position(|f| f.is_focused(window));
+            let at = at.unwrap_or(other);
             let n = stops.len();
             let next = if k.modifiers.shift {
                 (at + n - 1) % n
@@ -608,9 +649,24 @@ impl FindInFilesView {
             && let Some(id) = self.focused_button(window)
         {
             if !event.is_held {
-                self.press(id, cx);
+                self.press(id, window, cx);
             }
             cx.stop_propagation();
+            return;
+        }
+        // Left and Right go through all buttons; in a field they move its caret.
+        if matches!(k.key.as_str(), "left" | "right")
+            && !k.modifiers.modified()
+            && let Some(at) = self.stops.iter().position(|f| f.is_focused(window))
+        {
+            let n = if self.replacing { STOPS.len() } else { REPLACE };
+            let next = match k.key.as_str() {
+                "left" => (at + n - 1) % n,
+                _ => (at + 1) % n,
+            };
+            window.focus(&self.stops[next], cx);
+            cx.stop_propagation();
+            cx.notify();
             return;
         }
         // ⌘↩ (Ctrl+Enter) pins the results and opens the match (v3 behaviour 10).
@@ -653,6 +709,25 @@ impl FindInFilesView {
         cx.notify();
     }
 
+    /// The keys of the open filter menu: Up and Down choose, Enter and Space take the filter, Escape
+    /// and the arrows to the sides close the menu. Whether it was one of them.
+    fn on_menu_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        let k = &event.keystroke;
+        if k.modifiers.modified() {
+            return false;
+        }
+        let n = SearchContext::ALL.len();
+        match k.key.as_str() {
+            "up" => self.menu_at = (self.menu_at + n - 1) % n,
+            "down" => self.menu_at = (self.menu_at + 1) % n,
+            "enter" | "space" if event.is_held => {}
+            "enter" | "space" => self.set_context(SearchContext::ALL[self.menu_at], cx),
+            "escape" | "left" | "right" | "tab" => self.context_menu = false,
+            _ => return false,
+        }
+        true
+    }
+
     /// The button that has the focus.
     pub fn focused_button(&self, window: &Window) -> Option<&'static str> {
         let at = self.stops.iter().position(|f| f.is_focused(window))?;
@@ -660,22 +735,41 @@ impl FindInFilesView {
     }
 
     /// Does what the button `id` is for, pressed by mouse or key.
-    fn press(&mut self, id: &str, cx: &mut Context<Self>) {
+    fn press(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         match id {
             "fif-replace" => self.replace(false, cx),
             "fif-replace-all" => self.replace(true, cx),
+            "fif-filter" => {
+                self.context_menu = !self.context_menu;
+                let on = SearchContext::ALL.iter().position(|c| *c == self.context);
+                self.menu_at = on.unwrap_or(0);
+                // The menu takes the keys, also when it was opened with the mouse.
+                window.focus(&self.stops[0], cx);
+            }
+            "fif-preview" => self.preview = !self.preview,
+            "fif-pin" => self.pinned = !self.pinned,
+            "fif-newline" => self.new_line(cx),
+            "fif-case" => self.flip(0, cx),
+            "fif-words" => self.flip(1, cx),
+            "fif-regex" => self.flip(2, cx),
+            "fif-scope-project" => self.set_scope(ScopeTab::Project, cx),
+            "fif-scope-directory" => self.set_scope(ScopeTab::Directory, cx),
+            "fif-scope-open-files" => self.set_scope(ScopeTab::OpenFiles, cx),
+            "fif-include-non-project" => {
+                self.set_include_non_project(!self.include_non_project, cx);
+            }
             _ => cx.emit(FindInFilesEvent::Close),
         }
+        cx.notify();
     }
 
-    /// `el` as the button `STOPS[i]`: Tab reaches it, an outline shows the focus. A click does not
-    /// give it the focus, so Enter after a click never replaces once more.
+    /// `el` as the button `STOPS[i]`, described by `said`: the keys reach it, an outline shows the
+    /// focus. A click does not give it the focus, so Enter after a click never replaces once more.
     fn stop(
         &self,
         i: usize,
         el: gpui::Stateful<gpui::Div>,
-        name: &str,
-        effect: Effect,
+        said: Semantics,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
@@ -685,14 +779,15 @@ impl FindInFilesView {
             .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
                 window.prevent_default()
             })
-            .on_click(cx.listener(move |this, _, _, cx| this.press(STOPS[i], cx)))
+            .on_click(cx.listener(move |this, _, window, cx| this.press(STOPS[i], window, cx)))
             .debug_selector(move || STOPS[i].into())
             .semantics(
-                Semantics::new(Role::Button)
-                    .name(name)
-                    .test_id(STOPS[i])
+                said.test_id(STOPS[i])
                     .focused(focused)
-                    .effects(&[effect])
+                    .effects(&[match i >= REPLACE {
+                        true => Effect::Write,
+                        false => Effect::None,
+                    }])
                     .action(AxAction::Click),
             )
             .when(focused, |d| {
@@ -707,6 +802,13 @@ impl FindInFilesView {
             })
     }
 
+    /// Whether the keyboard focus is in the panel.
+    fn has_focus(&self, window: &Window, cx: &gpui::App) -> bool {
+        let fields = [&self.query, &self.replacement, &self.mask, &self.directory];
+        fields.iter().any(|f| f.read(cx).focus().is_focused(window))
+            || self.focused_button(window).is_some()
+    }
+
     fn flip(&mut self, which: u8, cx: &mut Context<Self>) {
         match which {
             0 => self.match_case = !self.match_case,
@@ -716,6 +818,18 @@ impl FindInFilesView {
         self.search(cx);
         cx.notify();
     }
+}
+
+/// What Replace and Replace All change, as high as its lines.
+fn replace_note() -> gpui::Div {
+    div()
+        .flex_none()
+        .px_3()
+        .pb_2()
+        .pl(px(84.))
+        .text_xs()
+        .text_color(c(Palette::current().ui_dim))
+        .child(t!("e4-find-replace-note"))
 }
 
 impl Render for FindInFilesView {
@@ -743,32 +857,44 @@ impl Render for FindInFilesView {
             .split('\n')
             .count()
             .clamp(1, 4) as f32;
-        let field_box =
-            |cx: &gpui::App, field: Entity<EditorView>, placeholder: &'static str, on: bool| {
-                let lines = if field == query_entity {
-                    query_lines
-                } else {
-                    1.
-                };
-                div()
-                    .h(px(4. + 24. * lines))
-                    .flex()
-                    .items_center()
-                    .px_1()
-                    .rounded(px(5.))
-                    .border_1()
-                    .border_color(if on { c(p.focus) } else { c(p.field_border()) })
-                    .bg(gpui::rgb(p.background))
-                    .child(
-                        div()
-                            .relative()
-                            .flex_1()
-                            .h(px(24. * lines))
-                            .overflow_hidden()
-                            .child(crate::field_hint::with_hint(&field, placeholder, cx)),
-                    )
+        let field_box = |cx: &gpui::App,
+                         field: Entity<EditorView>,
+                         placeholder: String,
+                         on: bool,
+                         id: &'static str,
+                         name: String| {
+            let lines = if field == query_entity {
+                query_lines
+            } else {
+                1.
             };
-        let label = |text: &'static str| {
+            let text = field.read(cx).state.buffer.text();
+            div()
+                .h(px(4. + 24. * lines))
+                .semantics(
+                    Semantics::new(Role::TextInput)
+                        .name(name)
+                        .description(placeholder.clone())
+                        .value(text)
+                        .test_id(id),
+                )
+                .flex()
+                .items_center()
+                .px_1()
+                .rounded(px(5.))
+                .border_1()
+                .border_color(if on { c(p.focus) } else { c(p.field_border()) })
+                .bg(gpui::rgb(p.background))
+                .child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .h(px(24. * lines))
+                        .overflow_hidden()
+                        .child(crate::field_hint::with_hint(&field, placeholder, cx)),
+                )
+        };
+        let label = |text: String| {
             div()
                 .w(px(64.))
                 .flex_none()
@@ -788,21 +914,28 @@ impl Render for FindInFilesView {
                 .child(icon(key))
         };
         let context_on = self.context != SearchContext::Anywhere;
-        let scope_tab = |tab: ScopeTab, label: &'static str, cx: &mut Context<Self>| {
-            let on = self.scope_tab == tab;
-            div()
-                .id(label)
-                .px_2()
-                .h(px(22.))
-                .flex()
-                .items_center()
-                .rounded(px(4.))
-                .when(on, |d| d.bg(c(p.tab_selected)).text_color(c(p.ui_text)))
-                .when(!on, |d| d.text_color(c(p.ui_muted)))
-                .hover(|s| s.bg(c(p.toolbar_hover)))
-                .child(label)
-                .on_click(cx.listener(move |this, _, _, cx| this.set_scope(tab, cx)))
+        let option = |i: usize, id: &str, on: bool, el, window: &Window, cx: &mut Context<Self>| {
+            let name = ferris_idea_ui::tooltip::find(id).map(crate::tips::title);
+            let said = Semantics::new(Role::CheckBox).name(name.unwrap_or_default());
+            self.stop(i, el, said.checked(on), window, cx)
         };
+        let scope_tab =
+            |i: usize, tab: ScopeTab, id: &'static str, label: String, cx: &mut Context<Self>| {
+                let on = self.scope_tab == tab;
+                let el = div()
+                    .id(id)
+                    .px_2()
+                    .h(px(22.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(4.))
+                    .when(on, |d| d.bg(c(p.tab_selected)).text_color(c(p.ui_text)))
+                    .when(!on, |d| d.text_color(c(p.ui_muted)))
+                    .hover(|s| s.bg(c(p.toolbar_hover)))
+                    .child(label.clone());
+                let said = Semantics::new(Role::Tab).name(label).selected(on);
+                self.stop(i, el, said, window, cx)
+            };
         let directory_on = focused(&self.directory);
         let scope_row = div()
             .flex_none()
@@ -811,17 +944,37 @@ impl Render for FindInFilesView {
             .gap_2()
             .px_3()
             .pb_2()
-            .child(label("In"))
-            .child(scope_tab(ScopeTab::Project, "Project", cx))
-            .child(scope_tab(ScopeTab::Directory, "Directory", cx))
-            .child(scope_tab(ScopeTab::OpenFiles, "Open Files", cx))
+            .child(label(t!("e4-find-in")))
+            .child(scope_tab(
+                8,
+                ScopeTab::Project,
+                "Project", // not-shown: element id
+                t!("e4-find-project"),
+                cx,
+            ))
+            .child(scope_tab(
+                9,
+                ScopeTab::Directory,
+                "Directory", // not-shown: element id
+                t!("e4-find-directory"),
+                cx,
+            ))
+            .child(scope_tab(
+                10,
+                ScopeTab::OpenFiles,
+                "Open Files", // not-shown: element id
+                t!("e4-find-open-files"),
+                cx,
+            ))
             .when(self.scope_tab == ScopeTab::Directory, |d| {
                 d.child(
                     field_box(
                         cx,
                         self.directory.clone(),
-                        "Folder, relative to the project",
+                        t!("e4-find-folder-hint"),
                         directory_on,
+                        "fif-directory",
+                        t!("find-folder"),
                     )
                     .w(px(260.))
                     .flex_none(),
@@ -837,27 +990,36 @@ impl Render for FindInFilesView {
             // For a remote project too: its host takes the toggle (v6 behaviour 18).
             .map(|d| {
                 let on = self.include_non_project;
-                d.child(div().flex_1()).child(
-                    div()
-                        .id("fif-include-non-project")
-                        .px_2()
-                        .h(px(22.))
-                        .flex()
-                        .items_center()
-                        .rounded(px(4.))
-                        .when(on, |d| d.bg(c(p.tab_selected)).text_color(c(p.ui_text)))
-                        .when(!on, |d| d.text_color(c(p.ui_muted)))
-                        .hover(|s| s.bg(c(p.toolbar_hover)))
-                        .child("Libraries and ignored files")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            let on = !this.include_non_project;
-                            this.set_include_non_project(on, cx);
-                        })),
-                )
+                let shown = t!("e4-find-libraries");
+                let said = Semantics::new(Role::CheckBox)
+                    .name(shown.clone())
+                    .checked(on);
+                let el = div()
+                    .id("fif-include-non-project")
+                    .px_2()
+                    .h(px(22.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(4.))
+                    .when(on, |d| d.bg(c(p.tab_selected)).text_color(c(p.ui_text)))
+                    .when(!on, |d| d.text_color(c(p.ui_muted)))
+                    .hover(|s| s.bg(c(p.toolbar_hover)))
+                    .child(shown);
+                d.child(div().flex_1())
+                    .child(self.stop(11, el, said, window, cx))
             });
+        let filter_name = crate::tips::title(crate::tips::declared!(FIND_BAR, "fif-filter"));
         let context_menu = self.context_menu.then(|| {
             div()
                 .id("fif-context-menu")
+                .occlude()
+                .semantics(
+                    Semantics::new(Role::Menu)
+                        .name(filter_name.clone())
+                        .test_id("fif-context-menu")
+                        .focused(true)
+                        .effects(&[Effect::None]),
+                )
                 .absolute()
                 .top(px(30.))
                 .right(px(40.))
@@ -870,10 +1032,20 @@ impl Render for FindInFilesView {
                 .shadow_lg()
                 .flex()
                 .flex_col()
-                .children(SearchContext::ALL.map(|ctx| {
+                .children(SearchContext::ALL.into_iter().enumerate().map(|(i, ctx)| {
                     let on = ctx == self.context;
                     div()
                         .id(ctx.label())
+                        .semantics(
+                            Semantics::new(Role::MenuItem)
+                                .name(ctx.label())
+                                .test_id(format!("fif-context-{}", ctx.id().replace('_', "-")))
+                                .checked(on)
+                                .announced(i == self.menu_at)
+                                .action(AxAction::Click)
+                                .effects(&[Effect::None]),
+                        )
+                        .when(i == self.menu_at, |d| d.bg(c(p.tree_selection)))
                         .flex()
                         .items_center()
                         .gap_2()
@@ -915,6 +1087,7 @@ impl Render for FindInFilesView {
                             .when(Some(i) != selected, |d| d.hover(|s| s.bg(c(p.tree_hover))));
                         match &rows[i] {
                             ResultRow::File { path, count } => {
+                                let files = t!("find-count", count = *count);
                                 let name = path
                                     .file_name()
                                     .map(|n| n.to_string_lossy().into_owned())
@@ -923,56 +1096,75 @@ impl Render for FindInFilesView {
                                     .parent()
                                     .map(|d| d.display().to_string())
                                     .unwrap_or_default();
-                                row.child(icon(ferris_idea_ui::icons::file_icon(&name)))
-                                    .child(name)
-                                    .child(div().text_color(c(p.ui_dim)).child(dir))
-                                    .child(
-                                        div().text_color(c(p.ui_muted)).child(format!("{count}")),
-                                    )
+                                let told =
+                                    [dir.clone(), files].into_iter().filter(|s| !s.is_empty());
+                                row.semantics(
+                                    Semantics::new(Role::ListItem)
+                                        .name(name.clone())
+                                        .description(told.collect::<Vec<_>>().join(", "))
+                                        .test_id(format!("fif-file-{}", path.display())),
+                                )
+                                .child(icon(ferris_idea_ui::icons::file_icon(&name)))
+                                .child(name)
+                                .child(div().text_color(c(p.ui_dim)).child(dir))
+                                .child(div().text_color(c(p.ui_muted)).child(format!("{count}")))
                             }
                             ResultRow::Hit {
-                                line, text, within, ..
+                                path,
+                                start,
+                                line,
+                                text,
+                                within,
+                                ..
                             } => {
+                                let (name, place) = hit_words(path, *line, text);
                                 let chars: Vec<char> = text.chars().collect();
                                 let part = |r: Range<usize>| -> String {
                                     chars[r.start.min(chars.len())..r.end.min(chars.len())]
                                         .iter()
                                         .collect()
                                 };
-                                row.pl(px(28.))
-                                    .child(
-                                        div()
-                                            .w(px(40.))
-                                            .flex_none()
-                                            // Readable on the selection too (hand test 6).
-                                            .text_color(if Some(i) == selected {
-                                                c(p.ui_text)
-                                            } else {
-                                                c(p.ui_dim)
-                                            })
-                                            .child(format!("{}", line + 1)),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .font_family(crate::fonts::editor_family())
-                                            .child(part(0..within.start))
-                                            .child(
-                                                div()
-                                                    .bg(gpui::rgb(hit_bg))
-                                                    .child(part(within.clone())),
-                                            )
-                                            .child(part(within.end..chars.len())),
-                                    )
-                                    .on_click(cx.listener(
-                                        move |this, e: &gpui::ClickEvent, _, cx| {
-                                            this.list.selected = Some(i);
-                                            if e.click_count() == 2 {
-                                                this.open_selected(cx);
-                                            }
-                                            cx.notify();
-                                        },
-                                    ))
+                                row.semantics(
+                                    Semantics::new(Role::ListItem)
+                                        .name(name)
+                                        .description(place)
+                                        .test_id(format!("fif-hit-{}-{start}", path.display()))
+                                        .selected(Some(i) == selected)
+                                        .action(AxAction::Click)
+                                        .effects(&[Effect::None]),
+                                )
+                                .pl(px(28.))
+                                .child(
+                                    div()
+                                        .w(px(40.))
+                                        .flex_none()
+                                        // Readable on the selection too (hand test 6).
+                                        .text_color(if Some(i) == selected {
+                                            c(p.ui_text)
+                                        } else {
+                                            c(p.ui_dim)
+                                        })
+                                        .child(format!("{}", line + 1)),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .font_family(crate::fonts::editor_family())
+                                        .child(part(0..within.start))
+                                        .child(
+                                            div().bg(gpui::rgb(hit_bg)).child(part(within.clone())),
+                                        )
+                                        .child(part(within.end..chars.len())),
+                                )
+                                .on_click(cx.listener(
+                                    move |this, e: &gpui::ClickEvent, _, cx| {
+                                        this.list.selected = Some(i);
+                                        if e.click_count() == 2 {
+                                            this.open_selected(cx);
+                                        }
+                                        cx.notify();
+                                    },
+                                ))
                             }
                         }
                     })
@@ -982,8 +1174,38 @@ impl Render for FindInFilesView {
         .track_scroll(&self.scroll)
         .flex_1();
         let failed = self.error.is_some();
+        // The focus stays in the field while Up and Down go through the matches, so the chosen one is
+        // told when it changes.
+        let chosen = (self.list.selected)
+            .and_then(|i| match self.list.rows.get(i)? {
+                ResultRow::Hit {
+                    path, line, text, ..
+                } => Some(hit_words(path, *line, text)),
+                ResultRow::File { .. } => None,
+            })
+            .filter(|_| self.has_focus(window, cx))
+            .map(|(name, place)| {
+                div()
+                    .absolute()
+                    .bottom_0()
+                    .left_0()
+                    .size(px(1.))
+                    .semantics(Semantics::spoken(
+                        "fif-chosen",
+                        format!("{name}, {place}"),
+                        Live::Polite,
+                    ))
+            });
+        let summary = self.summary();
         div()
             .size_full()
+            .semantics(
+                Semantics::new(Role::Group)
+                    .name(crate::button_names::window_name(
+                        ferris_idea_ui::tool_windows::ToolWindow::FindInFiles,
+                    ))
+                    .test_id("find-in-files"),
+            )
             .relative()
             .flex()
             .flex_col()
@@ -993,9 +1215,9 @@ impl Render for FindInFilesView {
                     // The shared tool window header (SPEC-0061 v6 behaviour 33).
                     .map(crate::metrics::panel_header)
                     .child(crate::metrics::panel_title(if self.replacing {
-                        "Replace in Files"
+                        t!("e4-find-title-replace")
                     } else {
-                        "Find in Files"
+                        t!("e4-find-title")
                     }))
                     .child(
                         div()
@@ -1004,51 +1226,75 @@ impl Render for FindInFilesView {
                             } else {
                                 c(p.ui_muted)
                             })
-                            .child(self.summary()),
+                            .when(!summary.is_empty(), |d| {
+                                d.semantics(Semantics::spoken(
+                                    "fif-summary",
+                                    summary.clone(),
+                                    Live::Polite,
+                                ))
+                            })
+                            .child(summary),
                     )
                     // What was left out as not the project's own (v4 behaviour 16).
                     .when(!self.not_searched().is_empty(), |d| {
                         d.child(
                             div()
                                 .text_color(c(p.ui_muted))
+                                .semantics(
+                                    Semantics::new(Role::Label)
+                                        .name(self.not_searched())
+                                        .test_id("fif-not-searched"),
+                                )
                                 .child(format!("· {}", self.not_searched())),
                         )
                     })
                     .child(div().flex_1())
                     .child(
-                        tool("fif-filter", "ferris-idea/filter", self.context_menu || context_on)
-                            .tip(crate::tips::declared!(FIND_BAR, "fif-filter"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.context_menu = !this.context_menu;
-                                cx.notify();
-                            })),
+                        self.stop(
+                            0,
+                            tool(
+                                "fif-filter",
+                                "ferris-idea/filter",
+                                self.context_menu || context_on,
+                            )
+                            .tip(crate::tips::declared!(FIND_BAR, "fif-filter")),
+                            Semantics::new(Role::Button)
+                                .name(filter_name)
+                                .description(self.context.label())
+                                .expanded(self.context_menu),
+                            window,
+                            cx,
+                        ),
                     )
-                    .child(
+                    .child(option(
+                        1,
+                        "fif-preview",
+                        self.preview,
                         tool("fif-preview", "ferris-idea/preview", self.preview)
-                            .tip(crate::tips::declared!(FIND_BAR, "fif-preview"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.preview = !this.preview;
-                                cx.notify();
-                            })),
-                    )
-                    .child(
+                            .tip(crate::tips::declared!(FIND_BAR, "fif-preview")),
+                        window,
+                        cx,
+                    ))
+                    .child(option(
+                        2,
+                        "fif-pin",
+                        self.pinned,
                         tool("fif-pin", "ferris-idea/pin", self.pinned)
-                            .tip(crate::tips::declared!(FIND_BAR, "fif-pin"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.pinned = !this.pinned;
-                                cx.notify();
-                            })),
-                    )
+                            .tip(crate::tips::declared!(FIND_BAR, "fif-pin")),
+                        window,
+                        cx,
+                    ))
                     .child(
                         self.stop(
-                            2,
+                            CLOSE,
                             div()
                                 .id("fif-close")
                                 .tip(crate::tips::declared!(FIND_BAR, "fif-close"))
                                 .size(px(16.))
                                 .child(icon("general/closeSmall")),
-                            "Close",
-                            Effect::None,
+                            Semantics::new(Role::Button).name(crate::tips::title(
+                                crate::tips::declared!(FIND_BAR, "fif-close"),
+                            )),
                             window,
                             cx,
                         ),
@@ -1062,52 +1308,83 @@ impl Render for FindInFilesView {
                     .gap_2()
                     .px_3()
                     .pb_2()
-                    .child(label("Find"))
+                    .child(label(t!("e4-find-label")))
                     .child(
                         field_box(
                             cx,
                             self.query.clone(),
-                            "Text to find in all files of the project",
+                            t!("e4-find-hint"),
                             query_on,
+                            "fif-query",
+                            t!("find-query"),
                         )
                         .flex_1()
                         .min_w_0(),
                     )
                     .child(
-                        tool("fif-newline", "ferris-idea/newLine", false)
-                            .tip(crate::tips::declared!(FIND_BAR, "fif-newline"))
-                            .on_click(cx.listener(|this, _, _, cx| this.new_line(cx))),
+                        self.stop(
+                            4,
+                            tool("fif-newline", "ferris-idea/newLine", false)
+                                .tip(crate::tips::declared!(FIND_BAR, "fif-newline")),
+                            Semantics::new(Role::Button).name(crate::tips::title(
+                                crate::tips::declared!(FIND_BAR, "fif-newline"),
+                            )),
+                            window,
+                            cx,
+                        ),
                     )
-                    .child(toggle_button(
-                        crate::tips::declared!(FIND_BAR, "fif-case"),
-                        "Match case",
+                    .child(option(
+                        5,
+                        "fif-case",
                         self.match_case,
+                        toggle(
+                            crate::tips::declared!(FIND_BAR, "fif-case"),
+                            &t!("e4-find-case"),
+                            self.match_case,
+                        ),
+                        window,
                         cx,
-                        |this: &mut Self, cx| this.flip(0, cx),
                     ))
-                    .child(toggle_button(
-                        crate::tips::declared!(FIND_BAR, "fif-words"),
-                        "Words",
+                    .child(option(
+                        6,
+                        "fif-words",
                         self.whole_words,
+                        toggle(
+                            crate::tips::declared!(FIND_BAR, "fif-words"),
+                            &t!("e4-find-words"),
+                            self.whole_words,
+                        ),
+                        window,
                         cx,
-                        |this: &mut Self, cx| this.flip(1, cx),
                     ))
-                    .child(toggle_button(
-                        crate::tips::declared!(FIND_BAR, "fif-regex"),
-                        "Regex",
+                    .child(option(
+                        7,
+                        "fif-regex",
                         self.regex,
+                        toggle(
+                            crate::tips::declared!(FIND_BAR, "fif-regex"),
+                            &t!("e4-find-regex"),
+                            self.regex,
+                        ),
+                        window,
                         cx,
-                        |this: &mut Self, cx| this.flip(2, cx),
                     ))
                     .child(
-                        field_box(cx, self.mask.clone(), "Files, e.g. *.cpp", mask_on)
-                            .w(px(150.))
-                            .flex_none(),
+                        field_box(
+                            cx,
+                            self.mask.clone(),
+                            t!("e4-find-mask-hint"),
+                            mask_on,
+                            "fif-mask",
+                            t!("find-mask"),
+                        )
+                        .w(px(150.))
+                        .flex_none(),
                     ),
             )
             .child(scope_row)
             .when(self.replacing, |d| {
-                let mut button = |i: usize, label: &'static str| {
+                let mut button = |i: usize, label: String| {
                     let el = div()
                         .id(STOPS[i])
                         .px_3()
@@ -1118,10 +1395,13 @@ impl Render for FindInFilesView {
                         .border_1()
                         .border_color(c(p.separator))
                         .hover(|s| s.bg(c(p.tree_hover)))
-                        .child(label);
-                    self.stop(i, el, label, Effect::Write, window, cx)
+                        .child(label.clone());
+                    self.stop(i, el, Semantics::new(Role::Button).name(label), window, cx)
                 };
-                let buttons = [button(0, "Replace"), button(1, "Replace All")];
+                let buttons = [
+                    button(REPLACE, t!("e4-find-replace")),
+                    button(REPLACE_ALL, t!("e4-find-replace-all")),
+                ];
                 d.child(
                     div()
                         .flex_none()
@@ -1130,31 +1410,22 @@ impl Render for FindInFilesView {
                         .gap_2()
                         .px_3()
                         .pb_2()
-                        .child(label("Replace"))
+                        .child(label(t!("e4-find-replace")))
                         .child(
                             field_box(
                                 cx,
                                 self.replacement.clone(),
-                                "Replacement text",
+                                t!("e4-find-replacement-hint"),
                                 replacement_on,
+                                "fif-replacement",
+                                t!("find-replacement"),
                             )
                             .flex_1()
                             .min_w_0(),
                         )
                         .children(buttons),
                 )
-                .child(
-                    div()
-                        .px_3()
-                        .pb_2()
-                        .pl(px(84.))
-                        .text_xs()
-                        .text_color(c(p.ui_dim))
-                        .child(
-                            "Replace changes the selected match, Replace All every match. Open files change in \
-                             the editor (unsaved, ⌘Z undoes it), closed files are written to disk.",
-                        ),
-                )
+                .when(!no_rows, |d| d.child(replace_note()))
             })
             .child(
                 div()
@@ -1166,24 +1437,56 @@ impl Render for FindInFilesView {
                     .when(no_rows, |d| {
                         d.child(
                             div()
+                                // A low or enlarged panel has no room for both notes: they scroll.
+                                .id("fif-empty")
                                 .flex_1()
+                                .min_w_0()
+                                .h_full()
+                                .overflow_y_scroll()
                                 .flex()
-                                .items_center()
-                                .justify_center()
-                                .text_color(c(p.ui_dim))
-                                .child(if query_empty {
-                                    "Type what to find; the matches appear here, grouped by file. \
-                                     Tab moves between the fields, ↑↓ and Enter open a match."
-                                } else {
-                                    "No matches in the project"
-                                }),
+                                .flex_col()
+                                .when(self.replacing, |d| d.child(replace_note().pt_2()))
+                                .child(
+                                    div()
+                                        .flex_grow(1.)
+                                        .flex_shrink_0()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .px_3()
+                                        .pb_2()
+                                        .text_color(c(p.ui_dim))
+                                        .child(if query_empty {
+                                            t!("e4-find-type")
+                                        } else {
+                                            t!("e4-find-no-matches")
+                                        }),
+                                ),
                         )
                     })
-                    .when(!no_rows, |d| d.child(div().flex_1().min_w_0().flex().child(list)))
+                    .when(!no_rows, |d| {
+                        d.child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .semantics(
+                                    Semantics::new(Role::List)
+                                        .name(t!("search-results"))
+                                        .test_id("fif-results"),
+                                )
+                                .child(list),
+                        )
+                    })
                     .when(!no_rows, |d| {
                         d.children(preview.map(|lines| {
                             div()
                                 .id("fif-preview-pane")
+                                .semantics(
+                                    Semantics::new(Role::Group)
+                                        .name(t!("search-preview"))
+                                        .test_id("fif-preview-pane"),
+                                )
                                 .flex_1()
                                 .min_w_0()
                                 .h_full()
@@ -1197,6 +1500,21 @@ impl Render for FindInFilesView {
                     }),
             )
             .children(context_menu)
+            .children(chosen)
+    }
+}
+
+/// What a match says: the text of its line, then file and line. The text of a file that may hold
+/// credentials is left out, as in its editor (`SPEC-0319` v21 behaviour 45f).
+fn hit_words(path: &std::path::Path, line: usize, text: &str) -> (String, String) {
+    let place = t!(
+        "search-line",
+        file = path.display().to_string(),
+        line = line + 1
+    );
+    match ferris_idea_uidriver::command::secret_like_file(path) {
+        true => (t!("find-held-back"), place),
+        false => (text.trim().to_owned(), place),
     }
 }
 

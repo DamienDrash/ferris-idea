@@ -18,6 +18,8 @@ ferris-idea-workbench      window
 ferris-idea-ui             full
 ferris-idea-uidriver       full
 ferris-idea-sandbox        full
+ferris-idea-web-preview    full
+ferris-idea-web-preview-helper full
 ferris-idea-terminal       full
 ferris-idea-pairing        full
 ferris-idea-remote         full

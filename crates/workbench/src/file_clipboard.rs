@@ -4,6 +4,7 @@
 //! the same code as the MCP tools `copy_file` and `move_file`. Several selected items go on the
 //! clipboard together (v3 behaviour 25).
 
+use ferris_idea_i18n::t;
 use std::path::{Path, PathBuf};
 
 use ferris_idea_core::file_ops::Transfer;
@@ -46,14 +47,14 @@ impl FileClipboard {
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
             return match self.mode {
-                Transfer::Copy => format!("Copied {name}: Paste into a folder copies it"),
-                Transfer::Move => format!("Cut {name}: Paste into a folder moves it"),
+                Transfer::Copy => t!("e4-clip-copied-one", name = name.clone()),
+                Transfer::Move => t!("e4-clip-cut-one", name = name.clone()),
             };
         }
         let n = self.paths.len();
         match self.mode {
-            Transfer::Copy => format!("Copied {n} items: Paste into a folder copies them"),
-            Transfer::Move => format!("Cut {n} items: Paste into a folder moves them"),
+            Transfer::Copy => t!("e4-clip-copied-many", n = n),
+            Transfer::Move => t!("e4-clip-cut-many", n = n),
         }
     }
 }
@@ -69,11 +70,11 @@ pub fn paths_text(paths: &[PathBuf]) -> String {
 
 /// The status line after a paste of several items.
 pub fn pasted_status(mode: Transfer, count: usize, dir: &Path, root: &Path) -> String {
-    format!(
-        "{} {count} items to {}",
-        mode.past(),
-        folder_name(dir, root)
-    )
+    let folder = folder_name(dir, root);
+    match mode {
+        Transfer::Copy => t!("e4-clip-pasted-copy", n = count, folder = folder),
+        Transfer::Move => t!("e4-clip-pasted-move", n = count, folder = folder),
+    }
 }
 
 fn folder_name(dir: &Path, root: &Path) -> String {
@@ -117,7 +118,11 @@ pub fn paste_title(mode: Transfer, from: &Path, dir: &Path, root: &Path) -> Stri
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    format!("{} {name} to {}", mode.verb(), folder_name(dir, root))
+    let folder = folder_name(dir, root);
+    match mode {
+        Transfer::Copy => t!("e4-clip-title-copy", name = name, folder = folder),
+        Transfer::Move => t!("e4-clip-title-move", name = name, folder = folder),
+    }
 }
 
 #[cfg(test)]

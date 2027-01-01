@@ -1,7 +1,7 @@
 //! Sending requests over HTTP/1.1 (`SPEC-0046` behaviours 4, 5, 7, 8 and 12).
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant, SystemTime};
 
 use serde::Serialize;
@@ -241,6 +241,11 @@ fn redirect_url(base: &Target, location: &str) -> Option<String> {
     })
 }
 
+/// The address `reference` names from `base`, as a `Location` is read; `None` when it is none of `http` or `https`.
+pub fn resolve_url(base: &str, reference: &str) -> Option<String> {
+    redirect_url(&parse_url(base).ok()?, reference)
+}
+
 /// Whether two targets are the same origin: scheme, host and port.
 fn same_origin(a: &Target, b: &Target) -> bool {
     a.tls == b.tls && a.port == b.port && a.host.eq_ignore_ascii_case(&b.host)
@@ -332,18 +337,7 @@ fn connect(target: &Target, timeout: Duration) -> Result<Box<dyn Stream>, HttpEr
     let mut last = None;
     for addr in addrs {
         match TcpStream::connect_timeout(&addr, timeout) {
-            Ok(stream) => {
-                stream.set_read_timeout(Some(timeout)).map_err(io)?;
-                stream.set_write_timeout(Some(timeout)).map_err(io)?;
-                if !target.tls {
-                    return Ok(Box::new(stream));
-                }
-                let connector = native_tls::TlsConnector::new().map_err(io)?;
-                let tls = connector
-                    .connect(&target.host, stream)
-                    .map_err(|e| HttpError::Io(format!("TLS with {}: {e}", target.host)))?;
-                return Ok(Box::new(tls));
-            }
+            Ok(stream) => return secured(target, stream, timeout),
             Err(e) => last = Some(e),
         }
     }
@@ -353,6 +347,111 @@ fn connect(target: &Target, timeout: Duration) -> Result<Box<dyn Stream>, HttpEr
         target.port,
         last.map_or_else(|| "no address".to_owned(), |e| e.to_string())
     )))
+}
+
+/// The connection as `target` wants it: with TLS or without.
+fn secured(
+    target: &Target,
+    stream: TcpStream,
+    timeout: Duration,
+) -> Result<Box<dyn Stream>, HttpError> {
+    stream.set_read_timeout(Some(timeout)).map_err(io)?;
+    stream.set_write_timeout(Some(timeout)).map_err(io)?;
+    if !target.tls {
+        return Ok(Box::new(stream));
+    }
+    let connector = native_tls::TlsConnector::new().map_err(io)?;
+    let tls = connector
+        .connect(&target.host, stream)
+        .map_err(|e| HttpError::Io(format!("TLS with {}: {e}", target.host)))?;
+    Ok(Box::new(tls))
+}
+
+/// How much one exchange of [`exchange_at`] may take.
+#[derive(Debug, Clone, Copy)]
+pub struct ExchangeLimits {
+    /// For connecting and for each read.
+    pub step: Duration,
+    /// For all of it.
+    pub whole: Duration,
+    /// Bytes of the response, its head included.
+    pub bytes: u64,
+}
+
+/// Status, header fields and body of a response.
+pub type Exchanged = (u16, Vec<(String, String)>, Vec<u8>);
+
+/// A stream that ends with an error once its bytes or its time are used up.
+struct Limited {
+    stream: Box<dyn Stream>,
+    left: u64,
+    until: Instant,
+}
+
+impl Read for Limited {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if Instant::now() >= self.until {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        if self.left == 0 && !buf.is_empty() {
+            return Err(std::io::ErrorKind::FileTooLarge.into());
+        }
+        let room = usize::try_from(self.left).unwrap_or(usize::MAX);
+        let most = buf.len().min(room);
+        let got = self.stream.read(&mut buf[..most])?;
+        self.left -= got as u64;
+        Ok(got)
+    }
+}
+
+impl Write for Limited {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.stream.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.stream.flush()
+    }
+}
+
+/// Sends one request to exactly `addr`, which the caller has looked up and judged, so that the name in `target` cannot lead
+/// elsewhere in between (`SPEC-0395` behaviour 14). No redirect is followed and no cookie sent; a coded body is decoded.
+pub fn exchange_at(
+    addr: SocketAddr,
+    method: &str,
+    target: &Target,
+    headers: &[(String, String)],
+    body: &[u8],
+    limits: &ExchangeLimits,
+) -> Result<Exchanged, HttpError> {
+    check_request(method, &target.path, headers)?;
+    let until = Instant::now() + limits.whole;
+    let stream = TcpStream::connect_timeout(&addr, limits.step).map_err(exchange_error)?;
+    let stream = Limited {
+        stream: secured(target, stream, limits.step)?,
+        left: limits.bytes,
+        until,
+    };
+    let mut got = Vec::new();
+    let (status, _, mut response) = over(
+        Box::new(stream),
+        method,
+        target,
+        headers,
+        body,
+        &mut |bytes| {
+            got.extend_from_slice(bytes);
+            true
+        },
+    )?;
+    if let Some(decoded) = coding::decode(&response, &got) {
+        if !decoded.complete() {
+            return Err(HttpError::Protocol("a coding that cannot be undone".into()));
+        }
+        got = decoded.body;
+        response.retain(|(name, _)| !name.eq_ignore_ascii_case("content-encoding"));
+    }
+    Ok((status, response, got))
 }
 
 fn has(headers: &[(String, String)], name: &str) -> bool {
@@ -395,7 +494,25 @@ fn once_into(
     sink: &mut dyn FnMut(&[u8]) -> bool,
 ) -> Result<ResponseHead, HttpError> {
     check_request(method, &target.path, headers)?;
-    let mut stream = connect(target, timeout)?;
+    over(
+        connect(target, timeout)?,
+        method,
+        target,
+        headers,
+        body,
+        sink,
+    )
+}
+
+/// One exchange over a connection that stands; the request is checked already.
+fn over(
+    mut stream: Box<dyn Stream>,
+    method: &str,
+    target: &Target,
+    headers: &[(String, String)],
+    body: &[u8],
+    sink: &mut dyn FnMut(&[u8]) -> bool,
+) -> Result<ResponseHead, HttpError> {
     let mut head = format!("{method} {} HTTP/1.1\r\n", target.path);
     if !has(headers, "host") {
         let default = if target.tls { 443 } else { 80 };
@@ -495,10 +612,17 @@ fn once_into(
                 }
                 break;
             }
-            let mut chunk = vec![0; size];
-            reader.read_exact(&mut chunk).map_err(exchange_error)?;
-            if !sink(&chunk) {
-                return Ok((status, reason, response_headers));
+            // Piece by piece: the size is the server's word and no reason to set that much memory aside.
+            let mut left = size;
+            while left > 0 {
+                let want = left.min(piece.len());
+                reader
+                    .read_exact(&mut piece[..want])
+                    .map_err(exchange_error)?;
+                left -= want;
+                if !sink(&piece[..want]) {
+                    return Ok((status, reason, response_headers));
+                }
             }
             line.clear();
             reader.read_line(&mut line).map_err(exchange_error)?;

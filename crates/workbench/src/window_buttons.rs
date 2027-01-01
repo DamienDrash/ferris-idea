@@ -7,6 +7,7 @@
 //! click, opens its menu on a right click and offers the snap layouts over Maximize. Elsewhere
 //! the same is asked of the toolkit.
 
+use ferris_idea_i18n::t;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -214,10 +215,19 @@ enum Button {
 impl Button {
     fn name(self) -> &'static str {
         match self {
-            Self::Minimize => "Minimize",
-            Self::Maximize => "Maximize",
-            Self::Restore => "Restore",
-            Self::Close => "Close",
+            Self::Minimize => "Minimize", // not-shown: element and test id
+            Self::Maximize => "Maximize", // not-shown: element and test id
+            Self::Restore => "Restore",   // not-shown: element and test id
+            Self::Close => "Close",       // not-shown: element and test id
+        }
+    }
+
+    fn shown(self) -> String {
+        match self {
+            Self::Minimize => t!("e4-window-minimize"),
+            Self::Maximize => t!("e4-window-maximize"),
+            Self::Restore => t!("e4-window-restore"),
+            Self::Close => t!("e4-window-close"),
         }
     }
 
@@ -265,6 +275,7 @@ fn buttons(height: f32, window: &Window, cx: &App) -> AnyElement {
 fn button(b: Button, height: f32) -> impl IntoElement {
     let p = Palette::current();
     let name = b.name();
+    let shown = b.shown();
     let hover: Hsla = match b {
         Button::Close => rgb(CLOSE_HOVER).into(),
         _ => c(p.toolbar_hover),
@@ -279,7 +290,7 @@ fn button(b: Button, height: f32) -> impl IntoElement {
         .window_control_area(b.area())
         .semantics(
             Semantics::new(Role::Button)
-                .name(name)
+                .name(shown)
                 .test_id(format!("window-{}", name.to_lowercase()))
                 .action(AxAction::Click)
                 .effects(&[Effect::None]),

@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use ferris_idea_bench::{Mode, budgets, check, percentile_ms, report};
@@ -24,6 +25,8 @@ use ferris_idea_editor::{Carets, EditorState, Position, perform, type_text};
 use ferris_idea_languages::LanguageId;
 use ferris_idea_languages::everywhere::{Categories, Sources, search_everywhere};
 use ferris_idea_languages::inspections::{inspect, inspect_text};
+use ferris_idea_languages::markdown_doc::read_markdown;
+use ferris_idea_languages::markdown_text::{MARKDOWN_MAX_BYTES, MarkdownError};
 use ferris_idea_languages::syntax::{MAX_SYNTAX_BYTES, SyntaxDocument};
 
 type Metrics = BTreeMap<String, f64>;
@@ -31,7 +34,7 @@ type Error = Box<dyn std::error::Error>;
 
 /// Phases in order; each one is a child process (`SPEC-0260` v6: the editor's steps for unused
 /// declarations have their own phase, apart from indexing).
-const PHASES: [&str; 4] = ["typing", "large", "index", "editor"];
+const PHASES: [&str; 5] = ["typing", "preview", "large", "index", "editor"];
 /// Rows of a visible editor page (900 px window, 15 px lines).
 const PAGE: usize = 60;
 /// Size every large-file fixture reaches at least.
@@ -427,7 +430,11 @@ fn fixtures(dir: &Path) -> Result<(), Error> {
 
 fn phase(name: &str, dir: &Path) -> Result<Metrics, Error> {
     match name {
-        "typing" => typing(&dir.join("typing.rs")),
+        "typing" => {
+            let text = std::fs::read_to_string(dir.join("typing.rs"))?;
+            typing(&text, LanguageId::Rust, "typing", 50_001)
+        }
+        "preview" => preview(),
         "large" => {
             let mut m = large(
                 &dir.join("large.log"),
@@ -467,13 +474,13 @@ fn page_range(state: &EditorState, first: usize) -> std::ops::Range<usize> {
 /// thread: the synchronous part before the frame (edit, snapshot for the document registry,
 /// highlighting the visible page) and the background part (re-parse, inspections, fold regions),
 /// whose results the main thread only installs.
-fn typing(file: &Path) -> Result<Metrics, Error> {
-    let text = std::fs::read_to_string(file)?;
-    let mut state = EditorState::new(&text);
+/// `line` is the line of the caret, from 0; the metrics begin with `name`.
+fn typing(text: &str, language: LanguageId, name: &str, line: usize) -> Result<Metrics, Error> {
+    let mut state = EditorState::new(text);
     state.buffer.track_changes();
-    let mut doc = SyntaxDocument::new(LanguageId::Rust, false, &text)?;
+    let mut doc = SyntaxDocument::new(language, false, text)?;
     // The start of a statement inside a function body, in the middle of the file.
-    let middle = state.buffer.position_to_offset(Position::new(50_001, 4))?;
+    let middle = state.buffer.position_to_offset(Position::new(line, 4))?;
     state.carets = Carets::new(middle);
     let mut keys: Vec<&str> = Vec::new();
     let typed: Vec<String> = "let grüße = 42;"
@@ -521,15 +528,43 @@ fn typing(file: &Path) -> Result<Metrics, Error> {
         background.push(t1.elapsed());
     }
     let mut m = Metrics::new();
-    for (name, v) in [
-        ("typing_sync_ms", &sync),
-        ("typing_background_ms", &background),
-    ] {
+    for (part, v) in [("sync_ms", &sync), ("background_ms", &background)] {
         for (p, q) in [("p50", 0.5), ("p95", 0.95), ("p99", 0.99)] {
-            m.insert(format!("{name}_{p}"), percentile_ms(v, q));
+            m.insert(format!("{name}_{part}_{p}"), percentile_ms(v, q));
         }
     }
     Ok(m)
+}
+
+/// Typing in the largest Markdown file that has a preview, while the preview beside it reads the
+/// text again and again on a thread of its own (SPEC-0394 AK-16): the editor keeps the budgets it
+/// has without a preview.
+fn preview() -> Result<Metrics, Error> {
+    let part = "## Shelf\n\nBooks of the *old* town, see [the notes](notes.md) and `list`.\n\n| Day | From |\n|:--|--:|\n| Friday | 10:00 |\n\n- [x] signs\n- [ ] lamps\n\n";
+    // Room for what is typed.
+    let text = part.repeat((MARKDOWN_MAX_BYTES - 4096) / part.len());
+    let typing_ends = AtomicBool::new(false);
+    std::thread::scope(|threads| {
+        let reader = threads.spawn(|| {
+            let mut reads = Vec::new();
+            while reads.is_empty() || !typing_ends.load(Ordering::Relaxed) {
+                let start = Instant::now();
+                let doc = read_markdown(&text);
+                reads.push(start.elapsed());
+                doc?;
+            }
+            Ok::<_, MarkdownError>(reads)
+        });
+        // The words of a paragraph in the middle.
+        let lines = part.lines().count();
+        let middle = text.lines().count() / lines / 2 * lines + 2;
+        let typed = typing(&text, LanguageId::Markdown, "preview_typing", middle);
+        typing_ends.store(true, Ordering::Relaxed);
+        let reads = reader.join().map_err(|_| "the reader stopped")??;
+        let mut m = typed?;
+        m.insert("preview_read_ms_p95".into(), percentile_ms(&reads, 0.95));
+        Ok(m)
+    })
 }
 
 /// Opening, scrolling and searching a file over 50 MB, the way the editor view does it: the

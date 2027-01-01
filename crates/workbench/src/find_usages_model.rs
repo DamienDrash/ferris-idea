@@ -3,6 +3,7 @@
 //! statements, the nested folders, the module groups, excluded usages and the text export
 //! (behaviours 22–26).
 
+use ferris_idea_i18n::t;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::Path;
@@ -105,30 +106,36 @@ pub struct Row {
 /// `1 usage` / `N usages`, or occurrences for text matches.
 pub fn count_label(n: usize, text: bool) -> String {
     match (n, text) {
-        (1, false) => "1 usage".into(),
-        (n, false) => format!("{n} usages"),
-        (1, true) => "1 occurrence".into(),
-        (n, true) => format!("{n} occurrences"),
+        (n, false) => t!("e3-usages-count", n = n),
+        (n, true) => t!("e3-usages-occurrences", n = n),
     }
 }
 
 /// Where a search looked: the file of `FindUsagesInFile` (v7 behaviour 19), else the project.
-pub fn scope_label(in_file: Option<&str>) -> &str {
-    in_file.unwrap_or("Project Files")
+pub fn scope_label(in_file: Option<&str>) -> String {
+    in_file.map_or_else(|| t!("e3-usages-files"), str::to_owned)
 }
 
 /// The tab's title: `<symbol> in Project Files`, or `<symbol> in <file name>` (behaviours 1, 19).
 pub fn search_title(symbol: &str, in_file: Option<&str>) -> String {
-    format!("{symbol} in {}", scope_label(in_file))
+    t!(
+        "e3-usages-title",
+        symbol = symbol.to_string(),
+        scope = scope_label(in_file)
+    )
 }
 
 /// What the window and the status bar say when a search ended without a usage: `No usages of
 /// <symbol> in project files`, or `… in <file name>` (behaviours 9 and 19).
 pub fn no_usages(symbol: &str, in_file: Option<&str>) -> String {
-    format!(
-        "No usages of {symbol} in {}",
-        in_file.unwrap_or("project files")
-    )
+    match in_file {
+        Some(file) => t!(
+            "e3-usages-none-file",
+            symbol = symbol.to_string(),
+            file = file.to_string()
+        ),
+        None => t!("e3-usages-none-project", symbol = symbol.to_string()),
+    }
 }
 
 /// How long the window shows a search as running before it ends it itself: the search's own
@@ -143,9 +150,10 @@ pub fn overdue(elapsed: std::time::Duration) -> bool {
 
 /// What the window says when it ended a search itself (v8 behaviour 21).
 pub fn gave_up(symbol: &str) -> String {
-    format!(
-        "The search for usages of {symbol} did not end within {} s and was stopped. Rerun searches again.",
-        GIVE_UP_AFTER.as_secs()
+    t!(
+        "e3-usages-gave-up",
+        symbol = symbol.to_string(),
+        seconds = GIVE_UP_AFTER.as_secs()
     )
 }
 
@@ -236,12 +244,12 @@ impl UsageTree {
 
     /// The group row's text.
     pub fn group_label(&self) -> String {
-        let what = if self.text {
-            "Text occurrences"
+        let scope = scope_label(self.in_file.as_deref());
+        if self.text {
+            t!("e3-usages-group-text", scope = scope)
         } else {
-            "Usages"
-        };
-        format!("{what} in {}", scope_label(self.in_file.as_deref()))
+            t!("e3-usages-group", scope = scope)
+        }
     }
 
     /// The number of files with hits.

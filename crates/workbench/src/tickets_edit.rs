@@ -2,6 +2,8 @@
 //! values, what a save changes, and writing a person's change through the store's model with the
 //! secret check. Free of the UI toolkit; runs off the UI thread.
 
+use crate::tickets_words as words;
+use ferris_idea_i18n::t;
 use std::collections::BTreeSet;
 
 use ferris_idea_core::tickets::planning::{Day, Iteration, Planning, save_iteration};
@@ -172,14 +174,25 @@ impl Draft {
             (!s.is_empty())
                 .then(|| s.parse::<u32>())
                 .transpose()
-                .map_err(|_| format!("`{field}` is a whole number, not `{s}`"))
+                .map_err(|_| {
+                    t!(
+                        "tickets-refused-number",
+                        field = words::stored(field),
+                        value = s
+                    )
+                })
         };
         let day = |field: &str, s: &str| {
             let s = s.trim();
             (!s.is_empty())
                 .then(|| {
-                    Day::parse(s)
-                        .ok_or_else(|| format!("`{field}` is a date YYYY-MM-DD, not `{s}`"))
+                    Day::parse(s).ok_or_else(|| {
+                        t!(
+                            "tickets-refused-date",
+                            field = words::stored(field),
+                            value = s
+                        )
+                    })
                 })
                 .transpose()
         };
@@ -220,7 +233,7 @@ pub fn assignee_of(text: &str) -> Result<Option<Actor>, String> {
     };
     Actor::parse(&full)
         .map(Some)
-        .map_err(|e| format!("assignee: {e}"))
+        .map_err(|e| t!("tickets-refused-assignee", why = e.to_string()))
 }
 
 /// The person working in the window: `person:<login name>`, else `person:me` (behaviour 38).
@@ -306,16 +319,13 @@ pub fn change_of(before: &Draft, after: &Draft, now: &Ticket) -> Result<ItemChan
                 .iter()
                 .rev()
                 .find(|e| e.field == field)
-                .map_or_else(|| "someone".to_owned(), |e| e.actor.clone())
+                .map_or_else(|| t!("tickets-changed-someone"), |e| e.actor.clone())
         };
         let list: Vec<String> = meanwhile
             .iter()
-            .map(|f| format!("`{f}` by {}", by(f)))
+            .map(|f| t!("tickets-changed-by", field = words::stored(f), who = by(f)))
             .collect();
-        return Err(format!(
-            "changed meanwhile: {}; nothing was written. Open Edit again to see the item as it is now",
-            list.join(", ")
-        ));
+        return Err(t!("tickets-changed", list = list.join(", ")));
     }
     if assignee {
         change.assignee = Some(assignee_of(&after.assignee)?);
@@ -354,7 +364,7 @@ pub fn write(store: &Store, edit: &Edit, actor: &Actor, now: u64) -> Result<Stri
             .tickets
             .iter()
             .find(|t| t.item.id == id)
-            .ok_or_else(|| "the ticket is gone".to_owned())
+            .ok_or_else(|| t!("tickets-gone"))
     };
     let plan = match edit {
         Edit::Tick { id } => {
@@ -395,9 +405,7 @@ pub fn write(store: &Store, edit: &Edit, actor: &Actor, now: u64) -> Result<Stri
                 .text()
                 .is_some_and(|t| ferris_idea_ai::context::mask_secrets(t).1 > 0)
             {
-                return Err(format!(
-                    "`{name}` looks like it holds a secret (a password, token or key); tickets never hold secrets. Nothing was written"
-                ));
+                return Err(t!("tickets-secret-file", name = name));
             }
             store.apply_attach(&plan, false)?;
             return Ok(id.clone());
@@ -433,7 +441,7 @@ pub fn write(store: &Store, edit: &Edit, actor: &Actor, now: u64) -> Result<Stri
         }
         Edit::Iteration(it) => {
             if ferris_idea_ai::context::mask_secrets(&it.goal).1 > 0 {
-                return Err("`goal` looks like it holds a secret; nothing was written".into());
+                return Err(t!("tickets-secret-goal"));
             }
             save_iteration(store.root(), it)?;
             return Ok(String::new());
@@ -445,10 +453,7 @@ pub fn write(store: &Store, edit: &Edit, actor: &Actor, now: u64) -> Result<Stri
         .map(|(field, _)| field)
         .collect();
     if !secrets.is_empty() {
-        return Err(format!(
-            "`{}` looks like it holds a secret (a password, token or key); tickets never hold secrets. Nothing was written",
-            secrets.join("`, `")
-        ));
+        return Err(t!("tickets-secret-file", name = secrets.join("`, `")));
     }
     if !plan.events.is_empty() {
         // A person's change needs no further confirmation (behaviour 38); the model would refuse

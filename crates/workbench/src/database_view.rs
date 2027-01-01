@@ -1,7 +1,6 @@
 //! The Database tool window (`SPEC-0089`): the workspace's connections with their tables, views,
 //! columns, keys and indexes, read in the background when a connection is expanded.
 
-use ferris_idea_i18n::t;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -9,6 +8,7 @@ use ferris_idea_database::{
     ConnectionProfile, KeyringPrompt, PROFILE_FILE, Session, SystemStore, Table, introspect,
     load_profiles, resolve_credentials,
 };
+use ferris_idea_i18n::{protected, t};
 use gpui::{Context, EventEmitter, FocusHandle, KeyDownEvent, Window, div, prelude::*, px};
 
 use crate::db_tree_model::{Conn, Load, Node, Row};
@@ -115,22 +115,26 @@ impl RenameTarget {
     /// The dialog's title, e.g. `Rename column stock.qty`.
     pub fn title(&self) -> String {
         use ferris_idea_database::Refactoring as R;
-        let kind = self
-            .tables
-            .iter()
-            .find(|t| t.name == self.table)
-            .map_or("table", |t| if t.kind == "view" { "view" } else { "table" });
+        let view = (self.tables.iter()).any(|t| t.name == self.table && t.kind == "view");
+        let table = self.table.as_str();
         match (&self.what, &self.column) {
-            (R::RenameIndex(n), _) => format!("Rename index {n} of {}", self.table),
-            (R::RenameRoutine(n), _) => format!("Rename routine {n}"),
-            (R::RenameSequence(n), _) => format!("Rename sequence {n}"),
-            (R::RenameConstraint { name, kind }, _) => {
-                format!("Rename {kind} {name} of {}", self.table)
+            (R::RenameIndex(n), _) => t!("database-rename-index", name = n, table = table),
+            (R::RenameRoutine(n), _) => t!("database-rename-routine", name = n),
+            (R::RenameSequence(n), _) => t!("database-rename-sequence", name = n),
+            (R::RenameConstraint { name, kind }, _) if kind == "foreign key" => {
+                t!("database-rename-foreign-key", name = name, table = table)
             }
-            (R::ChangeType, Some(c)) => format!("Change type of column {}.{c}", self.table),
-            (R::ChangeType, None) => format!("Change column type in {}", self.table),
-            (R::Rename, Some(c)) => format!("Rename column {}.{c}", self.table),
-            (R::Rename, None) => format!("Rename {kind} {}", self.table),
+            (R::RenameConstraint { name, kind }, _) => t!(
+                "database-rename-constraint",
+                kind = kind,
+                name = name,
+                table = table
+            ),
+            (R::ChangeType, Some(c)) => t!("database-change-type", table = table, column = c),
+            (R::ChangeType, None) => t!("database-change-type-in", table = table),
+            (R::Rename, Some(c)) => t!("database-rename-column", table = table, column = c),
+            (R::Rename, None) if view => t!("database-rename-view", table = table),
+            (R::Rename, None) => t!("database-rename-table", table = table),
         }
     }
 }
@@ -273,37 +277,40 @@ fn read_schema(
 /// tunnel, SSL mode, options and comment — never a password.
 pub fn connection_doc(p: &ConnectionProfile) -> Vec<String> {
     let mut lines = vec![
-        format!("connection {}", p.name),
+        t!("database-doc-connection", name = &p.name),
         format!("{} · {}", p.dialect.label(), p.to_url()),
     ];
     if let Some(ssh) = &p.ssh {
-        lines.push(format!("SSH tunnel through {}", ssh.host));
+        lines.push(t!("database-doc-tunnel", host = ssh.host.to_string()));
     }
     if !p.dialect.file_based() {
-        lines.push(format!("SSL: {}", p.ssl.name()));
+        lines.push(t!("conn-ssl", mode = p.ssl.name()));
         // SPEC-0016 v7 behaviour 16: the marker stays while the mode is weaker.
         if let Some(w) = ferris_idea_database::SslWarning::of(p.dialect, p.ssl) {
-            lines.push(format!("Not checked: {}", w.not_checked));
+            lines.push(crate::connection_words::not_checked(&w).into());
         }
     }
     if p.read_only {
         lines.push("Read-only".into());
     }
     if !p.options.auto_commit {
-        lines.push("Consoles and editors start in Manual".into());
+        lines.push(t!("database-doc-manual"));
     }
     if let Some(s) = p.options.query_timeout_secs {
-        lines.push(format!("Statements end after {s} s"));
+        lines.push(t!("database-doc-timeout", seconds = s.to_string()));
     }
     if p.options.startup_script.is_some() {
         lines.push(if p.options.startup_allowed {
-            "Runs a startup script after connecting".into()
+            t!("database-doc-startup")
         } else {
-            "Startup script not run: the project is not trusted".into()
+            String::from(protected!("conn-asks-startup-untrusted"))
         });
     }
     if !p.options.schemas.is_empty() {
-        lines.push(format!("Schemas: {}", p.options.schemas.join(", ")));
+        lines.push(t!(
+            "database-doc-schemas",
+            schemas = p.options.schemas.join(", ").to_string()
+        ));
     }
     if let Some(c) = &p.comment {
         lines.push(c.clone());
@@ -371,9 +378,10 @@ impl DatabaseView {
     pub fn toggle_doc(&mut self, cx: &mut Context<Self>) {
         self.doc = match self.doc.take() {
             Some(_) => None,
-            None => Some(self.quick_doc().unwrap_or_else(|| {
-                vec!["No documentation: select a connection, table, view or column".into()]
-            })),
+            None => Some(
+                self.quick_doc()
+                    .unwrap_or_else(|| vec![t!("database-doc-none")]),
+            ),
         };
         cx.notify();
     }
@@ -655,6 +663,7 @@ impl DatabaseView {
                 None,
                 R::RenameConstraint {
                     name: n,
+                    // not-shown: the kind as crates/database names it
                     kind: "foreign key".into(),
                 },
             ),
@@ -690,9 +699,7 @@ impl DatabaseView {
     pub fn change_type_selected(&mut self, cx: &mut Context<Self>) {
         match self.selected_type_change() {
             Some(target) => cx.emit(DatabaseEvent::Rename(target)),
-            None => cx.emit(DatabaseEvent::Note(
-                "Select a column of a loaded table to change its type".into(),
-            )),
+            None => cx.emit(DatabaseEvent::Note(t!("database-change-type-first"))),
         }
     }
 
@@ -1358,9 +1365,7 @@ impl DatabaseView {
     pub fn rename_selected(&mut self, cx: &mut Context<Self>) {
         match self.selected_object() {
             Some(target) => cx.emit(DatabaseEvent::Rename(target)),
-            None => cx.emit(DatabaseEvent::Note(
-                "Rename works on a table, view, column, index, sequence or named foreign key of a loaded connection".into(),
-            )),
+            None => cx.emit(DatabaseEvent::Note(t!("database-rename-first"))),
         }
     }
 
@@ -1558,45 +1563,45 @@ impl DatabaseView {
         ); 9] = [
             (
                 declared!(DATABASE_TOOLBAR, "database-new"),
-                quiet_button("New Data Source…"),
+                quiet_button(t!("database-new")),
                 div().child("+"),
             ),
             (
                 declared!(DATABASE_TOOLBAR, "database-edit"),
                 // It only opens the dialog; saving there is the person's.
-                quiet_button("Edit"),
+                quiet_button(t!("database-edit")),
                 div().child("✎"),
             ),
             (
                 declared!(DATABASE_TOOLBAR, "database-refresh"),
-                reserved_button("Refresh"),
+                reserved_button(t!("database-refresh")),
                 div().child(icon("general/refresh")),
             ),
             (
                 declared!(DATABASE_TOOLBAR, "database-ddl"),
-                reserved_button("Show DDL"),
+                reserved_button(t!("database-show-ddl")),
                 div().text_xs().child("DDL"),
             ),
             (
                 // A console runs SQL on the connection: the person's (SPEC-0319 v10 behaviour 56b).
                 declared!(DATABASE_TOOLBAR, "database-console"),
-                reserved_button("SQL Console"),
+                reserved_button(t!("database-console")),
                 div().text_xs().child("SQL"),
             ),
             (
                 // The table's rows are the database's content (SPEC-0319 v10 behaviour 56b).
                 declared!(DATABASE_TOOLBAR, "database-table-data"),
-                reserved_button("Table Data"),
+                reserved_button(t!("database-table-data")),
                 div().child(icon("nodes/dataTables")),
             ),
             (
                 declared!(DATABASE_TOOLBAR, "database-doc"),
-                quiet_button("Quick Documentation"),
+                quiet_button(t!("database-doc")),
                 div().text_xs().child("?"),
             ),
             (
                 declared!(DATABASE_TOOLBAR, "database-filter"),
-                quiet_button("Filter Schemas"),
+                quiet_button(t!("database-filter")),
                 div()
                     .text_xs()
                     .when(filters, |d| d.text_color(link))
@@ -1604,7 +1609,7 @@ impl DatabaseView {
             ),
             (
                 declared!(DATABASE_TOOLBAR, "database-collapse"),
-                quiet_button("Collapse All"),
+                quiet_button(t!("database-collapse-all")),
                 div().child(icon("general/collapseAll")),
             ),
         ];
@@ -1743,14 +1748,14 @@ crate::committed_text::committed_text_input!(DatabaseView, take_committed);
 
 /// A button that reaches the database's content, reserved for the person (`SPEC-0319` v10
 /// behaviour 56b).
-fn reserved_button(name: &str) -> Semantics {
+fn reserved_button(name: String) -> Semantics {
     Semantics::new(Role::Button)
         .name(name)
         .reserved(Reserved::Database)
 }
 
 /// A button that changes nothing outside the window.
-fn quiet_button(name: &str) -> Semantics {
+fn quiet_button(name: String) -> Semantics {
     Semantics::new(Role::Button)
         .name(name)
         .effects(&[Effect::None])
@@ -1763,7 +1768,7 @@ fn quiet_button(name: &str) -> Semantics {
 fn row_semantics(row: &Row, selected: bool) -> Semantics {
     let s = Semantics::new(Role::TreeItem)
         .name(row.label.clone())
-        .test_id(format!("db-row-{}", row.label))
+        .test_id(format!("db-row-{}", row.test_name()))
         .selected(selected)
         // The panel has the focus; ↑ and ↓ move between its rows.
         .announced(selected)
@@ -1789,8 +1794,12 @@ fn row_semantics(row: &Row, selected: bool) -> Semantics {
 /// (`SPEC-0319` v10 behaviour 56b).
 fn arrow_semantics(row: &Row) -> Semantics {
     let s = Semantics::new(Role::Button)
-        .name(if row.expanded { "Collapse" } else { "Expand" })
-        .test_id(format!("db-arrow-{}", row.label))
+        .name(if row.expanded {
+            t!("database-collapse")
+        } else {
+            t!("database-expand")
+        })
+        .test_id(format!("db-arrow-{}", row.test_name()))
         .action(AxAction::Click)
         .effects(&[Effect::None]);
     if row.expanded || matches!(row.node, Some(Node::Group(..))) {
@@ -1806,9 +1815,10 @@ impl Render for DatabaseView {
         let focused = self.focus.contains_focused(window, cx);
         // The quick documentation follows the selection while it is open (v6 behaviour 13).
         if self.doc.is_some() {
-            self.doc = Some(self.quick_doc().unwrap_or_else(|| {
-                vec!["No documentation: select a connection, table, view or column".into()]
-            }));
+            self.doc = Some(
+                self.quick_doc()
+                    .unwrap_or_else(|| vec![t!("database-doc-none")]),
+            );
         }
         let doc = self.doc.clone();
         let colors: Vec<Option<u32>> = self
@@ -1830,9 +1840,10 @@ impl Render for DatabaseView {
                 .unwrap_or(p.selection),
         );
         let empty = if let Some(id) = &self.removing {
-            Some(format!(
-                "Press Delete again to remove connection `{id}`, or choose Delete… again in its menu"
-            ))
+            Some(String::from(protected!(
+                "conn-asks-remove-again",
+                connection = id.to_string()
+            )))
         } else {
             self.problem.clone()
         };
@@ -1860,7 +1871,7 @@ impl Render for DatabaseView {
                 .items_start()
                 .gap_2()
                 .child(t!("empty-database"))
-                .child(self.stop(button, ADD_BUTTON, quiet_button(&words), window, cx))
+                .child(self.stop(button, ADD_BUTTON, quiet_button(words.clone()), window, cx))
                 .child(
                     div()
                         .text_xs()
@@ -1887,7 +1898,7 @@ impl Render for DatabaseView {
             // 56b); a click on a row selects it.
             .semantics(
                 Semantics::new(Role::Group)
-                    .name("Database")
+                    .name(t!("database-panel"))
                     .test_id("database-panel")
                     .focused(focused)
                     .effects(&[Effect::None])
@@ -2001,7 +2012,10 @@ impl Render for DatabaseView {
                         .when(on, |d| d.bg(c(p.tree_selection)))
                         .when(!on, |d| d.hover(|s| s.bg(c(p.tree_hover))))
                         .relative()
-                        .children(crate::hit_targets::mark(format!("db-row-{}", row.label)))
+                        .children(crate::hit_targets::mark(format!(
+                            "db-row-{}",
+                            row.test_name()
+                        )))
                         .semantics(row_semantics(&row, on))
                         .child(match chevron {
                             // One click on the arrow toggles (SPEC-0275 behaviour 8).
@@ -2011,7 +2025,7 @@ impl Render for DatabaseView {
                                 .relative()
                                 .children(crate::hit_targets::mark(format!(
                                     "db-arrow-{}",
-                                    row.label
+                                    row.test_name()
                                 )))
                                 .semantics(arrow_semantics(&row))
                                 .child(icon(key))
@@ -2133,7 +2147,7 @@ impl Render for DatabaseView {
                             div()
                                 .text_xs()
                                 .text_color(c(p.ui_muted))
-                                .child("From the project's .idea, not added yet"),
+                                .child(t!("database-from-idea")),
                         )
                         .children(self.idea_sources.iter().enumerate().map(|(i, s)| {
                             let kind = s.kind.clone().unwrap_or_default();
@@ -2182,7 +2196,7 @@ impl Render for DatabaseView {
                                             .border_1()
                                             .border_color(c(p.popup_border))
                                             .hover(|s| s.bg(c(p.tree_hover)))
-                                            .child("Add…")
+                                            .child(t!("database-add"))
                                             .on_click(cx.listener(
                                                 move |this, _: &gpui::ClickEvent, _, cx| {
                                                     this.add_idea_source(&name, cx)

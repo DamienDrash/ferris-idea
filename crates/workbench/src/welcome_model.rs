@@ -2,6 +2,7 @@
 //! recent projects with their missing mark, the search, the keyboard steps, Learn's entries and
 //! the gear menu.
 
+use ferris_idea_i18n::{protected, t};
 use std::path::{Path, PathBuf};
 
 use ferris_idea_core::RecentEntry;
@@ -13,7 +14,9 @@ pub const WINDOW_SIZE: (f32, f32) = (800.0, 650.0);
 pub const MIN_SIZE: (f32, f32) = (640.0, 480.0);
 
 /// The window's title (behaviour 5).
+// not-shown-from: the window says welcome-title
 pub const TITLE: &str = "Welcome to Ferris IDEA";
+// not-shown-to-here
 
 /// A section of the column on the left (behaviour 5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,6 +47,7 @@ impl Section {
     ];
 
     /// The section's name in the column.
+    // not-shown-from: ids and test names; the view says welcome-section-*
     pub fn title(self) -> &'static str {
         match self {
             Section::Projects => "Projects",
@@ -54,6 +58,7 @@ impl Section {
             Section::Overview => "Overview", // not-shown: the window says overview-title
         }
     }
+    // not-shown-to-here
 
     /// The bundled icon beside the name.
     pub fn icon(self) -> &'static str {
@@ -69,9 +74,11 @@ impl Section {
 
     /// The group heading the section stands under in the column: SSH under "Remote Development"
     /// (behaviour 5, v3).
+    // not-shown-from: the view says welcome-group-remote
     pub fn group(self) -> Option<&'static str> {
         (self == Section::Ssh).then_some("Remote Development")
     }
+    // not-shown-to-here
 
     /// The section ⌘ and a digit chooses: ⌘1 is the first (behaviour 11).
     pub fn of_digit(key: &str) -> Option<Section> {
@@ -227,10 +234,14 @@ pub enum OpenRow {
 /// What opening `row` does.
 pub fn open_row(row: &ProjectRow) -> OpenRow {
     if row.missing {
-        OpenRow::Missing(format!(
-            "{} no longer exists at {}; remove it from the list or restore the folder.",
-            row.name, row.shown
-        ))
+        OpenRow::Missing(
+            protected!(
+                "d2-welcome-missing",
+                name = row.name.as_str(),
+                path = row.shown.as_str()
+            )
+            .to_string(),
+        )
     } else {
         OpenRow::Open(row.path.clone())
     }
@@ -261,6 +272,7 @@ pub enum LearnTarget {
 pub const REPOSITORY: &str = "https://github.com/DamienDrash/ferris-idea";
 
 /// Learn's entries: title, what it is, where it leads. Nothing is fetched to list them.
+// not-shown-from: ids; the view says welcome-learn-*
 pub const LEARN: [(&str, &str, LearnTarget); 4] = [
     (
         "Keyboard Shortcuts",
@@ -283,6 +295,7 @@ pub const LEARN: [(&str, &str, LearnTarget); 4] = [
         LearnTarget::Address("https://github.com/DamienDrash/ferris-idea/issues"),
     ),
 ];
+// not-shown-to-here
 
 /// An entry of the gear menu (behaviour 21).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -307,6 +320,7 @@ impl GearItem {
     ];
 
     /// The entry's text.
+    // not-shown-from: the view says welcome-gear-*
     pub fn title(self) -> &'static str {
         match self {
             GearItem::AllSettings => "All Settings…",
@@ -315,6 +329,7 @@ impl GearItem {
             GearItem::Plugins => "Plugins…",
         }
     }
+    // not-shown-to-here
 }
 
 /// The kinds of exchange file the Welcome window imports: the user's own settings; the others
@@ -325,19 +340,17 @@ pub const IMPORT_KINDS: [&str; 3] = ["settings", "keymap", "theme"];
 pub fn import_refusal(kind: Option<&str>) -> Option<String> {
     match kind {
         Some(k) if IMPORT_KINDS.contains(&k) => None,
-        Some(k) => Some(format!(
-            "A `{k}` file belongs to a project; open the project and import it there."
-        )),
-        None => Some("This is not a Ferris IDEA exchange file; nothing was imported.".into()),
+        Some(k) => Some(protected!("d2-welcome-belongs-to-project", kind = k).to_string()),
+        None => Some(protected!("d2-welcome-not-exchange").to_string()),
     }
 }
 
 /// The name of the keymap in use (behaviour 16).
-pub fn keymap_name() -> &'static str {
+pub fn keymap_name() -> String {
     if cfg!(target_os = "macos") {
-        "macOS"
+        "macOS".to_owned() // not-shown: a name
     } else {
-        "Default"
+        t!("d2-welcome-keymap-default")
     }
 }
 
